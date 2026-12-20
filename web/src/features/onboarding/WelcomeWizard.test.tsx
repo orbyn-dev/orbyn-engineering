@@ -96,7 +96,7 @@ it("shows the import step only when a scan finds sessions to bring in (frame wel
   expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Continue" }));
   await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
-  expect(screen.queryByRole("heading", { name: "Bringing in your agent history" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Agent history" })).toBeNull();
   expect(useUi.getState().welcomeStep).toBeNull();
 });
 
@@ -149,7 +149,7 @@ it("a scan that fails at Continue still finishes the welcome (frame welcome-hist
   expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Continue" }));
   await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
-  expect(screen.queryByRole("heading", { name: "Bringing in your agent history" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Agent history" })).toBeNull();
   expect(useUi.getState().welcomeStep).toBeNull();
   expect(pushToast).not.toHaveBeenCalled();
 });
@@ -165,7 +165,7 @@ it("Back then Continue while the import runs reopens the step on the same sessio
   // Continue reads the scan fresh and opens the step's ready state; pressing Import starts the task.
   await user.click(screen.getByRole("button", { name: "Continue" }));
   await user.click(await screen.findByRole("button", { name: "Import 2 sessions" }));
-  expect(screen.getByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Agent history" })).toBeInTheDocument();
   await waitFor(() => expect(wireWrites().filter((call) => call.path === "/api/history/import")).toHaveLength(1));
   // Back to the access step, then Continue again while the import runs on.
   await user.click(screen.getByRole("button", { name: "Back" }));
@@ -173,7 +173,7 @@ it("Back then Continue while the import runs reopens the step on the same sessio
   held.release();
   await user.click(screen.getByRole("button", { name: "Continue" }));
   // The step reopens on the same task, not a rescanned list, so the loop carries on to completion.
-  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Agent history" })).toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100"));
   // Each session imported exactly once across both entries; no rescan, so no second task restarted the loop.
   expect(wireWrites().filter((call) => call.path === "/api/history/import")).toEqual([
@@ -195,17 +195,19 @@ it("a wizard that remounts while the import runs observes the running task and n
   // Continue opens the import step's ready state over the default scan's sessions; Import starts the task.
   await user.click(screen.getByRole("button", { name: "Continue" }));
   await user.click(await screen.findByRole("button", { name: "Import 2 sessions" }));
-  expect(screen.getByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Agent history" })).toBeInTheDocument();
   await waitFor(() => expect(wireWrites().filter((call) => call.path === "/api/history/import")).toHaveLength(1));
   // WelcomeHost tears the wizard down and mounts a fresh one; the step stays open (welcomeStep is in the store),
   // so the new wizard renders the import step with its own empty toImport before any scan at Continue.
   firstWizard.unmount();
   held.release();
   render(<WelcomeWizard onClose={() => undefined} />);
-  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Agent history" })).toBeInTheDocument();
   // The remount observed the running task instead of replacing it with an empty one, so the loop completes.
   await waitFor(() => expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100"));
   expect(screen.getByText("2 of 2")).toBeInTheDocument();
+  expect(screen.getByText("Import complete")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Run in background" })).toBeNull();
   expect(wireWrites().filter((call) => call.path === "/api/history/import")).toEqual([
     { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "h1" } },
     { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "h2" } },
