@@ -7,6 +7,11 @@ import type { DependencyHealth } from "../../generated/DependencyHealth";
 import type { EngineControlMatrix } from "../../generated/EngineControlMatrix";
 import type { EngineUpdateOutcome } from "../../generated/EngineUpdateOutcome";
 import type { GateHistorySummary } from "../../generated/GateHistorySummary";
+import type { OrgBillingConnectRequest } from "../../generated/OrgBillingConnectRequest";
+import type { OrgBillingConnection } from "../../generated/OrgBillingConnection";
+import type { OrgBillingDisconnectResponse } from "../../generated/OrgBillingDisconnectResponse";
+import type { OrgBillingOverview } from "../../generated/OrgBillingOverview";
+import type { OrgBillingReconciliationReport } from "../../generated/OrgBillingReconciliationReport";
 import type { ProbeBinary } from "../../generated/ProbeBinary";
 import type { ProjectRoleDefaults } from "../../generated/ProjectRoleDefaults";
 import type { ProviderConfigApplyResult } from "../../generated/ProviderConfigApplyResult";
@@ -129,6 +134,28 @@ export const engineEndpoints = {
     if (engine) params.set("engine", engine);
     const query = params.toString();
     return request<AgentUsagePage>("GET", `/api/usage/agents${query ? `?${query}` : ""}`, undefined, signal);
+  },
+  /** Optional organization billing connections (never secrets) and provider capability declarations. */
+  orgBilling: (signal?: AbortSignal) =>
+    request<OrgBillingOverview>("GET", "/api/usage/billing/org", undefined, signal),
+  /** Saves a separate Admin API key and metadata only; reconciliation is a separate read. */
+  orgBillingConnect: (provider: string, body: OrgBillingConnectRequest) =>
+    request<OrgBillingConnection>("PUT", `/api/usage/billing/org/${q(provider)}`, body),
+  /** Removes the stored Admin API key and connection metadata. */
+  orgBillingDisconnect: (provider: string) =>
+    request<OrgBillingDisconnectResponse>("DELETE", `/api/usage/billing/org/${q(provider)}`),
+  /** Fetches provider organization statements and reconciles them against local measured rows. */
+  orgBillingReconcile: (provider: string, since?: string, until?: string, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (since) params.set("since", since);
+    if (until) params.set("until", until);
+    const query = params.toString();
+    return request<OrgBillingReconciliationReport>(
+      "GET",
+      `/api/usage/billing/org/${q(provider)}/reconcile${query ? `?${query}` : ""}`,
+      undefined,
+      signal,
+    );
   },
   engineLimits: (engine: string, force: boolean, signal?: AbortSignal) =>
     request<EngineLimits>("GET", `/api/engines/${q(engine)}/limits${force ? "?force=true" : ""}`, undefined, signal),

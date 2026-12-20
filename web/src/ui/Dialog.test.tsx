@@ -52,3 +52,14 @@ it("Escape (the dialog's cancel) closes footerless and footer dialogs alike, but
   cancel();
   expect(onClose).toHaveBeenCalledTimes(2);
 });
+
+it("passes dialog attributes through and lets aria-label name it", () => {
+  render(
+    <Dialog title="Details" aria-label="Connect example" aria-modal="true" data-connect-dialog onClose={() => undefined}>
+      body
+    </Dialog>,
+  );
+  const dialog = screen.getByRole("dialog", { name: "Connect example" });
+  expect(dialog).toHaveAttribute("aria-modal", "true");
+  expect(dialog).toHaveAttribute("data-connect-dialog");
+});

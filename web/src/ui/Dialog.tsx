@@ -1,10 +1,10 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type DialogHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { toFailure } from "../lib/useAsync";
 import { X } from "lucide-react";
 import { Button, IconButton, type ButtonTone } from "./controls";
 import { tabbables } from "./focusReturn";
 
-interface DialogProps {
+type DialogProps = Omit<DialogHTMLAttributes<HTMLDialogElement>, "title" | "onClose"> & {
   title: ReactNode;
   /** Explicit dialog element id, for a trigger's aria-controls. */
   id?: string;
@@ -19,7 +19,7 @@ interface DialogProps {
   className?: string;
   children: ReactNode;
   footer?: ReactNode;
-}
+};
 
 const TEXT_FIELD = 'textarea, [contenteditable=""], [contenteditable="true"], input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"], [type="range"], [type="color"], [type="file"], [type="hidden"])';
 const holdsTextField = (dialog: HTMLElement) => dialog.querySelector(TEXT_FIELD) !== null;
@@ -37,7 +37,7 @@ const usable = (element: HTMLElement | null): element is HTMLElement => {
  * there is nothing to dismiss it, so the header carries Close and a tap on the
  * backdrop closes it, unless it holds a text field. A dialog with footer actions has neither.
  */
-export function Dialog({ title, id, describedBy, onClose, busy, showClose, className, children, footer }: DialogProps) {
+export function Dialog({ title, id, describedBy, onClose, busy, showClose, className, children, footer, ...rest }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const hasClose = showClose ?? !footer;
@@ -90,8 +90,9 @@ export function Dialog({ title, id, describedBy, onClose, busy, showClose, class
     <dialog
       ref={ref}
       id={id}
+      {...rest}
       className={["dialog", className ?? ""].filter(Boolean).join(" ")}
-      aria-labelledby={titleId}
+      aria-labelledby={rest["aria-label"] ? undefined : titleId}
       aria-describedby={describedBy}
       aria-busy={busy || undefined}
       onKeyDown={keepFocusInside}
