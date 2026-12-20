@@ -125,7 +125,6 @@ export function ComposerBar({
         </button>
         {field}
         <span className="composer-pill-actions">
-          {optionalActions}
           {contextMeter ? <ContextMeter threadId={thread.id} disabled={busy} /> : null}
           {busy ? (
             <button
@@ -178,7 +177,9 @@ export function ComposerBar({
         onOpenAccess={(trigger) => traits.openAt(trigger, true)}
         stashCount={stashes.length}
         onOpenStash={() => setStashOpen(!stashOpen)}
-      />
+      >
+        {optionalActions}
+      </ComposerPlusMenu>
       <Presence>
         {modelPicker && engine ? (
           <ModelPopover

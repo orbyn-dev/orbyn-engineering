@@ -23,6 +23,7 @@ export function useSnapshotDraftFlow({
   scopeKey = threadId,
   label,
   disabled = false,
+  menu = false,
   receive,
 }: {
   kind: "thread" | "draft";
@@ -30,6 +31,8 @@ export function useSnapshotDraftFlow({
   scopeKey?: string | null;
   label: string;
   disabled?: boolean;
+  /** The composer's + menu draws the button as a menu row. */
+  menu?: boolean;
   receive(draft: SnapShotDraft): Promise<void>;
 }): SnapshotDraftFlow {
   const status = useSnapshot((state) => state.status);
@@ -76,6 +79,7 @@ export function useSnapshotDraftFlow({
         platform={state.platform}
         shortcut={shortcut}
         threadId={threadId}
+        menu={menu}
       />
     ) : null,
     cancel() {

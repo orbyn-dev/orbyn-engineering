@@ -65,15 +65,22 @@ function scenarioRole(status: string): string {
 }
 
 /** One composer action for Counterexamples, beside Explore consequences: scenarios, bounded runs and findings. */
-export function CounterexamplesAction({ projectId, threadId }: { projectId: string; threadId: string }) {
+export function CounterexamplesAction({ projectId, threadId, menu = false }: { projectId: string; threadId: string; menu?: boolean }) {
   const [open, setOpen] = useState(false);
   const remote = useConnection((state) => state.remote);
   if (remote) return null;
   return (
     <>
-      <IconButton label="Counterexamples" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        <Activity size={16} aria-hidden="true" />
-      </IconButton>
+      {menu ? (
+        <button type="button" role="menuitem" className="composer-plus-item" aria-label="Counterexamples" aria-haspopup="dialog" title="Counterexamples" onClick={() => setOpen(true)}>
+          <Activity size={17} aria-hidden />
+          <span className="composer-plus-label">Counterexamples</span>
+        </button>
+      ) : (
+        <IconButton label="Counterexamples" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+          <Activity size={16} aria-hidden="true" />
+        </IconButton>
+      )}
       {open
         ? createPortal(
             <CounterexamplesDialog

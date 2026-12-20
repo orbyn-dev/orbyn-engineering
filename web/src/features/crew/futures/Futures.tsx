@@ -37,14 +37,21 @@ type Kind = FuturesOperation["kind"];
 const fixtureOptions: readonly NativeSelectOption[] = Object.entries(fixtures).map(([value, label]) => ({ value, label }));
 const modeOptions: readonly NativeSelectOption[] = Object.entries(modes).map(([value, label]) => ({ value, label }));
 
-export function FuturesAction({ projectId, threadId }: Scope) {
+export function FuturesAction({ projectId, threadId, menu = false }: Scope & { menu?: boolean }) {
   const [open, setOpen] = useState(false);
   const remote = useConnection((state) => state.remote);
   if (remote) return null;
   return <>
-    <IconButton label="Explore consequences" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-      <GitFork size={16} aria-hidden />
-    </IconButton>
+    {menu ? (
+      <button type="button" role="menuitem" className="composer-plus-item" aria-label="Explore consequences" aria-haspopup="dialog" title="Explore consequences" onClick={() => setOpen(true)}>
+        <GitFork size={17} aria-hidden />
+        <span className="composer-plus-label">Explore consequences</span>
+      </button>
+    ) : (
+      <IconButton label="Explore consequences" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <GitFork size={16} aria-hidden />
+      </IconButton>
+    )}
     {open && createPortal(<FuturesDialog key={JSON.stringify([projectId, threadId])} projectId={projectId} threadId={threadId} onClose={() => setOpen(false)} />, document.body)}
   </>;
 }

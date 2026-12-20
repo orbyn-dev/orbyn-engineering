@@ -9,10 +9,12 @@ const WAVE_BARS = [0, 1, 2, 3, 4] as const;
 export interface ComposerVoiceButtonProps {
   threadId?: string;
   disabled?: boolean;
+  /** Draws as a composer + menu row instead of a bar icon button. */
+  menu?: boolean;
 }
 
 /** Subtle composer toolbar button to start or stop Streaming Voice to Chief of Staff. */
-export function ComposerVoiceButton({ threadId, disabled }: ComposerVoiceButtonProps) {
+export function ComposerVoiceButton({ threadId, disabled, menu = false }: ComposerVoiceButtonProps) {
   const voiceEnabled = useVoiceStore((state) => state.voiceEnabled);
   const modelReady = useVoiceStore((state) => state.modelReady);
   const phase = useVoiceStore((state) => state.phase);
@@ -29,6 +31,26 @@ export function ComposerVoiceButton({ threadId, disabled }: ComposerVoiceButtonP
   const title = !personAllowed
     ? "Open the desktop app to use Streaming Voice"
     : `Talk to Chief of Staff (in-app shortcut: ${hotkey})`;
+
+  if (menu) {
+    return (
+      <button
+        type="button"
+        role="menuitem"
+        className="composer-plus-item"
+        aria-label="Talk to Chief of Staff"
+        title={title}
+        data-listening={isListening ? "true" : "false"}
+        disabled={isDisabled}
+        onClick={() => {
+          void toggleRecording(threadId);
+        }}
+      >
+        {isListening ? <Square size={14} fill="currentColor" aria-hidden /> : <Mic size={17} aria-hidden />}
+        <span className="composer-plus-label">Talk to Chief of Staff</span>
+      </button>
+    );
+  }
 
   return (
     <IconButton
