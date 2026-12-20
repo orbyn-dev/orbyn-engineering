@@ -1,13 +1,13 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project } from "../../../api/types";
-import { useModelStore } from "../../../product/state/modelStore";
-import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
-import * as channel from "../home/crewChannelApi";
-import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles, useCrewProfileWrites } from "../home/crewProfileStore";
-import { CrewSettingsPage } from "./CrewSettingsPage";
+import type { Project } from "../../../../api/types";
+import { useModelStore } from "../../../../product/state/modelStore";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { installMockFetch } from "../../../../test-support";
+import * as channel from "../../home/crewChannelApi";
+import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles, useCrewProfileWrites } from "../../home/crewProfileStore";
+import { CrewSettingsPage } from "../CrewSettingsPage";
 
 const makeProject = (id: string, name: string): Project => ({
   id,
