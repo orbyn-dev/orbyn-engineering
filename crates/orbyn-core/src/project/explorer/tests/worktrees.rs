@@ -310,6 +310,11 @@ async fn scheduled_checkout_fires_on_distinct_branches_and_refuses_another_threa
     let b = schedule(&second.id, "second prompt");
     let blocked = schedule(&shared.id, "must not run");
 
+    // Fire from persisted thread bindings after the service restarts.
+    let config = core.config.clone();
+    drop(core);
+    let core = Core::open(config).unwrap();
+
     // Hold the queues behind their own active runs so no provider is invoked.
     for thread in [&first, &second] {
         core.store
