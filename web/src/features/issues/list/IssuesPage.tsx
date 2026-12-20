@@ -1,3 +1,4 @@
+import { useCancelCommentFocus } from "../detail/useCommentFocus";
 import { RefreshCw } from "lucide-react";
 import "../issues.css";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -297,6 +298,7 @@ function IssuesList({ trackers, place, wide, detail }: {
 const createIssuePlace = (): QueuePlace => ({ row: { current: null }, pages: 0 });
 
 export function IssuesPage() {
+  useCancelCommentFocus();
   const route = useRoute();
   const place = useQueuePlace(createIssuePlace);
   const layoutWidth = useLayoutWidth();

@@ -1,3 +1,4 @@
+import { useCommentFocus } from "./useCommentFocus";
 import { useId } from "react";
 import { createStore, useStore } from "zustand";
 import { ApiFailure } from "../../../api/client";
@@ -43,6 +44,7 @@ export function CommentBox({ issue, draftKey: key, write, writing }: { issue: Is
     drafts.setState(next, true);
   };
   const field = useId();
+  const comment = useCommentFocus(key);
   const bytes = byteLength(draft);
   const problem = commentProblem(draft);
   const over = bytes > COMMENT_MAX;
@@ -104,6 +106,7 @@ export function CommentBox({ issue, draftKey: key, write, writing }: { issue: Is
     <form className="iss-edit iss-comment" aria-label="Comment" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <label htmlFor={field} className="iss-edit-label">Comment</label>
       <textarea
+        ref={comment}
         id={field}
         rows={4}
         value={draft}

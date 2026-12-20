@@ -123,8 +123,10 @@ test("narrowing Issues keeps a full-size unbroken comment editable", async ({ pa
   await expect(rail).toHaveCount(0);
   await expect(comment).toHaveValue(draft);
   await expect(comment).toHaveCSS("white-space", "pre-wrap");
-  await comment.press("End");
-  await comment.press("x");
+  await expect(comment).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await page.keyboard.press("End");
+  await page.keyboard.press("x");
   await expect(page.getByRole("alert").filter({ hasText: "The comment is over 64 KiB." })).toBeVisible();
   await expect(post).toBeDisabled();
 });

@@ -241,3 +241,38 @@ it.each([false, true])("rechecks a lost reply without repeating a committed POST
   expect(area).toHaveValue("Do not repeat this");
   expect(comment).toHaveBeenCalledTimes(1);
 });
+
+it.each([false, true])("keeps a resize selection unless focus moved during the detail read (moved %s)", async (moved) => {
+  setViewportWidth(1400);
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  window.location.hash = ISSUE;
+  const page = () => <QueueScope><button data-sidebar-toggle>Show sidebar</button><IssuesPage /></QueueScope>;
+  const view = render(page());
+  const original = await box();
+  fireEvent.change(original, { target: { value: "One reply" } });
+  original.focus();
+  original.setSelectionRange(1, 5, "backward");
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  const read = mock.get;
+  const get = vi.spyOn(mock, "get").mockImplementationOnce(async (...args) => {
+    await pending;
+    return read(...args);
+  });
+  setViewportWidth(375);
+  view.rerender(page());
+  await waitFor(() => expect(get).toHaveBeenCalled());
+  const toggle = screen.getByRole("button", { name: "Show sidebar" });
+  if (moved) fireEvent.pointerDown(toggle);
+  toggle.focus();
+  await act(async () => { release(); });
+  const replacement = await box();
+  expect(replacement).not.toBe(original);
+  expect(replacement).toHaveValue("One reply");
+  if (moved) expect(toggle).toHaveFocus();
+  else {
+    expect(replacement).toHaveFocus();
+    expect([replacement.selectionStart, replacement.selectionEnd, replacement.selectionDirection]).toEqual([1, 5, "backward"]);
+  }
+});
