@@ -1,5 +1,4 @@
-import type { JSX } from "react";
-import { RecordSection } from "./ActivityRecords";
+import { useEffect, useState, type JSX } from "react";
 import type { BriefingItem } from "../../../generated/BriefingItem";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import type { CrewRoutineChain } from "../../../generated/CrewRoutineChain";
@@ -49,7 +48,7 @@ export function hasBriefingContent(briefing: CrewReturnBriefing): boolean {
     briefing.decisionsNeedingAttention.length > 0 ||
     briefing.pausedCheckpoints.length > 0 ||
     briefing.discoveredRegressions.length > 0 ||
-    (briefing.pausedRoutineReceipts ?? []).length > 0
+    (briefing.pausedRoutineReceipts ?? []).some((receipt) => receipt.status === "paused_for_approval")
   );
 }
 
@@ -102,6 +101,7 @@ export function ReturnBriefingCard({
   // Only an actual PausedForApproval receipt pauses a routine. An enabled routine that
   // requires approval but has never paused shows no banner.
   const pausedEntries = (briefing.pausedRoutineReceipts ?? [])
+    .filter((receipt) => receipt.status === "paused_for_approval")
     .map((receipt) => ({
       receipt,
       routine: briefing.routines.find((routine) => routine.id === receipt.routineId),
@@ -210,23 +210,35 @@ export function ReturnBriefingCard({
   );
 }
 
-/** Keep the activity feed independent of the project briefing until it is opened. */
+/** Destination view for the While you were away receipt; Back to Activity lives in RecordDestination. */
 export function ProjectReturnBriefing({ projectId, proofRows = [], runRows = [] }: { projectId: string; proofRows?: readonly ProofRow[]; runRows?: readonly ActivityRunRow[] }): JSX.Element {
   const api = crewNextGenApi(projectId);
-  return (
-    <RecordSection title="While you were away" projectId={projectId} load={getBriefing}>
-      {(briefing, write, busy) => proofRows.length > 0 || runRows.length > 0 || hasBriefingContent(briefing)
-        ? (
-          <ReturnBriefingCard
-            briefing={briefing}
-            proofRows={proofRows}
-            runRows={runRows}
-            disabled={busy}
-            onApproveRoutine={(routine, receipt) => write(() => api.approveRoutineChain(routine.id, { sourceRevision: receipt.sourceRevision }))}
-            onStopRoutine={(routine) => write(() => api.deleteRoutineChain(routine.id))}
-          />
-        )
-        : <p>No updates yet.</p>}
-    </RecordSection>
-  );
+  const [briefing, setBriefing] = useState<CrewReturnBriefing | null>(null);
+  const [error, setError] = useState(false);
+  const [writeError, setWriteError] = useState(false);
+  const [pending, setPending] = useState(0);
+  const [version, setVersion] = useState(0);
+  useEffect(() => { setBriefing(null); setError(false); setWriteError(false); }, [projectId]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void getBriefing(projectId, controller.signal).then((value) => {
+      if (controller.signal.aborted) return;
+      if (value.projectId !== projectId) throw new Error("Wrong project");
+      setBriefing(value); setError(false);
+    }).catch(() => { if (!controller.signal.aborted) { setBriefing(null); setError(true); } });
+    return () => controller.abort();
+  }, [projectId, version]);
+  const retry = () => { setError(false); setWriteError(false); setVersion((count) => count + 1); };
+  const write = (action: () => Promise<unknown>) => {
+    setPending((count) => count + 1);
+    return action().then(() => { setWriteError(false); setVersion((count) => count + 1); return true; }, () => { setWriteError(true); return false; }).finally(() => { setPending((count) => count - 1); });
+  };
+  if (error) return <div className="cng-dest-error" role="alert">Could not refresh while you were away. <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></div>;
+  if (!briefing) return <p role="status" className="cng-dest-loading">Loading…</p>;
+  return <>{writeError ? <p className="cng-rec-alert" role="alert">Could not refresh while you were away. <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></p> : null}
+    {proofRows.length > 0 || runRows.length > 0 || hasBriefingContent(briefing) ? (
+      <ReturnBriefingCard briefing={briefing} proofRows={proofRows} runRows={runRows} disabled={pending > 0}
+        onApproveRoutine={(routine, receipt) => write(() => api.approveRoutineChain(routine.id, { sourceRevision: receipt.sourceRevision }))}
+        onStopRoutine={(routine) => write(() => api.deleteRoutineChain(routine.id))} />
+    ) : <p>No updates yet.</p>}</>;
 }

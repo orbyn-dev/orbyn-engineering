@@ -176,6 +176,9 @@ describe("crew nextgen mock", () => {
     expect(reality.body).toMatchObject({ runs: [{ id: "run-compared", status: "no_winner" }] });
     const maintenance = api.handle("GET", "/api/crew/projects/p-app/maintenance");
     expect(maintenance.body).toMatchObject({ features: expect.arrayContaining([expect.objectContaining({ id: "feat-format", healthState: "at_risk" })]) });
+    expect(api.handle("GET", "/api/crew/projects/p-app/continuity").body).toMatchObject({ checkpoints: [expect.objectContaining({ id: "ckpt-restart", status: "paused_for_owner" })] });
+    expect(api.handle("GET", "/api/crew/projects/p-app/workspaces").body).toMatchObject({ workspaces: [expect.objectContaining({ id: "ws-1" })], grants: [expect.objectContaining({ id: "gr-1", scope: "read" })] });
+    expect(api.handle("GET", "/api/crew/projects/p-app/always-on").body).toMatchObject({ observations: [expect.objectContaining({ id: "obs-1", kind: "design_drift", status: "open" })] });
     const inbox = api.handle("GET", "/api/crew/needs-you");
     expect(inbox.body).toMatchObject({ items: [expect.objectContaining({ kind: "repair_proposal", id: "prop-format" })] });
   });
