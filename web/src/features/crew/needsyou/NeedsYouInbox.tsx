@@ -12,7 +12,7 @@ import { useCrewPreview } from "../autopilot/approvals/useCrew";
 import { HELD } from "../autopilot/approvals/copy";
 import { UNAVAILABLE_REASON } from "../autopilot/review/Parts";
 import { runWrite, useWrites } from "../writes/store";
-import { ConfirmWrite, WriteStatus, type Ask } from "../writes/TaskWrite";
+import { ConfirmWrite, WriteStatus } from "../writes/TaskWrite";
 import { useTerminalWaits } from "../../../product/state/terminalWaits";
 import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { viewOf, only } from "./assemble";
@@ -146,7 +146,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       restoredForScope.current = null;
     };
   }, [scopeKey, state.status, requestId]);
-  const [asking, setAsking] = useState<{ id: string; name: string; kind: Ask } | null>(null);
+  const [asking, setAsking] = useState<NeedsItem | null>(null);
   const ops = useWrites((writes) => writes.ops);
   const remote = useConnection((connection) => connection.remote);
   const disconnected = useConnectionKind() !== null;
@@ -157,6 +157,25 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
   const items = useMemo(() => ready?.items ?? [], [ready]);
   const view = useMemo(() => viewOf(items), [items]);
   const shown = only(items, view.filters.some((one) => one.kind === filter) ? filter : "all");
+  function refusedActionOff(item: NeedsItem, retry: boolean) {
+    if (retry && ready?.checking) return "Checking for requests…";
+    if (disconnected) return "Reconnect to continue";
+    if (remote) return "Not available from another computer";
+    const op = ops[item.ref];
+    if (op?.phase === "busy") return "Waiting for the answer";
+    return retry && op?.kind === "retry" && op.phase === "failed" && op.code === "task_busy" ? op.message : null;
+  }
+
+  // A refresh can reuse the task id for a different refusal, including one that only allows Dismiss.
+  const retryItem = asking && items.find((item) =>
+    item.kind === "could_not_start" && item.id === asking.id && item.ref === asking.ref &&
+    item.project === asking.project && item.since === asking.since && item.from === asking.from &&
+    item.cost === asking.cost && item.actions.some((action) => action.key === "retry") && !refusedActionOff(item, true),
+  );
+  useEffect(() => {
+    if (asking && !retryItem) setAsking(null);
+  }, [asking, retryItem]);
+
   const names = useMemo(() => new Map(projects?.map((project) => [project.id, project.name])), [projects]);
   const owned: NeedsItem[] = [];
   const unscoped: NeedsItem[] = [];
@@ -190,7 +209,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
         else if (item.thread) useTerminalWaits.getState().open({ threadId: item.thread, terminalId: item.ref });
       }
       else if (item.kind === "could_not_start" && action.key === "dismiss") state.dismiss(item.id);
-      else if (item.kind === "could_not_start") setAsking({ id: item.ref, name: item.from, kind: "retry" });
+      else if (item.kind === "could_not_start" && action.key === "retry") setAsking(item);
       else if (item.kind === "could_not_stop") {
         // Stop again is the person's own cancel of the task; Open task goes to Activity.
         if (action.key === "stop-again") void runWrite("cancel", item.ref, "", state.retry);
@@ -234,20 +253,13 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       }
     },
     off(item, action) {
+      if (item.kind === "could_not_start") return refusedActionOff(item, action.key === "retry");
       if (state.checking && ["approve", "deny", "retry", "stop-again", "override"].includes(action.key)) return "Checking for requests…";
       if (disconnected && ["approve", "deny", "retry", "stop-again", "override", "dismiss"].includes(action.key)) return "Reconnect to continue";
       if (item.kind === "could_not_stop") {
         if (action.key !== "stop-again") return null;
         if (remote) return "Not available from another computer";
         return ops[item.ref]?.phase === "busy" ? "Waiting for the answer" : null;
-      }
-      if (item.kind === "could_not_start") {
-        const op = ops[item.ref];
-        if (remote) return "Not available from another computer";
-        if (op?.phase === "busy") return "Waiting for the answer";
-        // The service said no other engine can take it: Retry stays off and says why; Dismiss still works.
-        if (action.key === "retry" && op?.kind === "retry" && op.phase === "failed" && op.code === "task_busy") return op.message;
-        return null;
       }
       if (item.kind === "approval" && action.key === "approve") {
         const control = state.hold(item.ref);
@@ -309,14 +321,14 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
         </>
       )}
       <PausedThreads project={project} />
-      {asking && !disconnected && items.some((item) => item.ref === asking.id) ? (
+      {retryItem ? (
         <ConfirmWrite
-          kind={asking.kind}
-          name={asking.name}
+          kind="retry"
+          name={retryItem.from}
           onClose={() => setAsking(null)}
           onConfirm={(reason) => {
             setAsking(null);
-            void runWrite(asking.kind === "retry" ? "retry" : "cancel", asking.id, reason, state.retry);
+            void runWrite("retry", retryItem.ref, reason, state.retry);
           }}
         />
       ) : null}

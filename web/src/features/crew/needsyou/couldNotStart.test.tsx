@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -11,6 +11,7 @@ import { useWrites } from "../writes/store";
 import { NO_WORKER_RAN } from "../tool";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
 import { couldNotStartItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard } from "./assemble";
+import { refreshNeedsYou } from "./useNeedsYou";
 import { NeedsYouInbox } from "./NeedsYouInbox";
 import { NeedsCard, NeedsRow } from "./NeedsYou";
 
@@ -212,6 +213,39 @@ describe("a task that could not start in the Needs you inbox", () => {
     await user.click(await screen.findByRole("button", { name: "Retry" }));
     expect(await screen.findByText(/Its lead is asked to start it again/)).toBeVisible();
     expect(String(posts()[0]![0])).toMatch(/\/retry-elsewhere$/);
+  });
+
+  it.each(["remote", "offline", "serviceDown"] as const)("requires a new retry decision after %s access changes", async (key) => {
+    const { user, list } = await open("crew-could-not-start");
+    const retry = within(list).getAllByRole("button", { name: /^Retry on another engine/ })[0]!;
+    await user.click(retry);
+    const prompt = { name: "Retry on another engine?" };
+    expect(await screen.findByRole("dialog", prompt)).toBeVisible();
+    try {
+      act(() => useConnection.setState({ [key]: true }));
+      expect(screen.queryByRole("dialog", prompt)).toBeNull();
+    } finally {
+      act(() => useConnection.setState({ [key]: false }));
+    }
+    expect(screen.queryByRole("dialog", prompt)).toBeNull();
+    expect(posts()).toHaveLength(0);
+    await user.click(retry);
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(posts()).toHaveLength(1);
+    expect(String(posts()[0]![0])).toMatch(/\/retry-elsewhere$/);
+  });
+
+  it("retires Retry when the same task becomes a low disk refusal", async () => {
+    const { user, list } = await open("crew-could-not-start");
+    await user.click(within(list).getAllByRole("button", { name: /^Retry on another engine/ })[0]!);
+    const prompt = { name: "Retry on another engine?" };
+    expect(await screen.findByRole("dialog", prompt)).toBeVisible();
+    mock.reset("crew-could-not-start-disk");
+    act(() => refreshNeedsYou());
+    await waitFor(() => expect(within(list).queryAllByRole("button", { name: /^Retry on another engine/ })).toHaveLength(0));
+    expect(screen.queryByRole("dialog", prompt)).toBeNull();
+    expect(within(list).getAllByRole("button", { name: /^Dismiss/ })[0]).toBeEnabled();
+    expect(posts()).toHaveLength(0);
   });
 
   it("keeps Retry off with the service's reason when no other engine is allowed, and Dismiss still works", async () => {
