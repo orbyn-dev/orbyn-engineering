@@ -257,14 +257,29 @@ async fn mcp_elicitation_urls_ask_permission_and_settle_pending_on_abort() {
 }
 
 #[tokio::test]
-async fn mcp_elicitation_withdrawal_drops_pending_without_answering() {
+async fn mcp_elicitation_withdrawal_closes_its_question_without_answering() {
     let mut h = spawn_harness(false);
     send(&mut h, url("req-w"));
-    let _ask = permission(&mut h.event_rx).await;
+    let ask = permission(&mut h.event_rx).await;
+    assert!(!ask.cancel.as_ref().unwrap().is_cancelled());
     let cancel = json!({ "type": "control_cancel_request", "request_id": "req-w" });
     send(&mut h, cancel);
     send(&mut h, done());
     assert_eq!(h.handle.await.unwrap().0, End::Finished);
+    assert!(ask.cancel.as_ref().unwrap().is_cancelled());
+    assert!(ask.reply.is_closed(), "the approval is no longer pending");
+    assert_eq!(h.reader.read_line(&mut String::new()).await.unwrap(), 0);
+
+    let mut h = spawn_harness(false);
+    let schema = json!({ "type": "object", "properties": { "note": { "type": "string" } } });
+    send(&mut h, form("req-wq", "Fill this", schema));
+    let ask = question(&mut h.event_rx).await;
+    let cancel = json!({ "type": "control_cancel_request", "request_id": "req-wq" });
+    send(&mut h, cancel);
+    send(&mut h, done());
+    assert_eq!(h.handle.await.unwrap().0, End::Finished);
+    assert!(ask.cancel.as_ref().unwrap().is_cancelled());
+    assert!(ask.reply.is_closed(), "the question is no longer pending");
     assert_eq!(h.reader.read_line(&mut String::new()).await.unwrap(), 0);
 }
 

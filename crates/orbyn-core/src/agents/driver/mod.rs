@@ -77,13 +77,11 @@ impl UpdatePlan {
             .join(" ")
     }
 }
-
 /// Historical replay captured without admitting a run or sending a prompt.
 #[derive(Debug)]
 pub struct NativeSessionReplay {
     pub events: Vec<AgUiEvent>,
 }
-
 /// An action the engine needs answered. Dropping `reply` is a denial.
 #[derive(Debug)]
 pub struct PermissionRequest {
@@ -94,15 +92,15 @@ pub struct PermissionRequest {
     /// Files a write touches; empty means `target` names the file.
     pub paths: Vec<String>,
     pub reply: oneshot::Sender<Verdict>,
+    pub cancel: Option<tokio_util::sync::CancellationToken>,
 }
-
 /// A question for the person. Dropping `reply` is a dismissal.
 #[derive(Debug)]
 pub struct QuestionAsk {
     pub questions: Vec<orbyn_contracts::Question>,
     pub reply: oneshot::Sender<Option<Answers>>,
+    pub cancel: Option<tokio_util::sync::CancellationToken>,
 }
-
 /// What an engine says it offers, and where the list came from: `engine` or
 /// `documented`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -679,7 +677,8 @@ pub(crate) async fn ask_question(
     questions: Vec<orbyn_contracts::Question>,
 ) -> Option<Answers> {
     let (reply, answer) = oneshot::channel();
-    let ask = QuestionAsk { questions, reply };
+    #[rustfmt::skip]
+    let ask = QuestionAsk { questions, reply, cancel: None };
     events.send(EngineEvent::Question(ask)).await.ok()?;
     answer.await.ok().flatten()
 }
@@ -701,6 +700,7 @@ pub(crate) async fn ask_paths(
         detail,
         paths,
         reply,
+        cancel: None,
     };
     if events.send(EngineEvent::Permission(request)).await.is_err() {
         return Verdict::Deny("The run has ended.".to_owned());

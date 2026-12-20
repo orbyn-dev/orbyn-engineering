@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use orbyn_contracts::{Question, QuestionRequest, QuestionState};
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 use crate::error::{CoreError, Result};
 use crate::store::Store;
@@ -35,7 +36,7 @@ impl QuestionDesk {
     /// Opens a question and waits for the person. Anything but an answer, a
     /// failed write included, comes back as `None`.
     pub async fn ask(&self, run_id: &str, questions: Vec<Question>) -> Option<Answers> {
-        self.ask_with_wait(run_id, questions, |_| {}).await
+        self.ask_with_wait(run_id, questions, None, |_| {}).await
     }
 
     /// Like [`ask`](Self::ask), invoking `on_wait(true)` once the pending question row
@@ -44,6 +45,7 @@ impl QuestionDesk {
         &self,
         run_id: &str,
         questions: Vec<Question>,
+        cancel: Option<&CancellationToken>,
         on_wait: F,
     ) -> Option<Answers>
     where
@@ -60,17 +62,29 @@ impl QuestionDesk {
         }
         on_wait(true);
         let _wait_notify = QuestionWaitGuard { on_wait: &on_wait };
-        match tokio::time::timeout(self.timeout, answer).await {
-            Ok(Ok(answers)) => answers,
+        let (answered, withdrawn) = match cancel {
+            Some(cancel) => tokio::select! {
+                biased;
+                result = tokio::time::timeout(self.timeout, answer) => {
+                    (Some(result), false)
+                }
+                () = cancel.cancelled() => (None, true),
+            },
+            None => (
+                Some(tokio::time::timeout(self.timeout, answer).await),
+                false,
+            ),
+        };
+        match (answered, withdrawn) {
+            (Some(Ok(Ok(answers))), _) => answers,
             _ => {
                 self.lock().remove(&id);
-                let _ = self.store.settle_question(
-                    &id,
-                    QuestionState::Expired,
-                    None,
-                    None,
-                    "system:timeout",
-                );
+                let (state, actor) = if withdrawn {
+                    (QuestionState::Dismissed, "system:engine")
+                } else {
+                    (QuestionState::Expired, "system:timeout")
+                };
+                let _ = self.store.settle_question(&id, state, None, None, actor);
                 None
             }
         }
@@ -175,5 +189,46 @@ struct QuestionWaitGuard<'a, F: Fn(bool)> {
 impl<F: Fn(bool)> Drop for QuestionWaitGuard<'_, F> {
     fn drop(&mut self) {
         (self.on_wait)(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::governance::approvals::tests::fixture;
+
+    #[tokio::test]
+    async fn a_withdrawn_question_is_dismissed_and_returns_no_answer() {
+        let f = fixture();
+        let desk = QuestionDesk::new(f.store.clone(), Duration::from_secs(30));
+        let cancel = CancellationToken::new();
+        let (run_id, cancellation) = (f.scope.run_id.clone(), cancel.clone());
+        let waiting = tokio::spawn(async move {
+            let questions = vec![Question {
+                id: "q".into(),
+                header: "Q".into(),
+                question: "Proceed?".into(),
+                options: Vec::new(),
+                multi_select: false,
+                allow_other: false,
+                secret: false,
+            }];
+            desk.ask_with_wait(&run_id, questions, Some(&cancellation), |_| {})
+                .await
+        });
+        let pending = crate::testing::poll_until(Duration::from_secs(2), || {
+            f.store
+                .list_questions(Some(&f.scope.thread_id), Some(QuestionState::Pending))
+                .unwrap()
+                .into_iter()
+                .next()
+        })
+        .await
+        .unwrap();
+        cancel.cancel();
+        assert!(waiting.await.unwrap().is_none());
+        let settled = f.store.question(&pending.id).unwrap();
+        assert_eq!(settled.state, QuestionState::Dismissed);
+        assert_eq!(settled.decided_by.as_deref(), Some("system:engine"));
     }
 }

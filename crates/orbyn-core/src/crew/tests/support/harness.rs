@@ -22,7 +22,6 @@ use crate::app::Core;
 use crate::crew::tests::support::fake::{caps, model, with_image, with_service_tier};
 use crate::error::Result;
 use crate::governance::approvals::RunScope;
-
 /// Every run's native attachment paths: `(thread, paths)` (shared by the harness records).
 type AttachmentPaths = Arc<Mutex<Vec<(String, Vec<std::path::PathBuf>)>>>;
 
@@ -238,6 +237,7 @@ impl EngineDriver for Fake {
                         detail: json!({ "command": "must-not-execute" }),
                         paths: vec![],
                         reply,
+                        cancel: None,
                     })
                 }
                 ApprovalTurn::Fail => {

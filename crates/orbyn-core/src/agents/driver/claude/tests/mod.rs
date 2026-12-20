@@ -548,3 +548,39 @@ fn a_text_only_task_create_still_becomes_a_step() {
         json!([{ "title": "gamma", "status": "completed" }])
     );
 }
+
+#[derive(Clone)]
+struct AskedElicitations(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl crate::agents::driver::claude::ElicitationAsk for AskedElicitations {
+    fn question(
+        &self,
+        questions: Vec<orbyn_contracts::Question>,
+    ) -> futures_util::future::BoxFuture<'static, Option<crate::conversation::questions::Answers>>
+    {
+        let seen = self.0.clone();
+        Box::pin(async move {
+            let first = &questions[0];
+            seen.lock().unwrap().push(format!("question:{}", first.id));
+            assert_eq!(first.options[0].label, "prod");
+            Some(crate::conversation::questions::Answers::from([(
+                first.id.clone(),
+                vec!["prod".into()],
+            )]))
+        })
+    }
+
+    fn permission(
+        &self,
+        detail: Value,
+    ) -> futures_util::future::BoxFuture<'static, crate::governance::approvals::Verdict> {
+        let seen = self.0.clone();
+        Box::pin(async move {
+            seen.lock().unwrap().push(format!(
+                "permission:{}",
+                detail["input"]["url"].as_str().unwrap_or("")
+            ));
+            crate::governance::approvals::Verdict::Allow
+        })
+    }
+}
