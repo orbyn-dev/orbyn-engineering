@@ -91,6 +91,8 @@ export function DirectComposer({
 }: DirectComposerProps) {
   const [recipient, setRecipient] = useState<DirectRecipient>("direct");
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const scopeGenRef = useRef(0);
   const [notice, setNotice] = useState<string | null>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const layout = useLayoutWidth();
@@ -122,6 +124,8 @@ export function DirectComposer({
   const [queueError, setQueueError] = useState<string | null>(null);
   const [queueOverrides, setQueueOverrides] = useState<Record<string, DirectBotMessage>>({});
   useEffect(() => {
+    scopeGenRef.current += 1;
+    sendingRef.current = false;
     setRecipient("direct");
     setNotice(null);
     setSending(false);
@@ -129,6 +133,7 @@ export function DirectComposer({
     setQueueBusy(null);
     setQueueError(null);
     setQueueOverrides({});
+    return () => { scopeGenRef.current += 1; };
   }, [botId, threadId]);
   useDirectQuoteFocus(focusRequest, fieldRef, setRecipient);
 
@@ -197,27 +202,30 @@ export function DirectComposer({
     attachmentIdsAtSend: string[] = [],
     attachmentMetasAtSend: DirectAttachmentMeta[] = [],
   ) => {
-    setSending(true);
-    setNotice(null);
-    if (replaceFailureKey) removeDirectFailure(failureStoreKey, replaceFailureKey);
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    const sendScope = scopeGenRef.current;
     const keyAtSend = draftKey;
     const quoteKeyAtSend = quoteKey;
     try {
+      setSending(true);
+      setNotice(null);
+      if (replaceFailureKey) removeDirectFailure(failureStoreKey, replaceFailureKey);
       const body: DirectBotMessageRequest = {
-        project_id: projectId,
-        client_message_id: clientMessageId,
-        text,
-        action,
+        project_id: projectId, client_message_id: clientMessageId, text, action,
         ...(attachmentIdsAtSend.length > 0 ? { attachment_ids: attachmentIdsAtSend } : {}),
       };
       const response = await postDirectBotMessage(threadId, botId, body);
       const status = response.message.status;
+      const isCurrentScope = scopeGenRef.current === sendScope;
       if (status === "queued" || status === "accepted" || status === "delivered") {
-        setNotice(directStatusCopy(status, action, botName, response.message.reason).detail);
         settleDirectSend(keyAtSend, quoteKeyAtSend, text);
         clearSentAttachments(attachmentIdsAtSend);
-        onSent?.(text);
-        onRefreshBots?.();
+        if (isCurrentScope) {
+          setNotice(directStatusCopy(status, action, botName, response.message.reason).detail);
+          onSent?.(text);
+          onRefreshBots?.();
+        }
         return;
       }
       // The bot did not take the message: keep newer text; a quoted send restores typed text and keeps the quote for retry.
@@ -234,7 +242,7 @@ export function DirectComposer({
         ...(typedAtSend === text ? {} : { typed: typedAtSend }),
         ...(attachmentIdsAtSend.length > 0 ? { attachmentIds: attachmentIdsAtSend, attachments: attachmentMetasAtSend } : {}),
       });
-      onRefreshBots?.();
+      if (isCurrentScope) onRefreshBots?.();
     } catch (failure) {
       const api = failure instanceof ApiFailure ? failure : null;
       const message = api ? api.message : "Couldn't reach the Orbyn service.";
@@ -253,22 +261,21 @@ export function DirectComposer({
         ...(attachmentIdsAtSend.length > 0 ? { attachmentIds: attachmentIdsAtSend, attachments: attachmentMetasAtSend } : {}),
       });
     } finally {
-      setSending(false);
-      deliveries.refresh();
+      if (scopeGenRef.current === sendScope) {
+        sendingRef.current = false;
+        setSending(false);
+        deliveries.refresh();
+      }
     }
   }, [botId, botName, clearSentAttachments, deliveries, draftKey, failureStoreKey, onRefreshBots, onSent, projectId, quoteKey, threadId]);
 
   const submit = useCallback((action: DirectBotAction | "chief") => {
-    if (action === "chief") {
-      askChief();
-      return;
-    }
+    if (action === "chief") { askChief(); return; }
     const typed = draft.trim();
-    const sentQuote = quote;
-    const text = directPromptWithQuote(typed, sentQuote);
+    const text = directPromptWithQuote(typed, quote);
     const attachmentIds = attach.ids;
     if (action === "steer" && hasAttachments) return;
-    if (!text.trim() || sending || offline || model.primary === null || attach.uploading || attach.blockReason) return;
+    if (!text.trim() || sending || sendingRef.current || offline || model.primary === null || attach.uploading || attach.blockReason) return;
     // Reuse a durable id when this exact prompt, action and attachment set was declined or left unanswered.
     const existing = failures.find((entry) => entry.text === text && entry.action === action && entry.retry === "same-id"
       && sameAttachmentIds(entry.attachmentIds ?? [], attachmentIds));
@@ -276,7 +283,7 @@ export function DirectComposer({
   }, [askChief, attach.blockReason, attach.ids, attach.ready, attach.uploading, draft, failures, hasAttachments, model.primary, offline, quote, runSend, sending]);
 
   const retry = useCallback((failure: DirectFailure) => {
-    if (sending || offline) return;
+    if (sending || sendingRef.current || offline) return;
     const id = failure.retry === "same-id" ? failure.clientMessageId : newClientMessageId();
     void runSend(failure.text, failure.action, id, failure.key, failure.typed ?? failure.text, failure.attachmentIds ?? [], failure.attachments ?? []);
   }, [offline, runSend, sending]);
