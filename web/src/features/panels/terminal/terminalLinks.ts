@@ -85,16 +85,58 @@ function label(link: TerminalLink): string {
   return `${link.path}${suffix}`;
 }
 
+// A hover should never scan arbitrary scrollback or offer a truncated path.
+const MAX_LINK_CELLS = 4096;
+
+function logicalLine(terminal: Terminal, row: number) {
+  const buffer = terminal.buffer.active;
+  const cols = terminal.cols;
+  let first = row - 1;
+  while (buffer.getLine(first)?.isWrapped) {
+    if (first === 0 || (row - first) * cols >= MAX_LINK_CELLS) return;
+    first--;
+  }
+
+  // Regex offsets count UTF-16 units. A single cell can contain several of
+  // those, and a wide character also occupies the cell to its right.
+  let text = "";
+  const cells: { x: number; y: number; width: number }[] = [];
+  for (let index = first; ; index++) {
+    const line = buffer.getLine(index);
+    if (!line || (index - first + 1) * cols > MAX_LINK_CELLS) return;
+    const next = buffer.getLine(index + 1);
+    for (let x = 0; x < cols; x++) {
+      const cell = line.getCell(x);
+      if (!cell || !cell.getWidth()) continue;
+      const chars = cell.getChars();
+      // xterm pads the last column when a wide character wraps before it fits.
+      if (!chars && x === cols - 1 && next?.isWrapped && next.getCell(0)?.getWidth() === 2) continue;
+      const value = chars || " ";
+      if (text.length + value.length > MAX_LINK_CELLS) return;
+      text += value;
+      const position = { x: x + 1, y: index + 1, width: cell.getWidth() };
+      while (cells.length < text.length) cells.push(position);
+    }
+    if (!next?.isWrapped) return { text, cells };
+  }
+}
+
 /** Addresses and files in the terminal open on click. */
 export function linkProvider(terminal: Terminal, activate: (link: TerminalLink) => void): ILinkProvider {
   return {
     provideLinks(row, callback) {
-      const text = terminal.buffer.active.getLine(row - 1)?.translateToString(true) ?? "";
-      const links = findTerminalLinks(text).map<ILink>((link) => ({
-        text: label(link),
-        range: { start: { x: link.start + 1, y: row }, end: { x: link.end, y: row } },
-        activate: () => activate(link),
-      }));
+      const line = logicalLine(terminal, row);
+      if (!line) return callback(undefined);
+      const links = findTerminalLinks(line.text).flatMap<ILink>((link) => {
+        const start = line.cells[link.start];
+        const end = line.cells[link.end - 1];
+        if (!start || !end || start.y > row || end.y < row) return [];
+        return [{
+          text: label(link),
+          range: { start: { x: start.x, y: start.y }, end: { x: end.x + end.width - 1, y: end.y } },
+          activate: () => activate(link),
+        }];
+      });
       callback(links.length > 0 ? links : undefined);
     },
   };

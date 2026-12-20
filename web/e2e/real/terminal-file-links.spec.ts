@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { send, settled, startProject, threadIdOf, toggleTerminal, type Service } from "./service";
 
@@ -19,8 +19,6 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => service.stop());
 test.beforeEach(({ page }) => page.setViewportSize({ width: 1400, height: 900 }));
-
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * One line of terminal text for the file links to see. The terminal runs the platform's own shell
@@ -59,7 +57,7 @@ async function openTerminal(page: Page) {
   await expect(page.locator(".terminal-drawer-body .xterm-helper-textarea").first()).toBeVisible();
 }
 
-test("an absolute file path in the terminal opens a preview tab", async ({ page }) => {
+test("an absolute file path in the terminal opens a preview tab from a wrapped row", async ({ page }) => {
   await page.setViewportSize({ width: 2200, height: 900 });
   // A file link is always in-app, even when addresses go to the system browser.
   await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ linkTarget: "external" })));
@@ -67,11 +65,24 @@ test("an absolute file path in the terminal opens a preview tab", async ({ page 
   const id = threadIdOf(page);
   await settled(service, id);
   const thread = await service.api<{ cwd: string }>("GET", `/api/threads/${id}`);
-  const file = join(thread.cwd, "terminal-preview.html");
+  // Keep the link wider than the terminal pane even under a short temp root.
+  const folder = join(thread.cwd, "terminal-wrap-".repeat(4));
+  mkdirSync(folder);
+  const file = join(folder, "terminal-preview.html");
   writeFileSync(file, "<!doctype html><title>Terminal preview</title><p>from the terminal</p>\n");
   await openTerminal(page);
-  const line = await run(page, printLine(file), new RegExp(`^${escape(file)}`));
-  await clickLine(page, line, 40);
+  // The marker distinguishes actual output from the shell echo of the command.
+  const output = `FILE: ${file}`;
+  const line = await run(page, printLine(output), /^FILE: /);
+  await expect.poll(() => line.evaluate((row, length) => {
+    let text = "";
+    for (let part: Element | null = row; part && text.length < length; part = part.nextElementSibling) {
+      text += part.textContent ?? "";
+    }
+    return text.replace(/\u00a0/g, " ").trimEnd();
+  }, output.length)).toBe(output);
+  expect((await line.innerText()).length).toBeLessThan(output.length);
+  await clickLine(page, line.locator("xpath=following-sibling::div[1]"), 4);
   await expect
     .poll(async () => (await service.api<{ url: string }[]>("GET", `/api/threads/${id}/previews`)).map((tab) => tab.url))
     .toContainEqual(expect.stringMatching(/^file:\/\/.*\/terminal-preview\.html$/));
