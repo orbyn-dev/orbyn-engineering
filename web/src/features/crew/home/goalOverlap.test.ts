@@ -406,6 +406,37 @@ describe("summarizeGoalParallelism", () => {
     expect(result.overlapMs).toBe(15_000);
   });
 
+  it.each(["failed", "interrupted"])("does not count a different Builder that %s before launch", (state) => {
+    const goal = baseGoal({
+      attempts: [
+        {
+          task_id: "w1", step_id: "1", bot_id: "builder-1", bot_name: "Builder 1", state,
+          queued_at: "2026-12-13T09:40:00Z", superseded_at: "2026-12-13T09:40:05Z", reason: "Never launched.",
+        },
+        {
+          task_id: "w2", step_id: "1", bot_id: "builder-2", bot_name: "Builder 2", state: "succeeded",
+          queued_at: "2026-12-13T09:40:05Z", started_at: "2026-12-13T09:40:10Z", ended_at: "2026-12-13T09:40:30Z",
+          reason: "Completed on retry.",
+        },
+      ],
+    });
+
+    const result = summarizeGoalParallelism(goal);
+    expect(result).toMatchObject({ mode: "single", distinctWriters: 1, totalWriterAttempts: 2 });
+    expect(result.attemptGroups[0]?.prior[0]?.taskId).toBe("w1");
+  });
+
+  it("keeps an interruption before launch pending without crediting any Builder", () => {
+    const goal = baseGoal({
+      state: "active",
+      attempts: [{
+        task_id: "w1", step_id: "1", bot_id: "builder-1", bot_name: "Builder 1", state: "interrupted",
+        queued_at: "2026-12-13T09:40:00Z", reason: "Interrupted before launch.",
+      }],
+    });
+    expect(summarizeGoalParallelism(goal)).toMatchObject({ mode: "interrupted", distinctWriters: 0, overlapMs: null });
+  });
+
   it("uses nowMs for live running writers when a goal is paused", () => {
     const paused = baseGoal({
       state: "paused",
