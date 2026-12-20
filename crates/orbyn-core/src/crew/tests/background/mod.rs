@@ -4,6 +4,7 @@ mod issue_listener_drift;
 mod issue_listeners;
 pub(in crate::crew::tests) mod listeners;
 mod review;
+mod schedule_restart;
 mod selection;
 mod start;
 mod triggers;
