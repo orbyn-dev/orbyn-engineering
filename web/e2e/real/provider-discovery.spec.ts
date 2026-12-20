@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readdirSync, symlinkSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync, readdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { startProject, type Service } from "./service";
@@ -14,6 +14,7 @@ import { startProject, type Service } from "./service";
 type Engine = { id: string; name: string; installed: boolean; path: string | null; version: string | null; instance_of?: string };
 
 let service: Service;
+let root = "";
 let forgeBin = "";
 
 const suffix = process.platform === "win32" ? ".exe" : "";
@@ -51,13 +52,18 @@ function expectEnginePath(actual: string | null | undefined, entry: string) {
 
 test.beforeAll(async () => {
   // A PATH folder of the service host holding two engine names, both links to the protocol double.
-  forgeBin = mkdtempSync(join(tmpdir(), "orbyn-provider-discovery-"));
+  root = mkdtempSync(join(tmpdir(), "orbyn-provider-discovery-"));
+  forgeBin = mkdtempSync(join(root, "bin-"));
   for (const name of ["cline", "cursor-agent"]) linkEngine(name);
   ({ service } = await startProject({ discoverKnownEngines: true, path: [forgeBin], fakeEngines: false }));
 });
 
 test.afterAll(async () => {
-  await service?.stop();
+  try {
+    await service?.stop();
+  } finally {
+    if (root) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
 });
 
 test("a fake engine named on PATH and a cursor-agent binary are discovered with their own path", async () => {
@@ -78,7 +84,7 @@ test("a fake engine named on PATH and a cursor-agent binary are discovered with 
 
 test("an instance's program override outside PATH is the program the service uses", async () => {
   // A folder that is not on the service's PATH: only the configured `program` can reach it, so this is the override alone.
-  const off = mkdtempSync(join(tmpdir(), "orbyn-provider-override-"));
+  const off = mkdtempSync(join(root, "override-"));
   const away = linkEngine("away-agent", off);
   const lone = { id: "offpath", driver: "_local_acp", name: "Off PATH override", program: away, args: [], enabled: true };
   await service.api("PUT", "/api/preferences", { values: { provider_instances: [lone] } });
