@@ -51,7 +51,7 @@ import {
 import "./crewSettings.css";
 import "./crewExecutionPolicy.css";
 
-export function CrewSettingsPage() {
+export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: string; onProjectChange?: (value: string) => void }) {
   const scopeSelectId = useId();
   const rawProjects = useWorkspace((state) => state.projects.data);
   const engines = useWorkspace((state) => state.engines.data);
@@ -84,11 +84,11 @@ export function CrewSettingsPage() {
   const resetProjectToDefaults = useCrewProfiles((state) => state.resetProjectToDefaults);
 
   const projectsList = useMemo(() => (rawProjects ?? []).filter((project) => !project.library && !project.scratch), [rawProjects]);
-  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [localProjectId, setLocalProjectId] = useState("");
   const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
   const [continuousConfirm, setContinuousConfirm] = useState<"policy" | "reset" | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const selectedProject = useMemo(() => projectsList.find((project) => project.id === selectedProjectId) ?? null, [projectsList, selectedProjectId]);
+  const selectedProject = useMemo(() => projectsList.find((project) => project.id === (projectId ?? localProjectId)) ?? null, [projectsList, projectId, localProjectId]);
   const isProjectScope = selectedProject !== null;
   const projectIdsKey = useMemo(() => projectsList.map((project) => project.id).join(","), [projectsList]);
 
@@ -311,7 +311,7 @@ export function CrewSettingsPage() {
             ]}
             value={isProjectScope ? selectedProject.id : ""}
             onChange={(value) => {
-              setSelectedProjectId(value);
+              (onProjectChange ?? setLocalProjectId)(value);
               setContinuousConfirm(null);
             }}
           />

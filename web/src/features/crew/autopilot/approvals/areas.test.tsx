@@ -55,12 +55,15 @@ describe("autonomy-table", () => {
     expect(screen.queryByText("Sample data")).toBeNull();
   });
 
-  it("is not drawn while Crew has no repository to read", async () => {
+  it("offers a way back without reading area data when no repository exists", async () => {
     useWorkspace.setState({ projects: { data: [], loading: false, error: null } });
     mock.reset("crew-areas");
     window.location.hash = "#/settings/crew/areas";
-    const { container } = render(<CrewSettingsSection />);
-    await waitFor(() => expect(container.querySelector("[data-frame]")).toBeNull());
+    const read = vi.spyOn(crewApi, "areas");
+    render(<CrewSettingsSection />);
+    expect(await screen.findByText("Autopilot by area needs a Git repository")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Back to Crew settings" })).toBeVisible();
+    expect(read).not.toHaveBeenCalled();
     expect(screen.queryByRole("table", { name: "Autopilot by area" })).toBeNull();
   });
 

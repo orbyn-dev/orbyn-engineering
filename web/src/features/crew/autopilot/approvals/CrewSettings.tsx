@@ -1,4 +1,4 @@
-import { useRoute } from "../../../../product/state/route";
+import { navigate, useRoute } from "../../../../product/state/route";
 import { LiveCapacity } from "../../capacity/live/LiveCapacity";
 import { LiveEscapeSettings } from "../../escape/live/LiveEscapeSettings";
 import { LiveEscapes } from "../../escape/live/LiveEscapes";
@@ -18,7 +18,12 @@ export function CrewSettingsSection() {
   const id = route.name === "settings" ? route.id : undefined;
   const from = route.name === "settings" ? route.from : undefined;
   const area = route.name === "settings" ? route.area : undefined;
-  if (!page) return <CrewSettingsPage />;
+  if (!page) return (
+    <CrewSettingsPage
+      projectId={repo ?? ""}
+      onProjectChange={(value) => navigate({ name: "settings", section: "crew", repo: value || undefined })}
+    />
+  );
   return (
     <div className="ap-stack">
       {page === "areas" ? (

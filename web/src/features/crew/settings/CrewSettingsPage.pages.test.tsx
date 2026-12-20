@@ -1,11 +1,13 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../../../api/types";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { DEFAULT_CREW_GLOBAL, useCrewProfiles, useCrewProfileWrites } from "../home/crewProfileStore";
+import { CrewSettingsSection } from "../autopilot/approvals/CrewSettings";
+import { crewApi } from "../autopilot/approvals/api";
 import { CrewSettingsPage } from "./CrewSettingsPage";
 
 const makeProject = (id: string, name: string): Project => ({
@@ -88,4 +90,30 @@ describe("Settings › Crew pages card (CrewSettingsPage)", () => {
       expect(within(card).getByRole("link", { name: `Open ${title}` })).toHaveAttribute("href", `#/settings/crew/${path}?repo=p-docs`);
     }
   });
+});
+
+it("opens Autopilot for a non-Git project without reading a different Git repository and restores scope on return", async () => {
+  const user = userEvent.setup();
+  const read = vi.spyOn(crewApi, "areas");
+  useWorkspace.setState({ projects: { data: [makeProject("p-app", "app"), { ...makeProject("notes", "Notes"), is_git: false }], error: null, loading: false } });
+  window.location.hash = "#/settings/crew";
+  const view = render(<CrewSettingsSection />);
+  await user.click(screen.getByRole("button", { name: "Applying settings for" }));
+  await user.click(screen.getByRole("option", { name: "Notes" }));
+  await user.click(screen.getByRole("link", { name: "Open Autopilot by area" }));
+  expect(await screen.findByText("Autopilot by area needs a Git repository")).toBeVisible();
+  expect(read).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Back to Crew settings" }));
+  expect(await screen.findByRole("button", { name: "Applying settings for" })).toHaveTextContent("Notes");
+  const scope = () => screen.getByRole("button", { name: "Applying settings for" });
+  await user.click(scope());
+  await user.click(screen.getByRole("option", { name: "app" }));
+  expect(window.location.hash).toBe("#/settings/crew?repo=p-app");
+  view.unmount();
+  render(<CrewSettingsSection />);
+  expect(scope()).toHaveTextContent("app");
+  await user.click(scope());
+  await user.click(screen.getByRole("option", { name: "All projects" }));
+  expect(window.location.hash).toBe("#/settings/crew");
+  expect(scope()).toHaveTextContent("All projects");
 });
