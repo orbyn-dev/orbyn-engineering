@@ -2,6 +2,21 @@ import { expect, test, type Page } from "@playwright/test";
 import { dirname, join, resolve } from "node:path";
 import { startProject, type Service } from "./service";
 
+// Engine bindings use the system backend even with ORBYN_E2E_MEMORY_CREDENTIALS.
+// These synthetic accounts have no secrets. Mirror the empty web/mock read fixtures
+// for those two endpoints only. All preference writes and conflicts use orbynd.
+test.beforeEach(async ({ page }) => {
+  await page.route(/\/api\/settings\/provider-instances\/([^/]+)\/(binding|secrets)$/, async (route) => {
+    const request = route.request();
+    if (request.method() !== "GET") return route.abort();
+    const parts = new URL(request.url()).pathname.split("/");
+    const id = decodeURIComponent(parts.at(-2)!);
+    await route.fulfill({ json: parts.at(-1) === "binding"
+      ? { instance_id: id, credential_aliases: [], saved_credential_aliases: [], bound: false }
+      : { available: true, keys: [] } });
+  });
+});
+
 /** The arguments line the editor shows: whitespace separates arguments and quotes keep one together. */
 const formatArgs = (list: string[]) => list.map((arg) => (arg === "" || /[\s"]/.test(arg) ? JSON.stringify(arg) : arg)).join(" ");
 
@@ -97,6 +112,8 @@ test("instance name conflicts retain the draft until Reload and preserve peers o
   const { service } = await startProject();
   try {
     await seed(service, [named("work", "Work"), local("peer")]); const seen = writes(page); await open(page, service);
+    await page.getByRole("button", { name: "Open Claude Code", exact: true }).click();
+    await page.getByRole("tab", { name: "Connections", exact: true }).click();
     await edit(page, "Work").click();
     const external = [ { ...named("work", "Work"), name: "External", forward: { keep: "external" } }, local("peer") ];
     await seed(service, external);
@@ -117,8 +134,9 @@ test("instance name conflicts retain the draft until Reload and preserve peers o
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => instances(service)).toEqual([{ ...external[0], name: "Draft work" }, external[1]]);
     expect(seen).toHaveLength(2);
-    // The named Claude instance's row opens its detail page, which is where Remove lives for an instance.
-    await page.getByRole("button", { name: "Draft work", exact: true }).click();
+    // The renamed account remains in Claude Code's Connections tab.
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("heading", { name: "Draft work · account", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Remove Draft work", exact: true }).click();
     await page.getByRole("dialog", { name: "Remove Draft work?" }).getByRole("button", { name: "Remove", exact: true }).click();
     await expect.poll(() => instances(service)).toEqual([local("peer")]); expect(seen).toHaveLength(3);
