@@ -38,7 +38,7 @@ test("opening, typing and cancelling never admit generation or change Git", asyn
   await page.getByRole("button", { name: "Git", exact: true }).click();
   await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Commit", exact: true });
-  await expect(dialog.getByText(/Leave text blank to auto-generate/)).toBeVisible();
+  await expect(dialog.getByText(/Leave blank to auto-generate/)).toBeVisible();
   await dialog.getByLabel("Commit message").fill("An unsubmitted draft");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   expect(git(cwd, "rev-parse", "HEAD")).toBe(head); expect(git(cwd, "diff", "--cached", "--name-only")).toBe("");
