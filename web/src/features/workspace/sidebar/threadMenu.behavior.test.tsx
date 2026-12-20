@@ -158,6 +158,24 @@ describe("the thread menu", () => {
     ]);
   });
 
+  it("clears an unread flag without changing the other selected threads", async () => {
+    const unread = thread("flagged", {}, { unread: true });
+    const read = thread("read");
+    seed(unread, read);
+    const { items } = menu({}, unread);
+    expect(item(items, "Mark unread")).toBeUndefined();
+    item(items, "Mark read")?.onSelect?.();
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    const bulk = bulkMenuItems([unread, read], [], noop, noop);
+    item(bulk, "Mark read (1)")?.onSelect?.();
+    item(bulk, "Mark unread (1)")?.onSelect?.();
+    await waitFor(() => expect(patches().map(({ url, body }) => [url, body])).toEqual([
+      ["/api/threads/flagged", { unread: false }],
+      ["/api/threads/flagged", { unread: false }],
+      ["/api/threads/read", { unread: true }],
+    ]));
+  });
+
   it("opens the thread's find bar from the row menu", () => {
     menu().items.find((entry) => entry.label === "Find in thread")?.onSelect?.();
     expect(window.location.hash).toBe("#/threads/t-1");
