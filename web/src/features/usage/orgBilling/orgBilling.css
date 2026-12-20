@@ -160,3 +160,120 @@
     width: calc(100vw - 32px);
   }
 }
+.org-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px 16px;
+  margin: 8px 0 10px;
+}
+.org-facts > div,
+.org-day-grid > div {
+  min-width: 0;
+}
+.org-facts small,
+.org-day-grid small {
+  display: block;
+  color: var(--color-muted);
+  font-size: 11.5px;
+}
+.org-facts b,
+.org-day-grid b {
+  display: block;
+  color: var(--color-text);
+  font-size: var(--text-body);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.org-facts em {
+  display: block;
+  margin-top: 2px;
+  color: var(--color-muted);
+  font-size: 11px;
+  font-style: normal;
+  line-height: 1.4;
+}
+.org-buckets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 8px 0 10px;
+}
+.org-bucket {
+  padding: 9px 10px;
+}
+.org-bucket b {
+  font-size: 15px;
+}
+.org-bucket span {
+  font-size: 11.5px;
+}
+.org-reconcile-table {
+  margin-top: 6px;
+}
+.org-reconcile-table th {
+  white-space: normal;
+}
+.org-reconcile-table td {
+  font-size: var(--text-meta);
+}
+.org-reconcile-table td:first-child {
+  min-width: 92px;
+}
+.org-reconcile-table .usage-tag {
+  display: inline-block;
+  margin-top: 2px;
+}
+.org-reconcile-table small {
+  font-size: 11px;
+}
+.org-day-list {
+  display: grid;
+  gap: 7px;
+  margin: 8px 0 0;
+}
+.org-day-card {
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-background);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.org-day-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  margin-bottom: 4px;
+}
+.org-day-head b {
+  color: var(--color-text);
+}
+.org-day-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 10px;
+}
+.org-day-grid small {
+  color: var(--color-muted);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.org-day-grid em {
+  display: block;
+  color: var(--color-muted);
+  font-size: 11px;
+  font-style: normal;
+  overflow-wrap: anywhere;
+}
+.org-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.org-caveats {
+  margin-top: 10px;
+}
