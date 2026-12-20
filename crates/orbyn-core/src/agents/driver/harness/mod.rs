@@ -4,6 +4,7 @@
 pub mod conformance;
 pub mod context_usage;
 pub mod credentials;
+pub mod crew_delegation;
 pub mod custom_probe;
 pub mod edit_host;
 pub mod profiles;
