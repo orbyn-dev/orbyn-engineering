@@ -84,6 +84,7 @@ it("links an issue found by number, words or link, and links nothing until Link 
   await user.click(screen.getByRole("button", { name: "Link" }));
   await waitFor(() => expect(mock.writes).toEqual(["link:thread-1:409"]));
   expect(await screen.findByRole("button", { name: "Issues" })).toHaveTextContent("Issues 2");
+  expect(await screen.findByRole("button", { name: /^#412 / })).toHaveFocus();
 });
 
 it("says a number the tracker does not have, names the repository and tracker, and links nothing", async () => {
