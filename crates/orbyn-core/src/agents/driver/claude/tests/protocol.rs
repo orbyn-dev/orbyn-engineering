@@ -268,6 +268,168 @@ async fn mcp_elicitation_withdrawal_drops_pending_without_answering() {
     assert_eq!(h.reader.read_line(&mut String::new()).await.unwrap(), 0);
 }
 
+#[tokio::test]
+async fn mcp_elicitation_enums_one_of_and_arrays_keep_raw_values() {
+    let mut h = spawn_harness(false);
+    let schema = json!({
+        "type": "object",
+        "required": ["env", "region", "tags"],
+        "properties": {
+            "env": { "type": "string", "title": "Env", "enum": ["prod", " prod ", "staging"] },
+            "region": { "type": "string", "title": "Region", "oneOf": [
+                { "const": "us", "title": "US", "description": "United States" },
+                { "const": "eu", "title": "Europe" },
+                { "const": "apac" }
+            ]},
+            "tags": { "type": "array", "title": "Tags", "minItems": 1, "maxItems": 2,
+                "items": { "anyOf": [
+                    { "const": "r", "title": "Read" },
+                    { "const": "w", "title": "Write" }
+                ]}}
+        }
+    });
+    send(&mut h, form("req-rich", "Pick details", schema));
+    let ask = question(&mut h.event_rx).await;
+    let field = |id: &str| ask.questions.iter().find(|q| q.id == id).unwrap();
+    let labels = |id: &str| {
+        field(id)
+            .options
+            .iter()
+            .map(|o| o.label.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels("env"), ["\"prod\"", "\" prod \"", "staging"]);
+    assert_eq!(labels("region"), ["US", "Europe", "apac"]);
+    assert_eq!(field("region").options[0].description, "United States");
+    assert_eq!(labels("tags"), ["Read", "Write"]);
+    assert!(field("tags").multi_select && !field("tags").allow_other);
+    let answers = Answers::from([
+        ("env".into(), vec!["\"prod\"".into()]),
+        ("region".into(), vec!["US".into()]),
+        ("tags".into(), vec!["Read".into(), "Write".into()]),
+    ]);
+    ask.reply.send(Some(answers)).unwrap();
+    let sent = read_json_line(&mut h.reader).await;
+    assert_eq!(sent["response"]["response"]["action"], "accept");
+    assert_eq!(
+        sent["response"]["response"]["content"],
+        json!({ "env": "prod", "region": "us", "tags": ["r", "w"] })
+    );
+    send(&mut h, done());
+    assert_eq!(h.handle.await.unwrap().0, End::Finished);
+}
+
+#[tokio::test]
+async fn mcp_elicitation_arrays_dedup_unknowns_and_enforce_bounds() {
+    let mut h = spawn_harness(false);
+    let schema = json!({
+        "type": "object",
+        "required": ["tags"],
+        "properties": {
+            "tags": { "type": "array", "title": "Tags", "minItems": 1, "maxItems": 2,
+                "items": { "type": "string", "enum": ["read", "read ", "write"] } }
+        }
+    });
+    send(&mut h, form("req-a", "Pick", schema.clone()));
+    let ask = question(&mut h.event_rx).await;
+    let labels: Vec<_> = ask.questions[0]
+        .options
+        .iter()
+        .map(|o| o.label.clone())
+        .collect();
+    assert_eq!(labels, ["\"read\"", "\"read \"", "write"]);
+    let accepted = Answers::from([(
+        "tags".into(),
+        vec!["\"read \"".into(), "\"read \"".into(), "unknown".into()],
+    )]);
+    ask.reply.send(Some(accepted)).unwrap();
+    let sent = read_json_line(&mut h.reader).await;
+    assert_eq!(
+        sent["response"]["response"]["content"],
+        json!({ "tags": ["read "] })
+    );
+    for (id, answer) in [
+        ("req-b", vec!["unknown"]),
+        ("req-c", vec![]),
+        ("req-d", vec!["\"read\"", "\"read \"", "write"]),
+    ] {
+        send(&mut h, form(id, "Pick", schema.clone()));
+        let ask = question(&mut h.event_rx).await;
+        let answer: Vec<String> = answer.into_iter().map(str::to_owned).collect();
+        ask.reply
+            .send(Some(Answers::from([("tags".into(), answer)])))
+            .unwrap();
+        assert_action(&mut h.reader, "decline").await;
+    }
+    send(&mut h, done());
+    assert_eq!(h.handle.await.unwrap().0, End::Finished);
+}
+
+#[tokio::test]
+async fn mcp_elicitation_other_companions_fold_but_keep_secrets() {
+    let mut h = spawn_harness(false);
+    let schema = json!({
+        "type": "object",
+        "required": ["topping"],
+        "properties": {
+            "flavor": { "type": "string", "title": "Flavor", "enum": ["vanilla", "chocolate"] },
+            "flavor__other": { "type": "string", "title": "Other" },
+            "dressing": { "type": "string", "title": "Dressing", "enum": ["oil", "vinegar"] },
+            "dressing__other": { "type": "string", "title": "Other secret", "format": "password" },
+            "topping": { "type": "string", "title": "Topping", "enum": ["sprinkles", "nuts"] },
+            "topping__other": { "type": "string", "title": "Other" }
+        }
+    });
+    send(&mut h, form("req-other", "Pick", schema));
+    let ask = question(&mut h.event_rx).await;
+    let field = |id: &str| ask.questions.iter().find(|q| q.id == id).unwrap();
+    let ids: Vec<_> = ask.questions.iter().map(|q| q.id.as_str()).collect();
+    assert!(!ids.contains(&"flavor__other"));
+    assert!(ids.contains(&"dressing") && ids.contains(&"dressing__other"));
+    assert!(ids.contains(&"topping") && ids.contains(&"topping__other"));
+    assert!(field("flavor").allow_other && !field("dressing").allow_other);
+    assert!(field("dressing__other").secret && !field("flavor").secret);
+    assert!(!field("topping").allow_other);
+    let answers = Answers::from([
+        ("flavor".into(), vec!["pistachio".into()]),
+        ("dressing".into(), vec!["oil".into()]),
+        ("topping".into(), vec!["sprinkles".into()]),
+    ]);
+    ask.reply.send(Some(answers)).unwrap();
+    let sent = read_json_line(&mut h.reader).await;
+    assert_eq!(
+        sent["response"]["response"]["content"],
+        json!({ "flavor__other": "pistachio", "dressing": "oil", "topping": "sprinkles" })
+    );
+    send(&mut h, done());
+    assert_eq!(h.handle.await.unwrap().0, End::Finished);
+}
+
+#[tokio::test]
+async fn mcp_elicitation_unsupported_schemas_fall_back_to_permission() {
+    let mut h = spawn_harness(false);
+    let schemas = [
+        json!({ "type": "object", "properties": { "bad": { "type": "array", "minItems": 2, "maxItems": 1, "items": { "type": "string", "enum": ["a"] } } } }),
+        json!({ "type": "object", "properties": { "bad": { "type": "array", "maxItems": 0, "items": { "type": "string", "enum": ["a"] } } } }),
+        json!({ "type": "object", "properties": { "bad": { "type": "array", "items": { "type": "number" } } } }),
+        json!({ "type": "object", "properties": { "bad": { "type": "string", "oneOf": [{ "const": 1, "title": "One" }] } } }),
+        json!({ "type": "object", "properties": { "bad": { "type": "string", "oneOf": [{ "const": "" }] } } }),
+        json!({ "type": "object", "properties": { "bad": { "type": "string", "enum": [] } } }),
+    ];
+    for (index, schema) in schemas.into_iter().enumerate() {
+        send(
+            &mut h,
+            form(&format!("req-bad-{index}"), "Fill this", schema),
+        );
+        let ask = permission(&mut h.event_rx).await;
+        assert_eq!(ask.detail["tool"], "mcp_elicitation");
+        ask.reply.send(Verdict::Deny("no".into())).unwrap();
+        assert_action(&mut h.reader, "decline").await;
+    }
+    send(&mut h, done());
+    assert_eq!(h.handle.await.unwrap().0, End::Finished);
+}
+
 #[test]
 fn prompt_echo_records_the_prompt_uuid_as_the_run_turn() {
     let mut mapper = StreamMapper::answering("u-1");
