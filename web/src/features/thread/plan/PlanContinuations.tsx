@@ -38,6 +38,19 @@ function Links({ threadId, current, canWrite, onNavigate, source, projectName }:
   const [created, setCreated] = useState<SessionPlanContinuation | null>(null);
   const [failure, setFailure] = useState("");
   const pending = useRef(false);
+  const dismiss = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    // Creation disables or replaces the focused submit button. Keep keyboard users
+    // inside the preview without moving focus from a control they chose while waiting.
+    const button = dismiss.current;
+    if (saving || !(created || failure) || !button) return;
+    const dialog = button.closest("dialog[open]");
+    const active = document.activeElement;
+    // WebKit can still report the disabled Create button before moving focus to body.
+    if (dialog && (active === document.body || active === dialog || dialog.contains(active) && active?.matches(":disabled"))) {
+      button.focus();
+    }
+  }, [created, failure, saving]);
   const opener = useRef<{ button: HTMLButtonElement; parent: HTMLDialogElement | null } | null>(null);
   useLayoutEffect(() => {
     if (preview || !opener.current) return;
@@ -96,9 +109,9 @@ function Links({ threadId, current, canWrite, onNavigate, source, projectName }:
       </div>;
     })}
     {preview && eligible && plan && <Dialog className="session-plan" title="Continue in new session" busy={saving} onClose={close}
-      footer={created ? <><Button onClick={close}>Done</Button>
+      footer={created ? <><Button ref={dismiss} onClick={close}>Done</Button>
         <OpenSession sourceId={threadId} id={created.target_thread_id} projectId={source.project_id} onNavigate={onNavigate} receipt /></>
-        : <><Button disabled={saving} data-dialog-focus onClick={close}>Cancel</Button>
+        : <><Button ref={dismiss} disabled={saving} data-dialog-focus onClick={close}>Cancel</Button>
           <Button tone="primary" busy={saving} disabled={Boolean(failure) || exists} onClick={() => void create()}>Create linked session</Button></>}>
       {created ? <p role="status">Linked session created. No work started.</p> : <>
         <strong>{plan.title} · Revision {revision}</strong>

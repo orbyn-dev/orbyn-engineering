@@ -23,6 +23,7 @@ test("a linked continuation preserves progress and the unsent source draft witho
   expect(writes).toEqual([]);
   await preview.getByRole("button", { name: "Create linked session" }).click();
   await expect(preview).toContainText("No work started");
+  await expect(preview.getByRole("button", { name: "Done" })).toBeFocused();
   await expect(page).toHaveURL(/#\/threads\/t-done$/);
   await preview.getByRole("button", { name: "Open linked session" }).click();
   await expect(page).toHaveURL(/#\/threads\/t-\d+$/);
@@ -85,4 +86,32 @@ test("a 375px continuation preview fits and Cancel restores focus without touchi
   await expect(message).toHaveValue(draft);
   await expect(page).toHaveURL(/#\/threads\/t-done$/);
   expect(writes).toEqual([]);
+});
+
+test("a refused continuation keeps keyboard focus in the preview without a second write", async ({ page, browserName }) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto("/__mock/scenario/invoice-plan?to=/%23/threads/t-done");
+  let attempts = 0;
+  await page.route("**/session-plan/continue", async (route) => {
+    attempts++;
+    await route.fulfill({ status: 409, json: { code: "session_plan_conflict", message: "Changed" } });
+  });
+  await page.getByRole("button", { name: "Thread menu", exact: true }).press("Enter");
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).press("Enter");
+  await page.getByRole("button", { name: "Continue in new session…" }).press("Enter");
+  const preview = page.getByRole("dialog", { name: "Continue in new session", exact: true });
+  const cancel = preview.getByRole("button", { name: "Cancel" });
+  const create = preview.getByRole("button", { name: "Create linked session" });
+  await expect(cancel).toBeFocused();
+  // macOS WebKit uses Option+Tab to include buttons in keyboard navigation.
+  await page.keyboard.press(browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab");
+  await expect(create).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(preview.getByRole("alert")).toContainText("The plan or linked session changed");
+  await expect(create).toBeDisabled();
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(preview).toBeHidden();
+  await expect(page).toHaveURL(/#\/threads\/t-done$/);
+  expect(attempts).toBe(1);
 });
