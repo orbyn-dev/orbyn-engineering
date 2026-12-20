@@ -272,7 +272,7 @@ export function Composer({
             runId={runId}
             stoppedRun={stoppedRun}
             queued={queue.data ?? []}
-            draft={draft}
+            side={side}
             stashes={stashes}
             stashOpen={stashOpen}
             limitsOpen={limitsOpen}
@@ -281,7 +281,13 @@ export function Composer({
             crewSetupBanner={crew.setupBanner}
             crewReplyBanner={crew.replyBanner}
             onReloadQueue={reloadQueue}
-            onEditQueued={(nextDraft) => setDraft(thread.id, nextDraft)}
+            onQueueSaved={(saved) => {
+              const current = queue.data;
+              if (current?.some((item) => item.id === saved.id)) {
+                queue.setData(current.map((item) => item.id === saved.id ? { ...item, prompt: saved.prompt } : item));
+              }
+            }}
+            onQueueClose={() => field.current?.focus()}
             onCloseLimits={() => setLimitsOpen(false)}
             onRestoreStash={restoreStash}
             onDeleteStash={dropStash}

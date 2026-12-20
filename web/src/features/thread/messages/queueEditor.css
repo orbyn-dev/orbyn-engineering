@@ -1,0 +1,10 @@
+.composer .queue-row textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+.composer .queue-row textarea:focus-visible {
+  outline: 2px solid var(--color-focus);
+}
