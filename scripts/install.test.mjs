@@ -12,6 +12,7 @@ import { machine, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { writeRuntimeArchive } from "./release/archive.mjs";
 import { packCli } from "./pack-cli.mjs";
 
 const scripts = dirname(fileURLToPath(import.meta.url));
@@ -129,6 +130,55 @@ test("the latest stable release installs and its launcher runs the command", { s
   }
   const output = await launch(result.home, "--version");
   assert.equal(output, windows ? process.version : "orbyn --version");
+});
+
+function stageBins(dir, ext = windows ? ".exe" : "") {
+  mkdirSync(dir, { recursive: true });
+  for (const name of ["orbyn", "orbynd"]) writeFileSync(join(dir, name + ext), "fixture", { mode: 0o755 });
+}
+
+test("CLI packaging refuses missing or empty UI before writing a release", async () => {
+  const build = mkdtempSync(join(root, "partial-"));
+  const [out, binaries] = [join(build, "out"), join(build, "bin")];
+  stageBins(binaries);
+  for (const empty of [false, true]) {
+    if (empty) { mkdirSync(join(build, "ui")); writeFileSync(join(build, "ui", "index.html"), ""); }
+    await assert.rejects(packCli({ target, binaries, build, out }), /index\.html/);
+    assert.ok(!existsSync(out));
+  }
+});
+
+test("CLI packaging refuses a symlinked UI entry before writing a release", { skip: windows && "file symlinks require elevation on Windows" }, async () => {
+  const build = mkdtempSync(join(root, "symlink-"));
+  const [out, binaries] = [join(build, "out"), join(build, "bin")];
+  stageBins(binaries, "");
+  mkdirSync(join(build, "ui"));
+  writeFileSync(join(build, "ui", "target.html"), "<!doctype html>");
+  symlinkSync("target.html", join(build, "ui", "index.html"));
+  await assert.rejects(packCli({ target, binaries, build, out }), /index\.html/);
+  assert.ok(!existsSync(out));
+});
+
+test("a checked archive with missing or empty UI preserves the working command", { skip }, async () => {
+  const first = await install();
+  assert.equal(first.status, 0, first.stderr);
+  const stage = mkdtempSync(join(root, "partial-"));
+  stageBins(stage);
+  const original = serveDir;
+  serveDir = mkdtempSync(join(root, "incomplete-"));
+  try {
+    const file = join(serveDir, basename(archive));
+    for (const empty of [false, true]) {
+      if (empty) { mkdirSync(join(stage, "ui")); writeFileSync(join(stage, "ui", "index.html"), ""); }
+      const { sha256 } = await writeRuntimeArchive(stage, file);
+      writeFileSync(file + ".sha256", sha256 + "  " + basename(file) + "\n");
+      const failed = await runIn(first.home, first.env);
+      assert.notEqual(failed.status, 0);
+      assert.match(failed.stderr, /index\.html/);
+      assert.equal(readFileSync(join(first.env.ORBYN_HOME, "cli", "ui", "index.html"), "utf8"), "<!doctype html>");
+      assert.equal(await launch(first.home, "--version"), windows ? process.version : "orbyn --version");
+    }
+  } finally { serveDir = original; }
 });
 
 test("the Windows launcher preserves Unicode paths, arguments, exit status and code page", { skip: !windows }, async () => {
@@ -400,12 +450,18 @@ function serveArchive(entries) {
       "import io, json, sys, tarfile",
       "spec = json.loads(sys.argv[1])",
       "with tarfile.open(spec['file'], 'w:gz') as tar:",
-      "    for name, mode in spec['entries']:",
-      "        data = b'#!/bin/sh\\necho x\\n'",
+      "    for entry in spec['entries']:",
+      "        name, mode = entry[0], entry[1]",
       "        info = tarfile.TarInfo(name)",
-      "        info.size = len(data)",
-      "        info.mode = mode",
-      "        tar.addfile(info, io.BytesIO(data))",
+      "        if len(entry) > 2:",
+      "            info.type = tarfile.SYMTYPE",
+      "            info.linkname = entry[2]",
+      "            tar.addfile(info)",
+      "        else:",
+      "            data = b'#!/bin/sh\\necho x\\n'",
+      "            info.size = len(data)",
+      "            info.mode = mode",
+      "            tar.addfile(info, io.BytesIO(data))",
     ].join("\n"),
     spec,
   ]);
@@ -429,6 +485,20 @@ test("an archive without orbynd installs nothing and keeps the earlier install",
   } finally {
     serveDir = real;
   }
+});
+
+test("an archive with a symlinked ui/index.html installs nothing and keeps the earlier install", { skip: unixOnly }, async () => {
+  const first = await install();
+  assert.equal(first.status, 0, first.stderr);
+  const real = serveDir;
+  serveDir = serveArchive([["./orbyn", 0o755], ["./orbynd", 0o755], ["./ui/target.html", 0o644], ["./ui/index.html", 0o777, "target.html"]]);
+  try {
+    const second = await runIn(first.home, first.env);
+    assert.notEqual(second.status, 0);
+    assert.match(second.stderr, /index\.html/);
+    assert.equal(readFileSync(join(first.env.ORBYN_HOME, "cli", "ui", "index.html"), "utf8"), "<!doctype html>");
+    assert.equal(await launch(first.home, "--version"), "orbyn --version");
+  } finally { serveDir = real; }
 });
 
 test("an archive that names paths outside its folder writes nothing outside it", { skip: unixOnly }, async () => {

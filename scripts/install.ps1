@@ -81,6 +81,11 @@ try {
   if (-not (Test-Path (Join-Path $cli "orbyn.exe")) -or -not (Test-Path (Join-Path $cli "orbynd.exe"))) {
     Fail "$asset does not hold orbyn.exe and orbynd.exe; nothing was installed."
   }
+  $index = Join-Path $cli "ui/index.html"
+  $indexItem = if (Test-Path -LiteralPath $index -PathType Leaf) { Get-Item -LiteralPath $index -Force }
+  if (-not $indexItem -or $indexItem.LinkType -or ($indexItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $indexItem.Length -eq 0) {
+    Fail "$asset needs a nonempty ui/index.html. Nothing was installed."
+  }
   New-Item -ItemType Directory -Force -Path $home_, $bin | Out-Null
   $installed = Join-Path $home_ "cli"
   $old = Join-Path $home_ "cli.old"

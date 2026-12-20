@@ -88,6 +88,8 @@ mkdir -p "$work/cli"
 tar -xzf "$work/$asset" -C "$work/cli"
 [ -x "$work/cli/orbyn" ] && [ -x "$work/cli/orbynd" ] ||
   fail "$asset does not hold orbyn and orbynd; nothing was installed."
+[ ! -L "$work/cli/ui/index.html" ] && [ -f "$work/cli/ui/index.html" ] && [ -s "$work/cli/ui/index.html" ] ||
+  fail "$asset needs a nonempty ui/index.html. Nothing was installed."
 mkdir -p "$home" "$bin"
 # Neither the launcher nor its temporary file can move with the package.
 bin_path="$(CDPATH= cd -P "$bin" && pwd -P)"
