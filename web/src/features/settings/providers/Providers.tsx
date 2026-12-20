@@ -22,6 +22,7 @@ import { followEngineUpdates } from "./engineUpdates";
 import { skippedNoInstaller, UpdateAllFacts, UpdateAllView } from "./UpdateAll";
 import { EngineHostGroup } from "../engineHost/HostGroup";
 import { KeyStorageGroup } from "../engineHost/KeyStorage";
+import { HarnessConnectionsSection } from "./harness/HarnessConnectionsSection";
 
 const POLL_WHILE_UPDATING_MS = 1500;
 
@@ -249,14 +250,17 @@ export function ProvidersSection() {
       ) : !engines.data ? (
         <Loading label="Loading providers" />
       ) : engines.data.length === 0 && !store.instances.some((entry) => entry.driver === "_local_acp") ? (
-        <div className="empty">
-          <h4 className="empty-title">No providers yet</h4>
-          <p>Add an agent installation to start threads.</p>
-          <span className="set-tools">
-            <NativeButton variant="primary" size="sm" onClick={() => openView({ page: "add-provider" })}>Add provider</NativeButton>
-            <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>ACP registry</NativeButton>
-          </span>
-        </div>
+        <>
+          <div className="empty">
+            <h4 className="empty-title">No providers yet</h4>
+            <p>Add an agent installation to start threads.</p>
+            <span className="set-tools">
+              <NativeButton variant="primary" size="sm" onClick={() => openView({ page: "add-provider" })}>Add provider</NativeButton>
+              <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>ACP registry</NativeButton>
+            </span>
+          </div>
+          <HarnessConnectionsSection offline={offline} />
+        </>
       ) : (
         <ProviderWorkspace
           engines={engines.data}
@@ -277,17 +281,20 @@ export function ProvidersSection() {
             });
           }}
           footer={(
-            <AdvancedGroup id="providers-advanced" label="Advanced" summary="History import, ACP registry, engine host, and key storage">
-              <SettingRow title="Agent history import" description="Import past local agent sessions without changing original files.">
-                <NativeButton size="sm" onClick={() => openView({ page: "history" })}>Import…</NativeButton>
-              </SettingRow>
-              <NativeSessionsRow engines={engines.data} onReview={() => openView({ page: "history" })} />
-              <SettingRow title="ACP registry" description="Install extra agents that support the Agent Client Protocol.">
-                <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>Browse</NativeButton>
-              </SettingRow>
-              <EngineHostGroup />
-              <KeyStorageGroup />
-            </AdvancedGroup>
+            <>
+              <HarnessConnectionsSection offline={offline} />
+              <AdvancedGroup id="providers-advanced" label="Advanced" summary="History import, ACP registry, engine host, and key storage">
+                <SettingRow title="Agent history import" description="Import past local agent sessions without changing original files.">
+                  <NativeButton size="sm" onClick={() => openView({ page: "history" })}>Import…</NativeButton>
+                </SettingRow>
+                <NativeSessionsRow engines={engines.data} onReview={() => openView({ page: "history" })} />
+                <SettingRow title="ACP registry" description="Install extra agents that support the Agent Client Protocol.">
+                  <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>Browse</NativeButton>
+                </SettingRow>
+                <EngineHostGroup />
+                <KeyStorageGroup />
+              </AdvancedGroup>
+            </>
           )}
         />
       )}
