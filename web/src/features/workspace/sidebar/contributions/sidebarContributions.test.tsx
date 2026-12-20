@@ -77,4 +77,23 @@ describe("sidebar work & palette contributions", () => {
     render(<CommandPalette start="root" onClose={() => undefined} />);
     await readLabels();
   });
+
+  it("adds Usage, Skills, Memory and Security review to Work after Plugins in order and marks the current route", async () => {
+    const cases = [
+      ["Usage", { name: "usage" }, "#/usage"],
+      ["Skills", { name: "skills" }, "#/skills"],
+      ["Memory", { name: "memory" }, "#/memory"],
+      ["Security review", { name: "security-review" }, "#/security-review"],
+    ] as const;
+    for (const [label, route, href] of cases) {
+      const view = render(<div className="sidebar-ws-list"><SidebarWorkLinks route={route} /></div>);
+      await waitSettled();
+      const labels = [...view.container.querySelectorAll("a.nav-row .nav-row-label")].map((node) => node.textContent);
+      expect(labels.slice(-4)).toEqual(["Usage", "Skills", "Memory", "Security review"]);
+      const link = screen.getByRole("link", { name: label });
+      expect(link).toHaveAttribute("href", href);
+      expect(link).toHaveAttribute("aria-current", "page");
+      view.unmount();
+    }
+  });
 });
