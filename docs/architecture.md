@@ -18,13 +18,14 @@ credentials.
 | Code Mode sandbox | `crates/orbyn-code-sandbox` | QuickJS script executor and TypeScript type-stripper for Code Mode |
 | Streaming voice | `crates/orbyn-voice` | Offline voice pipeline: `cpal` capture, `EnergyVad` fallback, session state machine, SHA-256 model manifest resolution, and `sherpa-onnx` / macOS `SpeechAnalyzer` ASR adapters (native runtime bindings stubbed to `RuntimeUnavailable`) |
 | Native computer control | `crates/orbyn-computer` | Native macOS and Windows screenshot, Accessibility/UI Automation inspection, and input execution primitives |
+| Model harness | `crates/orbyn-harness` | Pure, acyclic first-party model turn loop and frozen `HarnessEvent` stream behind `EngineDriver` |
 | Core | `crates/orbyn-core` | Run lifecycle, policy, audit, skills, engines, git, crew, plugins hub and computer gateway, in the capability groups its [README](../crates/orbyn-core/README.md#groups) lists; re-exports `store`, `host`, `util` |
 | Service | `crates/orbynd` | HTTP/SSE/WebSocket transport, static UI, access control, CLI entry point |
 | Workspace | `crates/orbyn-core` `project::workspace`, `project::projects` | Library checkout, target boundaries, library updates, project intake |
 | UI | `web` | Task flows only; it holds no authority and no lifecycle rules |
 | Desktop shell | `desktop/src-tauri` (and opt-in `desktop/src-gpui`) | Spawns `orbynd`, loads stable bundled UI assets, tray, app updates and what only the OS can do |
 
-Dependency direction: `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-util, orbyn-code-sandbox, orbyn-voice, orbyn-computer, orbyn-contracts}`,
+Dependency direction: `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-util, orbyn-code-sandbox, orbyn-voice, orbyn-computer, orbyn-harness, orbyn-contracts}`,
 `{orbyn-store, orbyn-host} -> {orbyn-util, orbyn-contracts}`, and `orbyn-util -> orbyn-contracts`. The UI depends
 only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs.
 
