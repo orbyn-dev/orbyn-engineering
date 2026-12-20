@@ -68,7 +68,8 @@ test("a waiting terminal is one Inbox row that opens its thread, writes nothing 
     await expect(row.getByRole("button")).toHaveText(["Open terminal", "Dismiss"]);
     await expect(row.getByRole("button", { name: /^(Answer|Yes|No)\b/ })).toHaveCount(0);
     await expect(page.getByRole("group", { name: "Filter the inbox" }).getByRole("button")).toHaveText(["Needs you 1"]);
-    await expect(page.getByLabel("1 thing waits for you")).toBeVisible();
+    const inbox = page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: /^Inbox\b/ });
+    await expect(inbox.getByLabel("1 thing waits for you")).toBeVisible();
 
     // Open terminal goes to the thread and writes nothing: no answer or input request leaves the window, and the item is unchanged.
     const writes: string[] = [];
@@ -88,7 +89,8 @@ test("a waiting terminal is one Inbox row that opens its thread, writes nothing 
     await expect(row).toHaveCount(1);
     await row.getByRole("button", { name: /^Dismiss/ }).click();
     await expect(row).toHaveCount(0);
-    await expect(page.getByLabel(/wait.* for you/)).toHaveCount(0);
+    await expect(inbox).toHaveAccessibleName("Inbox");
+    await expect(inbox.getByLabel(/^\d+ things? waits? for you$/)).toHaveCount(0);
     expect(writes).toEqual([]);
     expect((await service.api<{ items: unknown[] }>("GET", `/api/threads/${thread.id}/terminal-attention`)).items).toHaveLength(1);
   } finally {
