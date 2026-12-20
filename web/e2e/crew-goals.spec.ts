@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readinessFor } from "../mock/api/readiness";
 import type { EngineStatus } from "../src/generated/EngineStatus";
 import type { ProjectCrewProfile } from "../src/generated/ProjectCrewProfile";
 import type { ThreadBotsResponse } from "../src/generated/ThreadBotsResponse";
@@ -10,6 +11,13 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function connectCodex(page: Page) {
+  await page.route("**/api/engines/codex/readiness*", async (route) => {
+    const response = await route.fetch({ url: new URL("/api/engines", route.request().url()).href });
+    const engines: EngineStatus[] = await response.json();
+    const codex = engines.find((engine) => engine.id === "codex");
+    if (!codex) throw new Error("Missing Codex fixture");
+    await route.fulfill({ json: readinessFor({ ...codex, auth: "logged_in" }, new Date().toISOString()) });
+  });
   await page.route("**/api/engines", async (route) => {
     const response = await route.fetch();
     const engines: EngineStatus[] = await response.json();
@@ -73,9 +81,10 @@ for (const width of [320, 1440]) {
     const roles = page.getByRole("region", { name: "Role mapping" });
     const add = roles.getByRole("button", { name: "Add missing roles" });
     const qa = roles.getByRole("textbox", { name: "Role name for QA" });
-    await expect(roles).toContainText("1 isolated Builder · Codex Reviewer configured");
-    await expect(roles).toContainText("Add Codex QA for Crew goals.");
-    await expect(roles).toContainText("The lead adds temporary Builders as needed, up to 4 bots total.");
+    await expect(roles.getByText("Missing for Crew goals: Codex QA", { exact: true })).toBeVisible();
+    await expect(roles.getByLabel("Isolated worktree for Builder")).toBeChecked();
+    await expect(roles.getByRole("button", { name: "Reviewer model" })).toHaveAttribute("data-provider", "Codex");
+    await expect(page.getByRole("group", { name: "Max parallel bots" })).toContainText("4");
     await expect(add).toBeEnabled();
     await page.evaluate(async () => { await document.fonts.ready; });
     const bounds = await roles.evaluate((card) => {
@@ -95,7 +104,7 @@ for (const width of [320, 1440]) {
     await add.press("Enter");
     await expect(qa).toBeFocused();
     await expect(qa).toBeInViewport();
-    await expect(roles.getByRole("status")).toHaveText("Added QA. Review the roles, then save team setup.");
+    await expect(roles.getByRole("status").filter({ hasText: /^Added QA/ })).toHaveText("Added QA. Review the roles, then save team setup.");
     await expect(qa).toHaveCount(1);
     await expect(roles.getByRole("textbox", { name: /Role name for Builder/ })).toHaveCount(1);
     await expect(roles.getByRole("textbox", { name: /Role name for Reviewer/ })).toHaveCount(1);
@@ -104,7 +113,7 @@ for (const width of [320, 1440]) {
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(page).toHaveURL(/#\/crew\/team$/);
     await page.goBack();
-    await expect(roles).toContainText("1 isolated Builder · Codex Reviewer configured");
+    await expect(roles.getByText("Missing for Crew goals: Codex QA", { exact: true })).toBeVisible();
     await expect(add).toBeEnabled();
     await expect(qa).toHaveCount(0);
     expect(writes).toEqual([]);
@@ -167,7 +176,7 @@ test("A failed team save keeps the draft and retries only on request", async ({ 
   });
   await page.goto("/__mock/scenario/crew-goals?to=/%23/crew/setup?project=p-app");
   const roles = page.getByRole("region", { name: "Role mapping" });
-  await expect(roles).toContainText("Add Codex QA and Codex Reviewer for Crew goals.");
+  await expect(roles).toContainText("Missing for Crew goals: Codex QA and Codex Reviewer");
   await roles.getByRole("button", { name: "Add missing roles" }).click();
   const qa = roles.getByRole("textbox", { name: "Role name for QA" });
   await expect(qa).toBeFocused();
