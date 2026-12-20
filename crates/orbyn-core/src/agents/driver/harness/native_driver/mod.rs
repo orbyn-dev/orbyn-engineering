@@ -1,0 +1,366 @@
+//! Opt-in built-in read-only `EngineDriver` backed by `orbyn-harness` and
+//! `OpenAiChatTransport` over a trusted local loopback endpoint.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use orbyn_contracts::{AuthState, EngineCapabilities, EngineTier, ModelInfo};
+use orbyn_harness::{
+    AdmittedProviderPlan, AuthMode, CapabilitySnapshot, HarnessEvent, HostPort, ModelTransport,
+    NoToolsHost, ProviderProfile, ProviderProtocol, ProviderValidationError, ToolDefinition,
+    TurnLimits, TurnOutcome, VerificationState, is_loopback_route, normalize_and_validate_route,
+    run_turn_with_host,
+};
+use serde_json::json;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use crate::agents::driver::harness::credentials::MemoryHarnessCredentialResolver;
+use crate::agents::driver::harness::host_port::ReadOnlyHostPort;
+use crate::agents::driver::harness::transport::OpenAiChatTransport;
+use crate::agents::driver::harness::{map_harness_events, translate_run_spec};
+use crate::agents::driver::{
+    EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, ModelCatalog,
+    RunHandle, RunSpec,
+};
+use crate::error::{CoreError, Result};
+use crate::store::Store;
+
+/// Engine identifier for the opt-in read-only Orbyn Harness beta driver.
+pub const ORBYN_HARNESS_ENGINE_ID: &str = "orbyn-harness";
+
+/// Runtime configuration for the opt-in read-only Orbyn Harness beta driver.
+///
+/// Disabled by default (`EngineConfig::harness_readonly_beta == None`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrbynHarnessConfig {
+    /// Trusted loopback OpenAI Chat Completions endpoint URL
+    /// (for example `http://127.0.0.1:8080/v1/chat/completions`).
+    pub endpoint_url: String,
+    /// Model identifier sent to the local endpoint.
+    pub model_id: String,
+    /// Whether read-only tool calling (`read_file` only) is verified and enabled.
+    pub tools_verified: bool,
+}
+
+impl OrbynHarnessConfig {
+    /// Creates a read-only beta config for a trusted local endpoint and model.
+    pub fn new(endpoint_url: impl Into<String>, model_id: impl Into<String>) -> Self {
+        Self {
+            endpoint_url: endpoint_url.into(),
+            model_id: model_id.into(),
+            tools_verified: true,
+        }
+    }
+
+    /// Sets whether the read-only `read_file` tool is enabled for this endpoint.
+    pub fn with_tools_verified(mut self, tools_verified: bool) -> Self {
+        self.tools_verified = tools_verified;
+        self
+    }
+
+    /// Validates the endpoint URL, loopback trust boundary, and model ID,
+    /// returning the normalized [`ProviderProfile`] pinned for run admission.
+    pub fn validate(&self) -> std::result::Result<ProviderProfile, ProviderValidationError> {
+        let model_id = self.model_id.trim();
+        if model_id.is_empty() || model_id.chars().any(char::is_control) {
+            return Err(ProviderValidationError::EmptyModelId);
+        }
+
+        let normalized_route = normalize_and_validate_route(&self.endpoint_url, true)?;
+        if !is_loopback_route(&normalized_route) {
+            return Err(ProviderValidationError::UntrustedNoKeyAuth);
+        }
+
+        let (verification, capabilities) = if self.tools_verified {
+            (
+                VerificationState::ToolsVerified,
+                CapabilitySnapshot {
+                    declared_tools: true,
+                    observed_tools: Some(true),
+                    declared_streaming: true,
+                    observed_streaming: Some(true),
+                    max_context_tokens: None,
+                    version: 1,
+                },
+            )
+        } else {
+            (
+                VerificationState::TextVerified,
+                CapabilitySnapshot {
+                    declared_tools: false,
+                    observed_tools: None,
+                    declared_streaming: true,
+                    observed_streaming: Some(true),
+                    max_context_tokens: None,
+                    version: 1,
+                },
+            )
+        };
+
+        let profile = ProviderProfile {
+            profile_id: ORBYN_HARNESS_ENGINE_ID.to_owned(),
+            revision: 1,
+            name: "Orbyn Harness (Read-only Beta)".to_owned(),
+            protocol: ProviderProtocol::OpenAiChatCompletions,
+            base_url: self.endpoint_url.trim().to_owned(),
+            normalized_route,
+            auth_mode: AuthMode::NoneLocalTrusted,
+            credential_ref: None,
+            model_id: model_id.to_owned(),
+            capabilities,
+            verification,
+            explicit_local_trust: true,
+        };
+
+        let _ = AdmittedProviderPlan::from_profile(
+            &profile,
+            model_id,
+            usize::from(self.tools_verified),
+        )?;
+        Ok(profile)
+    }
+}
+
+/// Returns the sole tool definition advertised by the read-only beta harness: `read_file`.
+pub fn read_file_tool_definition() -> ToolDefinition {
+    ToolDefinition {
+        name: "read_file".into(),
+        description: "Read a UTF-8 text file inside the project checkout (read-only).".into(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Relative path to the file inside the project checkout."
+                }
+            },
+            "required": ["path"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+/// Opt-in built-in read-only `EngineDriver` running `orbyn-harness` against a
+/// validated local loopback OpenAI Chat Completions endpoint.
+pub struct OrbynHarnessDriver {
+    config: OrbynHarnessConfig,
+    profile: ProviderProfile,
+    store: Arc<Store>,
+    limits: TurnLimits,
+}
+
+impl OrbynHarnessDriver {
+    /// Validates `config` and builds a read-only beta harness driver.
+    pub fn new(
+        config: OrbynHarnessConfig,
+        store: Arc<Store>,
+    ) -> std::result::Result<Self, ProviderValidationError> {
+        let profile = config.validate()?;
+        Ok(Self {
+            config,
+            profile,
+            store,
+            limits: TurnLimits::default(),
+        })
+    }
+
+    /// Overrides the finite `TurnLimits` passed to `orbyn-harness::run_turn_with_host`.
+    pub fn with_limits(mut self, limits: TurnLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Returns the validated configuration for this driver.
+    pub fn config(&self) -> &OrbynHarnessConfig {
+        &self.config
+    }
+
+    fn scrub_internal_endpoint(&self, text: &str) -> String {
+        let scrubbed = text.replace(&self.profile.normalized_route, "[local-endpoint]");
+        scrubbed.replace(self.config.endpoint_url.trim(), "[local-endpoint]")
+    }
+}
+
+#[async_trait]
+impl EngineDriver for OrbynHarnessDriver {
+    fn descriptor(&self) -> EngineDescriptor {
+        EngineDescriptor {
+            id: ORBYN_HARNESS_ENGINE_ID.into(),
+            name: "Orbyn Harness (Read-only Beta)".into(),
+            tier: EngineTier::Native,
+            capabilities: EngineCapabilities {
+                streaming: true,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn start_dir(&self, _root: &Path, checkout: &Path, _session: Option<&str>) -> Option<PathBuf> {
+        Some(checkout.to_path_buf())
+    }
+
+    async fn probe(&self) -> EngineProbe {
+        EngineProbe {
+            path: Some(PathBuf::from("orbyn-harness")),
+            version: Some("read-only beta".into()),
+            auth: Some(AuthState::NotApplicable),
+            ..EngineProbe::default()
+        }
+    }
+
+    async fn models(&self) -> Result<Option<ModelCatalog>> {
+        Ok(Some(ModelCatalog::engine(vec![ModelInfo {
+            id: self.profile.model_id.clone(),
+            label: self.profile.model_id.clone(),
+            description: Some("Orbyn Harness read-only beta local model".into()),
+            is_default: true,
+            custom: false,
+            options: Vec::new(),
+            input_modalities: vec!["text".into()],
+            context_window: None,
+            supports_tools: Some(self.config.tools_verified),
+            upgrade: None,
+        }])))
+    }
+
+    async fn start_run(
+        &self,
+        spec: RunSpec,
+        events: mpsc::Sender<EngineEvent>,
+    ) -> Result<RunHandle> {
+        let tools = if self.config.tools_verified {
+            vec![read_file_tool_definition()]
+        } else {
+            Vec::new()
+        };
+        let plan =
+            AdmittedProviderPlan::from_profile(&self.profile, &self.profile.model_id, tools.len())
+                .map_err(|err| {
+                    CoreError::Invalid(self.scrub_internal_endpoint(&err.to_string()))
+                })?;
+
+        let credentials = Arc::new(MemoryHarnessCredentialResolver::new());
+        let transport: Arc<dyn ModelTransport> = Arc::new(
+            OpenAiChatTransport::new(plan, credentials, tools).map_err(|err| {
+                CoreError::Invalid(self.scrub_internal_endpoint(&err.to_string()))
+            })?,
+        );
+
+        let mut input = translate_run_spec(&spec, self.limits.clone());
+        input.model = Some(self.profile.model_id.clone());
+
+        let host: Arc<dyn HostPort> = if !self.config.tools_verified {
+            Arc::new(NoToolsHost)
+        } else {
+            match self.store.thread(&spec.thread_id) {
+                Ok(thread) => Arc::new(ReadOnlyHostPort::new(
+                    Arc::clone(&self.store),
+                    thread.project_id,
+                    spec.run_id.clone(),
+                    spec.thread_id.clone(),
+                    spec.checkout.clone(),
+                )),
+                Err(_) => Arc::new(NoToolsHost),
+            }
+        };
+
+        let cancel = CancellationToken::new();
+        let task_cancel = cancel.clone();
+        let run_id = spec.run_id.clone();
+        let normalized_route = self.profile.normalized_route.clone();
+        let endpoint_url = self.config.endpoint_url.trim().to_owned();
+        let channel_cap = input.limits.stream_channel_capacity.max(1);
+
+        let task = tokio::spawn(async move {
+            let (harness_tx, mut harness_rx) = mpsc::channel::<HarnessEvent>(channel_cap);
+            let loop_cancel = task_cancel.clone();
+            let mut loop_task = tokio::spawn(run_turn_with_host(
+                input,
+                transport,
+                host,
+                harness_tx,
+                loop_cancel,
+            ));
+            let mut terminal_sent = false;
+
+            loop {
+                let next = tokio::select! {
+                    biased;
+                    _ = task_cancel.cancelled() => {
+                        loop_task.abort();
+                        if !terminal_sent {
+                            let _ = events
+                                .send(EngineEvent::Finished(EngineOutcome::Cancelled))
+                                .await;
+                        }
+                        return;
+                    }
+                    event = harness_rx.recv() => event,
+                };
+
+                let Some(event) = next else {
+                    break;
+                };
+
+                let event = match event {
+                    HarnessEvent::Finished(TurnOutcome::Failed(message)) => {
+                        let cleaned = message
+                            .replace(&normalized_route, "[local-endpoint]")
+                            .replace(&endpoint_url, "[local-endpoint]");
+                        HarnessEvent::Finished(TurnOutcome::Failed(cleaned))
+                    }
+                    other => other,
+                };
+
+                let is_terminal = matches!(event, HarnessEvent::Finished(_));
+                for mapped in map_harness_events(&run_id, event) {
+                    tokio::select! {
+                        biased;
+                        _ = task_cancel.cancelled() => {
+                            loop_task.abort();
+                            if !terminal_sent {
+                                let _ = events
+                                    .send(EngineEvent::Finished(EngineOutcome::Cancelled))
+                                    .await;
+                            }
+                            return;
+                        }
+                        sent = events.send(mapped) => {
+                            if sent.is_err() {
+                                task_cancel.cancel();
+                                loop_task.abort();
+                                return;
+                            }
+                        }
+                    }
+                }
+                if is_terminal {
+                    terminal_sent = true;
+                    break;
+                }
+            }
+
+            let _ = (&mut loop_task).await;
+            if !terminal_sent {
+                let outcome = if task_cancel.is_cancelled() {
+                    EngineOutcome::Cancelled
+                } else {
+                    EngineOutcome::Failed("harness loop exited without a terminal event".into())
+                };
+                let _ = events.send(EngineEvent::Finished(outcome)).await;
+            }
+        });
+
+        Ok(RunHandle {
+            cancel,
+            task,
+            input: None,
+            control: None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

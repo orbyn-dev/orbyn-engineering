@@ -7,6 +7,7 @@ pub mod credentials;
 pub mod crew_delegation;
 pub mod custom_probe;
 pub mod edit_host;
+pub mod native_driver;
 pub mod profiles;
 pub mod qualification;
 pub mod receipts;
@@ -24,6 +25,9 @@ pub use edit_host::{
     ApprovalDecision, ApprovedEditHostPort, EditApprovalGate, EditError, EditGrantBinding,
     EditGrantToken, revert_approved_edit, sha256_hex,
 };
+pub use native_driver::{
+    ORBYN_HARNESS_ENGINE_ID, OrbynHarnessConfig, OrbynHarnessDriver, read_file_tool_definition,
+};
 pub use profiles::{ProfileError, ProviderProfileRegistry};
 pub use receipts::{StepReceiptCoordinator, canonical_request_digest, redact_and_bound_result};
 pub use responses_transport::{OpenAiResponsesTransport, ResponsesTransportError};
@@ -39,6 +43,11 @@ mod profile_tests;
 #[cfg(test)]
 mod receipt_tests;
 
+use orbyn_contracts::AgUiEvent;
+use orbyn_harness::{HarnessEvent, ToolOutcome, TurnInput, TurnLimits, TurnOutcome};
+
+use crate::agents::driver::{EngineEvent, EngineOutcome, RunSpec};
+
 #[cfg(any(test, feature = "harness-test-driver"))]
 use std::path::{Path, PathBuf};
 #[cfg(any(test, feature = "harness-test-driver"))]
@@ -47,21 +56,16 @@ use std::sync::Arc;
 #[cfg(any(test, feature = "harness-test-driver"))]
 use async_trait::async_trait;
 #[cfg(any(test, feature = "harness-test-driver"))]
-use orbyn_contracts::{AgUiEvent, AuthState, EngineCapabilities, EngineTier};
+use orbyn_contracts::{AuthState, EngineCapabilities, EngineTier};
 #[cfg(any(test, feature = "harness-test-driver"))]
-use orbyn_harness::{
-    HarnessEvent, HostPort, ModelTransport, NoToolsHost, ScriptedModel, ToolOutcome, TurnInput,
-    TurnLimits, TurnOutcome, run_turn_with_host,
-};
+use orbyn_harness::{HostPort, ModelTransport, NoToolsHost, ScriptedModel, run_turn_with_host};
 #[cfg(any(test, feature = "harness-test-driver"))]
 use tokio::sync::mpsc;
 #[cfg(any(test, feature = "harness-test-driver"))]
 use tokio_util::sync::CancellationToken;
 
 #[cfg(any(test, feature = "harness-test-driver"))]
-use crate::agents::driver::{
-    EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, RunHandle, RunSpec,
-};
+use crate::agents::driver::{EngineDescriptor, EngineDriver, EngineProbe, RunHandle};
 #[cfg(any(test, feature = "harness-test-driver"))]
 use crate::error::Result;
 #[cfg(any(test, feature = "harness-test-driver"))]
@@ -116,7 +120,6 @@ impl ScriptedHarnessDriver {
 ///
 /// Keeps `user_prompt` and `context` separate and excludes internal URLs,
 /// scratch paths, engine options, attachments, and confinement descriptors.
-#[cfg(any(test, feature = "harness-test-driver"))]
 pub fn translate_run_spec(spec: &RunSpec, limits: TurnLimits) -> TurnInput {
     TurnInput {
         run_id: spec.run_id.clone(),
@@ -129,7 +132,6 @@ pub fn translate_run_spec(spec: &RunSpec, limits: TurnLimits) -> TurnInput {
     }
 }
 
-#[cfg(any(test, feature = "harness-test-driver"))]
 fn format_tool_outcome(outcome: ToolOutcome) -> String {
     match outcome {
         ToolOutcome::Completed { content, .. } => content,
@@ -139,8 +141,7 @@ fn format_tool_outcome(outcome: ToolOutcome) -> String {
     }
 }
 
-#[cfg(any(test, feature = "harness-test-driver"))]
-fn map_harness_events(run_id: &str, event: HarnessEvent) -> Vec<EngineEvent> {
+pub(crate) fn map_harness_events(run_id: &str, event: HarnessEvent) -> Vec<EngineEvent> {
     match event {
         HarnessEvent::TextStart { message_id } => {
             vec![EngineEvent::Agui(AgUiEvent::TextMessageStart {
