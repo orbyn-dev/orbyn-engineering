@@ -324,7 +324,7 @@ test("a landed merge whose branch then fails the repository's check is one item 
   await mergeRow.getByRole("button", { name: "Open in Activity" }).click();
   await expect
     .poll(() => decodeURIComponent(new URL(page.url()).hash))
-    .toBe(`#/crew/activity?filter=reviewer&task=${mergeTask}`);
+    .toBe(`#/crew/activity?filter=reviewer&task=${mergeTask}&project=${projectId}`);
   await expect(
     page.locator('section[aria-label="Reviewer ledger"]'),
   ).toBeVisible({ timeout: PAGE_READY });
@@ -451,7 +451,7 @@ test("a worker waiting on a check only the person can make shows Waiting on you 
   await checkRow.getByRole("button", { name: /^Open the check/ }).click();
   await expect
     .poll(() => decodeURIComponent(new URL(page.url()).hash))
-    .toBe(`#/crew/activity?task=${askTask}`);
+    .toBe(`#/crew/activity?task=${askTask}&project=${projectId}`);
   const checkDrawer = page.getByRole("dialog", { name: ASK_OUTCOME });
   await expect(checkDrawer).toBeVisible({ timeout: PAGE_READY });
   await expect(
