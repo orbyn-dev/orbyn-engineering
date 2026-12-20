@@ -49,9 +49,15 @@ test("mark unread, auto-settle choice and the copy menu act on the thread", asyn
   await page.getByRole("menuitem", { name: "Mark unread" }).click();
   await expect.poll(async () => (await thread(made.id)).lifecycle.unread).toBe(true);
   await expect(row(page, "Marked").locator("a.thread-row")).toHaveAttribute("data-unread", "true");
+  await page.reload();
+  await expect(row(page, "Marked").locator("a.thread-row")).toBeVisible();
+  await expect(row(page, "Marked").locator("a.thread-row")).toHaveAttribute("data-unread", "true");
   await row(page, "Marked").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Mark read", exact: true }).press("Enter");
   await expect.poll(async () => (await thread(made.id)).lifecycle.unread).toBe(false);
+  await expect(row(page, "Marked").locator("a.thread-row")).not.toHaveAttribute("data-unread", "true");
+  await page.reload();
+  await expect(row(page, "Marked").locator("a.thread-row")).toBeVisible();
   await expect(row(page, "Marked").locator("a.thread-row")).not.toHaveAttribute("data-unread", "true");
   await row(page, "Marked").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Auto-settle behavior" }).click();
