@@ -159,7 +159,7 @@ function sectionState(section: PickerSection): SectionState | null {
   return gap ? { kind: "gap", gap, host: section.host } : null;
 }
 
-function ModelPopover({
+export function ModelPopover({
   engines,
   selected,
   anchor,
