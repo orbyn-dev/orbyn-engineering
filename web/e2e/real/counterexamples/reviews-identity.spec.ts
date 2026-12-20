@@ -39,6 +39,8 @@ import {
   EVIDENCE_DIR,
   REVIEWS_FIXTURE,
   expectFramesMatch,
+  expectWarmSwitch,
+  painted,
   expectSettledSample,
   finalStateCheck,
   holdDetailReplies,
@@ -152,6 +154,7 @@ test.describe("real Reviews page", () => {
     // Hold both detail reads, then revisit #41 (kept -> 'Checking for updates…') and select #42.
     const replies = await holdDetailReplies(page, [OLD_ITEM.number, NEW_ITEM.number]);
     await resetFrameObserver(page);
+    await painted(page);
     await markFrameObserver(page, "select-old-kept");
     await page.getByRole("option", { name: new RegExp(OLD_ITEM.title) }).click();
     await replies.arrived(OLD_ITEM.number);
@@ -198,6 +201,7 @@ test.describe("real Reviews page", () => {
     expect(verdict.verdict).toBe("pass");
     expect(verdict.completed).toBe(true);
     expectFramesMatch(observed, verdict);
+    expectWarmSwitch(observed, NEW_ITEM.key, OLD_ITEM.key);
     // The kept review is labelled with its own item (`old`) and carries no enabled action while rechecked.
     expect(loading.total).toBeGreaterThan(0);
     expect(loading.coherent).toBe(true);
