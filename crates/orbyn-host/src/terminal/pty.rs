@@ -136,6 +136,7 @@ impl PtyChunk {
 }
 
 pub struct PtySession {
+    pub(super) browser: Option<super::browser::Bridge>,
     pub(super) writer: Mutex<Box<dyn Write + Send>>,
     pub(super) master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     pub(super) output: broadcast::Sender<PtyChunk>,

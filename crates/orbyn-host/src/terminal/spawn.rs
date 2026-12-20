@@ -29,6 +29,7 @@ pub(super) fn spawn(
     spec: PtySpec,
     secrets: Option<RunSecrets>,
     blocks: Option<Arc<TerminalBlocks>>,
+    browser: bool,
 ) -> Result<Arc<PtySession>> {
     // A workflow run's env values are masked on the way out, and blocks read the stream before that
     // mask: a terminal that carries run secrets keeps no command blocks, so no value can sit in one.
@@ -57,6 +58,8 @@ pub(super) fn spawn(
     for (name, value) in &inherited.set {
         command.env(name, value);
     }
+    let browser =
+        super::browser::Bridge::install(&mut command, browser && !spec.engine && secrets.is_none());
     let mut masker = None;
     if let Some(secrets) = secrets {
         for secret in &secrets.env {
@@ -75,6 +78,10 @@ pub(super) fn spawn(
     let recorder = blocks.clone();
     let (writes, _) = watch::channel(0);
     let session = Arc::new(PtySession {
+        browser: browser.map(|mut bridge| {
+            bridge.pid = pid;
+            bridge
+        }),
         writer: Mutex::new(writer),
         master: Mutex::new(Some(pty.master)),
         output,

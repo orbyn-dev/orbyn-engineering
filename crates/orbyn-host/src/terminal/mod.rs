@@ -11,6 +11,7 @@ use orbyn_contracts::TerminalInfo;
 use crate::blocks::BlockStore;
 use orbyn_util::error::{CoreError, Result};
 
+pub mod browser;
 mod pty;
 mod shell;
 mod spawn;
@@ -78,6 +79,15 @@ impl TerminalManager {
 
     /// Returns the thread's live main terminal, or starts one from `spec`.
     pub fn open(&self, thread_id: &str, spec: PtySpec) -> Result<Arc<PtySession>> {
+        self.open_main(thread_id, spec, false)
+    }
+
+    pub fn open_main(
+        &self,
+        thread_id: &str,
+        spec: PtySpec,
+        browser: bool,
+    ) -> Result<Arc<PtySession>> {
         let mut sessions = lock(&self.sessions);
         if let Some(existing) = sessions
             .get(&key(thread_id, MAIN_TERMINAL))
@@ -94,7 +104,7 @@ impl TerminalManager {
             .as_ref()
             .map(|blocks| blocks.terminal(thread_id, MAIN_TERMINAL));
         let cwd = cwd_of(&spec.cwd);
-        let session = spawn(spec, None, blocks)?;
+        let session = spawn(spec, None, blocks, browser)?;
         insert(
             &mut sessions,
             thread_id,
@@ -127,6 +137,18 @@ impl TerminalManager {
         spec: PtySpec,
         secrets: Option<RunSecrets>,
     ) -> Result<TerminalInfo> {
+        self.open_named_shell(thread_id, id, label, spec, secrets, false)
+    }
+
+    pub fn open_named_shell(
+        &self,
+        thread_id: &str,
+        id: &str,
+        label: TerminalLabel,
+        spec: PtySpec,
+        secrets: Option<RunSecrets>,
+        browser: bool,
+    ) -> Result<TerminalInfo> {
         if secrets.is_some() && spec.engine {
             return Err(CoreError::Invalid(
                 "An environment set attaches to a workflow run, never to an engine.".into(),
@@ -150,7 +172,7 @@ impl TerminalManager {
             .as_ref()
             .map(|blocks| blocks.terminal(thread_id, id));
         let cwd = cwd_of(&spec.cwd);
-        let session = spawn(spec, secrets, blocks)?;
+        let session = spawn(spec, secrets, blocks, browser && label.script.is_none())?;
         let info = insert(&mut sessions, thread_id, id, label, cwd, session);
         Ok(info)
     }
