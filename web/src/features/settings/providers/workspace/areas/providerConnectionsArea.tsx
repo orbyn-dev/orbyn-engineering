@@ -142,17 +142,17 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
   const title = instance
     ? `${instance.name ?? instance.id} · ${instance.server_url ? "compatible endpoint" : instance.base_url ? "router endpoint" : family === "opencode" ? "native login" : "account"}`
     : account.name;
-  const pill = account.auth === "logged_in"
+  const pill = needsDeepSeekKey(account)
+    ? { tone: "wait" as const, label: "Not connected" }
+    : account.auth === "logged_in"
     ? { tone: "good" as const, label: instance || family === "deepseek" ? "Connected" : "Active" }
     : account.auth === "logged_out"
-      ? { tone: "wait" as const, label: family === "deepseek" && !instance ? "Not connected" : "Sign in required" }
+      ? { tone: "wait" as const, label: "Sign in required" }
       : account.auth === "not_applicable"
         ? { tone: "muted" as const, label: "Sign-in not required" }
         : { tone: "wait" as const, label: "Sign-in unknown" };
   const storedCredential = !instance
-    ? family === "deepseek" && account.auth === "logged_out"
-      ? "API key required (DEEPSEEK_API_KEY)"
-      : null
+    ? null
     : keys.loading
       ? "Checking keychain…"
       : !keys.available
@@ -309,9 +309,13 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
   );
 }
 
+function needsDeepSeekKey(engine: EngineStatus): boolean {
+  return familyOf(engine) === "deepseek" && (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out");
+}
+
 function showsSignInCommand(engine: EngineStatus): boolean {
   const signedOut = engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out";
-  return Boolean(engine.sign_in_command) && (signedOut || (engine.tier === "acp" && engine.auth === "not_applicable"));
+  return familyOf(engine) !== "deepseek" && Boolean(engine.sign_in_command) && (signedOut || (engine.tier === "acp" && engine.auth === "not_applicable"));
 }
 
 function hasSignInBody(engine: EngineStatus, hasDeepSeekKeyStorage: boolean): boolean {
@@ -320,7 +324,8 @@ function hasSignInBody(engine: EngineStatus, hasDeepSeekKeyStorage: boolean): bo
     || family === "claude"
     || family === "codex"
     || family === "antigravity"
-    || (family === "deepseek" && (hasDeepSeekKeyStorage || engine.auth === "logged_out"));
+    || (family === "deepseek" && hasDeepSeekKeyStorage)
+    || needsDeepSeekKey(engine);
 }
 
 function SignInSection({ engine, hasDeepSeekKeyStorage, keyStorage, onRecheck, focusToken, focusRef }: {
@@ -342,7 +347,9 @@ function SignInSection({ engine, hasDeepSeekKeyStorage, keyStorage, onRecheck, f
   const showSignInCommand = showsSignInCommand(engine);
   return (
     <div ref={focusRef} id="pw-sign-in" className="pw-signin" data-pw-signin>
-      <h3 className="pw-h">Sign in and connection</h3>
+      {!needsDeepSeekKey(engine) ? (
+        <h3 className="pw-h">{family === "deepseek" ? "API key settings" : "Sign in and connection"}</h3>
+      ) : null}
       {showSignInCommand && engine.sign_in_command ? (
         <div className="pw-row-actions">
           <CopyCommand command={engine.sign_in_command} label="Copy sign-in command" />
@@ -359,17 +366,16 @@ function SignInSection({ engine, hasDeepSeekKeyStorage, keyStorage, onRecheck, f
         <AntigravityCard instanceId={engine.instance_of ? engine.id : undefined} onRefresh={onRecheck} />
       ) : family === "deepseek" ? (
         <>
-          {engine.auth === "logged_out" ? (
+          {needsDeepSeekKey(engine) ? (
             <Callout title="API key required" tone="warn">
               <p>
                 {hasDeepSeekKeyStorage ? (
                   <>
-                    Not connected. Save your <code>DEEPSEEK_API_KEY</code> in Orbyn’s system keychain below to connect
-                    built-in DeepSeek Harness, or add a named account for an additional key or custom endpoint.
+                    Save <code>DEEPSEEK_API_KEY</code> in your system keychain below, or add a named account for a separate key or custom endpoint.
                   </>
                 ) : (
                   <>
-                    Not connected. Set <code>DEEPSEEK_API_KEY</code> in your environment, or add a named account for an
+                    Set <code>DEEPSEEK_API_KEY</code> in your environment, or add a named account for an
                     additional key or custom endpoint.
                   </>
                 )}
@@ -404,7 +410,7 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
   return (
     <div className="pw-connections">
       <SummaryStrip>
-        <span>Account <b>{engine.account ?? (engine.auth === "logged_in" ? (family === "deepseek" ? "Connected" : "Signed in") : engine.auth === "logged_out" ? (family === "deepseek" ? "Not connected" : "Sign in required") : "Unknown")}</b></span>
+        <span>Account <b>{needsDeepSeekKey(engine) ? "Not connected" : engine.account ?? (engine.auth === "logged_in" ? (family === "deepseek" ? "Connected" : "Signed in") : engine.auth === "logged_out" ? (family === "deepseek" ? "Not connected" : "Sign in required") : "Unknown")}</b></span>
         <span>Backend <b>{backendOf(engine)}</b></span>
         <span>Endpoint <b>{engine.endpoint_origin ? shortenHome(engine.endpoint_origin) : "Provider default"}</b></span>
         <span>Accounts <b>{accountEngines.length}</b></span>

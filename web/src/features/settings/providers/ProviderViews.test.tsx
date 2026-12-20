@@ -247,7 +247,7 @@ it("shows DeepSeek Harness Preview pill, install hint when uninstalled, and KeyS
   expect(within(row).getByText("npm install -g --ignore-scripts @deepseek-ai/dsh")).toBeVisible();
   unmount();
 
-  render(
+  const detail = render(
     <ProviderDetail
       engine={uninstalledDeepSeek}
       store={emptyStore}
@@ -264,6 +264,12 @@ it("shows DeepSeek Harness Preview pill, install hint when uninstalled, and KeyS
   expect(await screen.findByText("API key", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("DEEPSEEK_API_KEY")).toBeVisible();
   expect(screen.getByRole("button", { name: "Choose…" })).toBeVisible();
+  detail.rerender(<ProviderDetail
+    engine={{ ...uninstalledDeepSeek, installed: true, sign_in_command: "dsh login" }}
+    store={emptyStore} onBack={() => undefined} onEdit={() => undefined}
+  />);
+  expect(screen.getByText("Connect DeepSeek to see available models.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
 });
 
 it("does not show @deepseek-ai/dsh install hint or zero-key DSH_PERMISSION_MODE on a custom non-deepseek engine named DeepSeek via Ollama", async () => {

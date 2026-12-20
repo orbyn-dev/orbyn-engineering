@@ -10,7 +10,7 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { NativeButton, ToggleSwitch } from "../../../../ui/native";
 import { useProvidersInUse } from "../ProviderTable";
 import {
-  PRIORITY_PROVIDERS, STEP_LABELS, authText, baseEngineFor, defaultModelSummary, familyOf, formatProbeTime,
+  PRIORITY_PROVIDERS, STEP_LABELS, authRequired, authText, baseEngineFor, defaultModelSummary, familyOf, formatProbeTime,
   isCustomAdapter, priorityFamilyOf, readinessStatus, setupFailure, stageOf, useReadiness,
   type ProviderOpenOptions,
 } from "./providerWorkspaceData";
@@ -42,7 +42,7 @@ function accountLines(engine: EngineStatus | null, record: ReturnType<typeof use
     return lines;
   }
   if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out") {
-    return [family === "deepseek" ? "API key required" : "Sign in required"];
+    return [authRequired(engine)];
   }
   if (engine.auth === "unknown") return [record?.account ? `Signed in · ${record.account}` : "Sign-in unknown"];
   if (engine.auth === "not_applicable") return ["Sign-in not required"];
@@ -65,7 +65,7 @@ function defaultModelCell({ engine, models, limited, status, canModels }: {
   }
   const failingCell = () => ({
     main: "—",
-    small: status.failing === "Authenticated" ? "Sign in required" : "Not ready",
+    small: status.failing === "Authenticated" ? authRequired(engine) : "Not ready",
   });
   if (status.failing && !canModels) return failingCell();
   if (models && models.models.length > 0) return defaultModelSummary(engine, models);
@@ -188,7 +188,7 @@ function SetupWatcher({ engine, epoch, onOpen, onRecheckProvider }: {
   if (setup && record) {
     const stage = stageOf(record, setup.step);
     const reason = setup.step === "authenticated"
-      ? "Sign in required"
+      ? authRequired(engine)
       : stage?.detail?.replace(/\.+$/, "") || "Setup required";
     return (
       <section className="pw-setup-card" aria-label={`${engine.name} setup`} data-pw-setup={engine.id}>
@@ -199,6 +199,9 @@ function SetupWatcher({ engine, epoch, onOpen, onRecheckProvider }: {
         </div>
         <div className="pw-setup-actions">
           {checkingNote}
+          {setup.action === "connections" ? (
+            <NativeButton size="sm" variant="primary" onClick={() => onOpen(engine.id, { tab: "Connections" })}>Open connections</NativeButton>
+          ) : null}
           {setup.action === "sign_in" ? (
             <NativeButton size="sm" variant="primary" onClick={() => onOpen(engine.id, { tab: "Connections", signIn: true })}>Sign in</NativeButton>
           ) : null}

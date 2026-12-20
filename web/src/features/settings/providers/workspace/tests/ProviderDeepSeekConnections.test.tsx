@@ -97,7 +97,7 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
     expect(screen.queryByText(/Sign-in not required/i)).toBeNull();
     expect(screen.queryByText(/zero keys stored in Orbyn/i)).toBeNull();
     expect(screen.getAllByText("Not connected").length).toBeGreaterThan(0);
-    expect(screen.getByText("API key required")).toBeVisible();
+    expect(screen.getByText(/API key required/)).toBeVisible();
     expect(await screen.findByText("API key", { selector: ".setting-line-title" })).toBeVisible();
     expect(storageSpy).toHaveBeenCalledTimes(1);
     expect(screen.getAllByText("DEEPSEEK_API_KEY").length).toBeGreaterThan(0);
@@ -172,11 +172,14 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
     expect(onAddAccount).toHaveBeenCalledExactlyOnceWith("deepseek");
   });
 
-  it("handles 404 from engine-credentials/deepseek without promising a keychain row below", async () => {
+  it.each([
+    { auth: "logged_out" },
+    { auth: "unknown", start_issue: { kind: "signed_out", message: "Signed out.", at: "2026-12-18T00:00:00Z" } },
+  ] as const)("offers DeepSeek recovery without storage when auth is $auth", async (status) => {
     setEngineHostApi(createEngineHostMock({ storage: [] }));
     const onAddAccount = vi.fn();
     const user = userEvent.setup();
-    const engine = baseDeepSeek({ auth: "logged_out" });
+    const engine = baseDeepSeek(status);
 
     render(
       <ConnectionsArea
@@ -196,7 +199,8 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
       />,
     );
 
-    expect(await screen.findByText("API key required")).toBeVisible();
+    expect(await screen.findByText(/API key required/)).toBeVisible();
+    expect(screen.getAllByText("Not connected").length).toBeGreaterThan(0);
     expect(screen.getByText(/in your environment/i)).toBeVisible();
     expect(screen.queryByText(/system keychain below/i)).toBeNull();
     expect(screen.queryByText("API key", { selector: ".setting-line-title" })).toBeNull();

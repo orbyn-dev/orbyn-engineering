@@ -72,7 +72,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
   const failed = install.shown !== null && !install.shown.ok;
   // The service's own sentence for a failed or signed-out start already says what happened: it is shown alone, not after the path.
   const issue = engine.start_issue?.message ? engine.start_issue.message.slice(0, 300) : null;
-  const signIn = engine.sign_in_command && (engine.auth === "logged_out" || engine.tier === "acp");
+  const signIn = !deepseek && engine.sign_in_command && (engine.auth === "logged_out" || engine.tier === "acp");
   const deepseekInstallHint = !engine.installed && deepseek
     ? (engine.install_command ?? install.installCommand ?? "npm install -g --ignore-scripts @deepseek-ai/dsh")
     : null;
@@ -122,7 +122,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
         </SettingRow>
         {failed ? null : <InstallBody view={install} />}
         <SettingRow
-          title="Login"
+          title={deepseek ? "Connection" : "Login"}
           stacked={family === "claude"}
           description={engine.auth === "logged_out"
             ? (deepseek ? "Not connected · API key required" : "Not signed in")
@@ -155,7 +155,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
       {engine.installed && !engine.update_command && engine.manual_hint && !engine.compatibility ? <p className="setting-line-desc">{engine.manual_hint}</p> : null}
       {engine.installed && !opencode ? <CodeModeSetting engine={engine} /> : null}
       {engine.installed ? (engine.auth === "logged_out"
-        ? <><p className="set-grp">Models</p><div className="set-card"><span className="t3">Sign in to see the models this account can use.</span></div></>
+        ? <><p className="set-grp">Models</p><div className="set-card"><span className="t3">{deepseek ? "Connect DeepSeek to see available models." : "Sign in to see the models this account can use."}</span></div></>
         : <Models engine={engine} />) : null}
       {showCrewTiers ? <SettingGroup>
         <SettingRow title="Crew tiers" description="Crew tier mapping in Settings › Crew.">

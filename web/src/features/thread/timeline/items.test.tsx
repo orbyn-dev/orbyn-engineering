@@ -165,8 +165,7 @@ it("offers 1-click Resend on a network/transport failure and drops the error-cod
 
 it("deduplicates bundled DeepSeek auth errors when Notice and ThreadErrorBanner render together and restores Notice after dismiss", async () => {
   const user = userEvent.setup();
-  const deepseekMsg =
-    "DeepSeek isn't connected. Open connection settings to sign in or check your API key, then try again.";
+  const deepseekMsg = "Check your API key in DeepSeek → Connections, then retry.";
   useWorkspace.setState({
     engines: {
       data: [{ id: "deepseek", name: "DeepSeek", installed: true, capabilities: {} }] as never,
@@ -181,7 +180,7 @@ it("deduplicates bundled DeepSeek auth errors when Notice and ThreadErrorBanner 
       name: "engine.sign_in_required",
       value: { command: null, engine: "deepseek", bundled: true },
     }),
-    wire(9, { type: "RUN_ERROR", message: deepseekMsg, code: "engine_failed" }),
+    wire(9, { type: "RUN_ERROR", message: "DeepSeek isn't connected. Open connection settings to sign in or check your API key, then try again.", code: "engine_failed" }),
   ]);
   useThreadLogs.setState({ logs: { t: log } });
   const failure = log.items.findLast((item) => item.kind === "notice");
@@ -197,7 +196,7 @@ it("deduplicates bundled DeepSeek auth errors when Notice and ThreadErrorBanner 
   );
 
   expect(screen.getAllByText(deepseekMsg)).toHaveLength(1);
-  expect(screen.getAllByRole("button", { name: "Open connection settings" })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "Open provider settings" })).toHaveLength(1);
   expect(screen.getByRole("alert")).toHaveTextContent(deepseekMsg);
   expect(screen.getByText("Run failed · DeepSeek")).toBeVisible();
 

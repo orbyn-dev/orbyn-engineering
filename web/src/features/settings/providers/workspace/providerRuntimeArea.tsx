@@ -3,7 +3,7 @@ import { CopyCommand } from "../../../../ui/controls";
 import { NativeButton } from "../../../../ui/native";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
 import {
-  STEP_LABELS, authText, displayedActions, formatProbeTime, relativeFrom, shortenHome, stageOf,
+  STEP_LABELS, authText, displayedActions, familyOf, formatProbeTime, relativeFrom, shortenHome, stageOf,
   localServiceHostLabel, useHostOsText, type MatrixEntry, type ReadinessRecord, type StatusTone,
 } from "./providerWorkspaceData";
 import { Callout, Facts, ReadinessSteps, RoleCapabilities, SummaryStrip, TonePill } from "./providerReadinessUi";
@@ -136,7 +136,7 @@ export function RuntimeArea(props: RuntimeAreaProps) {
   const failing = record && !healthy ? failingLabel(record) : null;
   const actions = record ? displayedActions(record, engine, limited) : ["recheck" as const];
   const recoveryActions = actions.filter((action) => action !== "recheck");
-  const showSignInCommand = Boolean(engine.sign_in_command) && (
+  const showSignInCommand = familyOf(engine) !== "deepseek" && Boolean(engine.sign_in_command) && (
     engine.auth === "logged_out"
     || engine.start_issue?.kind === "signed_out"
     || record?.first_failing_step === "authenticated"

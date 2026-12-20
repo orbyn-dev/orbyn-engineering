@@ -131,7 +131,7 @@ describe("selected harness", () => {
     // Readiness steps and role capabilities live inside the collapsed Runtime diagnostics disclosure.
     await user.click(screen.getByText("Runtime diagnostics", { selector: "summary" }));
     expect(screen.getByText((_, element) => element?.tagName === "P" && element.textContent === "First failing step: none. All five steps passed.")).toBeVisible();
-    expect(screen.getByText(/Passed · Signed in\./)).toBeVisible();
+    expect(screen.getByText(/Passed · Connected\./)).toBeVisible();
     const caps = screen.getByRole("group", { name: "Role capabilities for DeepSeek Harness" });
     expect(within(caps).getAllByText("Supported").length).toBeGreaterThan(0);
     expect(within(caps).getByText("Unavailable")).toBeVisible();
