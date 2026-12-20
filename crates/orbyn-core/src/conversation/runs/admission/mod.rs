@@ -315,6 +315,9 @@ impl RunManager {
                 is_compact,
             },
         );
+        if let Some(core) = self.crew.get().and_then(Weak::upgrade) {
+            core.note_crew_channel_run_admitted(&thread.id, &run.id);
+        }
         if !preparation_retry {
             self.remember_selection(&thread);
         }

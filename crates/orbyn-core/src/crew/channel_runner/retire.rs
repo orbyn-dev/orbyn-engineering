@@ -40,11 +40,13 @@ impl Core {
             crate::crew::stall::clear_parent(&mut reg, thread_id);
             let ChannelRunRegistry {
                 active_by_child,
+                active_run_fence_by_child,
                 goal_proofs,
                 ..
             } = &mut *reg;
             active_by_child.retain(|child_id, entry| {
                 if entry.parent_thread_id == thread_id {
+                    active_run_fence_by_child.remove(child_id);
                     goal_proofs.remove(&entry.task_id);
                     children.push(child_id.clone());
                     false
@@ -175,8 +177,14 @@ impl Core {
                 reg.helper_caller_by_task.remove(*task);
             }
             let mut children = Vec::new();
-            reg.active_by_child.retain(|child, run| {
+            let ChannelRunRegistry {
+                active_by_child,
+                active_run_fence_by_child,
+                ..
+            } = &mut *reg;
+            active_by_child.retain(|child, run| {
                 if run.parent_thread_id == thread.id && ids.contains(run.task_id.as_str()) {
+                    active_run_fence_by_child.remove(child);
                     children.push(child.clone());
                     return false;
                 }
@@ -256,7 +264,7 @@ impl Core {
                 .map(|(child_id, _)| child_id.clone());
             let removed = active_key
                 .as_ref()
-                .and_then(|child_id| reg.active_by_child.remove(child_id));
+                .and_then(|child_id| reg.remove_active_child(child_id));
             if let Some(active) = &removed {
                 reg.goal_proofs.remove(&active.task_id);
             }
@@ -395,7 +403,7 @@ impl Core {
                 .collect();
             let mut removed = Vec::with_capacity(active_keys.len());
             for child_id in active_keys {
-                if let Some(entry) = reg.active_by_child.remove(&child_id) {
+                if let Some(entry) = reg.remove_active_child(&child_id) {
                     reg.goal_proofs.remove(&entry.task_id);
                     removed.push((child_id, entry));
                 }

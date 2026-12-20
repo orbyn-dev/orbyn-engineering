@@ -305,7 +305,7 @@ impl Core {
                                 .get(&child_thread_id)
                                 .is_some_and(|entry| entry.task_id == bot.task_id)
                             {
-                                reg.active_by_child.remove(&child_thread_id);
+                                reg.remove_active_child(&child_thread_id);
                             }
                             closed.push(bot.task_id);
                         }

@@ -301,8 +301,7 @@ impl Core {
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                         reg.clear_last_launch_turns(&active_entry.task_id);
-                        reg.active_by_child
-                            .insert(child_id.clone(), active_entry.clone());
+                        reg.insert_active_child(child_id.clone(), active_entry.clone());
                         reg.last_owned_paths_by_child
                             .insert(child_id.clone(), effective_owned_paths.clone());
                     }
@@ -338,7 +337,7 @@ impl Core {
                                 .channel_runs
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            reg.active_by_child.remove(&child_id);
+                            reg.remove_active_child(&child_id);
                             Err(err)
                         }
                     }
@@ -392,8 +391,7 @@ impl Core {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     reg.clear_last_launch_turns(&active_entry.task_id);
-                    reg.active_by_child
-                        .insert(child.id.clone(), active_entry.clone());
+                    reg.insert_active_child(child.id.clone(), active_entry.clone());
                     reg.last_owned_paths_by_child
                         .insert(child.id.clone(), effective_owned_paths.clone());
                 }
@@ -450,6 +448,8 @@ impl Core {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     reg.active_by_child.retain(|_, v| v.task_id != item.task_id);
+                    reg.active_run_fence_by_child
+                        .retain(|_, fence| fence.task_id != item.task_id);
                     Err(err)
                 }
             }
