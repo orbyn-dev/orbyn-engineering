@@ -51,8 +51,9 @@ it("keeps the open ThreadView draft and CrewSurface DOM alive while switching Ch
   expect(await screen.findByRole("button", { name: "Show side panel" })).toBeVisible();
 
   visit("#/crew/inbox");
-  expect(await screen.findByRole("heading", { name: "Inbox" })).toBeVisible();
-  expect((await screen.findByRole("heading", { name: "Inbox" })).closest(".ch-root")).toBe(inboxRoot);
+  const returnedTitle = await screen.findByRole("heading", { name: "Inbox" });
+  expect(returnedTitle).toBeVisible();
+  expect(returnedTitle.closest(".ch-root")).toBe(inboxRoot);
 });
 
 it("keeps the Inbox filter and scroll while a chat opens between visits", async () => {
@@ -78,8 +79,14 @@ it("keeps the Inbox filter and scroll while a chat opens between visits", async 
   visit("#/threads/t-approval");
   await screen.findByRole("textbox", { name: /^Message / });
   visit("#/crew/inbox");
-  expect(await screen.findByRole("list", { name: "Needs you" })).toBeVisible();
-  expect(within(filters).getByRole("button", { name: /^Approvals/ })).toHaveAttribute("aria-pressed", "true");
+  const returnedList = await screen.findByRole("list", { name: "Needs you" });
+  expect(returnedList).toBeVisible();
+  // A detached filter or scroll container can still hold its old values after a remount.
+  const returnedFilters = screen.getByRole("group", { name: "Filter the inbox" });
+  expect(returnedFilters).toBe(filters);
+  expect(within(returnedFilters).getByRole("button", { name: /^Approvals/ })).toHaveAttribute("aria-pressed", "true");
+  expect(returnedList.closest("#main")).toBe(main);
+  expect(returnedList.closest(".ch-body-flush")).toBe(scroller);
   await waitFor(() => expect(main.scrollTop).toBe(180));
   expect(scroller.scrollTop).toBe(240);
 });
