@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ExplorerTool } from "./CodeTools";
-import { sessionFor } from "../session/codeSession";
+import { remember } from "../session/codeRecovery";
+import { rootKey, sessionFor } from "../session/codeSession";
 
 const api = vi.hoisted(() => ({ tree: vi.fn(), read: vi.fn(), fileAction: vi.fn() }));
 vi.mock("../api", () => ({ checkoutApi: () => api }));
@@ -77,6 +78,34 @@ it("preserves dirty children when their folder is selected for deletion", async 
   expect(await dialog.findByRole("alert")).toHaveTextContent("Save or close the edited files first");
   expect(api.fileAction).not.toHaveBeenCalled();
   expect(session.find("src/b.ts")?.text).toBe("unsaved");
+});
+
+it.each(["Rename or move", "Delete"])("blocks %s while a child draft restores, without blocking unrelated moves", async action => {
+  const session = await openExplorer();
+  const path = "src/b.ts";
+  remember(rootKey(session.root), { active: path, tabs: [{ path, text: "unsaved", base: "base" }] });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  api.read.mockImplementationOnce(async () => {
+    await held;
+    return { path, content: "saved", revision: "base" };
+  });
+  const recovery = session.restore();
+  try {
+    expect(api.read).toHaveBeenCalledWith(path, undefined, true);
+    expect(session.find(path)).toBeUndefined();
+    choose("src");
+    const dialog = await request(action, action === "Delete" ? undefined : "lib");
+    expect(api.fileAction).not.toHaveBeenCalled();
+    expect(dialog.getByRole("alert")).toHaveTextContent("Save or close the edited files first");
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    choose("a.ts");
+    await request("Rename or move", "a2.ts");
+    expect(api.fileAction).toHaveBeenCalledWith({ action: "move", path: "a.ts", destination: "a2.ts" });
+  } finally {
+    await act(async () => { release(); await recovery; });
+  }
+  expect(session.find(path)?.text).toBe("unsaved");
 });
 
 it("blocks all mutations on a read-only checkout", async () => {

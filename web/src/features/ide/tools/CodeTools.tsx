@@ -85,9 +85,11 @@ export function ExplorerTool({ files, session, locked, reveal, refreshCheckout, 
   const drag = useExplorerDrag(session, locked || busy || !!action || !!blocked, move => {
     void apply("move", move.path, move.destination, move.directory, true);
   }, files);
+  // A saved edit still belongs to its path while the initial disk read is pending.
+  const documents = () => [...session.store.getState().docs, ...session.restoringDrafts()];
   async function begin(id: Action) {
     setError("");
-    if (id === "delete" && directory && !session.store.getState().docs.some(doc =>
+    if (id === "delete" && directory && !documents().some(doc =>
       doc.file.path.startsWith(path + "/") && (dirty(doc) || doc.saving))) {
       setBusy(true);
       try {
@@ -107,7 +109,7 @@ export function ExplorerTool({ files, session, locked, reveal, refreshCheckout, 
   }
   async function apply(action: Action, path: string, input: string, directory: boolean, move = false) {
     if (locked || busy) return;
-    const affected = session.store.getState().docs.filter(doc => doc.file.path === path || doc.file.path.startsWith(path + "/"));
+    const affected = documents().filter(doc => doc.file.path === path || doc.file.path.startsWith(path + "/"));
     if ((action === "move" || action === "delete") && affected.some(doc => dirty(doc) || doc.saving)) {
       setError("Save or close the edited files first."); return;
     }
