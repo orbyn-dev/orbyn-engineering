@@ -176,6 +176,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (151, sql!("crew_reality_optional_gates.sql")),
     (152, sql!("crew_maintenance_repair_proposals.sql")),
     (153, sql!("crew_decisions/crew_decision_task_seen.sql")),
+    (154, sql!("threads/harness_step_receipts.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -726,6 +727,5 @@ CREATE TABLE settings (
 );
 "#;
 
-// Which account the zone's local record belongs to, so a different account signing in on the same
-// data folder starts from nothing instead of inheriting the first one's changes.
+// Which account the zone's local record belongs to, isolating accounts on the same data folder.
 const ACCOUNT_OWNER: &str = "ALTER TABLE account_sync ADD COLUMN account TEXT;";

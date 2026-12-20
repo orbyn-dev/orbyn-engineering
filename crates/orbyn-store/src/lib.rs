@@ -105,9 +105,10 @@ pub use pulls::issue_watches::{IssueWatchRow, IssueWatchUpdate};
 pub use pulls::issues::{TrackerConnection, tracker_of, tracker_text as tracker_name};
 pub use pulls::queue::{PullGuideWrite, WatchRow, WatchUpdate};
 pub use runs::{
-    Admission, CumulativeTokens, MAX_USAGE_REQUEST_ROWS, NewUsageRequest, Recovery,
-    RunUsageContext, RunUsageTotal, StoredUsageRequest, USAGE_REQUEST_RETENTION_DAYS,
-    UsageRequestsIter, WriterRecoveryInput,
+    Admission, CumulativeTokens, HarnessReceiptKey, HarnessReceiptState,
+    MAX_HARNESS_RECEIPT_RESULT_BYTES, MAX_USAGE_REQUEST_ROWS, NewHarnessStepIntent,
+    NewUsageRequest, Recovery, RunUsageContext, RunUsageTotal, StoredHarnessStepReceipt,
+    StoredUsageRequest, USAGE_REQUEST_RETENTION_DAYS, UsageRequestsIter, WriterRecoveryInput,
 };
 pub use session_plan::receipt::SoloPlanStamp;
 pub use session_plan::session_plan_prerequisites;

@@ -2,6 +2,7 @@
 //! state and the owner epoch, so a late event or a stale process cannot move a run.
 
 mod close;
+mod harness_receipts;
 mod items;
 mod lifecycle;
 mod recovery;
@@ -19,6 +20,10 @@ mod usage_totals;
 mod usage_totals_tests;
 mod writer_recovery;
 
+pub use harness_receipts::{
+    HarnessReceiptKey, HarnessReceiptState, MAX_HARNESS_RECEIPT_RESULT_BYTES, NewHarnessStepIntent,
+    StoredHarnessStepReceipt,
+};
 pub use lifecycle::Admission;
 pub(super) use lifecycle::{admit_in, admit_in_for_engine, guard_active, set_state};
 pub use recovery::Recovery;

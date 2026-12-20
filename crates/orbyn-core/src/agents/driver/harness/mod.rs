@@ -3,15 +3,19 @@
 
 pub mod credentials;
 pub mod profiles;
+pub mod receipts;
 
 pub use credentials::{
     CredentialError, HarnessCredentialResolver, InstanceSecretHarnessResolver,
     MemoryHarnessCredentialResolver, RedactedSecret,
 };
 pub use profiles::{ProfileError, ProviderProfileRegistry};
+pub use receipts::{StepReceiptCoordinator, canonical_request_digest, redact_and_bound_result};
 
 #[cfg(test)]
 mod profile_tests;
+#[cfg(test)]
+mod receipt_tests;
 
 #[cfg(any(test, feature = "harness-test-driver"))]
 use std::path::{Path, PathBuf};
