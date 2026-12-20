@@ -383,7 +383,20 @@ impl Core {
                 Ok(run.map(|r| r.id))
             })
         });
-        self.voice.start(&config, req, Some(route_fn))
+        let started = self.voice.start(&config, req, Some(route_fn))?;
+        match self.voice_config() {
+            Ok(latest) if latest.enabled => Ok(started),
+            Ok(_) => {
+                let _ = self.voice.stop();
+                Err(CoreError::Invalid(
+                    "Streaming Voice is disabled in settings.".into(),
+                ))
+            }
+            Err(err) => {
+                let _ = self.voice.stop();
+                Err(err)
+            }
+        }
     }
 
     /// Stops the currently active Streaming Voice session, if any.
