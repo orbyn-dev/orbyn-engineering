@@ -3,6 +3,8 @@ import { useAsync } from "../../lib/useAsync";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { QueueScope } from "../../lib/useQueueReturn";
 import { useConnection } from "../../product/state/connection";
+import { useThreadStream } from "../../product/state/threadLogs";
+import { useWorkspace } from "../../product/state/workspace";
 import { useExplorer } from "../../features/workspace";
 import { DraftPreviewScope, previewFiles, type PreviewScope } from "../../product/state/navigation/filePreview";
 import { isFileTab, parseFileTab, useUi } from "../../product/state/ui";
@@ -131,6 +133,12 @@ let loadedThread: typeof import("../../features/thread").ThreadView | undefined;
 // the requested chat chunk in a normal update, keeping the shell interactive
 // and reporting focus readiness after the conversation has actually mounted.
 function ThreadScreen({ id, screenKey, onScreen }: { id: string; screenKey: string; onScreen: (key: string) => void }) {
+  // Start replay alongside the chunk. The route stays inside Activity, so Inbox still stops it.
+  const activeRunId = useWorkspace((state) => {
+    const thread = state.threads[id];
+    return thread ? (thread.active_run?.id ?? null) : undefined;
+  });
+  useThreadStream(id, activeRunId);
   const [warm] = useState(() => loadedThread);
   const screen = useAsync("thread-screen", async () => {
     const module = await import("../../features/thread");
