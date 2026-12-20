@@ -9,6 +9,7 @@ pub mod custom_probe;
 pub mod edit_host;
 pub mod native_driver;
 pub mod profiles;
+pub mod qualification;
 pub mod receipts;
 pub mod responses_transport;
 pub mod transport;
