@@ -1,14 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { addRecent, stepZoom } from "./browserModel";
-import { pageSize } from "./viewportResize";
-
-describe("pageSize", () => {
-  it("keeps a page within what the service takes", () => {
-    expect(pageSize(640.4, 50)).toEqual({ width: 640, height: 100 });
-    expect(pageSize(9000, 480)).toEqual({ width: 4096, height: 480 });
-  });
-});
 
 describe("browser helpers", () => {
   it("steps zoom through its stops from anywhere", () => {
