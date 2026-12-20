@@ -6,6 +6,7 @@ pub mod context;
 pub mod event;
 pub mod loop_runner;
 pub mod model;
+pub mod optimizations;
 pub mod protocol;
 pub mod provider;
 pub mod receipt;
@@ -29,6 +30,14 @@ pub use context::{
 pub use event::{HarnessError, HarnessEvent, TurnInput, TurnLimits, TurnOutcome};
 pub use loop_runner::{run_turn, run_turn_with_host};
 pub use model::{ModelChunk, ModelTransport};
+pub use optimizations::{
+    AblationDecision, AblationMetric, AblationReport, DEFAULT_MAX_PARALLEL_READS,
+    MAX_CALL_AMPLIFICATION_BPS, OptimizationFlags, RollbackReason, StablePrefixInput,
+    StablePrefixKey, StablePromptLayout, assemble_stable_prompt_layout, build_stable_prefix_key,
+    canonicalize_json_value, canonicalize_tool_definitions, compare_ablation_candidate,
+    compare_ablation_candidate_from_baseline, execute_step_proposals_with_barrier,
+    is_read_only_tool, prune_non_protected_context, strip_volatile_timestamps,
+};
 pub use protocol::anthropic_messages::{
     AnthropicMessagesStreamParser, AnthropicRequestOptions, AnthropicSignedBlock,
     DEFAULT_ANTHROPIC_VERSION, build_anthropic_request, parse_anthropic_usage,
