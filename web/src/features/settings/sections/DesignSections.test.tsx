@@ -228,7 +228,7 @@ it("starts triage by opening a draft holding the playbook, and sends nothing", a
     : service(url, init)));
   const user = userEvent.setup();
   render(<AboutSection />);
-  expect(await screen.findByText("Starts a thread with a support playbook for this version. Nothing is sent until you send it.")).toBeVisible();
+  expect(await screen.findByText("Opens a support draft for this version. Review it before sending.")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Start triage" }));
   await vi.waitFor(() => expect(useUi.getState().drafts[DRAFT_KEY]).toBe("Triage this install."));
   expect(window.location.hash).toContain("new");
@@ -262,7 +262,7 @@ it("s-x-about: About draws the card with the version, Platform, Check for update
   expect(screen.getByRole("switch", { name: /Check for updates automatically/ })).toBeInTheDocument();
   expect(screen.getByText("Claude Code 2.1.318 · Codex 0.166.0")).toBeVisible();
   expect(screen.getByRole("button", { name: "Check" })).toBeVisible();
-  expect(screen.getByText("Starts a thread with a support playbook for this version. Nothing is sent until you send it.")).toBeVisible();
+  expect(screen.getByText("Opens a support draft for this version. Review it before sending.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Start triage" })).toBeVisible();
   expect(screen.getByRole("button", { name: "View" })).toBeVisible();
   expect(screen.getByText("Website, documentation and release notes")).toBeVisible();

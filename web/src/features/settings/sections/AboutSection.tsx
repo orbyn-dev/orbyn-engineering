@@ -145,7 +145,7 @@ function TriageRow() {
     }
   };
   return (
-    <SettingRow title={settingsLabel("about-triage")} description="Starts a thread with a support playbook for this version. Nothing is sent until you send it.">
+    <SettingRow title={settingsLabel("about-triage")} description="Opens a support draft for this version. Review it before sending.">
       <Button small onClick={() => void start()}>
         Start triage
       </Button>

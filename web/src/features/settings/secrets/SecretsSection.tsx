@@ -106,7 +106,7 @@ export function SecretsSection() {
         <SettingRow title="What agents read" description="On by default per project. Masks sent text and text attachments up to 1 MiB; images and direct engine reads stay unmasked." />
         <SettingRow
           title="Crew ledger and Crew objects"
-          description="Locked on for all projects. Blocks every recognised format from Crew ledger and objects."
+          description="All recognised formats are blocked in every project."
         >
           <span className="secrets-lock"><Lock size={13} aria-hidden />On, locked</span>
         </SettingRow>
@@ -175,7 +175,7 @@ export function SecretsSection() {
 
       <RevealDetails>
         <summary>Recent redaction log</summary>
-        <SettingGroup title="Redaction ledger" description="Recent Crew ledger and settings redaction records. Values stay masked with no reveal control.">
+        <SettingGroup ariaLabel="Recent redaction log" description="Crew and settings records. Masked values can’t be revealed.">
           <RedactionLedger showLockBadge={false} title={null} />
         </SettingGroup>
       </RevealDetails>
