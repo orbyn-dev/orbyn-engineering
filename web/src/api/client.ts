@@ -1,4 +1,5 @@
 import { engineEndpoints } from "./endpoints/engines.ts";
+import { harnessEndpoints } from "./endpoints/harness.ts";
 import { pluginEndpoints } from "./endpoints/plugins.ts";
 import { projectEndpoints } from "./endpoints/projects.ts";
 import { threadEndpoints } from "./endpoints/threads.ts";
@@ -21,6 +22,7 @@ export const api = {
   ...threadEndpoints,
   ...projectEndpoints,
   ...engineEndpoints,
+  ...harnessEndpoints,
   ...pluginEndpoints,
   ...voiceEndpoints,
 };

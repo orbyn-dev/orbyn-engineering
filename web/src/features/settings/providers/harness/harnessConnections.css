@@ -1,0 +1,46 @@
+/* Direct harness connections panel inside Settings -> Providers.
+   Uses only Orbyn theme custom properties so Light, Dark, and Dim stay consistent. */
+.harness-section { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--color-divider); }
+.harness-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.harness-header-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 260px; }
+.harness-title { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.02em; color: var(--color-text); }
+.harness-subtitle { margin: 0; font-size: var(--text-meta); color: var(--color-muted); line-height: 1.45; }
+.harness-list { display: flex; flex-direction: column; gap: 10px; }
+.harness-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
+.harness-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.harness-card-identity { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1 1 240px; }
+.harness-card-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.harness-card-name { margin: 0; font-size: var(--text-small); font-weight: 600; color: var(--color-text); overflow-wrap: anywhere; }
+.harness-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: var(--radius-pill); border: 1px solid var(--color-border); background: var(--color-chip); color: var(--color-chipText); font-size: var(--text-caption); line-height: 1.4; }
+.harness-route-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--text-meta); color: var(--color-textSoft); }
+.harness-code { font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text); background: var(--color-sunken); padding: 2px 6px; border-radius: var(--radius-xs); overflow-wrap: anywhere; }
+.harness-caps-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; }
+.harness-cap-item { display: flex; flex-direction: column; gap: 2px; padding: 7px 9px; border-radius: var(--radius-sm); border: 1px solid var(--color-border); background: var(--color-sunken); }
+.harness-cap-label { font-size: var(--text-caption); color: var(--color-muted); }
+.harness-cap-value { font-size: var(--text-meta); font-weight: 500; color: var(--color-text); }
+.harness-tools-note, .harness-warning-banner { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--color-warnBorder); background: var(--color-warnSoft); color: var(--color-text); font-size: var(--text-meta); line-height: 1.45; }
+.harness-card-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--color-divider); }
+.harness-probe-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.harness-checkbox-label { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-meta); color: var(--color-textSoft); cursor: pointer; }
+.harness-action-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.harness-probe-result { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--color-border); background: var(--color-sunken); font-size: var(--text-meta); color: var(--color-textSoft); }
+.harness-probe-result[data-tone="err"] { border-color: var(--color-dangerBorder); background: var(--color-dangerSoft); color: var(--color-danger); }
+.harness-form { display: flex; flex-direction: column; gap: 12px; padding: 14px; border: 1px solid var(--color-borderStrong); border-radius: var(--radius-md); background: var(--color-surface); }
+.harness-form-title { margin: 0; font-size: var(--text-small); font-weight: 600; color: var(--color-text); }
+.harness-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.harness-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+.harness-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.harness-field-full { grid-column: 1 / -1; }
+.harness-field-label { font-size: var(--text-meta); font-weight: 500; color: var(--color-text); }
+.harness-input { width: 100%; box-sizing: border-box; min-height: 32px; padding: 6px 9px; border: 1px solid var(--color-borderStrong); border-radius: var(--radius-sm); background: var(--color-background); color: var(--color-text); font-family: inherit; font-size: var(--text-small); }
+.harness-input-mono { font-family: var(--font-mono); font-size: var(--text-meta); }
+.harness-input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.harness-field-hint { margin: 0; font-size: var(--text-caption); color: var(--color-muted); line-height: 1.4; }
+.harness-form-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.harness-effective { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
+.harness-effective-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; padding: 10px; border-radius: var(--radius-sm); border: 1px solid var(--color-border); background: var(--color-sunken); }
+.harness-effective-fact { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.harness-effective-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; align-items: end; }
+@media (max-width: 640px) {
+  .harness-form-grid, .harness-effective-controls { grid-template-columns: minmax(0, 1fr); }
+}

@@ -254,5 +254,11 @@ export function handleEarlyRoutes(
       ctx.threads = [...ctx.threads, thread];
       return { status: 201, body: { dry_run: false, thread, ...common } };
     }
+  if (method === "GET" && path === "/api/harness/profiles") {
+    return { status: 200, body: { profiles: [] } };
+  }
+  if (method === "GET" && path === "/api/harness/effective-model") {
+    return { status: 200, body: { scope: { kind: "global" }, effective: null } };
+  }
   return null;
 }
