@@ -317,3 +317,48 @@ it("allows typing but blocks a comment on a cached issue until the fresh read su
   expect(await box()).toHaveValue("Updated draft");
   expect(mock.writes).toEqual([]);
 });
+
+it.each([
+  { status: 404, code: "not_found", message: "No such issue.", hint: "This issue isn’t available. Your draft is kept here so you can copy it.", retryable: false },
+  { status: 409, code: "wrong_issue", message: "This answer belongs to another issue.", hint: "Retry loading the issue to post.", retryable: true },
+])("replaces the loading hint on a failed resize reload ($status) without nesting .iss-main", async ({ status, code, message, hint, retryable }) => {
+  setViewportWidth(1400);
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  window.location.hash = ISSUE;
+  const page = () => <QueueScope><button data-sidebar-toggle>Show sidebar</button><IssuesPage /></QueueScope>;
+  const view = render(page());
+  const original = await box();
+  expect(view.container.querySelectorAll(".iss-main")).toHaveLength(1);
+  expect(view.container.querySelector(".iss-main .iss-main")).toBeNull();
+  fireEvent.change(original, { target: { value: "Unsaved reply" } });
+  original.focus();
+
+  let fail!: (error: ApiFailure) => void;
+  const pending = new Promise<never>((_, reject) => { fail = reject; });
+  const get = vi.spyOn(mock, "get").mockImplementationOnce(() => pending);
+  setViewportWidth(375);
+  view.rerender(page());
+  await waitFor(() => expect(get).toHaveBeenCalled());
+  expect(await screen.findByText("You can post once this issue loads.")).toBeVisible();
+
+  await act(async () => { fail(new ApiFailure(code, message, status)); });
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByText("You can post once this issue loads.")).toBeNull();
+  expect(await box()).toHaveValue("Unsaved reply");
+  expect(screen.getByRole("status")).toHaveTextContent(hint);
+  expect(commentButton()).toBeDisabled();
+
+  if (retryable) {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(commentButton()).toBeEnabled());
+    expect(await box()).toHaveValue("Unsaved reply");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(view.container.querySelectorAll(".iss-main")).toHaveLength(1);
+    expect(view.container.querySelector(".iss-main .iss-main")).toBeNull();
+  } else {
+    fireEvent.change(await box(), { target: { value: "" } });
+    expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+  }
+});

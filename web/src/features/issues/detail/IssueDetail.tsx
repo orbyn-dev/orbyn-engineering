@@ -156,8 +156,8 @@ function Activity({ events }: { events: Detail["activity"] }) {
 
 /** `page` is the issue as a page: it adds the description pencil (Planned until the service offers editing) and the linked pull requests after the description; the panel tab does not. */
 export function Body({ issue, page = false, edit }: { issue: Detail; page?: boolean; edit?: EditProps & { writeKey: string } }) {
-  return (
-    <div className="iss-main">
+  const content = (
+    <>
       {page && edit ? <EditableEntry issue={issue} edit={edit} /> : <Entry issue={issue} />}
       {page ? <LinkedPullRequests pulls={issue.linked_pull_requests} /> : null}
       <Activity events={issue.activity} />
@@ -167,8 +167,9 @@ export function Body({ issue, page = false, edit }: { issue: Detail; page?: bool
           <div className="iss-body"><Markdown text={comment.body} remoteImages="link" /></div>
         </article>
       ))}
-    </div>
+    </>
   );
+  return page ? content : <div className="iss-main">{content}</div>;
 }
 
 /** The issue's facts. `host` is the host the tracker reports for its connection, shown as text only when there is one. */
@@ -334,7 +335,15 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
               {read.status === "ready" ? (
                 <Body issue={read.data} page edit={{ issue: read.data, offered, write, writing, writeKey }} />
               ) : null}
-              <CommentBox key={writeKey} issue={issue} refreshing={read.refreshing} draftKey={writeKey} write={write} writing={writing} />
+              <CommentBox
+                key={writeKey}
+                issue={issue}
+                refreshing={read.refreshing}
+                failed={read.status === "error" ? (read.error.status === 404 ? "missing" : "retry") : null}
+                draftKey={writeKey}
+                write={write}
+                writing={writing}
+              />
             </div>
           </div>
           {read.status === "ready" ? (
