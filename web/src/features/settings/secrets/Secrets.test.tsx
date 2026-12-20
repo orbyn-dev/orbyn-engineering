@@ -34,7 +34,7 @@ describe("Settings › Secrets", () => {
     expect(screen.getAllByRole("button", { name: "Manage" })).toHaveLength(1);
     expect(screen.getByText(/On by default per project\. Masks sent text and text attachments/)).toBeVisible();
     expect(screen.getByText("Crew ledger and Crew objects")).toBeVisible();
-    expect(screen.getByText(/Blocks every recognised format/)).toBeVisible();
+    expect(screen.getByText("All recognised formats are blocked in every project.")).toBeVisible();
     expect(screen.queryByText(/Reveal/)).toBeNull();
     expect(screen.queryByText(/apply to new output/)).toBeNull();
     expect(screen.getByText(/Applies to Crew ledger reads \(including old rows\), agent inputs, and terminal blocks/)).toBeVisible();
@@ -50,6 +50,17 @@ describe("Settings › Secrets", () => {
     expect(screen.getByText(/They apply to terminal blocks and to what agents read/)).toBeVisible();
     for (const format of view().formats) expect(row(format.label)).toBeChecked();
     expect(screen.getByText("Environment values named like a secret", { selector: ".setting-line-title" })).toBeVisible();
+  });
+
+  it("recent redaction log omits the duplicate inner heading while preserving its accessible group name and tightened description", async () => {
+    const user = userEvent.setup();
+    await open();
+    const summary = screen.getByText("Recent redaction log");
+    await user.click(summary);
+    const region = screen.getByRole("region", { name: "Recent redaction log" });
+    expect(region).toBeVisible();
+    expect(within(region).queryByRole("heading", { name: "Redaction ledger" })).toBeNull();
+    expect(within(region).getByText("Crew and settings records. Masked values can’t be revealed.")).toBeVisible();
   });
 
   it("is a Settings category beside Crew and finds its rows in search", async () => {

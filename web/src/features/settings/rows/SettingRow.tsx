@@ -46,9 +46,28 @@ export function SettingRow({
 }
 
 /** A group of rows. With no title the rows stand alone, as the settings frames draw them. */
-export function SettingGroup({ title, description, dataUpdateState, children }: { title?: ReactNode; description?: ReactNode; dataUpdateState?: string; children: ReactNode }) {
+export function SettingGroup({
+  title,
+  description,
+  ariaLabel,
+  ariaLabelledBy,
+  dataUpdateState,
+  children,
+}: {
+  title?: ReactNode;
+  description?: ReactNode;
+  ariaLabel?: string;
+  ariaLabelledBy?: string;
+  dataUpdateState?: string;
+  children: ReactNode;
+}) {
   return (
-    <section className="setting-group" data-update-state={dataUpdateState}>
+    <section
+      className="setting-group"
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
+      data-update-state={dataUpdateState}
+    >
       {title ? <h2>{title}</h2> : null}
       {description ? <div className="setting-group-desc">{description}</div> : null}
       <div className="setting-list">{children}</div>
