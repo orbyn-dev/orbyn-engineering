@@ -103,13 +103,13 @@ async fn scheduled_checkout_legacy_target_follows_the_thread_only_until_edited()
     let first = thread_in(&core, &project, Some("first")).await;
     let second = thread_in(&core, &project, Some("second")).await;
     let task = schedule(&core, &first, None).unwrap();
-    // Reopen a pre-154 database containing an existing schedule.
+    // Reopen a pre-155 database containing an existing schedule.
     let config = core.config.clone();
     drop(core);
     let db = Connection::open(config.data_dir.join("orbyn.sqlite3")).unwrap();
     db.execute_batch(
         "ALTER TABLE scheduled_tasks DROP COLUMN target_checkout;
-         DELETE FROM schema_migrations WHERE version = 154;",
+         DELETE FROM schema_migrations WHERE version = 155;",
     )
     .unwrap();
     let core = Core::open(config).unwrap();
