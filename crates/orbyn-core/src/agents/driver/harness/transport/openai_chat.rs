@@ -25,7 +25,7 @@ use crate::agents::driver::harness::credentials::{
 };
 use crate::agents::driver::harness::receipts::redact_and_bound_result;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_ERROR_BODY_BYTES: usize = 4096;
 const MAX_ERROR_MESSAGE_BYTES: usize = 512;
 
@@ -235,7 +235,7 @@ impl ModelTransport for OpenAiChatTransport {
     }
 }
 
-async fn send_chunks(
+pub(super) async fn send_chunks(
     tx: &mpsc::Sender<ModelChunk>,
     items: Vec<ModelChunk>,
     cancel: &CancellationToken,
@@ -250,7 +250,7 @@ async fn send_chunks(
     Ok(true)
 }
 
-fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+pub(super) fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
     headers
         .get(reqwest::header::RETRY_AFTER)?
         .to_str()
@@ -260,7 +260,7 @@ fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
         .ok()
 }
 
-async fn read_bounded_body(
+pub(super) async fn read_bounded_body(
     response: reqwest::Response,
     cancel: &CancellationToken,
 ) -> Result<String, TransportError> {
@@ -281,7 +281,7 @@ async fn read_bounded_body(
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
-fn extract_and_scrub_error(body: &str, secret: Option<&RedactedSecret>) -> String {
+pub(super) fn extract_and_scrub_error(body: &str, secret: Option<&RedactedSecret>) -> String {
     let raw = serde_json::from_str::<serde_json::Value>(body)
         .ok()
         .and_then(|v| {
@@ -296,7 +296,7 @@ fn extract_and_scrub_error(body: &str, secret: Option<&RedactedSecret>) -> Strin
     scrub_error_text(&raw, secret)
 }
 
-fn scrub_error_text(text: &str, secret: Option<&RedactedSecret>) -> String {
+pub(super) fn scrub_error_text(text: &str, secret: Option<&RedactedSecret>) -> String {
     let cleaned = match secret.map(RedactedSecret::expose).filter(|s| !s.is_empty()) {
         Some(raw) => text.replace(raw, "[REDACTED]"),
         None => text.to_owned(),
@@ -312,7 +312,7 @@ fn scrub_error_text(text: &str, secret: Option<&RedactedSecret>) -> String {
     format!("{}...", &redacted[..end])
 }
 
-fn scrub_protocol_error(err: ProtocolError) -> ProtocolError {
+pub(super) fn scrub_protocol_error(err: ProtocolError) -> ProtocolError {
     match err {
         ProtocolError::InvalidJson(msg) => ProtocolError::InvalidJson(scrub_error_text(&msg, None)),
         ProtocolError::InvalidToolCall { call_id, reason } => ProtocolError::InvalidToolCall {

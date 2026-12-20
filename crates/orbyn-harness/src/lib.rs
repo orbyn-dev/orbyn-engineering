@@ -22,6 +22,10 @@ pub use benchmark::{
 pub use event::{HarnessError, HarnessEvent, TurnInput, TurnLimits, TurnOutcome};
 pub use loop_runner::{run_turn, run_turn_with_host};
 pub use model::{ModelChunk, ModelTransport};
+pub use protocol::anthropic_messages::{
+    AnthropicMessagesStreamParser, AnthropicRequestOptions, AnthropicSignedBlock,
+    DEFAULT_ANTHROPIC_VERSION, build_anthropic_request, parse_anthropic_usage,
+};
 pub use protocol::openai_chat::{
     ChatCompletionsStreamParser, ChatRequestOptions, build_chat_request,
     build_chat_request_with_options, parse_openai_usage,
