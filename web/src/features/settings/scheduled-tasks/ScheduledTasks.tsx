@@ -4,12 +4,13 @@ import { chooseDraftEngine } from "../../../product/engines/draftEngine";
 import { AlertTriangle, Check, Clock, CloudOff, Plus, RefreshCw, X } from "lucide-react";
 import "../ScheduledTasks.css";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { NETWORK_ERROR, deleteScheduledTask, listScheduledTasks, saveScheduledTask, setScheduledTaskEnabled } from "../api";
+import { NETWORK_ERROR, deleteScheduledTask, saveScheduledTask, setScheduledTaskEnabled } from "../api";
 import type { ScheduledTask, WebhookFilter } from "../../../api/types";
-import { toFailure, useAsync } from "../../../lib/useAsync";
+import { toFailure } from "../../../lib/useAsync";
 import { relativeTime } from "../../../lib/format";
 import { cadence, offsetLabel } from "./scheduleTime";
 import { taskTone, WEEKDAYS } from "../../../product/tasks/taskSchedule";
+import { useTaskList } from "./manualRuns";
 import { ScheduleList, ScheduleScope } from "./ScheduleScope";
 import { useConnectionKind } from "../../../product/state/connection";
 import { navigate, redirect, useRoute } from "../../../product/state/route";
@@ -21,7 +22,6 @@ import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import { PageBar } from "../../../product/ui/PageBar";
 import { Empty, Loading } from "../../../product/ui/states";
-const listTasks = (signal?: AbortSignal) => listScheduledTasks(signal);
 const MAX_INTERVAL = 2 ** 32 - 1;
 function intervalMinutes(value: string, fallback: number) {
   if (value === "") return fallback;
@@ -467,7 +467,7 @@ function LastRun({ task }: { task: ScheduledTask }) {
   );
 }
 function TasksView({ page }: { page: boolean }) {
-  const tasks = useAsync("tasks", listTasks);
+  const tasks = useTaskList();
   const [creating, setCreating] = useState(false);
   const offline = useConnectionKind() !== null;
   const pushToast = useUi((state) => state.pushToast);
@@ -501,7 +501,7 @@ function TasksView({ page }: { page: boolean }) {
       <NativeButton onClick={() => select()}>Back to scheduled tasks</NativeButton>
     </Empty>
   ) : openTask ? (
-    <TaskView key={openTask.id} task={openTask} onBack={() => select()} onChanged={tasks.reload} onEdit={() => select(openTask.id, true)} />
+    <TaskView key={openTask.id} task={openTask} onBack={() => select()} onEdit={() => select(openTask.id, true)} />
   ) : (
     <>
       {page ? (

@@ -1,5 +1,6 @@
 import { AlertTriangle, Check, ChevronLeft, CloudOff, Copy, Play, RefreshCw } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { usePendingRuns } from "./manualRuns";
 import { api } from "../api";
 import { serviceUrl } from "../api";
 import type { PermissionMode, ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from "../../../api/types";
@@ -298,18 +299,32 @@ export function TaskTargetFields({ engine, model, permissionMode, engineValue, e
 }
 
 /** One task: its header, schedule, webhook address, and what ran and what arrived. */
-export function TaskView({ task, onBack, onChanged, onEdit }: { task: ScheduledTask; onBack(): void; onChanged(): void; onEdit(): void }) {
+export function TaskView({ task, onBack, onEdit }: { task: ScheduledTask; onBack(): void; onEdit(): void }) {
   const offline = useConnectionKind() !== null;
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
-  const [running, setRunning] = useState(false);
+  const running = usePendingRuns((ids) => ids.has(task.id));
   const [tab, setTab] = useState<Tab>("runs");
   const hook = task.schedule.kind === "webhook";
   const tabs: { id: Tab; label: string }[] = [{ id: "runs", label: "Runs" }, { id: "deliveries", label: "Webhook deliveries" }];
   const [runsVersion, setRunsVersion] = useState(0);
-  const run = () => {
-    setRunning(true);
-    api.runTask(task.id).then(() => { onChanged(); setRunsVersion((version) => version + 1); }, (failure: unknown) => pushToast(`Couldn't do that. ${toFailure(failure).message}`)).finally(() => setRunning(false));
+  useLayoutEffect(() => usePendingRuns.subscribe((now, before) => {
+    if (before.has(task.id) && !now.has(task.id)) setRunsVersion((version) => version + 1);
+  }), [task.id]);
+  const run = async () => {
+    if (offline || usePendingRuns.getState().has(task.id)) return;
+    usePendingRuns.setState((ids) => new Set(ids).add(task.id), true);
+    try {
+      await api.runTask(task.id);
+    } catch (failure) {
+      pushToast(`Couldn't confirm the run for ${task.name}. ${toFailure(failure).message} Check Runs before trying again.`);
+    } finally {
+      usePendingRuns.setState((ids) => {
+        const next = new Set(ids);
+        next.delete(task.id);
+        return next;
+      }, true);
+    }
   };
   const project = projects?.find((entry) => entry.id === task.project_id)?.name;
   return (
