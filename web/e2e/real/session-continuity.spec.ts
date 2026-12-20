@@ -179,7 +179,7 @@ test("Activity matches a Solo plan receipt to the revision included at fake adap
     await expect(panel.getByText("Attempt 1 · No constraints masked")).toBeVisible();
     await expect(panel.getByText("Plan revision 1 · Prepared")).toHaveCount(0);
     await panel.getByText("Plan receipt", { exact: true }).click();
-    await expect(panel.getByText(/The adapter started with this plan revision/)).toContainText("does not confirm model understanding or verification");
+    await expect(panel.getByText("Sent to engine.", { exact: true })).toBeVisible();
     for (const privateText of [saved.plan!.id, plan.title, plan.markdown, plan.constraints]) {
       await expect(panel).not.toContainText(privateText);
     }
@@ -448,7 +448,7 @@ test("acceptance checks carry forward while evidence and dependent completion st
     const preview = page.getByRole("dialog", { name: "Continue in new session", exact: true });
     await expect(preview).toContainText(acceptance);
     await expect(preview).not.toContainText(evidence);
-    await expect(preview).toContainText("Evidence notes stay in this session");
+    await expect(preview).toContainText("Progress carries over without verifying results. Evidence notes stay here.");
     await preview.getByRole("button", { name: "Create linked session" }).click();
     await preview.getByRole("button", { name: "Open linked session" }).click();
     await expect(page.getByRole("textbox", { name: "Message Plan continuation", exact: true })).toHaveValue("");
