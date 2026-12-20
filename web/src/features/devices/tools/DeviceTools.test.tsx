@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { createDeviceToolsApiMock, createDevicesMock, stateFixture } from "../../../../mock/devices";
@@ -10,6 +10,7 @@ import { setDeviceToolsApi } from "../toolsApi";
 import { DeviceToolsDrawer, DeviceToolsPlatforms } from "./DeviceTools";
 
 afterEach(() => {
+  cleanup();
   setDevicesApi(null);
   setDevicesPlannedApi(null);
   setDeviceToolsApi(null);

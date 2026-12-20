@@ -1,11 +1,11 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { createAgentDeviceApiMock } from "../../../../mock/devices";
 import { setAgentApi } from "../agentApi";
 import { AgentAccessSetting, AgentDeviceChip, AgentPermissionCard } from "./AgentDevice";
 
-afterEach(() => { setAgentApi(null); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); setAgentApi(null); vi.unstubAllGlobals(); });
 
 const request = { id: "req-1", agent: "Claude Code", device: "iPhone 16", thread: "preview-thread" };
 

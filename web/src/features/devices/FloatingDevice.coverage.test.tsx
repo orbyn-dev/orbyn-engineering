@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { createDevicesMock, stateFixture } from "../../../mock/devices";
@@ -6,7 +6,7 @@ import { useUi } from "../../product/state/ui";
 import { DevicesFloat } from "./FloatingDevice";
 import { setDevicesApi } from "./api";
 
-afterEach(() => { setDevicesApi(null); });
+afterEach(() => { cleanup(); setDevicesApi(null); });
 
 const floatAt = (id: string, x = 50, y = 60, width = 360) =>
   useUi.setState({ devices: { open: [id], active: id, names: {}, float: { id, x, y, width } } });

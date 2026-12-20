@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { createAgentDeviceApiMock, createDevicesMock, createDevicesPlannedMock, stateFixture } from "../../../mock/devices";
@@ -8,7 +8,7 @@ import { setAgentApi } from "./agentApi";
 import { setDevicesApi } from "./api";
 import { setDevicesPlannedApi } from "./planned";
 
-afterEach(() => { setDevicesApi(null); setDevicesPlannedApi(null); setAgentApi(null); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); setDevicesApi(null); setDevicesPlannedApi(null); setAgentApi(null); vi.unstubAllGlobals(); });
 
 const device = stateFixture("booted", "android");
 

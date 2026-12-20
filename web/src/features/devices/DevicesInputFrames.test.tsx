@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../api/client";
@@ -19,7 +19,7 @@ const PIXEL: Device = {
   orientation: "portrait",
 };
 
-afterEach(() => { setDevicesApi(null); setDevicesPlannedApi(null); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); setDevicesApi(null); setDevicesPlannedApi(null); vi.restoreAllMocks(); });
 
 /** An Android device whose detail lists touch and typing, so the live screen and its type field are drawn. */
 function install(act?: (action: DeviceAction) => Promise<ActionResult>) {

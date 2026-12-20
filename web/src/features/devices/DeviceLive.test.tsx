@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { createDeviceToolsApiMock, createDevicesMock, createDevicesPlannedMock, stateFixture } from "../../../mock/devices";
@@ -9,7 +9,7 @@ import type { Device } from "./contract";
 import { setDevicesPlannedApi } from "./planned";
 import { setDeviceToolsApi } from "./toolsApi";
 
-afterEach(() => { setDevicesApi(null); setDevicesPlannedApi(null); setDeviceToolsApi(null); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); setDevicesApi(null); setDevicesPlannedApi(null); setDeviceToolsApi(null); vi.unstubAllGlobals(); });
 
 function renderDevice(device: Device = stateFixture("booted")) {
   const api = createDevicesMock({ devices: [device] });
@@ -39,9 +39,9 @@ it("shows live screen as unavailable in production while the built toolbar keeps
 });
 
 it("draws the Planned stream and sends a tap in normalized screen coordinates", async () => {
-  const { api } = renderDevice();
   const planned = createDevicesPlannedMock({ live: { screen: IOS_LOGIN } });
   setDevicesPlannedApi(planned);
+  const { api } = renderDevice();
 
   const image = await screen.findByRole("img", { name: "Live screen of iPhone 16" });
   const live = image.parentElement!;
@@ -55,9 +55,9 @@ it("draws the Planned stream and sends a tap in normalized screen coordinates", 
 });
 
 it("opens a type field, sends the text and sends Enter on Return", async () => {
-  const { api } = renderDevice();
   const planned = createDevicesPlannedMock({ live: { screen: IOS_LOGIN } });
   setDevicesPlannedApi(planned);
+  const { api } = renderDevice();
   const user = userEvent.setup();
 
   await user.click(await screen.findByRole("button", { name: "Type text" }));
@@ -73,9 +73,9 @@ it("opens a type field, sends the text and sends Enter on Return", async () => {
 });
 
 it("names the agent that is driving, dims the rail, takes over and hands back", async () => {
-  renderDevice();
   const planned = createDevicesPlannedMock({ live: { screen: IOS_LOGIN, agent: "driving", agentName: "Claude Code" } });
   setDevicesPlannedApi(planned);
+  renderDevice();
   const user = userEvent.setup();
 
   expect(await screen.findByText("Claude Code is using this device")).toBeVisible();
@@ -92,9 +92,9 @@ it("names the agent that is driving, dims the rail, takes over and hands back", 
 });
 
 it("pauses a driving agent when the person touches the screen", async () => {
-  renderDevice();
   const planned = createDevicesPlannedMock({ live: { screen: IOS_LOGIN, agent: "driving", agentName: "Claude Code" } });
   setDevicesPlannedApi(planned);
+  renderDevice();
 
   const image = await screen.findByRole("img", { name: "Live screen of iPhone 16" });
   const live = image.parentElement!;
@@ -107,8 +107,8 @@ it("pauses a driving agent when the person touches the screen", async () => {
 });
 
 it("draws Show elements as a disabled Unavailable row on iOS, with its reason, while the live screen runs", async () => {
-  renderDevice();
   setDevicesPlannedApi(createDevicesPlannedMock({ live: { screen: IOS_LOGIN } }));
+  renderDevice();
   await screen.findByRole("img", { name: "Live screen of iPhone 16" });
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: /Device tools/ }));

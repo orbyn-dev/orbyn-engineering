@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { createDeviceToolsApiMock, stateFixture } from "../../../../mock/devices";
@@ -6,6 +6,7 @@ import { setDeviceToolsApi, type DeviceElements } from "../toolsApi";
 import { DeviceToolsDrawer } from "./DeviceTools";
 
 afterEach(() => {
+  cleanup();
   setDeviceToolsApi(null);
   vi.unstubAllGlobals();
 });

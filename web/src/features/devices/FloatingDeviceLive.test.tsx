@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../api/client";
 import { PIXEL_PNG } from "../../../mock/devices";
@@ -50,6 +50,7 @@ const frames = (calls: { action: DeviceAction }[]) => calls.filter((call) => cal
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => {
+  cleanup();
   setDevicesApi(null);
   setDevicesPlannedApi(null);
   vi.restoreAllMocks();
@@ -123,8 +124,11 @@ it("device-float: docking or closing the window stops the requests", async () =>
   expect(frames(calls)).toBe(afterDock);
   expect(useUi.getState().devices.float).toBeNull();
 
-  const second = install();
-  useUi.setState({ devices: { open: [DEVICE.id], active: DEVICE.id, names: {}, float: { id: DEVICE.id, x: 0, y: 0, width: 360 } } });
+  let second!: ReturnType<typeof install>;
+  act(() => {
+    second = install();
+    useUi.setState({ devices: { open: [DEVICE.id], active: DEVICE.id, names: {}, float: { id: DEVICE.id, x: 0, y: 0, width: 360 } } });
+  });
   view.rerender(<DevicesFloat threadId="t1" />);
   await flush();
   await flush(1000);
