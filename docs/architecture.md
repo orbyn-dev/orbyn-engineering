@@ -3383,7 +3383,9 @@ wins.
 
 A scheduled task fires on an interval, at a fixed time on chosen weekdays in a fixed
 UTC offset, on a webhook, or after a run of another thread in its project ends,
-optionally only when it completed. The clock is checked each minute, so a follow-up starts
+optionally only when it completed. The scheduler claims a run only if the saved task and
+the followed thread still belong to the same project at the moment of the claim.
+The clock is checked each minute, so a follow-up starts
 within one, and answers each run once, never one from before the task existed. A task
 cannot run on the thread it follows, which would set itself off for ever. Each firing queues the
 prompt on the task's thread, or on a new thread, in that project's normal permission
