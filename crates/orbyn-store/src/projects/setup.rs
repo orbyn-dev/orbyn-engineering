@@ -223,7 +223,7 @@ impl Store {
             execution_thread.options.clone_from(&capture.selection.options);
             let run = crate::runs::admit_in_for_engine(tx, appended, &self.epoch, &crate::Admission { thread_id: thread, prompt: &capture.prompt, actor }, Some(&capture.engine))?;
             tx.execute("UPDATE runs SET preparation_retry_of = ?2, preparation_handoff = ?3,
-                queued_message_id = (SELECT queued_message_id FROM runs WHERE id = ?2) WHERE id = ?1", params![run.id, failed_run, handoff])?;
+                (queued_message_id, queued_destination) = (SELECT queued_message_id, queued_destination FROM runs WHERE id = ?2) WHERE id = ?1", params![run.id, failed_run, handoff])?;
             tx.execute("UPDATE thread_setup SET owner_epoch = ?2, run_id = ?3, status = 'preparing', terminal_id = NULL, exit_code = NULL WHERE thread_id = ?1", params![thread, self.epoch, run.id])?;
             if latest {
                 tx.execute("UPDATE queued_messages SET preparation_run_id = ?3 WHERE thread_id = ?1 AND preparation_run_id = ?2", params![thread, failed_run, run.id])?;

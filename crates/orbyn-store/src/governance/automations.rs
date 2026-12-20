@@ -485,8 +485,8 @@ impl Store {
         })
     }
 
-    /// The task's history, newest first. How a started firing ended is read from the
-    /// first run its thread began since, so it is as current as the thread.
+    /// The latest run linked to each queued prompt carries its outcome and
+    /// original admission destination, including across preparation retries.
     pub fn task_runs(&self, task_id: &str) -> Result<Vec<TaskRun>> {
         let conn = self.reader();
         let mut statement = conn.prepare(
@@ -509,38 +509,44 @@ impl Store {
         rows.into_iter()
             .map(
                 |(id, source, started_at, thread_id, status, error, queued_id)| {
-                    let (outcome, ended_at) = match (status.as_str(), queued_id.as_deref()) {
-                        ("started", Some(queued)) => {
-                            let run: Option<(String, Option<String>)> = conn
-                                .query_row(
-                                    "SELECT state, ended_at FROM runs WHERE queued_message_id = ?1
-                                 ORDER BY rowid DESC LIMIT 1",
-                                    [queued],
-                                    |row| Ok((row.get(0)?, row.get(1)?)),
-                                )
-                                .optional()?;
-                            match run {
-                                Some((state, ended)) => (run_outcome(&state), ended),
-                                None => {
-                                    // Still waiting, or taken out of the queue by hand.
-                                    let waiting: bool = conn.query_row(
-                                    "SELECT EXISTS (SELECT 1 FROM queued_messages WHERE id = ?1)",
-                                    [queued],
-                                    |row| row.get(0),
-                                )?;
-                                    let word = if waiting { "queued" } else { "cancelled" };
-                                    (word.to_owned(), None)
+                    let (outcome, ended_at, destination) =
+                        match (status.as_str(), queued_id.as_deref()) {
+                            ("started", Some(queued)) => {
+                                let run: Option<(String, Option<String>, Option<String>)> = conn
+                                    .query_row(
+                                        "SELECT state, ended_at, queued_destination FROM runs
+                                         WHERE queued_message_id = ?1 ORDER BY rowid DESC LIMIT 1",
+                                        [queued],
+                                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                                    )
+                                    .optional()?;
+                                match run {
+                                    Some((state, ended, saved)) => (
+                                        run_outcome(&state),
+                                        ended,
+                                        saved.as_deref().map(serde_json::from_str).transpose()?,
+                                    ),
+                                    None => {
+                                        // Still waiting, or taken out of the queue by hand.
+                                        let waiting: bool = conn.query_row(
+                                            "SELECT EXISTS (SELECT 1 FROM queued_messages WHERE id = ?1)",
+                                            [queued],
+                                            |row| row.get(0),
+                                        )?;
+                                        let word = if waiting { "queued" } else { "cancelled" };
+                                        (word.to_owned(), None, None)
+                                    }
                                 }
                             }
-                        }
-                        (other, _) => (other.to_owned(), None),
-                    };
+                            (other, _) => (other.to_owned(), None, None),
+                        };
                     Ok(TaskRun {
                         id,
                         task_id: task_id.to_owned(),
                         source,
                         started_at,
                         ended_at,
+                        destination,
                         outcome,
                         thread_id,
                         error,

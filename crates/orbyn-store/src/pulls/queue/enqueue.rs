@@ -57,6 +57,7 @@ impl Store {
                 false,
                 false,
             )?;
+            tx.execute("UPDATE queued_messages SET scheduled = 1 WHERE id = ?1", [&id])?;
             Ok(tx.query_row(
                 "SELECT * FROM queued_messages WHERE id = ?1",
                 [id],
@@ -65,3 +66,15 @@ impl Store {
         })
     }
 }
+
+/// A prompt may drain before its task history links the queue id. Record the
+/// destination on the run when it takes that id, under the admission writer.
+pub(super) const LINK_RUN: &str = "
+    UPDATE runs SET queued_message_id = ?2, crew_note = ?3,
+        queued_destination = (
+            SELECT json_object('project_id', t.project_id, 'cwd', t.cwd,
+                'branch', CASE WHEN t.worktree_path IS NOT NULL THEN t.worktree_branch END)
+            FROM queued_messages q JOIN threads t ON t.id = q.thread_id
+            WHERE q.id = ?2 AND q.scheduled = 1 AND t.id = runs.thread_id
+        )
+    WHERE id = ?1";
