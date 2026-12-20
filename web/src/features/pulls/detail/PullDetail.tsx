@@ -103,6 +103,16 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const mine = extras.data?.layoutKey === layoutKey ? extras.data.row : undefined;
   // Keep only layout hints for the same revision. Never feed them into review or merge decisions.
   const hint = readKept<{ reviewer?: string; comments?: number }>(layoutKey);
+  // A previous visit may have ended before both reads settled. A known login
+  // from this repository can size a neutral placeholder, never an action.
+  const isGitHub = detail.data?.forge == null ? hostName(detail.data) === "GitHub" : detail.data.forge === "github";
+  const viewerKey = JSON.stringify(["pull-layout-github-viewer", projectId, repoId]);
+  const github = forges.data?.find((one) => one.id === "github" && one.signed_in)?.viewer;
+  useEffect(() => {
+    if (page && validated && isGitHub && forges.status === "ready") {
+      writeKept(viewerKey, github ?? null);
+    }
+  }, [page, validated, isGitHub, forges.status, viewerKey, github]);
   const reviewer = viewers.find((login) => reviewAskedOf(mine, [login]));
   useEffect(() => {
     if (page && validated && extras.data?.layoutKey === layoutKey && extras.status === "ready" && forges.status === "ready") {
@@ -197,10 +207,13 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     checks: scoped ? checkList.data?.length : pull.checks?.total,
   };
   const summaryHeading = bodyOpensWith(current.body, "Summary") ? null : <b>Summary</b>;
-  const checkingReviewers = state === "open" && !own && allows(current, "review") && hint?.reviewer
+  const known = forges.status === "loading" ? readKept<string | null>(viewerKey) : github;
+  const matchesDetail = isGitHub && known && loaded.reviewers.some((name) => name.toLowerCase() === known.toLowerCase());
+  const candidate = hint ? hint.reviewer : matchesDetail ? known : undefined;
+  const checkingReviewers = state === "open" && !own && allows(current, "review") && candidate
     && (extras.status === "loading" || forges.status === "loading")
-    && (extras.status === "loading" || (extras.status === "ready" && reviewAskedOf(mine, [hint.reviewer])))
-    && (forges.status === "loading" || (forges.status === "ready" && viewers.includes(hint.reviewer)));
+    && (extras.status === "loading" || (extras.status === "ready" && reviewAskedOf(mine, [candidate])))
+    && (forges.status === "loading" || (forges.status === "ready" && viewers.includes(candidate)));
   const actionSpace = <span aria-hidden style={{ height: "var(--button-h-sm)" }} />;
   const checking = <span role="status">Checking for updates…</span>;
   if (page && !validated) {
