@@ -96,6 +96,20 @@ fn main() {
         "exec" => one_shot(),
         "-p" => {
             record_launch("claude", &args);
+            let flag = |name: &str| {
+                args.iter()
+                    .position(|arg| arg == name)
+                    .and_then(|index| args.get(index + 1))
+            };
+            if let Some(path) = flag("--append-system-prompt-file") {
+                let context = std::fs::read_to_string(path).unwrap_or_else(|error| {
+                    eprintln!("cannot read --append-system-prompt-file: {error}");
+                    std::process::exit(8);
+                });
+                record_launch("claude-context", &[context]);
+            } else if let Some(context) = flag("--append-system-prompt") {
+                record_launch("claude-context", std::slice::from_ref(context));
+            }
             if let Some(at) = args.iter().position(|arg| arg == "--settings")
                 && let Ok(text) = std::fs::read_to_string(&args[at + 1])
             {
