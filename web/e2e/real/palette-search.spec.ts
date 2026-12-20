@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { startProject, type Service } from "./service";
 
 /**
- * A37: the command palette's search over a real `orbynd`. The pull-request group is read first while the forge is slow,
+ * A37: the command palette's search over a real `orbynd`. The pull-request group is read with the request held,
  * so the palette's reading note is observed on the real route; a project whose repository the stand-in `gh` cannot read
  * makes `GET /api/pulls` answer 200 with that project in the answer's own `failed` list, so the palette's
  * unreadable-forge note and its Retry are observed too. The note itself stays the frame's one line; the service's read
@@ -70,12 +70,25 @@ test.afterAll(async () => {
 
 test("the pull-request group says it is reading while the forge answers", async ({ page }) => {
   await openThread(page);
-  // The forge is slow for this first read, as a real one is: the palette says it is looking until the rows arrive.
-  service.ghEdit(0, { delayMs: 1_500 });
-  const dialog = await search(page, "Fix the login");
-  await expect(dialog.getByText("Looking for pull requests…")).toBeVisible({ timeout: 5_000 });
-  service.ghEdit(0, { delayMs: 0 });
+  // A previous read can warm the service cache. Hold the palette request itself, then let the real service answer.
+  let release!: () => void;
+  let intercepted = false;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route((url) => url.pathname === "/api/pulls", async (route) => {
+    intercepted = route.request().method() === "GET";
+    await held;
+    await route.continue();
+  });
+  const dialog = palette(page);
+  try {
+    await search(page, "Fix the login");
+    await expect.poll(() => intercepted).toBe(true);
+    await expect(dialog.getByText("Looking for pull requests…")).toBeVisible({ timeout: 5_000 });
+  } finally {
+    release();
+  }
   await expect(dialog.getByRole("button", { name: /Fix the login/ })).toBeVisible({ timeout: 20_000 });
+  await expect(dialog.getByText("Looking for pull requests…")).toHaveCount(0);
 });
 
 test("a thread is found by title, project and branch, and a picked thread ranks first", async ({ page }) => {
