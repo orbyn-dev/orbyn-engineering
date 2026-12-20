@@ -126,6 +126,9 @@ describe("proofSummary (Pass 643 run-proof detail, client-only)", () => {
 
   it("signs only the final work task: a running task cannot sign and is never green", () => {
     const running = runningRunPage({ commit: HEAD });
+    // Older services may send final-only text while verification is still running.
+    running.checks[0]!.label = "internal acceptance command";
+    running.checks[0]!.proves = "internal acceptance criterion";
     const s = proofSummary({
       detail: taskDetail({ row: { ...taskDetail().row, state: "verifying" } }),
       run: running,
@@ -141,6 +144,7 @@ describe("proofSummary (Pass 643 run-proof detail, client-only)", () => {
     expect(s.signedText).toContain("the task is not final");
     expect(s.receiptNote).toContain("before it is final");
     expect(s.verifiedPill).toBe("Verified · not final");
+    expect(JSON.stringify(s)).not.toContain("internal acceptance");
     expect(s.checks.map((one) => one.label)).toEqual(["Check 1", "Check 2"]);
     expect(s.checks[0]?.proves).toBe("Withheld until the task is final");
   });

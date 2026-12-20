@@ -138,9 +138,9 @@ function checkViews(run: FlowRunPage | null, final: boolean): ProofCheckView[] {
   }
   const raw = Array.isArray(run?.checks) ? run!.checks : [];
   return raw.slice(0, 50).map((one, index) => {
-    const label = cleanText(one?.label ?? "", 80) || `Check ${index + 1}`;
+    const label = (final && cleanText(one?.label ?? "", 80)) || `Check ${index + 1}`;
     const outcome = cleanText(one?.outcome ?? "", 40) || "Not recorded";
-    const proves = cleanText(one?.proves ?? "", 200) || (final ? "Not recorded" : "Withheld until the task is final");
+    const proves = final ? cleanText(one?.proves ?? "", 200) || "Not recorded" : "Withheld until the task is final";
     return {
       label,
       outcome,
