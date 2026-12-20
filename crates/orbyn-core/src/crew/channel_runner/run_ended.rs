@@ -28,7 +28,21 @@ impl Core {
                 .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let active = reg.active_by_child.remove(child_thread_id);
+            if let Some(current) = reg.active_by_child.get(child_thread_id)
+                && let Some(fence) = reg.active_run_fence_by_child.get(child_thread_id)
+                && fence.task_id == current.task_id
+                && fence.run_id.as_deref() != Some(run_id)
+            {
+                tracing::debug!(
+                    child_thread_id,
+                    ended_run_id = run_id,
+                    active_run_id = fence.run_id.as_deref(),
+                    active_task_id = %current.task_id,
+                    "ignoring stale channel bot run_ended for superseded run"
+                );
+                return;
+            }
+            let active = reg.remove_active_child(child_thread_id);
             if let Some(active) = &active {
                 reg.retain_last_launch_turns(
                     &active.task_id,

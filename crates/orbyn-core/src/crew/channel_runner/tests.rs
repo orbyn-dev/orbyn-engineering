@@ -16,6 +16,7 @@ mod retire;
 mod reuse_effort;
 mod reuse_recovery;
 mod review_gate;
+mod run_ended_fence;
 mod session_plan_sync;
 mod solo_mode;
 mod stall;
