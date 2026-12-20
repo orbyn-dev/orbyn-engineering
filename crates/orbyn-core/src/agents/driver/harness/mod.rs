@@ -1,31 +1,56 @@
-//! Thin test-only `EngineDriver` adapter over `orbyn-harness`.
+//! Direct provider profiles, destination-bound credentials, and the test-only
+//! scripted `EngineDriver` adapter over `orbyn-harness`.
 
+pub mod credentials;
+pub mod profiles;
+
+pub use credentials::{
+    CredentialError, HarnessCredentialResolver, InstanceSecretHarnessResolver,
+    MemoryHarnessCredentialResolver, RedactedSecret,
+};
+pub use profiles::{ProfileError, ProviderProfileRegistry};
+
+#[cfg(test)]
+mod profile_tests;
+
+#[cfg(any(test, feature = "harness-test-driver"))]
 use std::path::{Path, PathBuf};
+#[cfg(any(test, feature = "harness-test-driver"))]
 use std::sync::Arc;
 
+#[cfg(any(test, feature = "harness-test-driver"))]
 use async_trait::async_trait;
+#[cfg(any(test, feature = "harness-test-driver"))]
 use orbyn_contracts::{AgUiEvent, AuthState, EngineCapabilities, EngineTier};
+#[cfg(any(test, feature = "harness-test-driver"))]
 use orbyn_harness::{
     HarnessEvent, ModelTransport, ScriptedModel, TurnInput, TurnLimits, TurnOutcome, run_turn,
 };
+#[cfg(any(test, feature = "harness-test-driver"))]
 use tokio::sync::mpsc;
+#[cfg(any(test, feature = "harness-test-driver"))]
 use tokio_util::sync::CancellationToken;
 
+#[cfg(any(test, feature = "harness-test-driver"))]
 use crate::agents::driver::{
     EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, RunHandle, RunSpec,
 };
+#[cfg(any(test, feature = "harness-test-driver"))]
 use crate::error::Result;
 
 /// Engine identifier registered only when both the compile-time feature and
 /// `ORBYN_HARNESS_SCRIPTED_TEST=1` are enabled.
+#[cfg(any(test, feature = "harness-test-driver"))]
 pub const SCRIPTED_HARNESS_ID: &str = "orbyn-harness-scripted";
 
 /// Test-only `EngineDriver` that routes a turn through `orbyn-harness::run_turn`.
+#[cfg(any(test, feature = "harness-test-driver"))]
 pub struct ScriptedHarnessDriver {
     transport: Arc<dyn ModelTransport>,
     limits: TurnLimits,
 }
 
+#[cfg(any(test, feature = "harness-test-driver"))]
 impl ScriptedHarnessDriver {
     /// Creates a scripted driver backed by any `ModelTransport`.
     pub fn new(transport: Arc<dyn ModelTransport>) -> Self {
@@ -51,6 +76,7 @@ impl ScriptedHarnessDriver {
 ///
 /// Keeps `user_prompt` and `context` separate and excludes internal URLs,
 /// scratch paths, engine options, attachments, and confinement descriptors.
+#[cfg(any(test, feature = "harness-test-driver"))]
 pub fn translate_run_spec(spec: &RunSpec, limits: TurnLimits) -> TurnInput {
     TurnInput {
         run_id: spec.run_id.clone(),
@@ -62,6 +88,7 @@ pub fn translate_run_spec(spec: &RunSpec, limits: TurnLimits) -> TurnInput {
     }
 }
 
+#[cfg(any(test, feature = "harness-test-driver"))]
 fn map_harness_event(event: HarnessEvent) -> EngineEvent {
     match event {
         HarnessEvent::TextStart { message_id } => EngineEvent::Agui(AgUiEvent::TextMessageStart {
@@ -87,6 +114,7 @@ fn map_harness_event(event: HarnessEvent) -> EngineEvent {
     }
 }
 
+#[cfg(any(test, feature = "harness-test-driver"))]
 #[async_trait]
 impl EngineDriver for ScriptedHarnessDriver {
     fn descriptor(&self) -> EngineDescriptor {
