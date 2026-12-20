@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { startProject } from "./service";
+import { startProject, type Service } from "./service";
 
 /**
  * Orbyn's tools reach a real Pi (I25). The service starts the real engine host with the Pi family, the host starts a real
@@ -29,6 +29,17 @@ const ollamaHas = async (): Promise<boolean> => {
   }
 };
 
+let dir: string | undefined;
+let service: Service | undefined;
+
+test.afterAll(async () => {
+  try {
+    await service?.stop();
+  } finally {
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 test("a real Pi calls an Orbyn MCP tool through Orbyn's own extension", async () => {
   test.setTimeout(180_000);
   expect(existsSync(HOST_MAIN), "Missing tracked engine-host/src/main.mjs").toBe(true);
@@ -36,7 +47,7 @@ test("a real Pi calls an Orbyn MCP tool through Orbyn's own extension", async ()
     test.info().annotations.push({ type: "needs-pi", description: `Skipped: needs a pi program (${PI}) and the Ollama model ${MODEL}` });
     test.skip(true, "no pi program or Ollama model");
   }
-  const dir = mkdtempSync(join(tmpdir(), "orbyn-pi-e2e-"));
+  dir = mkdtempSync(join(tmpdir(), "orbyn-pi-e2e-"));
   const agent = join(dir, "pi-agent");
   mkdirSync(agent, { recursive: true });
   writeFileSync(
@@ -54,12 +65,13 @@ test("a real Pi calls an Orbyn MCP tool through Orbyn's own extension", async ()
   writeFileSync(join(bin, "pi"), `#!/bin/sh\nexec "${PI}" "$@"\n`);
   chmodSync(join(bin, "pi"), 0o755);
 
-  const { service, projectId } = await startProject({
+  const { service: started, projectId } = await startProject({
     discoverKnownEngines: true,
     engineHost: { program: host },
     path: [bin, dirname(process.execPath)],
     env: { ORBYN_ENGINE_HOST_PI: "1", PI_CODING_AGENT_DIR: agent },
   });
+  service = started;
   const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "pi", title: "Pi tools", model: `ollama/${MODEL}` });
   await service.api("PATCH", `/api/threads/${thread.id}`, { permission_mode: "no_approvals" });
   // Pi never asks: the one-time notice is accepted for this throwaway project, as the person would in the composer.
