@@ -7,7 +7,7 @@ import { IdeModeSwitch, useIdeMode } from "../features/ide";
 import { attentionRank, EnvironmentIdentity } from "../features/workspace";
 import { useAsync } from "../lib/useAsync";
 import { commandShortcut, formatShortcut, useCommand } from "../product/shell/shortcuts";
-import { togglePhoneSidebar, toggleSidebarDrawer } from "../product/shell/sidebarDrawer";
+import { toggleSidebarDrawer } from "../product/shell/sidebarDrawer";
 import { useMediaQuery, type LayoutWidth } from "../lib/useLayout";
 import { useUi } from "../product/state/ui";
 import { Logo } from "../product/ui/Logo";
@@ -171,8 +171,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
       focusView.leave();
       if (!phone && !useDrawer && !useUi.getState().sidebarCollapsed) return;
     }
-    if (phone) togglePhoneSidebar(false);
-    else if (useDrawer) toggleSidebarDrawer();
+    if (useDrawer) toggleSidebarDrawer();
     else toggleSidebar();
   };
   const sidebarLabel = shown ? "Hide sidebar" : "Show sidebar";

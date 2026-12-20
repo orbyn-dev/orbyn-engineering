@@ -487,7 +487,7 @@ function ChatSidebar({ route, inert, returnTo }: SidebarProps) {
                 {shown.pinned.length ? <li className="side-label">Pinned</li> : null}
                 {shown.pinned.map((thread) => row(thread, "pinned", false))}
                 {dragging ? <DragBoundary label="Active" section="active" active={dragTarget === "active"} /> : null}
-                {!foldersView && !ledger && shown.active.length ? <li className="side-label">Recent</li> : null}
+                {!foldersView && !ledger && shown.active.length ? <li className="side-label">Teammates</li> : null}
                 {ledger
                   ? ledgerGroups.map((group) =>
                       group.rows.length === 0

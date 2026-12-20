@@ -38,6 +38,7 @@ it("onboarding card declares the published design values", () => {
   expect(css).toMatch(/\.onboard-card\s*\{[^}]*border-radius:\s*16px;[^}]*box-shadow:\s*var\(--shadow-composer\);/s);
   expect(css).toMatch(/\.onboard-card h1\s*\{[^}]*font-size:\s*20px;/s);
   expect(css).toMatch(/\.onboard-card p\s*\{[^}]*font-size:\s*13\.5px;/s);
+  expect(css).toMatch(/@media \(max-width: 520px\)\s*\{\s*\.onboard-card\s*\{\s*padding:\s*22px 18px;\s*\}\s*\}/s);
 });
 
 it("walks the overview, agents, projects and access, saving the chosen access mode", async () => {

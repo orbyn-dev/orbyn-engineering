@@ -314,7 +314,7 @@ describe("the phone's panel button", () => {
     expect(narrowBlock).toMatch(/\.thread-main > \.topbar \.topbar-project\s*\{[^}]*display:\s*none;/s);
   });
 
-  it("keeps mobile sidebar sheet Close target 44px, sidebar 100% height, and right-end clearance scoped to [data-bar=\"float\"]", () => {
+  it("keeps the narrow sidebar height and right-end clearance scoped to [data-bar=\"float\"]", () => {
     const shellCss = [
       "src/styles/shell.css",
       "src/features/workspace/sidebar/styles/sidebar-layout.css",
@@ -322,10 +322,6 @@ describe("the phone's panel button", () => {
       "src/app/shell/styles/shell-chrome.css",
     ].map((file) => readFileSync(join(process.cwd(), file), "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
     const threadCss = readFileSync(join(process.cwd(), "src/features/thread/styles/thread-core.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-
-    const sheetHead = /\.sidebar-sheet-head\s*\{([^}]*)\}/.exec(shellCss)?.[1] ?? "";
-    expect(sheetHead).toMatch(/min-height:\s*44px;/);
-    expect(sheetHead).not.toMatch(/(?<![-\w])height:\s*36px;/);
 
     const shellMobile = /@media \(max-width: 599px\)\s*\{([\s\S]*?)\n\}/.exec(shellCss)?.[1] ?? "";
     expect(shellMobile).toMatch(/\.sidebar\s*\{[^}]*height:\s*100%;/s);
@@ -435,9 +431,9 @@ describe("the phone's panel button", () => {
 });
 
 describe("the phone's sidebar", () => {
-  const sheetClose = () => screen.queryByRole("button", { name: "Close" });
+  const scrim = (container: HTMLElement) => container.querySelector(".drawer-scrim") as HTMLElement;
 
-  it("opens the sidebar sheet from a thread, where the sidebar is not the page", async () => {
+  it("opens the sidebar drawer over the thread, where the sidebar is not the page", async () => {
     setViewportWidth(375);
     const user = userEvent.setup();
     const { container } = render(<App />);
@@ -446,14 +442,15 @@ describe("the phone's sidebar", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(sidebar()).not.toBeInTheDocument();
     await user.click(toggle);
-    // A full-screen sheet in the page's place: the places in the sidebar are reachable from the thread.
+    // A drawer over the thread: the places in the sidebar are reachable without leaving the page.
     expect(sidebar()).toBeInTheDocument();
     expect(within(sidebar()!).getByRole("button", { name: "Work" })).toBeInTheDocument();
-    expect(container.querySelector(".sidebar-sheet")).not.toBeNull();
+    expect(container.querySelector(".sidebar-drawer")).not.toBeNull();
+    expect(scrim(container)).not.toBeNull();
     expect(container.querySelector(".shell")).toHaveAttribute("data-drawer", "open");
-    expect(container.querySelector("main")).toHaveAttribute("hidden");
-    // Focus lands in the sheet, on the link back to the page.
-    expect(sheetClose()).toHaveFocus();
+    expect(container.querySelector("main")).not.toHaveAttribute("hidden");
+    // Focus lands in the drawer, on its first control.
+    expect(within(sidebar()!).getByRole("button", { name: "Search chats" })).toHaveFocus();
     expect(screen.getByRole("button", { name: "Hide sidebar" })).toHaveAttribute("aria-expanded", "true");
     const workspace = within(sidebar()!).getByRole("button", { name: "Work" });
     if (workspace.getAttribute("aria-expanded") !== "true") await user.click(workspace);
@@ -484,12 +481,12 @@ describe("the phone's sidebar", () => {
     await waitFor(() => expect(window.location.hash).toBe("#/pulls"));
   });
 
-  it("closes the sheet with its own Close link", async () => {
+  it("closes the drawer on the scrim and returns focus to the toggle", async () => {
     setViewportWidth(375);
     const user = userEvent.setup();
     const { container } = render(<App />);
     await user.click(await screen.findByRole("button", { name: "Show sidebar" }, { timeout: 8000 }));
-    await user.click(sheetClose()!);
+    await user.click(scrim(container));
     expect(sidebar()).not.toBeInTheDocument();
     expect(container.querySelector("main")).not.toHaveAttribute("hidden");
     expect(screen.getByRole("button", { name: "Show sidebar" })).toHaveFocus();
@@ -498,13 +495,13 @@ describe("the phone's sidebar", () => {
   it("shows the composer at home and opens navigation on demand", async () => {
     setViewportWidth(375);
     const user = userEvent.setup();
-    render(<App />);
+    const { container } = render(<App />);
     act(() => navigate({ name: "home" }));
     const toggle = await screen.findByRole("button", { name: "Show sidebar" }, { timeout: 8000 });
     expect(sidebar()).not.toBeInTheDocument();
     await user.click(toggle);
     expect(sidebar()).toBeInTheDocument();
-    await user.click(sheetClose()!);
+    await user.click(scrim(container));
     expect(toggle).toHaveFocus();
   });
 
@@ -517,11 +514,11 @@ describe("the phone's sidebar", () => {
     await user.keyboard("{Control>}b{/Control}");
     // The key does what the title bar button does: the sheet takes the page's place.
     expect(sidebar()).toBeInTheDocument();
-    expect(container.querySelector(".sidebar-sheet")).not.toBeNull();
+    expect(container.querySelector(".sidebar-drawer")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Hide sidebar" })).toHaveAttribute("aria-expanded", "true");
     await user.keyboard("{Control>}b{/Control}");
     await waitFor(() => expect(sidebar()).not.toBeInTheDocument());
-    expect(container.querySelector(".sidebar-sheet")).toBeNull();
+    expect(container.querySelector(".sidebar-drawer")).toBeNull();
     expect(screen.getByRole("button", { name: "Show sidebar" })).toHaveAttribute("aria-expanded", "false");
   });
 
@@ -536,7 +533,7 @@ describe("the phone's sidebar", () => {
     await user.keyboard("{Control>}b{/Control}");
     // The window folds its docked sidebar; nothing opens over the page, because a desktop window has no sheet.
     await waitFor(() => expect(useUi.getState().sidebarCollapsed).toBe(true));
-    expect(container.querySelector(".sidebar-sheet")).toBeNull();
+    expect(container.querySelector(".sidebar-drawer")).toBeNull();
     expect(useSidebarDrawer.getState().open).toBe(false);
     expect(container.querySelector(".shell")).not.toHaveAttribute("data-drawer");
   });
