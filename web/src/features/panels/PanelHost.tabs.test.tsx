@@ -24,9 +24,10 @@ const stripTabs = () => {
   return list ? within(list).getAllByRole("tab") : [];
 };
 const names = () => stripTabs().map((tab) => tab.getAttribute("aria-label"));
+const openTabMenu = async () => (fireEvent.contextMenu(screen.getByRole("tab", { selected: true })), screen.findByRole("menu", { name: "Tab menu" }));
 /** Closes the open tab from the line under the strip. */
 async function closeOpenTab(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("button", { name: "Tab menu" }));
+  await openTabMenu();
   await user.click(screen.getByRole("menuitem", { name: /^Close tab/ }));
 }
 let mock: MockApi;
@@ -84,7 +85,7 @@ describe("surface tabs", () => {
     try {
       panel();
       // The real tab menu builds its absolute path from the repository's own folder name, never from the shortened label.
-      await user.click(await screen.findByRole("button", { name: "Tab menu" }));
+      await openTabMenu();
       const copy = await screen.findByRole("menuitem", { name: "Copy path" });
       await waitFor(() => expect(copy).toBeEnabled());
       await user.click(copy);
@@ -116,7 +117,7 @@ describe("surface tabs", () => {
       expect(screen.getByRole("button", { name: `Close ${label}` })).toBeInTheDocument();
     }
     expect(document.querySelector(".ctx-title")).toBeNull();
-    expect(screen.getByRole("button", { name: "Tab menu" }).closest(".ctx-end")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Close side panel" }).closest(".ctx-end")).not.toBeNull();
   });
 
   it("shows the compact title bar only for file tabs, and puts native tooltips on tabs and controls", async () => {
@@ -166,36 +167,36 @@ describe("surface tabs", () => {
     expect(useUi.getState().panelTab).toBe("activity");
   });
 
-  it("x-panel-maximised: keeps the layout controls: maximise and close", async () => {
+  it("x-panel-maximised: opens Maximise panel from the tab menu and closes from the strip", async () => {
     const user = userEvent.setup();
     const onReturn = vi.fn();
     const onToggleMaximize = vi.fn();
     panel({ onReturn, onToggleMaximize });
-    await user.click(screen.getByRole("button", { name: "Maximise panel" }));
+    await openTabMenu();
+    await user.click(screen.getByRole("menuitem", { name: "Maximise panel" }));
     expect(onToggleMaximize).toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Terminal" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Close side panel" }));
     expect(onReturn).toHaveBeenCalled();
   });
 
-  it("x-phone-panel: is a full-screen sheet on the phone with Close in the strip, no Back to thread, tab menu or maximise", () => {
+  it("x-phone-panel: is a full-screen sheet on the phone with one Close in the strip, with nothing to maximise", () => {
     panel({ mode: "sheet" });
     expect(screen.queryByRole("button", { name: "Back to thread" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close side panel" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Tab menu" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Maximise panel" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("tab")).toHaveLength(5);
   });
 
-  it("keeps the tab row, with Maximise and Close at its right end, when it floats over the thread", () => {
+  it("keeps the tab row, with only Close at its right end, when it floats over the thread", () => {
     panel({ mode: "overlay" });
     expect(screen.queryByRole("button", { name: "Back to thread" })).not.toBeInTheDocument();
     const row = screen.getByRole("tablist").closest("header")!;
     const buttons = [...row.querySelectorAll("button:not([role=tab])")].map((button) => button.getAttribute("aria-label"));
-    expect(buttons.slice(-2)).toEqual(["Maximise panel", "Close side panel"]);
+    expect(buttons.slice(-1)).toEqual(["Close side panel"]);
   });
 
-  it("keeps the tab strip with Maximise and Close at the right in reading layout, and Close only on the phone sheet", async () => {
+  it("keeps the tab strip with Close at the right in reading layout and on the phone sheet", async () => {
     const user = userEvent.setup();
     const onReturn = vi.fn();
     useUi.setState({ workspaceLayout: "reading" });
@@ -204,7 +205,7 @@ describe("surface tabs", () => {
       expect(screen.queryByRole("button", { name: "Back to thread" })).not.toBeInTheDocument();
       const row = screen.getByRole("tablist").closest("header")!;
       const buttons = [...row.querySelectorAll("button:not([role=tab])")].map((button) => button.getAttribute("aria-label"));
-      expect(buttons.slice(-3)).toEqual(["Tab menu", "Maximise panel", "Close side panel"]);
+      expect(buttons.slice(-1)).toEqual(["Close side panel"]);
       first.unmount();
 
       panel({ mode: "sheet", onReturn });
@@ -530,7 +531,7 @@ describe("surface tabs", () => {
     useUi.setState({ panelTabsClosed: ALL_CLOSED.filter((id) => id !== "diff"), panelTabOrder: [...RIGHT_TAB_IDS] });
     panel({ onReturn, onToggleMaximize });
     expect(names()).toEqual(["Changes"]);
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Close tabAlt+W", "Maximise panel"]);
     await user.click(screen.getByRole("menuitem", { name: "Maximise panel" }));
     expect(onToggleMaximize).toHaveBeenCalled();
@@ -563,7 +564,7 @@ describe("surface tabs", () => {
     const user = userEvent.setup();
     useUi.setState({ panelTab: "browser" });
     panel();
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Close tabAlt+W", "Close other tabs", "Close all tabs", "Maximise panel"]);
     await user.click(screen.getByRole("menuitem", { name: "Close other tabs" }));
     expect(names()).toEqual(["Browser"]);
@@ -572,7 +573,7 @@ describe("surface tabs", () => {
     expect(useUi.getState().panelTab).toBe("browser");
     useUi.getState().reopenPanelTab("tools");
     await screen.findByRole("tab", { name: "Tools" });
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Open a workspace tool" })).toBeInTheDocument();
@@ -799,9 +800,10 @@ describe("connection states in the panel", () => {
     expect(screen.queryByRole("button", { name: "Scope: Working tree" })).not.toBeInTheDocument();
   });
 
-  it("x-panel-maximised: names the maximise button Restore once the panel is maximised", () => {
+  it("x-panel-maximised: names the tab menu action Restore once the panel is maximised", async () => {
     panel({ maximized: true });
-    expect(screen.getByRole("button", { name: "Restore" })).toHaveAttribute("title", "Restore");
+    await openTabMenu();
+    expect(screen.getByRole("menuitem", { name: "Restore" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Maximise panel" })).not.toBeInTheDocument();
   });
 
@@ -982,7 +984,7 @@ describe("tabs that do not fit", () => {
     restore = narrow(380);
     useUi.setState({ panelTab: "browser" });
     panel();
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     await user.click(screen.getByRole("menuitem", { name: /^Close tab/ }));
     await waitFor(() => expect(screen.getByRole("tab", { selected: true })).toHaveFocus());
     expect(screen.getByRole("tab", { selected: true })).toHaveAttribute("aria-label", "Review");
@@ -1022,14 +1024,13 @@ describe("tabs that do not fit", () => {
     expect(screen.queryByRole("button", { name: "More tabs" })).not.toBeInTheDocument();
   });
 
-  it("uses ChevronDown inside More tabs rather than duplicating Tab menu's ellipsis", () => {
+  it("uses ChevronDown inside More tabs without a separate strip menu button", () => {
     restore = narrow(460);
     panel();
     const moreBtn = screen.getByRole("button", { name: "More tabs" });
-    const tabMenuBtn = screen.getByRole("button", { name: "Tab menu" });
     expect(moreBtn.querySelector("svg.lucide-chevron-down")).not.toBeNull();
     expect(moreBtn.querySelector("svg.lucide-ellipsis")).toBeNull();
-    expect(tabMenuBtn.querySelector("svg.lucide-ellipsis")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Tab menu" })).not.toBeInTheDocument();
   });
 
   it("refits using computed columnGap and re-runs refit when .titlebar-end resizes", async () => {
@@ -1127,13 +1128,13 @@ describe("unsaved files and the tab menu", () => {
     useEditorSessions.setState({ sessions: { [`k-thread-1`]: unsaved("thread-1") } });
     panel();
     expect(screen.getByRole("tab", { name: "notes.md, unsaved changes" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     expect(screen.getByRole("dialog", { name: "Save changes to notes.md?" })).toBeInTheDocument();
     // Cancel keeps everything open.
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(names()).toContain("notes.md, unsaved changes");
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     await user.click(screen.getByRole("button", { name: "Don’t save" }));
     expect(screen.queryByRole("tab")).toBeNull();
@@ -1151,7 +1152,7 @@ describe("unsaved files and the tab menu", () => {
       },
     });
     panel();
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     // The first file: give it up. The second: Cancel.
     await user.click(screen.getByRole("button", { name: "Don’t save" }));
@@ -1170,7 +1171,7 @@ describe("unsaved files and the tab menu", () => {
       "k-two": { ...unsaved("thread-1"), key: "k-two", path: "other.md", tabs: [second] },
     } });
     panel();
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     await user.click(screen.getByRole("button", { name: "Don’t save" }));
     expect(screen.getByRole("dialog", { name: "Save changes to other.md?" })).toBeVisible();
@@ -1185,7 +1186,7 @@ describe("unsaved files and the tab menu", () => {
     const user = userEvent.setup();
     useEditorSessions.setState({ sessions: { "k-thread-1": { ...unsaved("thread-1"), saving: true } } });
     panel();
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     expect(screen.getByText(/A file is saving/)).toBeInTheDocument();
     expect(names()).toContain("notes.md, unsaved changes");
@@ -1198,7 +1199,7 @@ describe("unsaved files and the tab menu", () => {
     useEditorSessions.setState({ sessions: { [`k-thread-1`]: unsaved("thread-1") } });
     panel();
     await user.click(screen.getByRole("tab", { name: "Browser" }));
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     await user.click(screen.getByRole("menuitem", { name: "Close other tabs" }));
     expect(screen.getByRole("dialog", { name: "Save changes to notes.md?" })).toBeInTheDocument();
   });
@@ -1208,7 +1209,7 @@ describe("unsaved files and the tab menu", () => {
     useEditorSessions.setState({ sessions: { [`k-thread-2`]: unsaved("thread-2") } });
     panel();
     expect(screen.queryByRole("tab", { name: "notes.md, unsaved changes" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -1217,7 +1218,7 @@ describe("unsaved files and the tab menu", () => {
     const user = userEvent.setup();
     panel();
     await user.click(screen.getByRole("tab", { name: "notes.md" }));
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
     expect(items).toEqual(expect.arrayContaining(["Copy path", "Copy relative path", "Close tabAlt+W", "Close other tabs", "Close all tabs", "Maximise panel"]));
   });
@@ -1231,7 +1232,7 @@ describe("unsaved files and the tab menu", () => {
     const FOREIGN = fileTabId({ kind: "thread", path: "notes.txt", repoId: "planner" });
     useUi.setState({ panelTab: FOREIGN, panelTabOrder: [...RIGHT_TAB_IDS, FOREIGN] });
     panel();
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     const copy = await screen.findByRole("menuitem", { name: "Copy path" });
     // The menu builds the path once the thread's repositories have been read and name this repository.
     await waitFor(() => expect(copy).toBeEnabled());
@@ -1253,7 +1254,7 @@ describe("unsaved files and the tab menu", () => {
     panel();
     // The primary repository's tab names it, so two files of the same name in two repositories are told apart.
     expect(await screen.findByRole("tab", { name: "main.ts (orbyn-engineering)" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     const copy = await screen.findByRole("menuitem", { name: "Copy path" });
     // The menu builds the path once the thread's repositories have been read and name this repository.
     await waitFor(() => expect(copy).toBeEnabled());
@@ -1275,39 +1276,36 @@ describe("the Close tab shortcut in the tab menu", () => {
     const user = userEvent.setup();
     const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     panel();
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     expect(shown()).toHaveTextContent("Alt+W");
     await user.keyboard("{Escape}");
     platform.mockReturnValue("");
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X)");
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     expect(shown()).toHaveTextContent("⌥W");
   });
 
   it("writes the key the person rebound it to", async () => {
-    const user = userEvent.setup();
     vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     vi.mocked(api.keybindings).mockResolvedValue({ rules: [{ key: "ctrl+shift+x", command: "rightPanel.close", when: "!terminalFocus", remove: false }], issues: [] } as never);
     panel();
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     await waitFor(() => expect(shown()).toHaveTextContent("Ctrl+Shift+X"));
   });
 
   it("writes no key once the person removed it", async () => {
-    const user = userEvent.setup();
     vi.mocked(api.keybindings).mockResolvedValue({ rules: [{ key: "mod+w", command: "rightPanel.close", when: "!terminalFocus", remove: true }], issues: [] } as never);
     panel();
     await waitFor(() => expect(api.keybindings).toHaveBeenCalled());
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     await waitFor(() => expect(shown()).toBeNull());
   });
 
   it("shows it on the file menu's own Close tab when a file is the only tab", async () => {
-    const user = userEvent.setup();
     vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     useUi.setState({ panelTabOrder: [FILE], panelTab: FILE });
     panel();
-    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await openTabMenu();
     expect(shown()).toHaveTextContent("Alt+W");
   });
 });

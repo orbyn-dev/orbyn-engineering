@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { send, settled, startProject, type Service } from "./service";
+import { tabMenuAction } from "../support/workspacePanel";
 
 let service: Service;
 let projectId: string;
@@ -228,7 +229,7 @@ test("a commented line's dot opens one peek card over the code, flipping when th
   await expect(lastCard).toHaveCount(0);
 
   // Maximised, the panel is wider than 488 px: the card starts at the code's edge and stops at 420 px.
-  await page.getByRole("button", { name: "Maximise panel", exact: true }).click();
+  await tabMenuAction(page, "Maximise panel");
   await expect(page.getByRole("complementary", { name: "Thread context" })).toHaveAttribute("data-maximized", "true");
   await code.click();
   await page.keyboard.press("ControlOrMeta+End");
