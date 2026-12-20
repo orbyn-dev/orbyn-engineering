@@ -130,3 +130,47 @@ it("shows the bundled snapshot status and retries its failed upgrade", async () 
   await user.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(wireWrites()).toContainEqual({ method: "POST", path: "/api/workspace/setup", body: {} }));
 });
+
+it("offers a download for an empty snapshot without displaying a fake revision", async () => {
+  const library = { ...workspaceStatus([]).library!, snapshot: true, revision: "unbundled", behind: 0, previous_revision: null };
+  const user = userEvent.setup();
+  mock.patchWorkspace({ library });
+  await useWorkspace.getState().refreshManaged({ force: true });
+  function ManagedLibrary() {
+    const current = useWorkspace((state) => state.managed.data?.library);
+    return current ? <Library library={current} /> : null;
+  }
+  mock.fail("/api/workspace/setup", 1, 500, "internal", "The remote is unavailable.");
+  render(<ManagedLibrary />);
+  expect(screen.getByText(library.path)).toBeVisible();
+  expect(screen.getByText("Status")).toBeVisible();
+  expect(screen.queryByText(/^(Branch|Remote|Changes|Revision)$/)).toBeNull();
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+  expect(screen.getByText("Not installed")).toBeVisible();
+  expect(screen.queryByText(/unbundle/i)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Download library" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t download the skill library. The remote is unavailable.");
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  const installed = workspaceStatus([]).library!;
+  await waitFor(() => expect(screen.getByRole("button", { name: "Check for updates" })).toBeEnabled());
+  expect(useWorkspace.getState().managed).toMatchObject({
+    loading: false, error: null, data: { configured: true, library: { revision: installed.revision } },
+  });
+  expect(screen.getByText(installed.revision.slice(0, 8))).toBeVisible();
+  expect(screen.getByText("Branch")).toBeVisible();
+  expect(screen.queryByText("Not installed")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(wireWrites().filter((write) => write.path === "/api/workspace/setup")).toHaveLength(2);
+});
+
+it("preserves actionable updates and rollback or local changes on an unbundled snapshot", () => {
+  const library = { ...workspaceStatus([]).library!, snapshot: true, revision: "unbundled" };
+  const { rerender } = render(<Library library={library} />);
+  expect(screen.getByRole("button", { name: "Review update" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Roll back" })).toBeEnabled();
+  rerender(<Library library={{ ...library, dirty: true, dirty_files: ["skills/example"] }} />);
+  expect(screen.getByText("1 modified file")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Review update" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Roll back" })).toBeNull();
+});
