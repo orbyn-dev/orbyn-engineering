@@ -78,6 +78,8 @@ export function NewIssueNote({ trackers }: { trackers: TrackerRow[] }) {
 /** Whether a candidates read means this tracker has no label and people list (`422 unsupported`) or no route at all. */
 const noCandidates = (failure: ApiFailure): boolean => failure.status === 422 || routeAbsent(failure.status, failure.code, failure.message);
 
+type IssueMenuPosition = { x: number; y: number; templateRow: "select" | "error" | "none"; showPickers: boolean };
+
 function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: TrackerRow[]; preferred: TrackerKind | null; onClose(): void; onCheckList(): void }) {
   const version = useApiVersion();
   const [picked, setPicked] = useState<TrackerRow>(() => rows.find((row) => row.tracker === preferred) ?? rows[0]!);
@@ -91,8 +93,8 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
   const [template, setTemplate] = useState("");
   // A template chosen over text the person already wrote: asked about, and nothing is replaced until they say so.
   const [replacing, setReplacing] = useState<string | null>(null);
-  const [trackerMenu, setTrackerMenu] = useState<{ x: number; y: number } | null>(null);
-  const [templateMenu, setTemplateMenu] = useState<{ x: number; y: number } | null>(null);
+  const [trackerMenu, setTrackerMenu] = useState<IssueMenuPosition | null>(null);
+  const [templateMenu, setTemplateMenu] = useState<IssueMenuPosition | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The service's own sentence when a create's outcome is unknown: it is shown, and only Check the list and Cancel remain.
   const [unknown, setUnknown] = useState<string | null>(null);
@@ -108,6 +110,12 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
   // Hidden only when the service says this tracker cannot fill them; a read that failed for another reason keeps the rows, and the
   // picker itself says what failed and offers Retry.
   const offersPickers = candidates.status === "ready" || (candidates.status === "error" && !noCandidates(candidates.error));
+
+  // Late rows recenter the dialog and move the trigger, dismissing an open menu.
+  // Keep the current layout until the user picks an item or closes the menu.
+  const menu = trackerMenu ?? templateMenu;
+  const templateRow = menu?.templateRow ?? (offersTemplates ? "select" : templates.status === "error" ? "error" : "none");
+  const showPickers = menu?.showPickers ?? offersPickers;
 
   const titleProblem = title.trim() === "" ? null : createProblem({ title });
   const bodyProblem = byteLength(body) > BODY_MAX ? `The description is over ${BODY_MAX / 1024} KiB.` : null;
@@ -204,14 +212,14 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
           <span className="iss-new-label">Tracker</span>
           <button type="button" className="iss-new-select" aria-label={`Tracker: ${TRACKER_NAMES[picked.tracker]} · ${scope}`} aria-haspopup="menu" aria-expanded={trackerMenu !== null} disabled={busy || unknown !== null} onClick={(event) => {
             const rect = event.currentTarget.getBoundingClientRect();
-            setTrackerMenu(trackerMenu ? null : { x: rect.left, y: rect.bottom + 4 });
+            setTrackerMenu(trackerMenu ? null : { x: rect.left, y: rect.bottom + 4, templateRow, showPickers });
           }}>
             <span className="iss-badge" aria-hidden>{TRACKER_BADGES[picked.tracker]}</span>
             <span className="iss-new-select-value">{TRACKER_NAMES[picked.tracker]} · {scope}</span>
             <ChevronDown size={12} aria-hidden />
           </button>
         </div>
-        {offersTemplates ? (
+        {templateRow === "select" ? (
           <Field label="Template" hint="Fills the description. Asks before it replaces text you wrote.">
             {(props) => (
               <button
@@ -224,7 +232,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
                 disabled={busy || unknown !== null}
                 onClick={(event) => {
                   const rect = event.currentTarget.getBoundingClientRect();
-                  setTemplateMenu(templateMenu ? null : { x: rect.left, y: rect.bottom + 4 });
+                  setTemplateMenu(templateMenu ? null : { x: rect.left, y: rect.bottom + 4, templateRow, showPickers });
                 }}
               >
                 <span className="iss-new-select-value">{(templates.status === "ready" ? templates.data : []).find((one) => one.id === template)?.name ?? "Blank"}</span>
@@ -232,7 +240,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
               </button>
             )}
           </Field>
-        ) : templates.status === "error" ? (
+        ) : templateRow === "error" ? (
           <p className="iss-quiet iss-new-note">Templates could not be read. Write the issue yourself.</p>
         ) : null}
         {replacing !== null ? (
@@ -248,7 +256,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
         <Field label="Description" error={bodyProblem}>
           {(props) => <textarea {...props} rows={6} placeholder="Add a description." value={body} disabled={busy || unknown !== null} onChange={(event) => setBody(event.target.value)} />}
         </Field>
-        {offersPickers ? (
+        {showPickers ? (
           <div className="field" role="group" aria-labelledby={`${ids}-labels`}>
             <span className="iss-new-label" id={`${ids}-labels`}>Labels</span>
             <div className="iss-new-chosen">
@@ -257,7 +265,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
             </div>
           </div>
         ) : null}
-        {offersPickers ? (
+        {showPickers ? (
           <div className="field" role="group" aria-labelledby={`${ids}-assignees`}>
             <span className="iss-new-label" id={`${ids}-assignees`}>Assignees</span>
             <div className="iss-new-chosen">
