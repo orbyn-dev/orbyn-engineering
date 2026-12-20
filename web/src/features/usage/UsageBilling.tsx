@@ -3,6 +3,7 @@ import { usageTotals, type UsageDays, type UsageMetric } from "./usageModel";
 import { costByCurrency, formatCost, formatWindow, formatCount, formatReadWindow } from "./usageReadings";
 import { ReadingTag, UsageDisclosure } from "./UsageParts";
 import { OrgBilling, OrgBillingRow } from "./orgBilling/OrgBilling";
+import { orgStatementCard } from "./orgBilling/orgBillingFormat";
 import { useOrgBilling } from "./orgBilling/useOrgBilling";
 
 function ReadingCard({ label, value, note }: { label: string; value: string; note: string }) {
@@ -19,8 +20,8 @@ function ReadingCard({ label, value, note }: { label: string; value: string; not
  * Account statement reading (usage-billing): the provider's reported charges for the selected
  * window, kept separate from local estimates. Cursor's account read has its own window
  * (`billed_read`); a read that does not cover the selected window is partial and never shown
- * as a complete total or a complete zero. Organization reporting is optional, separately
- * authorized and not connected; no organization total, unmatched row or delayed row is claimed.
+ * as a complete total or a complete zero. Organization reporting stays optional and separate:
+ * its own Admin key, connection status, reconciliation statement, buckets and UTC days.
  */
 export function UsageBilling({
   report,
@@ -38,6 +39,11 @@ export function UsageBilling({
 }) {
   const org = useOrgBilling();
   const orgConnected = org.connections.some((entry) => entry.status === "connected");
+  const orgReport = org.connections
+    .filter((entry) => entry.status === "connected")
+    .map((entry) => org.reports[entry.provider])
+    .find((report) => report !== undefined);
+  const orgCard = orgReport ? orgStatementCard(orgReport.org_statement.costs_by_currency) : null;
   const engines = report.engines.filter((engine) => engine.status !== "no_history" && (!only || engine.engine === only));
   const models = engines.flatMap((engine) => engine.models);
   const totals = usageTotals(engines, days, new Date(now));
@@ -87,6 +93,7 @@ export function UsageBilling({
           value={statementValue}
           note={statementNote}
         />
+        {orgCard ? <ReadingCard label="Organization statement" value={orgCard.value} note={orgCard.note} /> : null}
       </div>
       <table className="usage-table usage-data-table org-billing-table">
         <thead>
