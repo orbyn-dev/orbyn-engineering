@@ -31,6 +31,10 @@ export function ComposerBannersStack({
   onReloadQueue,
   onQueueSaved,
   onQueueClose,
+  steeringQueue,
+  isSteeringQueue,
+  acquireSteerQueue,
+  onEditingQueueChange,
   onCloseLimits,
   onRestoreStash,
   onDeleteStash,
@@ -55,6 +59,10 @@ export function ComposerBannersStack({
   onReloadQueue: () => void;
   onQueueSaved: (saved: QueuedMessage) => void;
   onQueueClose: () => void;
+  steeringQueue: boolean;
+  isSteeringQueue: () => boolean;
+  acquireSteerQueue: () => (() => void) | null;
+  onEditingQueueChange: (editing: boolean) => void;
   onCloseLimits: () => void;
   onRestoreStash: (id: string) => void;
   onDeleteStash: (id: string) => void;
@@ -85,6 +93,10 @@ export function ComposerBannersStack({
         onChange={onReloadQueue}
         onSaved={onQueueSaved}
         onClose={onQueueClose}
+        steeringQueue={steeringQueue}
+        isSteeringQueue={isSteeringQueue}
+        acquireSteerQueue={acquireSteerQueue}
+        onEditingChange={onEditingQueueChange}
         key={thread.id}
         side={side}
       />

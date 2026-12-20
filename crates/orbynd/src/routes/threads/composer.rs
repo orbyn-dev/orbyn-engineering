@@ -127,20 +127,32 @@ async fn reorder_queue(
     )?))
 }
 
+#[derive(Default, Deserialize)]
+struct RemoveQueuedQuery {
+    expected_prompt_sha256: Option<String>,
+}
+
 async fn edit_queued(
     State(state): State<AppState>,
     Path(id): Path<String>,
     ApiJson(body): ApiJson<EditQueuedMessage>,
 ) -> ApiResult<impl IntoResponse> {
     orbyn_core::conversation::composer::check_prompt(&body.prompt)?;
-    Ok(Json(state.core.edit_queued(&id, &body.prompt)?))
+    Ok(Json(state.core.edit_queued(
+        &id,
+        &body.prompt,
+        body.expected_prompt.as_deref(),
+    )?))
 }
 
 async fn remove_queued(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(query): Query<RemoveQueuedQuery>,
 ) -> ApiResult<StatusCode> {
-    state.core.remove_queued(&id)?;
+    state
+        .core
+        .remove_queued(&id, query.expected_prompt_sha256.as_deref())?;
     Ok(StatusCode::NO_CONTENT)
 }
 

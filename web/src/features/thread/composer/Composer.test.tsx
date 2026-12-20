@@ -230,6 +230,7 @@ describe("Composer", () => {
     await screen.findByRole("button", { name: "Add to the running turn: Later" });
     await act(async () => { expect(runHandlers("thread.steerQueuedMessage")).toBe(true); });
     expect(transport.requestsFor("DELETE", "/api/queue/q2")).toHaveLength(1);
+    expect(transport.lastRequest("DELETE", "/api/queue/q2")?.search).toBe("?expected_prompt_sha256=73b6e48a1b552d112502d37a7b7870436efc5ea1de0bca58ccf12d6ae15d3a0c");
   });
 
   it("queues during an active run, steers when supported, and falls back to queue when unsupported", async () => {
@@ -254,6 +255,7 @@ describe("Composer", () => {
       message_id: expect.any(String),
     });
     await waitFor(() => expect(transport.requestsFor("DELETE", "/api/queue/q1")).toHaveLength(1));
+    expect(transport.lastRequest("DELETE", "/api/queue/q1")?.search).toBe("?expected_prompt_sha256=343a900f917644e301b570eefe35aa681bcb07151ca0b04f8acfe2e2c708db46");
     steerView.unmount();
 
     transport.queue = [];

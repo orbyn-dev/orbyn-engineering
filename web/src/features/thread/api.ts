@@ -89,6 +89,26 @@ export function listTerminals(threadId: string, signal?: AbortSignal) {
 }
 
 export { ApiFailure, api, attachmentBlob } from "../../api/client";
+
+/** Ignores a 409 stale conflict (e.g. post-steer removal after a concurrent edit). */
+export function ignoreStaleConflict(work: Promise<void>): Promise<void> {
+  return work.catch((failure: unknown) => {
+    const status =
+      failure instanceof ApiFailure
+        ? failure.status
+        : typeof failure === "object" && failure !== null && "status" in failure
+          ? failure.status
+          : undefined;
+    const code =
+      failure instanceof ApiFailure
+        ? failure.code
+        : typeof failure === "object" && failure !== null && "code" in failure
+          ? failure.code
+          : undefined;
+    if (status === 409 && (code === "stale" || !code)) return;
+    throw failure;
+  });
+}
 export { pullsApi } from "../../api/pulls";
 export { inDesktopApp } from "../../api/shell";
 

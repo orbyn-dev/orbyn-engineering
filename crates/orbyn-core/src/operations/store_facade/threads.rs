@@ -63,14 +63,20 @@ impl Core {
             .reorder_queue(thread_id, id, before_id, expected_ids)
     }
 
-    pub fn edit_queued(&self, id: &str, prompt: &str) -> Result<QueuedMessage> {
+    pub fn edit_queued(
+        &self,
+        id: &str,
+        prompt: &str,
+        expected_prompt: Option<&str>,
+    ) -> Result<QueuedMessage> {
         let message = self.store.queued(id)?;
         crate::conversation::runs::check_person_thread(&self.store.thread(&message.thread_id)?)?;
-        self.store.edit_queued(id, prompt)
+        self.store.edit_queued_expected(id, prompt, expected_prompt)
     }
 
-    pub fn remove_queued(&self, id: &str) -> Result<()> {
-        self.store.remove_queued(id)
+    pub fn remove_queued(&self, id: &str, expected_prompt_sha256: Option<&str>) -> Result<()> {
+        self.store
+            .remove_queued_expected_sha256(id, expected_prompt_sha256)
     }
 
     pub fn list_attachments(&self, thread_id: &str) -> Result<Vec<(Attachment, String)>> {

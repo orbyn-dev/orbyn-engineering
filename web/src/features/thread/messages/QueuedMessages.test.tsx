@@ -1,8 +1,9 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "../../../api/client";
+import { ApiFailure, api } from "../../../api/client";
 import type { QueuedMessage } from "../../../api/types";
+import { runHandlers } from "../../../product/shell/shortcuts";
 import { QueuedMessages } from "./QueuedMessages";
 
 afterEach(() => vi.restoreAllMocks());
@@ -34,7 +35,7 @@ describe("QueuedMessages", () => {
     expect(screen.getByLabelText("Edit queued message")).toHaveValue("Original changes");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(edit).toHaveBeenCalledOnce();
-    expect(edit).toHaveBeenCalledWith("q1", "Original changes");
+    expect(edit).toHaveBeenCalledWith("q1", "Original changes", "Original");
     await user.click(screen.getByLabelText("Edit queued message"));
     await user.keyboard("{Escape}");
     expect(screen.queryByLabelText("Queued messages")).not.toBeInTheDocument();
@@ -153,8 +154,69 @@ describe("QueuedMessages", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /^Add to the running turn/ }));
     await waitFor(() => expect(steer).toHaveBeenCalledWith("t1", "check edge cases", expect.any(String)));
-    await waitFor(() => expect(remove).toHaveBeenCalledWith("q1"));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("q1", "check edge cases"));
     expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables Edit while steer is in flight and ignores 409 stale conflict on post-steer delete", async () => {
+    let finishSteer!: (value: { message_id: string; state: "delivered" }) => void;
+    const steer = vi.spyOn(api, "steer").mockImplementation(
+      () => new Promise((resolve) => { finishSteer = resolve; }),
+    );
+    const remove = vi
+      .spyOn(api, "removeQueued")
+      .mockRejectedValue(new ApiFailure("stale", "That queued message changed before it could be removed.", 409));
+    const onChange = vi.fn();
+
+    render(
+      <QueuedMessages
+        threadId="t1"
+        items={[queued("q1", "check edge cases")]}
+        running
+        canSteer
+        onChange={onChange}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: /^Add to the running turn/ }));
+    expect(steer).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Edit: check edge cases" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Add to the running turn/ })).toBeDisabled();
+    act(() => { expect(runHandlers("thread.editQueuedMessage")).toBe(false); });
+
+    finishSteer({ message_id: "m1", state: "delivered" });
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("q1", "check edge cases"));
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit: check edge cases" })).toBeEnabled();
+  });
+
+  it("keeps unsaved text editable with the conflict error when editQueued returns 409", async () => {
+    const user = userEvent.setup();
+    const edit = vi
+      .spyOn(api, "editQueued")
+      .mockRejectedValue(new ApiFailure("stale", "That queued message changed in another window. Reload before saving.", 409));
+    const onChange = vi.fn();
+
+    render(
+      <QueuedMessages
+        threadId="t1"
+        items={[queued("q1", "Original")]}
+        running
+        onChange={onChange}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Edit: Original" }));
+    const editor = screen.getByLabelText("Edit queued message");
+    await user.type(editor, " unsaved");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText(/changed in another window/i)).toBeVisible();
+    expect(editor).toHaveValue("Original unsaved");
+    expect(editor).not.toHaveAttribute("readonly");
+    expect(edit).toHaveBeenCalledWith("q1", "Original unsaved", "Original");
+    expect(onChange).toHaveBeenCalledOnce();
   });
 
   it("removes the newly enqueued duplicate and preserves the original row when steer falls back to queued", async () => {

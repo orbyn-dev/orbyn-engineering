@@ -216,6 +216,9 @@ pub struct EnqueueMessage {
 wire! {
 pub struct EditQueuedMessage {
     pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected_prompt: Option<String>,
 }
 }
 

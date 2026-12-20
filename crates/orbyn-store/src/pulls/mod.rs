@@ -3,5 +3,6 @@
 pub(crate) mod issue_watches;
 pub(crate) mod issues;
 pub(crate) mod queue;
+mod queue_edit;
 #[cfg(test)]
 mod tests;
