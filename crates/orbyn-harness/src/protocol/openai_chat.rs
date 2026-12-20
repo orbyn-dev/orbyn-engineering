@@ -1,6 +1,7 @@
 //! Pure OpenAI Chat Completions request encoder and streaming SSE parser.
 
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 
 use serde_json::{Value, json};
 
@@ -146,7 +147,7 @@ struct PendingToolCall {
 /// Buffers multi-line `data:` events until blank line or EOF, accumulates
 /// fragmented tool-call arguments by `(choice_index, tool_call_index)`, and only
 /// validates and emits [`ModelChunk::ToolCall`] after a clean terminal finish.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct ChatCompletionsStreamParser {
     decoder: SseLineDecoder,
     pending_data: Vec<String>,
@@ -154,8 +155,25 @@ pub struct ChatCompletionsStreamParser {
     finish_reasons: BTreeMap<u32, String>,
     usage: StreamUsage,
     refusal: String,
+    reasoning_content: String,
     saw_done: bool,
     completed: bool,
+}
+
+impl fmt::Debug for ChatCompletionsStreamParser {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChatCompletionsStreamParser")
+            .field("decoder", &self.decoder)
+            .field("pending_data_len", &self.pending_data.len())
+            .field("tool_calls", &self.tool_calls)
+            .field("finish_reasons", &self.finish_reasons)
+            .field("usage", &self.usage)
+            .field("refusal", &self.refusal)
+            .field("reasoning_content", &"[REDACTED]")
+            .field("saw_done", &self.saw_done)
+            .field("completed", &self.completed)
+            .finish()
+    }
 }
 
 impl ChatCompletionsStreamParser {
@@ -238,6 +256,9 @@ impl ChatCompletionsStreamParser {
             if let Some(r) = non_empty_str(delta.get("refusal")) {
                 self.refusal.push_str(r);
             }
+            if let Some(rc) = non_empty_str(delta.get("reasoning_content")) {
+                self.reasoning_content.push_str(rc);
+            }
             if let Some(c) = non_empty_str(delta.get("content")) {
                 chunks.push(ModelChunk::TextDelta(c.to_owned()));
             }
@@ -298,6 +319,16 @@ impl ChatCompletionsStreamParser {
     /// Consumes the parser and returns the final observed usage, if any.
     pub fn into_usage(self) -> Option<UsageDelta> {
         self.usage.into_usage()
+    }
+
+    /// Takes any privately accumulated `delta.reasoning_content` from the stream.
+    /// Never emitted in public `ModelChunk::TextDelta` and always redacted in `Debug`.
+    pub fn take_reasoning_content(&mut self) -> Option<String> {
+        if self.reasoning_content.is_empty() {
+            None
+        } else {
+            Some(std::mem::take(&mut self.reasoning_content))
+        }
     }
 
     fn finalize(&mut self) -> Result<Vec<ModelChunk>, ProtocolError> {
@@ -396,11 +427,18 @@ pub fn parse_openai_usage(raw: &Value) -> UsageDelta {
         ptrs.iter()
             .find_map(|p| raw.pointer(p).and_then(Value::as_u64))
     };
-    let input_tokens = u(&["/prompt_tokens", "/input_tokens"]);
+    let cache_hit = u(&["/prompt_cache_hit_tokens"]);
+    let cache_miss = u(&["/prompt_cache_miss_tokens"]);
+    let input_tokens =
+        u(&["/prompt_tokens", "/input_tokens"]).or_else(|| match (cache_hit, cache_miss) {
+            (Some(h), Some(m)) => Some(h.saturating_add(m)),
+            _ => cache_hit.or(cache_miss),
+        });
     let output_tokens = u(&["/completion_tokens", "/output_tokens"]);
     let cached_read_tokens = u(&[
         "/prompt_tokens_details/cached_tokens",
         "/input_tokens_details/cached_tokens",
+        "/prompt_cache_hit_tokens",
         "/cached_tokens",
     ]);
     let reasoning_tokens = u(&[

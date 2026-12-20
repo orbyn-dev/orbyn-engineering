@@ -10,9 +10,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use orbyn_harness::{
-    AdmittedProviderPlan, AuthMode, ChatCompletionsStreamParser, ChatRequestOptions, ModelChunk,
-    ModelTransport, ProtocolError, ProviderProtocol, ProviderValidationError, ToolDefinition,
-    TurnInput, UsageDelta, build_chat_request_with_options, is_loopback_route,
+    AdmittedProviderPlan, AuthMode, ChatCompletionsStreamParser, ChatRequestOptions,
+    DeepSeekChatOptions, DeepSeekError, DeepSeekReasoningContinuation, ModelChunk, ModelTransport,
+    ProtocolError, ProviderProtocol, ProviderValidationError, ToolDefinition, TurnInput,
+    UsageDelta, build_chat_request_with_options, build_deepseek_chat_request, is_loopback_route,
     normalize_and_validate_route,
 };
 use reqwest::{Client, StatusCode, redirect};
@@ -36,6 +37,8 @@ pub enum TransportError {
     InvalidRoute(#[from] ProviderValidationError),
     #[error(transparent)]
     Protocol(#[from] ProtocolError),
+    #[error(transparent)]
+    DeepSeek(#[from] DeepSeekError),
     #[error(transparent)]
     Credential(#[from] CredentialError),
     #[error("provider redirect rejected (HTTP {status})")]
@@ -62,8 +65,10 @@ pub struct OpenAiChatTransport {
     credentials: Arc<dyn HarnessCredentialResolver>,
     tools: Vec<ToolDefinition>,
     request_options: ChatRequestOptions,
+    deepseek_options: Option<DeepSeekChatOptions>,
     client: Client,
     last_usage: Arc<Mutex<Option<UsageDelta>>>,
+    reasoning_continuation: Arc<Mutex<DeepSeekReasoningContinuation>>,
 }
 
 impl OpenAiChatTransport {
@@ -100,14 +105,69 @@ impl OpenAiChatTransport {
             credentials,
             tools,
             request_options: ChatRequestOptions::default(),
+            deepseek_options: None,
             client,
             last_usage: Arc::new(Mutex::new(None)),
+            reasoning_continuation: Arc::new(Mutex::new(DeepSeekReasoningContinuation::new())),
         })
     }
 
     pub fn with_request_options(mut self, options: ChatRequestOptions) -> Self {
         self.request_options = options;
         self
+    }
+
+    pub fn with_deepseek_options(mut self, options: DeepSeekChatOptions) -> Self {
+        self.deepseek_options = Some(options);
+        self
+    }
+
+    pub fn with_reasoning_continuation(
+        mut self,
+        continuation: DeepSeekReasoningContinuation,
+    ) -> Self {
+        self.reasoning_continuation = Arc::new(Mutex::new(continuation));
+        self
+    }
+
+    pub fn clear_reasoning_continuation(&self) {
+        if let Ok(mut g) = self.reasoning_continuation.lock() {
+            g.clear();
+        }
+    }
+
+    pub fn has_reasoning_continuation(&self, turn_id: &str) -> bool {
+        self.reasoning_continuation
+            .lock()
+            .map(|g| {
+                g.has_for(
+                    &self.plan.normalized_route,
+                    &self.plan.requested_model,
+                    turn_id,
+                )
+            })
+            .unwrap_or(false)
+    }
+
+    fn remove_reasoning_continuation(&self, turn_id: &str) {
+        if let Ok(mut g) = self.reasoning_continuation.lock() {
+            g.remove(
+                &self.plan.normalized_route,
+                &self.plan.requested_model,
+                turn_id,
+            );
+        }
+    }
+
+    fn record_reasoning_continuation(&self, turn_id: &str, reasoning: String) {
+        if let Ok(mut g) = self.reasoning_continuation.lock() {
+            g.record(
+                self.plan.normalized_route.clone(),
+                self.plan.requested_model.clone(),
+                turn_id.to_owned(),
+                reasoning,
+            );
+        }
     }
 
     pub fn final_request_url(&self) -> &str {
@@ -137,8 +197,16 @@ impl OpenAiChatTransport {
         if cancel.is_cancelled() {
             return Err(TransportError::Cancelled);
         }
-        let payload =
-            build_chat_request_with_options(&self.plan, input, &self.tools, &self.request_options)?;
+        let payload = if let Some(ds_opts) = &self.deepseek_options {
+            let continuation = self
+                .reasoning_continuation
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            build_deepseek_chat_request(&self.plan, input, &self.tools, ds_opts, &continuation)?
+        } else {
+            build_chat_request_with_options(&self.plan, input, &self.tools, &self.request_options)?
+        };
         let secret = self.credentials.resolve(&self.plan)?;
 
         let mut req = self
@@ -164,6 +232,7 @@ impl OpenAiChatTransport {
         }
 
         self.set_last_usage(None);
+        self.remove_reasoning_continuation(&input.run_id);
         let response = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(TransportError::Cancelled),
@@ -208,13 +277,29 @@ impl OpenAiChatTransport {
                 TransportError::RequestFailed(redact_and_bound_result(&e.to_string()))
             })?;
             let emitted = parser.push_bytes(&bytes).map_err(scrub_protocol_error)?;
-            if !send_chunks(&chunks, emitted, &cancel).await? {
+            let saw_complete = emitted.iter().any(|c| matches!(c, ModelChunk::Complete));
+            if saw_complete {
                 self.set_last_usage(parser.usage().cloned());
+                if self.deepseek_options.is_some()
+                    && let Some(rc) = parser.take_reasoning_content()
+                {
+                    self.record_reasoning_continuation(&input.run_id, rc);
+                }
+            }
+            if !send_chunks(&chunks, emitted, &cancel).await? || saw_complete {
+                if !saw_complete {
+                    self.set_last_usage(parser.usage().cloned());
+                }
                 return Ok(());
             }
         }
         let trailing = parser.finish().map_err(scrub_protocol_error)?;
         self.set_last_usage(parser.usage().cloned());
+        if self.deepseek_options.is_some()
+            && let Some(rc) = parser.take_reasoning_content()
+        {
+            self.record_reasoning_continuation(&input.run_id, rc);
+        }
         let _ = send_chunks(&chunks, trailing, &cancel).await?;
         Ok(())
     }

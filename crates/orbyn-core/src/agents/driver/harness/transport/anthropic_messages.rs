@@ -11,9 +11,10 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use orbyn_harness::{
     AdmittedProviderPlan, AnthropicMessagesStreamParser, AnthropicRequestOptions,
-    AnthropicSignedBlock, AuthMode, DEFAULT_ANTHROPIC_VERSION, ModelChunk, ModelTransport,
-    ProtocolError, ProviderProtocol, ProviderValidationError, ToolDefinition, TurnInput,
-    UsageDelta, build_anthropic_request, is_loopback_route, normalize_and_validate_route,
+    AnthropicSignedBlock, AuthMode, DEFAULT_ANTHROPIC_VERSION, DeepSeekMessagesOptions, ModelChunk,
+    ModelTransport, ProtocolError, ProviderProtocol, ProviderValidationError, ToolDefinition,
+    TurnInput, UsageDelta, build_anthropic_request, build_deepseek_messages_request,
+    is_loopback_route, normalize_and_validate_route,
 };
 use reqwest::{Client, StatusCode, redirect};
 use tokio::sync::mpsc;
@@ -32,6 +33,7 @@ pub struct AnthropicMessagesTransport {
     credentials: Arc<dyn HarnessCredentialResolver>,
     tools: Vec<ToolDefinition>,
     request_options: AnthropicRequestOptions,
+    deepseek_options: Option<DeepSeekMessagesOptions>,
     client: Client,
     last_usage: Arc<Mutex<Option<UsageDelta>>>,
     signed_continuation: Arc<Mutex<Vec<AnthropicSignedBlock>>>,
@@ -72,6 +74,7 @@ impl AnthropicMessagesTransport {
             credentials,
             tools,
             request_options: AnthropicRequestOptions::default(),
+            deepseek_options: None,
             client,
             last_usage: Arc::new(Mutex::new(None)),
             signed_continuation: Arc::new(Mutex::new(Vec::new())),
@@ -80,6 +83,11 @@ impl AnthropicMessagesTransport {
 
     pub fn with_request_options(mut self, options: AnthropicRequestOptions) -> Self {
         self.request_options = options;
+        self
+    }
+
+    pub fn with_deepseek_options(mut self, options: DeepSeekMessagesOptions) -> Self {
+        self.deepseek_options = Some(options);
         self
     }
 
@@ -133,18 +141,34 @@ impl AnthropicMessagesTransport {
             return Err(TransportError::Cancelled);
         }
 
-        let mut effective_opts = self.request_options.clone();
-        if effective_opts.signed_continuation.is_empty() && !input.tool_results.is_empty() {
-            effective_opts.signed_continuation = self.snapshot_signed_continuation();
-        }
-        let version = effective_opts.anthropic_version.trim();
-        let anthropic_version = if version.is_empty() {
-            DEFAULT_ANTHROPIC_VERSION
+        let (payload, anthropic_version) = if let Some(ds_opts) = &self.deepseek_options {
+            let mut effective_ds = ds_opts.clone();
+            if effective_ds.base.signed_continuation.is_empty() && !input.tool_results.is_empty() {
+                effective_ds.base.signed_continuation = self.snapshot_signed_continuation();
+            }
+            let version = effective_ds.base.anthropic_version.trim().to_owned();
+            let anthropic_version = if version.is_empty() {
+                DEFAULT_ANTHROPIC_VERSION.to_owned()
+            } else {
+                version
+            };
+            let payload =
+                build_deepseek_messages_request(&self.plan, input, &self.tools, &effective_ds)?;
+            (payload, anthropic_version)
         } else {
-            version
+            let mut effective_opts = self.request_options.clone();
+            if effective_opts.signed_continuation.is_empty() && !input.tool_results.is_empty() {
+                effective_opts.signed_continuation = self.snapshot_signed_continuation();
+            }
+            let version = effective_opts.anthropic_version.trim().to_owned();
+            let anthropic_version = if version.is_empty() {
+                DEFAULT_ANTHROPIC_VERSION.to_owned()
+            } else {
+                version
+            };
+            let payload = build_anthropic_request(&self.plan, input, &self.tools, &effective_opts)?;
+            (payload, anthropic_version)
         };
-
-        let payload = build_anthropic_request(&self.plan, input, &self.tools, &effective_opts)?;
         let secret = self.credentials.resolve(&self.plan)?;
 
         let mut req = self
@@ -152,7 +176,7 @@ impl AnthropicMessagesTransport {
             .post(self.final_request_url())
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .header(reqwest::header::ACCEPT, "text/event-stream")
-            .header("anthropic-version", anthropic_version)
+            .header("anthropic-version", anthropic_version.as_str())
             .json(&payload);
 
         match self.plan.auth_mode {

@@ -6,6 +6,8 @@ pub mod openai_chat;
 #[cfg(test)]
 mod anthropic_messages_tests;
 #[cfg(test)]
+mod deepseek_tests;
+#[cfg(test)]
 mod openai_chat_tests;
 
 pub use anthropic_messages::AnthropicMessagesTransport;

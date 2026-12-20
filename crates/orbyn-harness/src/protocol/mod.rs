@@ -2,6 +2,7 @@
 //! Zero network, OS, or storage dependencies.
 
 pub mod anthropic_messages;
+pub mod deepseek;
 pub mod openai_chat;
 
 #[cfg(test)]

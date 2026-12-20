@@ -26,6 +26,13 @@ pub use protocol::anthropic_messages::{
     AnthropicMessagesStreamParser, AnthropicRequestOptions, AnthropicSignedBlock,
     DEFAULT_ANTHROPIC_VERSION, build_anthropic_request, parse_anthropic_usage,
 };
+pub use protocol::deepseek::{
+    DEEPSEEK_CHAT_ROUTE, DEEPSEEK_MESSAGES_BASE, DEEPSEEK_MESSAGES_ROUTE, DeepSeekChatOptions,
+    DeepSeekError, DeepSeekFeatureMatrix, DeepSeekMessagesOptions, DeepSeekReasoningContinuation,
+    DeepSeekRouteKind, DeepSeekToolChoice, build_deepseek_chat_request,
+    build_deepseek_messages_request, compare_deepseek_routes, is_deepseek_thinking_model,
+    reconcile_deepseek_cache_usage,
+};
 pub use protocol::openai_chat::{
     ChatCompletionsStreamParser, ChatRequestOptions, build_chat_request,
     build_chat_request_with_options, parse_openai_usage,
