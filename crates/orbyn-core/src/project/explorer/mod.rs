@@ -1,7 +1,6 @@
 //! The left explorer's backend: a project's worktrees and a read-only look at their
 //! files and guarded user file actions. A client names a project and a worktree by id,
-//! never by path, and a path
-//! inside a worktree passes [`guard`]. Reads that cost a process answer from the last
+//! never by path. [`guard`] checks paths inside a worktree. Costly reads answer from the last
 //! known value and refresh in the background ([`ExplorerReads`]); writes recheck authority.
 
 mod branch;
@@ -11,6 +10,7 @@ pub use checkout::CodeCheckout;
 mod guard;
 mod member;
 mod remove;
+mod restore;
 mod status;
 mod tree;
 mod watch;
