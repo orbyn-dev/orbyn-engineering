@@ -425,6 +425,19 @@ async fn route_voice_transcript_admits_turns_with_and_without_active_window() {
 
 struct ContinuousSilentAudio {
     stopped: Arc<AtomicBool>,
+    stop_tx: std::sync::mpsc::Sender<()>,
+    stop_rx: std::sync::mpsc::Receiver<()>,
+}
+
+impl ContinuousSilentAudio {
+    fn new(stopped: Arc<AtomicBool>) -> Self {
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel();
+        Self {
+            stopped,
+            stop_tx,
+            stop_rx,
+        }
+    }
 }
 
 impl AudioSource for ContinuousSilentAudio {
@@ -439,7 +452,10 @@ impl AudioSource for ContinuousSilentAudio {
         if self.stopped.load(Ordering::SeqCst) {
             return Ok(None);
         }
-        std::thread::sleep(Duration::from_millis(5));
+        match self.stop_rx.recv_timeout(Duration::from_millis(5)) {
+            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
         Ok(Some(orbyn_voice::AudioFrame {
             samples: vec![0.0; max_samples.max(160)],
             sample_rate_hz: orbyn_voice::TARGET_SAMPLE_RATE_HZ,
@@ -449,6 +465,7 @@ impl AudioSource for ContinuousSilentAudio {
 
     fn stop(&mut self) {
         self.stopped.store(true, Ordering::SeqCst);
+        let _ = self.stop_tx.send(());
     }
 }
 
@@ -472,9 +489,9 @@ async fn disabling_streaming_voice_stops_active_capture_via_toggle_and_set_confi
         .start_with_runtime(
             &enabled_cfg,
             VoiceStartRequest::default(),
-            Box::new(ContinuousSilentAudio {
-                stopped: Arc::clone(&audio_stopped_toggle),
-            }),
+            Box::new(ContinuousSilentAudio::new(Arc::clone(
+                &audio_stopped_toggle,
+            ))),
             Box::new(FakeAsrBackend::with_transcript("ignored")),
             Box::new(EnergyVad::new(0.05, 320)),
             None,
@@ -514,9 +531,7 @@ async fn disabling_streaming_voice_stops_active_capture_via_toggle_and_set_confi
         .start_with_runtime(
             &enabled_cfg,
             VoiceStartRequest::default(),
-            Box::new(ContinuousSilentAudio {
-                stopped: Arc::clone(&audio_stopped_cfg),
-            }),
+            Box::new(ContinuousSilentAudio::new(Arc::clone(&audio_stopped_cfg))),
             Box::new(FakeAsrBackend::with_transcript("ignored")),
             Box::new(EnergyVad::new(0.05, 320)),
             None,
