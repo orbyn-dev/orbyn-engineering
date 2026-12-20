@@ -154,3 +154,62 @@ fn task_history_does_not_capture_ordinary_chat_or_crew_destinations() {
             .unwrap();
     }
 }
+
+#[test]
+fn task_history_upgrade_keeps_old_runs_and_waiting_prompts_unknown() {
+    let (dir, store, project) = open();
+    let tid = thread(&store, &project, "codex", None);
+    create_task(&store, &tid);
+    let completed = queue(&store, &tid);
+    link(&store, &tid, &completed);
+    let (run, _) = store.admit_next(&tid, "tester").unwrap().unwrap();
+    store
+        .finish_run(&run.id, RunState::Completed, None)
+        .unwrap();
+    let pending = queue(&store, &tid);
+    link(&store, &tid, &pending);
+    drop(store);
+
+    // Restore the pre-capture schema without assuming a migration number.
+    let path = dir.path().join("orbyn.sqlite3");
+    let migration = crate::MIGRATIONS
+        .iter()
+        .find(|(_, sql)| *sql == crate::store_sql!("automations/task_run_destination.sql"))
+        .unwrap()
+        .0;
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "ALTER TABLE queued_messages DROP COLUMN scheduled;
+                      ALTER TABLE runs DROP COLUMN queued_destination;",
+    )
+    .unwrap();
+    assert_eq!(
+        db.execute(
+            "DELETE FROM schema_migrations WHERE version = ?1",
+            [migration]
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+
+    let store = Store::open(&path, "epoch-b").unwrap();
+    let (run, message) = store.admit_next(&tid, "tester").unwrap().unwrap();
+    assert_eq!(message.id, pending.1);
+    store
+        .finish_run(&run.id, RunState::Completed, None)
+        .unwrap();
+    let old = store.task_runs("daily").unwrap();
+    assert_eq!(old.len(), 2);
+    assert!(
+        old.iter()
+            .all(|row| row.outcome == "completed" && row.destination.is_none())
+    );
+
+    let fresh = queue(&store, &tid);
+    link(&store, &tid, &fresh);
+    store.admit_next(&tid, "tester").unwrap().unwrap();
+    let latest = store.task_runs("daily").unwrap().remove(0);
+    assert_eq!(latest.id, fresh.0);
+    assert_eq!(latest.destination.unwrap().cwd, "/repo");
+}
