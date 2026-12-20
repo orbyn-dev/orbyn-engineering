@@ -180,10 +180,20 @@ for (const width of [390, 1440]) {
       expect(await card.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     };
     await checkWidth();
-    await faces.first().scrollIntoViewIfNeeded();
-    const movingFaces = () => faces.evaluateAll(nodes => nodes.filter(node =>
-      node.getAnimations({ subtree: true }).some(animation => animation.playState === "running")).length);
-    await expect.poll(movingFaces).toBe(1);
+    // Opening the worker list can move the transcript after the first scroll.
+    // An offscreen face correctly pauses, so measure motion with Ada in view.
+    const primary = card.locator('[data-bot-strip-id="build-a"] .bf-root');
+    const expectMotion = (expected: string[]) => expect(async () => {
+      await primary.scrollIntoViewIfNeeded();
+      await expect(primary).toBeInViewport({ ratio: 0.9, timeout: 500 });
+      const motion = await faces.evaluateAll(nodes => ({
+        offscreen: nodes.some(node => node.closest("[data-bot-strip-id]")?.getAttribute("data-bot-strip-id") === "build-a" && node.hasAttribute("data-offscreen")),
+        moving: nodes.filter(node => node.getAnimations({ subtree: true }).some(animation => animation.playState === "running"))
+          .map(node => node.closest("[data-bot-strip-id]")?.getAttribute("data-bot-strip-id")),
+      }));
+      expect(motion).toEqual({ offscreen: false, moving: expected });
+    }).toPass({ timeout: 10_000 });
+    await expectMotion(["build-a"]);
     await emit(page, "snapshot", 1, "historical", false, busyCrew);
     await emit(page, "update", 2, "paused", true, busyCrew);
     await expect(disclosure).toHaveAccessibleName("Ada · Building · 2 · 7 working · 1 needs you");
@@ -198,7 +208,7 @@ for (const width of [390, 1440]) {
     await expect(card.getByRole("button", { name: "Open Lee session · Reviewing", exact: true }).locator(".bf-root"))
       .toHaveAttribute("data-state", "working");
     await expect(faces).toHaveCount(8);
-    await expect.poll(movingFaces).toBe(0);
+    await expectMotion([]);
     expect(await reactions(page)).toEqual([]);
     await checkWidth();
   });
