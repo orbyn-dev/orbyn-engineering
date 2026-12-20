@@ -92,16 +92,20 @@ describe("composer bar action contributions", () => {
     await flushEffects();
 
     expect(screen.queryByRole("button", { name: "Talk to Chief of Staff" })).toBeNull();
-    expect(screen.getByRole("img", { name: "Chief of Staff" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
     expect(screen.getByRole("textbox")).toBe(textarea);
     expect(textarea).toHaveValue("keep my unsent draft");
     expect(document.activeElement).toBe(textarea);
 
+    await user.click(screen.getByRole("button", { name: "Composer actions" }));
+    expect(screen.getByRole("img", { name: "Chief of Staff" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "Talk to Chief of Staff" })).toBeNull();
+
     voiceShouldThrow = false;
     view.rerender(<Composer thread={makeThread({ id: "t2" })} engine={makeEngine()} showContext actionContributions={entries} />);
     await flushEffects();
-    expect(screen.getByRole("button", { name: "Talk to Chief of Staff" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Composer actions" }));
+    expect(screen.getByRole("menuitem", { name: "Talk to Chief of Staff" })).toBeVisible();
   });
 
   it("isolates a throwing snapshot contribution and resets cleanly when resetKey changes", () => {
@@ -114,12 +118,12 @@ describe("composer bar action contributions", () => {
     );
     const baseProps: ComposerActionContributionProps = {
       threadId: "t1", projectId: "p1", busy: false, serviceDown: false,
-      snapshotButton: <button type="button">Snap Shot</button>, crewModeToggle: null,
+      snapshotButton: <button type="button">Snap Shot</button>, crewModeToggle: null, crewActions: null,
     };
 
     const view = render(<ComposerActionContributions props={baseProps} resetKey="t1" entries={entries} />);
     expect(screen.queryByRole("button", { name: "Snap Shot" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Talk to Chief of Staff" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "Talk to Chief of Staff" })).toBeVisible();
     expect(screen.getByRole("img", { name: "Chief of Staff" })).toBeVisible();
 
     snapshotShouldThrow = false;

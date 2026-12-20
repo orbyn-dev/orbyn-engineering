@@ -1,0 +1,154 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../../../api/client";
+import type { EngineModels, EngineStatus, Thread } from "../../../../api/types";
+import { useConnection } from "../../../../product/state/connection";
+import { useModelStore } from "../../../../product/state/modelStore";
+import { useUi } from "../../../../product/state/ui";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { Composer } from "../Composer";
+
+const makeEngine = () =>
+  ({
+    id: "claude",
+    name: "Claude",
+    installed: true,
+    capabilities: { managed: true, permission_modes: ["supervised", "auto_edits", "auto", "full_access"], approvals: true, skill_delivery: [] },
+  }) as unknown as EngineStatus;
+
+const makeThread = (patch: Partial<Thread> = {}): Thread =>
+  ({
+    id: "t1", project_id: "p1", title: "Composer menu", engine: "claude", model: "claude-opus", cwd: "/r",
+    worktree: null, skill_profile: null, scratch: false, active_run: null, last_run_state: null, created_at: "", updated_at: "",
+    lifecycle: { permission_mode: "supervised" }, ...patch,
+  }) as unknown as Thread;
+
+const catalog: EngineModels = {
+  favorites: [], engine: "claude", source: "engine", checked_at: "fixture", error: null, fallback: false,
+  models: [{ id: "claude-opus", label: "Claude Opus", description: null, is_default: true, custom: false, options: [{ id: "effort", label: "Effort", values: [{ id: "low", label: "Low", default: false }, { id: "medium", label: "Medium", default: true }, { id: "high", label: "High", default: false }] }] }],
+  options: [], agents: [], output_styles: [],
+};
+
+beforeEach(() => {
+  useUi.setState({ drafts: {}, stashes: {} });
+  useConnection.setState({ crewPreview: false, remote: false });
+  useWorkspace.setState({
+    approvals: { data: [], error: null, loading: false },
+    engines: { data: [makeEngine()], error: null, loading: false },
+    threads: { t1: makeThread() },
+    refreshThread: vi.fn(async () => undefined) as never,
+  });
+  useModelStore.setState({ byEngine: { claude: catalog }, loading: {}, errors: {} });
+  vi.spyOn(api, "queue").mockResolvedValue([]);
+  vi.spyOn(api, "models").mockResolvedValue(catalog);
+  vi.spyOn(api, "thread").mockResolvedValue(makeThread());
+});
+
+afterEach(() => {
+  useConnection.setState({ crewPreview: false, remote: false });
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("composer + menu", () => {
+  it("keeps the composer one pill and opens the + menu with the existing controls", async () => {
+    const user = userEvent.setup();
+    useUi.setState({ stashes: { t1: [{ id: "s1", text: "Keep this", at: "" }, { id: "s2", text: "Check that", at: "" }] } });
+    const { container } = render(<Composer thread={makeThread()} engine={makeEngine()} showContext />);
+    expect(container.querySelector(".composer-pill")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Attach files" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Effort:/ })).toBeNull();
+    const plus = screen.getByRole("button", { name: "Composer actions" });
+    expect(plus).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(plus);
+    expect(plus).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("menu", { name: "Composer actions" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "Attach files" })).toHaveFocus();
+    expect(screen.getByRole("menuitem", { name: /^Model/ })).toHaveTextContent("Opus");
+    expect(screen.getByRole("menuitem", { name: "Effort: Medium" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "Permissions: Supervised" })).toBeVisible();
+    const chief = screen.getByRole("group", { name: "Chief of Staff and reply scope" });
+    expect(within(chief).getByRole("img", { name: "Chief of Staff" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: /Stashed prompts/ })).toHaveTextContent("2");
+  });
+
+  it("moves through the rows with arrows and closes on Escape or an outside click, returning focus to +", async () => {
+    const user = userEvent.setup();
+    render(<><Composer thread={makeThread()} engine={makeEngine()} showContext /><p>Outside the composer</p></>);
+    const plus = screen.getByRole("button", { name: "Composer actions" });
+    await user.click(plus);
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: /^Model/ })).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getByRole("menuitem", { name: "Attach files" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(plus).toHaveAttribute("aria-expanded", "false");
+    expect(plus).toHaveFocus();
+
+    await user.click(plus);
+    await user.click(screen.getByText("Outside the composer"));
+    await waitFor(() => expect(plus).toHaveAttribute("aria-expanded", "false"));
+    await waitFor(() => expect(plus).toHaveFocus());
+  });
+
+  it("opens the model, effort and permissions pickers from their rows without closing the menu", async () => {
+    const user = userEvent.setup();
+    render(<Composer thread={makeThread()} engine={makeEngine()} showContext />);
+    await user.click(screen.getByRole("button", { name: "Composer actions" }));
+    await user.click(screen.getByRole("menuitem", { name: /^Model/ }));
+    expect(await screen.findByRole("dialog", { name: "Choose a model" })).toBeVisible();
+    expect(screen.getByRole("menu", { name: "Composer actions" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose a model" })).toBeNull());
+    expect(screen.getByRole("menuitem", { name: /^Model/ })).toHaveFocus();
+
+    await user.click(screen.getByRole("menuitem", { name: "Effort: Medium" }));
+    expect(await screen.findByRole("menu", { name: "Composer options" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu", { name: "Composer options" })).toBeNull());
+    expect(screen.getByRole("menuitem", { name: "Effort: Medium" })).toHaveFocus();
+
+    await user.click(screen.getByRole("menuitem", { name: "Permissions: Supervised" }));
+    expect(await screen.findByRole("menu", { name: "Composer options" })).toBeVisible();
+    expect(screen.getByRole("menuitemradio", { name: "Supervised" })).toHaveAttribute("aria-checked", "true");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu", { name: "Composer options" })).toBeNull());
+    expect(screen.getByRole("menuitem", { name: "Permissions: Supervised" })).toHaveFocus();
+  });
+
+  it("attaches files from its row, closes the menu and returns focus to +", async () => {
+    const user = userEvent.setup();
+    const click = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    render(<Composer thread={makeThread()} engine={makeEngine()} showContext />);
+    const plus = screen.getByRole("button", { name: "Composer actions" });
+    await user.click(plus);
+    await user.click(screen.getByRole("menuitem", { name: "Attach files" }));
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(plus).toHaveAttribute("aria-expanded", "false");
+    expect(plus).toHaveFocus();
+  });
+
+  it("draws the Chief face and the Reply scope Team/Solo toggle when Crew preview is on", async () => {
+    const user = userEvent.setup();
+    useConnection.setState({ crewPreview: true });
+    render(<Composer thread={makeThread()} engine={makeEngine()} showContext />);
+    await user.click(screen.getByRole("button", { name: "Composer actions" }));
+    const chief = screen.getByRole("group", { name: "Chief of Staff and reply scope" });
+    expect(within(chief).getByText("Reply scope")).toBeVisible();
+    expect(within(chief).getByRole("tablist", { name: "Reply scope" })).toBeVisible();
+    expect(within(chief).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Team", "Solo"]);
+    expect(screen.getByRole("menuitem", { name: "Explore consequences" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "Counterexamples" })).toBeVisible();
+  });
+
+  it("places the + menu upward inside the composer width, with no sideways overflow at narrow widths", () => {
+    const css = readFileSync(join(process.cwd(), "src/features/thread/composer/composerBar.css"), "utf8");
+    expect(css).toMatch(/\.composer-plus-menu\s*\{[^}]*position:\s*absolute;[^}]*left:\s*0;[^}]*bottom:\s*calc\(100% \+ 6px\);[^}]*width:\s*min\(296px, calc\(100% - 4px\)\);/s);
+    expect(css).toMatch(/\.composer-plus-menu\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
+    expect(css).toMatch(/@container \(max-width: 520px\)\s*\{\s*\.composer-plus-menu\s*\{\s*width:\s*min\(296px, calc\(100% - 8px\)\);\s*\}/s);
+  });
+});

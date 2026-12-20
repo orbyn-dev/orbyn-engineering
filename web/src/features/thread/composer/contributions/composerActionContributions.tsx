@@ -10,22 +10,34 @@ export interface ComposerActionContributionProps {
   serviceDown: boolean;
   snapshotButton: ReactNode;
   crewModeToggle: ReactNode;
+  crewActions: ReactNode;
 }
 
 function ComposerCrewModeAction({ projectId, busy, serviceDown, crewModeToggle }: Pick<ComposerActionContributionProps, "projectId" | "busy" | "serviceDown" | "crewModeToggle">) {
   const chiefFaceStyle = useCrewProfiles((state) => resolveConfiguredFaceStyle(state.global, state.projects[projectId], "chief_of_staff"));
   return (
-    <>
+    <div className="composer-plus-chief" role="group" aria-label="Chief of Staff and reply scope">
       <span title="Chief of Staff" className="composer-chief">
         <BotFace role="chief_of_staff" faceStyle={chiefFaceStyle} size={28} label="Chief of Staff" animated={serviceDown ? false : undefined} state={busy ? "working" : "idle"} />
       </span>
+      <span className="composer-plus-chief-name">
+        <b>Chief of Staff</b>
+        {crewModeToggle ? <small>Reply scope</small> : null}
+      </span>
       {crewModeToggle}
-    </>
+    </div>
   );
 }
 
 export const COMPOSER_ACTION_CONTRIBUTIONS: readonly ContributionEntry<ComposerActionContributionProps>[] = orderContributions(
   validateContributionEntries<ContributionEntry<ComposerActionContributionProps>>([
+    {
+      id: "composer.crew-mode",
+      order: 5,
+      render: ({ projectId, busy, serviceDown, crewModeToggle }) => (
+        <ComposerCrewModeAction projectId={projectId} busy={busy} serviceDown={serviceDown} crewModeToggle={crewModeToggle} />
+      ),
+    },
     {
       id: "composer.snapshot",
       order: 10,
@@ -35,14 +47,12 @@ export const COMPOSER_ACTION_CONTRIBUTIONS: readonly ContributionEntry<ComposerA
     {
       id: "composer.voice",
       order: 20,
-      render: ({ threadId, serviceDown }) => <ComposerVoiceButton threadId={threadId} disabled={serviceDown} />,
+      render: ({ threadId, serviceDown }) => <ComposerVoiceButton threadId={threadId} disabled={serviceDown} menu />,
     },
     {
-      id: "composer.crew-mode",
+      id: "composer.crew-actions",
       order: 30,
-      render: ({ projectId, busy, serviceDown, crewModeToggle }) => (
-        <ComposerCrewModeAction projectId={projectId} busy={busy} serviceDown={serviceDown} crewModeToggle={crewModeToggle} />
-      ),
+      render: ({ crewActions }) => crewActions,
     },
   ]),
 );

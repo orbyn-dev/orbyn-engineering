@@ -64,7 +64,7 @@ for (const [look, prefs] of looks) {
       await page.addInitScript((stored) => localStorage.setItem("orbyn.prefs.v1", JSON.stringify(stored)), prefs);
       await page.setViewportSize(wide);
       // Futures belongs to a project conversation, independent of delegation mode.
-      const explore = page.getByRole("button", { name: "Explore consequences" });
+      const explore = page.getByRole("menuitem", { name: "Explore consequences" });
       await page.goto(`${service.page}#/new/scratch`);
       await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
       await expect(explore).toHaveCount(0);
@@ -88,8 +88,10 @@ for (const [look, prefs] of looks) {
       });
       await page.getByRole("button", { name: "Unarchive", exact: true }).click();
       expect((await checkout).status()).toBe(200);
+      await page.getByRole("button", { name: "Composer actions" }).click();
+      await expect(explore).toBeVisible();
       await expect(explore).toHaveAttribute("aria-haspopup", "dialog");
-      await expect(page.getByRole("tablist", { name: "Reply scope" })).toHaveCount(0);
+      await expect(page.getByRole("tablist", { name: "Reply scope" })).toBeVisible();
       await expect(explore).toHaveAttribute("title", "Explore consequences");
       await explore.press("Enter");
       await expect(dialog.getByRole("button", { name: "Example" })).toHaveText("Workspace theme");
@@ -137,10 +139,12 @@ for (const [look, prefs] of looks) {
       await page.setViewportSize(wide);
       await page.keyboard.press("Escape");
       await expect(dialog).toHaveCount(0);
-      await expect(explore).toBeFocused();
+      await expect(page.getByRole("button", { name: "Composer actions" })).toBeFocused();
       const reloading = ordinaryThread();
       await page.reload();
       expect((await reloading).status()).toBe(404);
+      await page.getByRole("button", { name: "Composer actions" }).click();
+      await expect(explore).toBeVisible();
       await explore.click();
       const history = dialog.getByRole("button", { name: /Workspace theme.*Decision recorded/ });
       await expect(history).toBeVisible();
@@ -177,7 +181,8 @@ test("Crew Futures compares a custom rule, design alternatives, a conflict and o
     const opening = ordinaryThread();
     await page.goto(`${service.page}#/threads/${thread.id}`);
     expect((await opening).status()).toBe(404);
-    await page.getByRole("button", { name: "Explore consequences" }).click();
+    await page.getByRole("button", { name: "Composer actions" }).click();
+    await page.getByRole("menuitem", { name: "Explore consequences" }).click();
     const dialog = page.getByRole("dialog", { name: "Explore consequences" });
     const button = (name: string) => dialog.getByRole("button", { name, exact: true });
     const field = (name: string) => dialog.getByRole("button", { name, exact: true });

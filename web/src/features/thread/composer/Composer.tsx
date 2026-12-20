@@ -248,8 +248,9 @@ export function Composer({
       serviceDown,
       snapshotButton: snapshot.button,
       crewModeToggle: crew.modeToggle,
+      crewActions: crew.crewActions,
     }),
-    [thread.id, thread.project_id, busy, serviceDown, snapshot.button, crew.modeToggle],
+    [thread.id, thread.project_id, busy, serviceDown, snapshot.button, crew.modeToggle, crew.crewActions],
   );
 
   return (

@@ -62,7 +62,8 @@ describe("Voice shell & composer integration", () => {
 
     render(<Composer thread={thread} engine={null} showContext />);
 
-    const micButton = screen.getByRole("button", { name: "Talk to Chief of Staff" });
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    const micButton = screen.getByRole("menuitem", { name: "Talk to Chief of Staff" });
     expect(micButton).toBeEnabled();
     expect(screen.queryByRole("status", { name: "Streaming Voice capture" })).toBeNull();
 

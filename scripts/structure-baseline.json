@@ -299,7 +299,7 @@
     "web/src/features/workspace/sidebar/nestedBots.test.tsx": 1571,
     "web/src/product/timeline/projection.test.ts": 1105,
     "web/src/styles/browser.css": 993,
-    "web/src/styles/composer.css": 642,
+    "web/src/styles/composer.css": 634,
     "web/src/styles/thread-panels.css": 625,
     "web/src/styles/toolcalls.css": 655,
     "web/tools/pr-preview/catalog.mjs": 1653

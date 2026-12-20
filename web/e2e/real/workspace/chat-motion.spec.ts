@@ -12,6 +12,8 @@ test("the active face follows real work and respects a change to reduced motion"
     await expect(page).toHaveURL(/#\/threads\//);
     const id = threadIdOf(page);
     const face = page.locator(".composer .bf-root[data-role='chief_of_staff']");
+    await page.getByRole("button", { name: "Composer actions" }).click();
+    await expect(page.getByRole("menu", { name: "Composer actions" })).toBeVisible();
     await expect(page.locator(".live-work .run-status")).toBeVisible();
     await expect(page.locator(".live-work .bf-root")).toHaveCount(0);
     await expect(face).toHaveAttribute("data-state", "working");
