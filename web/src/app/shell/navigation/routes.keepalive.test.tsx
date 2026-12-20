@@ -44,7 +44,10 @@ function Surface({ name, probe }: { name: string; probe: Probe }) {
   );
 }
 
-beforeEach(() => {
+const stopStream = vi.fn();
+beforeEach(async () => {
+  stopStream.mockClear();
+  vi.spyOn(await import("../../../api/sse"), "followThread").mockReturnValue(stopStream);
   threadProbe = fresh();
   crewProbe = fresh();
   vi.doMock("../../../features/thread", () => ({
@@ -56,12 +59,14 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.doUnmock("../../../features/thread");
   vi.doUnmock("../../../features/crew/autopilot/approvals/CrewSurface");
   vi.resetModules();
 });
 
 it("keeps ThreadView and CrewSurface mounted with their state and one live subscription across Chat and Inbox", async () => {
+  const { followThread } = await import("../../../api/sse");
   const onScreen = vi.fn();
   const { RouteView } = await import("../routes");
   const chat = (id: string) => <RouteView route={{ name: "thread", id }} needsProject={false} onScreen={onScreen} />;
@@ -71,6 +76,8 @@ it("keeps ThreadView and CrewSurface mounted with their state and one live subsc
   const threadHeading = await screen.findByRole("heading", { name: "Thread t-one" });
   await waitFor(() => expect(onScreen).toHaveBeenCalledWith("#/threads/t-one"));
   expect(threadHeading).toBeVisible();
+  expect(followThread).toHaveBeenCalledTimes(1);
+  expect(stopStream).not.toHaveBeenCalled();
   expect(threadProbe).toMatchObject({ mounts: 1, active: 1, starts: 1, timers: 1, peak: 1 });
   const threadButton = screen.getByRole("button", { name: "Thread t-one count 0" });
   fireEvent.click(threadButton);
@@ -81,6 +88,7 @@ it("keeps ThreadView and CrewSurface mounted with their state and one live subsc
   view.rerender(inbox());
   const crewHeading = await screen.findByRole("heading", { name: "Crew inbox" });
   expect(crewHeading).toBeVisible();
+  expect(stopStream).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(onScreen).toHaveBeenCalledWith("#/crew/inbox"));
   expect(onScreen.mock.calls.map(([key]) => key)).toEqual(["#/crew/inbox"]);
   // The hidden thread is out of the accessibility tree, tab order and DOM queries while its state stays.
@@ -98,6 +106,9 @@ it("keeps ThreadView and CrewSurface mounted with their state and one live subsc
   expect(await screen.findByRole("heading", { name: "Thread t-one" })).toBe(threadHeading);
   expect(screen.getByRole("button", { name: "Thread t-one count 2" })).toBe(threadButton);
   expect(threadButton).toBeVisible();
+  expect(followThread).toHaveBeenCalledTimes(2);
+  expect(followThread).toHaveBeenLastCalledWith("t-one", expect.anything());
+  expect(stopStream).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(onScreen).toHaveBeenCalledWith("#/threads/t-one"));
   expect(onScreen.mock.calls.map(([key]) => key)).toEqual(["#/threads/t-one"]);
   expect(screen.queryByRole("heading", { name: "Crew inbox" })).toBeNull();
@@ -107,6 +118,7 @@ it("keeps ThreadView and CrewSurface mounted with their state and one live subsc
   view.rerender(inbox());
   expect(await screen.findByRole("heading", { name: "Crew inbox" })).toBe(crewHeading);
   expect(screen.getByRole("button", { name: "Crew inbox count 2" })).toBe(crewButton);
+  expect(stopStream).toHaveBeenCalledTimes(2);
   expect(threadProbe).toMatchObject({ mounts: 1, active: 0, timers: 0, starts: 2, cleanups: 2, peak: 1 });
   expect(crewProbe).toMatchObject({ mounts: 1, active: 1, timers: 1, starts: 2, cleanups: 1, peak: 1 });
 });

@@ -10,7 +10,7 @@ import { useCommand } from "../../product/shell/shortcuts";
 import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { markReachable, markUnreachable, useConnectionKind } from "../../product/state/connection";
 import { routeHref } from "../../product/state/route";
-import { useThreadLogs, useThreadStream } from "../../product/state/threadLogs";
+import { useThreadLogs } from "../../product/state/threadLogs";
 import { SESSION_TAB, useUi } from "../../product/state/ui";
 import { engineById, useWorkspace } from "../../product/state/workspace";
 import { StarterPrompts } from "../../product/ui/StarterPrompts";
@@ -108,7 +108,6 @@ export function ThreadView({ id }: { id: string }) {
     (state) => (state.logs[id]?.items.length ?? 0) > 0 || (state.prompts[id]?.length ?? 0) > 0,
   );
   const motion = usePanelMotion();
-  useThreadStream(id, thread ? (thread.active_run?.id ?? null) : undefined);
   // The thread's own stream is the app's live signal for the service: it only fails to connect when
   // the service, or the network under it, does not answer.
   useEffect(() => {
