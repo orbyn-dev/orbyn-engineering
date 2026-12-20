@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { SessionPlanState } from "../../src/generated/SessionPlanState";
 
 async function expectCleanPill(page: import("@playwright/test").Page, summary: string) {
   const pill = page.getByRole("region", { name: "To-dos" });
@@ -78,4 +79,67 @@ test("Narrow 390px To-do pill truncates single-line items without horizontal ove
   });
   expect(layout).toEqual({ maxHeight: "180px", overflowY: "auto", textOverflow: "ellipsis", whiteSpace: "nowrap", sideways: 0 });
   await expectSymmetricAboveComposer(page);
+});
+
+test.describe("To-do disclosure", () => {
+  test.use({ hasTouch: true });
+
+  test("only clipped titles disclose their full text and stay within the list", async ({ page }) => {
+    const title = "W".repeat(48);
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.route("**/api/threads/t-done/session-plan", async (route) => {
+      const response = await route.fetch();
+      const state: SessionPlanState = await response.json();
+      const [done, active] = state.plan?.steps ?? [];
+      if (!done || !active) throw new Error("Expected two seeded plan steps");
+      done.title = title;
+      active.title = "Verify";
+      await route.fulfill({ response, json: state });
+    });
+    await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
+    const { pill, head } = await expectCleanPill(page, "3 done · 1 active · 6 pending");
+    await head.click();
+    const list = pill.getByRole("list");
+    const toggle = list.getByRole("button", { name: title, exact: true });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(list.getByText("Verify", { exact: true })).toBeVisible();
+    await expect(list.getByRole("button", { name: "Verify" })).toHaveCount(0);
+    const content = toggle.locator(".crew-todo-content");
+    expect(await content.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    const firstLine = () => toggle.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects()[0]!.left;
+    });
+    const initialLeft = await firstLine();
+    await toggle.press("Enter");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(toggle).toBeFocused();
+    expect(await firstLine()).toBeCloseTo(initialLeft, 1);
+    const clearance = await toggle.evaluate((el) => {
+      const style = getComputedStyle(el);
+      const inset = -parseFloat(style.outlineOffset);
+      return Math.min(parseFloat(style.paddingLeft), parseFloat(style.paddingRight)) - inset;
+    });
+    expect(clearance).toBeGreaterThan(0);
+    await expect(list.getByRole("listitem").first().getByRole("img", { name: "Done" })).toBeVisible();
+    expect(await content.evaluate((el) => el.clientHeight > 20 && el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await list.evaluate((el) => el.clientHeight <= 180 && el.scrollWidth <= el.clientWidth)).toBe(true);
+    await toggle.press("Space");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.tap();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await toggle.focus();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(toggle).toHaveCount(0);
+    await expect(head).toBeFocused();
+    await expect(list.getByText(title, { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 900 });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const composer = page.getByRole("textbox", { name: /^Message/ });
+    await composer.focus();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(toggle).toHaveCount(0);
+    await expect(composer).toBeFocused();
+  });
 });

@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { type RefObject, useCallback, useId, useRef, useState } from "react";
 import "./todos.css";
 
 export interface TodoStep {
@@ -76,6 +76,43 @@ export function todoPillSummary(steps: readonly TodoStep[]): string {
   return parts.join(" · ");
 }
 
+function TodoTitle({ text, head }: { text: string; head: RefObject<HTMLButtonElement | null> }) {
+  const [mode, setMode] = useState<"plain" | "collapsed" | "expanded">("plain");
+  const observe = useCallback((element: HTMLElement | null) => {
+    if (!element) return;
+    const measure = () => {
+      // A revealed title wraps instead of overflowing. Keep the button until it fits on one line.
+      const button = element.parentElement;
+      const wrapped = button?.getAttribute("aria-expanded") === "true"
+        && element.clientHeight > parseFloat(getComputedStyle(element).lineHeight);
+      const clipped = wrapped || element.scrollWidth > element.clientWidth;
+      if (!clipped && button instanceof HTMLButtonElement && button === document.activeElement) {
+        head.current?.focus({ preventScroll: true });
+      }
+      setMode((current) => !clipped ? "plain" : current === "plain" ? "collapsed" : current);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [head]);
+
+  // Measure the unpadded text in both states. WebKit counts button padding differently on overflow.
+  const title = <span className="crew-todo-content" ref={observe}>{text}</span>;
+  if (mode === "plain") return title;
+  return (
+    <button
+      type="button"
+      className="crew-todo-disclosure"
+      aria-expanded={mode === "expanded"}
+      onClick={() => setMode(mode === "expanded" ? "collapsed" : "expanded")}
+    >
+      {title}
+    </button>
+  );
+}
+
 /**
  * One unified To-do pill above its composer. Renders nothing for zero items (no reserved space);
  * collapsed by default; expands in source order; announces state changes politely. It holds no
@@ -94,6 +131,7 @@ export function ToDoDock({
 }) {
   const [uncontrolledExpanded, setUncontrolledExpanded] = useState(false);
   const listId = useId();
+  const head = useRef<HTMLButtonElement>(null);
   if (steps.length === 0) return null;
 
   const expanded = controlledExpanded ?? uncontrolledExpanded;
@@ -108,6 +146,7 @@ export function ToDoDock({
       <div className="crew-todo-body">
         <button
           type="button"
+          ref={head}
           className="crew-todo-head"
           aria-expanded={expanded}
           aria-controls={expanded ? listId : undefined}
@@ -142,7 +181,7 @@ export function ToDoDock({
                   <span className="crew-todo-glyph" role="img" aria-label={pill.label}>
                     <i className={"crew-todo-dot " + pill.dot} />
                   </span>
-                  <span className="crew-todo-content">{step.text}</span>
+                  <TodoTitle key={step.text} text={step.text} head={head} />
                 </li>
               );
             })}
