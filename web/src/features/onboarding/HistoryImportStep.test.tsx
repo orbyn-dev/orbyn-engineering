@@ -11,7 +11,7 @@ const session = (id: string): HistorySession => ({
   session_id: id,
   title: `Session ${id}`,
   cwd: "/Users/dev/code/orbyn-engineering-app",
-  updated_at: new Date().toISOString(),
+  updated_at: "2026-11-01T09:00:00Z",
   project_id: "p-app",
   importable: true,
   thread_id: null,
