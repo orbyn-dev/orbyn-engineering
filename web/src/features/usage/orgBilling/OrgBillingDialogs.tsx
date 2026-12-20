@@ -76,15 +76,16 @@ export function ConnectOrgBillingDialog({ providers, initialProvider, existing, 
             aria-label="Provider"
             data-org-provider-select
             value={provider}
+            disabled={busy}
             onChange={(event) => {
               const next = event.target.value;
+              if (next === provider) return;
               setProvider(next);
               setError(null);
-              if (existing && next !== existing.provider) {
-                setOrgId("");
-                setLabel("");
-                setBaseUrl("");
-              }
+              setKey("");
+              setOrgId("");
+              setLabel("");
+              setBaseUrl("");
             }}
           >
             {supported.map((entry) => (
