@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineModels, EngineStatus, PullRequest, QueuedMessage, Run, SlashCommand, Thread, WireThreadEvent } from "../../../api/types";
+import { runHandlers } from "../../../product/shell/shortcuts";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useConnection } from "../../../product/state/connection";
 import { useModelStore } from "../../../product/state/modelStore";
@@ -209,6 +210,26 @@ describe("Composer", () => {
     render(<Composer thread={session} engine={null} showContext keepSession />);
     const restored = box() as HTMLTextAreaElement;
     expect(restored.value.slice(restored.selectionStart, restored.selectionEnd)).toBe("only");
+  });
+
+  it("keeps attached prompts queued and never steers a later message by shortcut", async () => {
+    const first = { id: "q1", thread_id: "t1", prompt: "Read files", attachment_ids: ["file-a", "file-b"], held: false, created_at: "" };
+    transport.queue = [first, { ...first, id: "q2", prompt: "Later", attachment_ids: [] }];
+    const view = setup({ active_run: { ...run, state: "running" } as Run }, steerEngine);
+    expect(await screen.findByRole("button", { name: "Add to the running turn: Later" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Add to the running turn: Read files" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send now: Read files" })).toBeEnabled();
+    await act(async () => { expect(runHandlers("thread.steerQueuedMessage")).toBe(false); });
+    expect(transport.requestsFor("POST", "/api/threads/t1/steer")).toHaveLength(0);
+    expect(transport.requestsFor("DELETE", "/api/queue/q1")).toHaveLength(0);
+
+    // Once the attached row leaves the queue, the same command works for the next text prompt.
+    view.unmount();
+    transport.queue.shift();
+    setup({ active_run: { ...run, state: "running" } as Run }, steerEngine);
+    await screen.findByRole("button", { name: "Add to the running turn: Later" });
+    await act(async () => { expect(runHandlers("thread.steerQueuedMessage")).toBe(true); });
+    expect(transport.requestsFor("DELETE", "/api/queue/q2")).toHaveLength(1);
   });
 
   it("queues during an active run, steers when supported, and falls back to queue when unsupported", async () => {

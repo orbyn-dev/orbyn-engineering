@@ -67,7 +67,7 @@ export function useComposerCommands({
   });
   useOwnCommand("thread.steerQueuedMessage", () => {
     const oldest = queued?.find((item) => !isCrewWakePrompt(item.prompt));
-    if (!oldest || !busy || !canSteer) return false;
+    if (!oldest || oldest.attachment_ids.length || !busy || !canSteer) return false;
     void steerWithMark(thread.id, oldest.prompt)
       .then((result) => {
         if (result.state === "delivered") return api.removeQueued(oldest.id);
