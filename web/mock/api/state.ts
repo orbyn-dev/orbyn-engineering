@@ -21,6 +21,7 @@ import type { InstallOutcome } from "../../src/generated/InstallOutcome.ts";
 import type { ProviderEntry } from "../../src/generated/ProviderEntry.ts";
 import type { RecentRequests } from "../../src/generated/RecentRequests.ts";
 import type { AntigravityStatus } from "../../src/features/settings/providers/antigravity/antigravityApi.ts";
+import type { OrgBillingConnection } from "../../src/generated/OrgBillingConnection.ts";
 import { createAccountMock } from "../account.ts";
 import { createBackgroundMock } from "../background.ts";
 import { createBacktestMock } from "../backtest.ts";
@@ -101,6 +102,7 @@ export function createMockContext(options: MockOptions = {}) {
     idCounter: 0,
     preferenceValues: {} as Record<string, JsonValue>,
     preferenceOverrides: {} as Record<string, Record<string, JsonValue>>,
+    orgBillingConnections: [] as OrgBillingConnection[],
     preferenceDefaults: {
       ...preferenceCatalog,
       default_thread_env_mode: "local",

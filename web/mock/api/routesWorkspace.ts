@@ -8,6 +8,7 @@ import { multiRepoRepos, multiRepoTaskFolder, projectReposView } from "../multiR
 import { providerList } from "../providers.ts";
 import { providerMatrix, providerReadiness } from "../providers/providerWorkspace.ts";
 import { noteSetupProbe } from "../providers/workspaceSetup.ts";
+import { handleOrgBillingRoute } from "../orgBilling/handler.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
 import { capabilityMatrix, readinessFor } from "./readiness.ts";
@@ -93,6 +94,8 @@ export function handleWorkspaceRoutes(
   query: URLSearchParams,
   data: Record<string, unknown>,
 ): MockResponse | null {
+  const orgBilling = handleOrgBillingRoute(ctx, key, seg, data);
+  if (orgBilling) return orgBilling;
   switch (key) {
       case "GET /api/fs": {
         const given = ctx.foldersMock.list(query.get("path"));

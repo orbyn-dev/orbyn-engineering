@@ -12,6 +12,7 @@ import { appendPlanEEvents, appendRestoreEvents, appendSkillInventorySample, del
 import { consentDemoApproval } from "./consentDemo.ts";
 import type { MockContext } from "./state.ts";
 import type { Scenario } from "./types.ts";
+import { orgBillingConnectionsForScenario } from "../fixtures/usageScenarios.ts";
 
 /** Round-25 scenarios: native policy fixtures live in workspaceNativePolicy.ts; listed here so preview/QA can discover them. */
 export const MCP_PERMISSIONS_SCENARIOS = [
@@ -60,6 +61,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     for (const timer of ctx.timers) clearTimeout(timer);
     ctx.timers.clear();
     ctx.scenario = next;
+    ctx.orgBillingConnections = orgBillingConnectionsForScenario(next);
     ctx.queued = [];
     ctx.uploadedAttachments = [];
     resetProviderWorkspaceState(ctx, next);
