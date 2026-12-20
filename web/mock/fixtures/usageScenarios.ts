@@ -1,4 +1,7 @@
 import type { EngineUsage, ModelUsage, UsageReport, UsageRequestPage, UsageRequestRow } from "../../src/api/types.ts";
+import type { OrgBillingConnection } from "../../src/generated/OrgBillingConnection.ts";
+import type { OrgBillingProviderSupport } from "../../src/generated/OrgBillingProviderSupport.ts";
+import type { OrgBillingReconciliationReport } from "../../src/generated/OrgBillingReconciliationReport.ts";
 
 type AccountUsage = NonNullable<EngineUsage["accounts"]>[number];
 
@@ -119,4 +122,51 @@ export const usageScenarioRequestPage = (scenario: string, nowIso: string): Usag
     };
   }
   return null;
+};
+
+const orgBig = (value: number) => value as unknown as bigint;
+
+export const orgBillingProviders = (): OrgBillingProviderSupport[] => [
+  { provider: "openai", supported: true, status: "supported", reason: "OpenAI Organization Usage & Costs API (requires a separate Admin API key).", api_endpoints: ["/v1/organization/usage/completions", "/v1/organization/costs"] },
+  { provider: "anthropic", supported: true, status: "supported", reason: "Anthropic Usage & Cost Analytics API (requires a separate Admin API key).", api_endpoints: ["/v1/organizations/usage_report/messages", "/v1/organizations/cost_report"] },
+  { provider: "deepseek", supported: false, status: "unsupported", reason: "DeepSeek does not expose an organization billing reconciliation API; local measured usage remains separate.", api_endpoints: [] },
+  { provider: "opencode", supported: false, status: "unsupported", reason: "OpenCode does not expose an organization billing reconciliation API.", api_endpoints: [] },
+  { provider: "antigravity", supported: false, status: "unsupported", reason: "Antigravity does not expose an organization billing reconciliation API.", api_endpoints: [] },
+  { provider: "pi", supported: false, status: "unsupported", reason: "Pi does not expose an organization billing reconciliation API.", api_endpoints: [] },
+  { provider: "cursor", supported: false, status: "unsupported", reason: "Cursor uses account dashboard billing reads rather than an organization billing reconciliation API.", api_endpoints: [] },
+  { provider: "personal", supported: false, status: "unsupported", reason: "Personal subscriptions do not expose an organization billing reconciliation API.", api_endpoints: [] },
+];
+
+export const orgBillingConnectionsForScenario = (scenario: string): OrgBillingConnection[] => {
+  const disconnected = (provider: string): OrgBillingConnection => ({ provider, status: "disconnected" });
+  if (scenario === "usage-org-billing") {
+    return [
+      { provider: "openai", status: "connected", org_id: "org-example-atlas", label: "Atlas Example Org", base_url: "https://api.openai.com", connected_at: "2026-12-18T09:12:00Z", last_synced_at: "2026-12-18T12:04:00Z" },
+      disconnected("anthropic"),
+    ];
+  }
+  return [disconnected("openai"), disconnected("anthropic")];
+};
+
+export const orgBillingReport = (provider: string, orgId?: string): OrgBillingReconciliationReport => {
+  const bucket = (tokens: number, amount: number | null) => ({ tokens: orgBig(tokens), costs_by_currency: amount === null ? [] : [{ currency: "USD", amount }] });
+  return {
+    provider, ...(orgId ? { org_id: orgId } : {}), since: "2026-12-12T00:00:00Z", until: "2026-12-19T00:00:00Z", reconciled_at: "2026-12-18T12:04:00Z",
+    local_summary: { tokens: orgBig(12200), request_count: 4, estimated_costs_by_currency: [{ currency: "USD", amount: 4.8 }], reported_costs_by_currency: [] },
+    org_statement: { tokens: orgBig(12400), input_tokens: orgBig(8000), output_tokens: orgBig(3300), cache_read_tokens: orgBig(1100), cache_write_tokens: orgBig(0), costs_by_currency: [{ currency: "USD", amount: 5 }], usage_pages_fetched: 1, cost_pages_fetched: 1 },
+    matched: bucket(11800, 4.7), unmatched_external: bucket(600, 0.3), delayed: bucket(400, 0.1),
+    days: [
+      { day: "2026-12-15", within_reporting_delay: false, local_tokens: orgBig(2500), org_tokens: orgBig(2900), matched: bucket(2500, 1), unmatched_external: bucket(400, 0.2), delayed: bucket(0, null) },
+      { day: "2026-12-16", within_reporting_delay: false, local_tokens: orgBig(4500), org_tokens: orgBig(4500), matched: bucket(4500, 1.95), unmatched_external: bucket(0, null), delayed: bucket(0, null) },
+      { day: "2026-12-17", within_reporting_delay: true, local_tokens: orgBig(4000), org_tokens: orgBig(4200), matched: bucket(4000, 1.5), unmatched_external: bucket(200, 0.1), delayed: bucket(0, null) },
+      { day: "2026-12-18", within_reporting_delay: true, local_tokens: orgBig(1200), org_tokens: orgBig(800), matched: bucket(800, 0.25), unmatched_external: bucket(0, null), delayed: bucket(400, 0.1) },
+    ],
+    caveats: [
+      "Organization billing statements are kept strictly separate from local rate-card estimates and are never summed into local totals.",
+      "Organization-wide spend is never allocated to individual bots or agents.",
+      "Local measured totals include all local requests for this provider family and may include personal or subscription usage alongside organization API keys.",
+      "OpenAI token counts reflect `/v1/organization/usage/completions`, whereas `/v1/organization/costs` covers organization-wide spend across all OpenAI endpoints.",
+      "Local usage within the last 24h reporting lag window is marked delayed, not missing.",
+    ],
+  };
 };
