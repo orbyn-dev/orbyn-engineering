@@ -1,5 +1,6 @@
 import { Maximize2, Minimize2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { removeAppNote, updateAppNote, useAppNote } from "../../../product/state/mcp/notes";
 import { api } from "../api";
 import { resolveTheme, useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
@@ -47,8 +48,7 @@ export function McpApp({ item, threadId }: { item: ToolItem; threadId: string | 
   const [height, setHeight] = useState(DEFAULT_APP_HEIGHT);
   const [display, setDisplay] = useState<McpAppDisplayMode>("inline");
   const [ask, setAsk] = useState<Ask | null>(null);
-  /** The note this page left for the next turn, while it is unsent as far as this card knows. */
-  const [note, setNote] = useState<string | null>(null);
+  const note = useAppNote(threadId, item.app?.renderId);
   /** The app's own tool as its server advertises it; null until the service reads it. */
   const [toolInfo, setToolInfo] = useState<McpAppToolInfo | null>(null);
   const app = item.app;
@@ -80,8 +80,7 @@ export function McpApp({ item, threadId }: { item: ToolItem; threadId: string | 
             confirm(`${app.server} wants to send a message`, "Send", text, () =>
               api.mcpAppMessage(threadId, app.renderId, text),
             ).then(() => undefined),
-          updateContext: (text) =>
-            api.mcpAppContext(threadId, app.renderId, text).then(() => setNote(text || null)),
+          updateContext: (text) => updateAppNote(threadId, app.renderId, text),
           requestDisplayMode: (mode) => {
             setDisplay(mode);
             return mode;
@@ -192,7 +191,7 @@ export function McpApp({ item, threadId }: { item: ToolItem; threadId: string | 
           <Button
             small
             tone="quiet"
-            onClick={() => void api.clearMcpAppContext(threadId).then(() => setNote(null))}
+            onClick={() => void removeAppNote(threadId, note).catch(() => useUi.getState().pushToast("Couldn’t remove the app note. Try again."))}
           >
             Remove
           </Button>

@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
+import { useThreadLogs } from "../../../product/state/threadLogs";
+import { reconnectAppNote, updateAppNote } from "../../../product/state/mcp/notes";
 import { useUi } from "../../../product/state/ui";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 import type { ToolItem } from "../../../product/timeline/types";
@@ -53,7 +55,9 @@ const host = (over: Partial<AppHost> = {}): AppHost => ({
 const TOOL_INFO = { name: "show_widget", description: "Shows a widget", inputSchema: { type: "object" } };
 
 beforeEach(() => {
+  useThreadLogs.setState(useThreadLogs.getInitialState(), true);
   useUi.setState({ theme: "dark" });
+  vi.spyOn(api, "pendingMcpAppContext").mockResolvedValue({ pending: null });
   // The service read never settles unless a test says so: the mount effect stays quiet.
   vi.spyOn(api, "mcpAppToolInfo").mockReturnValue(new Promise(() => {}));
 });
@@ -367,7 +371,7 @@ describe("MCP App frame", () => {
   });
 
   it("says when the next message carries the page's note and can drop it", async () => {
-    const put = vi.spyOn(api, "mcpAppContext").mockResolvedValue(undefined);
+    const put = vi.spyOn(api, "mcpAppContext").mockResolvedValue({ render_id: RENDER, note_id: "test" });
     const clear = vi.spyOn(api, "clearMcpAppContext").mockResolvedValue(undefined);
     render(<McpApp item={appRow()} threadId={THREAD} />);
     const own = (screen.getByTitle("demo show_widget") as HTMLIFrameElement).contentWindow as Window;
@@ -387,8 +391,118 @@ describe("MCP App frame", () => {
       fireEvent.click(screen.getByRole("button", { name: "Remove" }));
       await Promise.resolve();
     });
-    expect(clear).toHaveBeenCalledWith(THREAD);
+    expect(clear).toHaveBeenCalledWith(THREAD, RENDER, "test");
     expect(screen.queryByText("Your next message carries a note from demo.")).toBeNull();
+  });
+
+  it("keeps only the newest render’s note across late removal and consumption on the same server", async () => {
+    const other = "01jc8xw9kq00000000000000cc";
+    const row = appRow();
+    const first = { render_id: RENDER, note_id: "first" };
+    const second = { render_id: other, note_id: "second" };
+    vi.spyOn(api, "mcpAppContext").mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    const clear = vi.spyOn(api, "clearFrameContext").mockResolvedValue(undefined);
+    let release!: () => void;
+    vi.spyOn(api, "clearMcpAppContext").mockReturnValue(new Promise<void>((resolve) => { release = resolve; }));
+    const { container } = render(<>
+      <McpApp item={row} threadId={THREAD} />
+      <McpApp item={{ ...row, app: { ...row.app!, renderId: other } }} threadId={THREAD} />
+    </>);
+    await act(() => updateAppNote(THREAD, RENDER, "one"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await act(() => updateAppNote(THREAD, other, "two"));
+    await act(async () => {
+      release();
+      await updateAppNote(THREAD, RENDER, "");
+      useThreadLogs.getState().ingest(THREAD, [wire(10, { type: "CUSTOM", name: "mcp_app.context", value: first })]);
+    });
+    expect(clear).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Remove" }).closest("figure")).toBe(container.querySelectorAll("figure")[1]);
+    act(() => useThreadLogs.getState().ingest(THREAD, [wire(11, { type: "CUSTOM", name: "mcp_app.context", value: second })]));
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  });
+
+  it("does not restore a note consumed before its response, and scopes empty writes to the new receipt", async () => {
+    const receipt = { render_id: RENDER, note_id: "sent" };
+    vi.spyOn(api, "mcpAppContext").mockImplementationOnce(async () => {
+      useThreadLogs.getState().ingest(THREAD, [wire(12, { type: "CUSTOM", name: "mcp_app.context", value: receipt })]);
+      return receipt;
+    }).mockResolvedValueOnce({ render_id: RENDER, note_id: "unsent" });
+    const clear = vi.spyOn(api, "clearFrameContext").mockResolvedValue(undefined);
+    render(<McpApp item={appRow()} threadId={THREAD} />);
+    await act(() => updateAppNote(THREAD, RENDER, "sent"));
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    await act(() => updateAppNote(THREAD, RENDER, "unsent"));
+    await act(() => updateAppNote(THREAD, RENDER, ""));
+    expect(clear).toHaveBeenCalledWith(THREAD, RENDER, "unsent");
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  });
+
+  it("shares one read per mounted thread and rejects stale reads on consumption and replacement", async () => {
+    const old = { render_id: RENDER, note_id: "old" };
+    const fresh = { render_id: RENDER, note_id: "fresh" };
+    const read = vi.mocked(api.pendingMcpAppContext).mockResolvedValue({ pending: old });
+    const row = appRow();
+    const cards = <><McpApp item={row} threadId={THREAD} />
+      <McpApp item={{ ...row, app: { ...row.app!, renderId: "other" } }} threadId={THREAD} /></>;
+    const view = render(cards);
+    await screen.findByRole("button", { name: "Remove" });
+    expect(read).toHaveBeenCalledTimes(1);
+    view.unmount();
+    render(cards);
+    await screen.findByRole("button", { name: "Remove" });
+    expect(read).toHaveBeenCalledTimes(2);
+    let release!: () => void;
+    read.mockImplementation(() => new Promise((resolve) => { release = () => resolve({ pending: old }); }));
+    await act(async () => {
+      reconnectAppNote(THREAD);
+      useThreadLogs.getState().ingest(THREAD, [wire(15, { type: "CUSTOM", name: "mcp_app.context", value: old })]);
+      release();
+    });
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    vi.spyOn(api, "mcpAppContext").mockResolvedValue(fresh);
+    await act(async () => {
+      reconnectAppNote(THREAD);
+      await updateAppNote(THREAD, RENDER, "new");
+      release();
+    });
+    const clear = vi.spyOn(api, "clearMcpAppContext").mockResolvedValue(undefined);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Remove" })); });
+    expect(clear).toHaveBeenCalledWith(THREAD, RENDER, "fresh");
+  });
+
+  it("recovers a lost PUT receipt and never clears without one on an older daemon", async () => {
+    const clear = vi.spyOn(api, "clearMcpAppContext");
+    const empty = vi.spyOn(api, "clearFrameContext");
+    const read = vi.mocked(api.pendingMcpAppContext);
+    vi.spyOn(api, "mcpAppContext").mockRejectedValueOnce(new Error("lost reply")).mockRejectedValueOnce(new Error("missing text"));
+    render(<McpApp item={appRow()} threadId={THREAD} />);
+    read.mockResolvedValueOnce({ pending: { render_id: RENDER, note_id: "restored" } });
+    await act(async () => { await expect(updateAppNote(THREAD, RENDER, "note")).rejects.toThrow("lost reply"); });
+    expect(screen.getByRole("button", { name: "Remove" })).toBeVisible();
+    read.mockRejectedValue(new Error("unsupported"));
+    await act(async () => {
+      await expect(updateAppNote(THREAD, RENDER, "new")).rejects.toThrow("missing text");
+      reconnectAppNote(THREAD);
+      await expect(updateAppNote(THREAD, RENDER, "")).rejects.toThrow("Couldn’t verify");
+    });
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    expect(clear).not.toHaveBeenCalled();
+    expect(empty).not.toHaveBeenCalled();
+  });
+
+  it("keeps the exact receipt for retry when Remove and its verification both fail", async () => {
+    const pending = { render_id: RENDER, note_id: "retry" };
+    const read = vi.mocked(api.pendingMcpAppContext).mockResolvedValueOnce({ pending }).mockRejectedValue(new Error("offline"));
+    const clear = vi.spyOn(api, "clearMcpAppContext").mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
+    render(<McpApp item={appRow()} threadId={THREAD} />);
+    const button = await screen.findByRole("button", { name: "Remove" });
+    await act(async () => { fireEvent.click(button); });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(button).toBeVisible();
+    await act(async () => { fireEvent.click(button); });
+    expect(clear.mock.calls).toEqual([[THREAD, RENDER, "retry"], [THREAD, RENDER, "retry"]]);
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
   });
 
   it("shows nothing for an ordinary tool row", () => {

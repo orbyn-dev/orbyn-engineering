@@ -9,6 +9,7 @@ import type { ThreadLog } from "../timeline/types";
 import { engineById, useWorkspace } from "./workspace";
 import { useUi } from "./ui";
 import { permissionToasts } from "./healthToasts";
+import { consumeAppNote, reconnectAppNote } from "./mcp/notes";
 import { applySteerEvents } from "./steerMarks";
 
 export interface LocalPrompt {
@@ -126,6 +127,9 @@ export const useThreadLogs = create<ThreadLogState>((set, get) => ({
           ? { ...state.queueVersion, [threadId]: (state.queueVersion[threadId] ?? 0) + 1 }
           : state.queueVersion,
     }));
+    for (const { event } of fresh) {
+      if (event.type === "CUSTOM" && event.name === "mcp_app.context") consumeAppNote(threadId, event.value);
+    }
     applySteerEvents(threadId, fresh);
     // Only news that arrives while the thread is open is announced, not a first replay.
     if (previousSeq > 0) for (const text of permissionToasts(fresh)) useUi.getState().pushToast(text);
@@ -166,6 +170,7 @@ function followLog(threadId: string): () => void {
   touchRecency(threadId);
   activeStreams.set(threadId, (activeStreams.get(threadId) ?? 0) + 1);
   const reconcile = async () => {
+    reconnectAppNote(threadId);
     const workspace = useWorkspace.getState();
     await Promise.all([
       workspace.refreshThread(threadId),

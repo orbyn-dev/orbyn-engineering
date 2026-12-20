@@ -197,12 +197,20 @@ test("the page's note is sent with the next turn once, and Remove drops it", asy
   const app = await openApp(page);
   const note = app.card.getByText("Your next message carries a note from demo.", { exact: true });
 
-  const put = page.waitForResponse(
-    (response) =>
-      response.request().method() === "PUT" && /\/mcp-apps\/[^/]+\/context$/.test(new URL(response.url()).pathname),
-  );
-  await app.frame.getByRole("button", { name: "Send note" }).click();
-  expect((await put).status()).toBe(204);
+  const sendNote = async () => {
+    const contextPath = `/api/threads/${app.threadId}/mcp-apps/${app.renderId}/context`;
+    const put = page.waitForResponse(
+      (response) => response.request().method() === "PUT" && new URL(response.url()).pathname === contextPath,
+    );
+    await app.frame.getByRole("button", { name: "Send note" }).click();
+    const response = await put;
+    expect(response.request().postDataJSON()).toEqual({ receipt_text: expect.stringContaining("selected: blue") });
+    expect(response.status()).toBe(200);
+    const receipt = await response.json();
+    expect(receipt).toMatchObject({ render_id: app.renderId, note_id: expect.stringMatching(/\S/) });
+    return receipt.note_id as string;
+  };
+  const firstId = await sendNote();
   await expect(app.frame.locator("#note-result")).toContainText('"result":{}');
   await expect(note).toBeVisible();
 
@@ -214,13 +222,12 @@ test("the page's note is sent with the next turn once, and Remove drops it", asy
   expect(carried).toContain("selected: blue");
   expect(carried).toContain('{"color":"blue"}');
 
+  await expect(app.card).toBeVisible();
+  await expect(note).toHaveCount(0);
+
   // A later note is dropped by the card's Remove before it can ride a turn.
-  const again = page.waitForResponse(
-    (response) =>
-      response.request().method() === "PUT" && /\/mcp-apps\/[^/]+\/context$/.test(new URL(response.url()).pathname),
-  );
-  await app.frame.getByRole("button", { name: "Send note" }).click();
-  expect((await again).status()).toBe(204);
+  const secondId = await sendNote();
+  expect(secondId).not.toBe(firstId);
   await expect(note).toBeVisible();
   // The note sits below a tall iframe. Scroll the transcript from its gutter so
   // the frame cannot consume the wheel and layout anchoring respects the move.
@@ -239,7 +246,11 @@ test("the page's note is sent with the next turn once, and Remove drops it", asy
       response.request().method() === "DELETE" && new URL(response.url()).pathname === `/api/threads/${app.threadId}/mcp-app-context`,
   );
   await remove.click();
-  expect((await clear).status()).toBe(204);
+  const removed = await clear;
+  expect(removed.status()).toBe(204);
+  const query = new URL(removed.url()).searchParams;
+  expect(query.getAll("render_id")).toEqual([app.renderId]);
+  expect(query.getAll("note_id")).toEqual([secondId]);
   await expect(note).toHaveCount(0);
 
   await send(page, "a plain message after the note was dropped");
