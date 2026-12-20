@@ -295,6 +295,7 @@ export function ToolbarPopover({
       <div
         ref={ref}
         className={layout === "sheet" ? "pulls-pop pulls-sheet" : "pulls-pop"}
+        data-popover-entrance={layout === "popover" ? "" : undefined}
         role={role}
         aria-label={label}
         aria-modal={layout === "sheet" ? true : undefined}
