@@ -3,7 +3,7 @@ use super::super::*;
 enum QueueSource<'a> {
     Message,
     CrewNote,
-    Scheduled(&'a Thread),
+    Scheduled(&'a orbyn_contracts::ScheduledTask, &'a Thread),
 }
 
 impl RunManager {
@@ -96,6 +96,7 @@ impl RunManager {
 
     pub(crate) fn enqueue_scheduled(
         self: &Arc<Self>,
+        task: &orbyn_contracts::ScheduledTask,
         bound: &Thread,
         prompt: &str,
     ) -> Result<QueuedMessage> {
@@ -105,7 +106,7 @@ impl RunManager {
             prompt,
             &[],
             &ModelSelection::default(),
-            QueueSource::Scheduled(bound),
+            QueueSource::Scheduled(task, bound),
         )
     }
 
@@ -147,7 +148,7 @@ impl RunManager {
                         .enqueue_crew_note(thread_id, prompt, attachments, wanted)
                 }
                 QueueSource::Message => self.store.enqueue(thread_id, prompt, attachments, wanted),
-                QueueSource::Scheduled(bound) => self.store.enqueue_scheduled(bound, prompt),
+                QueueSource::Scheduled(task, bound) => self.store.enqueue_task(task, bound, prompt),
             })?;
         self.drain(thread_id);
         Ok(message)

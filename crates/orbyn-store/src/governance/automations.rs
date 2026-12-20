@@ -1,7 +1,7 @@
 //! Scheduled tasks and the webhook delivery log.
 
 use orbyn_contracts::{Run, ScheduledTask, TaskRun, Thread, WebhookDelivery};
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::error::{CoreError, Result};
 use crate::{Store, run_row};
@@ -16,13 +16,14 @@ pub(crate) fn check_task_target(tx: &Transaction<'_>, bound: &Thread) -> Result<
     let tree = bound.worktree.as_ref();
     let matches: bool = tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM threads WHERE id = ?1 AND project_id = ?2
-                 AND cwd = ?3 AND worktree_path IS ?4 AND worktree_branch IS ?5)",
+                 AND cwd = ?3 AND worktree_path IS ?4 AND worktree_branch IS ?5 AND worktree_base IS ?6)",
         params![
             bound.id,
             bound.project_id,
             bound.cwd,
             tree.map(|w| &w.path),
-            tree.map(|w| &w.branch)
+            tree.map(|w| &w.branch),
+            tree.map(|w| &w.base)
         ],
         |row| row.get(0),
     )?;
@@ -32,15 +33,83 @@ pub(crate) fn check_task_target(tx: &Transaction<'_>, bound: &Thread) -> Result<
     Ok(())
 }
 
+fn checkout(thread: &Thread) -> serde_json::Value {
+    serde_json::json!({"cwd": thread.cwd, "worktree": thread.worktree})
+}
+
+fn changed() -> CoreError {
+    CoreError::Stale("The scheduled checkout changed. Choose the task's target again.".into())
+}
+
+/// No matching row means the task was deleted or retargeted. A matching
+/// row with a NULL checkout predates pinning or creates a new thread per run.
+fn saved_checkout(conn: &Connection, task: &ScheduledTask) -> Result<Option<Option<String>>> {
+    Ok(conn
+        .query_row(
+            "SELECT target_checkout FROM scheduled_tasks WHERE id = ?1
+             AND json_extract(task, '$.project_id') = ?2 AND json_extract(task, '$.thread_id') IS ?3",
+            params![task.id, task.project_id, task.thread_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn check_pin(saved: Option<String>, bound: &Thread) -> Result<()> {
+    if let Some(text) = saved
+        && serde_json::from_str::<serde_json::Value>(&text)? != checkout(bound)
+    {
+        return Err(changed());
+    }
+    Ok(())
+}
+
+fn trusted(conn: &Connection, project: &str) -> Result<()> {
+    if !conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM projects WHERE id = ?1 AND trusted = 1 AND removed_at IS NULL)",
+        [project],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Err(CoreError::FolderUntrusted);
+    }
+    Ok(())
+}
+
+pub(crate) fn check_task_checkout(
+    conn: &Connection,
+    task: &ScheduledTask,
+    bound: &Thread,
+) -> Result<()> {
+    if task.project_id != bound.project_id
+        || task.thread_id.as_ref().is_some_and(|id| id != &bound.id)
+    {
+        return Err(changed());
+    }
+    trusted(conn, &task.project_id)?;
+    check_pin(saved_checkout(conn, task)?.ok_or_else(changed)?, bound)
+}
+
 impl Store {
-    /// Saves a task. A `None` secret leaves the stored one alone.
+    pub fn check_task_checkout(&self, task: &ScheduledTask, bound: &Thread) -> Result<()> {
+        check_task_checkout(&self.reader(), task, bound)
+    }
+
+    /// Fixtures can seed pre-pinning tasks and move the clock without editing a target.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn save_task(
         &self,
         task: &ScheduledTask,
         next_run: Option<i64>,
         secret: Option<&str>,
     ) -> Result<()> {
-        self.save_task_with_target(task, next_run, secret, None)
+        self.commit(|tx, _| {
+            tx.execute(
+                "INSERT INTO scheduled_tasks (id, task, next_run_at, secret) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (id) DO UPDATE SET task = excluded.task, next_run_at = excluded.next_run_at,
+                    secret = COALESCE(excluded.secret, secret)",
+                params![task.id, serde_json::to_string(task)?, next_run, secret],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn save_task_with_target(
@@ -50,25 +119,94 @@ impl Store {
         secret: Option<&str>,
         bound: Option<&Thread>,
     ) -> Result<()> {
+        self.save_task_checked(task, next_run, secret, bound, None)
+    }
+
+    /// A create expects no row. An edit expects exactly the task read before
+    /// validating the request, including its original thread, even on a rebind.
+    pub fn save_task_checked(
+        &self,
+        task: &ScheduledTask,
+        next_run: Option<i64>,
+        secret: Option<&str>,
+        bound: Option<&Thread>,
+        original: Option<&ScheduledTask>,
+    ) -> Result<()> {
+        if task.thread_id.as_deref() != bound.map(|thread| thread.id.as_str()) {
+            return Err(CoreError::NotFound("thread".into()));
+        }
         let text = serde_json::to_string(task)?;
         self.commit(|tx, _| {
-            if let Some(thread) = bound {
-                if task.thread_id.as_deref() != Some(&thread.id)
-                    || task.project_id != thread.project_id
+            let saved: Option<(String, Option<String>)> = tx
+                .query_row(
+                    "SELECT task, target_checkout FROM scheduled_tasks WHERE id = ?1",
+                    [&task.id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let pin = match (saved, original) {
+                (None, None) => None,
+                (Some((json, pin)), Some(old))
+                    if old.project_id == task.project_id
+                        && serde_json::from_str::<ScheduledTask>(&json)? == *old =>
                 {
+                    if old.thread_id == task.thread_id {
+                        pin
+                    } else {
+                        None
+                    }
+                }
+                _ => return Err(changed()),
+            };
+            if let Some(thread) = bound {
+                if task.project_id != thread.project_id {
                     return Err(CoreError::NotFound("thread".into()));
                 }
+                trusted(tx, &task.project_id)?;
                 check_task_target(tx, thread)?;
+                check_pin(pin, thread)?;
             }
+            let checkout = bound.map(|thread| checkout(thread).to_string());
             tx.execute(
-                "INSERT INTO scheduled_tasks (id, task, next_run_at, secret)
-                 VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO scheduled_tasks (id, task, next_run_at, secret, target_checkout)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT (id) DO UPDATE SET task = excluded.task,
                     next_run_at = excluded.next_run_at,
-                    secret = COALESCE(excluded.secret, secret)",
-                params![task.id, text, next_run, secret],
+                    secret = COALESCE(excluded.secret, secret),
+                    target_checkout = excluded.target_checkout",
+                params![task.id, text, next_run, secret, checkout],
             )?;
             Ok(())
+        })
+    }
+
+    /// Pausing or resuming edits only the clock. Never recreate a deleted task
+    /// without its pin, or replace a concurrent edit with an earlier snapshot.
+    pub fn set_task_enabled(
+        &self,
+        task: &ScheduledTask,
+        next: Option<i64>,
+    ) -> Result<ScheduledTask> {
+        self.commit(|tx, _| {
+            let text: String = tx
+                .query_row(
+                    "SELECT task FROM scheduled_tasks WHERE id = ?1",
+                    [&task.id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| CoreError::NotFound("scheduled task".into()))?;
+            let mut current: ScheduledTask = serde_json::from_str(&text)?;
+            if current.schedule != task.schedule || current.thread_id != task.thread_id {
+                return Err(changed());
+            }
+            current.enabled = task.enabled;
+            current.next_run_at.clone_from(&task.next_run_at);
+            tx.execute(
+                "UPDATE scheduled_tasks SET task = ?2, next_run_at = ?3 WHERE id = ?1",
+                params![task.id, serde_json::to_string(&current)?, next],
+            )?;
+            Ok(current)
         })
     }
 
