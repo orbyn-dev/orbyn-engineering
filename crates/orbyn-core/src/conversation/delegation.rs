@@ -6,7 +6,7 @@ use orbyn_contracts::{DelegateTask, ModelSelection, Thread, Worktree};
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::store::NewThread;
+use crate::store::{AuditRecord, NewThread};
 
 impl Core {
     /// Hands work to a child thread in the same folder. It reports back through the
@@ -76,40 +76,50 @@ impl Core {
         }
         let engine = task.engine.clone().unwrap_or_else(|| owner.engine.clone());
         self.engines.driver(&engine)?;
-        self.audit_task(actor, "thread.delegate", parent)?;
         // A selection means nothing to another engine, so only the same one inherits.
         let same_engine = engine == owner.engine;
         let inherited = |own: &Option<String>| own.clone().filter(|_| same_engine);
-        let child = self.store.create_thread(NewThread {
-            project_id: owner.project_id.clone(),
-            title: task
-                .title
-                .clone()
-                .unwrap_or_else(|| "Delegated task".to_owned()),
-            engine,
-            model: task.model.clone().or(inherited(&owner.model)),
-            cwd: checkout
-                .map(str::to_owned)
-                .unwrap_or_else(|| owner.cwd.clone()),
-            worktree: if checkout.is_some() {
-                worktree
-            } else {
-                owner.worktree.clone()
+        let audit = AuditRecord {
+            actor: actor.to_owned(),
+            action: "thread.delegate".into(),
+            target: parent.to_owned(),
+            decision: None,
+            source: "user".into(),
+            thread_id: None,
+            run_id: None,
+            detail: serde_json::Value::Null,
+        };
+        let child = self.store.create_thread_audited(
+            NewThread {
+                project_id: owner.project_id.clone(),
+                title: task
+                    .title
+                    .clone()
+                    .unwrap_or_else(|| "Delegated task".to_owned()),
+                engine,
+                model: task.model.clone().or(inherited(&owner.model)),
+                cwd: checkout
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| owner.cwd.clone()),
+                worktree: if checkout.is_some() {
+                    worktree
+                } else {
+                    owner.worktree.clone()
+                },
+                skill_profile: task
+                    .skill_profile
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| owner.skill_profile.clone()),
+                parent_thread_id: Some(owner.id.clone()),
+                relation: Some("subagent".to_owned()),
+                scratch: owner.scratch,
             },
-            skill_profile: task
-                .skill_profile
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .or_else(|| owner.skill_profile.clone()),
-            parent_thread_id: Some(owner.id.clone()),
-            relation: Some("subagent".to_owned()),
-            scratch: owner.scratch,
-        })?;
-        if let Some(active) = owner.active_run.as_ref() {
-            self.store.set_thread_parent_run(&child.id, &active.id)?;
-        }
+            owner.active_run.as_ref().map(|r| r.id.as_str()),
+            &audit,
+        )?;
         let mut options = if same_engine {
             owner.options.clone()
         } else {
@@ -192,9 +202,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn delegate_then_in_worktree_persists_worktree_metadata_in_sqlite() {
-        let dir = TempDir::new();
+    fn test_core(dir: &TempDir) -> (Arc<Core>, std::path::PathBuf, String) {
         let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
         config.engines.lookup_latest = false;
         config.engines.claude_program = "orbyn-test-no-such-claude".into();
@@ -202,12 +210,8 @@ mod tests {
         config.engines.known_engine_ids = Some(Vec::new());
         let core = Arc::new(Core::open(config).unwrap());
         core.engines.register(Arc::new(StubDriver));
-
         let repo_dir = dir.path().join("repo");
-        let wt_dir = dir.path().join("repo-wt").join("crew-bot-build-abc");
         std::fs::create_dir_all(&repo_dir).unwrap();
-        std::fs::create_dir_all(&wt_dir).unwrap();
-
         let project = core
             .store
             .add_project(NewProject {
@@ -219,11 +223,20 @@ mod tests {
             })
             .unwrap();
         core.store.trust_project(&project.id, "test").unwrap();
+        (core, repo_dir, project.id)
+    }
+
+    #[tokio::test]
+    async fn delegate_then_in_worktree_persists_worktree_metadata_in_sqlite() {
+        let dir = TempDir::new();
+        let (core, repo_dir, project_id) = test_core(&dir);
+        let wt_dir = dir.path().join("repo-wt").join("crew-bot-build-abc");
+        std::fs::create_dir_all(&wt_dir).unwrap();
 
         let parent = core
             .store
             .create_thread(NewThread {
-                project_id: project.id.clone(),
+                project_id: project_id.clone(),
                 title: "chief".into(),
                 engine: "stub".into(),
                 model: None,
@@ -275,7 +288,7 @@ mod tests {
         let owner_with_profile = core
             .store
             .create_thread(NewThread {
-                project_id: project.id.clone(),
+                project_id: project_id.clone(),
                 title: "chief-profiled".into(),
                 engine: "stub".into(),
                 model: None,
@@ -326,6 +339,70 @@ mod tests {
             Some("bot-specialist-profile")
         );
 
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn delegate_records_audit_and_parent_run_id_atomically() {
+        let dir = TempDir::new();
+        let (core, repo_dir, project_id) = test_core(&dir);
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id,
+                title: "parent".into(),
+                engine: "stub".into(),
+                model: None,
+                cwd: repo_dir.to_string_lossy().into_owned(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let active_run = core
+            .store
+            .admit_run(crate::store::Admission {
+                thread_id: &parent.id,
+                prompt: "parent work",
+                actor: "user",
+            })
+            .unwrap();
+        let task = DelegateTask {
+            prompt: "child work".into(),
+            title: Some("Child".into()),
+            engine: Some("stub".into()),
+            model: None,
+            effort: None,
+            options: Default::default(),
+            skill_profile: None,
+        };
+        let child = core.delegate(&parent.id, &task, "user").unwrap();
+        let parent_run_id: Option<String> = core
+            .store
+            .reader()
+            .query_row(
+                "SELECT parent_run_id FROM threads WHERE id = ?1",
+                [&child.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(parent_run_id.as_deref(), Some(active_run.id.as_str()));
+
+        let audits = core
+            .store
+            .list_audit_by_action("thread.delegate", None, 10)
+            .unwrap();
+        assert_eq!(audits.len(), 1);
+        assert_eq!(audits[0].actor, "user");
+        assert_eq!(audits[0].action, "thread.delegate");
+        assert_eq!(audits[0].target, parent.id);
+        assert_eq!(audits[0].decision, None);
+        assert_eq!(audits[0].source, "user");
+        assert_eq!(audits[0].thread_id, None);
+        assert_eq!(audits[0].run_id, None);
+        assert_eq!(audits[0].detail, serde_json::Value::Null);
         core.runs.shutdown().await;
     }
 }

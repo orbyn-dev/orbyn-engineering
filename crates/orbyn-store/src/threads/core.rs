@@ -8,11 +8,9 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use super::lifecycle::thread_family_ids;
 use crate::error::{CoreError, Result};
 use crate::projects::core::prune_scratch;
-use crate::util::{new_id, now};
 use crate::{
-    ACTIVE_STATES, AuditRecord, LATEST_EVENT_SCAN, NewSetup, NewThread, Store, device_grants,
-    event_row, insert_audit, parse_json, parse_wire, profiles, run_row, session_plan, setup,
-    wire_name,
+    ACTIVE_STATES, AuditRecord, LATEST_EVENT_SCAN, Store, device_grants, event_row, insert_audit,
+    parse_json, parse_wire, profiles, run_row, session_plan,
 };
 
 impl Store {
@@ -21,79 +19,6 @@ impl Store {
         let mut threads = self.list_threads(Some(project_id), false)?;
         threads.extend(self.list_threads(Some(project_id), true)?);
         Ok(threads)
-    }
-
-    pub fn create_thread(&self, new: NewThread) -> Result<Thread> {
-        let id = new_id();
-        self.create_registered_thread(&id, new, None)
-    }
-
-    pub fn create_registered_thread(
-        &self,
-        id: &str,
-        new: NewThread,
-        setup: Option<&NewSetup>,
-    ) -> Result<Thread> {
-        self.create_registered_thread_with_mode(
-            id,
-            new,
-            setup,
-            orbyn_contracts::PermissionMode::Supervised,
-        )
-    }
-
-    pub fn create_registered_thread_with_mode(
-        &self,
-        id: &str,
-        new: NewThread,
-        setup: Option<&NewSetup>,
-        permission_mode: orbyn_contracts::PermissionMode,
-    ) -> Result<Thread> {
-        let stamp = now();
-        let mode_wire = wire_name(permission_mode)?;
-        let worktree = new.worktree.as_ref();
-        self.commit(|tx, _| {
-            // New threads open at the top of the active list.
-            tx.execute(
-                "INSERT INTO threads (id, project_id, title, engine, model, cwd,
-                    worktree_path, worktree_branch, worktree_base, skill_profile,
-                    created_at, updated_at, position, parent_thread_id, relation, scratch, permission_mode)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11,
-                    (SELECT COALESCE(MIN(position), 0) - 1 FROM threads), ?12, ?13, ?14, ?15)",
-                params![
-                    id,
-                    new.project_id,
-                    new.title,
-                    new.engine,
-                    new.model,
-                    new.cwd,
-                    worktree.map(|w| &w.path),
-                    worktree.map(|w| &w.branch),
-                    worktree.map(|w| &w.base),
-                    new.skill_profile,
-                    stamp,
-                    new.parent_thread_id,
-                    new.relation,
-                    new.scratch,
-                    mode_wire,
-                ],
-            )?;
-            if let Some(setup) = setup {
-                setup::insert(tx, id, &self.epoch, setup)?;
-            }
-            Ok(())
-        })?;
-        self.thread(id)
-    }
-
-    pub fn set_thread_parent_run(&self, thread_id: &str, parent_run_id: &str) -> Result<()> {
-        self.commit(|tx, _| {
-            tx.execute(
-                "UPDATE threads SET parent_run_id = ?2 WHERE id = ?1",
-                params![thread_id, parent_run_id],
-            )?;
-            Ok(())
-        })
     }
 
     /// Points a thread with no runs or queued messages at another folder. A scratch project nobody
