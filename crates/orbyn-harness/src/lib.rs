@@ -1,5 +1,7 @@
 //! Pure, acyclic first-party model turn loop behind `orbyn-core`'s `EngineDriver`.
 
+pub mod benchmark;
+mod benchmark_eval;
 pub mod event;
 pub mod loop_runner;
 pub mod model;
@@ -8,6 +10,13 @@ pub mod receipt;
 pub mod scripted;
 pub mod tools;
 
+pub use benchmark::{
+    BenchmarkCorpus, BenchmarkSplit, BenchmarkTask, BenchmarkValidationError, ComparisonVerdict,
+    ConfidenceInterval, DecisionThresholds, FailureCategory, GraderVerdict, PairedComparisonReport,
+    RawTrialMetadata, RecordedTrial, RunComparisonMode, RuntimeKind, RuntimeProfile,
+    SanitizedTrialRecord, TaskStratum, TrialObservation, TrialProvenance,
+    evaluate_paired_comparison, grade_trial, is_pinned_model_revision, sanitize_trial_record,
+};
 pub use event::{HarnessError, HarnessEvent, TurnInput, TurnLimits, TurnOutcome};
 pub use loop_runner::{run_turn, run_turn_with_host};
 pub use model::{ModelChunk, ModelTransport};
@@ -23,6 +32,8 @@ pub use receipt::{
 pub use scripted::{ScriptStep, ScriptedModel};
 pub use tools::{HostPort, NoToolsHost, ToolOutcome, ToolProposal, ToolResult};
 
+#[cfg(test)]
+mod benchmark_tests;
 #[cfg(test)]
 mod provider_tests;
 #[cfg(test)]
