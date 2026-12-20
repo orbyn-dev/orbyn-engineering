@@ -418,6 +418,42 @@ async fn context_usage_update_stays_on_thread_while_billable_result_records_in_r
 }
 
 #[tokio::test]
+async fn blank_request_id_keeps_distinct_acp_message_ids_and_deduplicates_replays() {
+    let script: Script = Arc::new(|_, events, _| {
+        tokio::spawn(async move {
+            let _ = events.send(EngineEvent::Session("shared".into())).await;
+            for id in ["A", "A", "B", "A"] {
+                let update = usage(json!({
+                    "sessionUpdate": "usage_update",
+                    "request_id": " \t",
+                    "messageId": id,
+                    "inputTokens": 1200,
+                    "outputTokens": 300
+                }));
+                let _ = events.send(update).await;
+            }
+            let _ = events.send(text("done")).await;
+            let _ = events
+                .send(EngineEvent::Finished(EngineOutcome::Completed))
+                .await;
+        })
+    });
+    let f = fixture_family("acp-script", "acp", script).await;
+    f.core.usage.set_skip_local_files(true);
+    let thread = thread_with_model(&f, "acp-model").await;
+    let run = f.core.runs.admit(&thread, "hi", "t").unwrap();
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
+
+    let rows = f.core.store.effective_usage_requests(None).unwrap();
+    let mut readings: Vec<_> = rows
+        .iter()
+        .map(|r| (r.request_id.as_deref(), r.total_tokens))
+        .collect();
+    readings.sort_unstable();
+    assert_eq!(readings, [(Some("A"), Some(1500)), (Some("B"), Some(1500))]);
+}
+
+#[tokio::test]
 async fn multi_message_deepseek_turn_keeps_per_message_ledger_rows_and_sums_run_usage() {
     let script: Script = Arc::new(move |_spec, events, _| {
         tokio::spawn(async move {

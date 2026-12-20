@@ -101,9 +101,9 @@ fn raw_request_id(raw: &Value) -> Option<String> {
         "id",
     ]
     .into_iter()
-    .find_map(|key| raw.get(key).and_then(Value::as_str))
+    .filter_map(|key| raw.get(key).and_then(Value::as_str))
     .map(str::trim)
-    .filter(|text| !text.is_empty())
+    .find(|text| !text.is_empty())
     .map(str::to_owned)
 }
 
