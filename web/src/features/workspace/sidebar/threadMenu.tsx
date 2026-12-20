@@ -10,6 +10,7 @@ import {
   GitBranch,
   Hash,
   Link,
+  Mail,
   MailOpen,
   Pencil,
   Pin,
@@ -135,7 +136,9 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
     },
     { label: "Rename thread", icon: icon(Pencil), separatorBefore: true, onSelect: input.onRename },
     { label: "Regenerate title", icon: icon(RefreshCw), onSelect: () => void regenerateTitles([thread]) },
-    { label: "Mark unread", icon: icon(MailOpen), onSelect: () => void setUnread([thread], true) },
+    lifecycle?.unread
+      ? { label: "Mark read", icon: icon(MailOpen), onSelect: () => void setUnread([thread], false) }
+      : { label: "Mark unread", icon: icon(Mail), onSelect: () => void setUnread([thread], true) },
     ...(thread.scratch
       ? [
           {
@@ -216,6 +219,8 @@ export function bulkMenuItems(
 ): MenuItem[] {
   const count = threads.length;
   const pinned = threads.filter((thread) => thread.lifecycle?.pinned_at);
+  const unread = threads.filter((thread) => thread.lifecycle?.unread);
+  const read = threads.filter((thread) => !thread.lifecycle?.unread);
   const settling = threads.filter((thread) => !thread.lifecycle?.settled_at);
   return [
     ...(pinned.length > 0
@@ -227,7 +232,8 @@ export function bulkMenuItems(
       children: snoozeChildren(threads, presets, () => onCustomSnooze(threads)),
     },
     { label: `Regenerate titles (${count})`, onSelect: () => void regenerateTitles(threads) },
-    { label: `Mark unread (${count})`, onSelect: () => void setUnread(threads, true) },
+    ...(unread.length ? [{ label: `Mark read (${unread.length})`, onSelect: () => void setUnread(unread, false) }] : []),
+    ...(read.length ? [{ label: `Mark unread (${read.length})`, onSelect: () => void setUnread(read, true) }] : []),
     {
       label: `Delete (${count})`,
       destructive: true,
