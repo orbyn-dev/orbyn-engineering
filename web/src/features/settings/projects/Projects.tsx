@@ -64,8 +64,14 @@ export function Library({ library }: { library: LibraryStatus }) {
       : null) ??
     (library.dirty ? "The library has local changes. Commit or discard them first." : null);
   const canUpdate = updateBlocked === null && library.behind > 0;
-  const snapshotReason =
-    "This is the bundled snapshot. Check for updates to replace it with a live library.";
+  const canRollback = rollbackBlocked === null && !!library.previous_revision;
+  const unbundled = library.snapshot && library.revision === "unbundled";
+  const snapshotReason = unbundled
+    ? null
+    : "This is the bundled snapshot. Check for updates to replace it with a live library.";
+  const snapshotFailure = unbundled
+    ? "Couldn’t download the skill library."
+    : "Couldn’t upgrade the bundled library.";
   const problem = library.problem ? libraryProblemText(library.problem) : null;
   // R31 reports the missing app channel here, even when the library check succeeded.
   const failed = library.snapshot
@@ -108,12 +114,14 @@ export function Library({ library }: { library: LibraryStatus }) {
         <p className="banner banner-warn" role="alert">
           <TriangleAlert size={16} aria-hidden />
           <span>
-            {library.snapshot ? "Couldn’t upgrade the bundled library." : "Couldn’t check for updates."}{" "}
+            {library.snapshot ? snapshotFailure : "Couldn’t check for updates."}{" "}
             {error}
           </span>
-          <Button small busy={checking} disabled={offline || checking} onClick={() => void check()}>
-            Retry
-          </Button>
+          {!unbundled ? (
+            <Button small busy={checking} disabled={offline || checking} onClick={() => void check()}>
+              Retry
+            </Button>
+          ) : null}
         </p>
       ) : null}
       <dl className="facts facts-block">
@@ -124,34 +132,40 @@ export function Library({ library }: { library: LibraryStatus }) {
           </dd>
         </div>
         <div>
-          <dt>Revision</dt>
+          <dt>{unbundled ? "Status" : "Revision"}</dt>
           <dd>
-            <code>{short(library.revision)}</code>
+            {unbundled ? "Not installed" : <code>{short(library.revision)}</code>}
           </dd>
         </div>
-        <div>
-          <dt>Branch</dt>
-          <dd>{library.branch ?? "Detached"}</dd>
-        </div>
-        <div>
-          <dt>Changes</dt>
-          <dd>
-            {library.dirty ? (
-              <StatusPill
-                tone="waiting"
-                label={library.dirty_files.length === 1 ? "1 modified file" : `${library.dirty_files.length} modified files`}
-              />
-            ) : (
-              "None"
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>Remote</dt>
-          <dd>
-            {library.ahead} ahead, {library.behind} behind
-          </dd>
-        </div>
+        {!unbundled ? (
+          <div>
+            <dt>Branch</dt>
+            <dd>{library.branch ?? "Detached"}</dd>
+          </div>
+        ) : null}
+        {!unbundled || library.dirty ? (
+          <div>
+            <dt>Changes</dt>
+            <dd>
+              {library.dirty ? (
+                <StatusPill
+                  tone="waiting"
+                  label={library.dirty_files.length === 1 ? "1 modified file" : `${library.dirty_files.length} modified files`}
+                />
+              ) : (
+                "None"
+              )}
+            </dd>
+          </div>
+        ) : null}
+        {!unbundled ? (
+          <div>
+            <dt>Remote</dt>
+            <dd>
+              {library.ahead} ahead, {library.behind} behind
+            </dd>
+          </div>
+        ) : null}
       </dl>
       <div className="form-actions">
         <Button
@@ -161,18 +175,22 @@ export function Library({ library }: { library: LibraryStatus }) {
           disabled={offline || checking}
           onClick={() => void check()}
         >
-          Check for updates
+          {unbundled ? (error ? "Retry" : "Download library") : "Check for updates"}
         </Button>
-        <Button tone="primary" small disabled={!canUpdate} onClick={() => setDialog("update")}>
-          Review update
-        </Button>
-        <Button
-          small
-          disabled={rollbackBlocked !== null || !library.previous_revision}
-          onClick={() => setDialog("rollback")}
-        >
-          Roll back
-        </Button>
+        {!unbundled || canUpdate ? (
+          <Button tone="primary" small disabled={!canUpdate} onClick={() => setDialog("update")}>
+            Review update
+          </Button>
+        ) : null}
+        {!unbundled || canRollback ? (
+          <Button
+            small
+            disabled={!canRollback}
+            onClick={() => setDialog("rollback")}
+          >
+            Roll back
+          </Button>
+        ) : null}
       </div>
       {statusReason ? <p className="update-reason">{statusReason}</p> : null}
       {dialog === "update" ? (
