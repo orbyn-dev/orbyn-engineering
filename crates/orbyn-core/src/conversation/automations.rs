@@ -16,7 +16,6 @@ use time::OffsetDateTime;
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::store::AuditRecord;
 use crate::util::{hex, new_id, now, parse_time, random_bytes, random_token, sha256_hex, unix_now};
 
 mod fire;
@@ -380,20 +379,6 @@ impl Core {
         self.save_task(request, actor)
     }
 
-    pub(super) fn audit_task(&self, actor: &str, action: &str, id: &str) -> Result<()> {
-        self.store.append_audit(&AuditRecord {
-            actor: actor.to_owned(),
-            action: action.to_owned(),
-            target: id.to_owned(),
-            decision: None,
-            source: "user".into(),
-            thread_id: None,
-            run_id: None,
-            detail: Value::Null,
-        })?;
-        Ok(())
-    }
-
     pub fn set_task_enabled(&self, id: &str, enabled: bool) -> Result<ScheduledTask> {
         let mut task = self.store.task(id)?;
         if enabled {
@@ -411,17 +396,15 @@ impl Core {
     }
 
     pub fn delete_task(&self, id: &str, actor: &str) -> Result<()> {
-        self.audit_task(actor, "task.delete", id)?;
-        self.store.delete_task(id)
+        self.store.delete_task_audited(id, actor)
     }
 
     /// Issues a new webhook token. The old one stops working at once.
     pub fn rotate_webhook(&self, id: &str, actor: &str) -> Result<WebhookEndpoint> {
         self.store.task(id)?;
         let token = random_token()?;
-        self.audit_task(actor, "task.rotate_token", id)?;
         self.store
-            .set_task_token(id, &sha256_hex(token.as_bytes()))?;
+            .set_task_token_audited(id, &sha256_hex(token.as_bytes()), actor)?;
         Ok(WebhookEndpoint {
             path: format!("/hooks/{id}/{token}"),
             token,
