@@ -45,14 +45,14 @@ export function PullDialogs({
     <>
       {confirm ? (
         <ConfirmDialog
-          title={confirm === "close" ? `Close #${number}?` : "Delete the branch?"}
+          title={confirm === "close" ? `Close #${number} without merging?` : "Delete the branch?"}
           confirmLabel={confirm === "close" ? "Close pull request" : "Delete branch"}
           tone="danger"
           cancelFocus
           onClose={() => setConfirm(null)}
           onConfirm={() => onConfirmAction(confirm)}
         >
-          <p>{confirm === "close" ? `${pull.title} is closed without merging. It can be reopened.` : `${pull.head} is deleted from the forge.`}</p>
+          <p>{confirm === "close" ? `“${pull.title}” can be reopened later.` : `${pull.head} is deleted from the forge.`}</p>
         </ConfirmDialog>
       ) : null}
       {merging ? (

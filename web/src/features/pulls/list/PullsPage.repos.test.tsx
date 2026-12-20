@@ -244,8 +244,8 @@ describe("per-repository pull requests (#2735)", () => {
     expect(await screen.findByText("Eng one")).toBeInTheDocument();
     expect(screen.getByText("Planner one")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open · 3" })).toBeInTheDocument();
-    expect(screen.getByText(/orbyn-docs’s pull requests could not be read\./)).toBeInTheDocument();
-    expect(screen.getByText(/The list below is the other repositories; its count is left out of Open\./)).toBeInTheDocument();
+    expect(screen.getByText("Couldn’t load orbyn-docs.")).toBeInTheDocument();
+    expect(screen.getByText("The list and Open count exclude it.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "All repositories" }));
     expect(screen.getByRole("menuitemradio", { name: /^orbyn-docs/ })).toHaveTextContent("Could not read");

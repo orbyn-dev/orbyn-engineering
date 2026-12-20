@@ -543,14 +543,14 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
         /> : null}
       {closing ? (
         <ConfirmDialog
-          title={`Close #${closing.pull.number}?`}
+          title={`Close #${closing.pull.number} without merging?`}
           confirmLabel="Close pull request"
           tone="danger"
           cancelFocus
           onClose={() => setClosing(null)}
           onConfirm={() => pullsApi.action(closing.project_id, closing.pull.number, "close", ...(closing.repo_id ? [closing.repo_id] : [])).then(() => (pushToast("Closed"), afterRowAction(closing)))}
         >
-          <p>{closing.pull.title} is closed without merging. It can be reopened.</p>
+          <p>“{closing.pull.title}” can be reopened later.</p>
         </ConfirmDialog>
       ) : null}
     </div>
