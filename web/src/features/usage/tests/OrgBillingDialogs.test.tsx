@@ -44,6 +44,25 @@ describe("connect organization billing dialog", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
+  it("requires a fresh key and drops the previous endpoint and organization on every provider switch", async () => {
+    const user = userEvent.setup();
+    const onConnect = vi.fn().mockResolvedValue({ provider: "anthropic", status: "connected" });
+    render(<ConnectOrgBillingDialog providers={providers} initialProvider="openai" onClose={vi.fn()} onConnect={onConnect} />);
+    const fields = ["Admin API key", "Organization ID", "Label", "Base URL"];
+    await user.click(screen.getByText("Optional details"));
+    for (const [index, value] of ["fixture-a", "org-a", "Atlas", "https://billing.example.test"].entries()) {
+      fireEvent.change(screen.getByLabelText(fields[index]!), { target: { value } });
+    }
+    await user.selectOptions(screen.getByLabelText("Provider"), "anthropic");
+    for (const name of fields) expect(screen.getByLabelText(name)).toHaveValue("");
+    const connect = screen.getByRole("button", { name: "Connect Anthropic" });
+    await user.click(connect);
+    expect(onConnect).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("Admin API key"), "fixture-b");
+    await user.click(connect);
+    expect(onConnect).toHaveBeenCalledExactlyOnceWith("anthropic", { admin_api_key: "fixture-b" });
+  });
+
   it("shows connect errors inline and keeps entered values", async () => {
     server.setOrgBilling({ connections: [], providers });
     server.onOrgBillingConnect(() => apiError("invalid_input", "invalid organization billing base URL: bad scheme", 400));
