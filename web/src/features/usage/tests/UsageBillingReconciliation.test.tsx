@@ -185,7 +185,7 @@ describe("account billing reconciliation: Cursor statement vs local estimates an
     const table = screen.getByRole("table");
     expect(within(table).getByText("Account statement")).toBeVisible();
     expect(within(table).getByText("Not reported")).toBeVisible();
-    expect(within(table).getByText(/Optional organization billing — not connected\./)).toBeVisible();
+    expect(await within(table).findByRole("row", { name: /Organization reporting.*Not connected/ })).toBeVisible();
     await userEvent.click(screen.getByText("About account billing"));
     expect(screen.getByText(/When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here\./)).toBeVisible();
     expect(screen.queryByText(/Unmatched external use and delayed data stay in their own rows\./)).toBeNull();

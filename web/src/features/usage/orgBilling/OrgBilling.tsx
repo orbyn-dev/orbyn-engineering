@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button } from "../../../ui/controls";
 import type { OrgBillingConnection, OrgBillingProviderSupport } from "../api";
-import { ReadingTag } from "../UsageParts";
+import { ReadingTag, type ReadingTone } from "../UsageParts";
 import { ConnectedOrg } from "./OrgBillingReconcile";
 import { ConnectOrgBillingDialog, DisconnectOrgBillingDialog } from "./OrgBillingDialogs";
 import { orgAttentionMessage, orgMoney, orgProviderLabel } from "./orgBillingFormat";
@@ -12,54 +12,30 @@ export { orgStatementCard } from "./orgBillingFormat";
 
 export function OrgBillingRow({ org }: { org: OrgBillingController }) {
   const connected = org.connections.find((entry) => entry.status === "connected");
+  const report = connected && org.reports[connected.provider];
+  const row = (status: string, tone: ReadingTone, detail: string) => (
+    <tr>
+      <td><b>Organization reporting</b></td>
+      <td>{report ? (
+        <><b>{orgMoney(report.org_statement.costs_by_currency)}</b> <small>{formatCount(Number(report.org_statement.tokens))} tokens</small></>
+      ) : "—"}</td>
+      <td><ReadingTag tone={tone}>{status}</ReadingTag> {detail}</td>
+    </tr>
+  );
   if (connected) {
-    const report = org.reports[connected.provider];
     const provider = orgProviderLabel(connected.provider);
     const name = connected.label || connected.org_id;
     const who = name ? `${name} · ${provider}` : provider;
-    if (report) {
-      return (
-        <tr>
-          <td><b>Organization reporting</b></td>
-          <td><b>{orgMoney(report.org_statement.costs_by_currency)}</b> <small>{formatCount(Number(report.org_statement.tokens))} tokens</small></td>
-          <td><ReadingTag tone="measured">Connected</ReadingTag> {who}. Organization statement kept separate from local estimates and never attributed to individual bots.</td>
-        </tr>
-      );
-    }
-    return (
-      <tr>
-        <td><b>Organization reporting</b></td>
-        <td>Connected</td>
-        <td><ReadingTag tone="measured">Connected</ReadingTag> {who}. Organization statement shown below; org-wide and never added to local estimates or attributed to bots.</td>
-      </tr>
-    );
+    return row("Connected", "measured", `${who}. Organization totals stay separate from local estimates and are never assigned to bots.`);
   }
-  if (!org.overview && org.failure) {
-    return (
-      <tr>
-        <td><b>Organization reporting</b></td>
-        <td>Unavailable</td>
-        <td><ReadingTag tone="unavailable">Unavailable</ReadingTag> {org.failure.message}</td>
-      </tr>
-    );
+  if (!org.overview) {
+    if (org.failure) return row("Unavailable", "unavailable", "Review the error and retry below.");
+    return row("Checking…", "unknown", "");
   }
   const attention = org.connections.find((entry) => entry.status !== "disconnected");
-  if (attention) {
-    return (
-      <tr>
-        <td><b>Organization reporting</b></td>
-        <td>Needs attention</td>
-        <td><ReadingTag tone="unknown">Needs attention</ReadingTag> {orgAttentionMessage(attention)}</td>
-      </tr>
-    );
-  }
-  return (
-    <tr>
-      <td><b>Organization reporting</b></td>
-      <td>Not connected</td>
-      <td><ReadingTag tone="unavailable">Not connected</ReadingTag> Optional organization billing — not connected. Connect OpenAI or Anthropic below.</td>
-    </tr>
-  );
+  if (attention) return row("Needs attention", "unknown", orgAttentionMessage(attention));
+  const canConnect = org.providers.some((entry) => entry.supported);
+  return row("Not connected", "unavailable", canConnect ? "Optional. Connect a provider below." : "No supported providers.");
 }
 
 function DisconnectedOrg({ providers, onConnect }: {

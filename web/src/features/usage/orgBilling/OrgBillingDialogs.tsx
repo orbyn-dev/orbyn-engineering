@@ -60,7 +60,7 @@ export function ConnectOrgBillingDialog({ providers, initialProvider, existing, 
         </>
       )}
     >
-      <p>Add a separate Admin API key with organization usage and cost read access. Orbyn keeps it in the system keychain and never shows it again.</p>
+      <p>Use a separate Admin API key with read access to your organization’s usage and costs.</p>
       <form
         className="org-form"
         data-org-connect-form
@@ -92,20 +92,11 @@ export function ConnectOrgBillingDialog({ providers, initialProvider, existing, 
               <option key={entry.provider} value={entry.provider}>{orgProviderLabel(entry.provider)}</option>
             ))}
           </select>
-          {current ? (
-            <small>
-              {current.reason}
-              {current.api_endpoints.length > 0
-                ? <> · {current.api_endpoints.map((endpoint, at) => <span key={endpoint}>{at > 0 ? " and " : ""}<code>{endpoint}</code></span>)}. Read-only.</>
-                : null}
-            </small>
-          ) : null}
         </label>
         <label className="org-field">
           <span>Admin API key</span>
           <input
             type="password"
-            placeholder="Paste a separate Admin API key"
             autoComplete="off"
             required
             aria-required="true"
@@ -114,7 +105,7 @@ export function ConnectOrgBillingDialog({ providers, initialProvider, existing, 
             value={key}
             onChange={(event) => setKey(event.target.value)}
           />
-          <small>Stored only in the system keychain under Orbyn’s org-billing namespace, separate from model keys. Never returned after saving.</small>
+          <small>Orbyn stores this key in the system keychain, separate from model keys, and never shows it again.</small>
         </label>
         <details className="org-advanced">
           <summary>Optional details</summary>
@@ -122,14 +113,14 @@ export function ConnectOrgBillingDialog({ providers, initialProvider, existing, 
             <label className="org-field">
               <span>Organization ID</span>
               <input
-                placeholder="org-example-atlas"
                 autoComplete="off"
                 aria-label="Organization ID"
                 data-org-org-id-input
                 value={orgId}
                 onChange={(event) => setOrgId(event.target.value)}
               />
-              <small>Sent as the OpenAI-Organization header when set.</small>
+              {provider === "openai" && <small>Sent in the OpenAI-Organization header.</small>}
+              {provider === "anthropic" && <small>Orbyn saves this ID with the connection and doesn’t send it to Anthropic.</small>}
             </label>
             <label className="org-field">
               <span>Label</span>
@@ -141,7 +132,6 @@ export function ConnectOrgBillingDialog({ providers, initialProvider, existing, 
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}
               />
-              <small>Shown on Account billing.</small>
             </label>
             <label className="org-field">
               <span>Base URL</span>
@@ -155,10 +145,15 @@ export function ConnectOrgBillingDialog({ providers, initialProvider, existing, 
               />
               <small>https://, or http:// only for localhost or loopback hosts. No embedded credentials, query or fragment.</small>
             </label>
+            {current && current.api_endpoints.length > 0 && (
+              <div className="org-endpoints">
+                {current.api_endpoints.map((endpoint) => <code key={endpoint}>{endpoint}</code>)}
+              </div>
+            )}
           </div>
         </details>
       </form>
-      <p className="org-dialog-note">Organization reporting is read-only and can be disconnected at any time without affecting chat. Organization-wide spend is never assigned to a single bot.</p>
+      <p className="org-dialog-note">Disconnecting won’t affect chat.</p>
       {error ? <p className="field-error" role="alert">{error}</p> : null}
     </Dialog>
   );

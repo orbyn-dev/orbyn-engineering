@@ -64,6 +64,12 @@ const billingReport = () => usageReport([engine({
   days: [day(12200, 4.8)], estimated_cost: 4.8, cost_currency: "USD", costs_by_currency: [{ currency: "USD", tokens: 12200, estimated_cost: 4.8, reported_cost: null }],
 })]);
 const renderBilling = () => render(<UsageBilling report={billingReport()} days={30} only={null} now={NOW} nameOf={defaultProviderLabel} onTab={() => undefined} />);
+function expectOrgStatus(label: string) {
+  const row = screen.getByRole("row", { name: /Organization reporting/ });
+  expect(row.textContent?.match(new RegExp(label, "gi"))).toHaveLength(1);
+  expect(within(row).getByText(label)).toBeVisible();
+  return row;
+}
 const orgSection = () => screen.getByRole("region", { name: "Organization reporting" });
 
 describe("organization billing: disconnected capability view", () => {
@@ -84,10 +90,19 @@ describe("organization billing: disconnected capability view", () => {
     for (const entry of providers().filter((item) => !item.supported)) expect(section).toHaveTextContent(entry.reason);
     expect(container.querySelectorAll("[data-org-connect]")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: /Connect (DeepSeek|Cursor|Personal)/ })).toBeNull();
-    expect(screen.getByRole("row", { name: /Organization reporting/ })).toHaveTextContent("Optional organization billing — not connected. Connect OpenAI or Anthropic below.");
+    expect(expectOrgStatus("Not connected")).toHaveTextContent("Optional. Connect a provider below.");
     expect(server.orgBillingCalls).toHaveLength(1);
     expect(server.orgReconcileCalls).toHaveLength(0);
   });
+});
+
+it("distinguishes the initial check from a provider list without any connection option", async () => {
+  server.setOrgBilling({ ...overview(), providers: providers().filter((item) => !item.supported) });
+  renderBilling();
+  expectOrgStatus("Checking…");
+  await screen.findByText(/Other providers \(6\)/);
+  expect(expectOrgStatus("Not connected")).not.toHaveTextContent("Connect a provider");
+  expect(screen.queryByRole("button", { name: /^Connect / })).toBeNull();
 });
 
 describe("organization billing: connect dialog", () => {
@@ -107,6 +122,10 @@ describe("organization billing: connect dialog", () => {
     const key = within(dialog).getByLabelText("Admin API key");
     expect(key).toHaveAttribute("type", "password");
     expect(key).toBeRequired();
+    expect(dialog).toHaveTextContent("OpenAI-Organization");
+    expect(dialog).toHaveTextContent("system keychain");
+    expect(dialog).toHaveTextContent("separate from model keys");
+    expect(dialog).toHaveTextContent("never shows it again");
     expect(within(dialog).getByLabelText("Base URL")).toHaveAttribute("placeholder", "https://api.openai.com");
     await userEvent.click(within(dialog).getByRole("button", { name: "Connect OpenAI" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Enter a separate Admin API key without spaces or line breaks.");
@@ -116,6 +135,8 @@ describe("organization billing: connect dialog", () => {
     expect(within(dialog).getByRole("button", { name: "Connect Anthropic" })).toBeVisible();
     expect(within(dialog).getByLabelText("Base URL")).toHaveAttribute("placeholder", "https://api.anthropic.com");
     expect(dialog).toHaveTextContent("/v1/organizations/usage_report/messages");
+    expect(dialog).not.toHaveTextContent("OpenAI-Organization");
+    expect(dialog).toHaveTextContent("Orbyn saves this ID with the connection and doesn’t send it to Anthropic.");
     await userEvent.selectOptions(within(dialog).getByLabelText("Provider"), "openai");
     await userEvent.type(within(dialog).getByLabelText("Admin API key"), "sk-test-admin-key");
     await userEvent.click(within(dialog).getByText("Optional details"));
@@ -305,7 +326,7 @@ describe("organization billing: connected reconciliation", () => {
     const row = screen.getByRole("row", { name: /Organization reporting/ });
     expect(row).toHaveTextContent("$5.00 USD");
     expect(row).toHaveTextContent("12,400 tokens");
-    expect(row).toHaveTextContent("Connected Atlas Example Org · OpenAI. Organization statement kept separate from local estimates and never attributed to individual bots.");
+    expect(expectOrgStatus("Connected")).toHaveTextContent("Atlas Example Org · OpenAI. Organization totals stay separate from local estimates and are never assigned to bots.");
     expect(screen.queryByText("$9.80")).toBeNull();
     await userEvent.click(screen.getByText("About account billing"));
     expect(screen.getByText(/Organization statements are org-wide and never allocated to bots or agents\./)).toBeVisible();
@@ -402,7 +423,7 @@ describe("organization billing: connected reconciliation", () => {
     expect(section.querySelector(".org-sub")).toHaveTextContent("Atlas Example Org");
     expect(screen.queryByText("Organization statement")).toBeNull();
     const row = screen.getByRole("row", { name: /Organization reporting/ });
-    expect(row).toHaveTextContent("Connected");
+    expect(expectOrgStatus("Connected")).not.toHaveTextContent("statement shown below");
     expect(row).not.toHaveTextContent("$0.00");
   });
 
@@ -460,7 +481,7 @@ describe("organization billing: connected reconciliation", () => {
     expect(within(section).getByRole("button", { name: "Reconnect" })).toBeVisible();
     expect(within(section).getByRole("button", { name: "Disconnect" })).toBeVisible();
     expect(within(section).queryByText("Organization tokens")).toBeNull();
-    expect(screen.getByRole("row", { name: /Organization reporting/ })).toHaveTextContent("Needs attention");
+    expectOrgStatus("Needs attention");
     if (code !== "key_binding_mismatch") {
       const before = server.orgBillingCalls.length;
       await userEvent.click(within(section).getByRole("button", { name: "Retry" }));
@@ -503,7 +524,7 @@ describe("organization billing: overview failure", () => {
     server.setOrgBilling(apiError("store_error", "Failed to read organization billing metadata.", 500));
     renderBilling();
     expect(await screen.findByText("Couldn’t load organization billing")).toBeVisible();
-    await waitFor(() => expect(screen.getByRole("row", { name: /Organization reporting/ })).toHaveTextContent("Unavailable"));
+    expectOrgStatus("Unavailable");
     expect(screen.queryByText(/organization reporting is not connected/)).toBeNull();
     server.setOrgBilling(overview());
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
