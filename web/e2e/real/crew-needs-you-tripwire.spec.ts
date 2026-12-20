@@ -259,7 +259,7 @@ for (const one of CASES) {
         .getByRole("listitem")
         .filter({ hasText: one.outcome });
       await expect(activityRow).toBeVisible({ timeout: PAGE_READY });
-      await expect(activityRow).toContainText("Failed");
+      await expect(activityRow.getByText("Stopped", { exact: true })).toBeVisible();
       await activityRow.getByRole("button", { name: "Details" }).click();
       await expect
         .poll(() => decodeURIComponent(new URL(page.url()).hash))
@@ -267,7 +267,7 @@ for (const one of CASES) {
       const drawer = page.getByRole("dialog", { name: one.outcome });
       await expect(drawer).toBeVisible({ timeout: PAGE_READY });
       await expect(
-        drawer.getByText("Failed", { exact: true }).first(),
+        drawer.locator("header").getByText("Stopped", { exact: true }),
       ).toBeVisible();
 
       expect((await review()).waiting_elsewhere).toEqual([
@@ -349,7 +349,7 @@ for (const one of CASES) {
       const drawer = page.getByRole("dialog", { name: one.outcome });
       await expect(drawer).toBeVisible({ timeout: PAGE_READY });
       await expect(
-        drawer.getByText("Failed", { exact: true }).first(),
+        drawer.locator("header").getByText("Stopped", { exact: true }),
       ).toBeVisible();
 
       expect((await flowMap(crew)).idle).toBe(true);
