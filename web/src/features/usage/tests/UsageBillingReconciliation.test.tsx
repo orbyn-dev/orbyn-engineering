@@ -1,15 +1,20 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { EngineBilledRead, LimitsOverview, UsageReport } from "../../../api/types";
 import { UsageBilling } from "../UsageBilling";
 import { LimitsView } from "../UsageLimits";
 import { UsageView } from "../UsageView";
 import { defaultProviderLabel, usageTotals } from "../usageModel";
+import { createFakeUsageServer } from "../support/fakeUsageServer";
 import { day, engine, model, usageReport } from "../support/usageTestData";
 
 const NOW = Date.parse("2026-12-18T01:00:00Z");
 const LIMITS_TITLE = "Provider limits report (current billing period); separate from the Account statement reading";
+
+beforeEach(() => {
+  createFakeUsageServer();
+});
 
 const read = (complete: boolean, since = "2026-12-13T00:00:00Z", until = "2026-12-18T00:00:00Z"): EngineBilledRead => ({
   since,
@@ -83,7 +88,7 @@ const renderOverview = (report: UsageReport) =>
   render(<UsageView report={report} metric="cost" days={30} only={null} nameOf={defaultProviderLabel} onSaved={() => undefined} />);
 
 describe("account billing reconciliation: Cursor statement vs local estimates and organization reporting", () => {
-  it("keeps separate estimates, reported charges and currencies in the local window", () => {
+  it("keeps separate estimates, reported charges and currencies in the local window", async () => {
     const local = localEngine();
     local.models = [model({ costs_by_currency: [
       { currency: "USD", tokens: 200, reported_cost: 1, estimated_cost: null },
@@ -91,6 +96,7 @@ describe("account billing reconciliation: Cursor statement vs local estimates an
       { currency: "EUR", tokens: 500, reported_cost: 3, estimated_cost: null },
     ] })];
     renderBilling(usageReport([local]));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Organization reporting" })).toHaveAttribute("data-org-status", "disconnected"));
     const row = screen.getByText("Local measured requests").closest("tr");
     for (const entry of [card("Local measured"), row]) {
       expect(entry).toHaveTextContent("USD reported $1.00");
@@ -101,13 +107,14 @@ describe("account billing reconciliation: Cursor statement vs local estimates an
     expect(row).not.toHaveTextContent("may overlap");
   });
 
-  it("shows Unavailable, never $0, and explains unpriced tokens when local costs have no rate card or reported charge", () => {
+  it("shows Unavailable, never $0, and explains unpriced tokens when local costs have no rate card or reported charge", async () => {
     const local = engine({
       engine: "claude",
       models: [model({ model: "atlas-custom-1", estimated_cost: null, costs_by_currency: [], unpriced_tokens: 1200 })],
       days: [day(1200, null)],
     });
     renderBilling(usageReport([local]));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Organization reporting" })).toHaveAttribute("data-org-status", "disconnected"));
     const localCard = card("Local measured");
     expect(localCard).toHaveTextContent("Unavailable");
     expect(localCard).not.toHaveTextContent("No local cost data");
@@ -131,7 +138,7 @@ describe("account billing reconciliation: Cursor statement vs local estimates an
     expect(card("Local measured")).toHaveTextContent("$0.0020");
     expect(screen.getByText("Reported")).toBeVisible();
     expect(card("Account billing")).toHaveTextContent("Account read 13–18 Dec 2026; never added to local estimates");
-    expect(screen.getByText("Organization reporting")).toBeVisible();
+    expect(screen.getByRole("row", { name: /Organization reporting/ })).toBeVisible();
     expect(screen.getByText(/Grok Build \(Cursor\) account statement/)).toBeVisible();
     // A read that found no spend is still not an organization total or a claim about org rows.
     await userEvent.click(screen.getByText("About account billing"));
@@ -151,7 +158,7 @@ describe("account billing reconciliation: Cursor statement vs local estimates an
     expect(screen.getByText(/Read 13–18 Dec 2026; selected window 19 Nov – 18 Dec 2026\. Reported events are partial and never added to local estimates\./)).toBeVisible();
     expect(screen.getByText("Partial")).toBeVisible();
     expect(screen.queryByText("Not complete")).toBeNull();
-    expect(screen.getByText("Organization reporting")).toBeVisible();
+    expect(screen.getByRole("row", { name: /Organization reporting/ })).toBeVisible();
     await userEvent.click(screen.getByText("About account billing"));
     expect(screen.getByText(/When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here\./)).toBeVisible();
   });
@@ -174,7 +181,7 @@ describe("account billing reconciliation: Cursor statement vs local estimates an
     renderBilling(report);
     expect(card("Account billing")).toHaveTextContent("Not connected");
     expect(card("Account billing")).not.toHaveTextContent("$0.00");
-    expect(screen.getByText("Organization reporting")).toBeVisible();
+    expect(screen.getByRole("row", { name: /Organization reporting/ })).toBeVisible();
     const table = screen.getByRole("table");
     expect(within(table).getByText("Account statement")).toBeVisible();
     expect(within(table).getByText("Not reported")).toBeVisible();

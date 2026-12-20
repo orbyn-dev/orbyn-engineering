@@ -277,3 +277,63 @@
 .org-caveats {
   margin-top: 10px;
 }
+.org-provider {
+  min-width: 0;
+  margin: 8px 0;
+  padding: 9px 11px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-background);
+}
+.org-provider-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  margin-bottom: 3px;
+}
+.org-provider-head b {
+  color: var(--color-text);
+  font-size: var(--text-small);
+}
+.org-provider p {
+  margin: 2px 0 0;
+  color: var(--color-text);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+}
+.org-endpoints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.org-endpoints code {
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--color-chip);
+  color: var(--color-textSoft);
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.org-unsupported {
+  margin: 8px 0 0;
+  font-size: var(--text-meta);
+}
+.org-unsupported summary {
+  padding: 4px 0;
+  color: var(--color-text);
+  font-weight: 500;
+  cursor: pointer;
+}
+.org-billing-table td:first-child {
+  min-width: 92px;
+}
+.org-billing-table th {
+  white-space: nowrap;
+}
+.org-billing-table td:nth-child(2) {
+  min-width: 72px;
+}
