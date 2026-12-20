@@ -4,6 +4,7 @@
 pub mod credentials;
 pub mod profiles;
 pub mod receipts;
+pub mod responses_transport;
 pub mod transport;
 
 pub use credentials::{
@@ -12,6 +13,7 @@ pub use credentials::{
 };
 pub use profiles::{ProfileError, ProviderProfileRegistry};
 pub use receipts::{StepReceiptCoordinator, canonical_request_digest, redact_and_bound_result};
+pub use responses_transport::{OpenAiResponsesTransport, ResponsesTransportError};
 pub use transport::{OpenAiChatTransport, TransportError};
 
 #[cfg(test)]
