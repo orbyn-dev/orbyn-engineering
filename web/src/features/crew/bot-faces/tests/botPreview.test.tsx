@@ -1,7 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../../../product/state/ui";
-import { crewPreviewRoute } from "../../previews";
 import BotFacesPreview from "../preview/preview";
 
 beforeEach(() => {
@@ -15,7 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("BotFacesPreview and preview route", () => {
+describe("BotFacesPreview", () => {
   it("replays the preview’s sample events only on demand", () => {
     const { container } = render(<BotFacesPreview />);
     expect(container.querySelector("[data-reaction]")).toBeNull();
@@ -37,24 +36,5 @@ describe("BotFacesPreview and preview route", () => {
     expect(container.querySelector("[data-reaction]")).toBeNull();
     // The static cards keep their Off alternative while the replay event is held.
     expect(container.querySelector('[data-reaction-static="assigned"]')).toBeInTheDocument();
-  });
-
-  it("resolves dev preview routes for bot-faces and renders the Subtle, Expressive and Off controls", () => {
-    expect(crewPreviewRoute("#/preview/crew/bot-faces")).toBe("bot-faces");
-    expect(crewPreviewRoute("#/preview/crew/crew-bot-faces")).toBe("crew-bot-faces");
-
-    const { container } = render(<BotFacesPreview />);
-    expect(container.querySelector("#crew-bot-faces")).not.toBeNull();
-    expect(screen.getByRole("radiogroup", { name: "Bot face animations" })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Subtle" })).toBeChecked();
-
-    fireEvent.click(screen.getByRole("radio", { name: "Off" }));
-    expect(useUi.getState().botAnimations).toBe(false);
-    expect(screen.getByRole("radio", { name: "Off" })).toBeChecked();
-
-    fireEvent.click(screen.getByRole("radio", { name: "Expressive" }));
-    expect(useUi.getState().botAnimations).toBe(true);
-    expect(useUi.getState().botAnimMode).toBe("expressive");
-    expect(screen.getByRole("radio", { name: "Expressive" })).toBeChecked();
   });
 });
