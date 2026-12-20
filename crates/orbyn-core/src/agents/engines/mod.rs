@@ -79,6 +79,9 @@ pub struct EngineConfig {
     /// Opt-in registration of the scripted `orbyn-harness` test driver
     /// (`ORBYN_HARNESS_SCRIPTED_TEST=1`). Off by default; requires `harness-test-driver`.
     pub harness_scripted_test: bool,
+    /// Opt-in registration of the read-only Orbyn Harness beta engine (`orbyn-harness`).
+    /// Disabled by default (`None`).
+    pub harness_readonly_beta: Option<crate::agents::driver::harness::OrbynHarnessConfig>,
 }
 
 impl Default for EngineConfig {
@@ -98,6 +101,7 @@ impl Default for EngineConfig {
             kernel_drivers: factory::KernelDriverSelector::Legacy,
             kernel_providers: crate::agents::providers::adapter::KernelProviderSelector::Legacy,
             harness_scripted_test: false,
+            harness_readonly_beta: None,
         }
     }
 }
@@ -212,7 +216,6 @@ impl EngineManager {
                 ),
             );
         }
-        #[cfg_attr(not(any(test, feature = "harness-test-driver")), allow(unused_mut))]
         let mut drivers: Vec<DriverSlot> = builtins
             .into_iter()
             .map(|driver| DriverSlot {
@@ -221,6 +224,41 @@ impl EngineManager {
                 registered: false,
             })
             .collect();
+        if let Some(harness_cfg) = config.harness_readonly_beta.as_ref() {
+            let id = crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID;
+            let collides = drivers
+                .iter()
+                .any(|slot| slot.current.descriptor().id == id)
+                || store
+                    .list_custom_engines()
+                    .map_or(true, |rows| rows.iter().any(|row| row.id == id));
+            if collides {
+                tracing::warn!(
+                    engine_id = id,
+                    "custom or existing engine already uses '{id}'; skipping Orbyn Harness read-only beta registration"
+                );
+            } else {
+                match crate::agents::driver::harness::OrbynHarnessDriver::new(
+                    harness_cfg.clone(),
+                    Arc::clone(&store),
+                ) {
+                    Ok(driver) => {
+                        drivers.push(DriverSlot {
+                            current: Arc::new(driver),
+                            legacy: None,
+                            registered: true,
+                        });
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            engine_id = id,
+                            error = %err,
+                            "invalid Orbyn Harness read-only beta configuration; skipping registration"
+                        );
+                    }
+                }
+            }
+        }
         if config.harness_scripted_test {
             #[cfg(any(test, feature = "harness-test-driver"))]
             {
