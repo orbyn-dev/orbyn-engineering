@@ -35,4 +35,3 @@ for (const width of [320, 390, 1440]) {
     await expect(hint).toHaveCount(0);
   });
 }
-
