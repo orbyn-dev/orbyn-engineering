@@ -106,7 +106,7 @@ const sampleRealityRun: CrewRealityRun = {
   timeBudgetSecs: 600,
   spendBudgetCents: 200,
   status: "inconclusive",
-  tradeOffSummary: "Candidate A satisfies all 6 hard gates at +14 ms p95 latency and +36 MB memory; Candidate B failed the offline hard gate.",
+  tradeOffSummary: "Candidate A satisfies all 8 hard gates at +14 ms p95 latency and +36 MB memory; Candidate B failed the offline hard gate.",
   createdBy: "person",
   createdAt: TS,
   updatedAt: TS,
@@ -270,8 +270,8 @@ describe("Pass 614 Next-Gen Crew cards", () => {
     expect(screen.getByText("Fixture sha256:9d4f2c1b")).toBeVisible();
 
     const table = screen.getByRole("table", { name: "Candidate comparison matrix" });
-    expect(within(table).getByText("Pass · 6/6")).toBeVisible();
-    expect(within(table).getByText("Fail · 5/6")).toBeVisible();
+    expect(within(table).getByText("Pass · 8/8")).toBeVisible();
+    expect(within(table).getByText("Fail · 7/8")).toBeVisible();
     expect(within(table).getByText("42 ms")).toBeVisible();
     expect(within(table).getByText("28 ms")).toBeVisible();
     expect(within(table).getByText("148 MB")).toBeVisible();
