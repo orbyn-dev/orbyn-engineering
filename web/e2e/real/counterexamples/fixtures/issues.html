@@ -45,7 +45,6 @@
           <a class='btn' id='issue-link' href='https://github.com/o/r/issues/41'>Open on GitHub</a>
           <button id='start-thread' type='button'>Start a thread</button>
         </div>
-        <div class='iss-detail-skel' id='issue-skel' hidden aria-hidden='true'></div>
         <div data-fx-status role='status' hidden></div>
       </div>
     </div>
@@ -63,7 +62,10 @@
         const meta = detail.querySelector('.iss-sub-meta');
         const body = document.getElementById('issue-body');
         const actions = detail.querySelector('[data-fx-actions]');
-        const skel = document.getElementById('issue-skel');
+        // As in IssueDetail, a mounted skeleton means the detail is still loading.
+        const skel = document.createElement('div');
+        skel.className = 'iss-detail-skel';
+        skel.setAttribute('aria-hidden', 'true');
         const status = detail.querySelector('[data-fx-status]');
         const link = document.getElementById('issue-link');
         const start = document.getElementById('start-thread');
@@ -90,7 +92,7 @@
           actions.hidden = false;
         };
         const finish = (id) => {
-          skel.hidden = true;
+          skel.remove();
           renderHeader(id);
           renderBody(id);
           renderActions(id);
@@ -127,7 +129,7 @@
           }
           if (mode === 'blank') {
             // Legitimate loading: skeleton panel, no heading (detail is the skeleton), no body or actions.
-            skel.hidden = false;
+            status.before(skel);
             body.replaceChildren();
             actions.hidden = true;
             status.hidden = false;
