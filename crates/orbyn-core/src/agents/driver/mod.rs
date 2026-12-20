@@ -9,7 +9,7 @@ mod control;
 pub mod diagnostics;
 mod effort;
 pub mod failure;
-#[cfg(any(test, feature = "harness-test-driver"))]
+/// First-party model harness profiles, credentials, and scripted test driver.
 pub mod harness;
 pub mod host;
 pub(crate) mod pipes;
