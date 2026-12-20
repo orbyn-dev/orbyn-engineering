@@ -141,6 +141,9 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       main?.removeEventListener("scroll", save);
       scroller?.removeEventListener("scroll", save);
       main?.removeAttribute("data-inbox-scroll-restored");
+      // A kept Crew surface hides by unmounting its effects and showing by running them again:
+      // restore the saved scroll on the next show instead of treating this scope as already restored.
+      restoredForScope.current = null;
     };
   }, [scopeKey, state.status, requestId]);
   const [asking, setAsking] = useState<{ id: string; name: string; kind: Ask } | null>(null);

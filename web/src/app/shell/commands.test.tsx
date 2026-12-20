@@ -412,6 +412,22 @@ describe("workspace focus", () => {
     expect(document.activeElement).toBe(container.querySelector("nav a"));
   });
 
+  it("skips areas inside a hidden kept view", () => {
+    const { container } = render(
+      <>
+        <nav aria-label="Workspace"><a href="#/threads/a">First thread</a></nav>
+        <div hidden inert>
+          <div className="transcript" aria-label="Thread messages">Messages</div>
+          <div className="composer"><textarea aria-label="Hidden message" /></div>
+        </div>
+        <aside aria-label="Thread context"><button type="button">Changes</button></aside>
+      </>,
+    );
+    (container.querySelector("nav a") as HTMLElement).focus();
+    expect(runShellCommand("workspace.focusNext", route("#/crew/inbox"))).toBe(true);
+    expect(document.activeElement).toBe(container.querySelector("aside button"));
+  });
+
   it("wraps forward from the last area to the first", () => {
     const { container } = workspace();
     (container.querySelector("aside button") as HTMLElement).focus();

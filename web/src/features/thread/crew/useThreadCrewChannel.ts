@@ -61,6 +61,9 @@ export function useThreadCrewChannel(
   const hasSseSnapshotRef = useRef<boolean>(false);
   const sseEpochRef = useRef<number>(0);
   const initialRead = useRef<ThreadBotsResponse | null>(null);
+  // The thread whose channel this instance currently holds. A hidden keep-alive screen keeps its
+  // state: when its effects run again on show, the same thread resumes without clearing bots.
+  const heldThread = useRef<string | null>(null);
 
   const applyBots = useCallback((nextBots: DelegatedBotSummary[], nextState: ThreadChannelState) => {
     const nextWaiting = waitingIdsOf(nextBots);
@@ -99,17 +102,21 @@ export function useThreadCrewChannel(
   }, [enabled, threadId, applyBots]);
 
   useEffect(() => {
-    setHandoff(undefined);
-    setSelectedBotId(null);
-    lastWaitingRef.current = "";
-    appliedSeqRef.current = 0;
-    hasSseSnapshotRef.current = false;
-    sseEpochRef.current = 0;
+    const resuming = enabled && heldThread.current === threadId;
+    if (!resuming) {
+      heldThread.current = enabled ? threadId : null;
+      setHandoff(undefined);
+      setSelectedBotId(null);
+      lastWaitingRef.current = "";
+      appliedSeqRef.current = 0;
+      hasSseSnapshotRef.current = false;
+      sseEpochRef.current = 0;
+      setGoalSnapshot(undefined);
+      setBots([]);
+      setChannelState("idle");
+    }
     refreshAbortRef.current?.abort();
     refreshAbortRef.current = null;
-    setGoalSnapshot(undefined);
-    setBots([]);
-    setChannelState("idle");
     if (!enabled) {
       return;
     }

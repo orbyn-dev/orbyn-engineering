@@ -196,7 +196,9 @@ const FOCUS_AREAS = [
 ];
 
 function cycleFocus(step: number): boolean {
-  const areas = FOCUS_AREAS.map((selector) => document.querySelector<HTMLElement>(selector)).filter((area) => area !== null);
+  const areas = FOCUS_AREAS.map((selector) => document.querySelector<HTMLElement>(selector)).filter(
+    (area): area is HTMLElement => area !== null && !area.closest("[hidden]"),
+  );
   if (areas.length === 0) return false;
   const current = areas.findIndex((area, at) => {
     const selector = FOCUS_AREAS[at] ?? "";
