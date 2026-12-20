@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { CSSProperties } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -430,4 +432,46 @@ it("keeps the collapsed rail to recent visible non-side threads with their bot f
       expect(link.querySelector(".bf-root")).toHaveAttribute(attr, value);
     }
   }
+});
+it("draws teammate-first rows and labels the flat conversation list Teammates", async () => {
+  const row = thread("frame-sb-bot", "Keep explicit notification choices", "frame-sb-p1");
+  useWorkspace.setState({
+    threadIds: {
+      "frame-sb-p1": { data: [row.id], error: null, loading: false },
+      "frame-sb-p2": { data: [], error: null, loading: false },
+    },
+    threads: { [row.id]: row },
+  });
+  setThreadBotsAdapter({
+    read: () => ({
+      byThread: new Map([[row.id, [{ id: "b1", parentThreadId: row.id, role: "builder", name: "Builder", state: "working", statusLabel: "Building" }]]]),
+      unconfiguredProjects: new Set(),
+    }),
+  });
+  render(<Sidebar route={{ name: "thread", id: row.id }} />);
+  await flushMicrotasks();
+  const link = screen.getByRole("link", { name: /Keep explicit notification choices/ });
+  expect(link.querySelector(".thread-row-name")).toHaveTextContent("Builder");
+  expect(link.querySelector(".thread-row-title")).toHaveTextContent("Keep explicit notification choices");
+  expect(link.querySelector(".row-rest time")).not.toBeNull();
+  const face = link.querySelector(".sb-bot-face .bf-root");
+  expect(face).toHaveAttribute("data-role", "builder");
+  expect(face).toHaveAttribute("data-state", "working");
+  expect(face).toHaveAttribute("data-size", "28");
+
+  cleanup();
+  useUi.setState({ projectFolders: false });
+  render(<Sidebar route={{ name: "home" }} />);
+  await flushMicrotasks();
+  expect(screen.getByText("Teammates")).toBeVisible();
+});
+it("uses the published teammate-first sidebar and narrow drawer values", () => {
+  const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
+  expect(css).toMatch(/\.sidebar \.thread-row\s*\{[^}]*gap:\s*9px;[^}]*min-height:\s*46px;[^}]*padding:\s*7px 8px;[^}]*border-radius:\s*8px;/s);
+  expect(css).toMatch(/\.sidebar \.thread-row-body\s*\{[^}]*flex-direction:\s*column;/s);
+  expect(css).toMatch(/\.sidebar \.thread-row-name\s*\{[^}]*font-size:\s*13px;[^}]*font-weight:\s*550;/s);
+  expect(css).toMatch(/\.sidebar \.thread-row-title\s*\{[^}]*order:\s*2;[^}]*font-size:\s*12px;/s);
+  expect(css).toMatch(/\.sidebar-slim \.sidebar-new-chat\s*\{\s*order:\s*1;\s*\}/s);
+  expect(css).toMatch(/\.sidebar-slim \.sidebar-search-trigger\s*\{\s*order:\s*2;\s*\}/s);
+  expect(css).toMatch(/\.shell\[data-nav-mode="drawer"\] \.sidebar\s*\{[^}]*max-width:\s*82%;[^}]*box-shadow:\s*16px 0 48px #0002;/s);
 });

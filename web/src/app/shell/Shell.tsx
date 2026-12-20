@@ -19,7 +19,6 @@ import { QuitConfirmation } from "../../features/workspace/app-chrome/QuitConfir
 import { ProjectOverviewHost } from "../../features/workspace/overview/ProjectOverview";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy workspace barrel into initial boot
 import { Sidebar } from "../../features/workspace/sidebar/Sidebar";
-import { ChevronLeft } from "lucide-react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties } from "react";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy thread barrel into initial boot
 import { TranscriptImportHost } from "../../features/thread/transcriptFile/TranscriptImportHost";
@@ -176,7 +175,7 @@ export function Shell() {
   useLayoutEffect(() => {
     if (nativeCode) setScreenOnPage(null);
   }, [nativeCode]);
-  const navDrawer = layout === "small";
+  const navDrawer = layout === "small" || phone;
   const closeDrawer = useSidebarDrawer((state) => state.close);
   // The theme picker reveals the workspace behind Settings, including its docked navigation.
   const [inspecting, setInspecting] = useState(false);
@@ -192,7 +191,7 @@ export function Shell() {
   const settingsVisible = overlay && !inspecting;
   const settingsSidebarShown = settingsVisible && settingsWide && !collapsed;
   const ownsNavigation = !(settingsVisible || integratedIde || nativeCode || focused);
-  const docked = !navDrawer && !phone;
+  const docked = !navDrawer;
   const showNav = ownsNavigation && (docked ? !collapsed : drawerOpen);
   const navMounted = ownsNavigation && (showNav || docked);
   const overlaid = showNav && !docked;
@@ -225,8 +224,8 @@ export function Shell() {
     closeDrawer();
     document.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus();
   };
-  // The phone's sheet takes the page's place, so keyboard focus moves into it; Escape and the Close
-  // link give it back to the title bar button, which never leaves the screen.
+  // The phone's drawer sits over the page, so keyboard focus moves into it; Escape and the scrim
+  // give it back to the title bar button, which never leaves the screen.
   const sheetNav = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (phone && drawerOpen && sheetNav.current) tabbables(sheetNav.current)[0]?.focus();
@@ -264,16 +263,7 @@ export function Shell() {
       {navMounted ? (
         navDrawer ? (
           // Choosing a thread or page closes the drawer, even one already open.
-          <div className="sidebar-drawer" onClick={chooseInNav}>
-            <Sidebar route={underneath} returnTo={lastChat.current} inert={docked && !showNav} />
-          </div>
-        ) : phone && drawerOpen ? (
-          <div ref={sheetNav} className="sidebar-sheet" onClick={chooseInNav}>
-            <div className="sidebar-sheet-head">
-              <Button small tone="quiet" icon={<ChevronLeft size={14} aria-hidden />} onClick={dismissDrawer}>
-                Close
-              </Button>
-            </div>
+          <div ref={phone ? sheetNav : undefined} className="sidebar-drawer" onClick={chooseInNav}>
             <Sidebar route={underneath} returnTo={lastChat.current} inert={docked && !showNav} />
           </div>
         ) : (
@@ -312,7 +302,7 @@ export function Shell() {
           <CommandPalette start={palette} onClose={() => setPalette(null)} />
         </Suspense>
       ) : null}
-      <main id="main" ref={main} aria-label="Workspace content" tabIndex={-1} className="main" hidden={phone && overlaid}>
+      <main id="main" ref={main} aria-label="Workspace content" tabIndex={-1} className="main">
         {route.name === "settings" ? (
           // Both boundaries hand the answer back to this page: the failure reports Settings' own address,
           // so focus follows the error state as it follows the page, and both the loading state and the

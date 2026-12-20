@@ -37,3 +37,6 @@
   gap: 8px;
   justify-content: center;
 }
+@media (max-width: 520px) {
+  .onboard-card { padding: 22px 18px; }
+}
