@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { EngineModels } from "../../src/api/types";
 import { send, settled, startProject, threadIdOf, type Service } from "./service";
 
 /** Composer rows through the real service: limits, uploads, the queue and commands. */
@@ -189,8 +190,11 @@ test("/compact comes from the menu and the context meter", async ({ page }) => {
   await box(page).pressSequentially("/com");
   await expect(page.getByRole("option", { name: /compact/ })).toBeVisible();
   await box(page).fill("");
+  await page.getByRole("button", { name: "Context 2% used, 20 of 1k tokens", exact: true }).click();
+  const usage = page.getByRole("dialog", { name: "Context and session usage" });
+  await expect(usage.getByText("20 / 1,000 tokens", { exact: true })).toBeVisible();
   const request = page.waitForRequest((sent) => sent.method() === "POST" && sent.url().endsWith(`/api/threads/${id}/runs`));
-  await page.getByRole("button", { name: "Context 2% used, 20 of 1k tokens. Compact the conversation" }).click();
+  await usage.getByRole("button", { name: "Compact conversation", exact: true }).click();
   expect(((await request).postDataJSON() as { prompt: string }).prompt).toBe("/compact");
   await settled(service, id);
   await expect(page.getByRole("separator", { name: /^Conversation compacted/ })).toBeVisible();
@@ -209,6 +213,7 @@ test("$ lists the library's skills, and they join the / menu by setting", async 
   await expect(page.getByRole("listbox", { name: "Suggestions" })).toBeHidden();
   await box(page).fill("");
   await page.goto(`${service.page}#/settings/chat`);
+  await page.getByRole("button", { name: "More chat & links", exact: true }).click();
   await page.getByRole("switch", { name: "Show skills in the slash menu" }).check();
   await page.goto(`${service.page}#/threads/${id}`);
   await box(page).pressSequentially("/ho");
@@ -247,20 +252,22 @@ test("Markdown styles as you type, keeps its markers and sends what was typed", 
   await expect(mirror).toBeHidden();
 });
 
-test("a custom model joins the picker and can go again", async ({ page }) => {
+test("adding and removing a custom model updates the Codex catalog", async ({ page }) => {
   await page.goto(`${service.page}#/settings/providers`);
-  await page.getByRole("table", { name: "Providers" }).getByRole("button", { name: "Codex", exact: true }).click();
-  const row = page.getByRole("region", { name: "Settings" });
-  await row.getByRole("button", { name: "Add custom model" }).click();
-  const dialog = page.getByRole("dialog", { name: "Add custom model" });
-  await dialog.getByLabel("Model id").fill("house-model");
-  await dialog.getByLabel("Display name").fill("House Model");
-  await dialog.getByRole("button", { name: "Add model" }).click();
-  await expect(row.getByRole("button", { name: "Remove House Model" })).toBeVisible();
-  const models = await service.api<{ models: { id: string; custom: boolean }[] }>("GET", "/api/engines/codex/models");
-  expect(models.models.find((model) => model.id === "house-model")?.custom).toBe(true);
-  await row.getByRole("button", { name: "Remove House Model" }).click();
-  await expect(row.getByRole("button", { name: "Remove House Model" })).toBeHidden();
+  await page.getByRole("table", { name: "Providers", exact: true }).getByRole("button", { name: "Open Codex", exact: true }).click();
+  await page.getByRole("tab", { name: "Models", exact: true }).click();
+  const panel = page.getByRole("tabpanel", { name: "Models", exact: true });
+  await panel.getByLabel("Model ID", { exact: true }).fill("house-model");
+  await panel.getByRole("button", { name: "Add custom model ID", exact: true }).click();
+  const remove = panel.getByRole("button", { name: "Remove house-model", exact: true });
+  await expect(remove).toBeVisible();
+  const catalog = () => service.api<EngineModels>("GET", "/api/engines/codex/models");
+  const models = await catalog();
+  expect(models.engine).toBe("codex");
+  expect(models.models.find((model) => model.id === "house-model")).toMatchObject({ label: "house-model", custom: true });
+  await remove.click();
+  await expect(remove).toBeHidden();
+  expect((await catalog()).models.some((model) => model.id === "house-model")).toBe(false);
 });
 
 test("another thread's finish reaches you as a toast, a sound and a system alert", async ({ page, context }) => {
