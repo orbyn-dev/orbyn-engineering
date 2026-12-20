@@ -25,7 +25,7 @@ async function fits(dialog: Locator) {
 for (const width of [375, 1280]) {
   test(`Plan summary and linked progress preview are keyboard accessible at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 820 });
-    await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
+    await page.goto("/__mock/scenario/crew-empty?to=/%23/threads/t-done");
     const seed = await page.request.post(path, { data: {
       expected_revision: 0, plan: { id: "", title: "Invoice exports", markdown: "Review CSV.", constraints: "", steps },
     } });

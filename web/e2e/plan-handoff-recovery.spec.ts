@@ -21,7 +21,7 @@ async function fits(dialog: Locator) {
 for (const width of [375, 1440]) {
   test(`Crew recovers a stale handoff only after explicit review and resubmission at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 820 });
-    await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
+    await page.goto("/__mock/scenario/crew-empty?to=/%23/threads/t-done");
     const other = { id: "columns", title: "Review column order", completed: false, evidence: "PRIVATE-OTHER-NOTE" };
     const first = { id: "dates", title: "Review invoice dates", completed: false,
       acceptance: "Check the date format.", evidence: "PRIVATE-FIRST-NOTE" };
