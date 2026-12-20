@@ -347,11 +347,11 @@ impl Store {
                     actor,
                 },
             )?;
-            tx.execute("DELETE FROM queued_messages WHERE id = ?1", [&message.id])?;
             tx.execute(
-                "UPDATE runs SET queued_message_id = ?2, crew_note = ?3 WHERE id = ?1",
+                enqueue::LINK_RUN,
                 params![run.id, message.id, crew_note],
             )?;
+            tx.execute("DELETE FROM queued_messages WHERE id = ?1", [&message.id])?;
             apply_selection(
                 tx,
                 appended,

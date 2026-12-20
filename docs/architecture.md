@@ -3421,8 +3421,14 @@ Every firing is noted in the task's run history, newest first and bounded to the
 50: when it started, its source (`schedule`, `manual`, `webhook` or `after_thread`), the
 thread it works in and an outcome. A firing that could not start is `refused` with the
 reason; one put off by `task_skip_near_limit` is `skipped`; a started one is `queued`,
-`running` or the end state of the first run its thread began since, read when listed, so
-it is as current as the thread. `task_skip_near_limit` (off by default) makes a firing
+`running` or the end state of the latest run linked to its queued message. At admission
+the service records the project ID, working directory and any managed branch from
+the thread in the same transaction that consumes the message. Only prompts marked
+by the scheduler at enqueue receive this snapshot. Ordinary chat and Crew notes
+do not record one. History uses that
+destination through interruption, writer recovery and setup retries. It never infers
+one from the thread's current settings. Older runs and prompts that never reached
+admission have no recorded destination. `task_skip_near_limit` (off by default) makes a firing
 from the clock, not a manual or webhook one, wait for the next time when the task's
 engine reports a limit window at 90% or more; an engine that reports nothing never
 holds a task back.

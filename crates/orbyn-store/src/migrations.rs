@@ -139,7 +139,6 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (131, sql!("crew_routines_and_maintenance.sql")),
     (132, sql!("crew_planning/crew_counterexamples.sql")),
     (133, sql!("crew_planning/crew_counterexamples_reality.sql")),
-    // 128–131 Next-Gen; 132–133 Counterexamples; 134–140 reconciled stack; 141 plugins/voice/computer; 143 dispatch-intent index (renumbered; E2 holds 142).
     (134, sql!("threads/usage_requests.sql")),
     (135, sql!("crew_planning/direct/crew_direct_messages.sql")),
     (
@@ -177,6 +176,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (152, sql!("crew_maintenance_repair_proposals.sql")),
     (153, sql!("crew_decisions/crew_decision_task_seen.sql")),
     (154, sql!("threads/harness_step_receipts.sql")),
+    (155, sql!("automations/task_run_destination.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"

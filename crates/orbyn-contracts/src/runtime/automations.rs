@@ -210,6 +210,15 @@ pub struct WebhookAddress {
 }
 
 wire! {
+/// The checkout recorded at scheduled prompt admission. Only managed worktrees have a branch.
+pub struct TaskRunDestination {
+    pub project_id: String,
+    pub cwd: String,
+    pub branch: Option<String>,
+}
+}
+
+wire! {
 /// One firing of a task, newest first. The service keeps the last 50 per task.
 pub struct TaskRun {
     pub id: String,
@@ -225,6 +234,10 @@ pub struct TaskRun {
     /// The thread the run works in, to open from the history.
     pub thread_id: Option<String>,
     pub error: Option<String>,
+    // Older runs and prompts that never reached admission have no destination.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub destination: Option<TaskRunDestination>,
 }
 }
 

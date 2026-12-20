@@ -1,3 +1,4 @@
+mod history;
 mod reorder;
 
 use orbyn_contracts::{RunState, ThreadUsage};

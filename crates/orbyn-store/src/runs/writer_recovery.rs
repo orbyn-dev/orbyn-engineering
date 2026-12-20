@@ -146,7 +146,7 @@ impl Store {
             if !unchanged { return Err(CoreError::StaleOwner); }
             let run = admit_in(tx, appended, &self.epoch, &Admission { thread_id: thread, prompt: &input.prompt, actor })?;
             tx.execute("UPDATE runs SET crew_note = (SELECT crew_note FROM runs WHERE id = ?2),
-                queued_message_id = (SELECT queued_message_id FROM runs WHERE id = ?2) WHERE id = ?1", params![run.id, failed])?;
+                (queued_message_id, queued_destination) = (SELECT queued_message_id, queued_destination FROM runs WHERE id = ?2) WHERE id = ?1", params![run.id, failed])?;
             Ok(run)
         }))
     }
