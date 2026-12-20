@@ -74,7 +74,9 @@ export function useProjectRepoPulls({
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  const generation = useRef(0);
+  // Batches own the refresh indicator. Only a replacement read for the same
+  // repository or a scope change may invalidate a repository's response.
+  const refreshGeneration = useRef(0);
   const controllers = useRef<Map<string, AbortController>>(new Map());
   const latest = useRef({ projectId, repos, states, query, scopeKey, selectedRepoId });
   latest.current = { projectId, repos, states, query, scopeKey, selectedRepoId };
@@ -84,7 +86,7 @@ export function useProjectRepoPulls({
     controllers.current.clear();
   }, []);
 
-  const loadRepo = useCallback(async (repo: RepoRow, force: boolean, keepExisting: boolean, gen: number, scope: string) => {
+  const loadRepo = useCallback(async (repo: RepoRow, force: boolean, keepExisting: boolean, scope: string) => {
     const { projectId: pid, states: askedStates, query: q } = latest.current;
     if (!pid) return;
     controllers.current.get(repo.id)?.abort();
@@ -110,7 +112,7 @@ export function useProjectRepoPulls({
       const lists = await Promise.all(
         askedStates.map((state) => pullsApi.projectPulls(pid, q, controller.signal, repoParam(repo), state, force)),
       );
-      if (gen !== generation.current || controller.signal.aborted) return;
+      if (controller.signal.aborted || latest.current.scopeKey !== scope) return;
       const seen = new Set<number>();
       const pulls: PullRowEntry[] = [];
       for (const list of lists) {
@@ -144,7 +146,7 @@ export function useProjectRepoPulls({
       }
       setLoadedAt(Date.now());
     } catch (error) {
-      if (gen !== generation.current || controller.signal.aborted) return;
+      if (controller.signal.aborted || latest.current.scopeKey !== scope) return;
       const message = toFailure(error).message;
       setBuckets((prev) => {
         if (prev.scope !== scope) return prev;
@@ -167,10 +169,10 @@ export function useProjectRepoPulls({
     (targets: readonly RepoRow[], force: boolean, keepExisting: boolean) => {
       const { scopeKey: scope } = latest.current;
       if (scope === "inactive") return;
-      const gen = generation.current;
+      const gen = ++refreshGeneration.current;
       if (keepExisting) setRefreshing(true);
-      void Promise.all(targets.map((repo) => loadRepo(repo, force, keepExisting, gen, scope))).finally(() => {
-        if (gen === generation.current) setRefreshing(false);
+      void Promise.all(targets.map((repo) => loadRepo(repo, force, keepExisting, scope))).finally(() => {
+        if (gen === refreshGeneration.current) setRefreshing(false);
       });
     },
     [loadRepo],
@@ -178,7 +180,7 @@ export function useProjectRepoPulls({
 
   useEffect(() => {
     abortAll();
-    const gen = ++generation.current;
+    ++refreshGeneration.current;
     setRefreshing(false);
     if (!active) {
       setBuckets({ scope: "", byRepo: {} });
@@ -187,7 +189,7 @@ export function useProjectRepoPulls({
     const initial: Record<string, RepoPullBucket> = {};
     for (const repo of repos) initial[repo.id] = { status: "loading", pulls: [], error: null };
     setBuckets({ scope: scopeKey, byRepo: initial });
-    void Promise.all(repos.map((repo) => loadRepo(repo, false, false, gen, scopeKey)));
+    void Promise.all(repos.map((repo) => loadRepo(repo, false, false, scopeKey)));
     return () => {
       abortAll();
     };
@@ -200,13 +202,11 @@ export function useProjectRepoPulls({
 
   const reload = useCallback(() => {
     if (!active) return;
-    ++generation.current;
     runTargets(targetedRepos.length > 0 ? targetedRepos : repos, false, true);
   }, [active, repos, runTargets, targetedRepos]);
 
   const reloadNow = useCallback(() => {
     if (!active) return;
-    ++generation.current;
     runTargets(targetedRepos.length > 0 ? targetedRepos : repos, true, true);
   }, [active, repos, runTargets, targetedRepos]);
 
@@ -215,7 +215,7 @@ export function useProjectRepoPulls({
       if (!active) return;
       const repo = repos.find((entry) => entry.id === repoId);
       if (!repo) return;
-      void loadRepo(repo, true, false, generation.current, latest.current.scopeKey);
+      void loadRepo(repo, true, false, latest.current.scopeKey);
     },
     [active, loadRepo, repos],
   );

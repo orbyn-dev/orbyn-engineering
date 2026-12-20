@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pullsApi } from "../../../api/pulls";
 import { ApiFailure } from "../../../api/client";
@@ -8,6 +8,7 @@ import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { setViewportWidth } from "../../../test-support";
+import { useProjectRepoPulls } from "./useProjectRepoPulls";
 import { PullsPage } from "./PullsPage";
 
 const entry = (number: number, over: Record<string, unknown> = {}): PullListEntry =>
@@ -391,6 +392,42 @@ describe("the details the list asks for", () => {
 });
 
 describe("the refresh button", () => {
+  it.each(["success", "failure"])("keeps an unrelated repository’s delayed %s when refreshing the selected list", async outcome => {
+    const repos = ["p", "b"].map(id => ({
+      id, name: id, path: "/" + id, primary: id === "p", trusted: true, is_git: true,
+      has_remote: true, branch: "main", branches: ["main"], clone: null,
+    }));
+    let releaseB!: () => void;
+    let releaseOldA!: () => void;
+    const heldB = new Promise<void>(resolve => { releaseB = resolve; });
+    const oldA = new Promise<void>(resolve => { releaseOldA = resolve; });
+    const read = vi.spyOn(pullsApi, "projectPulls")
+      .mockResolvedValueOnce([entry(1).pull])
+      .mockImplementationOnce(async () => {
+        await heldB;
+        if (outcome === "failure") throw new ApiFailure("bad_gateway", "Repository B offline", 502);
+        return [entry(2).pull];
+      })
+      .mockImplementationOnce(async () => { await oldA; return [entry(3).pull]; })
+      .mockResolvedValueOnce([entry(4).pull]);
+    const { result, rerender } = renderHook((selectedRepoId: string | null) =>
+      useProjectRepoPulls({ projectId: "p", repos, states: ["open"], query: "", selectedRepoId }),
+    { initialProps: null as string | null });
+    await settle();
+    expect(result.current.pulls.map(row => row.pull.number)).toEqual([1]);
+    expect(result.current.loadingRepos).toBe(1);
+    rerender("p");
+    act(() => result.current.reload());
+    await act(async () => result.current.reloadNow());
+    await act(async () => { releaseOldA(); releaseB(); });
+    expect(result.current.pulls.map(row => row.pull.number)).toEqual([4]);
+    rerender("b");
+    expect(result.current.loading).toBe(false);
+    if (outcome === "failure") expect(result.current.repoErrors.b).toBe("Repository B offline");
+    else expect(result.current.pulls.map(row => row.pull.number)).toEqual([2]);
+    expect(read.mock.calls.map(call => call[3])).toEqual([undefined, "b", undefined, undefined]);
+  });
+
   it("reads again when Refresh is pressed on the phone layout too", async () => {
     setViewportWidth(500);
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(1)));
