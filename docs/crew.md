@@ -959,7 +959,7 @@ be approved). The person answers from the app's window, local only: `POST /api/c
   authority: a hostile script in the product origin can still call its allowed `invoke` commands but cannot click the native dialog. The main window's
   capability grants only the five app commands; runtime origin checks reserve retry/log/quit for the startup document and presence/person_key for the product.
   **Idea, not built (Linux only):** a per-launch HMAC key between the shell and the service, so a line written into the pipe by another process fails.
-  **As built (PR2, the shell's dialog):** the command `crew_presence(hold_id)` in `desktop/src-tauri/src/presence.rs`. The bundled app's main window
+  **As built (PR2, the shell's dialog):** the command `crew_presence(hold_id)` in `desktop/src-tauri/src/presence/mod.rs`. The bundled app's main window
   alone may call it (the capability is the `main` window's, and the command checks the window's label and address as well). It checks the hold id, sends
   `presence_describe` and waits up to 10 seconds for `presence_hold` (matched by request id), shows the native dialog from the service's text, and
   only on a click on Approve once mints the nonce (16 bytes from the operating system, 32 lowercase hex characters), sends `presence_grant` with the ids
