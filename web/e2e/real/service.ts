@@ -1,10 +1,10 @@
 import { expect, type Page } from "@playwright/test";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
-import { createInterface } from "node:readline";
+import { ServiceRuntime, parseReady } from "./service/runtime";
 import { once } from "node:events";
 import { SCRIPTED_ENGINE, USAGE_ENGINE } from "./engine-scripts";
 import { editForgeState, readForgeState } from "./forge-state";
@@ -334,40 +334,27 @@ async function freePort(): Promise<number> {
   await once(server, "close");
   return address.port;
 }
-/** Resolves when this Vite says it listens, and fails if it exits first. */
-function viteReady(vite: ChildProcess, port: number): Promise<void> {
-  return new Promise((done, fail) => {
-    vite.once("exit", (code) => fail(new Error(`vite on ${port} exited with ${code}`)));
-    if (!vite.stdout) throw new Error("vite has no output");
-    createInterface({ input: vite.stdout }).on("line", (line) => {
-      if (line.includes(`:${port}/`)) done();
-    });
-  });
-}
-
-/**
- * Deletes a run's temp directory once its processes have exited. Windows can still hold the service's
- * workspace for a moment longer than the exit wait, and a busy box stretches that out (EBUSY), so retry
- * there; a directory a stale child still holds after that is left to the OS rather than failing the run.
- */
-async function removeRunDir(dir: string) {
-  const deadline = process.platform === "win32" ? Date.now() + 10_000 : 0;
-  for (;;) {
-    try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-      return;
-    } catch (error) {
-      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EBUSY") throw error;
-      if (Date.now() >= deadline) return;
-      await new Promise((done) => setTimeout(done, 250));
-    }
-  }
-}
 /** A real `orbynd` on a fresh data directory, with the dev UI proxied to it. */
 export async function startService(options: ServiceOptions = {}): Promise<Service> {
   const bin = options.bin ?? BIN;
   if (!existsSync(bin)) throw new Error(`Build the service first: cargo build -p orbynd (${bin})`);
   const dir = mkdtempSync(join(tmpdir(), "orbyn-e2e-"));
+  const runtime = new ServiceRuntime(dir);
+  try {
+    return await launchService(options, bin, runtime);
+  } catch (error) {
+    try {
+      await runtime.stop("startup");
+    } catch (cleanup) {
+      // eslint-disable-next-line preserve-caught-error -- Startup is the cause. Both errors are retained.
+      throw new AggregateError([error, cleanup], "Service startup and cleanup failed", { cause: error });
+    }
+    throw error;
+  }
+}
+
+async function launchService(options: ServiceOptions, bin: string, runtime: ServiceRuntime): Promise<Service> {
+  const { dir } = runtime;
   const fake = resolve(bin, "../orbyn-fake-engine");
   const engines = options.scenes
     ? { ORBYN_CLAUDE_BIN: join(dir, "no-claude"), ORBYN_CODEX_BIN: SCRIPTED_ENGINE, ORBYN_E2E_FAKE: fake }
@@ -412,17 +399,14 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
     env: { ...inherited, ...profile, ...engines, ...(options.crewPreview === false ? { ORBYN_CREW_PREVIEW: "0" } : options.crewPreview === true ? { ORBYN_CREW_PREVIEW: "1" } : {}), ...(options.backgroundWatchIntervalSecs ? { ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS: String(options.backgroundWatchIntervalSecs) } : {}), ...(options.devBackgroundWatchIntervalMs ? { ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS: String(options.devBackgroundWatchIntervalMs) } : {}), ...(options.watchWindowSecs ? { ORBYN_CREW_WATCH_WINDOW_SECS: String(options.watchWindowSecs) } : {}), ...(options.seedProposals ? { ORBYN_DEV_SEED_PROPOSALS: "1" } : {}), ...(options.seedMerges ? { ORBYN_DEV_SEED_MERGES: "1" } : {}), ...(options.keychainUnavailable ? { ORBYN_E2E_KEYCHAIN_UNAVAILABLE: "1" } : {}), ...(options.issues === false ? { ORBYN_ISSUES: "0" } : options.issues === true ? { ORBYN_ISSUES: "1" } : {}), ...(options.multiRepo === false ? { ORBYN_MULTI_REPO: "0" } : options.multiRepo === true ? { ORBYN_MULTI_REPO: "1" } : {}), ...(options.engineUrl !== undefined ? { ORBYN_ENGINE_URL: options.engineUrl } : {}), ...engineHostEnv, ...(options.env ?? {}), ORBYN_KNOWN_ENGINE_IDS: options.discoverKnownEngines ? undefined : "[]", ...(options.registry ? { ORBYN_ACP_REGISTRY_URL: options.registry } : {}), PATH: `${forge ? `${forge.bin}${delimiter}` : ""}${(options.path ?? []).map((dir) => `${dir}${delimiter}`).join("")}${process.env.PATH}`, ORBYN_GH_STATE: forge?.state ?? "", ORBYN_GH_LOG: forge?.log ?? "", ORBYN_BROWSER: previewBrowser(dir), ORBYN_BROWSER_HEADLESS: "1", ORBYN_OFFLINE: "1", ...(options.enforcePersonKey ? {} : { ORBYN_DEV_DISABLE_PERSON_KEY: "1" }), GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", CLAUDE_CONFIG_DIR: join(dir, "claude"), CODEX_HOME: join(dir, "codex") },
     stdio: ["pipe", "pipe", "inherit"],
   });
-  const ready = await new Promise<{ url: string; token: string; person_key?: string }>((done, fail) => {
-    service.once("exit", (code) => fail(new Error(`orbynd exited with ${code}`)));
-    createInterface({ input: service.stdout }).once("line", (line) => done(JSON.parse(line) as never));
-  });
+  const ready = parseReady(await runtime.ready(service, "orbynd", options.parentStdin));
   const port = ui ? null : await freePort();
   const vite = ui ? null : spawn(process.execPath, [resolve(WEB, "node_modules/vite/bin/vite.js"), "--port", String(port), "--strictPort", "--bypass-lock"], {
     cwd: WEB,
     env: { ...process.env, ORBYN_API: ready.url, NO_COLOR: "1" },
     stdio: ["ignore", "pipe", "ignore"],
   });
-  if (vite && port !== null) await viteReady(vite, port);
+  if (vite && port !== null) await runtime.ready(vite, "Vite", false, (line) => line.includes(`:${port}/`));
   const folder = join(dir, "my-folder");
   mkdirSync(folder);
   const repo = join(dir, "my-repo");
@@ -439,6 +423,7 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
     git(repo, "push", "-q", "origin", "main");
     git(repo, "fetch", "-q", "origin");
   }
+  await runtime.checkRunning();
   return {
     url: ready.url,
     dataDir: join(dir, "data"),
@@ -514,16 +499,7 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
       }
       throw new Error(`the service's log for thread ${threadId} did not reach the expected event (${frames.length} frames)`);
     },
-    async stop() {
-      const children = [service, ...(vite ? [vite] : [])];
-      const gone = children.filter((child) => child.exitCode === null).map((child) => once(child, "exit"));
-      if (options.parentStdin) service.stdin?.end();
-      else service.kill();
-      vite?.kill();
-      await Promise.all(gone);
-      // An engine or preview the service just stopped can still be closing its files.
-      await removeRunDir(dir);
-    },
+    stop: () => runtime.stop(),
   };
 }
 
