@@ -1,8 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { beforeAll, expect, it, vi } from "vitest";
+import { NativeSelect } from "./native/NativeSelect";
 import { usePopover } from "./usePopover";
 
 beforeAll(() => {
@@ -22,6 +23,55 @@ function Pop({ label, anchor, onClose, children, active = true, closing = false,
     </div>
   );
 }
+
+it("keeps keyboard selection through an outer popover’s entrance but dismisses on layout resize", () => {
+  let notify!: () => void;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { notify = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  try {
+    const change = vi.fn();
+    render(<Pop label="Parent" anchor={() => null} onClose={() => undefined}>
+      <NativeSelect options={[{ value: "fast", label: "Fast" }, { value: "balanced", label: "Balanced" }]} value="fast" onChange={change} ariaLabel="Plan step" />
+    </Pop>);
+    const trigger = screen.getByRole("button", { name: "Plan step" });
+    let rect = new DOMRect(600.23, 247.72, 338, 26);
+    const finishScale = vi.fn(() => { rect = new DOMRect(600, 248, 338, 26); });
+    const finishTranslate = vi.fn();
+    const finishOther = vi.fn();
+    const owner = trigger.parentElement!;
+    owner.dataset.popoverEntrance = "";
+    Object.defineProperty(owner, "getAnimations", { value: () => [
+      { transitionProperty: "scale", finish: finishScale },
+      { transitionProperty: "translate", finish: finishTranslate },
+      { transitionProperty: "opacity", finish: finishOther },
+      { animationName: "pulse", finish: finishOther },
+    ] });
+    vi.spyOn(trigger, "getBoundingClientRect").mockImplementation(() => rect);
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    expect(finishScale).toHaveBeenCalledOnce();
+    expect(finishTranslate).toHaveBeenCalledOnce();
+    expect(finishOther).not.toHaveBeenCalled();
+    expect(screen.getByRole("listbox")).toHaveStyle({ left: "600px", top: "280px" });
+    act(notify);
+    expect(screen.getByRole("option", { name: "Fast" })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+    expect(change).toHaveBeenCalledWith("balanced");
+    expect(trigger).toHaveFocus();
+
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    rect = new DOMRect(600, 248, 400, 26);
+    act(notify);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(trigger).toHaveFocus();
+    expect(change).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 function Page({ closeA, withOther }: { closeA(): void; withOther: boolean }) {
   const [inner, setInner] = useState(false);

@@ -76,7 +76,18 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
     } else if (!state.current.focusReturn) {
       const preOpen = preOpenTrigger.current;
       preOpenTrigger.current = null;
-      state.current.focusReturn = captureFocusReturn(latest.current.trigger?.() ?? undefined, preOpen);
+      const anchor = latest.current.trigger?.();
+      // A nested picker can open during its parent's entrance. Settle just the
+      // positioning transitions before either the observer or picker measures it.
+      const owner = anchor?.closest<HTMLElement>("[data-popover-root]");
+      if (owner?.matches("[data-popover-entrance]:not([data-closing])")) {
+        for (const motion of owner.getAnimations?.() ?? []) {
+          if ("transitionProperty" in motion && (motion.transitionProperty === "scale" || motion.transitionProperty === "translate")) {
+            motion.finish();
+          }
+        }
+      }
+      state.current.focusReturn = captureFocusReturn(anchor ?? undefined, preOpen);
     }
   }, [active]);
 
