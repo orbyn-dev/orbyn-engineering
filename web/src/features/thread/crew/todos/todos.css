@@ -81,8 +81,8 @@
   line-height: 20px;
   font-weight: 400;
   color: var(--color-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  text-wrap: balance;
 }
 .crew-todo-pill .crew-todo-chev {
   width: 16px;
@@ -200,6 +200,16 @@
   .crew-run-status {
     width: calc(100% - 40px);
   }
+}
+
+@container (max-width: 360px) {
+  .crew-todo-pill .crew-todo-lead { display: none; }
+  .crew-todo-pill .crew-todo-head { gap: 6px; }
+}
+
+/* Leave room for the conversation above an expanded plan on short screens. */
+@media (max-height: 640px) {
+  .crew-todo-pill .crew-todo-list { max-height: 20dvh; }
 }
 
 .crew-pane-stats {
