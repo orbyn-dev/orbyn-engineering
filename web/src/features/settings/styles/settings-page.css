@@ -1,5 +1,6 @@
 /* Settings: a page in the frame, section list on the left, the open section on the right */
 .settings-page {
+  --settings-column: 760px;
   display: grid;
   grid-template-columns: var(--sidebar-w, 260px) minmax(0, 1fr);
   height: 100%;
@@ -199,7 +200,7 @@
   gap: 12px;
   flex: none;
   width: 100%;
-  max-width: 680px;
+  max-width: var(--settings-column);
   margin-inline: auto;
   padding: 8px 24px 6px;
 }
@@ -222,14 +223,15 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* Center against the same width as the header, before a classic scrollbar takes its share. */
+  padding-inline-start: max(0px, (100% - var(--settings-column)) / 2);
 }
 .settings-body {
   display: flex;
   flex-direction: column;
   gap: 0;
   width: 100%;
-  max-width: 680px;
-  margin-inline: auto;
+  max-width: var(--settings-column);
   /* Clear the bottom-right toast stack while the page is scrolled to its end. */
   padding: 6px 24px 76px;
   padding-bottom: 76px;
@@ -507,13 +509,13 @@ p.settings-scope {
   padding-block: 0;
   line-height: 1.35;
 }
-.settings-page :is(.settings-head, .settings-body, .settings-crumbs) {
-  max-width: 760px;
+.settings-page .settings-crumbs {
+  max-width: var(--settings-column);
 }
 /* Give the provider table enough room for Version on wide displays. */
 @media (min-width: 1440px) {
-  .settings-page:has(.set-tbl.prov) :is(.settings-head, .settings-body, .settings-crumbs) {
-    max-width: 920px;
+  .settings-page:has(.set-tbl.prov) {
+    --settings-column: 920px;
   }
 }
 @media (min-width: 641px) {
@@ -523,6 +525,12 @@ p.settings-scope {
 /* The wide side panel: every page under its group heading. At 640px and below the six group chips in settings-extras.css
    take its place. */
 @media (min-width: 641px) {
+  /* At narrow widths the floating controls can cover the entire title or breadcrumb. */
+  .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .settings-main {
+    --settings-controls: max(var(--bar-lead), var(--bar-end-w, 0px) + 26px);
+    /* A centered column needs the larger control inset on both sides to share the bar. */
+    padding-top: clamp(0px, var(--settings-column) + 2 * var(--settings-controls) - 100%, var(--titlebar-h));
+  }
   .settings-page[data-sidebar-collapsed="true"] {
     grid-template-columns: minmax(0, 1fr);
   }

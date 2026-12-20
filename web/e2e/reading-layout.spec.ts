@@ -37,10 +37,14 @@ for (const [name, theme] of THEMES) {
 }
 
 for (const [width, route, reading] of [
+  [641, "appearance", false],
   [768, "appearance", false],
+  [900, "appearance", false],
   [1024, "general", true],
+  [1440, "providers", false],
+  [1440, "appearance/theme-editor", false],
 ] as const) {
-  test(`settings title aligns with content when navigation is hidden at ${width}px`, async ({ page }) => {
+  test(`settings title aligns with content when navigation is hidden at ${width}px (${route})`, async ({ page }) => {
     if (reading) {
       await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ workspaceLayout: "reading", sidebarCollapsed: true })));
     }
@@ -54,6 +58,24 @@ for (const [width, route, reading] of [
     const body = page.locator(".settings-body");
     await expect(title).toBeVisible();
     await expect(body).toBeVisible();
+    if (route === "providers") await expect(body.locator(".provider-workspace")).toBeVisible();
+    const bar = page.locator('.titlebar[data-bar="float"]');
+    const controls = bar.getByRole("button");
+    await expect(controls.first()).toBeVisible();
+    const first = route === "appearance/theme-editor" ? page.locator(".settings-crumbs a").first() : title;
+    if (width === 1440) {
+      // The wide title or breadcrumb fits beside the floating buttons without an extra row.
+      await expect(first).toBeVisible();
+      await expect(page.locator(".settings-main")).toHaveCSS("padding-top", "0px");
+    }
+    await expect.poll(async () => {
+      const rect = await first.boundingBox();
+      if (!rect) return false;
+      return controls.evaluateAll((buttons, title) => buttons.every(button => {
+        const b = button.getBoundingClientRect();
+        return b.right <= title.x || b.left >= title.x + title.width || b.bottom <= title.y || b.top >= title.y + title.height;
+      }), rect);
+    }).toBe(true);
     await expect.poll(async () => {
       const titleX = (await title.boundingBox())?.x ?? -1;
       const contentX = await body.evaluate((element) => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft));
