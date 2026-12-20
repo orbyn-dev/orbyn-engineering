@@ -87,6 +87,80 @@ pub(super) fn insert_run_at(
 }
 
 #[test]
+fn a_scheduled_message_and_a_thread_move_cannot_cross_projects() {
+    let (_dir, store, project) = open();
+    let tid = thread(&store, &project, "codex", None);
+    let other = store
+        .add_project(NewProject {
+            path: "/elsewhere",
+            name: "elsewhere",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    store.trust_project(&other.id, "tester").unwrap();
+
+    let bound = store.thread(&tid).unwrap();
+    let queued = store.enqueue_scheduled(&bound, "bound").unwrap();
+    assert!(matches!(
+        store.move_thread(&tid, &other),
+        Err(crate::error::CoreError::Invalid(_))
+    ));
+    assert_eq!(store.thread(&tid).unwrap().project_id, project);
+    store.remove_queued(&queued.id).unwrap();
+    store.move_thread(&tid, &other).unwrap();
+    assert!(matches!(
+        store.enqueue_scheduled(&bound, "late"),
+        Err(crate::error::CoreError::NotFound(_))
+    ));
+    assert!(store.list_queue(&tid).unwrap().is_empty());
+}
+
+#[test]
+fn a_scheduled_worktree_cannot_be_detached_by_moving_to_the_same_project() {
+    let (_dir, store, project) = open();
+    let tid = thread(&store, &project, "codex", None);
+    let target = store.project(&project).unwrap();
+    store.writer().execute(
+        "UPDATE threads SET worktree_path = '/tree', worktree_branch = 'feature', worktree_base = 'main', cwd = '/tree' WHERE id = ?1",
+        [&tid],
+    ).unwrap();
+    let task = serde_json::from_value(json!({
+        "id": "bound", "project_id": project, "thread_id": tid, "name": "Bound",
+        "prompt": "go", "engine": "codex", "schedule": {"kind": "webhook"},
+        "enabled": true, "created_at": crate::util::now(), "last_status": "never"
+    }))
+    .unwrap();
+    let bound = store.thread(&tid).unwrap();
+    store
+        .save_task_with_target(&task, None, None, Some(&bound))
+        .unwrap();
+    assert!(matches!(
+        store.move_thread(&tid, &target),
+        Err(crate::error::CoreError::Invalid(_))
+    ));
+    assert_eq!(
+        store.thread(&tid).unwrap().worktree.unwrap().branch,
+        "feature"
+    );
+
+    store.delete_task("bound").unwrap();
+    assert!(store.move_thread(&tid, &target).unwrap().worktree.is_none());
+    assert!(
+        store
+            .save_task_with_target(&task, None, None, Some(&bound))
+            .is_err()
+    );
+    assert!(store.tasks().unwrap().is_empty());
+    assert!(matches!(
+        store.enqueue_scheduled(&bound, "late"),
+        Err(crate::error::CoreError::NotFound(_))
+    ));
+    assert!(store.list_queue(&tid).unwrap().is_empty());
+}
+
+#[test]
 fn codex_cumulative_tokens_prefer_raw_total_when_usage_total_holds_last_fill() {
     let (_dir, store, project_id) = open();
     let codex_t = thread(&store, &project_id, "codex", Some("gpt-5"));

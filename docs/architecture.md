@@ -3391,7 +3391,12 @@ mode unless the task saved its own `permission_mode`, and on the task's saved `m
 when set (otherwise the project default selection), and needs a trusted project at that moment. A failed firing records why and
 tries again at the next time. Changing a task by id replaces what it does and keeps
 what it earned: its history, pause, token and, unless replaced, signing secret. It
-stays in its project, and its thread must be in that project too.
+stays in its project, and its thread must be in that project too. The transactions that save
+a binding and queue a prompt each recheck the thread's project, working directory,
+worktree path and branch against the validated thread. Another thread's queued or running work
+in that checkout blocks the firing. Queue insertion checks occupancy
+again in the same transaction, so two scheduled threads cannot claim the same
+worktree at once. A task may queue behind its own run.
 
 Every firing is noted in the task's run history, newest first and bounded to the last
 50: when it started, its source (`schedule`, `manual`, `webhook` or `after_thread`), the
@@ -4412,9 +4417,12 @@ paths, including earlier layouts, with no file migration or removal.
 A thread with no project gets a dated folder, `<data>/scratch/<date>-<id>`, behind a
 hidden project, so it passes through the same trust, write scope and launch as any
 other thread. Orbyn made the folder, so it starts trusted. It stays on disk after the
-thread is deleted. Until its first run a thread can move to another project or a new
-scratch folder, after which `400`. `POST /api/threads/:id/adopt` makes the folder a
-project where it is, along with every thread in it.
+thread is deleted. A thread can move to another project or a new scratch folder only
+before its first run and while its queue is empty. Moving a worktree thread also
+requires changing or removing any scheduled task that targets it, since even a move
+to the same project detaches the checkout. Other moves return `400`.
+`POST /api/threads/:id/adopt` makes the folder a project where it is, along with
+every thread in it.
 
 The library changes only through the app. An update fetches, shows incoming commits
 and fast-forwards. It refuses local edits (`409 library_dirty`), active runs

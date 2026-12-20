@@ -1,11 +1,19 @@
 //! Starts a scheduled task's firing thread with the task's engine, saved model and permission mode.
 
-use orbyn_contracts::{CreateThread, ScheduledTask, UpdateThread};
+use orbyn_contracts::{CreateThread, ScheduledTask, Thread, UpdateThread};
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 
 impl Core {
+    pub(super) fn task_thread(&self, id: &str, project: &str) -> Result<Thread> {
+        let thread = self.store.thread(id)?;
+        if thread.project_id != project {
+            return Err(CoreError::NotFound("thread".into()));
+        }
+        Ok(thread)
+    }
+
     /// Starts a task: in its thread, or in a new thread with its own engine, saved model and permission mode.
     pub(super) async fn fire(
         &self,
@@ -16,7 +24,7 @@ impl Core {
             return Err(CoreError::FolderUntrusted);
         }
         let thread = match &task.thread_id {
-            Some(thread) => thread.clone(),
+            Some(thread) => self.task_thread(thread, &task.project_id)?,
             None => {
                 let created = self
                     .create_job_thread(CreateThread {
@@ -39,10 +47,10 @@ impl Core {
                     };
                     self.update_thread(&created.id, &patch, "system")?;
                 }
-                created.id
+                created
             }
         };
-        let queued = self.runs.enqueue(&thread, prompt, &[])?;
-        Ok((thread, queued.id))
+        let queued = self.runs.enqueue_scheduled(&thread, prompt)?;
+        Ok((thread.id, queued.id))
     }
 }
