@@ -1,6 +1,7 @@
 //! Direct provider profiles, destination-bound credentials, and the test-only
 //! scripted `EngineDriver` adapter over `orbyn-harness`.
 
+pub mod conformance;
 pub mod context_usage;
 pub mod credentials;
 pub mod custom_probe;
