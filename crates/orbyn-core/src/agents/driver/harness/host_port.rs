@@ -143,31 +143,12 @@ impl ReadOnlyHostPort {
             }
         }
     }
-}
-
-#[async_trait]
-impl HostPort for ReadOnlyHostPort {
-    async fn execute_tool(&self, proposal: ToolProposal, cancel: CancellationToken) -> ToolOutcome {
-        if cancel.is_cancelled() {
-            return ToolOutcome::Cancelled;
-        }
-
-        let target = proposal
-            .arguments
-            .get("path")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(&proposal.name)
-            .to_owned();
-
-        // 1. Verify run is still active/open and belongs to this thread.
+    pub(super) async fn verify_run_scope(&self) -> Result<(), String> {
         match self.store.run(&self.run_id) {
             Ok(run) if !run.state.is_terminal() && run.thread_id == self.thread_id => {}
-            _ => {
-                return self.audit_and_deny(&proposal, &target, "run is no longer active".into());
-            }
+            _ => return Err("run is no longer active".into()),
         }
 
-        // 2. Verify thread belongs to project_id and checkout matches canonical thread.cwd.
         let thread_ok = match self.store.thread(&self.thread_id) {
             Ok(thread) if thread.project_id == self.project_id => {
                 let checkout = self.checkout.clone();
@@ -187,19 +168,32 @@ impl HostPort for ReadOnlyHostPort {
             _ => false,
         };
         if !thread_ok {
-            return self.audit_and_deny(
-                &proposal,
-                &target,
-                "checkout does not match thread scope".into(),
-            );
+            return Err("checkout does not match thread scope".into());
         }
 
-        // 3. Verify project is trusted.
         match self.store.project(&self.project_id) {
-            Ok(project) if project.trusted => {}
-            _ => {
-                return self.audit_and_deny(&proposal, &target, "project is not trusted".into());
-            }
+            Ok(project) if project.trusted => Ok(()),
+            _ => Err("project is not trusted".into()),
+        }
+    }
+}
+
+#[async_trait]
+impl HostPort for ReadOnlyHostPort {
+    async fn execute_tool(&self, proposal: ToolProposal, cancel: CancellationToken) -> ToolOutcome {
+        if cancel.is_cancelled() {
+            return ToolOutcome::Cancelled;
+        }
+
+        let target = proposal
+            .arguments
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(&proposal.name)
+            .to_owned();
+
+        if let Err(reason) = self.verify_run_scope().await {
+            return self.audit_and_deny(&proposal, &target, reason);
         }
 
         // 4. Dispatch strictly by tool name (each branch writes exactly one audit row).
@@ -341,7 +335,7 @@ fn parse_read_file_path(arguments: &serde_json::Value) -> Result<&str, String> {
 
 /// Rejects absolute paths, Windows drive prefixes/rooted paths (`C:foo`, `\Windows`),
 /// NTFS Alternate Data Streams (`:`), and trailing dots/spaces on segments.
-fn validate_path_syntax(path: &str) -> Result<(), String> {
+pub(super) fn validate_path_syntax(path: &str) -> Result<(), String> {
     if path.contains(':') {
         return Err("path contains forbidden character ':'".into());
     }

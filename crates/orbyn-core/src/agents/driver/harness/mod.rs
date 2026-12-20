@@ -4,6 +4,7 @@
 pub mod context_usage;
 pub mod credentials;
 pub mod custom_probe;
+pub mod edit_host;
 pub mod profiles;
 pub mod receipts;
 pub mod responses_transport;
@@ -15,6 +16,10 @@ pub use credentials::{
     MemoryHarnessCredentialResolver, RedactedSecret,
 };
 pub use custom_probe::{ProbeOutcome, ProbePolicy, ProbeStatus, probe_custom_endpoint};
+pub use edit_host::{
+    ApprovalDecision, ApprovedEditHostPort, EditApprovalGate, EditError, EditGrantBinding,
+    EditGrantToken, revert_approved_edit, sha256_hex,
+};
 pub use profiles::{ProfileError, ProviderProfileRegistry};
 pub use receipts::{StepReceiptCoordinator, canonical_request_digest, redact_and_bound_result};
 pub use responses_transport::{OpenAiResponsesTransport, ResponsesTransportError};
