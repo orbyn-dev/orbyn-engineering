@@ -43,7 +43,7 @@ test("a dropped stream shows reconnecting and loses nothing", async ({ page }) =
   await page.route(new URL("/api/threads/t-empty/events", page.url()).href, (route) =>
     route.fulfill({ status: 503 }), { times: 2 });
   await page.evaluate(() => fetch("/__mock/drop-streams"));
-  const banner = page.getByRole("status").filter({ hasText: "Can’t reach the Orbyn service" });
+  const banner = page.getByRole("status").filter({ hasText: "Can’t reach Orbyn." });
   await expect(banner).toBeVisible();
   await expect(stop).toBeHidden({ timeout: 16_000 });
   await expect(banner).toBeHidden();
@@ -73,7 +73,7 @@ test("narrow layout is one surface with a way back", async ({ page }) => {
   await expect(context.getByRole("group", { name: "Thread details" })).toBeVisible();
   await openTabs(page, ["Changes"]);
   await expect(page.getByRole("tablist", { name: "Panel tabs" })).toBeVisible();
-  await page.getByRole("button", { name: "Back to thread" }).click();
+  await page.getByRole("button", { name: "Close side panel" }).click();
   await page.getByRole("button", { name: "Show sidebar" }).click();
   await expect(page.getByRole("navigation", { name: "Workspace" })).toBeVisible();
 });
@@ -325,13 +325,13 @@ test("usage opens through Settings search even when Account is unavailable", asy
   await expect(page.getByRole("link", { name: "Account", exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("searchbox", { name: "Search settings" }).fill("usage");
-  await page.getByRole("link", { name: "Usage", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Usage", exact: true }).click();
   const usage = page.getByRole("region", { name: "Usage" });
   await expect(usage.getByRole("heading", { name: "Daily processed tokens" })).toBeVisible();
-  await usage.getByRole("tab", { name: "Usage" }).focus();
-  await page.keyboard.press("ArrowRight");
+  await usage.getByRole("tab", { name: "Tokens" }).focus();
+  await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowRight");
   await expect(usage.getByRole("tab", { name: "Limits" })).toHaveAttribute("aria-selected", "true");
-  await expect(usage.getByText("Subscription window")).toBeVisible();
+  await expect(usage.getByRole("heading", { name: "Usage · Limits" })).toBeVisible();
   await expect(usage.getByText("Codex is signed out. Sign in with the CLI, then check again.")).toBeVisible();
   await expect(usage.getByRole("meter")).toHaveCount(0);
   await page.keyboard.press("t");
@@ -462,17 +462,17 @@ test("the side panel starts with no tab, offers four choices, and the + opens a 
   await expect(page.locator(".panel-empty").getByRole("button")).toHaveText(["Changes", "Terminal", "Browser", "Activity"]);
   await expect(page.getByRole("button", { name: "Tab menu" })).toHaveCount(0);
   await page.getByRole("button", { name: "Open a tab" }).click();
-  // The launcher lists primary tabs and Open file first, then secondary tabs and Devices.
+  // The launcher lists the 8 built-in tabs in the merged order first, then Open file….
   // Shortcuts, hints and pills follow each name, so match the name at the start of the row.
   await expect(page.getByRole("menuitem")).toHaveText([
     /^Changes/,
-    /^Open file/,
     /^Terminal/,
     /^Browser/,
     /^Review/,
     /^Activity/,
     /^Tools/,
     /^Devices/,
+    /^Open file/,
   ]);
   await page.getByRole("menuitem", { name: "Browser" }).click();
   await expect(page.getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true");

@@ -5,7 +5,7 @@ import { captureFocusReturn } from "../../ui/focusReturn";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../api/types";
 import { SESSION_TAB, isBotTab, isDynamicTab, isFileTab, isSessionTab, parseBotTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
-import { Button, IconButton } from "../../ui/controls";
+import { IconButton } from "../../ui/controls";
 import type { ActivitySections } from "./activity/ActivityPanel";
 import { PanelBody } from "./PanelBody";
 import { EditorTitleExtras } from "./editor/EditorTitleExtras";
@@ -309,25 +309,25 @@ export function PanelHost({
       shortcut: formatShortcut(commandShortcut(keymap.data?.rules, "filePicker.toggle") ?? ""),
       onSelect: () => useUi.getState().setPalette("files"),
     };
-    const primaryItems = [
-      launcherItem("diff"),
-      openFileItem,
-      ...PRIMARY_TAB_IDS.filter((id) => id !== "diff").map(launcherItem),
+    // The 8 built-in tabs stay in the merged order; Session, Open file and Reset tab order follow them.
+    const builtIns = [
+      ...PRIMARY_TAB_IDS.map(launcherItem),
+      ...SECONDARY_ORDER.map(launcherItem),
+      ...(crewPreview ? [launcherItem("crew")] : []),
+      ...devicesItem,
     ].filter((item): item is MenuItem => item !== null);
-    const secondaryItems = [
-      ...SECONDARY_ORDER.map(launcherItem).filter((item): item is MenuItem => item !== null),
+    const extras: MenuItem[] = [
       ...(crewPreview ? [markOpen(SESSION_TAB, {
         label: "Session",
         icon: <ListChecks size={14} aria-hidden />,
         onSelect: () => reopenTab(SESSION_TAB),
       })] : []),
-      ...devicesItem,
-      ...(crewPreview ? [launcherItem("crew")].filter((item): item is MenuItem => item !== null) : []),
-    ].map((item, at) => (at === 0 ? { ...item, separatorBefore: true } : item));
+      openFileItem,
+    ].map((item, at) => (at === 0 && builtIns.length > 0 ? { ...item, separatorBefore: true } : item));
     const reset: MenuItem = { label: "Reset tab order", icon: <RefreshCw size={14} aria-hidden />, separatorBefore: true, onSelect: resetTabs };
     return [
-      ...primaryItems,
-      ...secondaryItems,
+      ...builtIns,
+      ...extras,
       ...(orderChanged(order) ? [reset] : []),
     ];
   }, [rowIds, tab, phone, devices, keymap.data?.rules, gitless, crewPreview, order, reopenTab, resetTabs]);
@@ -462,18 +462,6 @@ export function PanelHost({
         style={mode !== "sheet" && !maximized && !readingDrawer ? { width: width ?? PANEL_DEFAULT, "--panel-request": `${width ?? PANEL_DEFAULT}px` } as CSSProperties : undefined}
       >
       {mode === "sheet" || maximized || readingDrawer ? null : <PanelResizer key={mode} />}
-      {mode === "sheet" ? (
-        <header className="drawer-head">
-          <Button small onClick={onReturn}>
-            Back to thread
-          </Button>
-          <span className="end">
-            <IconButton label="Close side panel" onClick={onReturn}>
-              <X size={16} aria-hidden />
-            </IconButton>
-          </span>
-        </header>
-      ) : null}
       <PanelTabBar
         stripRef={strip}
         listRef={list}
@@ -504,7 +492,7 @@ export function PanelHost({
         onTogglePlus={(rect) => setPlusMenu(plusMenu ? null : { x: rect.right - 200, y: rect.bottom + 4 })}
         endControls={
           <>
-            {tab !== null ? (
+            {tab !== null && mode !== "sheet" ? (
               <IconButton
                 label="Tab menu"
                 pressed={tabMenu !== null}
@@ -517,7 +505,11 @@ export function PanelHost({
                 <MoreHorizontal size={14} aria-hidden />
               </IconButton>
             ) : null}
-            {mode === "sheet" ? null : (
+            {mode === "sheet" ? (
+              <IconButton label="Close side panel" onClick={onReturn}>
+                <X size={14} aria-hidden />
+              </IconButton>
+            ) : (
               <>
                 <IconButton label={maximized ? "Restore" : "Maximise panel"} onClick={onToggleMaximize}>
                   {maximized ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
@@ -537,7 +529,7 @@ export function PanelHost({
           {lockedTab ? null : <EditorTitleExtras threadId={thread.id} tabId={tab} onSave={() => { const own = sessionOfTab(useEditorSessions.getState().sessions, thread.id, cwd, tab); return own ? saveSession(own.key) : undefined; }} />}
         </div>
       ) : null}
-      <Presence>{plusMenu ? <Menu x={plusMenu.x} y={plusMenu.y} label="Open a tab" items={launcher} onClose={() => setPlusMenu(null)} /> : null}</Presence>
+      <Presence>{plusMenu ? <Menu x={plusMenu.x} y={plusMenu.y} label="Open a tab" heading="Open a tab" items={launcher} onClose={() => setPlusMenu(null)} /> : null}</Presence>
       <Presence>{moreMenu ? <Menu x={moreMenu.x} y={moreMenu.y} label="More tabs" items={hiddenTabs} onClose={() => setMoreMenu(null)} /> : null}</Presence>
       <Presence>{tabMenu ? <Menu x={tabMenu.x} y={tabMenu.y} label="Tab menu" items={menuItems} onClose={() => setTabMenu(null)} /> : null}</Presence>
       <div className="context-body" data-connection={kind ?? undefined}>

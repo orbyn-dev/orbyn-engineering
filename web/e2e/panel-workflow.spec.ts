@@ -147,7 +147,7 @@ for (const [mode, width] of [["overlay", 1000], ["sheet", 390]] as const) {
     await expect(plus).toBeFocused();
     if (mode === "sheet") {
       await expect(panel(page).getByRole("separator", { name: "Resize panel" })).toHaveCount(0);
-      await panel(page).getByRole("button", { name: "Back to thread" }).press("Enter");
+      await panel(page).getByRole("button", { name: "Close side panel" }).press("Enter");
     } else {
       await page.keyboard.press("Escape");
     }

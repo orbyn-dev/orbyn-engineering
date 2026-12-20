@@ -104,7 +104,7 @@ saw no harness launch of an installed Chrome. The shell needs `--in-process-gpu`
 | Layout | Per-thread restore | Live and source: open state, active surface, surfaces and maximize per thread in one saved store, width per thread in its own key, terminal per thread in another, thread details per thread; all survive reload | Match, Real: three threads and a reload | One saved record per thread, capped at 200 |
 | Layout | Draft to thread | Source: a draft's id becomes the thread's, so its layout carries | Match, Real | Next draft starts fresh |
 | Layout | Pane width | Live: 360 default, resized per thread | Match, Real; double-click resets | Default follows the window, as measured before |
-| Layout | Narrow | Source: right panel becomes a sheet at 980 and under | Replaces the thread with Back to thread | Own shape below the wide breakpoint |
+| Layout | Narrow | Source: right panel becomes a sheet at 980 and under | Replaces the thread; Close side panel in the strip returns | Own shape below the wide breakpoint |
 | Layout | Independent scrolling | Source: each pane scrolls alone | Real at both ends, parked and during a run: details, Diff, Files, Terminal, Browser, sidebar | The cause was absolute children, such as sr-only text, escaping the transcript and giving `.main` something to scroll |
 | Layout | Side chat | Source: /side, /btw, + menu, tab with own composer, Bring back, Delete, listed in details | Match, Real | Launcher instead of the + menu; one open at a time |
 | Layout | Motion | Live: panel duration setting, 0 by default | Match | Restoring a thread does not animate at 0 |
