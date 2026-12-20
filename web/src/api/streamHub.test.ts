@@ -293,6 +293,33 @@ describe("the window's single event stream", () => {
     }
   });
 
+  it("lets a follow opt out of standalone streams when the shared stream is saturated", async () => {
+    standIn({ stream: 429 });
+    const legacy = trackFallback();
+    const a = sink({ fallbackOnLimit: false });
+    const stop = followTopic("voice", a.value, legacy.start);
+    await settle();
+    expect(a.closed).toEqual(["rate_limited"]);
+    expect(legacy.starts()).toBe(0);
+    stop();
+  });
+
+  it.each([
+    [400, "That topic is not valid.", true],
+    [400, "Too many topics.", false],
+    [429, "That topic is not valid.", false],
+    [403, "Forbidden", false],
+  ] as const)("distinguishes unsupported topics from a %i refusal (%s)", async (status, message, unsupported) => {
+    standIn({ subscribe: () => new Response(JSON.stringify({ message }), { status }) });
+    const unsupportedTopic = vi.fn();
+    const a = sink({ unsupportedTopic });
+    const stop = followTopic("voice", a.value, noopFallback);
+    await settle();
+    expect(unsupportedTopic).toHaveBeenCalledTimes(unsupported ? 1 : 0);
+    expect(a.closed).toHaveLength(unsupported ? 0 : 1);
+    stop();
+  });
+
   it("ends only the follow whose subscribe was refused, and leaves the stream and the other follows alone", async () => {
     const service = standIn({
       subscribe: (body) =>

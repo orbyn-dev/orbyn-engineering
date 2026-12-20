@@ -1,5 +1,6 @@
 import { bridge } from "../../../api/bridge";
 import { ApiFailure, api } from "../../../api/client";
+import { followTopic } from "../../../api/streamHub";
 import type {
   ComputerUseConfig,
   VoiceConfig,
@@ -372,22 +373,44 @@ export function subscribeNativeVoiceTranscripts(
   };
 }
 
-/** Subscribes to both the HTTP voice SSE stream and optional Tauri native transcript events. */
+/** Share the window stream, keeping the standalone route for services without the voice topic. */
 export function subscribeVoiceEvents(callbacks: VoiceStreamCallbacks): () => void {
-  let stopStream: (() => void) | null = null;
-  if (typeof api.subscribeVoiceStream === "function") {
-    stopStream = api.subscribeVoiceStream({
-      onStatus: callbacks.onStatus,
-      onTranscript: callbacks.onTranscript,
-      onError: callbacks.onError,
-      onClose: callbacks.onClose,
-    });
-  }
+  let stopped = false;
+  let stopLegacy: (() => void) | undefined;
+  const stopStream = followTopic(
+    "voice",
+    {
+      status: () => undefined,
+      frames: (frames) => {
+        for (const frame of frames) {
+          if (stopped) return;
+          if (!isRecord(frame)) continue;
+          if (frame.kind === "status") {
+            const status = parseVoiceStatus(frame.event);
+            if (status) callbacks.onStatus?.(status);
+          } else if (frame.kind === "transcript") {
+            const transcript = parseTranscriptEvent(frame.event);
+            if (transcript) callbacks.onTranscript?.(transcript);
+          }
+        }
+      },
+      fallbackOnLimit: false,
+      unsupportedTopic: () => {
+        if (!stopped) stopLegacy = api.subscribeVoiceStream(callbacks);
+      },
+      closed: (reason) => {
+        if (!stopped) callbacks.onError?.(new Error(`Voice stream closed (${reason})`));
+      },
+    },
+    () => api.subscribeVoiceStream(callbacks),
+  );
   const stopNative = subscribeNativeVoiceTranscripts((event) => {
     callbacks.onTranscript?.(event);
   });
   return () => {
-    stopStream?.();
+    stopped = true;
+    stopStream();
+    stopLegacy?.();
     stopNative();
   };
 }

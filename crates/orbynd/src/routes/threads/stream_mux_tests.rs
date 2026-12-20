@@ -466,3 +466,114 @@ async fn engine_host_topic_sends_the_list_first_then_each_change_including_a_res
     assert!(counted < wait);
     core.engines.host_shutdown().await;
 }
+
+#[tokio::test]
+async fn voice_topic_rejects_remote_subscriptions_and_sends_local_status_first() {
+    use axum::response::IntoResponse;
+    use orbyn_core::plugins::voice::VoiceStartRequest;
+    use orbyn_voice::asr::FakeAsrBackend;
+    use orbyn_voice::audio::FakeAudioSource;
+    use orbyn_voice::vad::EnergyVad;
+
+    let folder = crate::routes::fixture::TempDir::new("stream-mux-voice");
+    let core = Arc::new(
+        Core::open(orbyn_core::CoreConfig::new(
+            folder.path().join("data"),
+            "http://127.0.0.1:1".into(),
+        ))
+        .unwrap(),
+    );
+    let access = Arc::new(crate::Access::new("token", vec![], None));
+    let mut state = AppState::new(core.clone(), access, true, None);
+    let mut headers = HeaderMap::new();
+    headers.insert("authorization", "Bearer token".parse().unwrap());
+    let (id, mut rx, _lease) = state.access.streams.open("bearer").unwrap();
+    let follow = |state, stream_id| {
+        subscribe(
+            State(state),
+            Path(stream_id),
+            headers.clone(),
+            ApiJson(Subscribe {
+                topic: "voice".into(),
+                last_seq: None,
+                epoch: None,
+            }),
+        )
+    };
+    let denied = follow(state.clone(), id.clone()).await.into_response();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert!(rx.try_recv().is_err());
+    state.remote = false;
+    let accepted = follow(state.clone(), id.clone()).await.into_response();
+    assert_eq!(accepted.status(), StatusCode::NO_CONTENT);
+    let first = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.topic, "voice");
+    let Body::Event(value) = first.body else {
+        panic!("expected voice status");
+    };
+    assert_eq!(
+        value,
+        json!({"kind": "status", "event": core.voice_status().unwrap()})
+    );
+
+    // An unsubscribed window must not receive the next session's transcripts.
+    let (other, mut detached, _other_lease) = state.access.streams.open("bearer").unwrap();
+    let joined = follow(state.clone(), other.clone()).await.into_response();
+    assert_eq!(joined.status(), StatusCode::NO_CONTENT);
+    let snapshot = tokio::time::timeout(Duration::from_secs(5), detached.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(snapshot.topic, "voice");
+    let removed = unsubscribe(
+        State(state),
+        Path(other),
+        headers.clone(),
+        ApiJson(Unsubscribe {
+            topic: "voice".into(),
+        }),
+    )
+    .await
+    .into_response();
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+
+    let started = core
+        .voice
+        .start_with_runtime(
+            &orbyn_contracts::VoiceConfig {
+                enabled: true,
+                ..Default::default()
+            },
+            VoiceStartRequest::default(),
+            Box::new(FakeAudioSource::speech_with_silence(160, 480, 640)),
+            Box::new(FakeAsrBackend::with_transcript("test voice")),
+            Box::new(EnergyVad::new(0.05, 320)),
+            None,
+        )
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut partial = false;
+        loop {
+            let frame = rx.recv().await.unwrap();
+            assert_eq!(frame.topic, "voice");
+            let Body::Event(value) = frame.body else {
+                panic!("expected voice transcript");
+            };
+            assert_eq!(value["kind"], "transcript");
+            let event = &value["event"];
+            assert_eq!(event["session_id"], started.session_id);
+            if event["is_final"] == true {
+                assert!(partial);
+                assert_eq!(event["text"], "test voice");
+                break;
+            }
+            partial |= event["text"].as_str().is_some_and(|text| !text.is_empty());
+        }
+    })
+    .await
+    .unwrap();
+    assert!(detached.try_recv().is_err());
+}
