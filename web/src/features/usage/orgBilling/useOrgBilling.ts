@@ -44,6 +44,12 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
+// Sync timestamps and diagnostic messages can change without replacing the account.
+function binding(connection: OrgBillingConnection) {
+  const { status, org_id, label, base_url, connected_at } = connection;
+  return JSON.stringify([status, org_id, label, base_url, connected_at]);
+}
+
 const disconnected = (provider: string): OrgBillingConnection => ({ provider, status: "disconnected" });
 
 /** Organization billing state: the overview read, per-provider reconciliation reports, and the writes that change them. */
@@ -55,7 +61,25 @@ export function useOrgBilling(): OrgBillingController {
   const [reconcileErrors, setReconcileErrors] = useState<Record<string, OrgBillingIssue>>({});
   const [reconciling, setReconciling] = useState<string[]>([]);
   const mounted = useRef(true);
-  const inFlight = useRef(new Set<string>());
+  const inFlight = useRef(new Map<string, symbol>());
+  const bindings = useRef(new Map<string, OrgBillingConnection>());
+  const overviewRead = useRef(0);
+
+  const invalidate = useCallback((provider: string) => {
+    inFlight.current.delete(provider);
+    setReconciling((current) => current.filter((entry) => entry !== provider));
+    setReports((current) => without(current, provider));
+    setReconcileErrors((current) => without(current, provider));
+  }, []);
+
+  const replaceConnection = useCallback((connection: OrgBillingConnection) => {
+    // A successful write supersedes even an overview requested before the write.
+    overviewRead.current++;
+    setLoading(false);
+    setFailure(null);
+    invalidate(connection.provider);
+    bindings.current.set(connection.provider, connection);
+  }, [invalidate]);
 
   useEffect(() => {
     mounted.current = true;
@@ -65,19 +89,26 @@ export function useOrgBilling(): OrgBillingController {
   }, []);
 
   const load = useCallback(async () => {
+    const read = ++overviewRead.current;
     setLoading(true);
     setFailure(null);
     try {
       const next = await api.orgBilling();
-      if (!mounted.current) return;
+      if (!mounted.current || read !== overviewRead.current) return;
+      const nextBindings = new Map(next.connections.map((entry) => [entry.provider, entry]));
+      for (const [provider, previous] of bindings.current) {
+        const updated = nextBindings.get(provider);
+        if (!updated || binding(updated) !== binding(previous)) invalidate(provider);
+      }
+      bindings.current = nextBindings;
       setOverview(next);
     } catch (caught) {
-      if (!mounted.current) return;
+      if (!mounted.current || read !== overviewRead.current) return;
       setFailure(toFailure(caught));
     } finally {
-      if (mounted.current) setLoading(false);
+      if (mounted.current && read === overviewRead.current) setLoading(false);
     }
-  }, []);
+  }, [invalidate]);
 
   useEffect(() => {
     void load();
@@ -85,15 +116,29 @@ export function useOrgBilling(): OrgBillingController {
 
   const reconcile = useCallback(async (provider: string) => {
     if (inFlight.current.has(provider)) return;
-    inFlight.current.add(provider);
+    const request = Symbol();
+    inFlight.current.set(provider, request);
+    const ownsRequest = () => mounted.current && inFlight.current.get(provider) === request;
     setReconciling((current) => (current.includes(provider) ? current : [...current, provider]));
     setReconcileErrors((current) => without(current, provider));
     try {
       const report = await api.orgBillingReconcile(provider);
-      if (!mounted.current) return;
+      if (!ownsRequest()) return;
+      const expectedOrg = bindings.current.get(provider)?.org_id;
+      if (expectedOrg && report.org_id && expectedOrg !== report.org_id) {
+        setReports((current) => without(current, provider));
+        setReconcileErrors((current) => ({
+          ...current,
+          [provider]: {
+            code: "organization_changed",
+            message: "Organization changed. Retry to refresh the connection.",
+          },
+        }));
+        return;
+      }
       setReports((current) => ({ ...current, [provider]: report }));
     } catch (caught) {
-      if (!mounted.current) return;
+      if (!ownsRequest()) return;
       const issue = toFailure(caught);
       if (issue.code === "not_connected") {
         setReports((current) => without(current, provider));
@@ -112,39 +157,38 @@ export function useOrgBilling(): OrgBillingController {
         setReconcileErrors((current) => ({ ...current, [provider]: { code: issue.code, message: issue.message } }));
       }
     } finally {
-      inFlight.current.delete(provider);
-      if (mounted.current) setReconciling((current) => current.filter((entry) => entry !== provider));
+      if (ownsRequest()) {
+        inFlight.current.delete(provider);
+        setReconciling((current) => current.filter((entry) => entry !== provider));
+      }
     }
   }, []);
 
   const connect = useCallback(async (provider: string, request: OrgBillingConnectRequest) => {
     const connection = await api.orgBillingConnect(provider, request);
     if (mounted.current) {
-      setFailure(null);
+      replaceConnection(connection);
       setOverview((current) => current ? {
         ...current,
         connections: current.connections.some((entry) => entry.provider === provider)
           ? current.connections.map((entry) => (entry.provider === provider ? connection : entry))
           : [...current.connections, connection],
       } : current);
-      setReports((current) => without(current, provider));
-      setReconcileErrors((current) => without(current, provider));
+      void reconcile(provider);
     }
-    void reconcile(provider);
     return connection;
-  }, [reconcile]);
+  }, [reconcile, replaceConnection]);
 
   const disconnect = useCallback(async (provider: string) => {
     const response = await api.orgBillingDisconnect(provider);
     if (!response.disconnected) throw new Error("Organization billing is still connected. Try again.");
     if (!mounted.current) return;
-    setReports((current) => without(current, provider));
-    setReconcileErrors((current) => without(current, provider));
+    replaceConnection(disconnected(provider));
     setOverview((current) => current ? {
       ...current,
       connections: current.connections.map((entry) => (entry.provider === provider ? disconnected(provider) : entry)),
     } : current);
-  }, []);
+  }, [replaceConnection]);
 
   // A connected provider shown for the first time reconciles itself once; a failure waits for Retry.
   useEffect(() => {
@@ -168,6 +212,9 @@ export function useOrgBilling(): OrgBillingController {
     load,
     connect,
     disconnect,
-    reconcile,
+    // Only a confirmed binding change restarts reconciliation after an ID mismatch.
+    reconcile: (provider) => reconcileErrors[provider]?.code === "organization_changed"
+      ? load()
+      : reconcile(provider),
   };
 }
