@@ -113,7 +113,12 @@ test("20 simultaneous faces react once with transform and opacity only and zero 
 
 test("offscreen faces do no animation work and never replay the gesture when scrolled into view", async ({ page }) => {
   await openPreview(page);
-  await page.evaluate(() => window.scrollTo(0, 0));
+  // The style picker can fill the initial viewport. Keep a real replay target visible.
+  const example = page.locator('.bfp-react [data-variant="subtle"] .bf-root').first();
+  await example.scrollIntoViewIfNeeded();
+  await expect(example).toBeInViewport();
+  await expect(example).not.toHaveAttribute("data-offscreen");
+  await expect(page.locator("[data-bot-load-face] .bf-root[data-offscreen]")).toHaveCount(20);
   const loadTop = await page.locator('.bfp-load').evaluate((node) => node.getBoundingClientRect().top);
   expect(loadTop).toBeGreaterThan(800);
   await page.evaluate(() => {
