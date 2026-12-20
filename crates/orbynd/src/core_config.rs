@@ -41,6 +41,7 @@ pub(crate) fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConf
         codex_program: std::env::var("ORBYN_CODEX_BIN").unwrap_or(defaults.codex_program),
         codex_sandbox: sandbox,
         claude_task_tools: env_flag("ORBYN_CLAUDE_TASK_TOOLS"),
+        harness_scripted_test: env_flag("ORBYN_HARNESS_SCRIPTED_TEST"),
         lookup_latest: !env_flag("ORBYN_OFFLINE"),
         update_timeout: defaults.update_timeout,
         known_engine_ids: known_engine_ids(std::env::var_os("ORBYN_KNOWN_ENGINE_IDS").as_deref())?,

@@ -2624,6 +2624,7 @@ dependencies = [
  "orbyn-crew",
  "orbyn-device-client",
  "orbyn-devices",
+ "orbyn-harness",
  "orbyn-host",
  "orbyn-issues",
  "orbyn-redaction",

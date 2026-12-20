@@ -11,6 +11,7 @@ mod engine_deepseek_modes;
 mod engine_fx_modes;
 mod engine_named_acp;
 mod engines;
+mod harness_scripted;
 mod mcp_apps;
 mod scripted_engines;
 mod tools;
