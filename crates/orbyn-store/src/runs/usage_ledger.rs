@@ -434,9 +434,7 @@ pub fn resolve_effective(rows: Vec<StoredUsageRequest>) -> Vec<StoredUsageReques
         .filter(|row| row.semantics == "replacement")
         .filter_map(|row| row.replaces_key.clone())
         .collect();
-    // A cumulative snapshot is a running total, not a new billable request: keep the latest
-    // row of each (account, harness, session, attempt, operation) group. Rows with a sequence
-    // order by (sequence, id); a later snapshot with the same sequence still wins by id.
+    // Keep session, run and row identities distinct even when their values coincide.
     let mut cumulative: BTreeMap<(String, String, String, u32, String), usize> = BTreeMap::new();
     for (index, row) in rows.iter().enumerate() {
         if row.semantics != "cumulative" {
@@ -445,7 +443,11 @@ pub fn resolve_effective(rows: Vec<StoredUsageRequest>) -> Vec<StoredUsageReques
         let key = (
             row.account.clone(),
             row.harness.clone(),
-            row.session.clone().unwrap_or_default(),
+            match (row.session.as_deref(), row.run.as_deref()) {
+                (Some(session), _) if !session.trim().is_empty() => format!("session:{session}"),
+                (_, Some(run)) if !run.trim().is_empty() => format!("run:{run}"),
+                _ => format!("row:{}", row.id),
+            },
             row.attempt,
             row.operation.clone(),
         );

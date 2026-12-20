@@ -21,6 +21,11 @@ fn page_limit(limit: usize) -> i64 {
 }
 
 pub(crate) fn effective_page_sql() -> String {
+    // SQLite trim defaults to ASCII space. Match Rust str::trim for the presence
+    // check only, preserving exact opaque identifiers for indexed comparisons.
+    const SPACE: &str = "char(9,10,11,12,13,32,133,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288)";
+    // Separate lookups let SQLite seek by run when the session is missing,
+    // instead of scanning all sessionless readings for each candidate.
     format!(
         "SELECT {COLUMNS} FROM usage_requests u
          WHERE (?1 IS NULL OR u.day >= ?1)
@@ -33,7 +38,8 @@ pub(crate) fn effective_page_sql() -> String {
            )
            AND (
                u.semantics != 'cumulative'
-               OR u.id = (
+               OR u.id = CASE
+                 WHEN trim(u.session, {SPACE}) != '' THEN (
                    SELECT MAX(c.id) FROM usage_requests c
                    WHERE c.semantics = 'cumulative'
                      AND (?1 IS NULL OR c.day >= ?1)
@@ -42,7 +48,20 @@ pub(crate) fn effective_page_sql() -> String {
                      AND COALESCE(c.session, '') = COALESCE(u.session, '')
                      AND c.attempt = u.attempt
                      AND c.operation = u.operation
-               )
+                 )
+                 WHEN trim(u.run, {SPACE}) != '' THEN (
+                   SELECT MAX(c.id) FROM usage_requests c INDEXED BY usage_requests_by_run
+                   WHERE c.run = u.run
+                     AND c.semantics = 'cumulative'
+                     AND (?1 IS NULL OR c.day >= ?1)
+                     AND c.account = u.account
+                     AND c.harness = u.harness
+                     AND COALESCE(trim(c.session, {SPACE}), '') = ''
+                     AND c.attempt = u.attempt
+                     AND c.operation = u.operation
+                 )
+                 ELSE u.id
+               END
            )
          ORDER BY u.id ASC LIMIT ?3"
     )
@@ -88,7 +107,8 @@ impl Store {
 
     /// One bounded page of effective request rows: replacement corrections supersede the
     /// rows they name and cumulative snapshots keep the latest row per
-    /// `(account, harness, session, attempt, operation)`, matching `resolve_effective`.
+    /// account, harness, session, attempt and operation. Without a session, group
+    /// within a run only. Without either identity, retain each individual row.
     pub fn effective_usage_requests_page(
         &self,
         since: Option<&str>,
