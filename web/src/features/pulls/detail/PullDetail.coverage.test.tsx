@@ -483,3 +483,107 @@ it("keeps the warm summary formatted but mounts no actions or media before valid
   expect(screen.getByText("Verified description")).toBeVisible();
   expect(screen.getByRole("button", { name: "Edit description" })).toBeEnabled();
 });
+
+it.each(["extras", "viewer", "detail"] as const)("reserves the warm review banner when %s arrives first", async (first) => {
+  const pull = detail({}, { reviewers: ["me"] });
+  server.details = { details: [{ project_id: "p", number: 142, comment_count: 2, requested_reviewers: [{ name: "me", kind: "user" }] }], paused: [] };
+  await show(pull);
+  expect(screen.getByText("Your review is requested")).toBeVisible();
+  cleanup();
+  const reads = {
+    detail: server.defer("GET", "/api/projects/p/pulls/142"),
+    viewer: server.defer("GET", "/api/forges"),
+    extras: server.defer("POST", "/api/pulls/details"),
+  };
+  const answers = { detail: pull, viewer: server.forges, extras: server.details };
+  await show(pull);
+  const waiting = () => {
+    expect(screen.getByRole("tab", { name: "Conversation · 2" })).toBeVisible();
+    const banner = document.querySelector(".pulls-banner");
+    expect(banner).toHaveTextContent("Checking for updates…");
+    expect(banner?.querySelector("button")).toBeNull();
+    expect(screen.queryByText("Your review is requested")).toBeNull();
+  };
+  waiting();
+  const last = first === "extras" ? "viewer" : "extras";
+  for (const key of [first, first === "detail" ? "viewer" : "detail", last] as const) {
+    await act(async () => reads[key].resolveJson(answers[key]));
+    await flush();
+    if (key !== last) waiting();
+  }
+  expect(screen.getByText("Your review is requested")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+});
+
+it.each(["negative", "failed", "ordinary", "another reviewer", "offline"] as const)("releases the review slot for a %s reviewer read", async (result) => {
+  const reviewers = result === "ordinary" ? [] : [result === "another reviewer" ? "sam" : "me"];
+  const pull = detail({}, { reviewers });
+  server.details = { details: [{ project_id: "p", number: 142, requested_reviewers: reviewers.map((name) => ({ name, kind: "user" })) }], paused: [] };
+  await show(pull);
+  cleanup();
+  const extras = server.defer("POST", "/api/pulls/details");
+  await show(pull);
+  if (result === "offline") {
+    act(() => useConnection.setState({ offline: true }));
+    expect(document.querySelectorAll(".pulls-banner")).toHaveLength(1);
+    expect(screen.getByText(/You’re offline/)).toBeVisible();
+    expect(screen.queryByText("Checking for updates…")).toBeNull();
+    act(() => useConnection.setState({ offline: false }));
+  }
+  expect(document.querySelector(".pulls-banner") !== null).toBe(result !== "ordinary" && result !== "another reviewer");
+  await act(async () => result === "failed" ? extras.fail(503, "failed", "Timeout") : extras.resolveJson({ details: [], paused: [] }));
+  await flush();
+  expect(document.querySelector(".pulls-banner")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+});
+
+it("does not reserve someone else's review while the viewer reloads", async () => {
+  const pull = detail({}, { reviewers: ["sam"] });
+  server.details = { details: [{ project_id: "p", number: 142, requested_reviewers: [{ name: "sam", kind: "user" }] }], paused: [] };
+  await show(pull);
+  cleanup();
+  const fresh = server.defer("GET", "/api/projects/p/pulls/142");
+  const extras = server.defer("POST", "/api/pulls/details");
+  const viewer = server.defer("GET", "/api/forges");
+  await show(pull);
+  expect(document.querySelector(".pulls-banner")).toBeNull();
+  await act(async () => fresh.resolveJson(pull));
+  expect(document.querySelector(".pulls-banner")).toBeNull();
+  await act(async () => extras.resolveJson(server.details));
+  expect(document.querySelector(".pulls-banner")).toBeNull();
+  await act(async () => viewer.resolveJson(server.forges));
+  expect(document.querySelector(".pulls-banner")).toBeNull();
+});
+
+it.each(["held", "settled"])("drops %s review data when the head changes with the same timestamp", async (previous) => {
+  const pull = detail({}, { reviewers: ["me"] });
+  server.details = { details: [{ project_id: "p", number: 142, comment_count: 7, requested_reviewers: [{ name: "me", kind: "user" }] }], paused: [] };
+  await show(pull);
+  cleanup();
+  const fresh = server.defer("GET", "/api/projects/p/pulls/142");
+  const old = previous === "held" ? server.defer("POST", "/api/pulls/details", { once: true }) : null;
+  await show(pull);
+  const extras = server.defer("POST", "/api/pulls/details", { once: true });
+  server.detail = { ...pull, head_sha: "changed", reviewers: [] };
+  await act(async () => fresh.resolveJson(server.detail));
+  await flush();
+  expect(screen.queryByText("Your review is requested")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(screen.getByRole("tab", { name: "Conversation" })).toBeVisible();
+  expect(server.lastCall("POST", "/api/pulls/details")?.body).toMatchObject({ fresh: true });
+  await act(async () => old?.resolveJson(server.details));
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  await act(async () => extras.fail(503, "failed", "Timeout"));
+  const stop = startDataRefresh();
+  try {
+    const count = server.calls("POST", "/api/pulls/details").length;
+    server.details = { details: [], paused: [] };
+    act(() => dataChanged("pull:p:142"));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(COALESCE_MS)));
+    expect(server.calls("POST", "/api/pulls/details")).toHaveLength(count + 1);
+    expect(server.lastCall("POST", "/api/pulls/details")?.body).toMatchObject({ fresh: true });
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  } finally {
+    stop();
+  }
+});

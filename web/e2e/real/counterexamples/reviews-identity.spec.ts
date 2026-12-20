@@ -12,11 +12,11 @@
  * remain; the final state is correct), two legitimate slow-loading modes (blank panel; previous
  * item clearly labelled), and an empty page control.
  *
- * Every test compares a conventional, auto-retrying final-state check with the frame-aware
+ * Identity tests compare a conventional, auto-retrying final-state check with the frame-aware
  * judgement over the full sample array. Evidence JSON + screenshots are written to
  * `web/test-results/phase1/` (copied to `output/crew-counterexamples/evidence/phase1/`).
  */
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { markFrameObserver, resetFrameObserver, snapshotFrameObserver, stopFrameObserver } from "./observer";
 import { judgeIdentity } from "./identityRule";
@@ -37,6 +37,7 @@ import {
 import { startProject, type Service } from "../service";
 import {
   EVIDENCE_DIR,
+  VIEWPORT,
   REVIEWS_FIXTURE,
   expectFramesMatch,
   expectWarmSwitch,
@@ -141,24 +142,68 @@ test.describe("real Reviews page", () => {
     expectSettledSample(observed.samples[observed.samples.length - 1], NEW_ITEM);
   });
 
-  test("warm kept reviews and out-of-order replies keep identity on every frame", async ({ page }, testInfo) => {
-    const scenario = REVIEWS_FIXTURE_ID + " / warm out-of-order";
-    await installObserver(page, scenario);
+  async function warmPair(page: Page) {
     // Visit both reviews once so both are kept for a revisit (the app keeps the last good answer per key).
     await page.goto(service.page + "#/pulls/" + encodeURIComponent(projectId) + "/" + OLD_ITEM.number);
     await expect(page.locator("article.pull-page .pull-summary")).toContainText(OLD_ITEM.body);
     await expect(page.locator('article.pull-page a[href$="/pull/' + OLD_ITEM.number + '"]').first()).toBeVisible();
+    await expect(page.locator("article.pull-page .pulls-banner").getByText("Your review is requested")).toBeVisible();
     await page.getByRole("option", { name: new RegExp(NEW_ITEM.title) }).click();
     await expect(page.locator("article.pull-page .pull-summary")).toContainText(NEW_ITEM.body);
     await expect(page.locator('article.pull-page a[href$="/pull/' + NEW_ITEM.number + '"]').first()).toBeVisible();
-    const summaryBounds = () => page.locator("article.pull-page").evaluate((root) =>
-      [".pull-page-tabbar", ".pull-summary .md > p"].map((selector) => {
-        const element = root.querySelector(selector);
-        if (!element) throw new Error("Missing review element: " + selector);
-        const { x, y, width, height } = element.getBoundingClientRect();
-        return { x, y, width, height };
-      }),
-    );
+    await expect(page.locator("article.pull-page .pulls-banner").getByText("Your review is requested")).toBeVisible();
+  }
+
+  const summaryBounds = (page: Page) => page.locator("article.pull-page").evaluate((root) =>
+    [".pull-page-tabbar", ".pull-summary .md > p"].map((selector) => {
+      const element = root.querySelector(selector);
+      if (!element) throw new Error("Missing review element: " + selector);
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return { x, y, width, height };
+    }),
+  );
+
+  test("warm review keeps its position while reviewer metadata arrives", async ({ page }) => {
+    await page.setViewportSize(VIEWPORT);
+    await warmPair(page);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let arrived!: () => void;
+    const held = new Promise<void>((resolve) => { arrived = resolve; });
+    await page.route("**/api/pulls/details", async (route) => {
+      const { pulls } = route.request().postDataJSON() as { pulls: { project_id: string; number: number }[] };
+      if (pulls.some((pull) => pull.project_id === projectId && pull.number === Number(OLD_ITEM.number))) {
+        arrived();
+        await gate;
+      }
+      await route.continue();
+    });
+    const article = page.locator("article.pull-page");
+    let before: Awaited<ReturnType<typeof summaryBounds>>;
+    try {
+      await page.getByRole("option", { name: new RegExp(OLD_ITEM.title) }).click();
+      await held;
+      await expect(article.locator('a[href$="/pull/' + OLD_ITEM.number + '"]').first()).toBeVisible();
+      await expect(article.locator(".pull-summary")).toContainText(OLD_ITEM.body);
+      await painted(page);
+      await expect(article.getByRole("button", { name: "Approve", exact: true, disabled: false })).toHaveCount(0);
+      await expect(article.getByText("Your review is requested")).toHaveCount(0);
+      before = await summaryBounds(page);
+    } finally {
+      release();
+    }
+    await expect(article.locator(".pulls-banner").getByText("Your review is requested")).toBeVisible();
+    await painted(page);
+    const after = await summaryBounds(page);
+    for (const [index, box] of before.entries()) {
+      expect(Math.abs(box.y - after[index]!.y), index === 0 ? "tab bar shift" : "summary shift").toBeLessThanOrEqual(1);
+    }
+  });
+
+  test("warm kept reviews and out-of-order replies keep identity on every frame", async ({ page }, testInfo) => {
+    const scenario = REVIEWS_FIXTURE_ID + " / warm out-of-order";
+    await installObserver(page, scenario);
+    await warmPair(page);
     // Hold both detail reads, then revisit #41 (kept -> 'Checking for updates…') and select #42.
     const replies = await holdDetailReplies(page, [OLD_ITEM.number, NEW_ITEM.number]);
     await resetFrameObserver(page);
@@ -181,7 +226,7 @@ test.describe("real Reviews page", () => {
     await page.waitForTimeout(150);
     await expect(page.locator("article.pull-page .pull-page-tabs button:enabled")).toHaveCount(0);
     await expect(page.locator("article.pull-page .pull-summary :is(a, button, img), article.pull-page .pull-side, article.pull-page .pull-forge")).toHaveCount(0);
-    const checkingBounds = await summaryBounds();
+    const checkingBounds = await summaryBounds(page);
     await markFrameObserver(page, "release-new");
     replies.release(NEW_ITEM.number);
     await expect(page.locator("article.pull-page [role='status']")).toHaveCount(0);
@@ -196,7 +241,7 @@ test.describe("real Reviews page", () => {
     await screenshot(page, testInfo, "real-warm-final");
     const verdict = judgeIdentity(observed.samples, { target: NEW_ITEM.key, mutationBoundaries: observed.meta.mutationBoundaries });
     const loading = summariseLoading(observed.samples);
-    const verifiedBounds = await summaryBounds();
+    const verifiedBounds = await summaryBounds(page);
     await saveEvidence(testInfo, "real-warm-out-of-order", {
       scenario,
       fixture: REVIEWS_FIXTURE,
