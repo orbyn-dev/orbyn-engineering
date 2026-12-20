@@ -25,7 +25,9 @@ test.beforeEach(({ page }) => page.setViewportSize({ width: 1400, height: 900 })
 
 test("Maintenance keeps diagnostics without a Network inventory", async ({ page }) => {
   await page.goto(`${service.page}#/settings/maintenance`);
+  await settings(page).getByRole("button", { name: "Diagnostics & processes", exact: true }).click();
   await expect(settings(page).getByRole("heading", { name: "Diagnostics", exact: true })).toBeVisible();
+  await expect(settings(page).getByRole("group", { name: "Service", exact: true })).toBeVisible();
   await expect(settings(page).getByRole("heading", { name: "Network", exact: true })).toHaveCount(0);
 });
 
