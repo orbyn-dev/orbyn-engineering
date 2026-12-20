@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_ENGINE, startService, type Service } from "../e2e/real/service";
 import { browserTreeMemory, clearResources, daemonRssMb, journey, quietFrames, readResources, round, stats, twoFrames, type Journey, type Stats } from "./harness";
-import { INBOX_PLAN_MARKER, measureInboxChatWarm, seedWorkerInboxThread, verifyInboxChatRoundTrip, verifyInboxThreadSwitch, type InboxThreadSeed } from "./inboxFixture";
+import { INBOX_PLAN_MARKER, installInboxInterruption, measureInboxChatWarm, seedWorkerInboxThread, verifyInboxChatRoundTrip, verifyInboxThreadSwitch, type InboxThreadSeed } from "./inboxFixture";
 
 /**
  * Kernel pilot release UI performance matrix (maintainer harness; one candidate per run).
@@ -459,17 +459,26 @@ test("Crew Inbox <-> chat round-trip: state preservation, request dedup and timi
   }
 });
 
-test("Crew Inbox <-> chat across threads with a delayed plan response", async () => {
-  const { browser, page } = await fresh();
-  try {
-    await page.goto(service.page);
-    await expect(page.locator("li[data-thread-item]").first()).toBeVisible({ timeout: 30_000 });
-    await openThread(page, threadLong, "Kernel long thread", false);
-    report.crew_inbox_switch = await verifyInboxThreadSwitch(page, threadLong, inboxThreadSeed);
-  } finally {
-    await browser.close();
-  }
-});
+for (const reconnect of [false, true]) {
+  test(`Crew Inbox <-> chat across threads with a delayed plan response${reconnect ? " and reconnect" : ""}`, async () => {
+    const { browser, page } = await fresh();
+    try {
+      if (reconnect) {
+        // A sidebar hover starts a separate ten-second prefetch. Isolate the visible subscriber here.
+        await installInboxInterruption(page, inboxThreadSeed.thread_id);
+        await page.goto(`${service.page}#/threads/${threadLong}`);
+      } else {
+        await page.goto(service.page);
+        await expect(page.locator("li[data-thread-item]").first()).toBeVisible({ timeout: 30_000 });
+        await openThread(page, threadLong, "Kernel long thread", false);
+      }
+      report[reconnect ? "crew_inbox_reconnect" : "crew_inbox_switch"] =
+        await verifyInboxThreadSwitch(page, threadLong, inboxThreadSeed, reconnect);
+    } finally {
+      await browser.close();
+    }
+  });
+}
 
 test("large conversation history open and memory", async () => {
   test.setTimeout(1_200_000);

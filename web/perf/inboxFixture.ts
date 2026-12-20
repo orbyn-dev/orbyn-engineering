@@ -416,8 +416,31 @@ export async function measureInboxChatWarm(
   };
 }
 
+/** Let one real response finish despite cancellation, and allow the test to drop just the SSE connection. */
+export async function installInboxInterruption(page: Page, leadId: string) {
+  await page.addInitScript((lead) => {
+    const fetch = window.fetch.bind(window);
+    let first = true;
+    let stream: AbortController | undefined;
+    window.addEventListener("perf-drop-stream", () => stream?.abort());
+    window.fetch = (input, init) => {
+      const path = new URL(input instanceof Request ? input.url : String(input), location.href).pathname;
+      if (path === "/api/stream") {
+        stream = new AbortController();
+        const signal = init?.signal ? AbortSignal.any([init.signal, stream.signal]) : stream.signal;
+        return fetch(input, { ...init, signal });
+      }
+      if (first && path === `/api/threads/${lead}/session-plan` && init?.method === "GET") {
+        first = false;
+        return fetch(input, { ...init, signal: undefined });
+      }
+      return fetch(input, init);
+    };
+  }, leadId);
+}
+
 /** Leave a long conversation through the sidebar and interrupt the other thread's plan read. */
-export async function verifyInboxThreadSwitch(page: Page, longId: string, seed: InboxThreadSeed) {
+export async function verifyInboxThreadSwitch(page: Page, longId: string, seed: InboxThreadSeed, reconnect = false) {
   const transcript = page.locator(".transcript");
   const original = page.getByRole("textbox", { name: "Message Kernel long thread", exact: true });
   const other = page.getByRole("textbox", { name: `Message ${INBOX_LEAD_TITLE}`, exact: true });
@@ -428,6 +451,20 @@ export async function verifyInboxThreadSwitch(page: Page, longId: string, seed: 
   const row = page.locator(`li[data-request-id="${seed.row_id}"]`);
   await expect(row).toBeVisible({ timeout: 30_000 });
 
+  const questions = page.getByRole("group", { name: "Filter the inbox" }).getByRole("button", { name: /^Questions / });
+  const topics: { stream: string; action: string; topic: string; seq?: number }[] = [];
+  if (reconnect) {
+    await questions.click();
+    await expect(questions).toHaveAttribute("aria-pressed", "true");
+    page.on("response", (response) => {
+      const match = new URL(response.url()).pathname.match(/^\/api\/stream\/([^/]+)\/(subscribe|unsubscribe)$/);
+      if (!match || !response.ok() || response.request().method() !== "POST") return;
+      const body = response.request().postDataJSON();
+      if (body.topic === `thread:${longId}` || body.topic === `thread:${seed.thread_id}`) {
+        topics.push({ stream: match[1]!, action: match[2]!, topic: body.topic, seq: body.last_seq });
+      }
+    });
+  }
   const path = `/api/threads/${seed.thread_id}/session-plan`;
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -469,10 +506,10 @@ export async function verifyInboxThreadSwitch(page: Page, longId: string, seed: 
     intercepted = route.request();
     const response = await route.fetch();
     expect(response.ok()).toBe(true);
+    expect(await response.text()).toContain(INBOX_PLAN_MARKER);
     held = true;
     await gate;
     await route.fulfill({ response });
-
   }, { times: 1 });
   try {
     await row.getByRole("button", { name: /^Open thread\b/ }).click();
@@ -480,6 +517,7 @@ export async function verifyInboxThreadSwitch(page: Page, longId: string, seed: 
     await expect(original).toBeHidden();
     expect(new URL(page.url()).hash).toContain(`#/threads/${seed.thread_id}`);
     await expect.poll(() => held).toBe(true);
+    if (reconnect) await expect.poll(() => topics.some((t) => t.topic === `thread:${seed.thread_id}` && t.action === "subscribe")).toBe(true);
     await other.fill(otherDraft);
     await twoFrames(page);
     await page.locator(`li[data-thread-item="${longId}"]`).getByText("Kernel long thread", { exact: true }).first().click();
@@ -488,6 +526,19 @@ export async function verifyInboxThreadSwitch(page: Page, longId: string, seed: 
     release();
   }
   await expect.poll(() => outcome).toMatch(/^(finished|net::ERR_ABORTED)$/);
+  if (reconnect) {
+    expect(outcome).toBe("finished");
+    const lead = `thread:${seed.thread_id}`;
+    const originalTopic = `thread:${longId}`;
+    await expect.poll(() => topics.some((t) => t.action === "unsubscribe" && t.topic === lead)).toBe(true);
+    const subscribed = () => topics.findLast((t) => t.action === "subscribe" && t.topic === originalTopic);
+    await expect.poll(() => subscribed()?.stream).toBeTruthy();
+    const before = subscribed()!.stream;
+    await page.evaluate(() => window.dispatchEvent(new Event("perf-drop-stream")));
+    await expect.poll(() => subscribed()?.stream).not.toBe(before);
+    expect(subscribed()!.seq).toBeGreaterThan(0);
+    await expect(original).toHaveValue(seededComposer.value);
+  }
   await quietFrames(page, 250);
   expect(new URL(page.url()).hash).toContain(`#/threads/${longId}`);
   await expect(other).toBeHidden();
@@ -499,6 +550,12 @@ export async function verifyInboxThreadSwitch(page: Page, longId: string, seed: 
   expect(drift).toBeLessThanOrEqual(120);
   // Positive control: the same plan must actually render under the lead, never under the long thread.
   await page.locator("a.nav-row").filter({ hasText: /^Inbox/ }).first().click();
+  if (reconnect) {
+    await expect(questions).toHaveAttribute("aria-pressed", "true");
+    const stream = topics.findLast((t) => t.action === "subscribe" && t.topic === `thread:${longId}`)!.stream;
+    await expect.poll(() => topics.some((t) => t.stream === stream && t.action === "unsubscribe" && t.topic === `thread:${longId}`)).toBe(true);
+    expect(topics.filter((t) => t.stream === stream && t.topic === `thread:${seed.thread_id}`)).toEqual([]);
+  }
   await row.getByRole("button", { name: /^Open thread\b/ }).click();
   await expect(other).toHaveValue(otherDraft);
   await expect(page.locator(".session-follow").filter({ hasText: INBOX_PLAN_MARKER })).toBeVisible();
@@ -510,5 +567,5 @@ export async function verifyInboxThreadSwitch(page: Page, longId: string, seed: 
   expect(samples.original).toBeGreaterThan(0);
   expect(samples.leadPlan).toBeGreaterThan(0);
   expect(samples.stale).toBe(0);
-  return { selection, scroll_delta_px: drift, delayed_plan_outcome: outcome, samples };
+  return { selection, scroll_delta_px: drift, delayed_plan_outcome: outcome, samples, topics };
 }
