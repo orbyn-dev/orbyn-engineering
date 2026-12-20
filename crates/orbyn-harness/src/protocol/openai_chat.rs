@@ -118,7 +118,7 @@ pub fn build_chat_request_with_options(
     Ok(Value::Object(body))
 }
 
-fn format_tool_outcome(outcome: &ToolOutcome) -> String {
+pub(super) fn format_tool_outcome(outcome: &ToolOutcome) -> String {
     match outcome {
         ToolOutcome::Completed {
             content,

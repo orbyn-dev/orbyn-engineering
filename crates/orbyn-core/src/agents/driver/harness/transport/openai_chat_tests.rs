@@ -25,19 +25,19 @@ use crate::store::Admission;
 use crate::testing::TempDir;
 
 #[derive(Clone, Debug)]
-struct Req {
-    path: String,
-    headers: BTreeMap<String, String>,
-    body: String,
+pub(super) struct Req {
+    pub(super) path: String,
+    pub(super) headers: BTreeMap<String, String>,
+    pub(super) body: String,
 }
 
-enum Resp {
+pub(super) enum Resp {
     Raw(u16, Vec<(&'static str, String)>, Vec<u8>),
     Sse(Vec<Vec<u8>>),
     Hold(Vec<u8>, Arc<Notify>),
 }
 
-struct MockServer {
+pub(super) struct MockServer {
     addr: std::net::SocketAddr,
     reqs: Arc<Mutex<Vec<Req>>>,
     stop: CancellationToken,
@@ -45,7 +45,7 @@ struct MockServer {
 }
 
 impl MockServer {
-    async fn start<F: Fn(usize, &Req) -> Resp + Send + Sync + 'static>(h: F) -> Self {
+    pub(super) async fn start<F: Fn(usize, &Req) -> Resp + Send + Sync + 'static>(h: F) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
         let reqs = Arc::new(Mutex::new(Vec::new()));
@@ -82,10 +82,10 @@ impl MockServer {
             task,
         }
     }
-    fn url(&self, path: &str) -> String {
+    pub(super) fn url(&self, path: &str) -> String {
         format!("http://127.0.0.1:{}{path}", self.addr.port())
     }
-    fn recorded(&self) -> Vec<Req> {
+    pub(super) fn recorded(&self) -> Vec<Req> {
         self.reqs.lock().expect("lock").clone()
     }
 }

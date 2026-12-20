@@ -14,7 +14,7 @@ pub use credentials::{
 pub use profiles::{ProfileError, ProviderProfileRegistry};
 pub use receipts::{StepReceiptCoordinator, canonical_request_digest, redact_and_bound_result};
 pub use responses_transport::{OpenAiResponsesTransport, ResponsesTransportError};
-pub use transport::{OpenAiChatTransport, TransportError};
+pub use transport::{AnthropicMessagesTransport, OpenAiChatTransport, TransportError};
 
 #[cfg(test)]
 mod profile_tests;

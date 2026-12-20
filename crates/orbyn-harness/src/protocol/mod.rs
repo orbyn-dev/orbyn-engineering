@@ -1,8 +1,11 @@
 //! Pure wire protocol codecs for first-party harness model transports.
 //! Zero network, OS, or storage dependencies.
 
+pub mod anthropic_messages;
 pub mod openai_chat;
 
+#[cfg(test)]
+mod anthropic_messages_tests;
 #[cfg(test)]
 mod openai_chat_tests;
 
