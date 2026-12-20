@@ -15,6 +15,8 @@ import {
   type ProviderOpenOptions,
 } from "./providerWorkspaceData";
 import { Mark, TonePill } from "./providerReadinessUi";
+import type { InstanceStore } from "../ProviderInstances";
+import { LocalCommandRow } from "./LocalCommandRow";
 import type { ProviderInstanceRecord } from "../providerInstanceData";
 
 type Openable = { onOpen(id: string, options?: ProviderOpenOptions): void };
@@ -248,10 +250,11 @@ function SetupCards({ engines, epoch, onOpen, onRecheckProvider }: {
   );
 }
 
-export function ProviderIndex({ engines, catalog, instances, offline, checking, epoch, onOpen, onAddProvider, onRecheckAll, onRecheckProvider, note, footer }: {
+export function ProviderIndex({ engines, catalog, store, onEditInstance, offline, checking, epoch, onOpen, onAddProvider, onRecheckAll, onRecheckProvider, note, footer }: {
   engines: readonly EngineStatus[];
   catalog: ProviderList | null;
-  instances: readonly ProviderInstanceRecord[];
+  store: InstanceStore;
+  onEditInstance(id: string): void;
   offline: boolean;
   checking: boolean;
   epoch: number;
@@ -266,6 +269,10 @@ export function ProviderIndex({ engines, catalog, instances, offline, checking, 
   const [rechecking, setRechecking] = useState(false);
   const inUse = useProvidersInUse();
   const busy = checking || rechecking;
+  const { instances } = store;
+  // _local_acp has no parent Connections page. Keep the saved command manageable even without a runtime.
+  const commands = instances.filter((instance) => instance.driver === "_local_acp"
+    && !engines.some((engine) => engine.id === instance.id && engine.instance_of !== "_local_acp"));
   const catalogEntries = catalog?.providers ?? [];
   const baseEngines = engines.filter((engine) => !engine.instance_of);
   const priorityRows = PRIORITY_PROVIDERS.map((provider) => ({
@@ -278,6 +285,7 @@ export function ProviderIndex({ engines, catalog, instances, offline, checking, 
   const claimedCatalog = new Set([
     ...PRIORITY_PROVIDERS.map((provider) => provider.id),
     ...baseEngines.map((engine) => engine.id),
+    ...commands.map((command) => command.id),
   ]);
   const otherCatalog = catalogEntries.filter((entry) => !claimedCatalog.has(entry.id) && !entry.registered && !entry.labels.includes("planned"));
   const priorityCustom = [
@@ -315,6 +323,18 @@ export function ProviderIndex({ engines, catalog, instances, offline, checking, 
         limited
         openable
         onOpen={onOpen}
+      />
+    )),
+    ...commands.map((instance) => (
+      <LocalCommandRow
+        key={instance.id}
+        instance={instance}
+        offline={offline}
+        epoch={epoch}
+        engine={engines.find((engine) => engine.id === instance.id)}
+        store={store}
+        inUse={inUse}
+        onEdit={() => onEditInstance(instance.id)}
       />
     )),
   ];

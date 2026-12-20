@@ -398,7 +398,8 @@ export function ProviderWorkspace({
       <ProviderIndex
         engines={engines}
         catalog={catalog}
-        instances={instances}
+        store={store}
+        onEditInstance={onEditInstance}
         offline={offline}
         checking={checking}
         epoch={epoch}
