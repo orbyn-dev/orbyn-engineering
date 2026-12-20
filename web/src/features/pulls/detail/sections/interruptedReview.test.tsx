@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PullDetail } from "../PullDetail";
-import { createPullsServer, makePullDetail, signedOutForge } from "../support/fakePullsServer";
+import { createPullsServer, githubForge, makePullDetail, signedOutForge } from "../support/fakePullsServer";
 
 afterEach(() => {
   cleanup();
@@ -58,5 +58,122 @@ it.each(["extras", "viewer", "other", "changed", "failed", "signed-out", "differ
       expect(screen.getByText("Your review is requested")).toBeVisible();
       expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
     } else expect(banner()).toBeNull();
+  },
+);
+
+it("reserves the banner when a revisited PR with a stale negative hint now requests the known viewer", async () => {
+  vi.useFakeTimers();
+  const server = createPullsServer();
+  const flush = async () => {
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  };
+  server.detail = makePullDetail({ number: 51 }, { reviewers: [] });
+  server.details = { details: [{ project_id: "p", number: 51, comment_count: 3, requested_reviewers: [] }], paused: [] };
+  render(<PullDetail layout="page" projectId="p" number={51} />);
+  await flush();
+  expect(document.querySelector(".pulls-banner")).toBeNull();
+  cleanup();
+
+  const updated = makePullDetail({ number: 51 }, { reviewers: ["me"] });
+  server.detail = updated;
+  server.details = {
+    details: [{ project_id: "p", number: 51, comment_count: 3, requested_reviewers: [{ name: "me", kind: "user" }] }],
+    paused: [],
+  };
+  const fresh = server.defer("GET", "/api/projects/p/pulls/51", { once: true });
+  const extras = server.defer("POST", "/api/pulls/details", { once: true });
+  const forges = server.defer("GET", "/api/forges", { once: true });
+  render(<PullDetail layout="page" projectId="p" number={51} />);
+  await flush();
+  await act(async () => fresh.resolveJson(updated));
+  await flush();
+  const banner = () => document.querySelector(".pulls-banner");
+  expect(banner()).toHaveTextContent("Checking for updates…");
+  expect(banner()?.querySelector("button")).toBeNull();
+  expect(screen.queryByText("Your review is requested")).toBeNull();
+  await act(async () => extras.resolveJson(server.details));
+  await flush();
+  expect(banner()).toHaveTextContent("Checking for updates…");
+  expect(banner()?.querySelector("button")).toBeNull();
+  await act(async () => forges.resolveJson(server.forges));
+  await flush();
+  expect(screen.getByText("Your review is requested")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+});
+
+it.each(["match", "approved", "other-viewer", "signed-out", "failed", "gitlab", "different-project"] as const)(
+  "reserves the own-PR banner only for a known GitHub viewer while forges loads (%s)", async (scenario) => {
+    vi.useFakeTimers();
+    const server = createPullsServer();
+    const flush = async () => {
+      await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    };
+    const ownDetail = scenario === "gitlab"
+      ? makePullDetail({ number: 61, author: "me", url: "https://gitlab.example.test/o/r/merge_requests/61" }, { forge: "gitlab" })
+      : scenario === "approved"
+        ? makePullDetail({ number: 61, author: "ME", review_state: "approved", checks_state: "pass" }, { mergeable: "mergeable" })
+        : makePullDetail({ number: 61, author: "ME" });
+    server.detail = makePullDetail({ number: 60 });
+    render(<PullDetail layout="page" projectId={scenario === "different-project" ? "elsewhere" : "p"} number={60} />);
+    await flush();
+    cleanup();
+
+    if (scenario === "signed-out") {
+      server.forges = [signedOutForge()];
+      render(<PullDetail layout="page" projectId="p" number={60} />);
+      await flush();
+      cleanup();
+    }
+
+    if (scenario !== "different-project") {
+      server.detail = ownDetail;
+      render(<PullDetail layout="page" projectId="p" number={61} />);
+      await flush();
+      cleanup();
+    }
+
+    server.detail = ownDetail;
+    const fresh = server.defer("GET", "/api/projects/p/pulls/61", { once: true });
+    const forges = server.defer("GET", "/api/forges", { once: true });
+    render(<PullDetail layout="page" projectId="p" number={61} />);
+    await flush();
+    const banner = () => document.querySelector(".pulls-banner");
+    const shouldReserve = scenario === "match" || scenario === "approved" || scenario === "other-viewer" || scenario === "failed";
+    if (scenario !== "different-project") {
+      expect(Boolean(banner())).toBe(shouldReserve);
+      if (shouldReserve) {
+        expect(banner()).toHaveTextContent("Checking for updates…");
+        expect(banner()?.querySelector("button")).toBeNull();
+        expect(banner()?.querySelector(".pulls-banner-end [aria-hidden]")).not.toBeNull();
+      }
+      expect(screen.queryByText(/Approved\./)).toBeNull();
+      expect(screen.queryByText("You opened this pull request.")).toBeNull();
+    }
+    await act(async () => fresh.resolveJson(ownDetail));
+    await flush();
+    expect(Boolean(banner())).toBe(shouldReserve);
+    if (shouldReserve) {
+      expect(banner()).toHaveTextContent("Checking for updates…");
+      expect(banner()?.querySelector("button")).toBeNull();
+      expect(banner()?.querySelector(".pulls-banner-end [aria-hidden]")).not.toBeNull();
+    }
+    expect(screen.queryByText(/Approved\./)).toBeNull();
+    expect(screen.queryByText("You opened this pull request.")).toBeNull();
+
+    if (scenario === "failed") {
+      await act(async () => forges.fail(503, "unavailable", "Timeout"));
+    } else if (scenario === "other-viewer") {
+      await act(async () => forges.resolveJson([githubForge({ viewer: "sam", accounts: ["sam"] })]));
+    } else {
+      await act(async () => forges.resolveJson(server.forges));
+    }
+    await flush();
+    if (scenario === "match" || scenario === "approved" || scenario === "different-project" || scenario === "gitlab") {
+      expect(screen.getByText("You opened this pull request.")).toBeVisible();
+    } else {
+      expect(banner()).toBeNull();
+    }
   },
 );
