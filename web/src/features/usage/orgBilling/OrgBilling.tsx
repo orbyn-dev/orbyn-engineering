@@ -2,18 +2,30 @@ import { useState } from "react";
 import { Button } from "../../../ui/controls";
 import type { OrgBillingConnection, OrgBillingProviderSupport } from "../api";
 import { ReadingTag } from "../UsageParts";
+import { ConnectedOrg } from "./OrgBillingReconcile";
 import { ConnectOrgBillingDialog, DisconnectOrgBillingDialog } from "./OrgBillingDialogs";
-import { formatUtcDate, formatUtcTime, orgAttentionMessage, orgProviderLabel } from "./orgBillingFormat";
+import { orgAttentionMessage, orgMoney, orgProviderLabel } from "./orgBillingFormat";
 import type { OrgBillingController } from "./useOrgBilling";
+import { formatCount } from "../usageReadings";
 
 export { orgStatementCard } from "./orgBillingFormat";
 
 export function OrgBillingRow({ org }: { org: OrgBillingController }) {
   const connected = org.connections.find((entry) => entry.status === "connected");
   if (connected) {
+    const report = org.reports[connected.provider];
     const provider = orgProviderLabel(connected.provider);
     const name = connected.label || connected.org_id;
     const who = name ? `${name} · ${provider}` : provider;
+    if (report) {
+      return (
+        <tr>
+          <td><b>Organization reporting</b></td>
+          <td><b>{orgMoney(report.org_statement.costs_by_currency)}</b> <small>{formatCount(Number(report.org_statement.tokens))} tokens</small></td>
+          <td><ReadingTag tone="measured">Connected</ReadingTag> {who}. Organization statement kept separate from local estimates and never attributed to individual bots.</td>
+        </tr>
+      );
+    }
     return (
       <tr>
         <td><b>Organization reporting</b></td>
@@ -122,29 +134,6 @@ function AttentionOrg({ connection, onReconnect, onDisconnect, onRetry }: {
   );
 }
 
-function ConnectedShell({ connection, onDisconnect }: { connection: OrgBillingConnection; onDisconnect(): void }) {
-  const provider = connection.provider;
-  const label = orgProviderLabel(provider);
-  const connectedMeta = connection.connected_at ? `Connected ${formatUtcDate(connection.connected_at)} · ${formatUtcTime(connection.connected_at)}` : null;
-  return (
-    <section className="org-section" aria-label="Organization reporting" data-org-billing="connected" data-org-status="connected" data-org-provider={provider} data-org-org-id={connection.org_id} data-org-label={connection.label}>
-      <div className="org-head">
-        <h3>Organization reporting</h3>
-        <span className="pill org-pill-good">Connected</span>
-        <span className="grow" />
-        <Button small tone="danger" data-org-disconnect onClick={onDisconnect}>Disconnect</Button>
-      </div>
-      <p className="org-sub">
-        {connection.label || label}
-        {connection.org_id ? <> · <code>{connection.org_id}</code></> : null}
-        {connectedMeta ? ` · ${connectedMeta}` : null}
-        {connection.last_synced_at ? ` · Last synced ${formatUtcTime(connection.last_synced_at)}` : null}
-        {" · Admin API key stored in the system keychain under Orbyn’s org-billing namespace."}
-      </p>
-    </section>
-  );
-}
-
 export function OrgBilling({ org }: { org: OrgBillingController }) {
   const [connectFor, setConnectFor] = useState<{ provider: string; existing?: OrgBillingConnection } | null>(null);
   const [disconnectFor, setDisconnectFor] = useState<OrgBillingConnection | null>(null);
@@ -171,9 +160,12 @@ export function OrgBilling({ org }: { org: OrgBillingController }) {
     );
   } else if (active.length > 0) {
     body = active.map((connection) => connection.status === "connected" ? (
-      <ConnectedShell
+      <ConnectedOrg
         key={connection.provider}
         connection={connection}
+        org={org}
+        providers={providers}
+        onUpdateKey={() => openConnect(connection.provider, connection)}
         onDisconnect={() => setDisconnectFor(connection)}
       />
     ) : (
