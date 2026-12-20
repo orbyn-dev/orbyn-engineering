@@ -138,9 +138,9 @@ function checkViews(run: FlowRunPage | null, final: boolean): ProofCheckView[] {
   }
   const raw = Array.isArray(run?.checks) ? run!.checks : [];
   return raw.slice(0, 50).map((one, index) => {
-    const label = cleanText(one?.label ?? "", 80) || `Check ${index + 1}`;
+    const label = (final && cleanText(one?.label ?? "", 80)) || `Check ${index + 1}`;
     const outcome = cleanText(one?.outcome ?? "", 40) || "Not recorded";
-    const proves = cleanText(one?.proves ?? "", 200) || (final ? "Not recorded" : "Withheld until the task is final");
+    const proves = final ? cleanText(one?.proves ?? "", 200) || "Not recorded" : "Withheld until the task is final";
     return {
       label,
       outcome,
@@ -227,7 +227,7 @@ export function proofSummary(input: ProofSummaryInput): ProofSummary {
   const storedPassed = stored?.passed ?? null;
   const hasChecks = total > 0;
   const claimPassed = hasChecks && failedCount === 0 && (storedPassed !== null ? storedPassed : final && passedCount === total);
-  const claimFailed = hasChecks && (failedCount > 0 || (storedPassed !== null ? !storedPassed : final && passedCount < total));
+  const claimFailed = hasChecks && (final || storedPassed !== null) && (failedCount > 0 || (storedPassed !== null ? !storedPassed : passedCount < total));
   const claimStatus: ProofSummary["claimStatus"] = !hasChecks
     ? "no-checks"
     : storedPassed === null && !final
@@ -358,7 +358,7 @@ export function proofSummary(input: ProofSummaryInput): ProofSummary {
     state === "fresh"
       ? green
         ? `Run proof: Verified on this device (signed at ${signedDisplay ?? "this device"}); signed only for the final work task.`
-        : verified
+        : verified && claimStatus !== "not-final"
           ? `Run proof: Verified on this device (signed at ${signedDisplay ?? "this device"}); ${claimFailed ? "the recorded checks did not pass" : "no checks were recorded"}. A verified receipt is not a pass claim.`
           : claimFailed
             ? "The recorded checks did not pass. Verify on this device signs the final work task’s result; a failed receipt is never a pass."
