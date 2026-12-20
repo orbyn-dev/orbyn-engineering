@@ -323,3 +323,17 @@ test("changes Settings -> Crew thread mode with the keyboard and the setting sti
   await page.reload();
   await expect(page.getByRole("tablist", { name: "Default mode for new threads" }).getByRole("tab", { name: "Solo" })).toHaveAttribute("aria-selected", "true");
 });
+
+test("returning to a draft after Inbox leaves the keyboard in the composer", async ({ page }) => {
+  await openCrew(page, "#/threads/t-done", "crew");
+  const composer = page.locator("form.composer textarea:visible");
+  await composer.fill("Review the change");
+  await page.getByRole("link", { name: /^Inbox/ }).first().press("Enter");
+  await expect(page.locator("#main h1.ch-title:visible")).toBeFocused();
+  await page.locator('li[data-thread-item="t-done"] a.thread-row').press("Enter");
+  await expect(composer).toHaveValue("Review the change");
+  await expect(composer).toBeFocused({ timeout: 3000 });
+  await page.keyboard.press("End");
+  await page.keyboard.type(" today");
+  await expect(composer).toHaveValue("Review the change today");
+});
