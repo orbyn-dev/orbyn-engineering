@@ -452,3 +452,34 @@ it("withholds a previous Forgejo merge decision while dependencies refresh", asy
     stop();
   }
 });
+
+it("keeps the warm summary formatted but mounts no actions or media before validation", async () => {
+  const cached = { ...detail(), body: "## Summary\n\n**Ready** [docs](https://example.com) ![photo](image.png) `src/app.ts`\n\n> - [nested](https://example.com/nested) ![nested image](nested.png)\n\n- [x] Done\n\n```js\nhello\n```" };
+  await show(cached);
+  cleanup();
+  const pending = server.defer("GET", "/api/projects/p/pulls/142", { once: true });
+  const { container } = render(<PullDetail layout="page" projectId="p" number={142} />);
+  await flush();
+  expect(screen.getByText("Checking for updates…")).toBeVisible();
+  const summary = container.querySelector(".pull-cols .pull-main .pull-summary .md");
+  expect(summary?.querySelector("h3")).toHaveTextContent("Summary");
+  expect(container.querySelector(".pull-summary-header b")).toBeNull();
+  expect(summary?.querySelector("blockquote li")).toHaveTextContent("nested nested image");
+  expect(summary?.querySelector("strong")).toHaveTextContent("Ready");
+  expect(summary).toHaveTextContent("docs photo");
+  expect(summary?.querySelector("a, img, button, video, iframe, input")).toBeNull();
+  expect(container.querySelector(".pull-side button, .pull-forge")).toBeNull();
+  expect(screen.getByRole("tab", { name: "Summary" })).toBeDisabled();
+  await act(async () => pending.fail(503, "unavailable", "Timeout"));
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t refresh this review.");
+  expect(container.querySelector(".pull-summary .md a, .pull-summary .md img, .pull-summary .md button")).toBeNull();
+  const retry = server.defer("GET", "/api/projects/p/pulls/142", { once: true });
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await flush();
+  expect(screen.getByText("Checking for updates…")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  await act(async () => retry.resolveJson({ ...cached, body: "Verified description" }));
+  await flush();
+  expect(screen.getByText("Verified description")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Edit description" })).toBeEnabled();
+});
