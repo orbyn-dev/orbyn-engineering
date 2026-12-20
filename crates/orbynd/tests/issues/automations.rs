@@ -236,13 +236,17 @@ async fn a_task_refuses_a_moved_thread_until_it_returns_to_its_project() {
         json!([])
     );
 
-    // A thread that has run cannot be moved back.
+    // Move the thread back before its first run so the bound task can execute.
     let (code, restored) = service.send(&target, json!({"project_id": project})).await;
     assert_eq!(code, 200, "{restored}");
     let (code, started) = service.send(&run, json!({})).await;
     assert_eq!(code, 202, "{started}");
     assert_eq!(started["thread_id"], thread);
     assert_eq!(service.finished(&thread).await, "completed");
+
+    // Once the thread has run, moving it to another project is refused.
+    let (code, _) = service.send(&target, json!({"project_id": other})).await;
+    assert_eq!(code, 400);
     service.stop().await;
 }
 

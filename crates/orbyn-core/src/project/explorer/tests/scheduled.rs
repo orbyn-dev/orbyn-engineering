@@ -132,3 +132,94 @@ async fn scheduled_checkout_legacy_target_follows_the_thread_only_until_edited()
     rebind(&db, &first.id, &first);
     stale(&core, &edited, &first).await;
 }
+
+#[tokio::test]
+async fn scheduled_refused_save_does_not_record_audit_row() {
+    let dir = TempDir::new();
+    let core = core(&dir).await;
+    let (project, _) = project(&core, &dir, "app").await;
+    let first = thread_in(&core, &project, Some("first")).await;
+    let second = thread_in(&core, &project, Some("second")).await;
+    let task = schedule(&core, &first, None).unwrap();
+
+    let count_task_saves = |core: &Core| -> i64 {
+        let db = Connection::open(core.config.data_dir.join("orbyn.sqlite3")).unwrap();
+        db.query_row(
+            "SELECT COUNT(*) FROM audit_events WHERE action = 'task.save' AND target = ?1",
+            [&task.id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(count_task_saves(&core), 1);
+
+    let db = Connection::open(core.config.data_dir.join("orbyn.sqlite3")).unwrap();
+    rebind(&db, &first.id, &second);
+    assert!(matches!(
+        schedule(&core, &first, Some(&task.id)),
+        Err(CoreError::Stale(_))
+    ));
+    assert_eq!(count_task_saves(&core), 1);
+}
+
+#[tokio::test]
+async fn scheduled_refused_enqueue_does_not_clear_crew_human_message_state() {
+    let dir = TempDir::new();
+    let core = std::sync::Arc::new(core(&dir).await);
+    core.runs.ensure_crew_bound(&core);
+    let (project, _) = project(&core, &dir, "app").await;
+    let first = thread_in(&core, &project, Some("shared")).await;
+    let second = thread_in(&core, &project, Some("shared")).await;
+    let task = schedule(&core, &first, None).unwrap();
+
+    // Seed Crew wake state that `note_crew_human_message` clears on success.
+    {
+        let mut reg = core.crew.channel_runs.lock().unwrap();
+        assert!(reg.wake.reserve_goal_wake(&first.id, 1));
+        assert!(!reg.wake.can_reserve_goal_wake(&first.id, 1));
+    }
+
+    // Queue work on the sibling thread sharing the same checkout so `run_task`
+    // passes `verify_scheduled_checkout` and fails inside `enqueue_task`.
+    let blocker = core.store.enqueue_scheduled(&second, "busy").unwrap();
+    assert!(matches!(
+        core.run_task(&task.id).await,
+        Err(CoreError::PolicyDenied(_))
+    ));
+    assert!(core.store.list_queue(&first.id).unwrap().is_empty());
+    assert!(
+        !core
+            .crew
+            .channel_runs
+            .lock()
+            .unwrap()
+            .wake
+            .can_reserve_goal_wake(&first.id, 1),
+        "refused scheduled enqueue must not clear Crew wake/stall state"
+    );
+
+    // Positive control: once the blocker clears, a successful enqueue clears wake state.
+    core.store.remove_queued(&blocker.id).unwrap();
+    let active = core
+        .store
+        .admit_run(Admission {
+            thread_id: &first.id,
+            prompt: "busy",
+            actor: "test",
+        })
+        .unwrap();
+    assert_eq!(core.run_task(&task.id).await.unwrap(), first.id);
+    assert_eq!(core.store.list_queue(&first.id).unwrap().len(), 1);
+    assert!(
+        core.crew
+            .channel_runs
+            .lock()
+            .unwrap()
+            .wake
+            .can_reserve_goal_wake(&first.id, 1),
+        "successful scheduled enqueue must clear Crew wake/stall state"
+    );
+    core.store
+        .finish_run(&active.id, orbyn_contracts::RunState::Completed, None)
+        .unwrap();
+}

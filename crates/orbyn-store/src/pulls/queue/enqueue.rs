@@ -6,6 +6,18 @@ use super::{
     CoreError, ModelSelection, QueuedMessage, Result, Store, enqueue_in, params, queued_row,
 };
 
+fn normalize_checkout_path(path: &str) -> String {
+    let normalized = path.replace('\\', "/");
+    let mut trimmed = normalized.as_str();
+    while trimmed.len() > 1
+        && trimmed.ends_with('/')
+        && !(trimmed.len() == 3 && trimmed.as_bytes()[1] == b':')
+    {
+        trimmed = &trimmed[..trimmed.len() - 1];
+    }
+    trimmed.to_owned()
+}
+
 impl Store {
     #[cfg(any(test, feature = "test-support"))]
     pub fn enqueue_scheduled(&self, bound: &Thread, prompt: &str) -> Result<QueuedMessage> {
@@ -29,20 +41,40 @@ impl Store {
     ) -> Result<QueuedMessage> {
         self.commit(|tx, _| {
             crate::governance::automations::check_task_target(tx, bound)?;
+            crate::governance::automations::check_project_trusted(tx, &bound.project_id)?;
             if let Some(task) = task {
                 crate::governance::automations::check_task_checkout(tx, task, bound)?;
             }
-            if let Some(tree) = &bound.worktree {
-                let busy: bool = tx.query_row(
-                    &format!("SELECT EXISTS (
-                        SELECT 1 FROM threads t WHERE t.id <> ?1 AND (t.worktree_path = ?2 OR t.cwd = ?2)
-                        AND (EXISTS (SELECT 1 FROM queued_messages WHERE thread_id = t.id)
-                          OR EXISTS (SELECT 1 FROM runs WHERE thread_id = t.id AND state IN {}))
-                    )", crate::ACTIVE_STATES),
-                    params![bound.id, tree.path],
-                    |row| row.get(0),
-                )?;
-                if busy {
+            let (bound_worktree, bound_cwd): (Option<String>, String) = tx.query_row(
+                "SELECT worktree_path, cwd FROM threads WHERE id = ?1",
+                [&bound.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let target =
+                normalize_checkout_path(bound_worktree.as_deref().unwrap_or(bound_cwd.as_str()));
+            let has_worktree = i32::from(bound_worktree.is_some());
+            let mut stmt = tx.prepare(&format!(
+                "SELECT t.worktree_path, t.cwd FROM threads t
+                 WHERE t.id <> ?1
+                   AND (?2 = 1 OR t.worktree_path IS NOT NULL)
+                   AND t.id IN (
+                     SELECT thread_id FROM queued_messages
+                     UNION
+                     SELECT thread_id FROM runs WHERE state IN {}
+                   )",
+                crate::ACTIVE_STATES
+            ))?;
+            let occupied = stmt.query_map(params![bound.id, has_worktree], |row| {
+                Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for entry in occupied {
+                let (other_worktree, other_cwd) = entry?;
+                let matches_worktree = other_worktree
+                    .as_deref()
+                    .is_some_and(|path| normalize_checkout_path(path) == target);
+                let matches_cwd =
+                    bound_worktree.is_some() && normalize_checkout_path(&other_cwd) == target;
+                if matches_worktree || matches_cwd {
                     return Err(CoreError::PolicyDenied(
                         "Another thread has work in the scheduled worktree.".into(),
                     ));
@@ -57,7 +89,10 @@ impl Store {
                 false,
                 false,
             )?;
-            tx.execute("UPDATE queued_messages SET scheduled = 1 WHERE id = ?1", [&id])?;
+            tx.execute(
+                "UPDATE queued_messages SET scheduled = 1 WHERE id = ?1",
+                [&id],
+            )?;
             Ok(tx.query_row(
                 "SELECT * FROM queued_messages WHERE id = ?1",
                 [id],

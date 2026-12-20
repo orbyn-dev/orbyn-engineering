@@ -142,14 +142,14 @@ fn a_stale_scheduled_edit_cannot_replace_a_retarget_or_recreate_a_deletion() {
     renamed.name = "Renamed".into();
     let stale_edit = || {
         assert!(matches!(
-            store.save_task_checked(&renamed, None, None, Some(&first), Some(&original)),
+            store.save_task_checked(&renamed, None, None, Some(&first), Some(&original), None),
             Err(crate::error::CoreError::Stale(_))
         ));
     };
     let mut retargeted = original.clone();
     retargeted.thread_id = Some(other.id.clone());
     store
-        .save_task_checked(&retargeted, None, None, Some(&other), Some(&original))
+        .save_task_checked(&retargeted, None, None, Some(&other), Some(&original), None)
         .unwrap();
     stale_edit();
     assert_eq!(store.task("bound").unwrap(), retargeted);
@@ -197,6 +197,105 @@ fn a_scheduled_worktree_cannot_be_detached_by_moving_to_the_same_project() {
     assert!(matches!(
         store.enqueue_scheduled(&bound, "late"),
         Err(crate::error::CoreError::NotFound(_))
+    ));
+    assert!(store.list_queue(&tid).unwrap().is_empty());
+}
+
+#[test]
+fn scheduled_checkout_occupancy_is_symmetric_across_cwd_and_worktree() {
+    let (_dir, store, project) = open();
+    let plain_id = thread(&store, &project, "codex", None);
+    let tree_id = thread(&store, &project, "codex", None);
+    let sibling_id = thread(&store, &project, "codex", None);
+    store
+        .writer()
+        .execute(
+            "UPDATE threads SET cwd = '/repo/wt' WHERE id = ?1",
+            [&plain_id],
+        )
+        .unwrap();
+    store
+        .writer()
+        .execute(
+            "UPDATE threads SET worktree_path = '/repo/wt/', worktree_branch = 'feat', worktree_base = 'main', cwd = '/repo/wt/' WHERE id = ?1",
+            [&tree_id],
+        )
+        .unwrap();
+
+    let plain = store.thread(&plain_id).unwrap();
+    let tree = store.thread(&tree_id).unwrap();
+    let sibling = store.thread(&sibling_id).unwrap();
+
+    // Busy worktree blocks a non-worktree thread sharing its checkout path.
+    let tree_msg = store.enqueue_scheduled(&tree, "tree-work").unwrap();
+    assert!(matches!(
+        store.enqueue_scheduled(&plain, "plain-blocked"),
+        Err(crate::error::CoreError::PolicyDenied(_))
+    ));
+    assert!(store.list_queue(&plain_id).unwrap().is_empty());
+    // A thread on a different checkout (/repo) is unaffected.
+    let sibling_msg = store.enqueue_scheduled(&sibling, "sibling-work").unwrap();
+    store.remove_queued(&tree_msg.id).unwrap();
+
+    // Busy non-worktree thread blocks a worktree thread on the same checkout.
+    let plain_run = store
+        .admit_run(Admission {
+            thread_id: &plain_id,
+            prompt: "running",
+            actor: "tester",
+        })
+        .unwrap();
+    assert!(matches!(
+        store.enqueue_scheduled(&tree, "tree-blocked"),
+        Err(crate::error::CoreError::PolicyDenied(_))
+    ));
+    assert!(store.list_queue(&tree_id).unwrap().is_empty());
+    store
+        .finish_run(&plain_run.id, RunState::Completed, None)
+        .unwrap();
+
+    // Two plain non-worktree threads in the main project folder can coexist.
+    let other_repo_id = thread(&store, &project, "codex", None);
+    let other_repo = store.thread(&other_repo_id).unwrap();
+    store.enqueue_scheduled(&other_repo, "repo-ok").unwrap();
+    store.remove_queued(&sibling_msg.id).unwrap();
+
+    // Windows backslash/slash checkout paths normalize equivalently.
+    let win_plain_id = thread(&store, &project, "codex", None);
+    let win_tree_id = thread(&store, &project, "codex", None);
+    store
+        .writer()
+        .execute(
+            "UPDATE threads SET cwd = 'C:/repo/wt' WHERE id = ?1",
+            [&win_plain_id],
+        )
+        .unwrap();
+    store
+        .writer()
+        .execute(
+            r"UPDATE threads SET worktree_path = 'C:\repo\wt\', worktree_branch = 'win', worktree_base = 'main', cwd = 'C:\repo\wt\' WHERE id = ?1",
+            [&win_tree_id],
+        )
+        .unwrap();
+    let win_plain = store.thread(&win_plain_id).unwrap();
+    let win_tree = store.thread(&win_tree_id).unwrap();
+    let win_msg = store.enqueue_scheduled(&win_tree, "win-tree").unwrap();
+    assert!(matches!(
+        store.enqueue_scheduled(&win_plain, "win-plain-blocked"),
+        Err(crate::error::CoreError::PolicyDenied(_))
+    ));
+    store.remove_queued(&win_msg.id).unwrap();
+}
+
+#[test]
+fn scheduled_enqueue_rejects_untrusted_project_atomically() {
+    let (_dir, store, project) = open();
+    let tid = thread(&store, &project, "codex", None);
+    let bound = store.thread(&tid).unwrap();
+    store.untrust_project_for_test(&project);
+    assert!(matches!(
+        store.enqueue_scheduled(&bound, "after-untrust"),
+        Err(crate::error::CoreError::FolderUntrusted)
     ));
     assert!(store.list_queue(&tid).unwrap().is_empty());
 }
