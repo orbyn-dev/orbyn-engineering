@@ -242,6 +242,116 @@ async fn a_folder_outside_git_has_one_worktree_and_no_letters() {
 }
 
 #[tokio::test]
+async fn scheduled_checkout_refuses_a_locked_detached_or_rebound_branch() {
+    let dir = TempDir::new();
+    let core = core(&dir).await;
+    let (project, root) = project(&core, &dir, "app").await;
+    let thread = thread_in(&core, &project, Some("feature")).await;
+    let saved = thread.worktree.unwrap();
+    let path = Path::new(&saved.path);
+    let check = || core.verify_linked_checkout(&project.id, path, &saved.branch);
+    check().await.unwrap();
+
+    run_git(&root, &["worktree", "lock", &saved.path]);
+    assert!(matches!(check().await, Err(CoreError::PolicyDenied(_))));
+    run_git(&root, &["worktree", "unlock", &saved.path]);
+    run_git(path, &["checkout", "-q", "--detach"]);
+    assert!(matches!(check().await, Err(CoreError::PolicyDenied(_))));
+    run_git(path, &["checkout", "-q", "-b", "replacement"]);
+    assert!(matches!(check().await, Err(CoreError::PolicyDenied(_))));
+}
+
+#[tokio::test]
+async fn scheduled_checkout_rejects_an_unrelated_repository_at_the_registered_path() {
+    let dir = TempDir::new();
+    let core = core(&dir).await;
+    let (project, _) = project(&core, &dir, "app").await;
+    let thread = thread_in(&core, &project, Some("feature")).await;
+    let saved = thread.worktree.unwrap();
+    let path = Path::new(&saved.path);
+    std::fs::rename(path, path.with_file_name("original")).unwrap();
+    repo(path);
+    run_git(path, &["checkout", "-q", "-b", &saved.branch]);
+    assert!(
+        core.verify_linked_checkout(&project.id, path, &saved.branch)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        std::fs::read_to_string(path.join("a.txt")).unwrap(),
+        "one\n"
+    );
+}
+
+#[tokio::test]
+async fn scheduled_checkout_fires_on_distinct_branches_and_refuses_another_threads_run() {
+    let dir = TempDir::new();
+    let core = core(&dir).await;
+    let (project, _) = project(&core, &dir, "app").await;
+    let first = thread_in(&core, &project, Some("first")).await;
+    let second = thread_in(&core, &project, Some("second")).await;
+    let shared = thread_in(&core, &project, Some("first")).await;
+    assert_eq!(first.cwd, shared.cwd);
+    assert_ne!(
+        first.worktree.as_ref().unwrap().branch,
+        second.worktree.as_ref().unwrap().branch
+    );
+
+    let schedule = |thread: &str, prompt: &str| {
+        let request = serde_json::from_value(serde_json::json!({
+            "project_id": project.id, "thread_id": thread, "name": prompt,
+            "engine": "claude", "prompt": prompt,
+            "schedule": { "kind": "interval", "every_minutes": 5 }
+        }))
+        .unwrap();
+        core.save_task(request, "test").unwrap()
+    };
+    let a = schedule(&first.id, "first prompt");
+    let b = schedule(&second.id, "second prompt");
+    let blocked = schedule(&shared.id, "must not run");
+
+    // Fire from persisted thread bindings after the service restarts.
+    let config = core.config.clone();
+    drop(core);
+    let core = Core::open(config).unwrap();
+
+    // Hold the queues behind their own active runs so no provider is invoked.
+    for thread in [&first, &second] {
+        core.store
+            .admit_run(Admission {
+                thread_id: &thread.id,
+                prompt: "busy",
+                actor: "test",
+            })
+            .unwrap();
+    }
+    let (left, right) = tokio::join!(core.run_task(&a.id), core.run_task(&b.id));
+    assert_eq!(left.unwrap(), first.id);
+    assert_eq!(right.unwrap(), second.id);
+    for (task, thread) in [(&a, &first), (&b, &second)] {
+        let queue = core.store.list_queue(&thread.id).unwrap();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].prompt, task.prompt);
+        assert_eq!(
+            core.task_runs(&task.id).unwrap()[0].thread_id.as_ref(),
+            Some(&thread.id)
+        );
+    }
+
+    assert!(core.run_task(&blocked.id).await.is_err());
+    assert!(core.store.list_queue(&shared.id).unwrap().is_empty());
+    let history = core.task_runs(&blocked.id).unwrap();
+    assert_eq!(history[0].outcome, "refused");
+    assert!(
+        history[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("Another thread")
+    );
+}
+
+#[tokio::test]
 async fn scheduled_checkout_has_one_owner_across_enqueue_drain_and_hold() {
     let dir = TempDir::new();
     let core = core(&dir).await;
