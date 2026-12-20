@@ -21,7 +21,7 @@ const only = (repoId: string | undefined): [] | [string] => (repoId === undefine
 
 /** Commit, push and pull request for the open thread, in one menu in its header. */
 export function GitActions({ thread }: { thread: Thread }) {
-  const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
+  const [anchor, setAnchor] = useState<{ x: number; y: number; trigger: HTMLButtonElement; exit: Element | null } | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [publishing, setPublishing] = useState(false);
   // A thread in several repositories acts on the chosen one; any other thread has no choice and no `repo_id`.
@@ -65,14 +65,15 @@ export function GitActions({ thread }: { thread: Thread }) {
         aria-expanded={anchor !== null}
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
-          setAnchor({ x: rect.left, y: rect.bottom + 4 });
+          const exit = event.currentTarget.closest(".thread-layout")?.querySelector(':scope > .context[data-mode="docked"][data-closing]');
+          setAnchor({ x: rect.left, y: rect.bottom + 4, trigger: event.currentTarget, exit: exit ?? null });
         }}
       >
         <GitCommitHorizontal size={14} aria-hidden />
         Git
         <ChevronDown size={12} aria-hidden />
       </button>
-      <Presence>{anchor ? <Menu x={anchor.x} y={anchor.y} label="Git actions" footer={status} {...(choice.selected ? { heading: repoLabel(choice.selected.name) } : {})} items={items} onClose={() => setAnchor(null)} /> : null}</Presence>
+      <Presence>{anchor ? <Menu trigger={anchor.trigger} followExit={anchor.exit} x={anchor.x} y={anchor.y} label="Git actions" footer={status} {...(choice.selected ? { heading: repoLabel(choice.selected.name) } : {})} items={items} onClose={() => setAnchor(null)} /> : null}</Presence>
       {plan ? <GitActionDialog thread={thread} plan={plan} repo={choice.selected ? { id: choice.repoId, name: repoLabel(choice.selected.name) } : undefined} onClose={() => setPlan(null)} /> : null}
       {publishing ? <PublishDialog thread={thread} onClose={() => setPublishing(false)} /> : null}
     </>

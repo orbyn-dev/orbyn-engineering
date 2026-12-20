@@ -187,3 +187,36 @@ for (const [platform, modifier, shortcut] of [["MacIntel", "Meta", "⌘D"], ["Wi
     await expect(panel(page).getByRole("separator", { name: "Resize panel" })).toBeVisible();
   });
 }
+
+test("Git actions stay anchored when opened during docked panel dismissal", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: true })));
+  await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+  await expect(panel(page)).toHaveAttribute("data-mode", "docked");
+  const git = page.getByRole("button", { name: "Git", exact: true });
+  const menu = page.getByRole("menu", { name: "Git actions" });
+  const toggle = page.getByRole("button", { name: "Show side panel" });
+  // One browser turn avoids a round trip that can outlast the closing animation.
+  const duringExit = await git.evaluate(async (button, control) => {
+    if (!(button instanceof HTMLButtonElement) || !(control instanceof HTMLButtonElement)) throw new Error("Expected header buttons");
+    control.focus();
+    control.click();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    control.focus();
+    const exiting = !!document.querySelector(".context[data-closing]");
+    button.click();
+    return exiting;
+  }, await toggle.elementHandle());
+  expect(duringExit).toBe(true);
+  await expect(page.locator(".context[data-closing]")).toHaveCount(0);
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Commit", exact: true })).toBeFocused();
+  await expect.poll(async () => {
+    const [anchor, popup] = await Promise.all([git.boundingBox(), menu.boundingBox()]);
+    return anchor && popup && popup.x <= anchor.x + 1 && popup.x + popup.width >= anchor.x + anchor.width - 1;
+  }).toBe(true);
+  await page.setViewportSize({ width: 1300, height: 900 });
+  await expect(menu).toBeHidden();
+  await expect(git).toBeFocused();
+});
