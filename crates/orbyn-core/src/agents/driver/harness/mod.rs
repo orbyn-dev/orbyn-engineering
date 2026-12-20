@@ -3,6 +3,7 @@
 
 pub mod context_usage;
 pub mod credentials;
+pub mod custom_probe;
 pub mod profiles;
 pub mod receipts;
 pub mod responses_transport;
@@ -13,6 +14,7 @@ pub use credentials::{
     CredentialError, HarnessCredentialResolver, InstanceSecretHarnessResolver,
     MemoryHarnessCredentialResolver, RedactedSecret,
 };
+pub use custom_probe::{ProbeOutcome, ProbePolicy, ProbeStatus, probe_custom_endpoint};
 pub use profiles::{ProfileError, ProviderProfileRegistry};
 pub use receipts::{StepReceiptCoordinator, canonical_request_digest, redact_and_bound_result};
 pub use responses_transport::{OpenAiResponsesTransport, ResponsesTransportError};
