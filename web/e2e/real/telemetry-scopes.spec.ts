@@ -5,7 +5,12 @@ import type { ScopedPreferencesResult } from "../../src/generated/ScopedPreferen
 import { startProject, type Service } from "./service";
 
 const INITIAL = { traces_url: "http://collector.invalid/old-traces", metrics_url: "http://collector.invalid/old-metrics", logs_url: "", directory: "keep-directory", opaque: { keep: true } };
-const section = (page: Page) => page.getByRole("heading", { name: "OpenTelemetry export", exact: true }).locator("..");
+async function openTelemetry(page: Page) {
+  const toggle = page.getByRole("button", { name: "OpenTelemetry export", exact: true });
+  await expect(toggle).toBeVisible();
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+  await expect(form(page)).toBeVisible();
+}
 const form = (page: Page) => page.getByRole("form", { name: "OpenTelemetry export" });
 const snapshot = (service: Service) => service.api<ScopedPreferencesResult>("POST", "/api/settings/preferences/query", { scope: {}, keys: ["observability"] });
 const saved = async (service: Service) => (await snapshot(service)).rows.find((row) => row.key === "observability")?.value;
@@ -15,8 +20,7 @@ async function fixture() {
   const catalog = await service.api<ProjectScopeCatalog>("POST", "/api/settings/project-scopes", {});
   const group = catalog.groups.find((entry) => entry.members.some((member) => member.project_id === projectId));
   if (!group) throw new Error("fixture group missing");
-  const { environment_label: environment } = await service.api<{ environment_label: string }>("GET", "/api/info");
-  return { service, projectId, group, environment };
+  return { service, projectId, group };
 }
 async function externalEdit(service: Service, patch: Record<string, unknown>) {
   const current = await snapshot(service);
@@ -26,8 +30,8 @@ async function externalEdit(service: Service, patch: Record<string, unknown>) {
     if_match: { observability: row.revision }, edits: { observability: { op: "set", value: patch } } });
 }
 
-test("telemetry requires the local environment and saves only an explicit field patch", async ({ page }, info) => {
-  const { service, projectId, group, environment } = await fixture();
+test("telemetry ignores project links and saves only an explicit local environment field patch", async ({ page }, info) => {
+  const { service, projectId, group } = await fixture();
   const mutations: unknown[] = [];
   const legacyWrites: string[] = [];
   page.on("request", (request) => {
@@ -40,13 +44,19 @@ test("telemetry requires the local environment and saves only an explicit field 
     const project = `${service.page}#/settings/maintenance?project=${encodeURIComponent(group.key)}`;
     for (const url of [project, `${project}&checkout=${encodeURIComponent(projectId)}`, `${service.page}#/settings/maintenance?project=missing-project`]) {
       await page.goto(url);
-      await expect(section(page).getByText("Choose one environment to configure its telemetry exports.")).toBeVisible();
-      await expect(form(page)).toHaveCount(0);
+      // Maintenance is environment-only, even when the link carries an obsolete scope.
+      await openTelemetry(page);
+      await expect(page.getByRole("button", { name: /^Project scope:/ })).toHaveCount(0);
+      await expect(form(page).getByLabel("Traces endpoint")).toHaveValue(INITIAL.traces_url);
+      await expect(form(page).getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+      expect(mutations).toHaveLength(0);
+      expect(legacyWrites).toHaveLength(0);
       expect(await saved(service)).toEqual(INITIAL);
     }
-    await section(page).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: info.outputPath("telemetry-environment-required.png") });
-    await section(page).getByRole("button", { name: environment, exact: true }).click();
+    await form(page).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("telemetry-environment-only.png") });
+    await page.goto(`${service.page}#/settings/maintenance`);
+    await openTelemetry(page);
     const traces = form(page).getByRole("textbox", { name: "Traces endpoint", exact: true });
     await expect(traces).toHaveValue(INITIAL.traces_url);
     await traces.fill("http://collector.invalid/draft-traces");
@@ -70,6 +80,7 @@ test("a stale telemetry save retains its draft and does not resend a restored fi
   const { service } = await fixture();
   try {
     await page.goto(`${service.page}#/settings/maintenance`);
+    await openTelemetry(page);
     const traces = form(page).getByRole("textbox", { name: "Traces endpoint", exact: true });
     const metrics = form(page).getByRole("textbox", { name: "Metrics endpoint", exact: true });
     await expect(traces).toHaveValue(INITIAL.traces_url);
@@ -92,7 +103,7 @@ test("a stale telemetry save retains its draft and does not resend a restored fi
 });
 
 test("a late environment save cannot clear a new draft after scope navigation", async ({ page }) => {
-  const { service, group, environment } = await fixture();
+  const { service, group } = await fixture();
   let release = () => {};
   let committed = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -109,17 +120,26 @@ test("a late environment save cannot clear a new draft after scope navigation", 
   });
   try {
     await page.goto(`${service.page}#/settings/maintenance`);
+    await openTelemetry(page);
     await form(page).getByRole("textbox", { name: "Traces endpoint", exact: true }).fill("http://collector.invalid/authorized-environment-write");
     await form(page).getByRole("button", { name: "Save", exact: true }).click();
     await written;
-    // Maintenance carries no scope picker now; the scope still arrives with the route.
-    await page.evaluate((hash) => { window.location.hash = hash; }, `#/settings/maintenance?project=${encodeURIComponent(group.key)}`);
+    // Changing only a project query keeps the same Maintenance form. Leave the
+    // section for a scoped page to unmount the old owner without reloading the browser.
+    // The bootstrap URL includes a token removed during startup. Reusing it would
+    // reload the document and cancel the browser request whose response we hold.
+    await page.evaluate((hash) => { window.location.hash = hash; }, `#/settings/projects?project=${encodeURIComponent(group.key)}`);
+    await expect(page.getByRole("button", { name: /^Project scope:/ })).toBeEnabled();
     await expect(form(page)).toHaveCount(0);
-    await section(page).getByRole("button", { name: environment, exact: true }).click();
+    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Maintenance", exact: true }).click();
+    await openTelemetry(page);
+    await expect(form(page).getByLabel("Traces endpoint")).toHaveValue("http://collector.invalid/authorized-environment-write");
     const metrics = form(page).getByRole("textbox", { name: "Metrics endpoint", exact: true });
     await metrics.fill("http://collector.invalid/new-owner-draft");
     release();
-    await (await oldResponse).finished();
+    const delivered = await oldResponse;
+    expect(delivered.ok()).toBe(true);
+    expect(await delivered.finished()).toBeNull();
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(metrics).toHaveValue("http://collector.invalid/new-owner-draft");
     await expect(form(page).getByRole("button", { name: "Save", exact: true })).toBeEnabled();
