@@ -6,7 +6,7 @@ import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
 import { bodyOf, REASON_MAX, validTaskId } from "./api";
 import { CHECK_THE_TASK, failureText, runWrite, useWrites } from "./store";
-import { ConfirmWrite } from "./TaskWrite";
+import { ConfirmWrite, WriteStatus } from "./TaskWrite";
 
 let mock: MockApi;
 beforeEach(() => {
@@ -96,6 +96,30 @@ describe("each guard on its own", () => {
     const field = screen.getByRole("textbox", { name: /Reason/ });
     expect(field).toHaveAttribute("maxlength", String(REASON_MAX));
   });
+});
+
+it.each([true, false])("leaves a lost cancel reply unconfirmed after reconnect (service received it: %s)", async (received) => {
+  mock.reset("crew");
+  const real = vi.mocked(fetch).getMockImplementation()!;
+  let applied = false;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    if (init?.method !== "POST") return real(input, init);
+    if (received) applied = (await real(input, init)).ok;
+    throw new TypeError("Connection lost");
+  });
+  const refresh = vi.fn();
+  const cancel = runWrite("cancel", "b-running", "", refresh);
+  useConnection.getState().setOffline(true);
+  await cancel;
+  useConnection.getState().setOffline(false);
+  window.dispatchEvent(new Event("online"));
+
+  expect(applied).toBe(received);
+  expect(posts()).toHaveLength(1);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  render(<WriteStatus id="b-running" op={useWrites.getState().ops["b-running"]} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("We couldn’t confirm whether the task stopped.");
+  expect(screen.getByRole("alert")).toHaveTextContent(CHECK_THE_TASK);
 });
 
 describe("cancel 502 failureText and CHECK_THE_TASK", () => {
