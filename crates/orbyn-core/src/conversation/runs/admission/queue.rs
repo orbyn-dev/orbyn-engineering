@@ -139,14 +139,16 @@ impl RunManager {
         {
             core.note_crew_human_message(thread_id);
         }
-        let message = match source {
-            QueueSource::CrewNote => {
-                self.store
-                    .enqueue_crew_note(thread_id, prompt, attachments, wanted)?
-            }
-            QueueSource::Message => self.store.enqueue(thread_id, prompt, attachments, wanted)?,
-            QueueSource::Scheduled(bound) => self.store.enqueue_scheduled(bound, prompt)?,
-        };
+        let message = self
+            .workspace
+            .with_thread_checkout(thread_id, || match source {
+                QueueSource::CrewNote => {
+                    self.store
+                        .enqueue_crew_note(thread_id, prompt, attachments, wanted)
+                }
+                QueueSource::Message => self.store.enqueue(thread_id, prompt, attachments, wanted),
+                QueueSource::Scheduled(bound) => self.store.enqueue_scheduled(bound, prompt),
+            })?;
         self.drain(thread_id);
         Ok(message)
     }

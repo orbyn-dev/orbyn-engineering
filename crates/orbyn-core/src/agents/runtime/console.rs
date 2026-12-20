@@ -68,6 +68,7 @@ impl Core {
             self.watch_engine_console(thread_id, &info);
             return Ok(info);
         }
+        self.workspace.check_not_removing(Path::new(&thread.cwd))?;
         let driver = self.engines.driver(&thread.engine)?;
         let name = driver.descriptor().name;
         let session = self.store.engine_session(thread_id)?.ok_or_else(|| {
@@ -106,6 +107,8 @@ impl Core {
         // The admission lock: a run admitted now sees this console, and a run
         // admitted first is seen here.
         let info = self.workspace.admit_with(|| {
+            self.workspace.check_not_removing(Path::new(&thread.cwd))?;
+            self.workspace.check_not_removing(&console.cwd)?;
             if self.store.thread(thread_id)?.active_run.is_some() {
                 return Err(CoreError::ThreadBusy);
             }

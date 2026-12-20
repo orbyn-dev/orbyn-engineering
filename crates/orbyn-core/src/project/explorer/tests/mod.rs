@@ -114,6 +114,7 @@ mod hardening;
 mod membership;
 mod move_cap;
 mod remove;
+mod restore;
 mod status;
 mod subfolder;
 mod worktrees;

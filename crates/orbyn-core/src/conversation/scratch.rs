@@ -31,11 +31,15 @@ impl Core {
 
     /// Moves a thread that has not run yet. No target means a new scratch folder.
     pub fn move_thread(&self, id: &str, project_id: Option<&str>) -> Result<Thread> {
-        let target = match project_id {
-            Some(project) => self.store.project(project)?,
-            None => self.new_scratch()?,
-        };
-        let thread = self.store.move_thread(id, &target)?;
+        let thread = self.workspace.with_thread_checkout(id, || {
+            let target = match project_id {
+                Some(project) => self.store.project(project)?,
+                None => self.new_scratch()?,
+            };
+            self.workspace
+                .check_not_removing(std::path::Path::new(&target.path))?;
+            self.store.move_thread(id, &target)
+        })?;
         self.setups.forget(id);
         self.terminals.close(id);
         self.previews.close_thread(id);

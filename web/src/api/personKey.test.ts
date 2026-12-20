@@ -40,6 +40,8 @@ describe("which requests carry the person key", () => {
     expect(sendsPersonKey("POST", "/api/threads/t1/background-tasks/bg1/stop")).toBe(true);
     expect(sendsPersonKey("GET", "/api/threads/t1/background-tasks/bg1/stop")).toBe(false);
     expect(sendsPersonKey("PATCH", "/api/threads/t1")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/threads/t1/worktree/restore")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/threads/t1/worktree/restore")).toBe(true);
     expect(sendsPersonKey("PUT", "/api/threads/t1/files/content")).toBe(true);
     expect(sendsPersonKey("POST", "/api/threads/t1/files/mutate")).toBe(true);
     expect(sendsPersonKey("POST", "/api/threads/t1/files/mutate?repo_id=r2")).toBe(true);
