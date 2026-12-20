@@ -14,6 +14,7 @@ pub mod receipt;
 pub mod responses;
 pub mod scripted;
 pub mod tools;
+pub mod upstream_monitor;
 
 pub use benchmark::{
     BenchmarkCorpus, BenchmarkSplit, BenchmarkTask, BenchmarkValidationError, ComparisonVerdict,
@@ -74,6 +75,12 @@ pub use responses::{
 };
 pub use scripted::{ScriptStep, ScriptedModel};
 pub use tools::{HostPort, NoToolsHost, ToolOutcome, ToolProposal, ToolResult};
+pub use upstream_monitor::{
+    DeduplicationState, FetchFailure, MonitorError, MonitorReport, ObservedUpstream,
+    REQUIRED_UPSTREAMS, SnapshotEntry, SnapshotSourceClient, UpstreamCheckResult,
+    UpstreamCheckStatus, UpstreamEntry, UpstreamSnapshot, UpstreamSourceClient,
+    parse_upstream_register, render_review_record, run_monitor_pass,
+};
 
 #[cfg(test)]
 mod benchmark_tests;
