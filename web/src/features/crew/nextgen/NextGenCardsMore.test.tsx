@@ -194,3 +194,42 @@ it("approves a paused routine from the Activity briefing through the Person rout
       boundDesignFrames: ["crew-activity"],
     });
   });
+
+it("uses the configured bounds and ignores optional checks in the hard gate count", () => {
+  const run: CrewRealityRun = {
+    ...sampleRealityRun,
+    criteria: { ...sampleRealityRun.criteria, requireOfflineCompatible: false, requireAccessibilityPassed: false },
+    candidates: sampleRealityRun.candidates.map((candidate, index) => ({
+      ...candidate, offlineCompatible: false, accessibilityPassed: false,
+      latencyP95Ms: index ? 51 : 50, memoryPeakMb: index ? 201 : 200,
+    })),
+  };
+  render(<RealityCompareCard run={run} />);
+  const gates = screen.getByRole("row", { name: /Hard gates/ });
+  expect(within(gates).getByText("Pass · 6/6")).toBeVisible();
+  expect(within(gates).getByText("Fail · 4/6")).toBeVisible();
+});
+
+it("never reports success with missing required measurements or a failed evaluation", () => {
+  const [sample] = sampleRealityRun.candidates;
+  render(<RealityCompareCard run={{ ...sampleRealityRun, candidates: [
+    { ...sample!, latencyP95Ms: undefined, memoryPeakMb: undefined },
+    { ...sample!, id: "failed", status: "failed" },
+  ] }} />);
+  const gates = screen.getByRole("row", { name: /Hard gates/ });
+  expect(gates).not.toHaveTextContent("Pass");
+  expect(gates).toHaveTextContent("Fail · 6/8");
+  expect(gates).toHaveTextContent("Failed");
+});
+
+it.each([["queued", "Queued"], ["running", "Running"], ["timed_out", "Timed out"], ["cancelled", "Cancelled"]] as const)(
+  "shows %s instead of grading incomplete evidence",
+  (status, label) => {
+    const candidates = sampleRealityRun.candidates.map((candidate) => ({ ...candidate, status }));
+    render(<RealityCompareCard run={{ ...sampleRealityRun, candidates }} />);
+    expect(screen.getByText("No winner · Inconclusive")).toBeVisible();
+    const gates = screen.getByRole("row", { name: /Hard gates/ });
+    expect(within(gates).getAllByText(label)).toHaveLength(2);
+    expect(gates).not.toHaveTextContent(/Pass|Fail/);
+  },
+);
