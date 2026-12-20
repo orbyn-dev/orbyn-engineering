@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useConnection } from "../../../product/state/connection";
@@ -102,6 +102,31 @@ describe("runpage-stale", () => {
         "This pull request has new commits since this run. The proof covers a41c9e2; the pull request is now at e7d03bb. The checks below are from the earlier commit.",
       ),
     ).toBeVisible();
+  });
+
+  it.each(["task", "head", "access", "eligibility", "offline"] as const)("drops an open proof confirmation when %s changes", async (change) => {
+    serve();
+    const user = userEvent.setup();
+    const view = await open(NOW);
+    await user.click(screen.getByRole("button", { name: "Run the checks again" }));
+    const confirm = { name: "Run the checks" };
+    expect(await screen.findByRole("button", confirm)).toBeVisible();
+    const detail = taskDetail();
+    if (change === "task") detail.row.id = "another-task";
+    if (change === "eligibility") detail.row.state = "running";
+    try {
+      if (change === "access" || change === "offline") {
+        act(() => useConnection.setState({ remote: change === "access", offline: change === "offline" }));
+      } else {
+        view.rerender(<RunPage detail={detail} pull={142} currentHead={change === "head" ? NOW.slice(0, -1) + "2" : NOW} />);
+      }
+      expect(screen.queryByRole("button", confirm)).toBeNull();
+    } finally {
+      act(() => useConnection.setState({ remote: false, offline: false }));
+    }
+    view.rerender(<RunPage detail={taskDetail()} pull={142} currentHead={NOW} />);
+    expect(screen.queryByRole("button", confirm)).toBeNull();
+    expect(posts()).toHaveLength(0);
   });
 
   it("runpage-stale: offers Run the checks again, which asks first and then runs the checks on the pull request's current head", async () => {
