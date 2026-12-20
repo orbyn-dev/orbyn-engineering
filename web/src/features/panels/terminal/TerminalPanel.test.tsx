@@ -342,6 +342,12 @@ describe("a terminal's connection", () => {
       socket.message("hello");
       socket.message(new TextEncoder().encode("array").buffer);
     });
+    expect(socket.url).toContain("browser=true");
+    const control = JSON.stringify({ type: "browser.open", threadId: "th", terminalId: "t2", url: "https://example.org/" });
+    act(() => socket.message(new TextEncoder().encode(control).buffer));
+    expect(new TextDecoder().decode(terminal.written[2] as Uint8Array)).toBe(control);
+    act(() => socket.message(control));
+    expect(terminal.written).toHaveLength(3);
     expect(terminal.written[0]).toBe("hello");
     expect(terminal.written[1]).toBeInstanceOf(Uint8Array);
     expect(new TextDecoder().decode(terminal.written[1] as Uint8Array)).toBe("array");
@@ -477,6 +483,7 @@ describe("what the terminal controls do", () => {
     const { socket, controls } = await show({ observe: true });
     act(() => socket.open());
     expect(socket.url).toContain("observe=true");
+    expect(socket.url).not.toContain("browser=true");
     expect(screen.queryByRole("button", { name: "Add selection" })).toBeNull();
     expect(screen.queryByText("Terminal input")).toBeNull();
     controls.write("ignored");

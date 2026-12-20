@@ -16,7 +16,7 @@ vi.mock("./TerminalPanel", () => ({ TerminalPanel: ({ terminalId, autoFocus }: {
 
 let mock: MockApi;
 const blockReads = () => wire().filter((call) => /\/terminals\/t2\/blocks$/.test(call.path));
-const opened = () => wire().filter((call) => call.method === "POST" && call.path === "/api/threads/th/terminals").map((call) => call.body);
+const opened = () => wire().filter((call) => call.method === "POST" && call.path === "/api/threads/th/terminals?browser=true").map((call) => call.body);
 const terminal: TerminalInfo = { id: "t2", thread_id: "th", title: "npm test", group: "g2", direction: null, alive: false, exit_code: 0, clients: 1, script: null, created_at: new Date().toISOString() };
 const block: CommandBlock = {
   id: "b1", command: "npm test", started_at: new Date(Date.now() - 5000).toISOString(), ended_at: new Date().toISOString(), exit_code: 0, cwd: null,
@@ -145,7 +145,7 @@ describe("command blocks in the drawer", () => {
     const user = userEvent.setup();
     const { unmount } = render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
     await user.click(await screen.findByRole("tab", { name: /npm test/ }));
-    const slow = holdFetch("POST", "/api/threads/th/terminals");
+    const slow = holdFetch("POST", "/api/threads/th/terminals?browser=true");
     await user.click(await screen.findByRole("button", { name: "Run again in a new tab" }));
     expect(opened()).toHaveLength(1);
     unmount();
@@ -205,7 +205,7 @@ describe("command blocks in the drawer", () => {
     const user = userEvent.setup();
     render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
     await user.click(await screen.findByRole("tab", { name: /npm test/ }));
-    const slow = holdFetch("POST", "/api/threads/th/terminals");
+    const slow = holdFetch("POST", "/api/threads/th/terminals?browser=true");
     await user.dblClick(screen.getByRole("button", { name: "Run again in a new tab" }));
     expect(opened()).toHaveLength(1);
     await act(async () => slow.release());

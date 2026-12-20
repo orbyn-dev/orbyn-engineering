@@ -138,7 +138,7 @@ export function listTerminals(threadId: string, signal?: AbortSignal) {
 }
 
 export function startTerminal(threadId: string, body: unknown) {
-  return request<TerminalInfo>("POST", `${thread(threadId)}/terminals`, body);
+  return request<TerminalInfo>("POST", `${thread(threadId)}/terminals?browser=true`, body);
 }
 
 export function startConsole(threadId: string) {

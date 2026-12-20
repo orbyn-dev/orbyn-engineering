@@ -20,7 +20,7 @@ vi.mock("./TerminalPanel", () => ({ TerminalPanel: ({ terminalId, autoFocus, obs
 let mock: MockApi;
 const deletes = () => wire().filter((call) => call.method === "DELETE").map((call) => call.path);
 const terminalReads = () => wire().filter((call) => call.method === "GET" && call.path === "/api/threads/th/terminals");
-const opened = () => wire().filter((call) => call.method === "POST" && call.path === "/api/threads/th/terminals").map((call) => call.body);
+const opened = () => wire().filter((call) => call.method === "POST" && call.path === "/api/threads/th/terminals?browser=true").map((call) => call.body);
 
 const terminal = (over: Partial<TerminalInfo>): TerminalInfo => ({
   id: "t2",
@@ -650,7 +650,7 @@ describe("terminal split and vertical split", () => {
   it("opens one terminal for a press that arrives while the first is still opening, and writes nothing by itself", async () => {
     serveSplits([shell()]);
     const user = await mountSplits();
-    const slow = holdFetch("POST", "/api/threads/th/terminals");
+    const slow = holdFetch("POST", "/api/threads/th/terminals?browser=true");
     expect(posts()).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Split pane" }));
     act(() => void runHandlers("terminal.split"));
