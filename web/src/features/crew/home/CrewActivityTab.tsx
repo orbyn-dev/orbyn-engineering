@@ -15,7 +15,6 @@ import { BotFace, useBotSessionFocus, type BotReaction } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
 import { StepWatchHistory } from "../stepWatch/StepWatches";
-import { ProjectReturnBriefing } from "../nextgen";
 import { ActivityRecords, RecordDestination, type RecordDestination as RecordDestinationId } from "../nextgen/ActivityRecords";
 import { CrewGoalActivity } from "./CrewGoalActivity";
 import { RunDiagramAction } from "./RunDiagram";
@@ -377,7 +376,7 @@ function CrewActivityContent({
   if (activeDestination && project) {
     return (
       <div className="ch-body" ref={bodyRef}>
-        <RecordDestination key={`${project.id}-${activeDestination}`} projectId={project.id} destination={activeDestination} onBack={() => setRecordDestination(null)} />
+        <RecordDestination key={`${project.id}-${activeDestination}`} projectId={project.id} destination={activeDestination} proofRows={proofRows} runRows={runRows} onBack={() => setRecordDestination(null)} />
       </div>
     );
   }
@@ -406,9 +405,6 @@ function CrewActivityContent({
 
       {project?.trusted && filter === "all" && !remote && (
         <ActivityRecords key={`activity-${project.id}`} projectId={project.id} onOpenDestination={openRecord} />
-      )}
-      {project?.trusted && filter === "all" && !remote && (
-        <ProjectReturnBriefing key={`briefing-${project.id}`} projectId={project.id} proofRows={proofRows} runRows={runRows} />
       )}
       {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={`steps-${project.id}`} project={project.id} />}
       {filter === "all" && !remote ? <ActivityProofRows rows={proofRows} /> : null}

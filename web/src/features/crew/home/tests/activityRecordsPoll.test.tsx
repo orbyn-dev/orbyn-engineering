@@ -53,7 +53,7 @@ describe("Activity records across polling", () => {
     render(<CrewActivityTab project={project} bgRead={null} />);
     const initial = await screen.findByRole("region", { name: "Project records" });
     const rows = within(initial).getAllByRole("listitem").length;
-    expect(rows).toBe(5);
+    expect(rows).toBe(6);
     expect(initial.querySelectorAll("details")).toHaveLength(0);
     const featureHealth = initial.querySelector("[data-record='feature-health']") as HTMLElement; expect(await within(featureHealth).findByRole("alert")).toHaveTextContent("Could not refresh feature health.");
     fireEvent.click(within(featureHealth).getByRole("button", { name: "Retry" }));
@@ -61,6 +61,7 @@ describe("Activity records across polling", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open feature health detail" }));
     await screen.findByRole("region", { name: "Continuous Feature Maintenance" });
     fireEvent.click(screen.getByRole("button", { name: "Back to Activity" })); expect(await screen.findByRole("region", { name: "Project records" })).toBeVisible();
+    expect(await within(screen.getByRole("region", { name: "Project records" })).findByText(/1 blocker · 1 challenged decision · 1 approval needed/)).toBeVisible();
     expect(screen.getAllByRole("region", { name: "Project records" })).toHaveLength(1);
 
     // Each workspace refresh re-renders Activity; those repeated polls must not duplicate the record list.

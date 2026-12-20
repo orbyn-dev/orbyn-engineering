@@ -168,7 +168,6 @@ it("approves a paused routine from the Activity briefing through the Person rout
     return Promise.resolve(method === "POST" ? {} : sampleBriefing);
   }) as never);
   render(<ProjectReturnBriefing projectId="p1" />);
-  await user.click(screen.getByText("While you were away"));
   await screen.findByRole("region", { name: "Return Briefing" });
   await user.click(screen.getByRole("button", { name: "Approve next step" }));
   await waitFor(() => expect(calls).toContainEqual([

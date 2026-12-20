@@ -34,7 +34,7 @@ export function planTodoSteps(plan: SessionPlan | null | undefined): TodoStep[] 
 export function ChiefPlanDock({ threadId }: { threadId: string }) {
   const read = useAsync(
     "crew-plan:" + threadId,
-    (signal) => readSessionPlan(threadId, signal),
+    (signal, context) => readSessionPlan(threadId, signal, { share: !context.background && !context.force }),
     { refreshOn: topics(AWAKE, "session-plan:" + threadId) },
   );
   const reload = read.reloadNow;

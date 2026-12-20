@@ -1,5 +1,4 @@
 import { useEffect, useState, type JSX, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
 import { getCrewSettings, getProjectCrewProfile } from "../home/crewChannelApi";
 import type { AlwaysOnObservationKind } from "../../../generated/AlwaysOnObservationKind";
 import type { AlwaysOnState } from "../../../generated/AlwaysOnState";
@@ -7,80 +6,20 @@ import type { CrewContinuityState } from "../../../generated/CrewContinuityState
 import type { CrewFallbackPolicy } from "../../../generated/CrewFallbackPolicy";
 import type { CrewMaintenanceState } from "../../../generated/CrewMaintenanceState";
 import type { CrewRealityProject } from "../../../generated/CrewRealityProject";
+import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import type { CrewWorkspacesState } from "../../../generated/CrewWorkspacesState";
+import type { ActivityRunRow } from "../home/continuity/activityRunRowsModel";
+import type { ProofRow } from "../home/proof/proofRowsModel";
 import { AlwaysOnCard } from "./AlwaysOnCard";
-import { crewNextGenApi } from "./api";
+import { crewNextGenApi, getBriefing } from "./api";
 import { ContinuityCard } from "./ContinuityCard";
 import { FeatureHealthCard } from "./FeatureHealthCard";
+import { hasBriefingContent, ProjectReturnBriefing } from "./ReturnBriefingCard";
 import { RealityRecords } from "./RealityRecord";
 import { WorkspacesRecord } from "./WorkspacesRecord";
 import "./nextgen.css";
 
 type Write = (action: () => Promise<unknown>) => Promise<boolean>;
-
-export function RecordSection<T extends { projectId: string }>({
-  title, projectId, load, children,
-}: {
-  title: string;
-  projectId: string;
-  load: (project: string, signal: AbortSignal) => Promise<T>;
-  children: (data: T, write: Write, busy: boolean) => ReactNode;
-}): JSX.Element {
-  const [open, setOpen] = useState(false);
-  const [data, setData] = useState<T | null>(null);
-  const [version, setVersion] = useState(0);
-  const [error, setError] = useState(false);
-  const [pending, setPending] = useState(0);
-  useEffect(() => {
-    if (!open || pending) return;
-    const controller = new AbortController();
-    void load(projectId, controller.signal).then((value) => {
-      if (controller.signal.aborted) return;
-      if (value.projectId !== projectId) throw new Error("Wrong project");
-      setError(false);
-      setData(value);
-    }).catch(() => {
-      if (!controller.signal.aborted) setError(true);
-    });
-    return () => controller.abort();
-  }, [open, projectId, version, load, pending]);
-
-  const write: Write = (action) => {
-    setPending((count) => count + 1);
-    return action()
-      .then(() => { setError(false); return true; })
-      .catch(() => { setError(true); return false; })
-      .finally(() => { setPending((count) => count - 1); });
-  };
-
-  return (
-    <details className="cng-record" onToggle={(event) => {
-      if (event.target !== event.currentTarget) return;
-      setOpen(event.currentTarget.open);
-      setData(null);
-      setError(false);
-    }}>
-      <summary className="cng-record-summary">
-        <ChevronRight size={14} className="cng-record-chevron" aria-hidden="true" />
-        <span>{title}</span>
-      </summary>
-      {open && (
-        <div className="cng-record-body">
-          {error ? (
-            <div role="alert">
-              Could not refresh {title.toLowerCase()}.{" "}
-              <button type="button" onClick={() => {
-                setError(false);
-                setVersion((v) => v + 1);
-              }}>Retry</button>
-            </div>
-          ) : data?.projectId === projectId ? children(data, write, pending > 0) : <p role="status">Loading…</p>}
-        </div>
-      )}
-    </details>
-  );
-}
-
 export type RecordDestination = "while-away" | "continuity" | "workspace" | "always-on" | "compare" | "feature-health";
 const DESTINATION_TITLES: Record<RecordDestination, string> = {
   "while-away": "Return briefing", continuity: "Continuity", workspace: "Workspace access",
@@ -178,6 +117,7 @@ const maintenance = (id: string, signal: AbortSignal) => crewNextGenApi(id).getM
 
 export function ActivityRecords({ projectId, onOpenDestination }: { projectId: string; onOpenDestination?: (destination: RecordDestination) => void }): JSX.Element {
   const api = crewNextGenApi(projectId);
+  const briefing = useRecord<CrewReturnBriefing>(projectId, getBriefing);
   const continuity = useRecord<ContinuityRecord>(projectId, loadContinuity);
   const workspace = useRecord<CrewWorkspacesState>(projectId, workspaces);
   const always = useRecord<AlwaysOnState>(projectId, alwaysOn);
@@ -188,6 +128,16 @@ export function ActivityRecords({ projectId, onOpenDestination }: { projectId: s
     <section className="cng-records" aria-label="Project records">
       <div className="cng-records-head"><span>Project records</span></div>
       <div className="cng-receipts" role="list">
+        <RecordSlot view={briefing} id="while-away" label="While you were away" render={(data, view) => {
+          const approvals = (data.pausedRoutineReceipts ?? []).filter((receipt) => receipt.status === "paused_for_approval" && data.routines.some((routine) => routine.id === receipt.routineId)).length;
+          const blockers = data.unresolvedBlockers.length;
+          const challenged = data.decisionsNeedingAttention.length;
+          const parts = [blockers ? `${blockers} ${blockers === 1 ? "blocker" : "blockers"}` : null, challenged ? `${challenged} challenged ${challenged === 1 ? "decision" : "decisions"}` : null, approvals ? `${approvals} approval${approvals === 1 ? "" : "s"} needed` : null].filter(Boolean);
+          const extra = [data.pausedCheckpoints, data.discoveredRegressions, data.verifiedOutcomes, data.recommendedNextActions].map((items, index) => items.length ? `${items.length} ${["paused checkpoint", "regression", "verified outcome", "next action"][index]}${items.length === 1 ? "" : "s"}` : null).filter(Boolean);
+          const empty = !hasBriefingContent(data), summary = empty ? "No updates yet." : (parts.length ? parts : extra).join(" · ");
+          return <Receipt id="while-away" label="While you were away" tone={empty ? "good" : "wait"} mark={empty ? "✓" : "!"} state={empty ? "empty" : "ready"} summary={summary} writeError={view.writeError} onRetry={view.retry}
+            actions={<button type="button" className="cng-rec-act primary" aria-label="Review while you were away" onClick={() => open("while-away")}>Review</button>} />;
+        }} />
         <RecordSlot view={continuity} id="continuity" label="Continuity" render={(state, view) => {
           const paused = state.checkpoints.find((checkpoint) => checkpoint.status === "paused_for_owner");
           const holds = state.activeHolds.filter((hold) => !hold.clearedAt);
@@ -271,8 +221,8 @@ function DestinationRecord<T extends { projectId: string }>({ projectId, load, n
   );
 }
 
-export function RecordDestination({ projectId, destination, onBack }: {
-  projectId: string; destination: RecordDestination; onBack: () => void;
+export function RecordDestination({ projectId, destination, proofRows = [], runRows = [], onBack }: {
+  projectId: string; destination: RecordDestination; proofRows?: readonly ProofRow[]; runRows?: readonly ActivityRunRow[]; onBack: () => void;
 }): JSX.Element {
   const api = crewNextGenApi(projectId);
   const title = DESTINATION_TITLES[destination];
@@ -282,7 +232,8 @@ export function RecordDestination({ projectId, destination, onBack }: {
         <button type="button" className="cng-dest-back" aria-label="Back to Activity" onClick={onBack}>← Activity</button>
         <h2 className="cng-dest-title">{title}</h2>
       </div>
-      {destination === "continuity" ? (
+      {destination === "while-away" ? <ProjectReturnBriefing projectId={projectId} proofRows={proofRows} runRows={runRows} />
+        : destination === "continuity" ? (
           <DestinationRecord projectId={projectId} load={loadContinuity} name="continuity">
             {(state, write, busy) => <ContinuityCard state={state} bots={state.botIds} disabled={busy}
               onSelectMode={(mode, policy, selectedBot) => write(async () => {
