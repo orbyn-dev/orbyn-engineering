@@ -1,4 +1,4 @@
-import { readProjects } from "../../../lib/async/readProjects";
+import { useCrewSettingsReads } from "./useCrewSettingsReads";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useModelStore } from "../../../product/state/modelStore";
 import { routeHref } from "../../../product/state/route";
@@ -73,8 +73,6 @@ export function CrewSettingsPage() {
 
   const global = useCrewProfiles((state) => state.global);
   const projects = useCrewProfiles((state) => state.projects);
-  const hydrateGlobal = useCrewProfiles((state) => state.hydrateGlobal);
-  const hydrateProject = useCrewProfiles((state) => state.hydrateProject);
   const setGlobal = useCrewProfiles((state) => state.setGlobal);
   const updateGlobalRole = useCrewProfiles((state) => state.updateGlobalRole);
   const addGlobalRole = useCrewProfiles((state) => state.addGlobalRole);
@@ -87,24 +85,11 @@ export function CrewSettingsPage() {
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
   const [continuousConfirm, setContinuousConfirm] = useState<"policy" | "reset" | null>(null);
-  const [loaded, setLoaded] = useState(false);
   const selectedProject = useMemo(() => projectsList.find((project) => project.id === selectedProjectId) ?? null, [projectsList, selectedProjectId]);
   const isProjectScope = selectedProject !== null;
   const projectIdsKey = useMemo(() => projectsList.map((project) => project.id).join(","), [projectsList]);
 
-  useEffect(() => {
-    const ids = projectIdsKey ? projectIdsKey.split(",") : [];
-    const abort = new AbortController();
-    setLoaded(false);
-    void (async () => {
-      // Project roles fall back to the global defaults. Load those before starting the queue.
-      await hydrateGlobal(abort.signal);
-      if (abort.signal.aborted) return;
-      await readProjects(ids, (id) => hydrateProject(id, abort.signal), abort.signal);
-      if (!abort.signal.aborted) setLoaded(true);
-    })();
-    return () => abort.abort();
-  }, [projectIdsKey, hydrateGlobal, hydrateProject]);
+  const reads = useCrewSettingsReads(projectIdsKey, selectedProject?.id ?? null);
 
   const providerChoices = useMemo(() => {
     const set = new Set<string>(CREW_PROVIDERS);
@@ -132,7 +117,7 @@ export function CrewSettingsPage() {
     selection.views,
     selection.updateView,
     selection.isCurrentScope,
-    loaded,
+    reads.ready,
   );
   const maxParallelBots = hasProjectOverride && scopedProfile ? scopedProfile.maxParallelBots : global.maxParallelBots;
   const activeDefaultThreadMode: CrewThreadMode =
@@ -224,12 +209,7 @@ export function CrewSettingsPage() {
     selection.updateView(scope, id, updated);
     // The PUT mirrored the legacy role fields on the service; read the scope again instead of
     // writing a second local copy in parallel with the record.
-    try {
-      if (scope === "global") await hydrateGlobal(undefined, "require-fresh");
-      else await hydrateProject(scope, undefined, "require-fresh");
-    } catch {
-      // The record is saved and its view is updated; the next load catches the role list up.
-    }
+    reads.refresh(scope === "global" ? null : scope);
   };
 
   const handleAddRole = (roleType: CustomBotRole) => {
@@ -318,18 +298,28 @@ export function CrewSettingsPage() {
           <StatusPill tone={scopeBadgeTone} label={scopeBadgeText} />
         </div>
         <div className="crew-scope-right">
-          {isProjectScope && hasProjectOverride && !policyUnsupported ? (
+          {reads.ready && isProjectScope && hasProjectOverride && !policyUnsupported ? (
             <NativeButton variant="secondary" size="sm" onClick={() => (policyMode === "finite" ? setContinuousConfirm("reset") : resetProjectToDefaults(selectedProject.id))}>Reset to global defaults</NativeButton>
           ) : (
             <span className="crew-scope-helper">{isProjectScope ? `Saved for ${selectedProject?.name ?? ""} only` : "Choose a specific project to edit a per-project override"}</span>
           )}
         </div>
-        <CrewSaveFeedback projectId={null} label="All projects" />
-        {selectedProject ? <CrewSaveFeedback projectId={selectedProject.id} label={selectedProject.name} /> : null}
+        {reads.globalReady && <CrewSaveFeedback projectId={null} label="All projects" />}
+        {reads.ready && selectedProject ? <CrewSaveFeedback projectId={selectedProject.id} label={selectedProject.name} /> : null}
       </section>
 
+      {reads.failed && (
+        <div role="alert" className="field-error">
+          Couldn’t load Crew settings for {reads.globalReady ? selectedProject?.name : "All projects"}.{" "}
+          <NativeButton variant="secondary" size="sm" onClick={() => {
+            document.getElementById(scopeSelectId)?.focus();
+            reads.retry();
+          }}>Retry</NativeButton>
+        </div>
+      )}
       <CrewPagesCard projectId={selectedProject?.id ?? null} />
 
+      {!reads.failed && <fieldset key={reads.editorKey} disabled={!reads.ready} style={{ display: "contents" }}>
       {isProjectScope && selectedProject && scopedProfile ? (
         <CrewExecutionPolicyCard
           projectName={selectedProject.name}
@@ -583,7 +573,8 @@ export function CrewSettingsPage() {
         </div>
       </CrewAdvancedGroup>
 
-      {continuousConfirm && selectedProject ? (
+      </fieldset>}
+      {reads.ready && continuousConfirm && selectedProject ? (
         <CrewContinuousConfirm
           turnLimit={activeTurnLimit}
           wakeCeiling={wakeCeiling}

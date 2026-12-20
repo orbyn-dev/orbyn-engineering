@@ -1,23 +1,23 @@
 import { render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { MockApi } from "../../../../mock/api";
-import type { Project, Thread } from "../../../api/types";
-import type { DelegatedBotSummary as WireDelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
-import { useConnection } from "../../../product/state/connection";
-import { useModelStore } from "../../../product/state/modelStore";
-import { useUi } from "../../../product/state/ui";
-import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
-import { BotSessionPanel } from "../../thread/crew/BotSessionPanel";
-import { ThreadDelegationCard } from "../../thread/crew/ThreadDelegationCard";
-import { useThreadBotPanelTabs } from "../../thread/crew/useThreadBotPanelTabs";
-import { useThreadBots } from "../../workspace/sidebar/threadBots";
-import { useBotSessionFocus } from "../bot-faces";
-import { CrewSetupRoleTable } from "../home/CrewSetupRoleTable";
-import { CrewTeamTab } from "../home/CrewTeamTab";
-import { fromWireProjectProfile, toWireProjectProfile } from "../home/crewProfileCodec";
-import { sanitizeGlobal } from "../home/crewProfileSanitize";
+import type { MockApi } from "../../../../../mock/api";
+import type { Project, Thread } from "../../../../api/types";
+import type { DelegatedBotSummary as WireDelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
+import { useConnection } from "../../../../product/state/connection";
+import { useModelStore } from "../../../../product/state/modelStore";
+import { useUi } from "../../../../product/state/ui";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { installMockFetch } from "../../../../test-support";
+import { BotSessionPanel } from "../../../thread/crew/BotSessionPanel";
+import { ThreadDelegationCard } from "../../../thread/crew/ThreadDelegationCard";
+import { useThreadBotPanelTabs } from "../../../thread/crew/useThreadBotPanelTabs";
+import { useThreadBots } from "../../../workspace/sidebar/threadBots";
+import { useBotSessionFocus } from "../../bot-faces";
+import { CrewSetupRoleTable } from "../../home/CrewSetupRoleTable";
+import { CrewTeamTab } from "../../home/CrewTeamTab";
+import { fromWireProjectProfile, toWireProjectProfile } from "../../home/crewProfileCodec";
+import { sanitizeGlobal } from "../../home/crewProfileSanitize";
 import {
   CREW_PROFILES_STORAGE_KEY,
   DEFAULT_CREW_GLOBAL,
@@ -26,9 +26,9 @@ import {
   resolveConfiguredFaceStyle,
   useCrewProfiles,
   useCrewProfileWrites,
-} from "../home/crewProfileStore";
-import type { TeamSnapshot } from "../home/useCrewTeamPresence";
-import { CrewSettingsPage } from "./CrewSettingsPage";
+} from "../../home/crewProfileStore";
+import type { TeamSnapshot } from "../../home/useCrewTeamPresence";
+import { CrewSettingsPage } from "../CrewSettingsPage";
 
 const makeProject = (id: string, name: string): Project => ({
   id,

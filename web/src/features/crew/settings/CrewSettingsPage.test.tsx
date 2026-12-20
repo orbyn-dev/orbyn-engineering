@@ -547,7 +547,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     // Switching Reviewer from Claude High to OpenCode resets effort to Default and updates ProviderLogo
     await pickModel(user, "Model for Reviewer", "OpenCode", "Big Pickle");
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "review")?.effort).toBe("Default");
-    const updatedLogos = Array.from(table.querySelectorAll<SVGSVGElement>(".crew-model-combo svg.provider-logo"));
+    const updatedLogos = Array.from(screen.getByRole("table", { name: "Default team template" }).querySelectorAll<SVGSVGElement>(".crew-model-combo svg.provider-logo"));
     expect(updatedLogos[2]).toHaveAttribute("data-provider", "opencode");
     const reviewerEffort = screen.getByRole("button", { name: "Effort for Reviewer" });
     await user.click(reviewerEffort);
