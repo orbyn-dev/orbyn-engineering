@@ -79,6 +79,7 @@ function makeThread(patch: Partial<Thread> = {}): Thread {
 
 function setupThreadView(thread: Thread = makeThread()) {
   installMockFetch();
+  useThreadLogs.setState({ streams: { [thread.id]: { status: "live", failure: null } } });
   vi.spyOn(api, "thread").mockResolvedValue(thread);
   useWorkspace.setState({
     threads: { [thread.id]: thread },
@@ -178,7 +179,6 @@ describe("x-chat-suggest empty-thread starter prompts", () => {
           ],
         },
       },
-      streams: { "t-empty": { status: "live", failure: null } },
     });
     setupThreadView();
 
