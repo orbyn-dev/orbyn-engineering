@@ -209,8 +209,8 @@ it("cost reading separates estimated, reported and unpriced requests and shows p
 
   expect(card("Estimated")).toHaveTextContent("$0.0022");
   expect(card("Reported")).toHaveTextContent("$0.0020");
-  expect(card("Unpriced")).toHaveTextContent("1");
-  expect(card("Unpriced")).toHaveTextContent("Requests with neither a rate nor a reported charge in this window");
+  expect(card("Unpriced")).toHaveTextContent("100 tokens");
+  expect(card("Unpriced")).toHaveTextContent("No rate or reported charge");
   expect(screen.queryByText("Other currencies")).toBeNull();
 
   await userEvent.click(screen.getByText("Request breakdown"));
@@ -281,7 +281,7 @@ it("unknown splits stay Unknown rather than zero and unpriced is not free", asyn
 
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
-  expect(card("Unpriced")).toHaveTextContent("1");
+  expect(card("Unpriced")).toHaveTextContent("1,200 tokens");
   await userEvent.click(screen.getByText("Request breakdown"));
   const unknown = screen.getByRole("row", { name: /req-unknown/ });
   expect(unknown).toHaveTextContent("Unpriced");
@@ -326,8 +326,12 @@ it("cost reading pages older requests and shows a currency that is not combined"
   expect(card("Estimated")).toHaveTextContent("€3.00");
   await userEvent.click(screen.getByText("Request breakdown"));
   expect(screen.getByText("Showing newest 1 of 2 requests.")).toBeVisible();
+  expect(card("Estimated")).not.toHaveTextContent("1 request");
+  expect(card("Unpriced")).toHaveTextContent("1,200 tokens");
   await userEvent.click(screen.getByRole("button", { name: "Show older" }));
   expect(await screen.findByRole("row", { name: /req-old/ })).toBeVisible();
+  expect(card("Estimated")).toHaveTextContent("€3.00");
+  expect(card("Unpriced")).toHaveTextContent("1,200 tokens");
   expect(screen.getByRole("row", { name: /req-new/ })).toBeVisible();
 });
 

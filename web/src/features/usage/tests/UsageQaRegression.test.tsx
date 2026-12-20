@@ -174,6 +174,27 @@ it("shows an honest error for a wrong-shaped session page instead of crashing", 
   expect(screen.queryByText("This screen did not open")).toBeNull();
 });
 
+it("keeps aggregate cost and token totals when local request detail is empty", () => {
+  const report = pricedReport();
+  const common = { days: 30 as const, only: null, now: Date.now(), nameOf: (id: string) => id };
+  const requests = { requests: [], total: 0, next_before: null, coverage: [] };
+  const view = render(<UsageCostDetails {...common} report={report} requests={requests} />);
+  expect(card("Estimated")).toHaveTextContent("$0.0022");
+  expect(card("Estimated")).not.toHaveTextContent(/0 requests/);
+  expect(card("Reported")).not.toHaveTextContent(/0 requests/);
+  expect(card("Unpriced")).toHaveTextContent("0 tokens");
+  const legacy = model({ model: "legacy", unpriced_tokens: undefined });
+  const mixed = usageReport([engine({ models: [model(), legacy] })]);
+  view.rerender(<UsageCostDetails {...common} report={mixed} requests={requests} />);
+  expect(card("Unpriced")).toHaveTextContent("Unavailable");
+  const large = model({ model: "large", unpriced_tokens: Number.MAX_SAFE_INTEGER });
+  const overflow = usageReport([engine({ models: [model(), large] })]);
+  view.rerender(<UsageCostDetails {...common} report={overflow} requests={requests} />);
+  expect(card("Unpriced")).toHaveTextContent("Unavailable");
+  view.rerender(<UsageCostDetails {...common} report={usageReport([engine({ models: [model()] })])} requests={requests} />);
+  expect(card("Unpriced")).toHaveTextContent("1,200 tokens");
+});
+
 it("UsageCostDetails separates an absent page from a malformed one", async () => {
   const report = pricedReport();
   const common = { report, days: 30 as const, only: null, now: Date.now(), nameOf: (id: string) => id, onTab: () => undefined };
