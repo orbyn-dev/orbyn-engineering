@@ -432,26 +432,40 @@ test("antigravity: waitForProfileMcpServers reads profile + enabled plugin confi
     const logFile = join(dir, "agy.log");
     writeFileSync(logFile, "I0101 00:00:00.000 123 server.go:42] Language server listening on random port at 54321 for HTTP\n");
 
-    let calls = 0;
-    await waitForProfileMcpServers(dir, logFile, {
+    const requests = [];
+    const polling = waitForProfileMcpServers(dir, logFile, {
       pollIntervalMs: 0,
       timeoutMs: 5_000,
       fetchImpl: async (url, init) => {
-        calls += 1;
-        assert.equal(url, "http://127.0.0.1:54321/exa.language_server_pb.LanguageServerService/GetMcpServerStates");
-        assert.equal(init.method, "POST");
-        assert.equal(init.headers["Connect-Protocol-Version"], "1");
+        requests.push({ url, init });
         return {
           ok: true,
           json: async () => ({
-            states: calls === 1
+            states: requests.length === 1
               ? [{ spec: { serverName: "srvA" }, status: "MCP_SERVER_STATUS_READY" }]
               : [{ spec: { serverName: "srvA" }, status: "MCP_SERVER_STATUS_READY" }, { spec: { serverName: "p1_plugSrv" }, status: "MCP_SERVER_STATUS_READY" }],
           }),
         };
       },
     });
-    assert.equal(calls, 2);
+    // The production poll timer is unref'ed. A fake transport has no socket to
+    // keep Node alive, so keep a bounded deadline until both polls finish.
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("MCP readiness poll timed out")), 6_000);
+    });
+    try {
+      await Promise.race([polling, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+    // The helper catches transport errors, including assertions thrown inside fetchImpl.
+    assert.equal(requests.length, 2);
+    for (const { url, init } of requests) {
+      assert.equal(url, "http://127.0.0.1:54321/exa.language_server_pb.LanguageServerService/GetMcpServerStates");
+      assert.equal(init.method, "POST");
+      assert.equal(init.headers["Connect-Protocol-Version"], "1");
+    }
     // Fails open cleanly on fetch error or missing log.
     await waitForProfileMcpServers(dir, logFile, { pollIntervalMs: 0, timeoutMs: 0, fetchImpl: async () => { throw new Error("ECONNREFUSED"); } });
     await waitForProfileMcpServers(dir, join(dir, "missing.log"), { pollIntervalMs: 0, timeoutMs: 0, fetchImpl: async () => { throw new Error("should not fetch"); } });
