@@ -208,3 +208,31 @@ it("opens Autopilot for a non-Git project without reading a different Git reposi
   expect(window.location.hash).toBe("#/settings/crew");
   expect(scope()).toHaveTextContent("All projects");
 });
+
+it("keeps an unavailable project isolated until All projects is explicitly requested", async () => {
+  const user = userEvent.setup();
+  window.location.hash = "#/settings/crew?repo=missing";
+  render(<CrewSettingsSection />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("This project is unavailable");
+  expect(screen.queryByRole("switch", { name: "Enable Builder" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Crew pages" })).toBeNull();
+  expect(window.location.hash).toBe("#/settings/crew?repo=missing");
+  await user.click(screen.getByRole("button", { name: "Open All projects" }));
+  expect(window.location.hash).toBe("#/settings/crew");
+  expect(await screen.findByRole("button", { name: "Applying settings for" })).toHaveTextContent("All projects");
+  await waitFor(() => expect(screen.getByRole("switch", { name: "Enable Builder" })).toBeEnabled());
+});
+
+it("keeps the global editor hidden until the requested project loads", async () => {
+  window.location.hash = "#/settings/crew?repo=p-web";
+  useWorkspace.setState({ projects: { data: null, loading: true, error: null } });
+  render(<CrewSettingsSection />);
+  expect(await screen.findByRole("status")).toHaveTextContent("Loading project");
+  expect(screen.queryByRole("switch", { name: "Enable Builder" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open All projects" })).toBeNull();
+  act(() => {
+    useWorkspace.setState({ projects: { data: [makeProject("p-web", "orbyn-web")], loading: false, error: null } });
+  });
+  expect(await screen.findByRole("button", { name: "Applying settings for" })).toHaveTextContent("orbyn-web");
+  expect(window.location.hash).toBe("#/settings/crew?repo=p-web");
+});

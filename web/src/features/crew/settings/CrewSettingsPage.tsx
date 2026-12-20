@@ -53,7 +53,7 @@ import "./crewExecutionPolicy.css";
 
 export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: string; onProjectChange?: (value: string) => void }) {
   const scopeSelectId = useId();
-  const rawProjects = useWorkspace((state) => state.projects.data);
+  const { data: rawProjects, loading: loadingProjects } = useWorkspace((state) => state.projects);
   const engines = useWorkspace((state) => state.engines.data);
   const byEngine = useModelStore((state) => state.byEngine);
   const loadModels = useModelStore((state) => state.load);
@@ -89,8 +89,8 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
   const isProjectScope = selectedProject !== null;
   const projectIdsKey = useMemo(() => projectsList.map((project) => project.id).join(","), [projectsList]);
 
-  const reads = useCrewSettingsReads(projectIdsKey, selectedProject?.id ?? null);
-
+  const unavailable = Boolean(projectId ?? localProjectId) && !selectedProject;
+  const reads = useCrewSettingsReads(projectIdsKey, (projectId ?? localProjectId) || null);
   const providerChoices = useMemo(() => {
     const set = new Set<string>(CREW_PROVIDERS);
     for (const entry of engines ?? []) {
@@ -117,7 +117,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
     selection.views,
     selection.updateView,
     selection.isCurrentScope,
-    reads.ready,
+    reads.ready && !unavailable,
   );
   const maxParallelBots = hasProjectOverride && scopedProfile ? scopedProfile.maxParallelBots : global.maxParallelBots;
   const activeDefaultThreadMode: CrewThreadMode =
@@ -266,6 +266,15 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
         ? "waiting"
         : "idle";
 
+  if (unavailable) {
+    if (loadingProjects) return <p role="status">Loading project…</p>;
+    return (
+      <div className="empty">
+        <p role="alert">This project is unavailable. Crew settings for other projects are unchanged.</p>
+        <NativeButton variant="secondary" size="sm" onClick={() => (onProjectChange ?? setLocalProjectId)("")}>Open All projects</NativeButton>
+      </div>
+    );
+  }
   const templateSubtitle = !isProjectScope
     ? "Applies to projects using global defaults"
     : hasProjectOverride
