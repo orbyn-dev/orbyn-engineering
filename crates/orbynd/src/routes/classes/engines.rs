@@ -291,4 +291,29 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "/api/usage/billing/org/{provider}",
         "disconnects organization billing and deletes its admin API key from the OS keychain",
     ),
+    (
+        "POST",
+        "/api/harness/profiles",
+        "creates or edits a direct harness provider profile and its destination route",
+    ),
+    (
+        "DELETE",
+        "/api/harness/profiles/{id}",
+        "deletes a direct harness provider profile",
+    ),
+    (
+        "POST",
+        "/api/harness/profiles/{id}/revoke",
+        "revokes a direct harness provider profile credential and marks it restricted",
+    ),
+    (
+        "POST",
+        "/api/harness/profiles/{id}/test",
+        "runs an explicit connection probe against a direct harness provider profile",
+    ),
+    (
+        "PUT",
+        "/api/harness/effective-model",
+        "saves the person's scoped default harness provider profile and model selection",
+    ),
 ];

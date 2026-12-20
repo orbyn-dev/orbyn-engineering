@@ -2,6 +2,7 @@
 //! scripted `EngineDriver` adapter over `orbyn-harness`.
 
 pub mod conformance;
+pub mod connections;
 pub mod context_usage;
 pub mod credentials;
 pub mod crew_delegation;
@@ -15,12 +16,19 @@ pub mod responses_transport;
 pub mod transport;
 pub mod verify_cmd;
 
+pub use connections::{
+    EffectiveModelSelection, EffectiveScope, HarnessConnectionError, HarnessConnectionsManager,
+    ManagedProviderProfile, ProfileConnectionTestResult, ScopeModelSelection, UpsertProfileSpec,
+};
 pub use context_usage::{build_harness_context_from_store, to_thread_usage};
 pub use credentials::{
     CredentialError, HarnessCredentialResolver, InstanceSecretHarnessResolver,
     MemoryHarnessCredentialResolver, RedactedSecret,
 };
-pub use custom_probe::{ProbeOutcome, ProbePolicy, ProbeStatus, probe_custom_endpoint};
+pub use custom_probe::{
+    ProbeOutcome, ProbePolicy, ProbeStatus, probe_custom_endpoint,
+    probe_custom_endpoint_at_revision,
+};
 pub use edit_host::{
     ApprovalDecision, ApprovedEditHostPort, EditApprovalGate, EditError, EditGrantBinding,
     EditGrantToken, revert_approved_edit, sha256_hex,

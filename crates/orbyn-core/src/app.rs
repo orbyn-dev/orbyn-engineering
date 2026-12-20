@@ -125,6 +125,8 @@ pub struct Core {
     pub(crate) org_billing_credentials: crate::credentials::Credentials,
     /// Option B Antigravity profile isolation, 4-method auth, and managed runtime.
     pub antigravity: Arc<crate::agents::antigravity::AntigravityManager>,
+    /// Persistent direct harness provider profiles and inherited model selections.
+    pub harness_connections: Arc<crate::agents::driver::harness::HarnessConnectionsManager>,
     /// Personal-library environment-set values, kept in the OS keychain only, in their own service (`credentials::env_sets`).
     pub(crate) env_sets: crate::credentials::EnvSets,
     /// Pushes published global `default_theme` changes to streaming environment subscribers.
@@ -294,6 +296,19 @@ impl Core {
             credentials.clone(),
             http.clone(),
         ));
+        let harness_connections = Arc::new(
+            crate::agents::driver::harness::HarnessConnectionsManager::new(
+                store.clone(),
+                Arc::new(
+                    crate::agents::driver::harness::InstanceSecretHarnessResolver::new(
+                        crate::credentials::InstanceSecrets::new(
+                            credentials.backend().clone(),
+                            crate::credentials::default_instance_env_service(),
+                        ),
+                    ),
+                ),
+            ),
+        );
         let kernel = kernel::build(&config.kernel_reads);
         let core = Self {
             config,
@@ -373,6 +388,7 @@ impl Core {
             credentials,
             org_billing_credentials: Self::issue_credentials(),
             antigravity,
+            harness_connections,
             env_sets: Self::issue_env_sets(),
             environment_theme_tx,
             _lock: lock,

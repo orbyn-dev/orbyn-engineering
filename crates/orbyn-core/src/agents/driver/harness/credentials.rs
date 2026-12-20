@@ -73,6 +73,10 @@ pub trait HarnessCredentialResolver: Send + Sync {
         &self,
         plan: &AdmittedProviderPlan,
     ) -> Result<Option<RedactedSecret>, CredentialError>;
+
+    /// Revokes `credential_ref` so subsequent resolutions fail closed with
+    /// [`CredentialError::Revoked`].
+    fn revoke_credential(&self, _credential_ref: &str) {}
 }
 
 /// Keychain-backed resolver reusing [`InstanceSecrets`] and its endpoint bindings.
@@ -199,6 +203,10 @@ impl HarnessCredentialResolver for InstanceSecretHarnessResolver {
                 Ok(Some(secret))
             }
         }
+    }
+
+    fn revoke_credential(&self, credential_ref: &str) {
+        self.revoke(credential_ref);
     }
 }
 
@@ -329,6 +337,10 @@ impl HarnessCredentialResolver for MemoryHarnessCredentialResolver {
                 Ok(Some(RedactedSecret::new(entry.secret.as_str().to_owned())))
             }
         }
+    }
+
+    fn revoke_credential(&self, credential_ref: &str) {
+        self.revoke(credential_ref);
     }
 }
 
