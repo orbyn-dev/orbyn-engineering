@@ -261,6 +261,17 @@ function CrewActivityContent({
   const [recordDestination, setRecordDestination] = useState<{ projectId: string; destination: RecordDestinationId } | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const savedScroll = useRef(0);
+  const allFilter = useRef<HTMLButtonElement>(null);
+  const returning = useRef<typeof recordDestination>(null);
+  const restoreOpener = (destination: RecordDestinationId, button: HTMLButtonElement) => {
+    const target = returning.current;
+    if (!target || target.projectId !== project?.id || target.destination !== destination) return;
+    returning.current = null;
+    // Receipts reload on return. Don't steal focus if the person has already moved on.
+    if (document.activeElement !== allFilter.current) return;
+    button.focus({ preventScroll: true });
+    button.scrollIntoView?.({ block: "nearest" });
+  };
   const openRecord = (destination: RecordDestinationId) => {
     if (!project) return;
     savedScroll.current = bodyRef.current?.scrollTop ?? 0;
@@ -271,9 +282,15 @@ function CrewActivityContent({
   useLayoutEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
-    if (activeDestination) body.scrollTop = 0;
-    else if (savedScroll.current) { body.scrollTop = savedScroll.current; savedScroll.current = 0; }
-  }, [activeDestination]);
+    if (activeDestination) {
+      body.scrollTop = 0;
+    } else if (returning.current && returning.current.projectId === project?.id && filter === "all" && project.trusted && !remote) {
+      body.scrollTop = savedScroll.current;
+      allFilter.current?.focus({ preventScroll: true });
+    } else {
+      returning.current = null;
+    }
+  }, [activeDestination, project?.id, project?.trusted, filter, remote]);
 
   useEffect(() => {
     if (recordDestination && (!project?.trusted || remote || filter !== "all" || recordDestination.projectId !== project?.id)) { setRecordDestination(null); savedScroll.current = 0; }
@@ -376,7 +393,7 @@ function CrewActivityContent({
   if (activeDestination && project) {
     return (
       <div className="ch-body" ref={bodyRef}>
-        <RecordDestination key={`${project.id}-${activeDestination}`} projectId={project.id} destination={activeDestination} proofRows={proofRows} runRows={runRows} onBack={() => setRecordDestination(null)} />
+        <RecordDestination key={`${project.id}-${activeDestination}`} projectId={project.id} destination={activeDestination} proofRows={proofRows} runRows={runRows} onBack={() => { returning.current = recordDestination; setRecordDestination(null); }} />
       </div>
     );
   }
@@ -399,12 +416,12 @@ function CrewActivityContent({
         </div>
       ) : null}
       <div className="ch-filter-bar" role="group" aria-label="Filter activity">
-        <button type="button" className="ch-filter-pill" aria-pressed={filter === "all"} onClick={() => pickFilter("all")}>All</button>
+        <button ref={allFilter} type="button" className="ch-filter-pill" aria-pressed={filter === "all"} onClick={() => pickFilter("all")}>All</button>
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "reviewer"} onClick={() => pickFilter("reviewer")}>Reviewer</button>
       </div>
 
       {project?.trusted && filter === "all" && !remote && (
-        <ActivityRecords key={`activity-${project.id}`} projectId={project.id} onOpenDestination={openRecord} />
+        <ActivityRecords key={`activity-${project.id}`} projectId={project.id} onOpenDestination={openRecord} onOpenerReady={restoreOpener} />
       )}
       {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={`steps-${project.id}`} project={project.id} />}
       {filter === "all" && !remote ? <ActivityProofRows rows={proofRows} /> : null}
