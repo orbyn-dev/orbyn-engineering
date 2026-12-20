@@ -160,7 +160,9 @@ export function LinkedThreadsCard({ projectId, number }: { projectId: string; nu
       {read.status === "error" && !visible ? (
         <Failed text="Can’t load the linked threads. Nothing is changed." onRetry={read.reload} />
       ) : visible === null ? (
-        waited ? <Skeleton label="Loading linked threads" /> : null
+        <div className="pull-linked-skel" aria-busy="true" aria-label={waited ? "Loading linked threads" : undefined}>
+          {waited && <span />}
+        </div>
       ) : visible.length === 0 ? (
         <span className="muted">No thread is linked to this pull request.</span>
       ) : (

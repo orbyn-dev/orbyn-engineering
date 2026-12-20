@@ -77,6 +77,10 @@
   padding-left: 20px;
   border-left: 1px solid var(--color-divider);
 }
+.pull-linked > .pull-linked-skel {
+  min-block-size: 1lh;
+  justify-content: center;
+}
 .pull-main > .pull-section:first-child {
   margin-top: 0;
 }
@@ -357,6 +361,17 @@
 }
 .pull-tab-del {
   color: var(--color-danger);
+}
+/* Keep the reviewer value aligned while the forge resolves a login to “you”. */
+.pull-page .pull-kv > b:has(> .pull-review-value) {
+  flex: 1 1 0;
+}
+.pull-review-value {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pull-review-value > span {
+  grid-area: 1 / 1;
 }
 .pull-page .pull-kv b[data-pill] {
   display: inline-flex;

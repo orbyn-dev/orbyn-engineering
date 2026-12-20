@@ -22,7 +22,8 @@ export function usePullReview(
   };
   const { review, changed: reviewChanged, accept } = useReviewRevision(current?.head_sha, refreshReview, draftKey);
   const link = hostLink(current);
-  const reviewNotice = !current || review.head ? null : (
+  // A known first head is recorded after paint. Keep actions gated without flashing a missing-commit alert.
+  const reviewNotice = !current || (current.head_sha && !reviewChanged) ? null : (
     <section className="pull-card" aria-label="Review revision">
       <p role="alert">{reviewChanged ? "This pull request changed. Check the latest diff and checks before submitting a review." : "Review unavailable until the current commit is known."}</p>
       {link ? (
