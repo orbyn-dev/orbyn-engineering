@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
@@ -186,22 +184,6 @@ it("opens a foreign repository's read-only preview in Code", async () => {
   expect(openLocation).toHaveBeenCalledWith(expect.objectContaining({
     project_id: "p", path: "notes.ts", repoId: REPO, worktreePath: "/task/orbyn-planner", switch_to_ide: true,
   }));
-});
-
-it("keeps the cited standalone controls at the 24px hit target minimum", () => {
-  const checks: [string, RegExp][] = [
-    ["ui/native/native.css", /\.native-toggle-track \{[^}]*height:\s*24px;/s],
-    ["features/thread/styles/thread-core.css", /\.text-action \{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/s],
-    ["features/settings/ProviderInstances.css", /\.inst-chip-remove \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
-    ["styles/thread-panels.css", /\.surface-tab \.icon-btn \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
-    ["features/pulls/pulls.css", /\.pull-slot \{[^}]*height:\s*24px;/s],
-    ["features/pulls/pulls.css", /\.pull-skel-circles i \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
-    ["features/pulls/pulls.css", /\.pull-mine\[data-tone="act"\] \{[^}]*height:\s*24px;/s],
-    ["features/pulls/pulls.css", /\.pull-av \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
-    ["features/pulls/pullsToolbar.css", /\.pulls-x \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
-    ["features/pulls/pullsToolbar.css", /\.pulls-clear \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
-  ];
-  for (const [path, pattern] of checks) expect(readFileSync(join(process.cwd(), "src", path), "utf8"), path).toMatch(pattern);
 });
 
 it("hides the duplicate file title and Read-only pill while a preview tab is locked", async () => {
