@@ -80,6 +80,8 @@ test("a model takes a price, follows another model and refreshes; keys move the 
   await expect(usage.getByRole("row", { name: /house-model/ })).toContainText("$7");
   await expect(usage.getByRole("row", { name: /other-model/ })).toContainText("Unpriced");
 
+  const totals = usage.getByRole("region", { name: "Totals", exact: true });
+  await expect(totals.getByText("1,500,000 tokens", { exact: true })).toBeVisible();
   await usage.getByRole("button", { name: "Set price for other-model" }).click();
   const alias = page.getByRole("dialog", { name: "Price for other-model" });
   await alias.getByLabel("Counts as").fill("house-model");
@@ -88,6 +90,9 @@ test("a model takes a price, follows another model and refreshes; keys move the 
   // Both histories now count toward the canonical model.
   const house = usage.getByRole("row", { name: /house-model/ });
   await expect(house.getByRole("cell", { name: "$14.00", exact: true })).toBeVisible();
+  await expect(totals.getByText("$14.00", { exact: true })).toBeVisible();
+  await expect(totals.getByText("0 tokens", { exact: true })).toBeVisible();
+  await expect(totals).not.toContainText("0 requests");
   await expect(usage.getByRole("row", { name: /other-model/ })).toHaveCount(0);
   await expect(usage.getByRole("cell", { name: "Unpriced", exact: true })).toHaveCount(0);
 
