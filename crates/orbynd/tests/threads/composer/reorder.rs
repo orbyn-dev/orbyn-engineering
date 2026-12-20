@@ -28,7 +28,13 @@ async fn reorder_waits_for_the_active_turn_and_rejects_a_stale_view() {
         )
         .await;
     assert_eq!(code, 202);
-    until_prompts(&service, &thread, 9).await;
+    // Nine protocol processes can outlast the shared two-prompt timeout on Windows.
+    support::poll_until(Duration::from_secs(60), || async {
+        let body = service.json(&format!("/api/threads/{thread}")).await;
+        (body["active_run"].is_null() && queue(&service, &thread).await.is_empty()).then_some(())
+    })
+    .await
+    .expect("the eight waiting prompts did not finish");
     assert!(queue(&service, &thread).await.is_empty());
     assert_eq!(
         service
