@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::tools::{ToolOutcome, ToolResult};
+
 /// Default finite step bound for a single turn.
 pub const DEFAULT_MAX_STEPS: usize = 16;
 /// Default finite byte cap for streamed text output in one turn (2 MiB).
@@ -22,8 +24,7 @@ pub enum HarnessError {
 /// Explicit finite bounds enforced by `run_turn`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnLimits {
-    /// Maximum steps per turn. Validated to be greater than zero now; enforced
-    /// once multi-step tool turns land.
+    /// Maximum model steps per turn, enforced by `run_turn_with_host`.
     pub max_steps: usize,
     pub max_output_bytes: usize,
     pub max_events: usize,
@@ -72,6 +73,8 @@ pub struct TurnInput {
     pub context: String,
     pub model: Option<String>,
     pub limits: TurnLimits,
+    #[serde(default)]
+    pub tool_results: Vec<ToolResult>,
 }
 
 /// Terminal outcome emitted at most once per turn.
@@ -85,9 +88,26 @@ pub enum TurnOutcome {
 /// Frozen event stream emitted by `run_turn`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HarnessEvent {
-    TextStart { message_id: String },
-    TextDelta { message_id: String, delta: String },
-    TextEnd { message_id: String },
+    TextStart {
+        message_id: String,
+    },
+    TextDelta {
+        message_id: String,
+        delta: String,
+    },
+    TextEnd {
+        message_id: String,
+    },
+    ToolCall {
+        call_id: String,
+        name: String,
+        arguments: serde_json::Value,
+    },
+    ToolResult {
+        call_id: String,
+        name: String,
+        outcome: ToolOutcome,
+    },
     Leftover(Box<HarnessEvent>),
     Finished(TurnOutcome),
 }

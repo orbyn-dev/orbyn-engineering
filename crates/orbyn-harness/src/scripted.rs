@@ -8,6 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::event::TurnInput;
 use crate::model::{ModelChunk, ModelTransport};
+use crate::tools::{ToolOutcome, ToolProposal, ToolResult};
 
 /// One step in a programmatic `ScriptedModel`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +55,7 @@ impl ModelTransport for ScriptedModel {
     ) -> Result<(), String> {
         let steps = match &self.mode {
             ScriptMode::Fixed(steps) => steps.clone(),
-            ScriptMode::PromptDirectives => steps_for_prompt(&input.user_prompt),
+            ScriptMode::PromptDirectives => steps_for_turn(input),
         };
 
         for step in steps {
@@ -82,6 +83,74 @@ impl ModelTransport for ScriptedModel {
         }
         Ok(())
     }
+}
+
+fn steps_for_turn(input: &TurnInput) -> Vec<ScriptStep> {
+    if let Some(relpath) = extract_directive_arg(&input.user_prompt, "read-and-denied-edit") {
+        return read_and_denied_edit_steps(relpath, &input.tool_results);
+    }
+    steps_for_prompt(&input.user_prompt)
+}
+
+fn extract_directive_arg<'a>(prompt: &'a str, directive: &str) -> Option<&'a str> {
+    let prefix = format!("[harness:{directive}:");
+    let start = prompt.find(&prefix)? + prefix.len();
+    let rest = &prompt[start..];
+    let end = rest.find(']')?;
+    let arg = rest[..end].trim();
+    (!arg.is_empty()).then_some(arg)
+}
+
+fn read_and_denied_edit_steps(relpath: &str, tool_results: &[ToolResult]) -> Vec<ScriptStep> {
+    if tool_results.is_empty() {
+        return vec![
+            ScriptStep::Chunk(ModelChunk::ToolCall(ToolProposal {
+                call_id: "call-read-1".into(),
+                name: "read_file".into(),
+                arguments: serde_json::json!({ "path": relpath }),
+            })),
+            ScriptStep::Chunk(ModelChunk::ToolCall(ToolProposal {
+                call_id: "call-edit-2".into(),
+                name: "edit_file".into(),
+                arguments: serde_json::json!({
+                    "path": relpath,
+                    "content": "unauthorized edit"
+                }),
+            })),
+            ScriptStep::Chunk(ModelChunk::Complete),
+        ];
+    }
+
+    let read_summary = tool_results
+        .iter()
+        .find(|result| result.call_id == "call-read-1")
+        .map(|result| match &result.outcome {
+            ToolOutcome::Completed { content, .. } => {
+                format!("Read {relpath}: {}", content.trim())
+            }
+            ToolOutcome::Denied { reason } => format!("Read {relpath} denied: {reason}"),
+            ToolOutcome::Failed { reason } => format!("Read {relpath} failed: {reason}"),
+            ToolOutcome::Cancelled => format!("Read {relpath} cancelled"),
+        })
+        .unwrap_or_else(|| format!("Read {relpath}: missing result"));
+
+    let edit_summary = tool_results
+        .iter()
+        .find(|result| result.call_id == "call-edit-2")
+        .map(|result| match &result.outcome {
+            ToolOutcome::Denied { reason } => format!("Edit denied: {reason}"),
+            ToolOutcome::Completed { .. } => "Edit unexpectedly succeeded".into(),
+            ToolOutcome::Failed { reason } => format!("Edit failed: {reason}"),
+            ToolOutcome::Cancelled => "Edit cancelled".into(),
+        })
+        .unwrap_or_else(|| "Edit: missing result".into());
+
+    vec![
+        ScriptStep::Chunk(ModelChunk::TextDelta(format!(
+            "{read_summary}\n{edit_summary}"
+        ))),
+        ScriptStep::Chunk(ModelChunk::Complete),
+    ]
 }
 
 fn steps_for_prompt(prompt: &str) -> Vec<ScriptStep> {

@@ -5,12 +5,14 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::event::TurnInput;
+use crate::tools::ToolProposal;
 
 /// One streamed chunk produced by a `ModelTransport`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelChunk {
     TextDelta(String),
     LeftoverText(String),
+    ToolCall(ToolProposal),
     Complete,
     Error(String),
 }
