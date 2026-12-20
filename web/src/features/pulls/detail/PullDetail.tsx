@@ -209,11 +209,15 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const summaryHeading = bodyOpensWith(current.body, "Summary") ? null : <b>Summary</b>;
   const known = forges.status === "loading" ? readKept<string | null>(viewerKey) : github;
   const matchesDetail = isGitHub && known && loaded.reviewers.some((name) => name.toLowerCase() === known.toLowerCase());
-  const candidate = hint ? hint.reviewer : matchesDetail ? known : undefined;
+  const candidate = hint?.reviewer ?? (matchesDetail ? known : undefined);
+  const ownBannerState = ["open", "running", "review", "approved"].includes(state);
+  const checkingOwn = ownBannerState && !own && allows(current, "review")
+    && isGitHub && Boolean(known) && forges.status === "loading" && ownPull(pull, known ? [known] : []);
   const checkingReviewers = state === "open" && !own && allows(current, "review") && candidate
     && (extras.status === "loading" || forges.status === "loading")
     && (extras.status === "loading" || (extras.status === "ready" && reviewAskedOf(mine, [candidate])))
     && (forges.status === "loading" || (forges.status === "ready" && viewers.includes(candidate)));
+  const checkingBanner = checkingOwn || checkingReviewers;
   const actionSpace = <span aria-hidden style={{ height: "var(--button-h-sm)" }} />;
   const checking = <span role="status">Checking for updates…</span>;
   if (page && !validated) {
@@ -222,9 +226,9 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     const notice = failed ? (
       <span role="alert">Couldn’t refresh this review. <button className="btn btn-small" type="button" onClick={() => void detail.reloadNow()}>Retry</button></span>
     ) : checking;
-    const ownBanner = own && allows(current, "review") && ["open", "running", "review", "approved"].includes(state);
-    const banner = ownBanner || checkingReviewers || (state !== "open" && state !== "running");
-    const actionHeight = ownBanner || checkingReviewers || state === "closed" || state === "failed"
+    const ownBanner = own && allows(current, "review") && ownBannerState;
+    const banner = ownBanner || checkingBanner || (state !== "open" && state !== "running");
+    const actionHeight = ownBanner || checkingBanner || state === "closed" || state === "failed"
       || (state === "review" && allows(current, "review")) || (state === "draft" && allows(current, "draft"))
       || (state === "merged" && allows(current, "delete_branch"));
     return (
@@ -422,7 +426,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
           <PullsBanner tone="err" icon={<X size={14} aria-hidden />} actions={null}>
             {failing} {failing === 1 ? "check" : "checks"} failed
           </PullsBanner>
-        ) : requested !== null ? null : checkingReviewers ? (
+        ) : requested !== null ? null : checkingBanner ? (
           <PullsBanner icon={null} actions={actionSpace}>{checking}</PullsBanner>
         ) : (
           <PullStateBanner
