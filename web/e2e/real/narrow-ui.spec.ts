@@ -317,8 +317,8 @@ test("usage-claude-windows-narrow: Claude non-reported note and Codex quota bars
   const usage = page.getByRole("region", { name: "Usage" });
   await usage.getByRole("tab", { name: "Limits" }).click();
 
-  await expect(usage.getByRole("heading", { name: /^Claude Code/ })).toBeVisible({ timeout: 30_000 });
-  await expect(usage.getByText("Claude Code doesn’t report one. Usage is on the Usage tab.")).toBeVisible();
+  await usage.getByText("Other providers", { exact: true }).click();
+  await expect(usage.getByText("Claude Code doesn’t report a limit. See Tokens for usage.")).toBeVisible();
   await expect(usage.getByRole("heading", { name: /^Codex/ })).toBeVisible();
   await expect(usage.getByRole("meter").first()).toBeVisible();
   await noPageHorizontalOverflow(page);
@@ -338,7 +338,7 @@ test("usage-claude-windows-narrow: Claude non-reported note and Codex quota bars
   }
 });
 
-test("usage-providers-narrow: provider limits rows fit 640 px without clipping and hide the wide intro", async ({ page }) => {
+test("usage-providers-narrow: unreported limits fit 640 px inside Other providers", async ({ page }) => {
   test.setTimeout(60_000);
   await service.api("POST", "/api/engines/custom", {
     id: "kiro",
@@ -353,10 +353,9 @@ test("usage-providers-narrow: provider limits rows fit 640 px without clipping a
   const usage = page.getByRole("region", { name: "Usage" });
   await usage.getByRole("tab", { name: "Limits" }).click();
 
-  const providersGroup = usage.getByRole("region", { name: "Reported by each engine" });
-  await expect(providersGroup).toBeVisible({ timeout: 30_000 });
-  // @media (max-width: 700px) hides the wide intro paragraph at 640 px.
-  await expect(providersGroup.locator(".limit-intro")).toBeHidden();
+  const providersGroup = usage.locator("details").filter({ hasText: "Other providers" });
+  await expect(providersGroup.locator(".limit-prow").first()).toBeHidden();
+  await providersGroup.locator("summary").click();
   const kiroRow = providersGroup.locator(".limit-prow").filter({ hasText: "Kiro" });
   await expect(kiroRow).toBeVisible();
   await expect(kiroRow.getByText("No supported route yet")).toBeVisible();

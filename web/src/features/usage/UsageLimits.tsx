@@ -228,7 +228,7 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
   const claudeNote = (id: string) =>
     codexIds.length > 0 && !hasReadableCodex
       ? `${nameOf(id)} doesn\u2019t report one.`
-      : `${nameOf(id)} doesn\u2019t report one. Usage is on the Usage tab.`;
+      : `${nameOf(id)} doesn\u2019t report a limit. See Tokens for usage.`;
 
   const windowEngines = data.engines.filter(
     (entry) =>
@@ -448,7 +448,7 @@ export function LimitsAsking({ nameOf, engines }: { nameOf(engine: string): stri
       {claudeEngines.map((entry) => (
         <section className="limit-group" key={entry.id} aria-label={nameOf(entry.id)}>
           <h2>{nameOf(entry.id)}</h2>
-          <NotReportedRow label="Subscription window" note={`${nameOf(entry.id)} doesn’t report one. Usage is on the Usage tab.`} />
+          <NotReportedRow label="Subscription window" note={`${nameOf(entry.id)} doesn’t report a limit. See Tokens for usage.`} />
         </section>
       ))}
       {meteredEngines.map((entry) => (
