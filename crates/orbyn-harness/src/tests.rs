@@ -181,14 +181,22 @@ async fn cancellation_wins_while_downstream_channel_is_full() {
     let mut input = turn_input("flood");
     input.limits.stream_channel_capacity = 1;
     let (tx, mut rx) = mpsc::channel(1);
+    let tx_probe = tx.clone();
     let cancel = CancellationToken::new();
 
     let handle = tokio::spawn(run_turn(input, transport, tx, cancel.clone()));
 
-    // Read the first event (TextStart), then pause reading briefly so the 1-slot channel fills.
+    // Read the first event (TextStart), then yield until the 1-slot channel fills.
     let first = rx.recv().await.expect("start event");
     assert!(matches!(first, HarnessEvent::TextStart { .. }));
-    tokio::time::sleep(Duration::from_millis(20)).await;
+    let filled = tokio::time::timeout(Duration::from_secs(2), async {
+        while tx_probe.capacity() > 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert!(filled.is_ok(), "channel should fill under backpressure");
+    drop(tx_probe);
 
     // Cancel while the loop is blocked on backpressure.
     cancel.cancel();
