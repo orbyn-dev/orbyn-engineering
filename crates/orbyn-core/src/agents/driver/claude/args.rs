@@ -19,6 +19,27 @@ pub(crate) fn context_file_path(spec: &RunSpec) -> Option<PathBuf> {
     (cfg!(windows) && !spec.context.trim().is_empty()).then(|| spec.run_dir.join(CONTEXT_FILE))
 }
 
+/// Writes a Windows run's context file; a failed write removes any partial file.
+pub(crate) fn write_context_file(spec: &RunSpec, file: Option<&Path>) -> crate::error::Result<()> {
+    let Some(path) = file else {
+        return Ok(());
+    };
+    if let Err(error) = crate::util::write_private(path, spec.context.as_bytes()) {
+        let _ = std::fs::remove_file(path);
+        return Err(crate::error::CoreError::EngineUnavailable(format!(
+            "Could not write Claude Code's context file: {error}"
+        )));
+    }
+    Ok(())
+}
+
+/// Removes a run's context file when launching fails after it was written.
+pub(crate) fn remove_context_file(file: Option<&Path>) {
+    if let Some(path) = file {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// Prompt-only modifiers change how a prompt reads; they are not native effort
 /// settings and are never injected by Orbyn. `ultrathink` is documented as prompt
 /// text a person includes in the prompt ("include `ultrathink` anywhere in your
