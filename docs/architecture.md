@@ -3646,6 +3646,14 @@ than 20,000 entries, counted through every level and not counting the folder its
   or Git calls it prunable; its tree is `404`), `locked` (`git worktree lock`) or `other_session`
   (the asking thread, `?thread=`, differs from a thread that has a run going in it). Each
   worktree lists its live threads by id and title.
+- **Missing checkout recovery** in the SCM layer previews a local branch, commit and
+  destination under the primary clone's sibling `<repo>-wt` directory. Only a missing,
+  unlocked, prunable registration with a matching index and no competing branch owner
+  qualifies. Restoration requires explicit confirmation and repeats those checks. It
+  restores committed files only. It cannot recover unsaved edits or untracked files.
+  It never prunes a registration, replaces a folder, runs setup or fetches objects.
+  On failure inspect and move any partial folder aside before previewing again.
+  Explorer remains read-only until the checkout exists and its binding is verified.
 - **File actions** take a tagged `ExplorerFileAction`: `create_file` creates an empty
   file, `create_directory` creates one folder, `move` names a source `path` and a
   `destination`, and `delete` removes a file or an empty folder. Success is `204`.

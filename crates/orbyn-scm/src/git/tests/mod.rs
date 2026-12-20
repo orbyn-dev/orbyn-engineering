@@ -518,3 +518,4 @@ async fn repository_helpers_do_not_run_on_read() {
 }
 
 mod diff;
+mod restore;
