@@ -1,0 +1,94 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api, type OrgBillingProviderSupport } from "../api";
+import { apiError, createFakeUsageServer, type FakeUsageServer } from "../support/fakeUsageServer";
+import { ConnectOrgBillingDialog, DisconnectOrgBillingDialog } from "../orgBilling/OrgBillingDialogs";
+
+let server: FakeUsageServer;
+beforeEach(() => { server = createFakeUsageServer(); });
+const providers: OrgBillingProviderSupport[] = [
+  { provider: "openai", supported: true, status: "supported", reason: "OpenAI Organization Usage & Costs API (requires a separate Admin API key).", api_endpoints: ["/v1/organization/usage/completions", "/v1/organization/costs"] },
+  { provider: "anthropic", supported: true, status: "supported", reason: "Anthropic Usage & Cost Analytics API (requires a separate Admin API key).", api_endpoints: ["/v1/organizations/usage_report/messages", "/v1/organizations/cost_report"] },
+  { provider: "deepseek", supported: false, status: "unsupported", reason: "No org API.", api_endpoints: [] },
+];
+const connection = { provider: "openai", status: "connected", org_id: "org-atlas", label: "Atlas Example Org" };
+
+describe("connect organization billing dialog", () => {
+  it("preselects the provider, follows provider copy, sends key and metadata, and closes", async () => {
+    server.setOrgBilling({ connections: [], providers });
+    server.onOrgBillingConnect((provider, body) => ({ provider, status: "connected", label: body.label }));
+    const onClose = vi.fn();
+    render(<ConnectOrgBillingDialog providers={providers} initialProvider="openai" onClose={onClose} onConnect={(provider, body) => api.orgBillingConnect(provider, body)} />);
+    let dialog = screen.getByRole("dialog", { name: "Connect OpenAI organization billing" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toHaveAttribute("data-org-connect-dialog");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(within(dialog).getByText("Optional details").closest("details")).not.toHaveAttribute("open");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Connect OpenAI" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Enter a separate Admin API key without spaces or line breaks.");
+    expect(server.orgConnectCalls).toHaveLength(0);
+    await userEvent.selectOptions(within(dialog).getByLabelText("Provider"), "anthropic");
+    dialog = screen.getByRole("dialog", { name: "Connect Anthropic organization billing" });
+    expect(within(dialog).getByLabelText("Base URL")).toHaveAttribute("placeholder", "https://api.anthropic.com");
+    expect(dialog).toHaveTextContent("/v1/organizations/usage_report/messages");
+    await userEvent.selectOptions(within(dialog).getByLabelText("Provider"), "openai");
+    await userEvent.type(within(dialog).getByLabelText("Admin API key"), "sk-test-admin-key");
+    await userEvent.click(within(dialog).getByText("Optional details"));
+    await userEvent.type(within(dialog).getByLabelText("Organization ID"), "org-atlas");
+    await userEvent.type(within(dialog).getByLabelText("Label"), "Atlas Example Org");
+    await userEvent.type(within(dialog).getByLabelText("Base URL"), "http://localhost:8787");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Connect OpenAI" }));
+    await waitFor(() => expect(server.orgConnectCalls).toHaveLength(1));
+    expect(server.orgConnectCalls[0]).toEqual({ provider: "openai", body: { admin_api_key: "sk-test-admin-key", org_id: "org-atlas", label: "Atlas Example Org", base_url: "http://localhost:8787" } });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it("shows connect errors inline and keeps entered values", async () => {
+    server.setOrgBilling({ connections: [], providers });
+    server.onOrgBillingConnect(() => apiError("invalid_input", "invalid organization billing base URL: bad scheme", 400));
+    const onClose = vi.fn();
+    render(<ConnectOrgBillingDialog providers={providers} initialProvider="openai" onClose={onClose} onConnect={(provider, body) => api.orgBillingConnect(provider, body)} />);
+    const dialog = screen.getByRole("dialog", { name: "Connect OpenAI organization billing" });
+    await userEvent.type(within(dialog).getByLabelText("Admin API key"), "sk-test-admin-key");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Connect OpenAI" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Base URL must be https://, or http:// only for localhost or loopback hosts. No embedded credentials, query or fragment.");
+    expect(within(dialog).getByLabelText("Admin API key")).toHaveValue("sk-test-admin-key");
+    expect(dialog).toBeVisible();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("accepts existing metadata and closes on cancel or Escape without saving", async () => {
+    const onClose = vi.fn();
+    const onConnect = vi.fn();
+    render(<ConnectOrgBillingDialog providers={providers} initialProvider="openai" existing={connection} onClose={onClose} onConnect={onConnect} />);
+    const dialog = screen.getByRole("dialog", { name: "Connect OpenAI organization billing" });
+    expect(within(dialog).getByLabelText("Organization ID")).toHaveValue("org-atlas");
+    expect(within(dialog).getByLabelText("Label")).toHaveValue("Atlas Example Org");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    render(<ConnectOrgBillingDialog providers={providers} initialProvider="openai" onClose={onClose} onConnect={onConnect} />);
+    const second = screen.getAllByRole("dialog")[1]!;
+    fireEvent(second, new Event("cancel", { cancelable: true }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(onConnect).not.toHaveBeenCalled();
+  });
+});
+
+describe("disconnect organization billing dialog", () => {
+  it("focuses Cancel, confirms once, and keeps the dialog open with an error on failure", async () => {
+    const onClose = vi.fn();
+    const onConfirm = vi.fn().mockRejectedValueOnce(new Error("the keychain refused access for now")).mockResolvedValueOnce(undefined);
+    render(<DisconnectOrgBillingDialog connection={connection} onClose={onClose} onConfirm={onConfirm} />);
+    const dialog = screen.getByRole("dialog", { name: "Disconnect OpenAI organization billing?" });
+    expect(dialog).toHaveAttribute("data-org-disconnect-dialog");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(dialog).toHaveTextContent("Remove the Admin API key for Atlas Example Org from the system keychain and delete this connection.");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("the keychain refused access for now");
+    expect(onClose).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(onConfirm).toHaveBeenCalledTimes(2);
+  });
+});
