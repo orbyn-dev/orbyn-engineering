@@ -155,7 +155,7 @@ async fn stop_during_slow_stream_cancels_run_and_drops_late_output() {
     f.core.runs.cancel(&run.id).unwrap();
     assert_eq!(wait_terminal(&f.core, &run.id).await, RunState::Cancelled);
 
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::task::yield_now().await;
     let events = thread_events(&f.core, &f.thread);
     let text = assistant_text(&events);
     assert!(

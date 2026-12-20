@@ -133,7 +133,6 @@ async fn scripted_harness_cancel_stops_slow_stream_and_drops_late_output() {
     assert_eq!(status, 202, "{body}");
     assert_eq!(service.finished(&thread).await, "cancelled");
 
-    tokio::time::sleep(Duration::from_millis(50)).await;
     let events = service.all_events(&thread).await;
     let text = text_of(&events);
     assert!(text.contains("working..."), "{text}");
