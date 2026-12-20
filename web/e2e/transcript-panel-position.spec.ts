@@ -11,7 +11,7 @@ async function visitActivity(page: Page, phone: boolean) {
     await page.getByRole("menuitem", { name: /^Activity/ }).first().press("Enter");
   }
   await expect(activity).toHaveAttribute("aria-selected", "true");
-  await (phone ? page.getByRole("button", { name: "Back to thread" }) : toggle).press("Enter");
+  await (phone ? panel.getByRole("button", { name: "Close side panel" }) : toggle).press("Enter");
   await expect(panel).toBeHidden();
   await expect(toggle).toBeFocused();
 }

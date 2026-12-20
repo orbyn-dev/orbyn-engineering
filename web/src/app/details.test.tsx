@@ -144,14 +144,15 @@ describe("the Thread menu Details item and the right panel shell", () => {
     expect(activityTab()).toHaveAttribute("aria-selected", "true");
   });
 
-  it("opens inside the full-screen sheet with Back to thread on a phone-width window (500 px)", async () => {
+  it("opens inside the full-screen sheet with Close in the strip on a phone-width window (500 px)", async () => {
     setViewportWidth(500);
     const user = userEvent.setup();
     const { container } = render(<App />);
     await openDetails(user);
     expect(panel()).toHaveAttribute("data-mode", "sheet");
     expect(activityTab()).toHaveAttribute("aria-selected", "true");
-    expect(within(panel()!).getByRole("button", { name: "Back to thread" })).toBeVisible();
+    expect(within(panel()!).getByRole("button", { name: "Close side panel" })).toBeVisible();
+    expect(within(panel()!).queryByRole("button", { name: "Back to thread" })).toBeNull();
     expect(container.querySelector(".details-grab")).toBeNull();
     expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull();
   });
@@ -165,17 +166,12 @@ describe("the Thread menu Details item and the right panel shell", () => {
     expect(activityTab()).toBeNull();
   });
 
-  it("closes the phone sheet when Back to thread or Close side panel is clicked", async () => {
+  it("closes the phone sheet when Close side panel is clicked", async () => {
     setViewportWidth(500);
     const user = userEvent.setup();
     render(<App />);
     await openDetails(user);
     expect(panel()).toHaveAttribute("data-mode", "sheet");
-    await user.click(within(panel()!).getByRole("button", { name: "Back to thread" }));
-    await waitFor(() => expect(panel()).toBeNull());
-
-    await openDetails(user);
-    expect(activityTab()).toHaveAttribute("aria-selected", "true");
     await user.click(within(panel()!).getByRole("button", { name: "Close side panel" }));
     await waitFor(() => expect(panel()).toBeNull());
   });

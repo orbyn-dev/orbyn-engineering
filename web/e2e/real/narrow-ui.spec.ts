@@ -399,12 +399,12 @@ test("details-popover-narrow: opens in the overlay Thread context panel with wra
     await expectWithinBox(el, popBox);
   }
 
-  // Below 600 px the phone closes the desktop panel; reopening Details uses the full-screen sheet with Back to thread.
+  // Below 600 px the phone closes the desktop panel; reopening Details uses the full-screen sheet with Close in the strip.
   await page.setViewportSize({ width: 500, height: 844 });
   await expect(panel).toHaveCount(0);
   const sheetCard = await openDetails(page);
   await expect(panel).toHaveAttribute("data-mode", "sheet");
-  await expect(panel.locator(".drawer-head").getByRole("button", { name: "Back to thread", exact: true })).toBeVisible();
+  await expect(panel.locator(".ctx-strip").getByRole("button", { name: "Close side panel", exact: true })).toBeVisible();
   await expect(panel.locator(".details-grab")).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "Thread details" })).toHaveCount(0);
   await expect(sheetCard).toBeVisible();

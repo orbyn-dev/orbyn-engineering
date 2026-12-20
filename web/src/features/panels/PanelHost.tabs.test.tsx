@@ -178,10 +178,11 @@ describe("surface tabs", () => {
     expect(onReturn).toHaveBeenCalled();
   });
 
-  it("x-phone-panel: is a full-screen sheet on the phone: Back to thread and Close, with nothing to maximise", () => {
+  it("x-phone-panel: is a full-screen sheet on the phone with Close in the strip, no Back to thread, tab menu or maximise", () => {
     panel({ mode: "sheet" });
-    expect(screen.getByRole("button", { name: "Back to thread" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Back to thread" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close side panel" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tab menu" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Maximise panel" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("tab")).toHaveLength(5);
   });
@@ -194,7 +195,7 @@ describe("surface tabs", () => {
     expect(buttons.slice(-2)).toEqual(["Maximise panel", "Close side panel"]);
   });
 
-  it("keeps the tab strip with Maximise and Close at the right in reading layout, with Back to thread only on phone sheet", async () => {
+  it("keeps the tab strip with Maximise and Close at the right in reading layout, and Close only on the phone sheet", async () => {
     const user = userEvent.setup();
     const onReturn = vi.fn();
     useUi.setState({ workspaceLayout: "reading" });
@@ -207,7 +208,7 @@ describe("surface tabs", () => {
       first.unmount();
 
       panel({ mode: "sheet", onReturn });
-      await user.click(screen.getByRole("button", { name: "Back to thread" }));
+      await user.click(screen.getByRole("button", { name: "Close side panel" }));
       expect(onReturn).toHaveBeenCalled();
     } finally {
       useUi.setState({ workspaceLayout: "console" });
@@ -406,29 +407,27 @@ describe("surface tabs", () => {
     panel();
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
     const labels = screen.getAllByRole("menuitem").map((item) => item.getAttribute("data-label"));
-    expect(labels.filter((label) => label === "Review" || label === "Crew" || label === "Open file…")).toEqual([
-      "Open file…",
-      "Review",
-    ]);
+    expect(labels.filter((label) => label === "Review" || label === "Crew" || label === "Open file…")).toEqual(["Review", "Open file…"]);
     expect(labels).not.toContain("Files");
   });
 
-  it("panel-launcher-menu: always draws the plus; lists primary items before secondary items, and Reset tab order only once reordered", async () => {
+  it("panel-launcher-menu: always draws the plus; lists the built-in tabs before the extra actions, with Reset tab order only once reordered", async () => {
     const user = userEvent.setup();
     panel();
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
+    expect(await screen.findByRole("menu", { name: "Open a tab" })).toHaveTextContent("Open a tab");
     expect(screen.getByRole("menuitem", { name: "Changes" })).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("menuitem", { name: "Browser" })).toHaveAccessibleDescription("Open");
-    // Primary tabs + Open file… appear first, followed by secondary tabs (with Devices disabled on 404, and Crew views omitted while Crew Preview is off).
+    // The built-in tabs come first (with Devices disabled on 404, and Crew views omitted while Crew Preview is off), then Open file….
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "ChangesCtrl+D",
-      "Open file…Ctrl+P",
       "TerminalCtrl+J",
       "BrowserOpenCtrl+Shift+J",
       "ReviewOpen",
       "ActivityOpen",
       "Tools",
       "Devices BetaDevices are not available on this service.",
+      "Open file…Ctrl+P",
     ]);
     await user.click(screen.getByRole("menuitem", { name: "Tools" }));
     expect(useUi.getState().panelTab).toBe("tools");
@@ -446,14 +445,15 @@ describe("surface tabs", () => {
     const labels = screen.getAllByRole("menuitem").map((item) => item.getAttribute("data-label"));
     expect(labels).toEqual([
       "Changes",
-      "Open file…",
       "Terminal",
       "Browser",
       "Review",
       "Activity",
-      "Tools", "Session",
-      "Devices",
+      "Tools",
       "Crew",
+      "Devices",
+      "Session",
+      "Open file…",
     ]);
     for (const removed of ["Details", "Memory", "Side chat", "Linked threads", "Library", "Review gate"]) {
       expect(labels).not.toContain(removed);

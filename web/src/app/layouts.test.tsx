@@ -202,7 +202,7 @@ describe("layouts by window width", () => {
     // A phone-width window does not take the remembered choice; the person opens the sheet.
     await waitFor(() => expect(thread()).not.toBeNull(), { timeout: 8000 });
     act(() => useUi.getState().togglePanel("activity"));
-    await screen.findByRole("button", { name: "Back to thread" }, { timeout: 8000 });
+    await screen.findByRole("button", { name: "Close side panel" }, { timeout: 8000 });
     expect(panel()).toHaveAttribute("data-mode", "sheet");
     expect(thread()).toHaveAttribute("hidden");
     expect(screen.queryByRole("button", { name: "Show side panel" })).not.toBeInTheDocument();
@@ -217,7 +217,7 @@ describe("the phone's panel button", () => {
     render(<App />);
     const button = await showPanel();
     await user.click(button);
-    await screen.findByRole("button", { name: "Back to thread" }, { timeout: 8000 });
+    await screen.findByRole("button", { name: "Close side panel" }, { timeout: 8000 });
     return user;
   };
 
@@ -415,21 +415,14 @@ describe("the phone's panel button", () => {
     expect(paletteCss).toMatch(/\.palette-search input\s*\{[^}]*min-width:\s*0;[^}]*text-overflow:\s*ellipsis;/s);
   });
 
-  it("phone-panel-sheet: tapping it opens the sheet over the thread with the drawer header and no Maximise", async () => {
+  it("phone-panel-sheet: tapping it opens the sheet over the thread with Close in the strip and no Maximise or tab menu", async () => {
     await openSheet();
     expect(panel()).toHaveAttribute("data-mode", "sheet");
     expect(thread()).toHaveAttribute("hidden");
     expect(screen.getByRole("button", { name: "Close side panel" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Maximise panel" })).not.toBeInTheDocument();
-  });
-
-  it("phone-panel-sheet: Back to thread returns to the thread and focuses the header button", async () => {
-    const user = await openSheet();
-    await user.click(screen.getByRole("button", { name: "Back to thread" }));
-    await waitFor(() => expect(panel()).not.toBeInTheDocument());
-    expect(thread()).not.toHaveAttribute("hidden");
-    expect(screen.getByRole("button", { name: "Show side panel" })).toHaveFocus();
-    expect(screen.getByRole("button", { name: "Show side panel" })).not.toHaveAttribute("aria-pressed");
+    expect(screen.queryByRole("button", { name: "Back to thread" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tab menu" })).not.toBeInTheDocument();
   });
 
   it("phone-panel-sheet: Close side panel returns to the thread and focuses the header button", async () => {

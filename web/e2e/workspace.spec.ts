@@ -73,7 +73,7 @@ test("narrow layout is one surface with a way back", async ({ page }) => {
   await expect(context.getByRole("group", { name: "Thread details" })).toBeVisible();
   await openTabs(page, ["Changes"]);
   await expect(page.getByRole("tablist", { name: "Panel tabs" })).toBeVisible();
-  await page.getByRole("button", { name: "Back to thread" }).click();
+  await page.getByRole("button", { name: "Close side panel" }).click();
   await page.getByRole("button", { name: "Show sidebar" }).click();
   await expect(page.getByRole("navigation", { name: "Workspace" })).toBeVisible();
 });
@@ -462,17 +462,17 @@ test("the side panel starts with no tab, offers four choices, and the + opens a 
   await expect(page.locator(".panel-empty").getByRole("button")).toHaveText(["Changes", "Terminal", "Browser", "Activity"]);
   await expect(page.getByRole("button", { name: "Tab menu" })).toHaveCount(0);
   await page.getByRole("button", { name: "Open a tab" }).click();
-  // The launcher lists primary tabs and Open file first, then secondary tabs and Devices.
+  // The launcher lists the 8 built-in tabs in the merged order first, then Open file….
   // Shortcuts, hints and pills follow each name, so match the name at the start of the row.
   await expect(page.getByRole("menuitem")).toHaveText([
     /^Changes/,
-    /^Open file/,
     /^Terminal/,
     /^Browser/,
     /^Review/,
     /^Activity/,
     /^Tools/,
     /^Devices/,
+    /^Open file/,
   ]);
   await page.getByRole("menuitem", { name: "Browser" }).click();
   await expect(page.getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true");
