@@ -373,6 +373,8 @@ async fn reset_app_data_wipes_app_state_preserves_repos_and_never_follows_symlin
 
 struct EndlessSilenceSource {
     stopped: bool,
+    stop_tx: std::sync::mpsc::Sender<()>,
+    stop_rx: std::sync::mpsc::Receiver<()>,
     stopped_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
     stopped_notify: std::sync::Arc<tokio::sync::Notify>,
 }
@@ -383,11 +385,14 @@ impl EndlessSilenceSource {
         std::sync::Arc<std::sync::atomic::AtomicBool>,
         std::sync::Arc<tokio::sync::Notify>,
     ) {
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel();
         let stopped_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopped_notify = std::sync::Arc::new(tokio::sync::Notify::new());
         (
             Self {
                 stopped: false,
+                stop_tx,
+                stop_rx,
                 stopped_flag: std::sync::Arc::clone(&stopped_flag),
                 stopped_notify: std::sync::Arc::clone(&stopped_notify),
             },
@@ -409,7 +414,13 @@ impl orbyn_voice::audio::AudioSource for EndlessSilenceSource {
         if self.stopped {
             return Ok(None);
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        match self
+            .stop_rx
+            .recv_timeout(std::time::Duration::from_millis(5))
+        {
+            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
         Ok(Some(orbyn_voice::AudioFrame {
             samples: vec![0.0; max_samples.min(160)],
             sample_rate_hz: orbyn_voice::TARGET_SAMPLE_RATE_HZ,
@@ -419,6 +430,7 @@ impl orbyn_voice::audio::AudioSource for EndlessSilenceSource {
 
     fn stop(&mut self) {
         self.stopped = true;
+        let _ = self.stop_tx.send(());
         self.stopped_flag
             .store(true, std::sync::atomic::Ordering::SeqCst);
         self.stopped_notify.notify_waiters();
