@@ -1,4 +1,5 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { Activity } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
@@ -191,3 +192,45 @@ it.each(["offline", "delayed", "goal", "changed", "gap", "intervening"])(
     }
   },
 );
+
+it("keeps its bots and one subscription when a kept screen hides and shows again", async () => {
+  const liveBot = bot("b-live", "executing");
+  const response = { thread_id: "t-keep", state: "dispatched", bots: [liveBot] } as ThreadBotsResponse;
+  vi.spyOn(crew, "getThreadBots").mockResolvedValue(response);
+  let subscriptions = 0;
+  let activeSubscriptions = 0;
+  vi.spyOn(crew, "subscribeThreadChannel").mockImplementation((_threadId, handlers) => {
+    subscriptions += 1;
+    activeSubscriptions += 1;
+    handlers.onSnapshot?.(response as never, 1);
+    return () => {
+      activeSubscriptions -= 1;
+    };
+  });
+  function Surface() {
+    const channel = useThreadCrewChannel("t-keep", true);
+    return <span>{channel.bots.length + ":" + channel.channelState}</span>;
+  }
+  function Host({ active }: { active: boolean }) {
+    return (
+      <div hidden={!active}>
+        <Activity mode={active ? "visible" : "hidden"}>
+          <Surface />
+        </Activity>
+      </div>
+    );
+  }
+
+  const view = render(<Host active />);
+  expect(await screen.findByText("1:dispatched")).toBeVisible();
+  expect({ subscriptions, activeSubscriptions }).toEqual({ subscriptions: 1, activeSubscriptions: 1 });
+
+  view.rerender(<Host active={false} />);
+  expect(activeSubscriptions).toBe(0);
+  expect(screen.getByText("1:dispatched").closest("[hidden]")).not.toBeNull();
+
+  view.rerender(<Host active />);
+  expect(await screen.findByText("1:dispatched")).toBeVisible();
+  expect({ subscriptions, activeSubscriptions }).toEqual({ subscriptions: 2, activeSubscriptions: 1 });
+  vi.restoreAllMocks();
+});
