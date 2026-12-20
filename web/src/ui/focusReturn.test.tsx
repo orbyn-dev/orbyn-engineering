@@ -432,3 +432,38 @@ it("stores focusReturn targets in WeakRef and falls back cleanly when targets ar
     globalThis.WeakRef = OriginalWeakRef;
   }
 });
+
+it.each(["reversed", "removed"])("stops following a %s pane before the next unrelated anchor move", (end) => {
+  let notify!: () => void;
+  const observe = vi.fn();
+  const disconnect = vi.fn();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { notify = callback; }
+    observe = observe;
+    disconnect = disconnect;
+  });
+  try {
+    const trigger = document.createElement("button");
+    const pane = document.createElement("aside");
+    pane.setAttribute("data-closing", "");
+    const host = document.createElement("div");
+    document.body.append(host);
+    host.append(trigger, pane);
+    const close = vi.fn();
+    const view = render(<Menu x={20} y={20} label="Git actions" trigger={trigger} followExit={pane} items={items} onClose={close} />);
+    expect(observe).toHaveBeenCalledWith(pane);
+    if (end === "removed") pane.remove();
+    else pane.removeAttribute("data-closing");
+    act(notify);
+    expect(close).not.toHaveBeenCalled();
+    vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(50, 0, 0, 0));
+    act(notify);
+    expect(close).toHaveBeenCalledOnce();
+    expect(trigger).toHaveFocus();
+    view.unmount();
+    expect(disconnect).toHaveBeenCalled();
+    host.remove();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
