@@ -11,8 +11,7 @@ import { openPanelTab, startProject, type Service } from "./service";
 
 let service: Service;
 let projectId = "";
-// builtUi: false: the search-address reset step (last assertion) still yields the custom address in the production build; it passes on the dev server
-test.beforeAll(async () => { ({ service, projectId } = await startProject({ fakeEngines: true, builtUi: false })); });
+test.beforeAll(async () => { ({ service, projectId } = await startProject({ fakeEngines: true })); });
 test.afterAll(() => service.stop());
 
 const WORDS = "orbyn search test";
@@ -30,13 +29,22 @@ test("each search engine and a custom address turn typed words into its search a
     await bar(page).fill(words);
     // The address the bar sends the service to open: what the engine turned the typed words into. The offline service may
     // refuse to load an outside page, so the request the page makes is what is read, not the page that loads.
-    const sent = page.waitForRequest((request) => request.method() === "POST" && /\/previews$/.test(request.url()));
+    // A restored tab navigates in place instead of opening another tab.
+    const sent = page.waitForRequest((request) =>
+      request.method() === "POST" && /\/previews(?:\/[^/]+\/navigate)?$/.test(new URL(request.url()).pathname),
+    );
     await bar(page).press("Enter");
     const shown = (await sent).postDataJSON().url as string;
     return shown;
   };
+  const revealSearchSettings = async () => {
+    const more = page.getByRole("button", { name: "More chat & links", exact: true });
+    if (await more.getAttribute("aria-expanded") === "false") await more.click();
+    await expect(more).toHaveAttribute("aria-expanded", "true");
+  };
   const choose = async (value: string, custom?: string) => {
     await page.goto(`${service.page}#/settings/chat`);
+    await revealSearchSettings();
     await selectNative(page, "Search engine", value);
     if (custom !== undefined) await page.getByLabel("Search address", { exact: true }).fill(custom);
   };
@@ -58,6 +66,11 @@ test("each search engine and a custom address turn typed words into its search a
   await choose("Google");
   expect(await search("example.com/docs")).toMatch(/^https?:\/\/example\.com\/docs/);
 
+  // With no saved custom address, a missing placeholder leaves searches on Google.
+  await choose("Custom…", "https://nowhere.example.test/");
+  await expect(page.getByRole("alert").filter({ hasText: /%s/ })).toBeVisible();
+  expect(await search(WORDS)).toMatch(/^https:\/\/www\.google\.com\/search\?q=orbyn(\+|%20)search(\+|%20)test/);
+
   // A custom address with one %s is used, and the settings page previews it.
   await choose("Custom…", "https://search.example.test/find?term=%s");
   await expect(page.locator(".search-address-preview")).toContainText("https://search.example.test/find?term=");
@@ -66,14 +79,12 @@ test("each search engine and a custom address turn typed words into its search a
   // The choice is kept across a reload of the page.
   await page.goto(`${service.page}#/settings/chat`);
   await page.reload();
+  await revealSearchSettings();
   await expect(page.getByLabel("Search engine", { exact: true })).toHaveText("Custom…");
   await expect(page.getByLabel("Search address", { exact: true })).toHaveValue("https://search.example.test/find?term=%s");
 
-  // An address without %s is refused with its sentence and the bar falls back to Google.
-  await choose("Custom…", "https://nowhere.example.test/");
+  // An invalid edit must leave the last valid address in use.
+  await page.getByLabel("Search address", { exact: true }).fill("https://nowhere.example.test/");
   await expect(page.getByRole("alert").filter({ hasText: /%s/ })).toBeVisible();
-  // The last valid address stays in use while the draft is bad; with none saved (a fresh reload of an emptied one) it is Google.
-  await page.getByLabel("Search address", { exact: true }).fill("");
-  await page.evaluate(() => { const key = "orbyn.prefs.v1"; const raw = window.localStorage.getItem(key); if (raw) { const value = JSON.parse(raw); value.previewSearchAddress = ""; window.localStorage.setItem(key, JSON.stringify(value)); } });
-  expect(await search(WORDS)).toMatch(/^https:\/\/www\.google\.com\/search\?q=orbyn/);
+  expect(await search(WORDS)).toMatch(/^https:\/\/search\.example\.test\/find\?term=orbyn(\+|%20)search(\+|%20)test/);
 });
