@@ -306,9 +306,37 @@ async fn unbundled_offline_upstream_corrupt_updates_escapes_and_rollback_restart
         load_err(&svc, &proj, "how", "references/escape.md", "TOP_SECRET").await;
         fs::remove_file(&esc).unwrap();
     }
-    write_skill(&work, "how", "Trace behavior", "v2-body-marker");
+    let guide = work.join("skills/how/references/guide.md");
+    let file = Some("references/guide.md");
+    write_skill(
+        &work,
+        "how",
+        "Trace behavior",
+        "v2-body-marker [Guide](references/guide.md)",
+    );
+    fs::write(&guide, "v2-guide\n").unwrap();
     let v2 = push_commit(&work, "v2");
     assert_eq!(apply_upd(&svc).await.1["revision"], v2);
+    load_ok(&svc, &proj, "how", file, "v2-guide").await;
+
+    // Only the linked file disappears. Restart before any read can repair the failed publication.
+    fs::remove_file(&guide).unwrap();
+    push_commit(&work, "missing-required-guide");
+    let (status, error) = apply_upd(&svc).await;
+    assert_eq!(status, 400, "{error}");
+    assert_eq!(error["code"], "invalid_input");
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|s| s.contains("missing asset skills/how/references/guide.md")),
+        "{error}"
+    );
+    let svc = svc.restart();
+    load_ok(&svc, &proj, "how", file, "v2-guide").await;
+    assert_eq!(ws_rev(&svc).await, v2);
+    assert_eq!(svc.json("/api/skills").await["digest"], v2);
+    fs::write(&guide, "v2-guide\n").unwrap();
+
     let valid_cat = fs::read_to_string(work.join("skills/catalog.json")).unwrap();
     fs::write(work.join("skills/catalog.json"), r#"{"skills":["#).unwrap();
     push_commit(&work, "corrupt-catalog");
