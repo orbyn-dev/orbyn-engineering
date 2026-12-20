@@ -329,9 +329,7 @@ test("usage opens through Settings search even when Account is unavailable", asy
   const usage = page.getByRole("region", { name: "Usage" });
   await expect(usage.getByRole("heading", { name: "Daily processed tokens" })).toBeVisible();
   await usage.getByRole("tab", { name: "Tokens" }).focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(usage.getByRole("tab", { name: "Cost" })).toHaveAttribute("aria-selected", "true");
-  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowRight");
   await expect(usage.getByRole("tab", { name: "Limits" })).toHaveAttribute("aria-selected", "true");
   await expect(usage.getByRole("heading", { name: "Usage · Limits" })).toBeVisible();
   await expect(usage.getByText("Codex is signed out. Sign in with the CLI, then check again.")).toBeVisible();

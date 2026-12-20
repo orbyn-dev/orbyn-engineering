@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Thread } from "../../../../api/types";
 import { useConnection } from "../../../../product/state/connection";
@@ -35,7 +36,7 @@ afterEach(() => {
 });
 
 describe("Activity records across polling", () => {
-  it("keeps one Crew records section with stable rows and no duplicate-key error over repeated polls", async () => {
+  it("keeps one Project records receipt list with stable rows, retries a failed maintenance read, and has no duplicate-key error over repeated polls", async () => {
     const mock = installMockFetch();
     mock.reset("crew");
     const handle = mock.handle.bind(mock);
@@ -50,18 +51,17 @@ describe("Activity records across polling", () => {
     const errors: unknown[][] = [];
     vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => { errors.push(args); });
     render(<CrewActivityTab project={project} bgRead={null} />);
-    const initial = await screen.findByRole("region", { name: "Crew records" });
-    const rows = initial.querySelectorAll(":scope > details").length;
+    const initial = await screen.findByRole("region", { name: "Project records" });
+    const rows = within(initial).getAllByRole("listitem").length;
     expect(rows).toBe(5);
-    const outer = initial.closest("details.ch-records-disclosure") as HTMLDetailsElement | null;
-    expect(outer?.open).toBe(false);
-    for (const row of initial.querySelectorAll<HTMLDetailsElement>(":scope > details")) expect(row.open).toBe(false);
-    fireEvent.click(within(initial).getByText("Feature health"));
-    expect(within(initial).getByText("Feature health").closest("details")?.open).toBe(true);
-    expect(await within(initial).findByRole("alert")).toHaveTextContent(/Could not refresh feature health/);
-    fireEvent.click(within(initial).getByRole("button", { name: "Retry" }));
-    await within(initial).findByRole("region", { name: "Continuous Feature Maintenance" });
-    expect(screen.getAllByRole("region", { name: "Crew records" })).toHaveLength(1);
+    expect(initial.querySelectorAll("details")).toHaveLength(0);
+    const featureHealth = initial.querySelector("[data-record='feature-health']") as HTMLElement; expect(await within(featureHealth).findByRole("alert")).toHaveTextContent("Could not refresh feature health.");
+    fireEvent.click(within(featureHealth).getByRole("button", { name: "Retry" }));
+    expect(await within(initial).findByText(/Watcher paused · Evidence preserved/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Open feature health detail" }));
+    await screen.findByRole("region", { name: "Continuous Feature Maintenance" });
+    fireEvent.click(screen.getByRole("button", { name: "Back to Activity" })); expect(await screen.findByRole("region", { name: "Project records" })).toBeVisible();
+    expect(screen.getAllByRole("region", { name: "Project records" })).toHaveLength(1);
 
     // Each workspace refresh re-renders Activity; those repeated polls must not duplicate the record list.
     for (let wave = 1; wave <= 8; wave++) {
@@ -71,11 +71,26 @@ describe("Activity records across polling", () => {
       });
       await waitFor(() => expect(screen.queryByText(/Updating activity/)).toBeNull());
       await act(async () => { await Promise.resolve(); });
-      expect(screen.getAllByRole("region", { name: "Crew records" })).toHaveLength(1);
-      expect(screen.getByRole("region", { name: "Crew records" }).querySelectorAll(":scope > details")).toHaveLength(rows);
+      expect(screen.getAllByRole("region", { name: "Project records" })).toHaveLength(1);
+      expect(within(screen.getByRole("region", { name: "Project records" })).getAllByRole("listitem")).toHaveLength(rows);
     }
 
     const sameKey = errors.filter((args) => args.some((arg) => typeof arg === "string" && /same key/i.test(arg)));
     expect(sameKey).toEqual([]);
+  });
+
+  it("opens a receipt destination and Back restores Activity with All and the previous scroll", async () => {
+    const user = userEvent.setup(); const mock = installMockFetch(); mock.reset("crew");
+    render(<CrewActivityTab project={project} bgRead={null} />);
+    const records = await screen.findByRole("region", { name: "Project records" });
+    await within(records).findByText(/Watcher paused · Evidence preserved/);
+    const body = records.closest(".ch-body") as HTMLElement; body.scrollTop = 120;
+    await user.click(screen.getByRole("button", { name: "Open feature health detail" }));
+    const destination = await screen.findByRole("region", { name: "Feature health record" });
+    expect(within(destination).getByRole("heading", { name: "Feature health" })).toBeVisible(); expect(await within(destination).findByText("Continuous Feature Maintenance")).toBeVisible();
+    expect(body.scrollTop).toBe(0);
+    await user.click(within(destination).getByRole("button", { name: "Back to Activity" }));
+    expect(await screen.findByRole("region", { name: "Project records" })).toBeVisible(); expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    expect(body.scrollTop).toBe(120);
   });
 });
