@@ -32,7 +32,7 @@ export function useSessionFollow(threadId: string, projectId: string | null) {
   const scope = JSON.stringify(["session-follow", projectId, threadId]);
   const read = useAsync(scope, async (signal, context) => {
     const summary = await readChatHint(scope, async () => {
-      const { plan } = await readSessionPlan(threadId, signal);
+      const { plan } = await readSessionPlan(threadId, signal, { share: !context.background && !context.force });
       return plan ? describe(plan) : null;
     }, (value) => value === null, () => null, signal, context.force || context.background);
     return { scope, summary };

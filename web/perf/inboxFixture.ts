@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Request } from "@playwright/test";
 import { clearResources, journey, quietFrames, readResources, stats, twoFrames, type Journey, type Stats } from "./harness";
 
 export const INBOX_LEAD_TITLE = "Kernel inbox lead thread";
@@ -280,6 +280,19 @@ export async function verifyInboxChatRoundTrip(
 
   // Navigate Crew Inbox -> chat again and verify full state preservation + request counts.
   await clearResources(page);
+  const planPath = `/api/threads/${encodeURIComponent(seed.thread_id)}/session-plan`;
+  const pending = new Set<Request>();
+  const finished: Request[] = [];
+  let overlapping = false;
+  const onRead = (request: Request) => {
+    if (request.method() !== "GET" || new URL(request.url()).pathname !== planPath) return;
+    if (pending.size) overlapping = true;
+    pending.add(request);
+  };
+  const onEnd = (request: Request) => {
+    if (pending.delete(request) && !request.failure()) finished.push(request);
+  };
+  page.on("request", onRead).on("requestfinished", onEnd).on("requestfailed", onEnd);
   const inboxToChat = await journey(
     page,
     () => openBtn.click({ timeout: 15_000 }),
@@ -317,7 +330,11 @@ export async function verifyInboxChatRoundTrip(
   );
   expect(scrollDeltaPx, "restored scrollTop stays within anchor tolerance of saved scroll").toBeLessThanOrEqual(120);
 
-  const sessionPlanEntries = await readResources(page, "/session-plan");
+  page.off("request", onRead).off("requestfinished", onEnd).off("requestfailed", onEnd);
+  const responses = await Promise.all(finished.map((request) => request.response()));
+  expect(responses.some((response) => response?.ok()), "selected thread plan loaded successfully").toBe(true);
+  expect(overlapping, "returning to chat should share concurrent reads of the same plan").toBe(false);
+  const sessionPlanEntries = await readResources(page, planPath);
   const needsYouEntries = await readResources(page, "/api/crew/needs-you");
 
   return {
