@@ -236,7 +236,8 @@ test("retains log artifact on closed task, enforces person key on manual prune, 
   const drawer = page.getByRole("dialog");
   await expect(drawer).toBeVisible({ timeout: PAGE_READY });
   await expect(drawer).toContainText(outcome, { timeout: PAGE_READY });
-  await expect(drawer).toContainText("Failed");
+  await expect(drawer.locator("header").getByText("Stopped", { exact: true })).toBeVisible();
+  await expect(drawer.getByRole("region", { name: "Progress" })).toContainText("Failed");
 
   // Person key required: calling without x-orbyn-person is refused with 403 person_required.
   const denied = await rawCall(

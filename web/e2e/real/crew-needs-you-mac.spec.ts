@@ -599,7 +599,7 @@ test("a task stopped by the lead (`lead_stopped`) stays out of Needs you and ope
   );
   const drawer = page.getByRole("dialog");
   await expect(drawer).toBeVisible({ timeout: PAGE_READY });
-  await expect(drawer.getByText("Failed", { exact: true }).first()).toBeVisible();
+  await expect(drawer.locator("header").getByText("Stopped", { exact: true })).toBeVisible();
   expect((await needsYou()).items).toEqual([]);
 });
 

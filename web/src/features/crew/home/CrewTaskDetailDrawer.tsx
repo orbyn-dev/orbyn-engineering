@@ -321,7 +321,7 @@ export function CrewTaskDetailDrawer({
             <div className="ch-drawer-titles">
               <h2 className="ch-drawer-title">{title}</h2>
               <span className="ch-status-pill" data-tone={statusInfo.key}>
-                {statusInfo.label}
+                {!missing && detail?.row.state === "stopped" ? "Stopped" : statusInfo.label}
               </span>
             </div>
           </div>

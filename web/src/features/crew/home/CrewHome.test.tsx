@@ -940,16 +940,16 @@ describe("CrewHome", () => {
     expect(useCrewProfiles.getState().global.roles).toHaveLength(DEFAULT_CREW_ROLES.length);
   });
 
-  it("omits Retry on failed/stopped tasks with could_not_start: false and shows Retry when could_not_start: true", async () => {
+  it.each([["failed", "Failed"], ["stopped", "Stopped"]])("labels a %s task and only offers Retry for a refused start", async (state, label) => {
     const failedDetail: FlowTaskDetail = {
       crew: "crew-1",
       row: {
         id: "task-failed-only",
-        name: "Failed build",
+        name: "Build",
         kind: "implement",
         engine: "claude",
         owner: "Builder",
-        state: "failed",
+        state,
         could_not_start: false,
         resumed: false,
         round: 1,
@@ -987,12 +987,12 @@ describe("CrewHome", () => {
 
     const { rerender } = render(
       <CrewTaskDetailDrawer
-        taskId="task-failed-only"
-        projectId="p-app"
+        taskId="task-failed-only" projectId="p-app"
         onClose={() => undefined}
       />,
     );
     expect(await screen.findByText("Fix tests")).toBeVisible();
+    expect(screen.getByText(label, { exact: true })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 
     rerender(

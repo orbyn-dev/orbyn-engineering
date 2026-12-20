@@ -255,7 +255,7 @@ async function verifyTaskScreens(
   task: string,
   opts: {
     outcome: string;
-    statusLabel: "Done" | "Failed";
+    statusLabel: "Done" | "Stopped";
     progressStep: string;
     progressText: string;
     gateNotice: string | null;
@@ -271,7 +271,7 @@ async function verifyTaskScreens(
     await expect(drawer).toBeVisible({ timeout: PAGE_READY });
   }
   await expect(drawer).toContainText(opts.outcome, { timeout: PAGE_READY });
-  await expect(drawer).toContainText(opts.statusLabel, { timeout: PAGE_READY });
+  await expect(drawer.locator("header").getByText(opts.statusLabel, { exact: true })).toBeVisible({ timeout: PAGE_READY });
   await expect(drawer.locator("code")).toHaveText(task);
   const progress = drawer.getByRole("region", { name: "Progress" });
   await expect(progress).toBeVisible();
@@ -486,7 +486,7 @@ test("licence_scan fails when a disallowed or unknown licence appears and report
 
   await verifyTaskScreens(page, task, {
     outcome,
-    statusLabel: "Failed",
+    statusLabel: "Stopped",
     progressStep: "Build",
     progressText: "Failed",
     gateNotice: "1 of 1 checks did not pass.",
