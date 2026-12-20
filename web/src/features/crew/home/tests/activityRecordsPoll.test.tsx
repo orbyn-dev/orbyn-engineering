@@ -60,7 +60,13 @@ describe("Activity records across polling", () => {
     expect(await within(initial).findByText(/Watcher paused · Evidence preserved/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Open feature health detail" }));
     await screen.findByRole("region", { name: "Continuous Feature Maintenance" });
-    fireEvent.click(screen.getByRole("button", { name: "Back to Activity" })); expect(await screen.findByRole("region", { name: "Project records" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Back to Activity" }));
+    // A pending refresh must not reclaim focus after the person has moved on.
+    const reviewer = screen.getByRole("button", { name: "Reviewer" });
+    reviewer.focus();
+    expect(await screen.findByRole("region", { name: "Project records" })).toBeVisible();
+    await screen.findByRole("button", { name: "Open feature health detail" });
+    expect(reviewer).toHaveFocus();
     expect(await within(screen.getByRole("region", { name: "Project records" })).findByText(/1 blocker · 1 challenged decision · 1 approval needed/)).toBeVisible();
     expect(screen.getAllByRole("region", { name: "Project records" })).toHaveLength(1);
 
@@ -86,12 +92,16 @@ describe("Activity records across polling", () => {
     const records = await screen.findByRole("region", { name: "Project records" });
     await within(records).findByText(/Watcher paused · Evidence preserved/);
     const body = records.closest(".ch-body") as HTMLElement; body.scrollTop = 120;
-    await user.click(screen.getByRole("button", { name: "Open feature health detail" }));
+    const opener = () => screen.getByRole("button", { name: "Open feature health detail" });
+    opener().focus();
+    await user.keyboard("{Enter}");
     const destination = await screen.findByRole("region", { name: "Feature health record" });
     expect(within(destination).getByRole("heading", { name: "Feature health" })).toBeVisible(); expect(await within(destination).findByText("Continuous Feature Maintenance")).toBeVisible();
     expect(body.scrollTop).toBe(0);
-    await user.click(within(destination).getByRole("button", { name: "Back to Activity" }));
+    expect(within(destination).getByRole("button", { name: "Back to Activity" })).toHaveFocus();
+    await user.keyboard("{Enter}");
     expect(await screen.findByRole("region", { name: "Project records" })).toBeVisible(); expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(opener()).toHaveFocus());
     expect(body.scrollTop).toBe(120);
   });
 });

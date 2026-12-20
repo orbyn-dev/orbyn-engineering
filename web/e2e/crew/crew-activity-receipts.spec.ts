@@ -28,7 +28,10 @@ test("renders six inline receipts and opens each destination with Back to Activi
     const destination = page.getByRole("region", { name: `${title} record` });
     await expect(destination).toBeVisible();
     await expect(destination.getByRole("heading", { name: title, exact: true })).toBeVisible();
-    await destination.getByRole("button", { name: "Back to Activity" }).click();
+    const back = destination.getByRole("button", { name: "Back to Activity" });
+    await expect(back).toBeFocused();
+    await back.click();
+    await expect(records.getByRole("button", { name: action })).toBeFocused();
     await expect(page.getByRole("region", { name: "Project records" })).toBeVisible();
     await expect(page.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
   }
@@ -57,4 +60,29 @@ test("keeps six receipts reachable at 420 px without sideways scroll", async ({ 
     expect(row.right, `${row.id} ends inside the viewport`).toBeLessThanOrEqual(boxes.width + 1);
     expect(row.actionsRight, `${row.id} actions fit`).toBeLessThanOrEqual(boxes.width + 1);
   }
+  const opener = records.getByRole("button", { name: "Open feature health detail" });
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  const back = page.getByRole("button", { name: "Back to Activity" });
+  await expect(back).toBeFocused();
+  await expect(back).toBeInViewport();
+  await page.keyboard.press("Enter");
+  await expect(opener).toBeFocused();
+  await expect(opener).toBeInViewport();
+});
+
+test("returns keyboard focus to the visible Retry when a scrolled receipt fails to reload", async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 440 });
+  await openActivity(page);
+  const receipt = page.locator('[data-record="feature-health"]');
+  const opener = receipt.getByRole("button", { name: "Open feature health detail" });
+  await opener.scrollIntoViewIfNeeded();
+  await expect(page.getByRole("button", { name: "All", exact: true })).not.toBeInViewport();
+  await opener.press("Enter");
+  await expect(page.getByRole("button", { name: "Back to Activity" })).toBeFocused();
+  await page.route("**/maintenance", (route) => route.fulfill({ status: 503 }));
+  await page.keyboard.press("Enter");
+  const retry = receipt.getByRole("button", { name: "Retry" });
+  await expect(retry).toBeFocused();
+  await expect(retry).toBeInViewport();
 });
