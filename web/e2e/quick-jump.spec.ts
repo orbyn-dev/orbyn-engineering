@@ -39,8 +39,16 @@ test("eng2-quick-jump: narrow keyboard search distinguishes threads and opens th
   await expect(dates).toHaveAttribute("data-active", "true");
   await field.press("ArrowDown");
   await expect(receipts).toHaveAttribute("data-active", "true");
+  const duplicateKeys: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" && message.text().includes("Encountered two children with the same key")) {
+      duplicateKeys.push(message.text());
+    }
+  });
   await field.press("Enter");
   await expect(page).toHaveURL(/#\/threads\/t-empty$/);
+  await expect(page.locator(".thread-stage[data-hero] .composer textarea")).toBeVisible();
+  expect(duplicateKeys).toEqual([]);
 });
 
 test("project names and paths align with chat titles beside their icons", async ({ page }) => {

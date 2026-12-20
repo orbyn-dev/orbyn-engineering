@@ -358,7 +358,7 @@ export function ThreadView({ id }: { id: string }) {
             </p>
           ) : null}
           {hero ? (
-            <CrewSummaryCard key={thread.id} thread={thread} staged />
+            <CrewSummaryCard key={`staged-crew:${thread.id}`} thread={thread} staged />
           ) : (
             <CrewQuoteContext.Provider value={crewQuote}>
             <Transcript
