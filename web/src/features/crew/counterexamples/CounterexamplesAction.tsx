@@ -1,9 +1,10 @@
 import { Activity } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ApiFailure } from "../../../api/client";
 import type { CounterexampleRun } from "../../../generated/CounterexampleRun";
 import type { CounterexampleScenario } from "../../../generated/CounterexampleScenario";
+import { forgetKept } from "../../../lib/keptData";
 import { useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
 import { Button, IconButton } from "../../../ui/controls";
@@ -98,19 +99,57 @@ export function CounterexamplesAction({ projectId, threadId, menu = false }: { p
 
 function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: string; threadId: string; onClose(): void }) {
   const api = useMemo(() => counterexamplesApi(projectId), [projectId]);
-  const [tick, setTick] = useState(0);
+  const offline = useConnection((state) => state.offline);
+  const serviceDown = useConnection((state) => state.serviceDown);
+  const disconnected = offline || serviceDown;
   const [busy, setBusy] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const [authCleared, setAuthCleared] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [compare, setCompare] = useState<CompareForm>(emptyCompare);
-  const read = useAsync(`counterexamples:${projectId}:${tick}`, (signal) => api.list(signal), { keep: true });
-  const project = read.data ?? null;
+  const read = useAsync(`counterexamples:${projectId}`, (signal) => api.list(signal), { keep: true });
+  const { reload } = read;
+  const authFailed = read.status === "error" && (read.error.status === 401 || read.error.status === 403);
+  const hideProject = authFailed || (authCleared && read.status !== "ready");
+  const project = hideProject ? null : (read.data ?? null);
+  const actionsDisabled = disconnected || read.status === "error" || busy !== null;
   const liveRun = project?.runs.find((run) => run.status === "running" || run.status === "proposed") ?? null;
   const liveComparison = project?.comparisons.find((view) => view.comparison.state === "running") ?? null;
+
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (authFailed) {
+      forgetKept(`counterexamples:${projectId}`);
+      setAuthCleared(true);
+    } else if (read.status === "ready") {
+      setAuthCleared(false);
+    }
+  }, [authFailed, projectId, read.status]);
+
+  const wasDisconnected = useRef(disconnected);
+  useEffect(() => {
+    const previouslyDisconnected = wasDisconnected.current;
+    wasDisconnected.current = disconnected;
+    if (previouslyDisconnected && !disconnected) {
+      void reload();
+    }
+  }, [disconnected, reload]);
+
+  useEffect(() => {
+    if (disconnected || read.status === "error" || read.refreshing) return;
     if (!liveRun && !liveComparison) return;
-    const timer = setTimeout(() => setTick((value) => value + 1), POLL_MS);
+    const timer = setTimeout(() => {
+      void reload();
+    }, POLL_MS);
     return () => clearTimeout(timer);
-  }, [liveRun, liveComparison, tick]);
+  }, [disconnected, liveRun, liveComparison, read.refreshing, reload, read.status]);
   const scenarios = useMemo(() => {
     const latest = new Map<string, CounterexampleScenario>();
     for (const scenario of project?.scenarios ?? []) {
@@ -124,49 +163,61 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
   const selectedScenarioId = compare.scenarioId || activeScenarios[0]?.id || "";
 
   const acceptScenario = async (scenario: CounterexampleScenario) => {
-    if (busy) return;
+    if (busyRef.current || actionsDisabled) return;
+    busyRef.current = true;
     setBusy(`accept:${scenario.id}`);
     setError(null);
     try {
       await api.acceptScenario(scenario.id, { digest: scenario.digest });
-      setTick((value) => value + 1);
+      if (mountedRef.current) void reload();
     } catch (failure) {
-      setError(failure instanceof ApiFailure ? failure.message : "Couldn’t accept the scenario.");
+      if (mountedRef.current) {
+        setError(failure instanceof ApiFailure ? failure.message : "Couldn’t accept the scenario.");
+      }
     } finally {
-      setBusy(null);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(null);
     }
   };
 
   const runScenario = async (scenario: CounterexampleScenario) => {
-    if (busy) return;
+    if (busyRef.current || actionsDisabled) return;
+    busyRef.current = true;
     setBusy(scenario.id);
     setError(null);
     try {
       await api.startRun(scenario.id, { digest: scenario.digest, threadId });
-      setTick((value) => value + 1);
+      if (mountedRef.current) void reload();
     } catch (failure) {
-      setError(failure instanceof ApiFailure ? failure.message : "Couldn’t start the run.");
+      if (mountedRef.current) {
+        setError(failure instanceof ApiFailure ? failure.message : "Couldn’t start the run.");
+      }
     } finally {
-      setBusy(null);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(null);
     }
   };
 
   const cancelComparison = async (id: string) => {
-    if (busy) return;
+    if (busyRef.current || actionsDisabled) return;
+    busyRef.current = true;
     setBusy(`comparison:${id}`);
     setError(null);
     try {
       await api.cancelComparison(id);
-      setTick((value) => value + 1);
+      if (mountedRef.current) void reload();
     } catch (failure) {
-      setError(failure instanceof ApiFailure ? failure.message : "Couldn’t stop the comparison.");
+      if (mountedRef.current) {
+        setError(failure instanceof ApiFailure ? failure.message : "Couldn’t stop the comparison.");
+      }
     } finally {
-      setBusy(null);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(null);
     }
   };
 
   const startComparison = async () => {
-    if (busy) return;
+    if (busyRef.current || actionsDisabled) return;
     const scenario = activeScenarios.find((one) => one.id === selectedScenarioId);
     if (!scenario) {
       setError("Choose an active scenario to compare.");
@@ -176,6 +227,7 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
       setError("Each candidate needs a label and a frozen revision.");
       return;
     }
+    busyRef.current = true;
     setBusy("compare");
     setError(null);
     try {
@@ -200,26 +252,35 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
         ],
         threadId,
       });
-      setCompare(emptyCompare());
-      setTick((value) => value + 1);
+      if (mountedRef.current) {
+        setCompare(emptyCompare());
+        void reload();
+      }
     } catch (failure) {
-      setError(failure instanceof ApiFailure ? failure.message : "Couldn’t start the comparison.");
+      if (mountedRef.current) {
+        setError(failure instanceof ApiFailure ? failure.message : "Couldn’t start the comparison.");
+      }
     } finally {
-      setBusy(null);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(null);
     }
   };
 
   const cancelRun = async (run: CounterexampleRun) => {
-    if (busy) return;
+    if (busyRef.current || actionsDisabled) return;
+    busyRef.current = true;
     setBusy(run.id);
     setError(null);
     try {
       await api.cancelRun(run.id);
-      setTick((value) => value + 1);
+      if (mountedRef.current) void reload();
     } catch (failure) {
-      setError(failure instanceof ApiFailure ? failure.message : "Couldn’t stop the run.");
+      if (mountedRef.current) {
+        setError(failure instanceof ApiFailure ? failure.message : "Couldn’t stop the run.");
+      }
     } finally {
-      setBusy(null);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(null);
     }
   };
 
@@ -227,9 +288,16 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
     <Dialog className="ce-dialog" title="Counterexamples" onClose={onClose} showClose>
       <p>Executable scenarios, bounded exploration and findings for this conversation. No run merges, publishes or changes permissions.</p>
       {read.status === "loading" ? <p role="status">Checking Counterexamples…</p> : null}
+      {disconnected ? (
+        <div role="status" className="ce-banner">
+          {offline
+            ? "You are offline. Reconnect to refresh or run Counterexamples."
+            : "The local service is unavailable. Reconnect to refresh or run Counterexamples."}
+        </div>
+      ) : null}
       {read.status === "error" ? (
         <div role="alert" className="ce-banner">
-          Couldn’t read Counterexamples. {" "}
+          {read.error.message || "Couldn’t read Counterexamples."}{" "}
           <Button small tone="quiet" onClick={() => void read.reloadNow()}>Retry</Button>
         </div>
       ) : null}
@@ -252,7 +320,7 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
                 <small>Bounded schedules only. The run ends inconclusive if it is stopped or loses its runner.</small>
               </div>
               <div className="ce-row-actions">
-                <Button small tone="quiet" onClick={() => void cancelRun(liveRun)} disabled={busy === liveRun.id}>
+                <Button small tone="quiet" onClick={() => void cancelRun(liveRun)} disabled={actionsDisabled}>
                   {busy === liveRun.id ? "Stopping…" : "Stop"}
                 </Button>
               </div>
@@ -276,7 +344,7 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
                         <Button
                           small
                           tone="secondary"
-                          disabled={busy !== null}
+                          disabled={actionsDisabled}
                           onClick={() => void acceptScenario(scenario)}
                         >
                           {busy === `accept:${scenario.id}` ? "Accepting…" : "Accept"}
@@ -293,11 +361,11 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
                               : undefined
                         }
                         disabled={
+                          actionsDisabled ||
                           !project.runner.available ||
                           scenario.status !== "active" ||
                           !!liveRun ||
-                          !!liveComparison ||
-                          busy !== null
+                          !!liveComparison
                         }
                         onClick={() => void runScenario(scenario)}
                       >
@@ -339,7 +407,7 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
                             small
                             tone="quiet"
                             onClick={() => void cancelComparison(comparison.id)}
-                            disabled={busy === `comparison:${comparison.id}`}
+                            disabled={actionsDisabled}
                           >
                             {busy === `comparison:${comparison.id}` ? "Stopping…" : "Stop"}
                           </Button>
@@ -420,7 +488,7 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
                   })}
                 </div>
                 <div>
-                  <Button small tone="secondary" type="submit" disabled={busy !== null || !!liveRun || !!liveComparison}>
+                  <Button small tone="secondary" type="submit" disabled={actionsDisabled || !!liveRun || !!liveComparison}>
                     {busy === "compare" ? "Starting…" : "Start comparison"}
                   </Button>
                 </div>
