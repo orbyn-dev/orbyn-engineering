@@ -507,43 +507,15 @@ p.settings-scope {
   padding-block: 0;
   line-height: 1.35;
 }
-.settings-page :is(.settings-head, .settings-body, .preferences-details, .settings-crumbs) {
+.settings-page :is(.settings-head, .settings-body, .settings-crumbs) {
   max-width: 760px;
 }
 /* Give the provider table enough room for Version on wide displays. */
 @media (min-width: 1440px) {
-  .settings-page:has(.set-tbl.prov) :is(.settings-head, .settings-body, .preferences-details, .settings-crumbs) {
+  .settings-page:has(.set-tbl.prov) :is(.settings-head, .settings-body, .settings-crumbs) {
     max-width: 920px;
   }
 }
-.preferences-details {
-  width: 100%;
-  margin-inline: auto;
-  padding: 5px 24px 10px;
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  scroll-padding-inline: 24px;
-}
-.preferences-details a {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 5px;
-  min-height: 30px;
-  padding: 5px 10px;
-  font-size: var(--text-small);
-  border-radius: var(--radius-sm);
-  color: var(--color-muted);
-  text-decoration: none;
-  white-space: nowrap;
-}
-.preferences-details a:hover { color: var(--color-text); background: var(--color-rowHover); }
-.preferences-details a[aria-current] { color: var(--color-text); background: var(--color-selected); }
-.preferences-details a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 @media (min-width: 641px) {
   .settings-page .settings-search-menu { top: calc(var(--titlebar-h) + 48px); }
 }

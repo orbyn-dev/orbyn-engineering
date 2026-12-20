@@ -113,3 +113,27 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
     expect(reduced).toMatch(/\.settings-page \[data-anchored="true"\] \{\s*animation: none;/);
   });
 });
+
+describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () => {
+  it("draws the 260px drawer and scrim inside the 640px breakpoint with tokens and an inset row ring", () => {
+    const phone = media(pages, 640);
+    const block = (selector: string) => {
+      for (const [, selectors = "", body = ""] of phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (selectors.trim() === selector) return body;
+      return "";
+    };
+    const drawer = block(".settings-page > .settings-side");
+    expect(drawer).toMatch(/position:\s*absolute/);
+    expect(drawer).toMatch(/inset:\s*0 auto 0 0/);
+    expect(drawer).toMatch(/z-index:\s*3/);
+    expect(drawer).toMatch(/width:\s*var\(--sidebar-w, 260px\)/);
+    expect(drawer).toMatch(/max-width:\s*82%/);
+    expect(drawer).toMatch(/box-shadow:\s*16px 0 44px var\(--color-shadow\)/);
+    expect(drawer).toMatch(/visibility:\s*hidden/);
+    expect(block('.settings-page[data-nav-open="true"] > .settings-side')).toMatch(/visibility:\s*visible/);
+    expect(rule(pages, ".settings-scrim")).toMatch(/background:\s*var\(--color-backdrop\)/);
+    expect(rule(pages, ".settings-narrow-bar")).toMatch(/padding:\s*8px 16px/);
+    expect(rule(pages, ".settings-nav a:focus-visible")).toMatch(/outline-offset:\s*-2px/);
+    expect(phone).not.toMatch(/\.settings-nav\s*\{[^}]*flex-direction:\s*row/);
+    expect(phone).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+  });
+});
