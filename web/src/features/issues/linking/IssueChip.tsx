@@ -166,9 +166,12 @@ function IssueList({ thread, onOpen, sheet = false }: { thread: Thread; onOpen()
  */
 export function IssueChip({ thread }: { thread: Thread }) {
   const { issues } = useThreadIssues(thread.id);
+  return issues.length ? <LinkedIssueChip key={thread.id} thread={thread} issues={issues} /> : null;
+}
+
+function LinkedIssueChip({ thread, issues }: { thread: Thread; issues: IssueRef[] }) {
   const [open, setOpen] = useState<{ anchor: HTMLElement; sheet: boolean } | null>(null);
   const sheet = useLayoutWidth() === "phone";
-  if (issues.length === 0) return null;
   const one = issues.length === 1 ? issues[0]! : null;
   const everyClosed = issues.every((issue) => issue.state.category === "closed");
   return (

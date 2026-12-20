@@ -52,7 +52,8 @@ function useEnsureLinks(): number {
 export function useThreadIssues(threadId: string): { issues: IssueRef[]; reload(): Promise<void> } {
   const version = useEnsureLinks();
   const issues = useLinks((state) => state.byThread[threadId] ?? EMPTY);
-  return { issues, reload: () => reloadIssueLinks(version) };
+  // Link and unlink callers need a snapshot taken after their write.
+  return { issues, reload: () => reloadIssueLinks(version, { afterWrite: true }) };
 }
 
 /** The thread ids that link this issue, for its Linked threads card. */
