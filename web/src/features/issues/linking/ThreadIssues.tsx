@@ -135,7 +135,7 @@ function IssueLine({
  * Pressing a line opens the issue beside the thread. Unlinked issue URLs observed during a run appear as suggestion chips.
  */
 export function IssuesRow({ thread, onOpened }: { thread: Thread; onOpened?(): void }) {
-  const { issues, reload } = useThreadIssues(thread.id);
+  const { issues, reload, unlinked } = useThreadIssues(thread.id);
   const { isWatching, setWatching, reload: reloadWatches } = useThreadIssueWatches(thread.id);
   const { suggestions, reload: reloadSuggestions, dismiss } = useThreadLinkSuggestions(thread.id);
   const { rows } = useTrackers();
@@ -191,7 +191,7 @@ export function IssuesRow({ thread, onOpened }: { thread: Thread; onOpened?(): v
                 issue={issue}
                 watching={isWatching(issue)}
                 onToggleWatch={() => setWatching(issue, !isWatching(issue))}
-                onUnlinked={async () => { await Promise.all([reload(), reloadWatches()]); }}
+                onUnlinked={async () => { unlinked(issue); await reloadWatches(); }}
                 onOpen={() => { openFileTab({ kind: "issue", tracker: issue.tracker, scope: issue.scope, key: issue.key }); onOpened?.(); }}
               />
             ))}
