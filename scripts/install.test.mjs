@@ -12,6 +12,7 @@ import { machine, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { writeRuntimeArchive } from "./release/archive.mjs";
 import { packCli } from "./pack-cli.mjs";
 
 const scripts = dirname(fileURLToPath(import.meta.url));
@@ -129,6 +130,51 @@ test("the latest stable release installs and its launcher runs the command", { s
   }
   const output = await launch(result.home, "--version");
   assert.equal(output, windows ? process.version : "orbyn --version");
+});
+
+test("CLI packaging refuses missing or empty UI before writing a release", async () => {
+  const build = mkdtempSync(join(root, "partial-"));
+  const out = join(build, "out");
+  const binaries = join(build, "bin");
+  mkdirSync(binaries);
+  for (const name of ["orbyn", "orbynd"]) writeFileSync(join(binaries, name + (windows ? ".exe" : "")), "fixture");
+  for (const empty of [false, true]) {
+    if (empty) {
+      mkdirSync(join(build, "ui"));
+      writeFileSync(join(build, "ui", "index.html"), "");
+    }
+    await assert.rejects(packCli({ target, binaries, build, out }), /index\.html/);
+    assert.ok(!existsSync(out));
+  }
+});
+
+test("a checked archive with missing or empty UI preserves the working command", { skip }, async () => {
+  const first = await install();
+  assert.equal(first.status, 0, first.stderr);
+  const stage = mkdtempSync(join(root, "partial-"));
+  for (const name of ["orbyn", "orbynd"]) {
+    writeFileSync(join(stage, name + (windows ? ".exe" : "")), "fixture", { mode: 0o755 });
+  }
+  const original = serveDir;
+  serveDir = mkdtempSync(join(root, "incomplete-"));
+  try {
+    const file = join(serveDir, basename(archive));
+    for (const empty of [false, true]) {
+      if (empty) {
+        mkdirSync(join(stage, "ui"));
+        writeFileSync(join(stage, "ui", "index.html"), "");
+      }
+      const { sha256 } = await writeRuntimeArchive(stage, file);
+      writeFileSync(file + ".sha256", sha256 + "  " + basename(file) + "\n");
+      const failed = await runIn(first.home, first.env);
+      assert.notEqual(failed.status, 0);
+      assert.match(failed.stderr, /index\.html/);
+      assert.equal(readFileSync(join(first.env.ORBYN_HOME, "cli", "ui", "index.html"), "utf8"), "<!doctype html>");
+      assert.equal(await launch(first.home, "--version"), windows ? process.version : "orbyn --version");
+    }
+  } finally {
+    serveDir = original;
+  }
 });
 
 test("the Windows launcher preserves Unicode paths, arguments, exit status and code page", { skip: !windows }, async () => {
