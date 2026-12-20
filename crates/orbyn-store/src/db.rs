@@ -366,10 +366,10 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
                 |row| row.get(0),
             )?;
             if !applied {
-                // Shipped migrations 139, 151, 152, and 153 use non-idempotent DDL (ALTER TABLE
-                // ADD COLUMN or CREATE TABLE without IF NOT EXISTS) whose checksums are immutable.
-                // A repair/rewind path can replay them over an already-migrated schema; keep the
-                // existing schema objects and data and only record the migration.
+                // Shipped migrations 139, 151, 152, 153, 155, and 156 use non-idempotent DDL
+                // (ALTER TABLE ADD COLUMN or CREATE TABLE without IF NOT EXISTS) whose checksums
+                // are immutable. A repair/rewind path can replay them over an already-migrated
+                // schema; keep the existing schema objects and data and only record the migration.
                 let already_applied = match *version {
                     139 => {
                         migration_checksum::has_column(&tx, "crew_direct_messages", "attachments")?
@@ -398,6 +398,13 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
                                 &tx,
                                 "crew_decision_task_seen_by_version",
                             )?
+                    }
+                    155 => {
+                        migration_checksum::has_column(&tx, "scheduled_tasks", "target_checkout")?
+                    }
+                    156 => {
+                        migration_checksum::has_column(&tx, "queued_messages", "scheduled")?
+                            && migration_checksum::has_column(&tx, "runs", "queued_destination")?
                     }
                     _ => false,
                 };
