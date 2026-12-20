@@ -1,13 +1,13 @@
 //! Queue, steering, permission modes, attachments and slash commands through the
 //! real service and the fake engine.
 
-use crate::support;
+mod reorder;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::support::{self, FAKE, Options, Service, TempDir, setup, text_of};
 use serde_json::{Value, json};
-use support::{FAKE, Options, Service, TempDir, setup, text_of};
 
 async fn queue(service: &Service, thread: &str) -> Vec<Value> {
     service

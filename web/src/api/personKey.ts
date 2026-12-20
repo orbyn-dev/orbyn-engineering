@@ -337,6 +337,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/threads/{id}/terminals"],
   ["POST", "/api/threads/{id}/vcs/refs"],
   ["POST", "/api/threads/{id}/vcs/refs/switch"],
+  ["POST", "/api/threads/{id}/worktree/restore"],
   // Field-level routes (`FIELD_LEVEL` in classes.rs): `Local` as a whole, and the service reads the key for part of the body only.
   // File actions: the key is read for every action except a plain read.
   ["POST", "/api/projects/{id}/worktrees/{worktree}/file-actions"],

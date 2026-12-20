@@ -112,6 +112,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "approves a workflow run on the forge",
     ),
     (
+        "POST",
+        "/api/threads/{id}/worktree/restore",
+        "recreates a missing checkout on disk at the confirmed branch tip",
+    ),
+    (
         "DELETE",
         "/api/projects/{id}/worktrees/{worktree}",
         "removes a worktree and every file in it",

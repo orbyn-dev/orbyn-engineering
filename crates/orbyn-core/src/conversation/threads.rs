@@ -10,12 +10,10 @@ use crate::store::{LifecycleRules, TickReport};
 use crate::util::unix_now;
 
 const TITLE_CONTEXT_CHARS: usize = 8_000;
-/// The lifecycle tick's period.
 const TICK_SECONDS: u32 = 60;
 /// Linked pull requests are polled every second lifecycle tick.
 const PULL_WATCH_TICKS: u32 = 2;
 
-/// Automatic pull runs every 30 minutes.
 const AUTO_PULL_TICKS: u32 = 30;
 
 pub(crate) const LIMIT_CONTINUATION: &str = "Continue where you left off.";
@@ -44,7 +42,9 @@ impl Core {
     pub fn delete_thread(&self, id: &str, actor: &str) -> Result<()> {
         let project_id = self.store.thread(id).ok().map(|t| t.project_id);
         let files = self.store.family_attachment_paths(id)?;
-        let deleted_ids = self.store.delete_thread(id, actor)?;
+        let deleted_ids = self
+            .workspace
+            .with_thread_checkout(id, || self.store.delete_thread(id, actor))?;
         for deleted in &deleted_ids {
             self.setups.forget(deleted);
             self.terminals.close(deleted);

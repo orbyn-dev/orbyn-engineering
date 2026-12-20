@@ -286,6 +286,11 @@ first and stops the running turn, and only that message escapes the hold. Prompt
 are capped at 120,000 characters. `/compact` and `/goal` reach Claude bare as its
 own commands and Codex as `thread/compact/start` and `thread/goal/set`.
 
+A queue move supplies the ordered IDs the client saw and a destination ID
+(or null for the end). The writer checks that order before moving the message.
+A stale order returns `409`. The move keeps attachments with their message and
+neither stops the active turn nor starts a run.
+
 A goal is set with `/goal <text>` and ended with `/goal clear`. `/goal pause` and
 `/goal resume` are refused with `422 unsupported` on an engine without
 `goal_control`, which today is every engine but Codex, whose status changes go
@@ -3658,6 +3663,14 @@ than 20,000 entries, counted through every level and not counting the folder its
   minutes instead, because a test calls the core directly and shares the machine with the rest of
   the suite; the production 20 seconds and 400 ms are pinned at compile time. The worktree list is kept 10 seconds and shown for at most 60; a listing never waits
   for a status, so a summary not read yet is `null`.
+- **Restore a missing thread checkout.** Only a trusted project's saved Git worktree at the thread's
+  working directory qualifies. Preview checks the missing folder and retained registration, branch,
+  tip and index without creating files. A person confirms the full preview. Restore rechecks it,
+  serializes with Explorer writes and fences admission to that checkout. Active sessions and queued
+  prompts block restore. The service checks trust and thread binding before and after Git, records
+  the attempt and result, and refreshes Explorer. It never moves the thread or runs setup. Only
+  committed content is recoverable. Existing files stay untouched. If materialization fails, inspect
+  and move any partial folder aside before previewing again.
 - **Read-only worktrees** are marked `read_only` with a reason: `missing` (the folder is gone
   or Git calls it prunable; its tree is `404`), `locked` (`git worktree lock`) or `other_session`
   (the asking thread, `?thread=`, differs from a thread that has a run going in it). Each
@@ -7119,6 +7132,7 @@ every method, path and which routes need a credential.
 | `POST /api/updates/apply-all` | `ApplyAllResult`; engines, library, app; stops at the first failure |
 | `POST /api/threads/:id/runs` | Admit a run with an optional `model`, `effort` and `options` (`202`, `409 thread_busy`, `403 folder_untrusted`, `422 unsupported_option`) |
 | `GET, POST /api/threads/:id/queue` | `QueuedMessage[]`; queue a message, which starts at once if idle and can carry a selection (`422 unsupported_option`) |
+| `POST /api/threads/:id/queue/reorder` | Move a waiting message by ID without interrupting the run |
 | `POST /api/threads/:id/queue/resume` | Release a held queue |
 | `POST /api/threads/:id/mcp-apps/:render_id/tool-call` | An MCP App's confirmed tool call on its own server |
 | `POST /api/threads/:id/mcp-apps/:render_id/message` | An MCP App's confirmed message, queued |
@@ -7205,6 +7219,8 @@ every method, path and which routes need a credential.
 | `GET /api/threads/:id/diff?scope=` | `FileDiff[]`: `worktree`, `staged`, `turn&run=`, `thread`, `branch&base=`, `commit&sha=` |
 | `POST /api/threads/:id/diff/unstage` (`Person`) | Unstages one hunk or single-file patch from the checkout index (`204`); refuses non-Git checkouts, running threads and mismatched paths |
 | `GET /api/threads/:id/jj` | `JjStatus` of a non-colocated Jujutsu checkout, or `null`; `422` without `jj` |
+| `GET /api/threads/:id/worktree/restore` | Preview the missing managed checkout as `ThreadRestorePreview`, including branch, path, revision and recovery limits |
+| `POST /api/threads/:id/worktree/restore` | Person confirms the complete preview. Returns the verified preview on success |
 | `GET /api/threads/:id/setup` | `ThreadSetup`, or `null` when the checkout ran no setup |
 | `POST /api/threads/:id/setup/cancel` | Stops a preparing or running setup; returns `ThreadSetup` |
 | `GET /api/threads/:id/commits` | `CommitInfo[]`, newest 100 |

@@ -442,6 +442,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/projects/{id}/pulls/{number}/work-items"),
     ("POST", "/api/projects/{id}/trust"),
     ("POST", "/api/projects/{id}/workflows/{run}/approve"),
+    ("POST", "/api/threads/{id}/worktree/restore"),
     ("DELETE", "/api/projects/{id}/worktrees/{worktree}"),
     (
         "POST",

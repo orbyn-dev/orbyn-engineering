@@ -196,6 +196,18 @@ pub struct PublishLinkedRepository {
 }
 
 wire! {
+/// Confirmation echoes the entire preview. The saved thread remains the source of authority.
+pub struct ThreadRestorePreview {
+    pub thread_id: String,
+    pub project_id: String,
+    pub path: String,
+    pub branch: String,
+    pub revision: String,
+    pub warning: String,
+}
+}
+
+wire! {
 pub struct Worktree {
     pub path: String,
     pub branch: String,

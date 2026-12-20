@@ -190,7 +190,19 @@ impl Workspace {
         }
     }
 
-    /// Refuses a run whose folder is inside a worktree being removed. Called under admission.
+    /// Check the current binding under the same lock that installs a checkout
+    /// fence. A library update can defer dispatch without blocking queue edits.
+    pub(crate) fn with_thread_checkout<T>(
+        &self,
+        id: &str,
+        change: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let _moving = self.moving_lock();
+        self.check_not_removing(Path::new(&self.store.thread(id)?.cwd))?;
+        change()
+    }
+
+    /// Refuses admission under a checkout being removed or restored.
     pub fn check_not_removing(&self, cwd: &Path) -> Result<()> {
         let cwd = crate::util::canonicalize(cwd).unwrap_or_else(|_| cwd.to_owned());
         let fenced = self
@@ -201,7 +213,7 @@ impl Workspace {
             .any(|root| cwd.starts_with(root));
         if fenced {
             return Err(CoreError::Invalid(
-                "This worktree is being removed by cleanup. Try again in a moment.".into(),
+                "This worktree is being removed or restored. Try again in a moment.".into(),
             ));
         }
         Ok(())
