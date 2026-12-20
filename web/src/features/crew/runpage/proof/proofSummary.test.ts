@@ -141,6 +141,7 @@ describe("proofSummary (Pass 643 run-proof detail, client-only)", () => {
     expect(s.green).toBe(false);
     expect(s.claimStatus).toBe("not-final");
     expect(s.claimTitle).toContain("Not final");
+    expect(s.bannerBody).toContain("This task is not final");
     expect(s.claimFailed).toBe(false);
     expect(s.verifyClass).toBe("rp-muted");
     expect(s.signedText).toContain("the task is not final");

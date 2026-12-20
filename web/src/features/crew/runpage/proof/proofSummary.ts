@@ -358,7 +358,7 @@ export function proofSummary(input: ProofSummaryInput): ProofSummary {
     state === "fresh"
       ? green
         ? `Run proof: Verified on this device (signed at ${signedDisplay ?? "this device"}); signed only for the final work task.`
-        : verified
+        : verified && claimStatus !== "not-final"
           ? `Run proof: Verified on this device (signed at ${signedDisplay ?? "this device"}); ${claimFailed ? "the recorded checks did not pass" : "no checks were recorded"}. A verified receipt is not a pass claim.`
           : claimFailed
             ? "The recorded checks did not pass. Verify on this device signs the final work task’s result; a failed receipt is never a pass."
