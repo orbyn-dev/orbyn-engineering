@@ -1337,8 +1337,13 @@ undivided count is never treated as input. `/api/usage/requests` lists effective
 newest first, paginated by `before`; `/api/usage` reports measured tokens and the
 reported/estimated/unpriced split; `/api/limits` stays quota only; account billing
 (`billed_cents`) stays separate and is never added to local estimates. Organization reporting is
-optional and not implemented: no organization total, unmatched row or delayed row is claimed, and
-an account statement is never an organization total. Cursor keeps no local history of its own: its
+optional and read-only, with its own Admin API key under the keychain namespace above: the web UI
+reads provider capability and connection status from `GET /api/usage/billing/org`, connects or
+reconnects through `PUT /api/usage/billing/org/{provider}`, disconnects through `DELETE`, and shows
+UTC-aligned reconciliation from `GET /api/usage/billing/org/{provider}/reconcile` with separate
+matched, unmatched external and delayed buckets and UTC days. Organization statements are never
+added to local rate-card estimates or attributed to individual bots, empty buckets are not zero
+claims, and an account statement is never an organization total. Cursor keeps no local history of its own: its
 spend is billed to the account, so the core keeps the account's billed events in `billed_events`,
 one row per event, keyed by a digest of the
 conversation, timestamp, model and counters because Cursor sends no event id, and the window of
