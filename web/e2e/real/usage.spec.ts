@@ -76,7 +76,7 @@ test("a model takes a price, follows another model and refreshes; keys move the 
   await dialog.getByRole("button", { name: "Save price" }).click();
   await expect(dialog).toBeHidden();
   await page.keyboard.press("c");
-  await expect(usage.getByRole("radio", { name: "Cost" })).toBeChecked();
+  await expect(usage.getByRole("tab", { name: "Cost", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(usage.getByRole("row", { name: /house-model/ })).toContainText("$7");
   await expect(usage.getByRole("row", { name: /other-model/ })).toContainText("Unpriced");
 
@@ -85,17 +85,24 @@ test("a model takes a price, follows another model and refreshes; keys move the 
   await alias.getByLabel("Counts as").fill("house-model");
   await alias.getByRole("button", { name: "Save price" }).click();
   await expect(alias).toBeHidden();
-  await expect(usage.getByText("Unpriced")).toBeHidden();
+  // Both histories now count toward the canonical model.
+  const house = usage.getByRole("row", { name: /house-model/ });
+  await expect(house.getByRole("cell", { name: "$14.00", exact: true })).toBeVisible();
+  await expect(usage.getByRole("row", { name: /other-model/ })).toHaveCount(0);
+  await expect(usage.getByRole("cell", { name: "Unpriced", exact: true })).toHaveCount(0);
 
   await page.keyboard.press("t");
-  await expect(usage.getByRole("radio", { name: "Tokens" })).toBeChecked();
+  await expect(usage.getByRole("tab", { name: "Tokens", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("l");
   await expect(usage.getByRole("tab", { name: "Limits" })).toHaveAttribute("aria-selected", "true");
   // Only Codex reports a window; Claude Code reads Not reported, with no bar of its own.
   await expect(usage.getByRole("heading", { name: /^Codex/ })).toBeVisible();
   await expect(usage.getByRole("meter").first()).toBeVisible();
   await expect(usage.locator(".limit-pct").first()).toContainText("% used");
-  await expect(usage.getByText("Not reported").first()).toBeVisible();
+  await usage.getByText("Other providers", { exact: true }).click();
+  const claude = usage.locator(".limit-prow").filter({ hasText: "Claude Code" });
+  await expect(claude.getByText("Not reported", { exact: true })).toBeVisible();
+  await expect(claude.getByRole("meter")).toHaveCount(0);
 });
 
 test("thread details show what's left, and checks stay five minutes apart", async ({ page }) => {
