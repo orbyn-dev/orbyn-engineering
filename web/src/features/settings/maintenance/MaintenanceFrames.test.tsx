@@ -45,8 +45,8 @@ it("s-x-maint-otel: OpenTelemetry export names its three endpoints with Test, te
   const user = userEvent.setup();
   render(<SettingsScopeProvider section="maintenance"><TelemetryGroup /></SettingsScopeProvider>);
   expect(await screen.findByRole("form", { name: "OpenTelemetry export" })).toBeVisible();
-  expect(screen.getByText(/^Send traces, metrics, and logs to an OTLP HTTP receiver\./)).toBeVisible();
-  expect(screen.getByText(/Restart to apply; env vars override\.$/)).toBeVisible();
+  expect(screen.getByText(/^OTLP endpoints affect all projects in this environment\./)).toBeVisible();
+  expect(screen.getByText(/Restart the server to apply changes\. Environment variables take precedence\.$/)).toBeVisible();
   for (const [name, signal] of [["Traces", "traces"], ["Metrics", "metrics"], ["Logs", "logs"]] as const) {
     expect(screen.getByRole("textbox", { name: `${name} endpoint` })).toHaveAttribute("placeholder", `http://localhost:4318/v1/${signal}`);
   }
@@ -112,6 +112,7 @@ it("keeps Retention, CrewDiskGuard, and TelemetryForm visible and enabled when n
   await user.click(screen.getByRole("button", { name: "OpenTelemetry export" }));
   expect(await screen.findByRole("form", { name: "OpenTelemetry export" })).toBeVisible();
   expect(screen.getByRole("textbox", { name: "Traces endpoint" })).toBeEnabled();
+  expect(screen.getByText(/OTLP endpoints affect all projects in this environment\./)).toBeVisible();
   expect(screen.queryByText(/Choose one environment to configure its telemetry exports/)).toBeNull();
 });
 
