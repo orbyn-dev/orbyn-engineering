@@ -357,6 +357,7 @@ export function MemoryPage() {
   const connection = useConnectionKind();
   const offline = connection === "offline";
 
+  const [prevLinkedProject, setPrevLinkedProject] = useState(linkedProject);
   const [scope, setScope] = useState<MemoryScopeFilter>(linkedProject ? "project" : "all");
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(linkedProject ?? null);
   const [search, setSearch] = useState("");
@@ -367,6 +368,15 @@ export function MemoryPage() {
   const [forgettingEntry, setForgettingEntry] = useState<MemoryEntry | null>(null);
   const [addingOpen, setAddingOpen] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
+
+  if (prevLinkedProject !== linkedProject) {
+    setPrevLinkedProject(linkedProject);
+    setScope(linkedProject ? "project" : "all");
+    setSelectedProjectId(linkedProject ?? null);
+    setSelectedEntry(null);
+    setForgettingEntry(null);
+    setError(null);
+  }
 
   const effectiveProjectId = selectedProjectId ?? projects.find((project) => project.id === draftProject)?.id ?? projects[0]?.id ?? null;
   const unavailable = scope === "project" && !projects.some((project) => project.id === effectiveProjectId);
