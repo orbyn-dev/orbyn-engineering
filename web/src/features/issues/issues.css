@@ -436,3 +436,8 @@
   .iss-page .iss-rows .iss-work button { padding: 0; color: var(--color-muted); text-decoration: none; }
   .iss-page .iss-rows .iss-work button:hover { color: var(--color-text); text-decoration: underline; }
 }
+
+/* The outgoing split view can briefly squeeze long drafts to a single glyph before the narrow page mounts. */
+@media (width < 1160px) {
+  .iss-workspace .iss-edit textarea { white-space: pre; }
+}
