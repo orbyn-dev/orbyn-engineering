@@ -76,6 +76,7 @@ test("scoped defaults and actions reach new threads while disabled provider admi
 test("an OTLP address saves per signal and its test says what answered", async ({ page }) => {
   const { port } = collector.address() as AddressInfo;
   await page.goto(`${service.page}#/settings/maintenance`);
+  await page.getByRole("button", { name: "OpenTelemetry export", exact: true }).click();
   const traces = page.getByLabel("Traces endpoint");
   await traces.fill(`http://127.0.0.1:${port}/v1/traces`);
   await traces.blur();
@@ -91,6 +92,7 @@ test("an OTLP address saves per signal and its test says what answered", async (
   await page.getByRole("form", { name: "OpenTelemetry export" }).getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Saved. Restart the server to apply.")).toBeVisible();
   await page.reload();
+  await page.getByRole("button", { name: "OpenTelemetry export", exact: true }).click();
   await expect(page.getByLabel("Traces endpoint")).toHaveValue(`http://127.0.0.1:${port}/v1/traces`);
 });
 
@@ -123,7 +125,8 @@ test("cleanup removes by its rules and reports what happened", async ({ page }) 
 
 test("the database notice appears only past 1 GiB reclaimable", async ({ page }) => {
   await page.goto(`${service.page}#/settings/maintenance`);
-  await expect(page.getByRole("button", { name: "Repair" })).toBeVisible();
+  await page.getByRole("button", { name: "Diagnostics & processes", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Repair database", exact: true })).toBeVisible();
   await expect(page.getByText(/can give back/)).toBeHidden();
   // The service's answer with one field raised, as a database that size takes too long to make.
   await page.route("**/api/diagnostics", async (route) => {
@@ -133,6 +136,7 @@ test("the database notice appears only past 1 GiB reclaimable", async ({ page })
     await route.fulfill({ response, json: body });
   });
   await page.reload();
+  await page.getByRole("button", { name: "Diagnostics & processes", exact: true }).click();
   await expect(page.getByText(/can give back 2048\.0 MiB/)).toBeVisible();
 });
 
@@ -149,9 +153,10 @@ test("Maintenance lists the service's processes and can stop one", async ({ page
     // Only a process that has run over 2 s is listed, and the page reads the list when it opens.
     await expect.poll(async () => (await own.api<{ processes: { name: string; running_seconds: number }[] }>("GET", "/api/diagnostics")).processes.some((one) => one.name.includes("node") && one.running_seconds > 2), { timeout: 20_000 }).toBe(true);
     await page.goto(`${own.page}#/settings/maintenance`);
+    await page.getByRole("button", { name: "Diagnostics & processes", exact: true }).click();
     const processes = page.getByRole("list", { name: "Processes" });
     // The service itself is never listed as something to stop; its engine is.
-    await expect(page.getByText("No problems").or(page.getByText("Recent problems")).first()).toBeVisible();
+    await expect(page.getByText(/^(No problems|Recent problems)$/)).toBeVisible();
     // Only what has run over 2 s is listed, so the engine appears once it has been running that long.
     const engine = processes.getByRole("listitem").filter({ hasText: /node/ }).first();
     await expect(engine).toBeVisible({ timeout: 15_000 });
