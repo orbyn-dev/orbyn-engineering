@@ -100,11 +100,11 @@
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
-.usage-history :is(.usage-stat strong, .usage-engine strong, .usage-share, .usage-table td:not(:first-child), .usage-chart) {
+.usage-history :is(.usage-stat strong, .usage-reading-card b, .usage-engine strong, .usage-share, .usage-table td:not(:first-child), .usage-chart) {
   opacity: 1;
   transition: opacity var(--m-base) var(--m-out);
 }
-.usage-history[data-refreshing] :is(.usage-stat strong, .usage-engine strong, .usage-share, .usage-table td:not(:first-child), .usage-chart) {
+.usage-history[data-refreshing] :is(.usage-stat strong, .usage-reading-card b, .usage-engine strong, .usage-share, .usage-table td:not(:first-child), .usage-chart) {
   opacity: 0.4;
 }
 /* Figures from an older scan stay, dimmed; the dimming is neutral, never amber (usage-env-stale). */

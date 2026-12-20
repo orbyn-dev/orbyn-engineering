@@ -51,10 +51,10 @@ test("a real local refresh keeps and dims figures, then applies its response", a
   try {
     await page.getByRole("button", { name: "Scan again" }).click();
     await held.ready;
-    await expect(page.getByRole("region", { name: "Usage" }).getByRole("status")).toHaveText("Refreshing usage…");
+    await expect(page.getByRole("region", { name: "Usage" }).getByRole("status")).toContainText("Refreshing usage…");
     await expect(row).toContainText("101");
-    await expect(page.locator(".usage-stat strong").first()).toHaveCSS("transition-delay", "0s");
-    await expect(page.locator(".usage-stat strong").first()).toHaveCSS("opacity", "0.4");
+    await expect(page.getByRole("region", { name: "Totals" }).locator(".usage-reading-card b").first()).toHaveCSS("transition-delay", "0s");
+    await expect(page.getByRole("region", { name: "Totals" }).locator(".usage-reading-card b").first()).toHaveCSS("opacity", "0.4");
     await expect(page.locator(".usage-chart")).toHaveCSS("opacity", "0.4");
     expect(await model?.evaluate((element) => element.isConnected)).toBe(true);
     await page.screenshot({ path: test.info().outputPath("refresh-pending.png") });
@@ -62,7 +62,7 @@ test("a real local refresh keeps and dims figures, then applies its response", a
     await held.release();
   }
   await expect(row).toContainText("202");
-  await expect(page.locator(".usage-stat strong").first()).toHaveCSS("opacity", "1");
+  await expect(page.getByRole("region", { name: "Totals" }).locator(".usage-reading-card b").first()).toHaveCSS("opacity", "1");
   await expect(page.getByRole("button", { name: "Scan again" })).toBeEnabled();
   await expect(row).toContainText("Unpriced");
   await page.screenshot({ path: test.info().outputPath("refresh-settled.png") });
@@ -99,9 +99,10 @@ test("a failed transport retains figures and offers a working retry at narrow wi
   await expect(row).toContainText("404");
   await page.route("**/api/usage/refresh?**", (route) => route.abort("failed"));
   await page.getByRole("button", { name: "Scan again" }).click();
-  await expect(page.getByRole("alert")).toContainText("Couldn't refresh usage");
+  await expect(page.getByRole("alert")).toContainText("Some sources didn’t answer");
+  await expect(page.getByRole("alert")).toContainText("Measured tokens below are from the last good read");
   await expect(row).toContainText("404");
-  await expect(page.locator(".usage-stat strong").first()).toHaveCSS("opacity", "1");
+  await expect(page.getByRole("region", { name: "Totals" }).locator(".usage-reading-card b").first()).toHaveCSS("opacity", "1");
   await page.screenshot({ path: test.info().outputPath("refresh-error-narrow.png") });
   await page.unroute("**/api/usage/refresh?**");
   writeHistory(505);
