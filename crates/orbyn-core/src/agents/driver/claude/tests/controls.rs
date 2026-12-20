@@ -396,3 +396,104 @@ done
         "authenticate and callback share one CLI process; reconnect alone uses a fresh one"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cli_mcp_elicitation_round_trips_typed_content_and_permission_fallback() {
+    use crate::agents::driver::EngineEvent;
+    use crate::conversation::questions::Answers;
+    use crate::governance::approvals::Verdict;
+
+    let dir = crate::testing::TempDir::new();
+    let log = dir.path().join("requests.log");
+    let script = dir.path().join("fake-claude");
+    write_script(
+        &script,
+        &format!(
+            r#"#!/bin/sh
+if [ "$*" = "mcp list" ]; then exit 0; fi
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> '{log}'
+  case "$line" in
+    *'"request_id":"req-1"'*) printf '%s\n' '{{"type":"control_request","request_id":"req-2","request":{{"subtype":"elicitation","mcp_server_name":"docs","message":"Fill this","mode":"form","requested_schema":{{"type":"object","properties":{{"payload":{{"type":"object"}}}}}}}}}}' ;;
+    *'"request_id":"req-2"'*) printf '%s\n' '{{"type":"result","subtype":"success","is_error":false}}' ;;
+    *'"type":"user"'*) printf '%s\n' '{{"type":"control_request","request_id":"req-1","request":{{"subtype":"elicitation","mcp_server_name":"docs","message":"Pick details","mode":"form","requested_schema":{{"type":"object","required":["env","tags"],"properties":{{"env":{{"type":"string","title":"Env","enum":["prod"," prod "]}},"tags":{{"type":"array","title":"Tags","minItems":1,"items":{{"anyOf":[{{"const":"r","title":"Read"}},{{"const":"w","title":"Write"}}]}}}},"flavor":{{"type":"string","title":"Flavor","enum":["vanilla","chocolate"]}},"flavor__other":{{"type":"string","title":"Other"}}}}}}}}}}' ;;
+  esac
+done
+"#,
+            log = log.display()
+        ),
+    );
+    let driver = ClaudeDriver::new(
+        script.to_string_lossy().into_owned(),
+        Duration::from_secs(2),
+    );
+    let cwd = dir.path().join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let (events_tx, mut events_rx) = tokio::sync::mpsc::channel(32);
+    let handle = driver
+        .start_run(
+            resume_spec(&cwd, "11111111-2222-4333-8444-555555555555"),
+            events_tx,
+        )
+        .await
+        .unwrap();
+    let (mut answered, mut fallback) = (false, false);
+    while let Some(event) = events_rx.recv().await {
+        match event {
+            EngineEvent::Question(ask) => {
+                assert!(ask.questions.iter().all(|q| q.id != "flavor__other"));
+                assert!(
+                    ask.questions
+                        .iter()
+                        .find(|q| q.id == "flavor")
+                        .unwrap()
+                        .allow_other
+                );
+                assert!(
+                    ask.questions
+                        .iter()
+                        .find(|q| q.id == "tags")
+                        .unwrap()
+                        .multi_select
+                );
+                let answers = Answers::from([
+                    ("env".into(), vec!["\"prod\"".into()]),
+                    ("tags".into(), vec!["Read".into(), "Write".into()]),
+                    ("flavor".into(), vec!["pistachio".into()]),
+                ]);
+                ask.reply.send(Some(answers)).unwrap();
+                answered = true;
+            }
+            EngineEvent::Permission(ask) => {
+                assert_eq!(ask.detail["tool"], "mcp_elicitation");
+                ask.reply.send(Verdict::Deny("no".into())).unwrap();
+                fallback = true;
+            }
+            EngineEvent::Finished(outcome) => {
+                assert_eq!(outcome, EngineOutcome::Completed);
+                break;
+            }
+            _ => {}
+        }
+    }
+    handle.task.await.unwrap();
+    assert!(answered && fallback);
+    let frames = log_frames(&log);
+    let replies: Vec<&Value> = frames
+        .iter()
+        .filter(|f| f["type"] == "control_response")
+        .collect();
+    assert_eq!(replies.len(), 2, "{frames:?}");
+    assert_eq!(
+        replies[0]["response"]["response"],
+        json!({
+            "action": "accept",
+            "content": { "env": "prod", "tags": ["r", "w"], "flavor__other": "pistachio" }
+        })
+    );
+    assert_eq!(
+        replies[1]["response"]["response"],
+        json!({ "action": "decline" })
+    );
+}

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use futures_util::{future::BoxFuture, stream::FuturesUnordered};
 use orbyn_contracts::{ActionKind, Question, QuestionOption};
@@ -79,13 +79,19 @@ enum Kind {
     Boolean,
     Number(bool),
     Choice,
+    MultiChoice { min: f64, max: f64 },
 }
 
 struct Field {
     id: String,
     kind: Kind,
     required: bool,
-    values: Vec<String>,
+    secret: bool,
+    title: String,
+    description: String,
+    choices: Choices,
+    folded: bool,
+    companion: Option<String>,
     question: String,
 }
 
@@ -96,11 +102,24 @@ impl Form {
         };
         let mut content = Map::new();
         for field in &self.fields {
+            if field.folded {
+                continue;
+            }
             let answer = answers
                 .get(&field.question)
                 .or_else(|| answers.get(&field.id));
-            if let Some(value) = answer.and_then(|values| typed(field, values)) {
+            let Some(values) = answer else {
+                if field.required {
+                    return json!({ "action": "decline" });
+                }
+                continue;
+            };
+            if let Some(value) = typed(field, values) {
                 content.insert(field.id.clone(), value);
+            } else if let Some(companion) = &field.companion
+                && let Some(first) = values.first()
+            {
+                content.insert(companion.clone(), json!(first));
             } else if field.required {
                 return json!({ "action": "decline" });
             }
@@ -130,9 +149,41 @@ fn typed(field: &Field, values: &[String]) -> Option<Value> {
                 json!(number)
             })
         }
-        Kind::Choice => first
-            .filter(|raw| field.values.iter().any(|value| value == raw))
-            .map(|raw| json!(raw)),
+        Kind::Choice => {
+            let answer = first?;
+            if let Some((_, _, raw)) = field.choices.iter().find(|(label, _, _)| label == answer) {
+                Some(json!(raw))
+            } else if field.choices.iter().any(|(_, _, raw)| raw == answer) {
+                Some(json!(answer))
+            } else {
+                None
+            }
+        }
+        Kind::MultiChoice { min, max } => {
+            let mapped: Vec<&str> = values
+                .iter()
+                .map(|value| {
+                    field
+                        .choices
+                        .iter()
+                        .find(|(label, _, _)| label == value)
+                        .map_or(value.as_str(), |(_, _, raw)| raw.as_str())
+                })
+                .collect();
+            let mut selected: Vec<&str> = Vec::new();
+            for token in mapped {
+                if field.choices.iter().any(|(_, _, raw)| raw == token)
+                    && !selected.contains(&token)
+                {
+                    selected.push(token);
+                }
+            }
+            if selected.is_empty() && !values.is_empty() {
+                return None;
+            }
+            let count = selected.len() as f64;
+            (count >= min && count <= max).then(|| json!(selected))
+        }
     }
 }
 
@@ -174,7 +225,7 @@ fn parse_form(schema: &Value, message: Option<&str>) -> Option<Form> {
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
-    let (mut questions, mut fields, mut seen) = (Vec::new(), Vec::new(), HashSet::new());
+    let mut fields = Vec::new();
     for (id, property) in properties {
         if id.is_empty() || id.trim() != id {
             return None;
@@ -190,49 +241,86 @@ fn parse_form(schema: &Value, message: Option<&str>) -> Option<Form> {
                 .map(str::trim)
                 .unwrap_or("")
         };
-        let title = text("title");
-        let header = if title.is_empty() {
+        fields.push(Field {
+            id: id.clone(),
+            kind,
+            required: required.contains(id),
+            secret,
+            title: text("title").to_owned(),
+            description: text("description").to_owned(),
+            choices,
+            folded: false,
+            companion: None,
+            question: String::new(),
+        });
+    }
+    let mut links: Vec<(usize, usize, String)> = Vec::new();
+    {
+        let by_id: HashMap<&str, usize> = fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| (field.id.as_str(), index))
+            .collect();
+        for (index, field) in fields.iter().enumerate() {
+            if !matches!(field.kind, Kind::Choice) || field.required {
+                continue;
+            }
+            let companion_id = format!("{}__other", field.id);
+            if let Some(&other) = by_id.get(companion_id.as_str())
+                && matches!(fields[other].kind, Kind::Text)
+                && !fields[other].required
+                && !fields[other].secret
+            {
+                links.push((index, other, companion_id));
+            }
+        }
+    }
+    for (index, _, companion_id) in &links {
+        fields[*index].companion = Some(companion_id.clone());
+    }
+    let folded: HashSet<usize> = links.iter().map(|(_, other, _)| *other).collect();
+    let (mut questions, mut seen) = (Vec::new(), HashSet::new());
+    for (index, field) in fields.iter_mut().enumerate() {
+        if folded.contains(&index) {
+            field.folded = true;
+            continue;
+        }
+        let header = if field.title.is_empty() {
             format!("Question {}", questions.len() + 1)
         } else {
-            title.to_owned()
+            field.title.clone()
         };
-        let description = text("description");
-        let mut question = if description.is_empty() {
+        let mut question = if field.description.is_empty() {
             message.unwrap_or("")
         } else {
-            description
+            &field.description
         }
         .to_owned();
         if question.is_empty() {
             question = header.clone();
         }
         if !seen.insert(question.clone()) {
-            question = format!("{question} ({id})");
+            question = format!("{question} ({})", field.id);
             seen.insert(question.clone());
         }
-        let options = choices
+        field.question = question.clone();
+        let options = field
+            .choices
             .iter()
             .map(|(label, description, _)| QuestionOption {
                 label: label.clone(),
                 description: description.clone(),
             })
             .collect();
-        let values = choices.iter().map(|(label, _, _)| label.clone()).collect();
         questions.push(Question {
-            id: id.clone(),
+            id: field.id.clone(),
             header,
-            question: question.clone(),
-            options,
-            multi_select: false,
-            allow_other: matches!(kind, Kind::Text | Kind::Number(_)),
-            secret,
-        });
-        fields.push(Field {
-            id: id.clone(),
-            kind,
-            required: required.contains(id),
-            values,
             question,
+            options,
+            multi_select: matches!(field.kind, Kind::MultiChoice { .. }),
+            allow_other: matches!(field.kind, Kind::Text | Kind::Number(_))
+                || field.companion.is_some(),
+            secret: field.secret,
         });
     }
     (!questions.is_empty()).then_some(Form { questions, fields })
@@ -241,10 +329,13 @@ fn parse_form(schema: &Value, message: Option<&str>) -> Option<Form> {
 fn field_kind(property: &Map<String, Value>) -> Option<(Kind, Choices)> {
     let type_name = property.get("type").and_then(Value::as_str)?;
     match type_name {
-        "string" => match property.get("enum").filter(|value| !value.is_null()) {
-            Some(values) => Some((Kind::Choice, enum_options(values)?)),
-            None if property.get("oneOf").is_some_and(|value| !value.is_null()) => None,
-            None => Some((Kind::Text, Vec::new())),
+        "string" => match (
+            property.get("enum").filter(|value| !value.is_null()),
+            property.get("oneOf").filter(|value| !value.is_null()),
+        ) {
+            (Some(values), _) => Some((Kind::Choice, enum_options(values)?)),
+            (None, Some(entries)) => Some((Kind::Choice, titled_options(entries)?)),
+            (None, None) => Some((Kind::Text, Vec::new())),
         },
         "boolean" => Some((
             Kind::Boolean,
@@ -254,23 +345,83 @@ fn field_kind(property: &Map<String, Value>) -> Option<(Kind, Choices)> {
                 .collect(),
         )),
         "number" | "integer" => Some((Kind::Number(type_name == "integer"), Vec::new())),
+        "array" => {
+            let items = property.get("items")?.as_object()?;
+            let options = match items.get("type") {
+                Some(Value::String(kind)) if kind == "string" => enum_options(items.get("enum")?)?,
+                None => titled_options(items.get("anyOf")?)?,
+                Some(_) => return None,
+            };
+            let min = property
+                .get("minItems")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let max = property
+                .get("maxItems")
+                .and_then(Value::as_f64)
+                .unwrap_or(f64::INFINITY);
+            let distinct: HashSet<&str> = options.iter().map(|(_, _, raw)| raw.as_str()).collect();
+            if max <= 0.0 || min > max || min > distinct.len() as f64 {
+                return None;
+            }
+            Some((Kind::MultiChoice { min, max }, options))
+        }
         _ => None,
     }
 }
 
+fn quoted(value: &str) -> String {
+    json!(value).to_string()
+}
+
 fn enum_options(value: &Value) -> Option<Choices> {
+    let entries = value.as_array().filter(|entries| !entries.is_empty())?;
+    let raw: Vec<&str> = entries.iter().map(Value::as_str).collect::<Option<_>>()?;
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for value in &raw {
+        *counts.entry(value.trim()).or_default() += 1;
+    }
+    let mut labels: Vec<String> = raw
+        .iter()
+        .map(|value| {
+            let plain = value.trim();
+            if !plain.is_empty() && counts.get(plain).copied() == Some(1) {
+                plain.to_owned()
+            } else {
+                quoted(value)
+            }
+        })
+        .collect();
+    let mut used = HashSet::new();
+    if !labels.iter().all(|label| used.insert(label.as_str())) {
+        labels = raw.iter().map(|value| quoted(value)).collect();
+    }
+    Some(
+        labels
+            .into_iter()
+            .zip(raw)
+            .map(|(label, value)| (label.clone(), label, value.to_owned()))
+            .collect(),
+    )
+}
+
+fn titled_options(value: &Value) -> Option<Choices> {
     let entries = value.as_array().filter(|entries| !entries.is_empty())?;
     entries
         .iter()
         .map(|entry| {
-            let value = entry.as_str()?;
-            let plain = value.trim();
-            let label = if plain.is_empty() {
-                serde_json::to_string(value).ok()?
-            } else {
-                plain.to_owned()
+            let entry = entry.as_object()?;
+            let raw = entry.get("const")?.as_str()?;
+            let text = |key: &str| {
+                entry
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
             };
-            Some((label.clone(), label, value.to_owned()))
+            let label = text("title").or_else(|| text("const"))?.to_owned();
+            let description = text("description").map_or_else(|| label.clone(), str::to_owned);
+            Some((label, description, raw.to_owned()))
         })
         .collect()
 }
