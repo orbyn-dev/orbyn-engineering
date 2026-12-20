@@ -36,6 +36,7 @@ interface Session {
   second: string | null;
   tool: Tool | null;
   terminal: boolean;
+  terminalId?: string;
   width: number;
   version: number;
   error: string;
