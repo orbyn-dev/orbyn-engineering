@@ -312,7 +312,7 @@ test("notice-acknowledged omp thread saved as supervised refuses run start and s
   const card = page.getByRole("group", { name: "Oh My Pi can’t start in Supervised mode" });
   await expect(card).toBeVisible();
   await expect(card).toContainText("Orbyn cannot ask before Oh My Pi acts. It can’t run where approvals are required.");
-  await expect(card).toContainText("Running without approvals applies to this thread only. Orbyn does not remember it.");
+  await expect(card).toContainText("Applies to this thread only.");
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
   await expect(box).toHaveValue("hello omp once");
 
