@@ -97,8 +97,9 @@
   border-top: 0;
   flex-direction: column;
   gap: 8px;
-  margin: 0;
-  padding: 0 0 2px;
+  /* Let the title focus ring use the pill gutter without moving the text. */
+  margin: 0 -4px;
+  padding: 0 4px 2px;
   list-style: none;
   max-height: 180px;
   overflow-y: auto;
@@ -144,11 +145,38 @@
   background: var(--color-danger);
 }
 .crew-todo-pill .crew-todo-content {
+  display: block;
   min-width: 0;
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.crew-todo-pill .crew-todo-disclosure {
+  min-width: 0;
+  flex: 1;
+  margin-inline: -4px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  outline-offset: -2px;
+}
+.crew-todo-pill .crew-todo-disclosure:hover {
+  text-decoration: underline;
+}
+.crew-todo-pill .crew-todo-disclosure[aria-expanded="true"] .crew-todo-content {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.crew-todo-pill .crew-todo-item:has([aria-expanded="true"]) .crew-todo-glyph {
+  align-self: flex-start;
+  margin-top: 2px;
 }
 
 .crew-run-status {
