@@ -99,6 +99,7 @@ export function RunPage({
   const proof = useProof(
     detail.row,
     () => void runRead.reload(),
+    stale || (proved && !proved.passed) ? currentHead : null,
     liveTaskAbsent ? LIVE_ABSENT_REASON : null,
   );
   const [copy, setCopy] = useState<Copy>(null);

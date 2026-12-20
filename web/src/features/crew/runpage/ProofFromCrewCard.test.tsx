@@ -313,6 +313,20 @@ describe("ProofFromCrewCard (orbyn-designs#892)", () => {
     expect(screen.getByText("1 of 1 passed on e7d03bb")).toBeVisible();
   });
 
+  it("retires a confirmation when the pull request head moves on", async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockRoutes();
+    const card = (head: string) => <ProofFromCrewCard taskId="task-redirect" runResolved currentHead={head} onOpenRun={vi.fn()} />;
+    const view = render(card(NOW_HEAD));
+    await user.click(await screen.findByRole("button", { name: "Check e7d03bb" }));
+    expect(await screen.findByRole("button", { name: "Run the checks" })).toBeVisible();
+    view.rerender(card(PROOF_HEAD));
+    expect(screen.queryByRole("button", { name: "Run the checks" })).toBeNull();
+    view.rerender(card(NOW_HEAD));
+    expect(screen.queryByRole("button", { name: "Run the checks" })).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/prove-head"))).toHaveLength(0);
+  });
+
   it("sanitizes hostile text and degrades gracefully on minimal/partial responses", async () => {
     const user = userEvent.setup();
     mockRoutes({

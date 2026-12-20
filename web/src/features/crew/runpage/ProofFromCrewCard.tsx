@@ -188,7 +188,8 @@ export function ProofFromCrewCard({
   const proof = useProof(
     proofRow,
     () => void runRead.reload(),
-    hasTask ? null : "Live task not available",
+    summary.stale ? currentHead : null,
+    hasTask && detail?.row?.id === activeTaskId ? null : "Live task not available",
     summary.stale ? `Check ${summary.stale.now}` : "Run the checks again",
   );
 
