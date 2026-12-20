@@ -371,7 +371,7 @@ it("account billing says not connected when no provider statement exists", async
   await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
   expect(card("Account billing")).toHaveTextContent("Not connected");
-  expect(screen.getByText(/Optional organization billing — not connected\./)).toBeVisible();
+  expect(await screen.findByRole("row", { name: /Organization reporting.*Not connected/ })).toBeVisible();
   expect(screen.queryByText(/Account billing is the provider’s own reported charges/)).toBeNull();
   // No organization rows exist, so no present-tense claim that unmatched/delayed rows are shown.
   await userEvent.click(screen.getByText("About account billing"));
