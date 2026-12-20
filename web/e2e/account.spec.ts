@@ -19,7 +19,7 @@ test("with the gate off there is no Account in Settings and the footer is the pl
 
 test("creates an account in five steps: invite, email, password, emailed code, done, then pauses and resumes sync", async ({ page }) => {
   await open(page, "account", "#/settings/account");
-  await expect(page.getByText("Use an account to sync your settings")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to sync settings", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create account" }).click();
   await page.getByLabel("Invite code").fill("k7qm 2xwh 9qxa 3c2d");
   await expect(page.getByLabel("Invite code")).toHaveValue("K7QM-2XWH-9QXA-3C2D");
@@ -129,7 +129,7 @@ test("signs out everywhere only after the password for that action", async ({ pa
   await confirm.getByLabel("Password").fill(PASSWORD);
   await confirm.getByRole("button", { name: "Confirm" }).click();
   await expect(page.getByText(/^Signed out everywhere\./)).toBeVisible();
-  await expect(page.getByText("Use an account to sync your settings")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to sync settings", exact: true })).toBeVisible();
 });
 
 test("a new device waits for a trusted one, then signs in only when the six digits are typed", async ({ page }) => {
