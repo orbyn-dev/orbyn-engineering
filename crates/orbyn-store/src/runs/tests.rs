@@ -120,6 +120,44 @@ fn a_scheduled_message_and_a_thread_move_cannot_cross_projects() {
 }
 
 #[test]
+fn a_stale_scheduled_edit_cannot_replace_a_retarget_or_recreate_a_deletion() {
+    let (_dir, store, project) = open();
+    let first = store
+        .thread(&thread(&store, &project, "codex", None))
+        .unwrap();
+    let other = store
+        .thread(&thread(&store, &project, "codex", None))
+        .unwrap();
+    let original: orbyn_contracts::ScheduledTask = serde_json::from_value(json!({
+        "id": "bound", "project_id": project, "thread_id": first.id, "name": "Bound",
+        "prompt": "go", "engine": "codex", "schedule": {"kind": "webhook"},
+        "enabled": true, "created_at": crate::util::now(), "last_status": "never"
+    }))
+    .unwrap();
+    store
+        .save_task_with_target(&original, None, None, Some(&first))
+        .unwrap();
+    let mut renamed = original.clone();
+    renamed.name = "Renamed".into();
+    let stale_edit = || {
+        assert!(matches!(
+            store.save_task_checked(&renamed, None, None, Some(&first), Some(&original)),
+            Err(crate::error::CoreError::Stale(_))
+        ));
+    };
+    let mut retargeted = original.clone();
+    retargeted.thread_id = Some(other.id.clone());
+    store
+        .save_task_checked(&retargeted, None, None, Some(&other), Some(&original))
+        .unwrap();
+    stale_edit();
+    assert_eq!(store.task("bound").unwrap(), retargeted);
+    store.delete_task("bound").unwrap();
+    stale_edit();
+    assert!(store.tasks().unwrap().is_empty());
+}
+
+#[test]
 fn a_scheduled_worktree_cannot_be_detached_by_moving_to_the_same_project() {
     let (_dir, store, project) = open();
     let tid = thread(&store, &project, "codex", None);
