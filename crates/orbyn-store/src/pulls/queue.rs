@@ -25,7 +25,7 @@ pub struct PullGuideWrite<'a> {
     pub thread_id: Option<&'a str>,
 }
 
-fn queued_row(row: &Row<'_>) -> rusqlite::Result<QueuedMessage> {
+pub(super) fn queued_row(row: &Row<'_>) -> rusqlite::Result<QueuedMessage> {
     let ids: String = row.get("attachment_ids")?;
     Ok(QueuedMessage {
         id: row.get("id")?,
@@ -263,29 +263,6 @@ impl Store {
             )
             .optional()?
             .ok_or_else(|| CoreError::NotFound("queued message".into()))
-    }
-
-    pub fn edit_queued(&self, id: &str, prompt: &str) -> Result<QueuedMessage> {
-        self.commit(|tx, _| {
-            // Dispatch can consume the row as soon as this transaction commits.
-            tx.query_row(
-                "UPDATE queued_messages SET prompt = ?2 WHERE id = ?1 RETURNING *",
-                params![id, prompt],
-                queued_row,
-            )
-            .optional()?
-            .ok_or_else(|| CoreError::NotFound("queued message".into()))
-        })
-    }
-
-    pub fn remove_queued(&self, id: &str) -> Result<()> {
-        self.commit(|tx, _| {
-            let changed = tx.execute("DELETE FROM queued_messages WHERE id = ?1", [id])?;
-            if changed == 0 {
-                return Err(CoreError::NotFound("queued message".into()));
-            }
-            Ok(())
-        })
     }
 
     /// Puts one message next in line, past any hold.

@@ -215,12 +215,18 @@ describe("api calls", () => {
     vi.stubGlobal("fetch", fetchMock);
     await api.runTask("a/b");
     await api.removeQueued("q 1");
+    await api.removeQueued("q 1", "old prompt");
+    await api.editQueued("q 1", "new");
+    await api.editQueued("q 1", "new", "old");
     await api.cancelRun("r1");
     await api.deleteThread("t/1");
     await api.bringBack("s1");
     expect(sent(fetchMock)).toEqual([
       ["POST", "/api/tasks/a%2Fb/run", undefined],
       ["DELETE", "/api/queue/q%201", undefined],
+      ["DELETE", "/api/queue/q%201?expected_prompt_sha256=af7d6b9c88d227363a4e2ce2f928071c9582d90499be1fd273414350195a3b10", undefined],
+      ["PATCH", "/api/queue/q%201", { prompt: "new" }],
+      ["PATCH", "/api/queue/q%201", { prompt: "new", expected_prompt: "old" }],
       ["POST", "/api/runs/r1/cancel", undefined],
       ["DELETE", "/api/threads/t%2F1", undefined],
       ["POST", "/api/threads/s1/bring-back", undefined],

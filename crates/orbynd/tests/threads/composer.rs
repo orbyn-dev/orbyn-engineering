@@ -1,6 +1,6 @@
-//! Queue, steering, permission modes, attachments and slash commands through the
-//! real service and the fake engine.
+//! Queue, steering, permission modes, attachments and slash commands.
 
+mod queue_cas;
 mod reorder;
 
 use std::path::{Path, PathBuf};

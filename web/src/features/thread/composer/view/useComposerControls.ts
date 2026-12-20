@@ -17,6 +17,11 @@ export function useComposerControls({
   canSteer,
   canSend,
   gateRefused,
+  editingQueue,
+  steeringQueue,
+  isEditingQueue,
+  isSteeringQueue,
+  acquireSteerQueue,
   field,
   queued,
   stash,
@@ -31,6 +36,11 @@ export function useComposerControls({
   canSteer: boolean;
   canSend: boolean;
   gateRefused: boolean;
+  editingQueue: boolean;
+  steeringQueue: boolean;
+  isEditingQueue: () => boolean;
+  isSteeringQueue: () => boolean;
+  acquireSteerQueue: () => (() => void) | null;
   field: RefObject<HTMLTextAreaElement | null>;
   queued: QueuedMessage[] | null;
   stash: () => void;
@@ -93,6 +103,11 @@ export function useComposerControls({
     canSteer,
     unmanaged,
     canSend,
+    editingQueue,
+    steeringQueue,
+    isEditingQueue,
+    isSteeringQueue,
+    acquireSteerQueue,
     field,
     queued,
     traits,

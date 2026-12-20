@@ -2,7 +2,7 @@ import "./queueEditor.css";
 import { CornerDownRight, Pencil, Send, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useCommand } from "../../../product/shell/shortcuts";
-import { api } from "../api";
+import { api, ignoreStaleConflict } from "../api";
 import { steerWithMark } from "../../../product/state/steerMarks";
 import { isCrewWakePrompt } from "../../../product/timeline/botResult";
 import type { QueuedMessage } from "../../../api/types";
@@ -20,6 +20,10 @@ export function QueuedMessages({
   side = false,
   onSaved,
   onClose,
+  steeringQueue = false,
+  isSteeringQueue,
+  acquireSteerQueue,
+  onEditingChange,
 }: {
   threadId: string;
   items: QueuedMessage[];
@@ -32,14 +36,37 @@ export function QueuedMessages({
   side?: boolean;
   onSaved?(saved: QueuedMessage): void;
   onClose?(): void;
+  steeringQueue?: boolean;
+  isSteeringQueue?: () => boolean;
+  acquireSteerQueue?: () => (() => void) | null;
+  onEditingChange?(editing: boolean): void;
 }) {
   const [error, setError] = useState<string | null>(null);
-
   const [editing, setEditing] = useState<QueuedMessage | null>(null);
+  const editingRef = useRef(false);
+  const [localSteering, setLocalSteering] = useState(false);
+  const localSteeringRef = useRef(false);
+  const steering = Boolean(steeringQueue || localSteering);
+  const steeringNow = () => Boolean(isSteeringQueue?.() || steeringQueue || localSteeringRef.current);
+
+  const setEditingState = (next: QueuedMessage | null) => {
+    editingRef.current = next !== null;
+    setEditing(next);
+    onEditingChange?.(next !== null);
+  };
+
+  useEffect(
+    () => () => {
+      editingRef.current = false;
+      onEditingChange?.(false);
+    },
+    [onEditingChange],
+  );
+
   useCommand("thread.editQueuedMessage", () => {
     const last = items.findLast((item) => !isCrewWakePrompt(item.prompt));
-    if (side || editing || !last) return false;
-    setEditing(last);
+    if (side || editingRef.current || editing || steeringNow() || !last) return false;
+    setEditingState(last);
   });
 
   useEffect(() => setError(null), [items.length]);
@@ -64,7 +91,7 @@ export function QueuedMessages({
           waiting={waiting}
           onClose={(saved) => {
             if (saved) onSaved?.(saved);
-            setEditing(null);
+            setEditingState(null);
             onClose?.();
           }}
           onChange={onChange}
@@ -86,25 +113,42 @@ export function QueuedMessages({
               {running && canSteer && item.attachment_ids.length === 0 ? (
                 <IconButton
                   label={`Add to the running turn: ${item.prompt}`}
-                  onClick={() =>
+                  disabled={Boolean(editing) || steering}
+                  onClick={() => {
+                    if (editingRef.current || editing || steeringNow()) return;
+                    const releaseParent = acquireSteerQueue ? acquireSteerQueue() : () => undefined;
+                    if (!releaseParent) return;
+                    localSteeringRef.current = true;
+                    setLocalSteering(true);
                     act(
-                      steerWithMark(threadId, item.prompt).then((result) => {
-                        if (result.state === "delivered") return api.removeQueued(item.id);
-                        if (result.state === "queued" && result.queued_message_id && result.queued_message_id !== item.id) {
-                          return api.removeQueued(result.queued_message_id);
-                        }
-                        return undefined;
-                      }),
-                    )
-                  }
+                      steerWithMark(threadId, item.prompt)
+                        .then((result) => {
+                          if (result.state === "delivered") {
+                            return ignoreStaleConflict(api.removeQueued(item.id, item.prompt));
+                          }
+                          if (result.state === "queued" && result.queued_message_id && result.queued_message_id !== item.id) {
+                            return api.removeQueued(result.queued_message_id);
+                          }
+                          return undefined;
+                        })
+                        .finally(() => {
+                          localSteeringRef.current = false;
+                          setLocalSteering(false);
+                          releaseParent();
+                        }),
+                    );
+                  }}
                 >
                   <CornerDownRight size={14} aria-hidden />
                 </IconButton>
               ) : null}
               <IconButton
                 label={`Edit: ${item.prompt}`}
-                disabled={Boolean(editing)}
-                onClick={() => setEditing(item)}
+                disabled={Boolean(editing) || steering}
+                onClick={() => {
+                  if (editingRef.current || editing || steeringNow()) return;
+                  setEditingState(item);
+                }}
               >
                 <Pencil size={14} aria-hidden />
               </IconButton>
@@ -164,7 +208,7 @@ function QueueEditor({ item, waiting, onClose, onChange }: {
     setSaving(true);
     setError(null);
     try {
-      const saved = await api.editQueued(item.id, text);
+      const saved = await api.editQueued(item.id, text, item.prompt);
       close.current?.(saved);
     } catch (failure) {
       setError(toFailure(failure).message);

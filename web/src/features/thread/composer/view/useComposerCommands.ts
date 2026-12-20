@@ -6,7 +6,7 @@ import { effortOption, effortSelectedValue } from "../../../../product/state/mod
 import { navigate } from "../../../../product/state/route";
 import { steerWithMark } from "../../../../product/state/steerMarks";
 import { isCrewWakePrompt } from "../../../../product/timeline/botResult";
-import { api } from "../../api";
+import { api, ignoreStaleConflict } from "../../api";
 import type { useTraitsMenu } from "../chips/ComposerTraits";
 
 /** Registers thread-scoped composer keyboard commands; side chats stay out of their way. */
@@ -18,6 +18,11 @@ export function useComposerCommands({
   canSteer = false,
   unmanaged,
   canSend,
+  editingQueue = false,
+  steeringQueue = false,
+  isEditingQueue,
+  isSteeringQueue,
+  acquireSteerQueue,
   field,
   queued,
   traits,
@@ -36,6 +41,11 @@ export function useComposerCommands({
   canSteer?: boolean;
   unmanaged: boolean;
   canSend: boolean;
+  editingQueue?: boolean;
+  steeringQueue?: boolean;
+  isEditingQueue?: () => boolean;
+  isSteeringQueue?: () => boolean;
+  acquireSteerQueue?: () => (() => void) | null;
   field: RefObject<HTMLTextAreaElement | null>;
   queued: QueuedMessage[] | null | undefined;
   traits: Pick<ReturnType<typeof useTraitsMenu>, "openAt">;
@@ -65,16 +75,32 @@ export function useComposerCommands({
   });
   useOwnCommand("thread.steerQueuedMessage", () => {
     const oldest = queued?.find((item) => !isCrewWakePrompt(item.prompt));
-    if (!oldest || oldest.attachment_ids.length || !busy || !canSteer) return false;
+    if (
+      isEditingQueue?.() ||
+      editingQueue ||
+      isSteeringQueue?.() ||
+      steeringQueue ||
+      !oldest ||
+      oldest.attachment_ids.length ||
+      !busy ||
+      !canSteer
+    ) {
+      return false;
+    }
+    const release = acquireSteerQueue ? acquireSteerQueue() : () => undefined;
+    if (!release) return false;
     void steerWithMark(thread.id, oldest.prompt)
       .then((result) => {
-        if (result.state === "delivered") return api.removeQueued(oldest.id);
+        if (result.state === "delivered") {
+          return ignoreStaleConflict(api.removeQueued(oldest.id, oldest.prompt));
+        }
         if (result.state === "queued" && result.queued_message_id && result.queued_message_id !== oldest.id) {
           return api.removeQueued(result.queued_message_id);
         }
         return undefined;
       })
-      .then(reloadQueue, (failure: unknown) => setError(`Couldn't steer. ${toFailure(failure).message}`));
+      .then(reloadQueue, (failure: unknown) => setError(`Couldn't steer. ${toFailure(failure).message}`))
+      .finally(release);
   });
   useOwnCommand("composer.effort", () => {
     const trigger = plus.current;

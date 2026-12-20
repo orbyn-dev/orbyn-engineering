@@ -1,4 +1,5 @@
 import { ApiFailure, authHeaders, failureFrom, NETWORK_ERROR, request } from "./transport.ts";
+import { sha256Hex } from "./sha256.ts";
 import { serviceUrl } from "../origin.ts";
 import type { EditQueuedMessage } from "../../generated/EditQueuedMessage";
 import type { CreateBranch } from "../../generated/CreateBranch";
@@ -100,9 +101,18 @@ export const threadEndpoints = {
   recoverSession: (threadId: string, runId: string, fresh: boolean) =>
     request<Run>("POST", `/api/threads/${q(threadId)}/runs/${q(runId)}/recover-session`, { fresh }),
   resumeQueue: (threadId: string) => request<void>("POST", `/api/threads/${q(threadId)}/queue/resume`),
-  editQueued: (id: string, prompt: string) =>
-    request<QueuedMessage>("PATCH", `/api/queue/${q(id)}`, { prompt } satisfies EditQueuedMessage),
-  removeQueued: (id: string) => request<void>("DELETE", `/api/queue/${q(id)}`),
+  editQueued: (id: string, prompt: string, expectedPrompt?: string) =>
+    request<QueuedMessage>("PATCH", `/api/queue/${q(id)}`, {
+      prompt,
+      ...(expectedPrompt !== undefined ? { expected_prompt: expectedPrompt } : {}),
+    } satisfies EditQueuedMessage),
+  removeQueued: (id: string, expectedPrompt?: string) =>
+    request<void>(
+      "DELETE",
+      expectedPrompt === undefined
+        ? `/api/queue/${q(id)}`
+        : `/api/queue/${q(id)}?expected_prompt_sha256=${sha256Hex(expectedPrompt)}`,
+    ),
   sendQueuedNow: (id: string) => request<void>("POST", `/api/queue/${q(id)}/send-now`),
   steer: (threadId: string, prompt: string, messageId?: string) =>
     request<SteerResult>("POST", `/api/threads/${q(threadId)}/steer`, messageId ? { prompt, message_id: messageId } : { prompt }),

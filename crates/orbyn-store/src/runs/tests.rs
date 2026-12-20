@@ -398,3 +398,49 @@ fn queued_edit_rolls_back_if_the_saved_row_cannot_be_read() {
         .unwrap();
     assert_eq!(prompt, "before");
 }
+
+#[test]
+fn queued_edit_expected_rejects_stale_prompt_without_mutating() {
+    let (_dir, store, project) = open();
+    let tid = thread(&store, &project, "codex", None);
+    let item = store
+        .enqueue(&tid, "first", &[], &Default::default())
+        .unwrap();
+
+    let saved = store
+        .edit_queued_expected(&item.id, "second", Some("first"))
+        .unwrap();
+    assert_eq!(saved.prompt, "second");
+
+    let stale = store.edit_queued_expected(&item.id, "clobber", Some("first"));
+    assert!(matches!(stale, Err(crate::error::CoreError::Stale(_))));
+    assert_eq!(store.queued(&item.id).unwrap().prompt, "second");
+
+    let (_, _) = store.admit_next(&tid, "system:queue").unwrap().unwrap();
+    let missing = store.edit_queued_expected(&item.id, "late", Some("second"));
+    assert!(matches!(missing, Err(crate::error::CoreError::NotFound(_))));
+}
+
+#[test]
+fn queued_remove_expected_preserves_edited_row_and_distinguishes_not_found() {
+    let (_dir, store, project) = open();
+    let tid = thread(&store, &project, "codex", None);
+    let item = store
+        .enqueue(&tid, "original", &[], &Default::default())
+        .unwrap();
+    store
+        .edit_queued_expected(&item.id, "edited", Some("original"))
+        .unwrap();
+
+    let original_sha = crate::util::sha256_hex(b"original");
+    let edited_sha = crate::util::sha256_hex(b"edited");
+    let stale = store.remove_queued_expected_sha256(&item.id, Some(&original_sha));
+    assert!(matches!(stale, Err(crate::error::CoreError::Stale(_))));
+    assert_eq!(store.queued(&item.id).unwrap().prompt, "edited");
+
+    store
+        .remove_queued_expected_sha256(&item.id, Some(&edited_sha))
+        .unwrap();
+    let missing = store.remove_queued_expected_sha256(&item.id, Some(&edited_sha));
+    assert!(matches!(missing, Err(crate::error::CoreError::NotFound(_))));
+}

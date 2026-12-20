@@ -1,5 +1,6 @@
 import { ComposerVoiceTray } from "../../voice";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -95,6 +96,11 @@ export function Composer({
   const [caret, setCaret] = useState(0);
   const [recall, setRecall] = useState<RecallPosition | null>(null);
   const [limitsOpen, setLimitsOpen] = useState(false);
+  const [editingQueue, setEditingQueue] = useState(false);
+  const editingQueueRef = useRef(false);
+  const [steeringQueue, setSteeringQueue] = useState(false);
+  const steeringQueueRef = useRef(false);
+  const steerTokenRef = useRef(0);
   const shiftPaste = useRef(false);
   const caretAfterEdit = useRef<number | null>(null);
   /** Where a kept selection ends after an edit; null collapses it to the caret. */
@@ -224,6 +230,38 @@ export function Composer({
     setDraft,
   });
 
+  useEffect(() => {
+    editingQueueRef.current = false;
+    setEditingQueue(false);
+    steeringQueueRef.current = false;
+    steerTokenRef.current += 1;
+    setSteeringQueue(false);
+  }, [thread.id]);
+
+  const setEditing = useCallback((active: boolean) => {
+    editingQueueRef.current = active;
+    setEditingQueue(active);
+  }, []);
+
+  const isEditingQueue = useCallback(() => editingQueueRef.current, []);
+  const isSteeringQueue = useCallback(() => steeringQueueRef.current, []);
+
+  const acquireSteerQueue = useCallback((): (() => void) | null => {
+    if (editingQueueRef.current || steeringQueueRef.current) return null;
+    steeringQueueRef.current = true;
+    const token = ++steerTokenRef.current;
+    setSteeringQueue(true);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (steerTokenRef.current === token) {
+        steeringQueueRef.current = false;
+        setSteeringQueue(false);
+      }
+    };
+  }, []);
+
   const controls = useComposerControls({
     side,
     thread,
@@ -232,6 +270,11 @@ export function Composer({
     canSteer,
     canSend,
     gateRefused: gate.refused,
+    editingQueue,
+    steeringQueue,
+    isEditingQueue,
+    isSteeringQueue,
+    acquireSteerQueue,
     field,
     queued: queue.data,
     stash,
@@ -288,6 +331,10 @@ export function Composer({
               }
             }}
             onQueueClose={() => field.current?.focus()}
+            steeringQueue={steeringQueue}
+            isSteeringQueue={isSteeringQueue}
+            acquireSteerQueue={acquireSteerQueue}
+            onEditingQueueChange={setEditing}
             onCloseLimits={() => setLimitsOpen(false)}
             onRestoreStash={restoreStash}
             onDeleteStash={dropStash}
