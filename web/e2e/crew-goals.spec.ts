@@ -81,10 +81,13 @@ for (const width of [320, 1440]) {
     const roles = page.getByRole("region", { name: "Role mapping" });
     const add = roles.getByRole("button", { name: "Add missing roles" });
     const qa = roles.getByRole("textbox", { name: "Role name for QA" });
-    await expect(roles.getByText("Missing for Crew goals: Codex QA", { exact: true })).toBeVisible();
-    await expect(roles.getByLabel("Isolated worktree for Builder")).toBeChecked();
-    await expect(roles.getByRole("button", { name: "Reviewer model" })).toHaveAttribute("data-provider", "Codex");
-    await expect(page.getByRole("group", { name: "Max parallel bots" })).toContainText("4");
+    const expectOriginalRoles = async () => {
+      await expect(roles.getByText("Missing for Crew goals: Codex QA", { exact: true })).toBeVisible();
+      await expect(roles.getByLabel("Isolated worktree for Builder")).toBeChecked();
+      await expect(roles.getByRole("button", { name: "Reviewer model" })).toHaveAttribute("data-provider", "Codex");
+      await expect(page.getByRole("group", { name: "Max parallel bots" })).toContainText("4");
+    };
+    await expectOriginalRoles();
     await expect(add).toBeEnabled();
     await page.evaluate(async () => { await document.fonts.ready; });
     const bounds = await roles.evaluate((card) => {
@@ -113,7 +116,7 @@ for (const width of [320, 1440]) {
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(page).toHaveURL(/#\/crew\/team$/);
     await page.goBack();
-    await expect(roles.getByText("Missing for Crew goals: Codex QA", { exact: true })).toBeVisible();
+    await expectOriginalRoles();
     await expect(add).toBeEnabled();
     await expect(qa).toHaveCount(0);
     expect(writes).toEqual([]);
