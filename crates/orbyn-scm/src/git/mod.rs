@@ -5,12 +5,14 @@
 mod checkout;
 mod diff_parse;
 mod exec;
+mod restore;
 mod snapshot;
 mod unstage;
 mod worktree;
 
 pub use checkout::{checkout_changes, set_checkout_stage};
 pub use exec::is_git_repo;
+pub use restore::{preview_missing_worktree, restore_missing_worktree};
 pub use worktree::{RegisteredWorktree, WorktreeOptions};
 
 pub use diff_parse::{patch_chunk_is_for, per_file_patch_byte_exact, split_git_patch};
