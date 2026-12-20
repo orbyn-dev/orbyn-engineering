@@ -16,7 +16,7 @@ import {
 } from "./providerWorkspaceData";
 import { Mark, TonePill } from "./providerReadinessUi";
 import type { InstanceStore } from "../ProviderInstances";
-import { LocalCommandRow } from "./LocalCommandRow";
+import { LocalCommandRow } from "../instances/LocalCommandRow";
 import type { ProviderInstanceRecord } from "../providerInstanceData";
 
 type Openable = { onOpen(id: string, options?: ProviderOpenOptions): void };

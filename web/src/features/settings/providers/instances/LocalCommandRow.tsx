@@ -8,8 +8,8 @@ import { NativeButton, ToggleSwitch } from "../../../../ui/native";
 import type { InstanceStore } from "../ProviderInstances";
 import type { useProvidersInUse } from "../ProviderTable";
 import { readInstance, type ProviderInstanceRecord } from "../providerInstanceData";
-import { readinessStatus, useReadiness } from "./providerWorkspaceData";
-import { Mark, TonePill } from "./providerReadinessUi";
+import { readinessStatus, useReadiness } from "../workspace/providerWorkspaceData";
+import { Mark, TonePill } from "../workspace/providerReadinessUi";
 
 export function LocalCommandRow({ instance, engine, offline, epoch, store, inUse, onEdit }: {
   instance: ProviderInstanceRecord;
