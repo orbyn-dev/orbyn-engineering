@@ -226,13 +226,22 @@ test("the branch dialog reads, creates and switches in the chosen repository", a
   expect(new URL((await primaryRead).url()).searchParams.get("repo_id")).toBeNull();
   await expect(repositoryChip(dialog, primaryName)).toBeVisible();
 
+  // The portalled menu must keep the dialog stable and own the first Escape.
+  const chip = repositoryChip(dialog, primaryName);
+  const menu = dialog.getByRole("menu", { name: "Repository" });
+  await chip.click();
+  await expect(menu.getByRole("menuitem", { name: primaryName, exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(chip).toBeFocused();
+
   // Choosing the second repository in the dialog reads ITS branches: the one only it has is listed.
   const secondRead = page.waitForResponse((response) => {
     const url = new URL(response.request().url());
     return response.request().method() === "GET" && url.pathname === `/api/threads/${threadId}/branches` && url.searchParams.get("repo_id") === secondRepoId;
   });
-  await repositoryChip(dialog, primaryName).click();
-  await dialog.getByRole("menu", { name: "Repository" }).getByRole("menuitem", { name: secondName, exact: true }).click();
+  await chip.click();
+  await menu.getByRole("menuitem", { name: secondName, exact: true }).click();
   expect((await secondRead).ok()).toBe(true);
   await expect(repositoryChip(dialog, secondName)).toBeVisible();
   await expect(dialog.getByRole("list", { name: "Branches" }).getByRole("button", { name: SECOND_BRANCH, exact: true })).toBeVisible();
