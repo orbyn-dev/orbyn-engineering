@@ -123,8 +123,16 @@ impl Store {
                  WHERE id = ?1 AND json_extract(task, '$.enabled') = 1
                    AND json_extract(task, '$.schedule.kind') = 'after_thread'
                    AND json_extract(task, '$.schedule.after_thread') = ?3
-                   AND json_extract(task, '$.after_run') IS ?4",
-                params![task.id, run_id, task.schedule.after_thread, task.after_run],
+                   AND json_extract(task, '$.after_run') IS ?4
+                   AND json_extract(task, '$.project_id') = ?5
+                   AND EXISTS (SELECT 1 FROM threads WHERE id = ?3 AND project_id = ?5)",
+                params![
+                    task.id,
+                    run_id,
+                    task.schedule.after_thread,
+                    task.after_run,
+                    task.project_id
+                ],
             )?;
             Ok(changed == 1)
         })
