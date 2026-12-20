@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../../../../api/types";
@@ -13,7 +13,7 @@ import {
   clearDirectStoreForTest,
   getDirectDraft,
   getDirectFailures,
-  getQueueEdit,
+  currentEdit,
   reloadDirectStoreForTest,
 } from "../directStore";
 import { DirectComposer, type DirectComposerProps } from "../DirectComposer";
@@ -181,6 +181,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   clearDirectStoreForTest();
@@ -190,7 +191,7 @@ function setup(props: Partial<DirectComposerProps> = {}) {
   const onStop = vi.fn();
   const onRefreshBots = vi.fn();
   const onSent = vi.fn();
-  const view = render(
+  const composer = (overrides: Partial<DirectComposerProps> = {}) => (
     <DirectComposer
       threadId="lead"
       projectId="p1"
@@ -204,9 +205,11 @@ function setup(props: Partial<DirectComposerProps> = {}) {
       onRefreshBots={onRefreshBots}
       onSent={onSent}
       {...props}
-    />,
+      {...overrides}
+    />
   );
-  return { ...view, onStop, onRefreshBots, onSent };
+  const view = render(composer());
+  return { ...view, onStop, onRefreshBots, onSent, update: (next: Partial<DirectComposerProps>) => view.rerender(composer(next)) };
 }
 
 describe("queued message edit and remove", () => {
@@ -302,7 +305,7 @@ describe("queued message edit and remove", () => {
     expect(editor.value).toBe("Original queued prompt");
     await user.clear(editor);
     await user.type(editor, "Edited queued prompt");
-    expect(getQueueEdit("m-q1")).toBe("Edited queued prompt");
+    expect((currentEdit("p1|lead|direct|U2|no-session|no-attempt", "m-q1")?.text ?? "")).toBe("Edited queued prompt");
     expect(composer.value).toBe("composer draft stays");
 
     await user.click(within(row).getByRole("button", { name: "Save" }));
@@ -311,7 +314,7 @@ describe("queued message edit and remove", () => {
     await waitFor(() => expect(within(row).getByText("Edited queued prompt")).toBeInTheDocument());
     expect(within(row).queryByRole("textbox")).toBeNull();
     expect(within(row).getByRole("button", { name: "Edit queued message: Edited queued prompt" })).toBeInTheDocument();
-    expect(getQueueEdit("m-q1")).toBe("");
+    expect((currentEdit("p1|lead|direct|U2|no-session|no-attempt", "m-q1")?.text ?? "")).toBe("");
     expect(composer.value).toBe("composer draft stays");
     expect(posts).toHaveLength(0);
     expect(screen.queryByRole("alert")).toBeNull();
@@ -325,7 +328,7 @@ describe("queued message edit and remove", () => {
     await user.click(within(row).getByRole("button", { name: /^Edit queued message:/ }));
     await user.clear(within(row).getByRole("textbox"));
     await user.type(within(row).getByRole("textbox"), "Unsaved edit");
-    expect(getQueueEdit("m-q1")).toBe("Unsaved edit");
+    expect((currentEdit("p1|lead|direct|U2|no-session|no-attempt", "m-q1")?.text ?? "")).toBe("Unsaved edit");
     first.unmount();
     reloadDirectStoreForTest();
     setup();
@@ -334,7 +337,7 @@ describe("queued message edit and remove", () => {
     expect((within(rowAgain).getByRole("textbox") as HTMLTextAreaElement).value).toBe("Unsaved edit");
     await user.click(within(rowAgain).getByRole("button", { name: "Cancel" }));
     expect(within(rowAgain).getByText("Original queued prompt")).toBeInTheDocument();
-    expect(getQueueEdit("m-q1")).toBe("");
+    expect((currentEdit("p1|lead|direct|U2|no-session|no-attempt", "m-q1")?.text ?? "")).toBe("");
     expect(edits).toHaveLength(0);
   });
 
@@ -352,7 +355,7 @@ describe("queued message edit and remove", () => {
     // A refusal refreshes the row from the service; it is never applied optimistically.
     await waitFor(() => expect(gets).toBeGreaterThanOrEqual(2));
     expect(within(row).getByRole("textbox")).toHaveValue("Bad edit");
-    expect(getQueueEdit("m-q1")).toBe("Bad edit");
+    expect((currentEdit("p1|lead|direct|U2|no-session|no-attempt", "m-q1")?.text ?? "")).toBe("Bad edit");
     expect(edits).toHaveLength(1);
     await user.click(within(row).getByRole("button", { name: "Cancel" }));
     expect(within(row).getByText("Original queued prompt")).toBeInTheDocument();
@@ -374,8 +377,61 @@ describe("queued message edit and remove", () => {
     expect(within(row).queryByRole("button", { name: /^Edit queued message:/ })).toBeNull();
     expect(screen.getByRole("textbox")).toHaveValue("Too late edit");
     expect(getDirectDraft("p1|lead|direct|U2|no-session|no-attempt")).toBe("Too late edit");
-    expect(getQueueEdit("m-q1")).toBe("");
-    expect(await screen.findByText(/Your edited text is in the draft/)).toBeInTheDocument();
+    expect((currentEdit("p1|lead|direct|U2|no-session|no-attempt", "m-q1")?.text ?? "")).toBe("");
+    expect(await screen.findByText("Message locked. Your edit is in the original bot draft.")).toBeInTheDocument();
+  });
+
+  it.each(["task_busy", "not_found", "poll", "poll during save"] as const)("keeps the bot edit out of Chief after %s", async (cause) => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const user = userEvent.setup();
+    serverMessages = [queuedMessage()];
+    const view = setup({ hasSession: true, workerThreadId: "w2", attemptId: "a2" });
+    const occupied = cause === "not_found";
+    if (occupied) await user.type(screen.getByRole("textbox"), "Separate bot draft");
+    await user.click(await screen.findByRole("button", { name: /^Edit queued message:/ }));
+    const editor = screen.getByLabelText("Edit queued message to U2");
+    await user.clear(editor);
+    await user.type(editor, "Only for U2");
+    await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+    const chief = screen.getByRole("textbox", { name: "Ask Chief about U2" });
+    if (cause === "poll") {
+      view.update({ attemptId: "a3" });
+      serverMessages = [{ ...queuedMessage(), status: "accepted", queued_text: null }];
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(edits).toHaveLength(0);
+    } else {
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => { release = resolve; });
+      editHandler = async () => {
+        await pending;
+        return json({ code: occupied ? "not_found" : "task_busy", message: "No longer queued." }, occupied ? 404 : 409);
+      };
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      if (cause === "poll during save") {
+        serverMessages = [{ ...queuedMessage(), status: "accepted", queued_text: null }];
+        await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+        expect(await screen.findByText("Accepted")).toBeVisible();
+      }
+      release();
+      expect(await screen.findByRole("alert")).toHaveTextContent("No longer queued.");
+    }
+    await waitFor(() => expect(editor).not.toBeInTheDocument());
+    expect(chief).toHaveValue("");
+    expect(getDirectDraft("p1|lead|chief|U2|w2|a2")).toBe("");
+    expect(getDirectDraft("p1|lead|direct|U2|w2|a3")).toBe("");
+    expect(getDirectDraft("p1|lead|direct|U2|w2|a2")).toBe(occupied ? "Separate bot draft" : "Only for U2");
+    expect(currentEdit("p1|lead|direct|U2|w2|a2", "m-q1")).toBeUndefined();
+    if (occupied) {
+      await user.click(screen.getByText("Message locked. View your unsent edit."));
+      const recovered = screen.getByRole("textbox", { name: "Unsent bot edit" });
+      expect(recovered).toHaveValue("Only for U2");
+      expect(recovered).toHaveAttribute("readonly");
+      view.update({ attemptId: "a3" });
+      expect(recovered).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByText("Message locked. Your edit is in the original bot draft.")).toBeVisible();
+    }
+    expect(posts).toHaveLength(0);
   });
 
   it("removes a queued message with a busy state, shows declined with the removal reason, and retries under the same client id after a reload", async () => {

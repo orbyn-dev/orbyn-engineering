@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { DirectBotAction } from "../../../../generated/DirectBotAction";
-import type { DirectRecipient } from "./directModel";
+import { newClientMessageId, type DirectRecipient } from "./directModel";
 import type { DirectAttachmentMeta } from "./attachments/directAttachments";
 
 export interface DirectFailure {
@@ -33,11 +33,19 @@ export interface DirectQuote {
   text: string;
 }
 
+export interface ScopedEdit {
+  id: string;
+  draftKey: string;
+  text: string;
+  version: string;
+  locked: boolean;
+}
+
 interface DirectStoreState {
   drafts: Record<string, string>;
   failures: Record<string, DirectFailure[]>;
-  /** In-progress edits of queued messages, keyed by durable message id. */
-  queueEdits: Record<string, string>;
+  /** Legacy strings have no proven destination. Keep them apart from versioned bot edits. */
+  queueEdits: Record<string, string | ScopedEdit>;
   /** Quoted replies, keyed by project + parent thread + recipient + target bot (not a typed-text key). */
   quotes: Record<string, DirectQuote>;
   /** Uploaded attachments kept beside one recipient draft, keyed by project + parent thread + recipient + bot. */
@@ -214,8 +222,14 @@ function load(): void {
     if (typeof queueEdits === "object" && queueEdits !== null && !Array.isArray(queueEdits)) {
       const keys: string[] = [];
       for (const [key, value] of Object.entries(queueEdits)) {
-        if (!keyFits(key) || !textFits(value) || value === "") continue;
-        state.queueEdits[key] = value;
+        if (!keyFits(key)) continue;
+        if (textFits(value) && value) state.queueEdits[key] = value;
+        else if (value && typeof value === "object") {
+          const edit = value as Partial<ScopedEdit>;
+          if (!keyFits(edit.id) || !keyFits(edit.draftKey) || !textFits(edit.text) || !edit.text ||
+              edit.version !== key || typeof edit.locked !== "boolean") continue;
+          state.queueEdits[key] = { id: edit.id, draftKey: edit.draftKey, text: edit.text, version: key, locked: edit.locked };
+        } else continue;
         keys.push(key);
       }
       for (const key of keys.slice(0, Math.max(0, keys.length - MAX_KEYS))) delete state.queueEdits[key];
@@ -268,9 +282,9 @@ function save(): void {
     if (keyFits(key) && textFits(value) && value !== "") drafts[key] = value;
   }
   for (const key of Object.keys(drafts).slice(0, Math.max(0, Object.keys(drafts).length - MAX_KEYS))) delete drafts[key];
-  const edits: Record<string, string> = {};
+  const edits: DirectStoreState["queueEdits"] = {};
   for (const [key, value] of Object.entries(state.queueEdits)) {
-    if (keyFits(key) && textFits(value) && value !== "") edits[key] = value;
+    edits[key] = value;
   }
   for (const key of Object.keys(edits).slice(0, Math.max(0, Object.keys(edits).length - MAX_KEYS))) delete edits[key];
   const failures: Record<string, DirectFailure[]> = {};
@@ -345,7 +359,8 @@ export function directFailureKey(threadId: string, botId: string): string {
 /** The persisted in-progress edit for one queued message, or "" when none was kept. */
 export function getQueueEdit(messageId: string): string {
   load();
-  return state.queueEdits[messageId] ?? "";
+  const value = state.queueEdits[messageId];
+  return typeof value === "string" ? value : "";
 }
 
 /** Keeps an in-progress edit of a queued message on this device until Save or Cancel clears it. */
@@ -365,6 +380,49 @@ export function clearQueueEdit(messageId: string): void {
   delete state.queueEdits[messageId];
   save();
   emit();
+}
+
+export function useScopedEdits(draftKey: string): ScopedEdit[] {
+  const snapshot = () => { load(); return state.queueEdits; };
+  const edits = useSyncExternalStore(subscribe, snapshot, snapshot);
+  return Object.values(edits).filter((edit): edit is ScopedEdit => typeof edit !== "string" && edit.draftKey === draftKey);
+}
+
+export function currentEdit(draftKey: string, id: string): ScopedEdit | undefined {
+  load();
+  return Object.values(state.queueEdits).find((edit): edit is ScopedEdit =>
+    typeof edit !== "string" && !edit.locked && edit.draftKey === draftKey && edit.id === id);
+}
+
+export function writeEdit(draftKey: string, id: string, text: string) {
+  if (!keyFits(draftKey) || !keyFits(id) || !textFits(text)) return;
+  const prior = currentEdit(draftKey, id);
+  const next = { ...state.queueEdits };
+  if (prior) delete next[prior.version];
+  const edit = text ? { id, draftKey, text, version: newClientMessageId(), locked: false } : undefined;
+  if (edit) next[edit.version] = edit;
+  state.queueEdits = next;
+  save();
+  emit();
+  return edit;
+}
+
+// A newer edit may have the same text after remount. Only settle the submitted version.
+export function settleEdit(edit: ScopedEdit | undefined, recover = false): boolean {
+  if (!edit) return false;
+  load();
+  const current = state.queueEdits[edit.version];
+  if (!current || typeof current === "string" || current.draftKey !== edit.draftKey || current.id !== edit.id ||
+      current.text !== edit.text || current.locked !== edit.locked) return false;
+  const move = recover && !getDirectDraft(edit.draftKey);
+  const next = { ...state.queueEdits };
+  if (recover && !move) next[edit.version] = { ...edit, locked: true };
+  else delete next[edit.version];
+  state.queueEdits = next;
+  if (move) state.drafts[edit.draftKey] = edit.text;
+  save();
+  emit();
+  return move;
 }
 
 export function getDirectFailures(key: string): readonly DirectFailure[] {
