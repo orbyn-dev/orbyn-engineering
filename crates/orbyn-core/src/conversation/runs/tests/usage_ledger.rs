@@ -145,6 +145,7 @@ async fn live_codex_cumulative_snapshots_collapse_across_attempts() {
     let script: Script = Arc::new(move |_spec, events, _| {
         let n = counter.fetch_add(1, AtomicOrdering::SeqCst);
         tokio::spawn(async move {
+            let _ = events.send(EngineEvent::Session("shared".into())).await;
             let snapshot = |total: u64| {
                 usage(json!({
                     "total": {

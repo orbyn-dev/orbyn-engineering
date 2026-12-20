@@ -163,6 +163,7 @@ fn effective_page_uses_index_for_the_full_cumulative_group() {
         .collect();
     let plan = plan.join("\n");
     assert!(plan.contains("usage_requests_cumulative"), "{plan}");
+    assert!(plan.contains("usage_requests_by_run (run=?)"), "{plan}");
     assert!(
         plan.contains("<expr>=") && plan.contains("attempt=?") && plan.contains("operation=?"),
         "{plan}"

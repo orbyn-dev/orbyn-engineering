@@ -135,6 +135,44 @@ fn cumulative_snapshots_collapse_to_the_latest_and_replacements_supersede_origin
 }
 
 #[test]
+fn cumulative_snapshots_fall_back_to_run_only_when_session_is_missing() {
+    let (_dir, store, _) = open();
+    for (key, session, run, tokens) in [
+        ("a1", None, Some("a"), 100),
+        ("b1", None, Some("b"), 160),
+        ("a2", Some(" \t"), Some("a"), 140),
+        ("b2", Some(" \t"), Some("b"), 160),
+        ("s1", Some("a"), Some("c"), 20),
+        ("s2", Some("a"), Some("d"), 30),
+        ("unknown1", None, None, 4),
+        ("unknown2", Some(""), Some("  "), 5),
+        ("unknown3", Some("\u{2003}"), Some("  "), 6),
+    ] {
+        let mut row = request(key, "claude", tokens);
+        row.semantics = "cumulative".into();
+        row.session = session.map(str::to_owned);
+        row.run = run.map(str::to_owned);
+        assert!(store.record_usage_request(&row).unwrap());
+    }
+
+    let mut rows = store.effective_usage_requests_page(None, None, 2).unwrap();
+    assert_eq!(sum_total(&rows), 300);
+    let cursor = rows.last().unwrap().id;
+    rows.extend(
+        store
+            .effective_usage_requests_page(None, Some(cursor), 4)
+            .unwrap(),
+    );
+    let keys: Vec<_> = rows.iter().map(|row| row.request_key.as_str()).collect();
+    assert_eq!(keys, ["a2", "b2", "s2", "unknown1", "unknown2", "unknown3"]);
+    let raw = store
+        .usage_requests_iter(None)
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(rows, resolve_effective(raw));
+}
+
+#[test]
 fn ledgered_runs_are_not_added_again_from_run_usage() {
     let (_dir, store, project_id) = open();
     let t = thread(&store, &project_id, "claude", Some("claude-sonnet-4"));
