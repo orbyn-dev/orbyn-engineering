@@ -115,7 +115,8 @@ async function openThreadPage(page: Page, threadId: string): Promise<void> {
 }
 
 async function readOfferedPermissionLabels(page: Page): Promise<string[]> {
-  const trigger = page.getByRole("button", { name: /^Permissions: / });
+  await page.getByRole("button", { name: "Composer actions" }).click();
+  const trigger = page.getByRole("menuitem", { name: /^Permissions: / });
   await expect(trigger).toBeVisible();
   await trigger.click();
   const group = page.getByRole("group", { name: "Permissions" });
@@ -205,9 +206,10 @@ test("saved unsupported mode displays Supervised and switching draft engine from
   expect(patched.lifecycle?.permission_mode).toBe("auto");
 
   await openThreadPage(page, savedAutoThread.id);
-  const trigger = page.getByRole("button", { name: "Permissions: Supervised", exact: true });
+  await page.getByRole("button", { name: "Composer actions" }).click();
+  const trigger = page.getByRole("menuitem", { name: "Permissions: Supervised", exact: true });
   await expect(trigger).toBeVisible();
-  await expect(trigger).toHaveText("Supervised");
+  await expect(trigger).toContainText("Supervised");
   // Displaying Supervised does not overwrite the thread's stored mode.
   const reloaded = await service.api<ThreadRow>("GET", `/api/threads/${savedAutoThread.id}`);
   expect(reloaded.lifecycle?.permission_mode).toBe("auto");

@@ -43,6 +43,7 @@ export function useComposerControls({
 }) {
   const setDraft = useUi((state) => state.setDraft);
   const bar = useRef<HTMLDivElement>(null);
+  const plus = useRef<HTMLButtonElement>(null);
   const [narrowBar, setNarrowBar] = useState(false);
   const [foldCrew, setFoldCrew] = useState(false);
   const [crewButtons, setCrewButtons] = useState({ futures: false, counterexamples: false });
@@ -137,6 +138,7 @@ export function useComposerControls({
     field,
     queued,
     traits,
+    plus,
     stash,
     send,
     reloadQueue,
@@ -171,6 +173,7 @@ export function useComposerControls({
 
   return {
     bar,
+    plus,
     narrowBar,
     foldCrew,
     showOverflow,
@@ -186,6 +189,8 @@ export function useComposerControls({
     branch,
     branchPending,
     model,
+    effortShown,
+    effortLevel,
     traits,
     pickModel,
   };

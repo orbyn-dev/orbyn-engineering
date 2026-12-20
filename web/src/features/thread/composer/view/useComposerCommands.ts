@@ -7,7 +7,6 @@ import { navigate } from "../../../../product/state/route";
 import { steerWithMark } from "../../../../product/state/steerMarks";
 import { isCrewWakePrompt } from "../../../../product/timeline/botResult";
 import { api } from "../../api";
-import { effortButton } from "../composerConstants";
 import type { useTraitsMenu } from "../chips/ComposerTraits";
 
 /** Registers thread-scoped composer keyboard commands; side chats stay out of their way. */
@@ -22,6 +21,7 @@ export function useComposerCommands({
   field,
   queued,
   traits,
+  plus,
   stash,
   send,
   reloadQueue,
@@ -40,6 +40,8 @@ export function useComposerCommands({
   field: RefObject<HTMLTextAreaElement | null>;
   queued: QueuedMessage[] | null | undefined;
   traits: Pick<ReturnType<typeof useTraitsMenu>, "openAt">;
+  /** The + menu button, where composer shortcuts anchor the traits menu. */
+  plus: RefObject<HTMLElement | null>;
   stash(): void;
   send(): Promise<boolean>;
   reloadQueue(): void;
@@ -86,12 +88,12 @@ export function useComposerCommands({
     });
   });
   useOwnCommand("composer.effort", () => {
-    const trigger = effortButton();
+    const trigger = plus.current;
     if (!trigger) return false;
     traits.openAt(trigger, false);
   });
   useOwnCommand("composer.mode", () => {
-    const trigger = effortButton();
+    const trigger = plus.current;
     if (!trigger || unmanaged) return false;
     traits.openAt(trigger, true);
   });
