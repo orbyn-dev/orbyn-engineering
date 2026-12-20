@@ -20,13 +20,14 @@ import type { CrewTaskLedger } from "../../src/generated/CrewTaskLedger";
 import type { CrewTaskLedgerLine } from "../../src/generated/CrewTaskLedgerLine";
 import type { FlowTaskDetail } from "../../src/generated/FlowTaskDetail";
 import type { NeedsYouList } from "../../src/generated/NeedsYouList";
+import { cancelQuestion, expectCancelled, startWorker } from "./crew/restartWorker";
 import { expectNoRawId, expectTitled } from "./needs-you-title";
 
 /**
  * M28 (KC8), restart history, `GET /api/crew/tasks/{id}/ledger`, and the manual recovery Inbox row against the
  * real service and a real browser. Crew workers run on macOS and Linux, so this spec runs where confinement exists and skips on unsupported platforms.
  *
- * The worker is the fake Claude with `ORBYN_FAKE_HANG_ALL=1`, so the worker turn stays `running` across `SIGKILL`:
+ * The interruption test runs fake Claude with `ORBYN_FAKE_HANG_ALL=1`, so the worker turn stays `running` across `SIGKILL`:
  * - Start `orbynd` #1 on a fresh `--data-dir`, start a worker task via `crew_start`, wait for `running`, kill #1 (`SIGKILL`).
  * - Restart `orbynd` #2 on the same `--data-dir`: recovery excuses downtime and resumes the task once (`round: 1`).
  * - Kill #2 (`SIGKILL`) and restart `orbynd` #3 on the same `--data-dir`: recovery excuses downtime and holds the task
@@ -129,19 +130,12 @@ interface DaemonHandle {
   stop(): Promise<void>;
 }
 
-async function startOrbynd(withUi: boolean): Promise<DaemonHandle> {
+async function startOrbynd(withUi: boolean, worker: "hang" | "ask" = "hang"): Promise<DaemonHandle> {
   if (!existsSync(BIN)) {
     throw new Error(`Build the service first: cargo build -p orbynd (${BIN})`);
   }
   const inherited: NodeJS.ProcessEnv = {};
-  for (const name of [
-    "PATH",
-    "TMPDIR",
-    "TEMP",
-    "TMP",
-    "LANG",
-    "LC_ALL",
-  ]) {
+  for (const name of ["PATH", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL"]) {
     if (process.env[name] !== undefined) inherited[name] = process.env[name];
   }
   const profile = {
@@ -188,7 +182,7 @@ async function startOrbynd(withUi: boolean): Promise<DaemonHandle> {
         ORBYN_CLAUDE_BIN: FAKE_ENGINE,
         ORBYN_CODEX_BIN: FAKE_ENGINE,
         ORBYN_FAKE_CHECKOUT: project,
-        ORBYN_FAKE_HANG_ALL: "1",
+        ...(worker === "hang" ? { ORBYN_FAKE_HANG_ALL: "1" } : {}),
         ORBYN_CREW_PREVIEW: "1",
         ORBYN_KNOWN_ENGINE_IDS: "[]",
         ORBYN_BROWSER_HEADLESS: "1",
@@ -298,7 +292,7 @@ async function startOrbynd(withUi: boolean): Promise<DaemonHandle> {
 
 let activeDaemon: DaemonHandle | null = null;
 
-test.beforeAll(() => {
+test.beforeEach(() => {
   process.env.TMPDIR = realpathSync(tmpdir());
   root = mkdtempSync(join(tmpdir(), "orbyn-m28-restart-"));
   dataDir = join(root, "data");
@@ -314,7 +308,7 @@ test.beforeAll(() => {
   git(project, "commit", "-q", "-m", "base");
 });
 
-test.afterAll(async () => {
+test.afterEach(async () => {
   await activeDaemon?.stop();
   activeDaemon = null;
   if (root) rmSync(root, { recursive: true, force: true });
@@ -340,90 +334,7 @@ test("real worker resumes once, waits for manual recovery on second restart, and
 
   // Start orbynd #1 on fresh dataDir.
   activeDaemon = await startOrbynd(false);
-  const workspace = await activeDaemon.api<{
-    library?: { snapshot?: boolean };
-  }>("GET", "/api/workspace");
-  if (workspace.library?.snapshot) {
-    await activeDaemon.api("POST", "/api/workspace/setup", {});
-  }
-  const added = await activeDaemon.api<{ id: string }>(
-    "POST",
-    "/api/projects/add",
-    { path: project },
-  );
-  await activeDaemon.api("POST", `/api/projects/${added.id}/trust`);
-  await activeDaemon.api("PUT", "/api/crew/autopilot/mode", {
-    scope: "default",
-    mode: "off",
-  });
-
-  // Start a real worker task via the lead thread (Codex) calling crew_start.
-  const lead = await activeDaemon.api<{ id: string }>("POST", "/api/threads", {
-    project_id: added.id,
-    engine: "codex",
-    title: "Crew lead",
-  });
-  const call = {
-    brief: {
-      kind: "implement",
-      outcome: OUTCOME,
-      inputs: [],
-      files: [{ path: "restart.txt", mode: "write" }],
-      allowed_effects: ["read_repo", "write_leased"],
-      stop_when: ["The file is committed."],
-      budget: { turns: 10, minutes: 30 },
-      engine: { id: "claude", model: "default", assigned_by: "lead" },
-    },
-    answer_key: {
-      checks: [
-        {
-          id: "chk-ok",
-          kind: "command",
-          params: { run: "true" },
-          proves: "The command exits 0.",
-        },
-      ],
-      protected_paths: [],
-    },
-  };
-  await activeDaemon.api("POST", `/api/threads/${lead.id}/runs`, {
-    prompt: `[mcp-call:crew_start]${JSON.stringify(call)}[/mcp-call]`,
-  });
-  await expect
-    .poll(
-      async () =>
-        (
-          await activeDaemon!.api<{ last_run_state: string | null }>(
-            "GET",
-            `/api/threads/${lead.id}`,
-          )
-        ).last_run_state,
-      { timeout: 30_000 },
-    )
-    .toBe("completed");
-
-  const board = await activeDaemon.api<{
-    columns: { cards: { id: string; name: string }[] }[];
-  }>("GET", `/api/crew/flow/board?crew=${encodeURIComponent(lead.id)}`);
-  const card = board.columns
-    .flatMap((column) => column.cards)
-    .find((one) => one.name === OUTCOME);
-  expect(card, "task started by crew_start is on the board").toBeTruthy();
-  const taskId = card!.id;
-
-  // Wait until the worker is live and running (ORBYN_FAKE_HANG_ALL=1 holds the fake Claude turn open).
-  await expect
-    .poll(
-      async () =>
-        (
-          await activeDaemon!.api<FlowTaskDetail>(
-            "GET",
-            `/api/crew/flow/tasks/${encodeURIComponent(taskId)}`,
-          )
-        ).row.state,
-      { timeout: 30_000 },
-    )
-    .toBe("running");
+  const { added, taskId } = await startWorker(activeDaemon, project, OUTCOME);
 
   // Crash orbynd #1 with SIGKILL so shutdown does not cancel the active worker run.
   await activeDaemon.crash();
@@ -665,4 +576,22 @@ test("real worker resumes once, waits for manual recovery on second restart, and
     `/api/crew/dashboard?project=${encodeURIComponent(added.id)}&days=60&utc_offset_minutes=${utcOffset}`,
   );
   expect(dashAfter.live.needs_you).toEqual(dashBefore.live.needs_you);
+});
+
+test("an accepted worker cancellation survives restart without a new turn or question", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize(WINDOW);
+  activeDaemon = await startOrbynd(false, "ask");
+  const cancelled = await cancelQuestion(activeDaemon, project, OUTCOME);
+  // Crash immediately after the HTTP acknowledgement, before any further reads.
+  await activeDaemon.crash();
+  activeDaemon = null;
+  activeDaemon = await startOrbynd(true, "ask");
+  await page.goto(`${activeDaemon.page}#/threads/${encodeURIComponent(cancelled.workerId)}`);
+  const bar = page.getByRole("status").filter({ hasText: "Runs on its own" });
+  await expect(bar).toBeVisible({ timeout: PAGE_READY });
+  await expect(page.getByRole("region", { name: "Question from the agent" })).toHaveCount(0);
+  await bar.getByRole("button", { name: "Open parent" }).click();
+  await expect.poll(() => new URL(page.url()).hash).toBe(`#/threads/${cancelled.leadId}`);
+  await expectCancelled(activeDaemon, cancelled);
 });
