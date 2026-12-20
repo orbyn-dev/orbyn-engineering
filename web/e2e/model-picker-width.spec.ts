@@ -8,7 +8,8 @@ test("the model picker is at most 300 px wide in a 600 px window and 380 px in a
   await page.setViewportSize({ width: 600, height: 800 });
   await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
   const open = async () => {
-    await page.getByRole("button", { name: /Sonnet/ }).first().click();
+    await page.getByRole("button", { name: "Composer actions" }).click();
+    await page.getByRole("menuitem", { name: /^Model/ }).click();
     const picker = page.getByRole("dialog", { name: "Choose a model" });
     await expect(picker).toBeVisible();
     return picker;
@@ -18,6 +19,9 @@ test("the model picker is at most 300 px wide in a 600 px window and 380 px in a
   const narrow = await picker.evaluate((element) => element.getBoundingClientRect().width);
   expect(narrow).toBeLessThanOrEqual(300);
   await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu", { name: "Composer actions" })).toBeHidden();
   await page.setViewportSize({ width: 1200, height: 800 });
   const wide = await (await open()).evaluate((element) => element.getBoundingClientRect().width);
   expect(wide).toBeGreaterThan(370);
