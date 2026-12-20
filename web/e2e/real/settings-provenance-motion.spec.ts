@@ -7,8 +7,9 @@ test("opening Advanced cannot scroll its panel before provenance opens", async (
   try {
     await service.api("PUT", `/api/projects/${projectId}/preferences`, { values: { branch_name_prefix: "fixture" } });
     await page.clock.install({ time: new Date("2026-11-02T08:00:00Z") });
-    // The one disclosure left in Settings holds the skill library folder browser.
     await page.goto(`${service.page}#/settings/maintenance`);
+    // The animated folder browser sits inside the collapsed Skills library section.
+    await page.getByRole("button", { name: "Skills library", exact: true }).click();
     const panel = page.locator(".collapsible-panel").filter({ hasText: "Use another skill library" });
     const advanced = panel.locator("..").getByRole("button", { name: "Advanced", exact: true });
     await expect(advanced).toHaveAttribute("aria-expanded", "false");
