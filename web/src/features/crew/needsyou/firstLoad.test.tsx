@@ -20,7 +20,7 @@ beforeEach(() => {
 });
 
 describe("the Inbox on its first read", () => {
-  it("never says Nothing needs you while the shared read is still on its way, then lists what it holds", async () => {
+  it("never says No pending requests while the shared read is still on its way, then lists what it holds", async () => {
     mock.reset("crew-merge-gate-waiting");
     const real = vi.mocked(fetch).getMockImplementation()!;
     let release: () => void = () => undefined;
@@ -37,10 +37,10 @@ describe("the Inbox on its first read", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(screen.queryByText("Nothing needs you")).toBeNull();
+    expect(screen.queryByText(/^No pending requests/)).toBeNull();
     release();
     const list = await screen.findByRole("list", { name: "Needs you" });
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(1));
-    expect(screen.queryByText("Nothing needs you")).toBeNull();
+    expect(screen.queryByText(/^No pending requests/)).toBeNull();
   });
 });

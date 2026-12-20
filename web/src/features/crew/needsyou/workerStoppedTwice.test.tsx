@@ -24,7 +24,7 @@ beforeEach(() => {
 const posts = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST");
 const TITLE = "Stopped: its worker stopped twice";
 const LINE = "The worker’s engine stopped with an error. It had already resumed once, so it did not resume again.";
-const NOTE = "Resumed tasks are running again; see Activity.";
+const NOTE = "See Activity for task history.";
 const HINT = "Dismiss hides this stop on this device.";
 const KEY = "orbyn.needsyou.dismissedStops";
 
@@ -61,8 +61,9 @@ describe("a task whose worker stopped twice after its one resume (kc8-resumed-in
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
   });
 
-  it("says under the list that a task that resumed again is not listed", async () => {
+  it("points to Activity without claiming the stopped worker is running", async () => {
     await open("crew-worker-stopped-twice");
+    expect(screen.queryByText(/Resumed tasks are running again/)).toBeNull();
     const note = screen.getByText(NOTE);
     expect(note.tagName).toBe("P");
     expect(note).toHaveClass("ny-note");
@@ -80,7 +81,7 @@ describe("a task whose worker stopped twice after its one resume (kc8-resumed-in
     view.unmount();
     render(<NeedsYouInbox />);
     // The only row stays hidden because the service's read no longer serves it, not because this browser hid it.
-    expect(await screen.findByText("Nothing needs you")).toBeVisible();
+    expect(await screen.findByText("No pending requests")).toBeVisible();
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === "/api/crew/needs-you")).toHaveLength(3));
     expect(screen.queryByText(TITLE)).toBeNull();
     expect(screen.queryByText(NOTE)).toBeNull();
@@ -96,7 +97,7 @@ describe("a task whose worker stopped twice after its one resume (kc8-resumed-in
     mock.reset("crew-worker-stopped-twice");
     mock.fail("/api/crew/needs-you", 1, 404, "not_found", "Not found.");
     render(<NeedsYouInbox />);
-    expect(await screen.findByText("Nothing needs you")).toBeVisible();
+    expect(await screen.findByText("No pending requests")).toBeVisible();
     expect(screen.queryByRole("list", { name: "Needs you" })).toBeNull();
     expect(screen.queryByText(TITLE)).toBeNull();
     expect(screen.queryByText(NOTE)).toBeNull();

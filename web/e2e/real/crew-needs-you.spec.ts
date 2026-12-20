@@ -222,7 +222,7 @@ test("one dismissal clears every reader on one reload, and touches nothing behin
   );
   await row.getByRole("button", { name: /^Dismiss/ }).click();
   await expect(
-    page.getByText("Nothing needs you", { exact: true }),
+    page.getByText("No pending requests", { exact: true }),
   ).toBeVisible({ timeout: PAGE_READY });
   await expect(crewCount(page)).toHaveCount(0);
   expect((await needsYou()).items).toEqual([]);
@@ -237,7 +237,7 @@ test("one dismissal clears every reader on one reload, and touches nothing behin
   // Inbox and sidebar: empty together after one load.
   await page.goto(`${service.page}#/crew/inbox`);
   await expect(
-    page.getByText("Nothing needs you", { exact: true }),
+    page.getByText("No pending requests", { exact: true }),
   ).toBeVisible({ timeout: PAGE_READY });
   await expect(crewCount(page)).toHaveCount(0);
 

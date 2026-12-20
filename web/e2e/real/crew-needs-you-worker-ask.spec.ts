@@ -308,7 +308,7 @@ test("a worker's question is one item every reader draws, and answering it clear
     .poll(async () => (await run(started.task)).state, { timeout: 90_000 })
     .toBe("passed");
   await page.goto(`${service.page}#/crew/inbox`);
-  await expect(page.getByText("Nothing needs you")).toBeVisible({
+  await expect(page.getByText("No pending requests", { exact: true })).toBeVisible({
     timeout: PAGE_READY,
   });
   await expect(crewCount(page)).toHaveCount(0);
@@ -429,7 +429,7 @@ test("cancelling the task clears the item and the worker's question is closed", 
   expect((await needsYou()).items).toEqual([]);
   expect(await pending(item.thread_id!)).toEqual([]);
   await page.reload();
-  await expect(page.getByText("Nothing needs you")).toBeVisible({
+  await expect(page.getByText("No pending requests", { exact: true })).toBeVisible({
     timeout: PAGE_READY,
   });
   await expect(crewCount(page)).toHaveCount(0);

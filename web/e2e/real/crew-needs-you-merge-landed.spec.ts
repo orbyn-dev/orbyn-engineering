@@ -296,7 +296,7 @@ test("the person's Looks good ends the wait on every reader", async ({
   expect((await needsYou()).items).toEqual([]);
   await page.goto(`${service.page}#/crew/inbox`);
   await expect(
-    page.getByText("Nothing needs you", { exact: true }),
+    page.getByText("No pending requests", { exact: true }),
   ).toBeVisible({ timeout: PAGE_READY });
   await expect(crewCount(page)).toHaveCount(0);
   expect((await review()).items).toEqual([]);

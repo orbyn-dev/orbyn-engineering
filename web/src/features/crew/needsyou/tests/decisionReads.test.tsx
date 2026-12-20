@@ -22,7 +22,7 @@ beforeEach(() => {
 it("rechecks the index after an empty Inbox, then loads only the waiting kinds", async () => {
   mock.reset("crew-empty");
   render(<NeedsYouShared><NeedsYouInbox /></NeedsYouShared>);
-  await screen.findByText("Nothing needs you");
+  await screen.findByText("No pending requests");
   expect([calls(index), calls(background), calls(crews)]).toEqual([1, 0, 0]);
 
   mock.reset("crew");
@@ -32,7 +32,7 @@ it("rechecks the index after an empty Inbox, then loads only the waiting kinds",
 
   mock.reset("crew-empty");
   act(() => refreshNeedsYou());
-  await screen.findByText("Nothing needs you");
+  await screen.findByText("No pending requests");
   expect([calls(index), calls(background), calls(crews)]).toEqual([3, 1, 0]);
 
   mock.reset("crew-could-not-start");

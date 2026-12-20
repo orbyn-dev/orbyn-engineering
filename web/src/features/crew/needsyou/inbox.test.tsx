@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
+import type { Thread } from "../../../generated/Thread";
 import type { Project } from "../../../generated/Project";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -235,14 +236,39 @@ describe("the Needs you inbox on live data", () => {
     expect(openMain).toHaveAttribute("aria-description", "Crew is not connected to this app yet");
   });
 
-  it("says nothing needs you when every source is empty", async () => {
+  it("reports no pending requests when every source is empty", async () => {
     await open("crew-empty");
-    expect(await screen.findByText("Nothing needs you")).toBeVisible();
-    expect(screen.getByText("When something needs you, it appears here.")).toBeVisible();
+    expect(await screen.findByText("No pending requests")).toBeVisible();
+    const status = screen.getByRole("status");
+    expect(status.querySelector("p")).toBeNull();
     expect(screen.queryByRole("list", { name: "Needs you" })).toBeNull();
   });
 
-  it("offers View activity when nothing needs you, and it only changes the tab", async () => {
+  it("keeps a paused chat available to resume when no requests are pending", async ({ onTestFinished }) => {
+    const previous = useWorkspace.getState().threads;
+    onTestFinished(() => useWorkspace.setState({ threads: previous }));
+    const paused = { id: "paused", title: "Check changes", project_id: "p-app",
+      lifecycle: { limit: { resets_at: "2020-01-01T00:00:00Z" } } } as Thread;
+    useWorkspace.setState({ threads: { paused } });
+    window.location.hash = "#/crew/inbox";
+    await open("crew-empty");
+    expect(await screen.findByText("No pending requests")).toBeVisible();
+    const section = screen.getByRole("region", { name: "Paused" });
+    expect(within(section).getByRole("link", { name: "Check changes" })).toBeVisible();
+    expect(within(section).getByRole("button", { name: "Resume" })).toBeEnabled();
+  });
+
+  it("keeps the project scope when opening Activity from an empty Inbox", async () => {
+    twoGitProjects();
+    window.location.hash = "#/crew/inbox?project=p-two";
+    const { user } = await open("crew-empty");
+    expect(await screen.findByText("No pending requests for this project")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "View activity" }));
+    expect(window.location.hash).toBe("#/crew/activity?project=p-two");
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("offers View activity when there are no pending requests, and it only changes the tab", async () => {
     const { user } = await open("crew-empty");
     await user.click(await screen.findByRole("button", { name: "View activity" }));
     expect(window.location.hash).toBe("#/crew/activity");
@@ -257,7 +283,7 @@ describe("the Needs you inbox on live data", () => {
       throw new TypeError("Failed to fetch");
     });
     render(<NeedsYouInbox />);
-    expect(await screen.findByText("Can’t read what needs you")).toBeVisible();
+    expect(await screen.findByText("Couldn’t load Inbox")).toBeVisible();
     expect(screen.getByText("Check that the Orbyn service is running.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
   });
@@ -286,12 +312,23 @@ describe("the Needs you inbox on live data", () => {
     expect(writes()).toHaveLength(0);
   });
 
+  it("withholds the empty state until the only failed source recovers", async () => {
+    mock.reset("crew-empty");
+    mock.fail("/api/crew/stops", 1, 503, "unavailable");
+    const user = userEvent.setup();
+    render(<NeedsYouInbox />);
+    expect(await screen.findByText("Can’t read stops. The rest is shown.")).toBeVisible();
+    expect(screen.queryByText(/^No pending requests/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Try again/ }));
+    expect(await screen.findByText("No pending requests")).toBeVisible();
+  });
+
   it("is an error when nothing could be read, and retrying reads again", async () => {
     mock.reset("crew");
     for (const path of ["/api/step-watches/needs-you", "/api/crew/stops", "/api/crew/autopilot/review", "/api/crew/background", "/api/crew/approvals/held", "/api/crew/approvals/second-engine", "/api/crew/flow/crews", "/api/crew/needs-you"]) mock.fail(path, 1, 503, "unavailable");
     const user = userEvent.setup();
     render(<NeedsYouInbox />);
-    expect(await screen.findByText("Can’t read what needs you")).toBeVisible();
+    expect(await screen.findByText("Couldn’t load Inbox")).toBeVisible();
     await user.click(screen.getByRole("button", { name: /retry/i }));
     expect(await list()).toBeVisible();
   });
@@ -311,12 +348,12 @@ describe("the Needs you inbox on live data", () => {
         <NeedsYouInbox />
       </NeedsYouShared>,
     );
-    await screen.findByText("Nothing needs you");
+    await screen.findByText("No pending requests");
     await waitFor(() => expect(shared?.state.status).toBe("ready"));
     const retry = shared!.state.status === "ready" ? shared!.state.retry : () => undefined;
     for (const path of ["/api/step-watches/needs-you", "/api/crew/stops", "/api/crew/autopilot/review", "/api/crew/background", "/api/crew/approvals/held", "/api/crew/approvals/second-engine", "/api/crew/flow/crews", "/api/crew/needs-you"]) mock.fail(path, 1, 503, "unavailable");
     await act(async () => { retry(); });
-    expect(await screen.findByText("Can’t read what needs you")).toBeVisible();
+    expect(await screen.findByText("Couldn’t load Inbox")).toBeVisible();
     expect(await screen.findByText(/^Last checked /)).toBeVisible();
     useConnection.setState({ crewPreview: false });
   });

@@ -172,7 +172,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
   if (state.status === "loading") return <Loading label="Checking for requests…" rows={4} />;
   if (state.status === "error") return (
     <>
-      <ErrorState title="Can’t read what needs you" failure={state.failure} onRetry={state.retry} />
+      <ErrorState title="Couldn’t load Inbox" failure={state.failure} onRetry={state.retry} />
       {state.checkedAt ? <p className="ny-note">Last checked {new Date(state.checkedAt).toLocaleTimeString()}</p> : null}
     </>
   );
@@ -290,16 +290,17 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
   return (
     <section ref={ref} className="ny-root" aria-label="Needs you">
       {items.length === 0 && state.partial.length === 0 ? (
-        <NeedsEmpty title={project ? "No decisions waiting in this project" : "Nothing needs you"} action={<Button small onClick={() => navigate(activity)}>View activity</Button>}>
-          {project ? "You’re caught up on this project." : "When something needs you, it appears here."}
-        </NeedsEmpty>
+        <NeedsEmpty
+          title={project ? "No pending requests for this project" : "No pending requests"}
+          action={<Button small onClick={() => navigate(activity)}>View activity</Button>}
+        />
       ) : (
         <>
           <NeedsBar<NeedsKind | "all"> chips={kindChips(view, items.length)} active={view.filters.some((one) => one.kind === filter) ? filter : "all"} onPick={pickFilter} />
           {state.partial.length && state.checkedAt ? <p className="ny-note">Last checked {new Date(state.checkedAt).toLocaleTimeString()}</p> : null}
           <NeedsList items={grouped ? [...owned, ...unscoped, ...autonomy] : shown} unscopedAt={grouped && unscoped.length ? owned.length : undefined} requestId={requestId} narrow={narrow} handlers={handlers} errors={state.partial} onRetry={state.retry} />
           {shown.some((item) => item.id.startsWith("twice:")) ? (
-            <p className="ny-note">Resumed tasks are running again; see Activity.</p>
+            <p className="ny-note">See Activity for task history.</p>
           ) : null}
           {items.filter((item) => item.kind === "could_not_start" || item.kind === "could_not_stop").map((item) => <WriteStatus key={item.id} id={item.ref} op={ops[item.ref]} />)}
           {errors.map((one) => <p key={one.id} className="ny-note" role="alert">{one.message}</p>)}

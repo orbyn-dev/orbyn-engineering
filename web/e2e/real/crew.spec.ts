@@ -140,8 +140,8 @@ test("Needs you renders its empty inbox from the real sources", async ({ page })
   });
   await page.goto(`${service.page}#/crew/inbox`);
   const inbox = page.locator('section[aria-label="Needs you"]');
-  await expect(inbox.getByText("Nothing needs you", { exact: true })).toBeVisible({ timeout: PAGE_READY });
-  await expect(inbox.getByText("When something needs you, it appears here.", { exact: true })).toBeVisible();
+  await expect(inbox.getByText("No pending requests", { exact: true })).toBeVisible({ timeout: PAGE_READY });
+  await expect(inbox.getByText("When something needs you, it appears here.", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "View activity" })).toBeVisible();
   // A complete empty index rules out background reviews and refused starts without
   // fetching every crew's details. Other consumers may still read the flow list.
