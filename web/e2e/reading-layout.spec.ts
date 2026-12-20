@@ -47,6 +47,8 @@ for (const [width, route, reading] of [
     await page.setViewportSize({ width, height: 820 });
     await page.goto("/__mock/scenario/default");
     await page.goto(`/#/settings/${route}`);
+    // Settings docks its sidebar above 640px. Reading mode starts with it folded.
+    if (!reading) await page.getByRole("button", { name: "Hide sidebar", exact: true }).click();
     await expect(page.locator('.shell[data-nav="hidden"] > .titlebar[data-bar="float"]')).toBeVisible();
     const title = page.locator(".settings-head .settings-title");
     const body = page.locator(".settings-body");

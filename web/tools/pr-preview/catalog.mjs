@@ -433,7 +433,7 @@ export const FRAMES = { ...crewSelectionFrames,
     route: "#/threads/t-done",
     steps: [
       click("link", "Settings", { exact: true }),
-      click("link", "Chat & Code", { exact: true }),
+      click("link", "Chat", { exact: true }),
       click("radio", "Full", { exact: true }),
       { do: "press", key: "Escape" },
     ],
