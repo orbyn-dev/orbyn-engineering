@@ -16,7 +16,7 @@
  * judgement over the full sample array. Evidence JSON + screenshots are written to
  * `web/test-results/phase1/` (copied to `output/crew-counterexamples/evidence/phase1/`).
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { markFrameObserver, resetFrameObserver, snapshotFrameObserver, stopFrameObserver } from "./observer";
 import { judgeIdentity } from "./identityRule";
@@ -163,42 +163,85 @@ test.describe("real Reviews page", () => {
     }),
   );
 
-  test("warm review keeps its position while reviewer metadata arrives", async ({ page }) => {
-    await page.setViewportSize(VIEWPORT);
-    await warmPair(page);
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    let arrived!: () => void;
-    const held = new Promise<void>((resolve) => { arrived = resolve; });
-    await page.route("**/api/pulls/details", async (route) => {
-      const { pulls } = route.request().postDataJSON() as { pulls: { project_id: string; number: number }[] };
-      if (pulls.some((pull) => pull.project_id === projectId && pull.number === Number(OLD_ITEM.number))) {
-        arrived();
-        await gate;
+  for (const interrupted of [null, "details", "viewer"] as const) {
+    const suffix = interrupted ? ` after an interrupted ${interrupted} read` : "";
+    test("warm review keeps its position while reviewer metadata arrives" + suffix, async ({ page }) => {
+      await page.setViewportSize(VIEWPORT);
+      const article = page.locator("article.pull-page");
+      const requested = article.locator(".pulls-banner").getByText("Your review is requested");
+      const row = (title: string) => page.getByRole("option", { name: new RegExp(title) });
+      const expectSecond = async () => {
+        await expect(article.locator(".pull-summary")).toContainText(NEW_ITEM.body);
+        await expect(requested).toBeVisible();
+        await painted(page);
+      };
+      if (interrupted) {
+        // Settle global reads before opening #41 for the first time.
+        await page.goto(service.page + "#/pulls/" + encodeURIComponent(projectId) + "/" + NEW_ITEM.number);
+        await expectSecond();
+      } else await warmPair(page);
+
+      const details = (req: Request) => {
+        if (req.method() !== "POST" || new URL(req.url()).pathname !== "/api/pulls/details") return false;
+        const { pulls } = req.postDataJSON() as { pulls: { project_id: string; number: number }[] };
+        return pulls.length === 1 && pulls[0]?.project_id === projectId && pulls[0].number === Number(OLD_ITEM.number);
+      };
+      const viewer = (req: Request) => req.method() === "GET" && new URL(req.url()).pathname === "/api/forges";
+      const target = interrupted === "viewer" ? viewer : details;
+      const other = interrupted === "viewer" ? details : viewer;
+      const hold = () => {
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => { release = resolve; });
+        return { gate, release, requests: new Set<Request>() };
+      };
+      const first = hold(), revisit = hold();
+      let active: typeof first | null = null;
+      await page.route(interrupted === "viewer" ? "**/api/forges*" : "**/api/pulls/details", async (route) => {
+        const visit = active;
+        if (visit && target(route.request())) {
+          visit.requests.add(route.request());
+          await visit.gate;
+        }
+        await route.continue();
+      });
+      const openHeld = async (visit: typeof first) => {
+        active = visit;
+        const counterpart = page.waitForResponse((res) => res.ok() && other(res.request()));
+        await row(OLD_ITEM.title).click();
+        await expect.poll(() => visit.requests.size).toBeGreaterThan(0);
+        await counterpart;
+        await expect(article.locator('a[href$="/pull/' + OLD_ITEM.number + '"]').first()).toBeVisible();
+        await expect(article.locator(".pull-summary")).toContainText(OLD_ITEM.body);
+        await painted(page);
+        await expect(article.getByRole("button", { name: "Approve", exact: true, disabled: false })).toHaveCount(0);
+        await expect(article.getByText("Your review is requested")).toHaveCount(0);
+      };
+      try {
+        if (interrupted) {
+          await openHeld(first);
+          active = null;
+          await row(NEW_ITEM.title).click();
+          await expectSecond();
+        }
+        await openHeld(revisit);
+        const before = await summaryBounds(page);
+        // Only the returning visit can answer. The abandoned read stays blocked.
+        const reply = page.waitForResponse((res) => revisit.requests.has(res.request()));
+        revisit.release();
+        expect((await reply).status()).toBe(200);
+        await expect(requested).toBeVisible();
+        await expect(article.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
+        await painted(page);
+        const after = await summaryBounds(page);
+        for (const [index, box] of before.entries()) {
+          expect(Math.abs(box.y - after[index]!.y), index === 0 ? "tab bar shift" : "summary shift").toBeLessThanOrEqual(1);
+        }
+      } finally {
+        first.release();
+        revisit.release();
       }
-      await route.continue();
     });
-    const article = page.locator("article.pull-page");
-    let before: Awaited<ReturnType<typeof summaryBounds>>;
-    try {
-      await page.getByRole("option", { name: new RegExp(OLD_ITEM.title) }).click();
-      await held;
-      await expect(article.locator('a[href$="/pull/' + OLD_ITEM.number + '"]').first()).toBeVisible();
-      await expect(article.locator(".pull-summary")).toContainText(OLD_ITEM.body);
-      await painted(page);
-      await expect(article.getByRole("button", { name: "Approve", exact: true, disabled: false })).toHaveCount(0);
-      await expect(article.getByText("Your review is requested")).toHaveCount(0);
-      before = await summaryBounds(page);
-    } finally {
-      release();
-    }
-    await expect(article.locator(".pulls-banner").getByText("Your review is requested")).toBeVisible();
-    await painted(page);
-    const after = await summaryBounds(page);
-    for (const [index, box] of before.entries()) {
-      expect(Math.abs(box.y - after[index]!.y), index === 0 ? "tab bar shift" : "summary shift").toBeLessThanOrEqual(1);
-    }
-  });
+  }
 
   test("warm kept reviews and out-of-order replies keep identity on every frame", async ({ page }, testInfo) => {
     const scenario = REVIEWS_FIXTURE_ID + " / warm out-of-order";
