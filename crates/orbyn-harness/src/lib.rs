@@ -8,6 +8,7 @@ pub mod model;
 pub mod protocol;
 pub mod provider;
 pub mod receipt;
+pub mod responses;
 pub mod scripted;
 pub mod tools;
 
@@ -34,6 +35,10 @@ pub use provider::{
 pub use receipt::{
     MAX_REDACTED_RESULT_BYTES, ReconciliationAction, StepReceiptIntent, StepReceiptKey,
     StepReceiptRecord, StepReceiptState, bound_redacted_result, reconcile_receipt,
+};
+pub use responses::{
+    OpaqueContinuationItem, ResponsesError, ResponsesRequestOptions, ResponsesStreamParser,
+    ResponsesToolDef, ResponsesUsage, build_responses_request, is_remote_hosted_tool_type,
 };
 pub use scripted::{ScriptStep, ScriptedModel};
 pub use tools::{HostPort, NoToolsHost, ToolOutcome, ToolProposal, ToolResult};
