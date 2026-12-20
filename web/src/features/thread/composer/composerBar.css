@@ -1,69 +1,8 @@
-/* Single-row responsive ComposerBar and narrow overflow controls */
+/* Single composer pill (+ menu, message, send) and its + menu. Values follow
+   the ux-composer-menu and ux-composer-menu-narrow frames (#3811, #3975). */
 .composer-box {
   container-type: inline-size;
 }
-.composer-box > .composer-bar {
-  min-width: 0;
-  flex-wrap: nowrap;
-}
-.composer-box > .composer-bar > .icon-btn,
-.composer-box > .composer-bar > .context-meter-wrap {
-  flex: none;
-}
-.composer-box > .composer-bar .composer-control {
-  min-width: 0;
-  flex: 0 1 auto;
-}
-.composer-box > .composer-bar .composer-effort,
-.composer-box > .composer-bar .composer-access {
-  flex: none;
-}
-.composer-box > .composer-bar .composer-controls[data-folded],
-.composer-box > .composer-bar[data-fold-crew] :is(
-  button[aria-label="Explore consequences"],
-  button[aria-label="Counterexamples"]
-) {
-  position: absolute;
-  right: 44px;
-  bottom: 8px;
-  display: flex;
-  visibility: hidden;
-  pointer-events: none;
-}
-@container (max-width: 480px) {
-  .composer-box > .composer-bar {
-    gap: 2px;
-    padding: 4px 8px 8px;
-  }
-  .composer-box > .composer-bar .icon-btn {
-    width: 28px;
-    height: 28px;
-  }
-  .composer-box > .composer-bar .crew-tseg-btn {
-    padding: 0 7px;
-    font-size: 11px;
-  }
-  .composer-box > .composer-bar .context-meter {
-    padding: 0 6px;
-  }
-}
-@container (max-width: 380px) {
-  .composer-box > .composer-bar .composer-chief {
-    width: 22px;
-    height: 22px;
-    justify-content: center;
-    overflow: hidden;
-    transform: scale(0.8);
-    transform-origin: center;
-  }
-  .composer-box > .composer-bar .context-meter > span {
-    display: none;
-  }
-  .composer-box > .composer-bar .crew-tseg-btn {
-    padding: 0 6px;
-  }
-}
-
 .composer-pill {
   display: flex;
   align-items: center;
@@ -249,7 +188,6 @@
   font-weight: 600;
   box-shadow: none;
 }
-
 @container (max-width: 520px) {
   .composer-plus-menu {
     width: min(296px, calc(100% - 8px));
