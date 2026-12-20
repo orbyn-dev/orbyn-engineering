@@ -2352,6 +2352,15 @@ after a minute. Named terminals stay until closed. Settling or archiving closes 
 all. `?observe=true` attaches read-only: input and resizes are dropped. Fish starts
 with `no-query-term` so it does not wait on terminal replies.
 
+On Linux, a thread shell opened with `?browser=true` and no configured `BROWSER`
+gets a private helper. For a named shell the creation POST must opt in too. It accepts HTTP(S) links without credentials from that shell's
+process session. Only the current writable terminal socket with `browser=true`
+receives a `browser.open` text frame with the URL, thread and terminal IDs.
+Terminal bytes stay binary. Requests never replay to a reconnecting viewer.
+The client checks the service and thread before opening the link in the chosen
+browser. Windows and macOS keep native command handling. Ordinary clickable
+links still follow the browser preference on every platform.
+
 Tools and connectors are read-only. `GET /api/threads/:id/tools` and `GET /api/engines/:id/tools`
 (`?refresh=1` asks the engine again) return `EngineTools`: groups
 `builtin`, `orbyn`, `mcp`, `connectors`, `plugins` and `skills`, each with entries whose state is

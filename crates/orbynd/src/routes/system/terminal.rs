@@ -74,15 +74,15 @@ struct Resize {
 pub async fn terminal(
     State(state): State<AppState>,
     Path(thread_id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
     upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
-    let thread = state.core.thread(&thread_id)?;
-    let project = state.core.project(&thread.project_id)?;
-    if !project.trusted {
-        return Err(CoreError::FolderUntrusted.into());
-    }
+    let thread = trusted_thread(&state, &thread_id)?;
+    let browser = query.get("browser").is_some_and(|v| v == "true");
+    let observe = query.get("observe").is_some_and(|v| v == "true");
     let session = match state.core.terminals.session(&thread_id) {
         Some(session) => session,
+        None if observe => return Err(not_found()),
         None => {
             state.core.record_user_audit(
                 LOCAL_USER,
@@ -91,7 +91,7 @@ pub async fn terminal(
                 &thread_id,
                 json!({ "managed": false }),
             )?;
-            state.core.terminals.open(
+            state.core.terminals.open_main(
                 &thread_id,
                 PtySpec {
                     program: default_shell(),
@@ -101,21 +101,16 @@ pub async fn terminal(
                     rows: 32,
                     engine: false,
                 },
+                browser,
             )?
         }
     };
+    let terminal = MAIN_TERMINAL.to_owned();
+    let options = (observe, browser);
     Ok(upgrade
         .protocols([SOCKET_PROTOCOL])
         .on_upgrade(move |socket| {
-            serve(
-                state,
-                thread_id,
-                MAIN_TERMINAL.to_owned(),
-                session,
-                socket,
-                false,
-                None,
-            )
+            serve(state, thread_id, terminal, session, socket, options, None)
         }))
 }
 
@@ -143,11 +138,14 @@ pub async fn attach(
         .terminals
         .named(&thread_id, &terminal)
         .ok_or_else(not_found)?;
-    let observe = query.get("observe").is_some_and(|value| value == "true");
+    let options = (
+        query.get("observe").is_some_and(|v| v == "true"),
+        query.get("browser").is_some_and(|v| v == "true"),
+    );
     Ok(upgrade
         .protocols([SOCKET_PROTOCOL])
         .on_upgrade(move |socket| {
-            serve(state, thread_id, terminal, session, socket, observe, None)
+            serve(state, thread_id, terminal, session, socket, options, None)
         }))
 }
 
@@ -188,6 +186,7 @@ pub async fn answer(
 pub async fn open(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
     ApiJson(body): ApiJson<OpenTerminal>,
 ) -> ApiResult<impl IntoResponse> {
     let thread = trusted_thread(&state, &id)?;
@@ -209,7 +208,7 @@ pub async fn open(
         &id,
         json!({ "managed": false, "terminal": terminal }),
     )?;
-    let info = state.core.terminals.open_named(
+    let info = state.core.terminals.open_named_shell(
         &id,
         &terminal,
         TerminalLabel {
@@ -226,6 +225,8 @@ pub async fn open(
             rows: body.rows.unwrap_or(32),
             engine: false,
         },
+        None,
+        query.get("browser").is_some_and(|v| v == "true"),
     )?;
     Ok((StatusCode::CREATED, Json(info)))
 }
@@ -472,10 +473,12 @@ pub(super) async fn serve(
     terminal: String,
     session: Arc<PtySession>,
     socket: WebSocket,
-    observe: bool,
+    (observe, browser): (bool, bool),
     checkout: Option<orbyn_core::project::explorer::CodeCheckout>,
 ) {
     let (mut sender, mut receiver) = socket.split();
+    let owner = session.browser_owner(!observe && checkout.is_none(), browser);
+    let mut launch = Box::pin(owner.next_url());
     let (scrollback, mut output) = session.attach();
     let mut output_state = session.output_state();
     if !scrollback.is_empty()
@@ -488,6 +491,16 @@ pub(super) async fn serve(
     }
     loop {
         tokio::select! {
+            url = &mut launch => {
+                launch = Box::pin(owner.next_url());
+                if !input_allowed(observe, session.is_alive(), *output_state.borrow())
+                    || !state.core.terminals.named(&thread_id, &terminal).is_some_and(|s| Arc::ptr_eq(&s, &session))
+                    || !trusted_thread(&state, &thread_id).is_ok_and(|t| t.lifecycle.and_then(|l| l.archived_at).is_none()) {
+                    continue;
+                }
+                let frame = json!({"type":"browser.open", "url":url, "threadId":thread_id, "terminalId":terminal});
+                if sender.send(Message::Text(frame.to_string().into())).await.is_err() { break; }
+            }
             chunk = next_output(&mut output, &mut output_state) => match chunk {
                 Ok(Some(bytes)) => {
                     if sender.send(Message::Binary(bytes.into())).await.is_err() {

@@ -91,9 +91,9 @@ async fn a_terminal_with_run_secrets_keeps_no_command_blocks() {
         env: Vec::new(),
         mask: masker,
     };
-    let plain = spawn(spec(false), None, blocks()).unwrap();
+    let plain = spawn(spec(false), None, blocks(), false).unwrap();
     assert!(plain.blocks().is_some());
-    let masked = spawn(spec(false), Some(secrets), blocks()).unwrap();
+    let masked = spawn(spec(false), Some(secrets), blocks(), false).unwrap();
     assert!(masked.blocks().is_none());
 }
 
@@ -117,6 +117,7 @@ async fn conpty_child_exit_releases_control_and_drains_output_to_eof() {
         },
         None,
         None,
+        false,
     )
     .unwrap();
     let mut exit = session.exited();
@@ -169,6 +170,7 @@ async fn a_resize_publishes_its_window_under_the_control() {
         },
         None,
         None,
+        false,
     )
     .unwrap();
     assert!(!session.repainting(), "nothing has been resized yet");
@@ -215,6 +217,7 @@ async fn a_failed_resize_puts_back_the_window_that_was_open() {
         },
         None,
         None,
+        false,
     )
     .unwrap();
     session.resize(80, 6).unwrap();
@@ -250,6 +253,7 @@ async fn a_failed_resize_leaves_no_window_when_none_was_open() {
         },
         None,
         None,
+        false,
     )
     .unwrap();
     retire_control(&session.master);

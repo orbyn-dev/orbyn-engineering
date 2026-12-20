@@ -37,6 +37,10 @@ enum Command {
 
 fn main() -> std::process::ExitCode {
     #[cfg(target_os = "linux")]
+    if let Some(code) = orbyn_core::host::terminal::browser::helper() {
+        return code;
+    }
+    #[cfg(target_os = "linux")]
     orbyn_core::host::confine::linux::maybe_exec_confined_from_args();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()

@@ -224,9 +224,10 @@ async fn attach(
     if !observe {
         checkout.allow_terminal_input()?;
     }
+    let options = (observe, false);
     Ok(upgrade
         .protocols([SOCKET_PROTOCOL])
         .on_upgrade(move |socket| {
-            terminal::serve(state, wt, shell, session, socket, observe, Some(checkout))
+            terminal::serve(state, wt, shell, session, socket, options, Some(checkout))
         }))
 }
