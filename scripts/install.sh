@@ -60,7 +60,7 @@ cleanup() {
     mv "$home/cli" "$stage/cli" || echo "orbyn install: could not undo package switch" >&2
   fi
   if [ -n "$stage" ]; then
-    if [ ! -e "$home/cli" ] && [ -d "$stage.old" ]; then
+    if [ ! -e "$home/cli" ] && [ ! -L "$home/cli" ] && { [ -e "$stage.old" ] || [ -L "$stage.old" ]; }; then
       mv "$stage.old" "$home/cli" ||
         echo "orbyn install: restore the previous command from $stage.old" >&2
     fi
@@ -110,7 +110,7 @@ exec "$home/cli/orbyn" "\$@"
 EOF
 chmod 755 "$launcher"
 
-if [ -e "$home/cli" ]; then
+if [ -e "$home/cli" ] || [ -L "$home/cli" ]; then
   mv "$home/cli" "$stage.old"
 fi
 # A symlink inside the old package may have pointed to an external bin.

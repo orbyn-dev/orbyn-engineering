@@ -5,7 +5,7 @@
 // parity case run.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { machine, tmpdir } from "node:os";
@@ -310,6 +310,68 @@ test("the launcher cannot live inside the package or its backup", { skip }, asyn
     assert.match(failed.stderr, /ORBYN_INSTALL_DIR/);
     assert.equal(readFileSync(marker, "utf8"), "original");
     assert.equal(await launch(first.home, "--version"), windows ? process.version : "orbyn --version");
+  }
+});
+
+test("a failed activation restores a non-directory cli file or symlink without leaving stage.old", { skip: process.platform !== "darwin" }, async () => {
+  const cases = [
+    {
+      name: "regular file",
+      setup(home, cli) {
+        writeFileSync(cli, "kept-file");
+      },
+      verify(home, cli) {
+        assert.ok(lstatSync(cli).isFile(), "regular file was restored");
+        assert.equal(readFileSync(cli, "utf8"), "kept-file");
+      },
+    },
+    {
+      name: "symlink to file",
+      setup(home, cli) {
+        const targetFile = join(home, "target-file");
+        writeFileSync(targetFile, "target-body");
+        symlinkSync(targetFile, cli);
+      },
+      verify(home, cli) {
+        const targetFile = join(home, "target-file");
+        assert.ok(lstatSync(cli).isSymbolicLink(), "symlink was restored");
+        assert.equal(readlinkSync(cli), targetFile);
+        assert.equal(readFileSync(targetFile, "utf8"), "target-body");
+      },
+    },
+    {
+      name: "broken symlink",
+      setup(home, cli) {
+        symlinkSync(join(home, "missing-target"), cli);
+      },
+      verify(home, cli) {
+        assert.ok(lstatSync(cli).isSymbolicLink(), "broken symlink was restored");
+        assert.equal(readlinkSync(cli), join(home, "missing-target"));
+      },
+    },
+  ];
+  for (const { name, setup, verify } of cases) {
+    const home = mkdtempSync(join(root, "nondir-"));
+    const share = join(home, "share");
+    const cli = join(share, "cli");
+    mkdirSync(share, { recursive: true });
+    setup(home, cli);
+    const env = { ...process.env };
+    delete env.ORBYN_VERSION;
+    delete env.ORBYN_CHANNEL;
+    Object.assign(env, {
+      HOME: home,
+      USERPROFILE: home,
+      ORBYN_INSTALL_BASE: base,
+      ORBYN_INSTALL_DIR: join(home, "bin"),
+      ORBYN_HOME: share,
+    });
+    const failed = await failActivation({ home, env }, "launcher");
+    assert.notEqual(failed.status, 0, name);
+    assert.match(failed.stderr, /injected move error/, name);
+    verify(home, cli);
+    assert.deepEqual(readdirSync(share), ["cli"], `${name} left behind backup or stage files`);
+    assert.deepEqual(readdirSync(join(home, "bin")), [], `${name} left behind launcher files`);
   }
 });
 

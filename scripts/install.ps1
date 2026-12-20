@@ -133,15 +133,30 @@ try {
     if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }
   } finally {
     if ($switched -and [IO.File]::Exists($nextLauncher)) {
-      Move-Item -LiteralPath $installed -Destination $stage
+      try {
+        Move-Item -LiteralPath $installed -Destination $stage
+      } catch {
+        [Console]::Error.WriteLine("orbyn install: could not undo package switch: $($_.Exception.Message)")
+      }
     }
     if (!(Test-Path -LiteralPath $installed) -and (Test-Path -LiteralPath $backup)) {
-      Move-Item -LiteralPath $backup -Destination $installed
+      try {
+        Move-Item -LiteralPath $backup -Destination $installed
+      } catch {
+        [Console]::Error.WriteLine("orbyn install: restore the previous command from $backup ($($_.Exception.Message))")
+      }
     }
     if ([IO.File]::Exists($priorLauncher) -and ![IO.File]::Exists($launcher)) {
-      [IO.File]::Move($priorLauncher, $launcher)
+      try {
+        [IO.File]::Move($priorLauncher, $launcher)
+      } catch {
+        [Console]::Error.WriteLine("orbyn install: restore the previous launcher from $priorLauncher ($($_.Exception.Message))")
+      }
     }
-    Remove-Item -LiteralPath $nextLauncher, $priorLauncher -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $nextLauncher -Force -ErrorAction SilentlyContinue
+    if ([IO.File]::Exists($launcher)) {
+      Remove-Item -LiteralPath $priorLauncher -Force -ErrorAction SilentlyContinue
+    }
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
   }
 
