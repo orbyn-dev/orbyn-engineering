@@ -135,11 +135,6 @@ impl RunManager {
         self.attachment_files(thread_id, attachments)?;
         let chosen = selection::merged(&selection::of_thread(&thread), wanted);
         self.engines.check_selection(&thread.engine, &chosen)?;
-        if !matches!(source, QueueSource::CrewNote)
-            && let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade)
-        {
-            core.note_crew_human_message(thread_id);
-        }
         let message = self
             .workspace
             .with_thread_checkout(thread_id, || match source {
@@ -150,6 +145,11 @@ impl RunManager {
                 QueueSource::Message => self.store.enqueue(thread_id, prompt, attachments, wanted),
                 QueueSource::Scheduled(task, bound) => self.store.enqueue_task(task, bound, prompt),
             })?;
+        if !matches!(source, QueueSource::CrewNote)
+            && let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade)
+        {
+            core.note_crew_human_message(thread_id);
+        }
         self.drain(thread_id);
         Ok(message)
     }

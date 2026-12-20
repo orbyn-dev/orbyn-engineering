@@ -322,13 +322,13 @@ impl Core {
                 .map_or_else(now, |task| task.created_at.clone()),
             after_run,
         };
-        self.audit_task(actor, "task.save", &task.id)?;
         self.store.save_task_checked(
             &task,
             next,
             request.secret.as_deref(),
             bound.as_ref(),
             existing.as_ref(),
+            Some(actor),
         )?;
         Ok(task)
     }

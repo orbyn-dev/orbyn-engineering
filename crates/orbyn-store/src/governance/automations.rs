@@ -63,7 +63,7 @@ fn check_pin(saved: Option<String>, bound: &Thread) -> Result<()> {
     Ok(())
 }
 
-fn trusted(conn: &Connection, project: &str) -> Result<()> {
+pub(crate) fn check_project_trusted(conn: &Connection, project: &str) -> Result<()> {
     if !conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM projects WHERE id = ?1 AND trusted = 1 AND removed_at IS NULL)",
         [project],
@@ -84,7 +84,7 @@ pub(crate) fn check_task_checkout(
     {
         return Err(changed());
     }
-    trusted(conn, &task.project_id)?;
+    check_project_trusted(conn, &task.project_id)?;
     check_pin(saved_checkout(conn, task)?.ok_or_else(changed)?, bound)
 }
 
@@ -119,7 +119,7 @@ impl Store {
         secret: Option<&str>,
         bound: Option<&Thread>,
     ) -> Result<()> {
-        self.save_task_checked(task, next_run, secret, bound, None)
+        self.save_task_checked(task, next_run, secret, bound, None, None)
     }
 
     /// A create expects no row. An edit expects exactly the task read before
@@ -131,6 +131,7 @@ impl Store {
         secret: Option<&str>,
         bound: Option<&Thread>,
         original: Option<&ScheduledTask>,
+        audit_actor: Option<&str>,
     ) -> Result<()> {
         if task.thread_id.as_deref() != bound.map(|thread| thread.id.as_str()) {
             return Err(CoreError::NotFound("thread".into()));
@@ -162,7 +163,7 @@ impl Store {
                 if task.project_id != thread.project_id {
                     return Err(CoreError::NotFound("thread".into()));
                 }
-                trusted(tx, &task.project_id)?;
+                check_project_trusted(tx, &task.project_id)?;
                 check_task_target(tx, thread)?;
                 check_pin(pin, thread)?;
             }
@@ -176,6 +177,21 @@ impl Store {
                     target_checkout = excluded.target_checkout",
                 params![task.id, text, next_run, secret, checkout],
             )?;
+            if let Some(actor) = audit_actor {
+                crate::insert_audit(
+                    tx,
+                    &crate::AuditRecord {
+                        actor: actor.to_owned(),
+                        action: "task.save".into(),
+                        target: task.id.clone(),
+                        decision: None,
+                        source: "user".into(),
+                        thread_id: None,
+                        run_id: None,
+                        detail: serde_json::Value::Null,
+                    },
+                )?;
+            }
             Ok(())
         })
     }
