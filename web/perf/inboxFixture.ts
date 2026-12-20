@@ -1,6 +1,7 @@
-import { expect, type Page, type Request } from "@playwright/test";
+import { expect, type Locator, type Page, type Request } from "@playwright/test";
 import { clearResources, journey, quietFrames, readResources, stats, twoFrames, type Journey, type Stats } from "./harness";
 
+export const INBOX_PLAN_MARKER = "Verify Inbox lead only";
 export const INBOX_LEAD_TITLE = "Kernel inbox lead thread";
 export const UNDECIDED_OUTCOME =
   "Write undecided.txt, commit it and report it. [crew-worker:undecided.txt:decision needed]";
@@ -157,40 +158,7 @@ export async function seedWorkerInboxThread(
   };
 }
 
-/**
- * Verifies Crew Inbox -> chat -> Crew Inbox -> chat:
- * - correct thread opens with transcript and Reply 24
- * - chat -> Crew Inbox lands focus on h1.ch-title[data-page-title] inside #main, resets main#main scroll,
- *   and issues <= 1 request per inbox source endpoint
- * - Crew Inbox -> chat restores Composer draft, selection (6..10), Composer focus, and non-bottom transcript scroll
- */
-export async function verifyInboxChatRoundTrip(
-  page: Page,
-  servicePage: string,
-  seed: InboxThreadSeed,
-): Promise<InboxChatRoundTripReport> {
-  await page.goto(`${servicePage}#/crew/inbox`);
-  const row = page.locator(`li[data-request-id="${seed.row_id}"]`);
-  await expect(page.locator(".ny-root")).toBeVisible({ timeout: 45_000 });
-  await expect(row).toBeVisible({ timeout: 30_000 });
-  await expect(row).toHaveAttribute("data-kind", "questions");
-  const openBtn = row.getByRole("button", { name: /^Open thread\b/ });
-  await expect(openBtn).toBeVisible({ timeout: 15_000 });
-
-  const firstOpen = await journey(
-    page,
-    () => openBtn.click({ timeout: 15_000 }),
-    { selectors: [".transcript"], anyText: ["Reply 24"], urlIncludes: seed.thread_id },
-    30_000,
-  );
-  const firstHash = await page.evaluate(() => window.location.hash);
-  expect(firstHash, "Open thread navigates to the lead thread").toContain(`#/threads/${seed.thread_id}`);
-  const transcript = page.locator(".transcript");
-  await expect(transcript).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText("Reply 24").last()).toBeVisible({ timeout: 15_000 });
-
-  const composer = page.getByRole("textbox", { name: `Message ${INBOX_LEAD_TITLE}`, exact: true });
-  await expect(composer).toBeVisible({ timeout: 15_000 });
+async function seedReadingPosition(page: Page, composer: Locator, transcript: Locator) {
   await composer.fill(INBOX_DRAFT);
 
   // Scroll the transcript up via genuine wheel input so it unpins (data-following="false").
@@ -231,6 +199,45 @@ export async function verifyInboxChatRoundTrip(
   expect(seededComposer.value).toBe(INBOX_DRAFT);
   expect(seededComposer.selectionStart).toBe(6);
   expect(seededComposer.selectionEnd).toBe(10);
+
+  return { savedScroll, seededComposer };
+}
+
+/**
+ * Verifies Crew Inbox -> chat -> Crew Inbox -> chat:
+ * - correct thread opens with transcript and Reply 24
+ * - chat -> Crew Inbox lands focus on h1.ch-title[data-page-title] inside #main, resets main#main scroll,
+ *   and issues <= 1 request per inbox source endpoint
+ * - Crew Inbox -> chat restores Composer draft, selection (6..10), Composer focus, and non-bottom transcript scroll
+ */
+export async function verifyInboxChatRoundTrip(
+  page: Page,
+  servicePage: string,
+  seed: InboxThreadSeed,
+): Promise<InboxChatRoundTripReport> {
+  await page.goto(`${servicePage}#/crew/inbox`);
+  const row = page.locator(`li[data-request-id="${seed.row_id}"]`);
+  await expect(page.locator(".ny-root")).toBeVisible({ timeout: 45_000 });
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  await expect(row).toHaveAttribute("data-kind", "questions");
+  const openBtn = row.getByRole("button", { name: /^Open thread\b/ });
+  await expect(openBtn).toBeVisible({ timeout: 15_000 });
+
+  const firstOpen = await journey(
+    page,
+    () => openBtn.click({ timeout: 15_000 }),
+    { selectors: [".transcript"], anyText: ["Reply 24"], urlIncludes: seed.thread_id },
+    30_000,
+  );
+  const firstHash = await page.evaluate(() => window.location.hash);
+  expect(firstHash, "Open thread navigates to the lead thread").toContain(`#/threads/${seed.thread_id}`);
+  const transcript = page.locator(".transcript");
+  await expect(transcript).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Reply 24").last()).toBeVisible({ timeout: 15_000 });
+
+  const composer = page.getByRole("textbox", { name: `Message ${INBOX_LEAD_TITLE}`, exact: true });
+  await expect(composer).toBeVisible({ timeout: 15_000 });
+  const { savedScroll, seededComposer } = await seedReadingPosition(page, composer, transcript);
 
   // Navigate chat -> Crew Inbox via history back (same back transition as backHome; avoids
   // useRailFocus in railFocus.ts overriding Composer autofocus when returning to the same thread
@@ -407,4 +414,101 @@ export async function measureInboxChatWarm(
     open_chat: { page_ms: mean(toChat, "page_ms"), wall_ms: mean(toChat, "wall_ms"), raw: raw(toChat) },
     back_to_inbox: { page_ms: mean(toInbox, "page_ms"), wall_ms: mean(toInbox, "wall_ms"), raw: raw(toInbox) },
   };
+}
+
+/** Leave a long conversation through the sidebar and interrupt the other thread's plan read. */
+export async function verifyInboxThreadSwitch(page: Page, longId: string, seed: InboxThreadSeed) {
+  const transcript = page.locator(".transcript");
+  const original = page.getByRole("textbox", { name: "Message Kernel long thread", exact: true });
+  const other = page.getByRole("textbox", { name: `Message ${INBOX_LEAD_TITLE}`, exact: true });
+  await expect(page.getByText("Reply 24").last()).toBeVisible({ timeout: 60_000 });
+  await quietFrames(page, 250);
+  const { savedScroll, seededComposer } = await seedReadingPosition(page, original, transcript);
+  await page.locator("a.nav-row").filter({ hasText: /^Inbox/ }).first().click();
+  const row = page.locator(`li[data-request-id="${seed.row_id}"]`);
+  await expect(row).toBeVisible({ timeout: 30_000 });
+
+  const path = `/api/threads/${seed.thread_id}/session-plan`;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let held = false;
+  let intercepted: Request | undefined;
+  let outcome = "pending";
+  page.on("requestfinished", (request) => {
+    if (request === intercepted) outcome = "finished";
+  });
+  page.on("requestfailed", (request) => {
+    if (request === intercepted) outcome = request.failure()?.errorText ?? "failed";
+  });
+  const otherDraft = "Only for the Inbox lead";
+  const frames = await page.evaluateHandle(({ originalDraft, otherDraft, lead, marker }) => {
+    const result = { original: 0, lead: 0, leadPlan: 0, stale: 0, stopped: false };
+    const sample = () => {
+      if (result.stopped) return;
+      const hasPlan = Array.from(document.querySelectorAll(".session-follow")).some(
+        (el) => el.checkVisibility() && el.textContent?.includes(marker),
+      );
+      for (const input of document.querySelectorAll<HTMLTextAreaElement>("form.composer textarea")) {
+        if (!input.checkVisibility()) continue;
+        const label = input.getAttribute("aria-label");
+        if (label === "Message Kernel long thread") {
+          result.original++;
+          if (input.value === otherDraft || hasPlan) result.stale++;
+        } else if (label === "Message " + lead) {
+          result.lead++;
+          if (hasPlan) result.leadPlan++;
+          if (input.value === originalDraft) result.stale++;
+        }
+      }
+      requestAnimationFrame(sample);
+    };
+    sample();
+    return result;
+  }, { originalDraft: INBOX_DRAFT, otherDraft, lead: INBOX_LEAD_TITLE, marker: INBOX_PLAN_MARKER });
+  await page.route((url) => url.pathname === path, async (route) => {
+    intercepted = route.request();
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    held = true;
+    await gate;
+    await route.fulfill({ response });
+
+  }, { times: 1 });
+  try {
+    await row.getByRole("button", { name: /^Open thread\b/ }).click();
+    await expect(other).toHaveValue("");
+    await expect(original).toBeHidden();
+    expect(new URL(page.url()).hash).toContain(`#/threads/${seed.thread_id}`);
+    await expect.poll(() => held).toBe(true);
+    await other.fill(otherDraft);
+    await twoFrames(page);
+    await page.locator(`li[data-thread-item="${longId}"]`).getByText("Kernel long thread", { exact: true }).first().click();
+    await expect(original).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect.poll(() => outcome).toMatch(/^(finished|net::ERR_ABORTED)$/);
+  await quietFrames(page, 250);
+  expect(new URL(page.url()).hash).toContain(`#/threads/${longId}`);
+  await expect(other).toBeHidden();
+  await expect(original).toHaveValue(seededComposer.value);
+  const selection = await original.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]);
+  expect(selection).toEqual([seededComposer.selectionStart, seededComposer.selectionEnd]);
+  await expect(transcript).toHaveAttribute("data-following", "false");
+  const drift = Math.abs(await transcript.evaluate((el) => el.scrollTop) - savedScroll.scrollTop);
+  expect(drift).toBeLessThanOrEqual(120);
+  // Positive control: the same plan must actually render under the lead, never under the long thread.
+  await page.locator("a.nav-row").filter({ hasText: /^Inbox/ }).first().click();
+  await row.getByRole("button", { name: /^Open thread\b/ }).click();
+  await expect(other).toHaveValue(otherDraft);
+  await expect(page.locator(".session-follow").filter({ hasText: INBOX_PLAN_MARKER })).toBeVisible();
+  await twoFrames(page);
+  const samples = await frames.evaluate((result) => {
+    result.stopped = true;
+    return result;
+  });
+  expect(samples.original).toBeGreaterThan(0);
+  expect(samples.leadPlan).toBeGreaterThan(0);
+  expect(samples.stale).toBe(0);
+  return { selection, scroll_delta_px: drift, delayed_plan_outcome: outcome, samples };
 }
