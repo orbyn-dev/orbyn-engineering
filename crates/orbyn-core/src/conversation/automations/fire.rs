@@ -5,6 +5,8 @@ use orbyn_contracts::{CreateThread, ScheduledTask, Thread, UpdateThread};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 
+mod checkout;
+
 impl Core {
     pub(super) fn task_thread(&self, id: &str, project: &str) -> Result<Thread> {
         let thread = self.store.thread(id)?;
@@ -24,7 +26,11 @@ impl Core {
             return Err(CoreError::FolderUntrusted);
         }
         let thread = match &task.thread_id {
-            Some(thread) => self.task_thread(thread, &task.project_id)?,
+            Some(thread) => {
+                let bound = self.task_thread(thread, &task.project_id)?;
+                self.verify_scheduled_checkout(&bound).await?;
+                bound
+            }
             None => {
                 let created = self
                     .create_job_thread(CreateThread {
