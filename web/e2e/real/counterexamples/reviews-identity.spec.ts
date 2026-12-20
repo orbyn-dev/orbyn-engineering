@@ -151,6 +151,14 @@ test.describe("real Reviews page", () => {
     await page.getByRole("option", { name: new RegExp(NEW_ITEM.title) }).click();
     await expect(page.locator("article.pull-page .pull-summary")).toContainText(NEW_ITEM.body);
     await expect(page.locator('article.pull-page a[href$="/pull/' + NEW_ITEM.number + '"]').first()).toBeVisible();
+    const summaryBounds = () => page.locator("article.pull-page").evaluate((root) =>
+      [".pull-page-tabbar", ".pull-summary .md > p"].map((selector) => {
+        const element = root.querySelector(selector);
+        if (!element) throw new Error("Missing review element: " + selector);
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return { x, y, width, height };
+      }),
+    );
     // Hold both detail reads, then revisit #41 (kept -> 'Checking for updates…') and select #42.
     const replies = await holdDetailReplies(page, [OLD_ITEM.number, NEW_ITEM.number]);
     await resetFrameObserver(page);
@@ -171,6 +179,9 @@ test.describe("real Reviews page", () => {
     await expect(page.locator("article.pull-page .pull-sub-meta")).toContainText(NEW_ITEM.label);
     await expect(page.locator("article.pull-page .pull-summary")).toContainText(NEW_ITEM.body);
     await page.waitForTimeout(150);
+    await expect(page.locator("article.pull-page .pull-page-tabs button:enabled")).toHaveCount(0);
+    await expect(page.locator("article.pull-page .pull-summary :is(a, button, img), article.pull-page .pull-side, article.pull-page .pull-forge")).toHaveCount(0);
+    const checkingBounds = await summaryBounds();
     await markFrameObserver(page, "release-new");
     replies.release(NEW_ITEM.number);
     await expect(page.locator("article.pull-page [role='status']")).toHaveCount(0);
@@ -185,6 +196,7 @@ test.describe("real Reviews page", () => {
     await screenshot(page, testInfo, "real-warm-final");
     const verdict = judgeIdentity(observed.samples, { target: NEW_ITEM.key, mutationBoundaries: observed.meta.mutationBoundaries });
     const loading = summariseLoading(observed.samples);
+    const verifiedBounds = await summaryBounds();
     await saveEvidence(testInfo, "real-warm-out-of-order", {
       scenario,
       fixture: REVIEWS_FIXTURE,
@@ -202,6 +214,11 @@ test.describe("real Reviews page", () => {
     expect(verdict.completed).toBe(true);
     expectFramesMatch(observed, verdict);
     expectWarmSwitch(observed, NEW_ITEM.key, OLD_ITEM.key);
+    for (const [index, before] of checkingBounds.entries()) {
+      for (const field of ["x", "y", "width", "height"] as const) {
+        expect(Math.abs(before[field] - verifiedBounds[index]![field]), `review element ${index} ${field} shift`).toBeLessThanOrEqual(1);
+      }
+    }
     // The kept review is labelled with its own item (`old`) and carries no enabled action while rechecked.
     expect(loading.total).toBeGreaterThan(0);
     expect(loading.coherent).toBe(true);
