@@ -65,6 +65,8 @@ test("block-narrow: a command block list under 480 px shows its actions, drops C
 
   const blocks = page.locator(".cb-block");
   expect(await blocks.count()).toBeGreaterThanOrEqual(3);
+  // Each preview card loads its output separately. Earlier cards grow and move the later ones.
+  await expect(blocks.locator(".cb-out")).toHaveCount(await blocks.count());
   for (let at = 0; at < (await blocks.count()); at++) {
     const block = blocks.nth(at);
     const label = `block ${at}`;
