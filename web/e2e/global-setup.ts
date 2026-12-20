@@ -1,32 +1,51 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 const WEB = resolve(import.meta.dirname, "..");
-const BUILT = join(WEB, "dist/index.html");
-/** What the production bundle is made from: a change to any of these makes `dist` stale. */
-const INPUTS = ["src", "public", "index.html", "vite.config.ts", "tsconfig.json", "package-lock.json", "scripts/third-party-notices.mjs"];
+const INPUTS = [
+  "src", "public", "index.html", "vite.config.ts", "tsconfig.json", "package.json", "package-lock.json",
+  "scripts/third-party-notices.mjs", ".env", ".env.local", ".env.production", ".env.production.local",
+];
 
-function newest(path: string): number {
-  if (!existsSync(path)) return 0;
-  const stat = statSync(path);
-  if (!stat.isDirectory()) return stat.mtimeMs;
-  return readdirSync(path).reduce((latest, name) => Math.max(latest, newest(join(path, name))), stat.mtimeMs);
+// Archive extraction can move timestamps backwards. Include names as well as bytes so
+// renames, removals and replacing dist from another checkout invalidate the cache.
+function fingerprint(root: string, paths: string[]): string {
+  const hash = createHash("sha256");
+  function visit(name: string) {
+    const path = join(root, name);
+    if (!existsSync(path)) return;
+    if (statSync(path).isDirectory()) {
+      for (const child of readdirSync(path).sort()) visit(join(name, child));
+      return;
+    }
+    const bytes = readFileSync(path);
+    hash.update(JSON.stringify([name, bytes.length])).update(bytes);
+  }
+  paths.forEach(visit);
+  return hash.digest("hex");
 }
 
-/**
- * Builds the production UI once per `playwright test` run (so once per CI shard) for the real
- * specs in `e2e/real`: the service they start serves it instead of a cold Vite dev server that transforms thousands of modules
- * on the first page load. ORBYN_E2E_BUILT_UI=0 keeps the dev server as the escape hatch and builds nothing. A build already newer than every input is reused, so a second run on the same checkout skips this.
- * This is `vite build` plus the notices file, not `npm run build`: the type check and the asserts are the web job's.
- */
+export function ensureBuiltUi(root: string, build: () => void): void {
+  const stamp = join(root, "node_modules/.cache/orbyn-e2e-ui");
+  const source = JSON.stringify([process.env.NODE_ENV, process.version, fingerprint(root, INPUTS)]);
+  const snapshot = () => source + ":" + fingerprint(root, ["dist"]);
+  if (existsSync(join(root, "dist/index.html")) && existsSync(stamp) && readFileSync(stamp, "utf8") === snapshot()) return;
+  build();
+  mkdirSync(dirname(stamp), { recursive: true });
+  writeFileSync(stamp, snapshot());
+}
+
+/** Real service tests serve the production UI. Dev-server runs opt out. */
 export default function globalSetup(): void {
   if (process.env.ORBYN_E2E_BUILT_UI === "0") return;
-  if (existsSync(BUILT) && statSync(BUILT).mtimeMs >= Math.max(...INPUTS.map((input) => newest(join(WEB, input))))) return;
-  const started = Date.now();
-  for (const args of [[join(WEB, "node_modules/vite/bin/vite.js"), "build"], [join(WEB, "scripts/third-party-notices.mjs")]]) {
-    const result = spawnSync(process.execPath, args, { cwd: WEB, stdio: ["ignore", "inherit", "inherit"] });
-    if (result.status !== 0) throw new Error(`Building the production UI for the real specs failed: node ${args.join(" ")}`);
-  }
-  console.log(`Built the production UI for the real specs in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+  ensureBuiltUi(WEB, () => {
+    const started = Date.now();
+    for (const args of [[join(WEB, "node_modules/vite/bin/vite.js"), "build"], [join(WEB, "scripts/third-party-notices.mjs")]]) {
+      const result = spawnSync(process.execPath, args, { cwd: WEB, stdio: ["ignore", "inherit", "inherit"] });
+      if (result.status !== 0) throw new Error(`Building the production UI for the real specs failed: node ${args.join(" ")}`);
+    }
+    console.log(`Built the production UI for the real specs in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+  });
 }
