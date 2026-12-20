@@ -50,7 +50,27 @@ esac
 
 asset="orbyn-cli-$target.tar.gz"
 work="$(mktemp -d "${TMPDIR:-/tmp}/orbyn-install.XXXXXX")"
-trap 'rm -rf "$work"' EXIT INT TERM
+stage=
+launcher=
+activating=
+cleanup() {
+  # A pending launcher and a consumed stage mean the new package is in place
+  # but the entry point was not published. Put it back in our private stage.
+  if [ -n "$activating" ] && [ -f "$launcher" ] && [ ! -e "$stage/cli" ]; then
+    mv "$home/cli" "$stage/cli" || echo "orbyn install: could not undo package switch" >&2
+  fi
+  if [ -n "$launcher" ]; then rm -f "$launcher"; fi
+  if [ -n "$stage" ]; then
+    if [ ! -e "$home/cli" ] && [ -d "$stage.old" ]; then
+      mv "$stage.old" "$home/cli" ||
+        echo "orbyn install: restore the previous command from $stage.old" >&2
+    fi
+    rm -rf "$stage"
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
 
 echo "Downloading $url/$asset"
 curl -fsSL --proto '=https,http' -o "$work/$asset" "$url/$asset" ||
@@ -68,17 +88,34 @@ tar -xzf "$work/$asset" -C "$work/cli"
 [ -x "$work/cli/orbyn" ] && [ -x "$work/cli/orbynd" ] ||
   fail "$asset does not hold orbyn and orbynd; nothing was installed."
 mkdir -p "$home" "$bin"
-rm -rf "$home/cli.old"
-[ ! -e "$home/cli" ] || mv "$home/cli" "$home/cli.old"
-mv "$work/cli" "$home/cli"
-rm -rf "$home/cli.old"
-
+# Neither the launcher nor its temporary file can move with the package.
+bin_path="$(CDPATH= cd -P "$bin" && pwd -P)"
+for folder in "$home/cli" "$home/cli.old"; do
+  [ -d "$folder" ] || continue
+  package_path="$(CDPATH= cd -P "$folder" && pwd -P)"
+  case "$bin_path/" in
+    "$package_path/"*) fail "ORBYN_INSTALL_DIR must be outside cli and cli.old." ;;
+  esac
+done
+# Finish any cross-volume copy while the old command is still usable.
+stage="$(mktemp -d "$home/.orbyn-install.XXXXXX")"
+mv "$work/cli" "$stage/cli"
 # A launcher rather than a link, so `orbyn` finds `orbynd` and the UI beside itself.
-cat > "$bin/orbyn" <<EOF
+[ ! -d "$bin/orbyn" ] || fail "the launcher path is a directory."
+launcher="$(mktemp "$bin/.orbyn.XXXXXX")"
+cat > "$launcher" <<EOF
 #!/bin/sh
 exec "$home/cli/orbyn" "\$@"
 EOF
-chmod 755 "$bin/orbyn"
+chmod 755 "$launcher"
+
+if [ -e "$home/cli" ]; then
+  mv "$home/cli" "$stage.old"
+fi
+activating=1
+mv "$stage/cli" "$home/cli" || fail "could not activate the new command."
+mv -f "$launcher" "$bin/orbyn" || fail "could not publish the launcher."
+rm -rf "$stage.old"
 
 echo "Installed $("$bin/orbyn" --version 2>/dev/null || echo orbyn) to $bin/orbyn"
 case ":$PATH:" in

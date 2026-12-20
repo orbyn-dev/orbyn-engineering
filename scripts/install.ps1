@@ -84,11 +84,15 @@ try {
   New-Item -ItemType Directory -Force -Path $home_, $bin | Out-Null
   $installed = Join-Path $home_ "cli"
   $old = Join-Path $home_ "cli.old"
-  if (Test-Path $old) { Remove-Item -Recurse -Force $old }
-  if (Test-Path $installed) { Move-Item $installed $old }
-  Move-Item $cli $installed
-  if (Test-Path $old) { Remove-Item -Recurse -Force $old }
-
+  # Neither the launcher nor its temporary file can move with the package.
+  $separator = [IO.Path]::DirectorySeparatorChar
+  $binPath = [IO.Path]::GetFullPath($bin).TrimEnd($separator) + $separator
+  foreach ($folder in @($installed, $old)) {
+    $prefix = [IO.Path]::GetFullPath($folder).TrimEnd($separator) + $separator
+    if ($binPath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+      Fail "ORBYN_INSTALL_DIR must be outside cli and cli.old."
+    }
+  }
   # A launcher rather than a copy, so `orbyn` finds `orbynd` and the UI beside itself.
   $launcher = Join-Path $bin "orbyn.cmd"
   # cmd reads batch files in the active code page. Switch before it reads the
@@ -105,7 +109,42 @@ try {
     'endlocal & exit /b %_orbyn_exit%'
     ''
   ) -join "`r`n"
-  [IO.File]::WriteAllText($launcher, $launcherText, [Text.UTF8Encoding]::new($false))
+  # Finish the copy on the destination volume before moving the current command.
+  $stage = Join-Path $home_ (".orbyn-install." + [Guid]::NewGuid())
+  $backup = "$stage.old"
+  $nextLauncher = Join-Path $bin (".orbyn." + [Guid]::NewGuid())
+  $priorLauncher = "$nextLauncher.old"
+  $switched = $false
+  try {
+    [IO.File]::WriteAllText($nextLauncher, $launcherText, [Text.UTF8Encoding]::new($false))
+    Copy-Item -LiteralPath $cli -Destination $stage -Recurse
+    if (Test-Path -LiteralPath $installed) {
+      Move-Item -LiteralPath $installed -Destination $backup
+    }
+    # A junction can point into the moved directory even when the path strings differ.
+    if (![IO.File]::Exists($nextLauncher)) { Fail "ORBYN_INSTALL_DIR moved with the package." }
+    Move-Item -LiteralPath $stage -Destination $installed
+    $switched = $true
+    if ([IO.File]::Exists($launcher)) {
+      [IO.File]::Replace($nextLauncher, $launcher, $priorLauncher)
+    } else {
+      [IO.File]::Move($nextLauncher, $launcher)
+    }
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }
+  } finally {
+    if ($switched -and [IO.File]::Exists($nextLauncher)) {
+      Move-Item -LiteralPath $installed -Destination $stage
+    }
+    if (!(Test-Path -LiteralPath $installed) -and (Test-Path -LiteralPath $backup)) {
+      Move-Item -LiteralPath $backup -Destination $installed
+    }
+    if ([IO.File]::Exists($priorLauncher) -and ![IO.File]::Exists($launcher)) {
+      [IO.File]::Move($priorLauncher, $launcher)
+    }
+    Remove-Item -LiteralPath $nextLauncher, $priorLauncher -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+  }
+
   Write-Host "Installed orbyn to $launcher"
 
   $path = [Environment]::GetEnvironmentVariable("Path", "User")

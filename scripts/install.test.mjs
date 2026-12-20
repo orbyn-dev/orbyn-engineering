@@ -95,9 +95,9 @@ function install(env = {}) {
   return runIn(home, settings);
 }
 
-function runIn(home, env) {
+function runIn(home, env, windowsScript = join(scripts, "install.ps1")) {
   const [command, args] = windows
-    ? ["powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(scripts, "install.ps1")]]
+    ? ["powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", windowsScript]]
     : ["sh", [join(scripts, "install.sh")]];
   return new Promise((done) =>
     execFile(command, args, { env, encoding: "utf8" }, (error, stdout, stderr) =>
@@ -248,6 +248,70 @@ test("an unreachable release says so and installs nothing", { skip }, async () =
 // An archive built by hand, served in place of the real one with a matching checksum, so the installer's own checks
 // on what the archive holds are what answer. Unix only: the shell installer's tar.
 const unixOnly = skip || (windows && "the shell installer and tar run on macOS");
+
+// Fail only the replacement rename. The backup and restore use the real move command.
+async function failActivation({ home, env }, phase) {
+  if (windows) {
+    const driver = join(home, "fail-switch.ps1");
+    writeFileSync(driver, [
+      'function Move-Item($LiteralPath, $Destination) {',
+      '  if ($env:FAIL_PHASE -eq "package" -and $Destination -eq (Join-Path $env:ORBYN_HOME "cli") -and $LiteralPath -notlike "*.old") { throw "injected move error" }',
+      '  Microsoft.PowerShell.Management\\Move-Item -LiteralPath $LiteralPath -Destination $Destination',
+      '}',
+      'if ($env:FAIL_PHASE -eq "launcher") {',
+      '  $lock = [IO.File]::OpenRead((Join-Path $env:ORBYN_INSTALL_DIR "orbyn.cmd"))',
+      '  try { & $env:INSTALLER_UNDER_TEST } finally { $lock.Dispose() }',
+      '} else { & $env:INSTALLER_UNDER_TEST }',
+    ].join("\r\n"));
+    return runIn(home, { ...env, FAIL_PHASE: phase, INSTALLER_UNDER_TEST: join(scripts, "install.ps1") }, driver);
+  }
+  const shim = join(home, "shim");
+  mkdirSync(shim);
+  writeFileSync(join(shim, "mv"), [
+    "#!/bin/sh",
+    phase === "launcher"
+      ? 'if [ "$3" = "$ORBYN_INSTALL_DIR/orbyn" ]; then echo "injected move error" >&2; exit 73; fi'
+      : 'if [ "$2" = "$ORBYN_HOME/cli" ] && [ "$1" != "${1%.old}.old" ]; then echo "injected move error" >&2; exit 73; fi',
+    'exec /bin/mv "$@"',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  return runIn(home, { ...env, PATH: shim + ":" + env.PATH });
+}
+
+for (const phase of ["package", "launcher"]) {
+  test(`a failed CLI ${phase} switch restores the previous command and allows a retry`, { skip }, async () => {
+    const first = await install();
+    assert.equal(first.status, 0, first.stderr);
+    const marker = join(first.env.ORBYN_HOME, "cli", "kept");
+    writeFileSync(marker, "original");
+    const original = readFileSync(launcher(first.home));
+    const failed = await failActivation(first, phase);
+    assert.notEqual(failed.status, 0);
+    assert.match(failed.stderr, windows && phase === "launcher" ? /Replace/ : /injected move error/);
+    assert.deepEqual(readFileSync(launcher(first.home)), original);
+    assert.equal(readFileSync(marker, "utf8"), "original");
+    assert.equal(await launch(first.home, "--version"), windows ? process.version : "orbyn --version");
+    const retry = await runIn(first.home, first.env);
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.ok(!existsSync(marker));
+    assert.equal(await launch(first.home, "--version"), windows ? process.version : "orbyn --version");
+  });
+}
+
+test("the launcher cannot live inside the package or its backup", { skip }, async () => {
+  const first = await install();
+  assert.equal(first.status, 0, first.stderr);
+  const marker = join(first.env.ORBYN_HOME, "cli", "kept");
+  writeFileSync(marker, "original");
+  for (const folder of ["cli", "cli.old"]) {
+    const bin = join(first.env.ORBYN_HOME, folder, "bin");
+    const failed = await runIn(first.home, { ...first.env, ORBYN_INSTALL_DIR: bin });
+    assert.notEqual(failed.status, 0);
+    assert.match(failed.stderr, /ORBYN_INSTALL_DIR/);
+    assert.equal(readFileSync(marker, "utf8"), "original");
+    assert.equal(await launch(first.home, "--version"), windows ? process.version : "orbyn --version");
+  }
+});
 
 function serveArchive(entries) {
   const dir = mkdtempSync(join(root, "alt-"));
