@@ -431,7 +431,7 @@ describe("CrewHome", () => {
     await waitFor(() =>
       expect(
         screen.queryByRole("list", { name: "Needs you" }) ??
-          screen.queryByText("Nothing needs you"),
+          screen.queryByText("No pending requests"),
       ).not.toBeNull(),
     );
   });

@@ -336,7 +336,7 @@ for (const one of CASES) {
         ),
       ).toBeNull();
       await expect(
-        page.getByText("Nothing needs you", { exact: true }),
+        page.getByText("No pending requests", { exact: true }),
       ).toBeVisible({ timeout: PAGE_READY });
       await expect(crewCount(page)).toHaveCount(0);
       expect((await needsYou()).items).toEqual([]);
@@ -363,7 +363,7 @@ for (const one of CASES) {
       await page.setViewportSize(WINDOW);
       await page.goto(`${service.page}#/crew/inbox`);
       await expect(
-        page.getByText("Nothing needs you", { exact: true }),
+        page.getByText("No pending requests", { exact: true }),
       ).toBeVisible({ timeout: 10_000 });
       await expect(crewCount(page)).toHaveCount(0);
     });

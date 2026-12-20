@@ -53,7 +53,7 @@ describe("the sidebar's Crew count and the Inbox", () => {
     expect(JSON.parse(String(dismissPosts()[0]![1]!.body))).toEqual({ kind: "worker_stopped_twice", id: "7a3e91c" });
     await waitFor(() => expect(sharedReads()).toBe(before + 1));
     await waitFor(() => expect(screen.queryByLabelText(/wait.* for you/)).toBeNull());
-    expect(await screen.findByText("Nothing needs you")).toBeVisible();
+    expect(await screen.findByText("No pending requests")).toBeVisible();
     // Nothing was remembered in this browser: the service now answers a shorter read.
     expect(window.localStorage.getItem("orbyn.needsyou.dismissedStops")).toBeNull();
   });
@@ -62,7 +62,7 @@ describe("the sidebar's Crew count and the Inbox", () => {
 it("rechecks a cached empty Inbox before showing it and keeps one subscriber", async () => {
   mock.reset("crew-empty");
   render(<NeedsYouShared><NeedsYouInbox /></NeedsYouShared>);
-  await screen.findByText("Nothing needs you");
+  await screen.findByText("No pending requests");
   const before = sharedReads();
   mock.reset("crew-worker-stopped-twice");
   const original = vi.mocked(fetch).getMockImplementation()!;
@@ -74,7 +74,7 @@ it("rechecks a cached empty Inbox before showing it and keeps one subscriber", a
   });
   window.location.hash = "#/crew/inbox";
   await waitFor(() => expect(sharedReads()).toBe(before + 1));
-  expect(screen.queryByText("Nothing needs you")).toBeNull();
+  expect(screen.queryByText(/^No pending requests/)).toBeNull();
   expect(screen.getByText("Checking for requests…")).toBeInTheDocument();
   release();
   expect(await screen.findByRole("list", { name: "Needs you" })).toBeVisible();

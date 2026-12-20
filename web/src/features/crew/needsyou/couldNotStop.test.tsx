@@ -113,7 +113,7 @@ describe("a task whose worker could not be stopped (kc2-close-lead-could-not-sto
     mock.reset("crew-could-not-stop");
     mock.fail("/api/crew/needs-you", 1, 404, "not_found", "Not found.");
     render(<NeedsYouInbox />);
-    expect(await screen.findByText("Nothing needs you")).toBeVisible();
+    expect(await screen.findByText("No pending requests")).toBeVisible();
     expect(screen.queryByRole("list", { name: "Needs you" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });

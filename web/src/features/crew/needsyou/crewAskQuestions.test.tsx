@@ -87,7 +87,7 @@ describe("crew_ask worker question inbox row", () => {
     await user.type(input, "  Only same-origin paths.  ");
     await user.click(submit);
 
-    await waitFor(() => expect(screen.getByText("Nothing needs you")).toBeVisible());
+    await waitFor(() => expect(screen.getByText("No pending requests")).toBeVisible());
     const posts = answerPosts();
     expect(posts).toHaveLength(1);
     expect(JSON.parse(String(posts[0]![1]?.body))).toEqual({
@@ -113,7 +113,7 @@ describe("crew_ask worker question inbox row", () => {
 
     // Retry succeeds and clears the row.
     await user.click(submit);
-    await waitFor(() => expect(screen.getByText("Nothing needs you")).toBeVisible());
+    await waitFor(() => expect(screen.getByText("No pending requests")).toBeVisible());
   });
 
   it("works in narrow panel card mode (NeedsCard)", async () => {
@@ -129,7 +129,7 @@ describe("crew_ask worker question inbox row", () => {
     await user.type(input, "Allow /callback only");
     await user.click(submit);
 
-    await waitFor(() => expect(screen.getByText("Nothing needs you")).toBeVisible());
+    await waitFor(() => expect(screen.getByText("No pending requests")).toBeVisible());
     expect(answerPosts()).toHaveLength(1);
   });
 

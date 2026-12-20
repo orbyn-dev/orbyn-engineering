@@ -166,7 +166,7 @@ test.describe("watch recovery with needs_you", () => {
 
     // Crew Inbox reflects the resolved Needs you item.
     await page.goto(`${service.page}#/crew/inbox`);
-    await expect(page.getByText("Nothing needs you")).toBeVisible({
+    await expect(page.getByText("No pending requests", { exact: true })).toBeVisible({
       timeout: PAGE_READY,
     });
 
@@ -338,7 +338,7 @@ test.describe("watch recovery with on_failing: template", () => {
       expect(await needs()).toBe(0);
 
       await page.goto(`${service.page}#/crew/inbox`);
-      await expect(page.getByText("Nothing needs you")).toBeVisible({
+      await expect(page.getByText("No pending requests", { exact: true })).toBeVisible({
         timeout: PAGE_READY,
       });
     } finally {

@@ -533,7 +533,7 @@ test("real worker resumes once, waits for manual recovery on second restart, and
   );
   await expectNoRawId(rows, item);
   await expect(
-    page.getByText("Resumed tasks are running again; see Activity."),
+    page.getByText("See Activity for task history."),
   ).toHaveCount(0);
   await expect(page.locator(".fv-nav-count")).toHaveAttribute(
     "aria-label",

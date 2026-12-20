@@ -292,7 +292,7 @@ async function dismissInInbox(page: Page, kind: string, id: string) {
     ),
   ).toBeNull();
   await expect(
-    page.getByText("Nothing needs you", { exact: true }),
+    page.getByText("No pending requests", { exact: true }),
   ).toBeVisible({ timeout: PAGE_READY });
   await expect(crewCount(page)).toHaveCount(0);
   expect((await needsYou()).items).toEqual([]);
@@ -490,7 +490,7 @@ test("a passed worker's merge held at the gate is one item the field, the Inbox,
   expect((await needsYou()).items).toEqual([]);
   await page.goto(`${service.page}#/crew/inbox`);
   await expect(
-    page.getByText("Nothing needs you", { exact: true }),
+    page.getByText("No pending requests", { exact: true }),
   ).toBeVisible({ timeout: PAGE_READY });
   await expect(crewCount(page)).toHaveCount(0);
   expect((await review()).waiting_elsewhere ?? []).toEqual([]);
@@ -590,7 +590,7 @@ test("a task stopped by the lead (`lead_stopped`) stays out of Needs you and ope
   expect((await needsYou()).items).toEqual([]);
   await page.goto(`${service.page}#/crew/inbox`);
   await expect(
-    page.getByText("Nothing needs you", { exact: true }),
+    page.getByText("No pending requests", { exact: true }),
   ).toBeVisible({ timeout: PAGE_READY });
   await expect(crewCount(page)).toHaveCount(0);
 
