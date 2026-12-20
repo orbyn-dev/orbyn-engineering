@@ -790,6 +790,7 @@
     ["POST","/api/threads/{id}/pulls/{number}/step-watch/review","person"],
     ["POST","/api/threads/{id}/pulls/{number}/watch","local"],
     ["POST","/api/threads/{id}/queue","local"],
+    ["POST","/api/threads/{id}/queue/reorder","local"],
     ["POST","/api/threads/{id}/queue/resume","local"],
     ["POST","/api/threads/{id}/renders","local"],
     ["POST","/api/threads/{id}/repos","person"],
