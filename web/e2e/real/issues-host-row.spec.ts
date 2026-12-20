@@ -73,7 +73,7 @@ test("a tracker whose row reports no host draws no Host row", async ({ page }) =
   const rows = await service.api<Row[]>("GET", "/api/issues/trackers");
   const github = rows.find((row) => row.tracker === "github");
   expect(github?.connected).toBe(true);
-  test.skip(Boolean(github?.host), "this service reports a host for GitHub, so there is no host-less row to look at");
+  expect(github?.host ?? null, "The scope-only gh fixture must exercise the hostless Facts layout").toBeNull();
 
   await page.goto(`${service.page}#/issues/github/o%2Fr/7`);
   await expect(page.getByRole("heading", { name: "Retry the queue", exact: true })).toBeVisible({ timeout: 30_000 });
