@@ -140,6 +140,8 @@ describe("proofSummary (Pass 643 run-proof detail, client-only)", () => {
     expect(s.verifyDisabledReason).toBe(SIGN_FINAL_ONLY);
     expect(s.green).toBe(false);
     expect(s.claimStatus).toBe("not-final");
+    expect(s.claimTitle).toContain("Not final");
+    expect(s.claimFailed).toBe(false);
     expect(s.verifyClass).toBe("rp-muted");
     expect(s.signedText).toContain("the task is not final");
     expect(s.receiptNote).toContain("before it is final");

@@ -227,7 +227,7 @@ export function proofSummary(input: ProofSummaryInput): ProofSummary {
   const storedPassed = stored?.passed ?? null;
   const hasChecks = total > 0;
   const claimPassed = hasChecks && failedCount === 0 && (storedPassed !== null ? storedPassed : final && passedCount === total);
-  const claimFailed = hasChecks && (failedCount > 0 || (storedPassed !== null ? !storedPassed : final && passedCount < total));
+  const claimFailed = hasChecks && (final || storedPassed !== null) && (failedCount > 0 || (storedPassed !== null ? !storedPassed : passedCount < total));
   const claimStatus: ProofSummary["claimStatus"] = !hasChecks
     ? "no-checks"
     : storedPassed === null && !final
