@@ -31,9 +31,14 @@ SKELETON_TITLE = '{pageHead(<i className="pull-title-skel" aria-hidden />)}'
 HEADING_TITLE = '{pageHead(<h1 data-page-title>Pull request #{number}</h1>)}'
 SKELETON_BODY = '<PullDetailBlocksSkeleton />'
 LOADING_BODY = '<div className="pull-page-body"><div role="status">Loading pull request…</div></div>'
-VALIDATED_BODY = '          <p className="pull-summary">{loaded.body}</p>\n'
+VALIDATED_BODY = '                {loaded.body ? <MarkdownPreview text={loaded.body} /> : <p className="muted">No description provided.</p>}\n'
 VALIDATED_START = "  if (page && !validated) {\n"
-VALIDATED_END = "  // A cached approval must not enable either Merge surface during a fresh dependency check.\n"
+VALIDATED_END = "  const link = hostLink(current);\n"
+VALIDATED_NOTICE = "    const notice = failed ? (\n"
+BLANK_FALLBACK = (
+    "    // Combined variant resolution: keep B's labelled loading with A's blank fallback.\n"
+    "    if (!failed && !loaded.body?.trim()) return pullDetailLoading({ page, number, pageHead });\n"
+)
 VALIDATED_BLANK = "  if (page && !validated) return pullDetailLoading({ page, number, pageHead });\n\n"
 
 
@@ -67,22 +72,32 @@ def replace_once(text, old, new, label):
 
 
 def replace_between(text, start, end, replacement, label):
-    if text.count(start) != 1 or text.count(end) != 1:
+    if text.count(start) != 1 or text.count(end) != 1 or text.index(start) >= text.index(end):
         raise mismatch(label)
-    first = text.index(start)
-    return text[:first] + replacement + text[text.index(end, first):]
+    return text[:text.index(start)] + replacement + text[text.index(end):]
 
 
 def variant_sources(parts, detail):
-    comment = "\n// Combined variant resolution: keep B's labelled loading with A's blank fallback.\n"
     parts_base = replace_once(parts, SKELETON_TITLE, HEADING_TITLE, "reviews loading title")
     parts_base = replace_once(parts_base, SKELETON_BODY, LOADING_BODY, "reviews loading body")
+    if detail.count(VALIDATED_START) != 1 or detail.count(VALIDATED_END) != 1:
+        raise mismatch("validated loading page")
+    first, last = detail.index(VALIDATED_START), detail.index(VALIDATED_END)
+    checking = detail[first:last]
+    if not checking.endswith("      </article>\n    );\n  }\n"):
+        raise mismatch("validated loading page")
+    for marker in ('data-page-title>{pull.title}</h1>', 'role="status">Checking for updates…',
+                   '<div className="pull-card pull-summary">', VALIDATED_BODY):
+        if checking.count(marker) != 1:
+            raise mismatch("validated loading body")
+    heading = replace_between(checking, '        <PullPageTabs tab="summary"', "      </article>",
+                              "        {!banner && notice}\n", "validated loading summary")
+    combined = replace_once(checking, VALIDATED_NOTICE, BLANK_FALLBACK + VALIDATED_NOTICE, "validated notice")
     return {
-        "base": (parts_base,
-                 replace_once(detail, VALIDATED_BODY, "", "validated loading body")),
-        "a": (parts, replace_between(detail, VALIDATED_START, VALIDATED_END, VALIDATED_BLANK, "validated loading page")),
+        "base": (parts_base, detail[:first] + heading + detail[last:]),
+        "a": (parts, detail[:first] + VALIDATED_BLANK + detail[last:]),
         "b": (parts, detail),
-        "combined": (parts, detail + comment),
+        "combined": (parts, detail[:first] + combined + detail[last:]),
     }
 
 

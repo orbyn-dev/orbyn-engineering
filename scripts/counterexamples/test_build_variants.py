@@ -76,6 +76,38 @@ class BuildVariantsTests(unittest.TestCase):
             self.assertEqual(git(path, "rev-parse", "HEAD"), commits[slot])
             self.assertEqual(git(path, "status", "--porcelain"), "", slot)
 
+    def test_only_the_checking_page_changes_and_combined_has_a_real_fallback(self):
+        parts = (self.source / self.builder.PARTS).read_text(encoding="utf-8")
+        detail = (self.source / self.builder.DETAIL).read_text(encoding="utf-8")
+        variants = self.builder.variant_sources(parts, detail)
+        before = detail[:detail.index("  if (page && !validated) {")]
+        after = detail[detail.index("  const link = hostLink(current);"):]
+        checking = {}
+        for slot, (_, source) in variants.items():
+            self.assertTrue(source.startswith(before) and source.endswith(after), slot)
+            checking[slot] = source[len(before):-len(after)]
+        self.assertIn("Pull request #{number}", variants["base"][0])
+        self.assertNotIn("MarkdownPreview", checking["base"])
+        self.assertNotIn("pull-summary", checking["base"])
+        self.assertNotIn("data-page-title", checking["a"])
+        self.assertIn("return pullDetailLoading(", checking["a"])
+        for slot in ("base", "b", "combined"):
+            self.assertIn("data-page-title>{pull.title}", checking[slot])
+            self.assertIn("Checking for updates…", checking[slot])
+            self.assertIn("Retry</button>", checking[slot])
+        for slot in ("b", "combined"):
+            self.assertIn("<MarkdownPreview text={loaded.body}", checking[slot])
+        fallback = "if (!failed && !loaded.body?.trim()) return pullDetailLoading("
+        self.assertLess(checking["combined"].index(fallback), checking["combined"].index("return ("))
+        self.assertNotIn(fallback, checking["b"])
+
+    def test_refuses_reversed_or_out_of_scope_anchors(self):
+        parts = (self.source / self.builder.PARTS).read_text(encoding="utf-8")
+        detail = (self.source / self.builder.DETAIL).read_text(encoding="utf-8")
+        for marker in (self.builder.VALIDATED_END, self.builder.VALIDATED_BODY):
+            with self.subTest(marker=marker), self.assertRaises(self.builder.BuildError):
+                self.builder.variant_sources(parts, marker + detail.replace(marker, ""))
+
     def test_build_is_reproducible_and_refuses_stale_source(self):
         _, _, commits = self.build_repo("first")
         _, _, commits2 = self.build_repo("second")
