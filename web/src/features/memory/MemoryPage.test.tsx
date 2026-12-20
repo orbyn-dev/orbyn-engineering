@@ -228,6 +228,78 @@ describe("MemoryPage", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("recovers from Project unavailable when clicking All memories while mounted", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "#/memory?project=missing-id");
+    const { calls } = installMemoryFetch([
+      makeEntry({ id: "m1", title: "Project A memory", scope: "project", project_id: "p1" }),
+      makeEntry({ id: "m2", title: "Personal memory", scope: "personal", project_id: null }),
+    ]);
+
+    render(<MemoryPage />);
+    expect(await screen.findByText("Project unavailable")).toBeVisible();
+    expect(calls).toHaveLength(0);
+
+    await user.click(screen.getByRole("link", { name: "All memories" }));
+    expect(window.location.hash).toBe("#/memory");
+    expect(await screen.findByText("Project A memory")).toBeVisible();
+    expect(await screen.findByText("Personal memory")).toBeVisible();
+    expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
+    expect(calls.some((call) => call.url === "/api/memory")).toBe(true);
+
+    // Switching to "This project" after recovery uses an available project instead of stale missing-id.
+    await user.click(screen.getByRole("radio", { name: "This project" }));
+    expect(await screen.findByText("Project A memory")).toBeVisible();
+    expect(screen.queryByText("Project unavailable")).toBeNull();
+  });
+
+  it("syncs scope, selected project, and selection across route projectId changes while mounted", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "#/memory?project=p1");
+    const { calls } = installMemoryFetch([
+      makeEntry({ id: "m1", title: "Alpha rule", scope: "project", project_id: "p1" }),
+      makeEntry({ id: "m2", title: "Beta rule", scope: "project", project_id: "p2" }),
+      makeEntry({ id: "m3", title: "Personal rule", scope: "personal", project_id: null }),
+    ]);
+
+    render(<MemoryPage />);
+    expect(await screen.findByText("Alpha rule")).toBeVisible();
+    expect(screen.queryByText("Beta rule")).toBeNull();
+    expect(screen.getByRole("radio", { name: "This project" })).toBeChecked();
+
+    // Open a detail drawer on project p1.
+    await user.click(screen.getByRole("button", { name: /Alpha rule/ }));
+    expect(await screen.findByRole("complementary", { name: "Alpha rule" })).toBeVisible();
+
+    // Navigate to #/memory?project=p2 while mounted (e.g. browser Back/Forward).
+    act(() => {
+      window.location.hash = "#/memory?project=p2";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(await screen.findByText("Beta rule")).toBeVisible();
+    await waitFor(() => expect(screen.queryByText("Alpha rule")).toBeNull());
+    expect(screen.queryByRole("complementary", { name: "Alpha rule" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "This project" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Filter project" })).toHaveTextContent("orbyn-docs");
+    expect(calls.some((call) => call.url.includes("project_id=p2"))).toBe(true);
+
+    // Navigate to #/memory (no projectId) while mounted.
+    act(() => {
+      window.location.hash = "#/memory";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(await screen.findByText("Alpha rule")).toBeVisible();
+    expect(await screen.findByText("Beta rule")).toBeVisible();
+    expect(await screen.findByText("Personal rule")).toBeVisible();
+    expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
+
+    // User-chosen filter toggles stay intact when route projectId does not change.
+    await user.click(screen.getByRole("radio", { name: "Personal" }));
+    await waitFor(() => expect(screen.queryByText("Alpha rule")).toBeNull());
+    expect(await screen.findByText("Personal rule")).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Personal" })).toBeChecked();
+  });
+
   it("keeps the Personal destination through an interrupted save", async () => {
     const user = userEvent.setup();
     const { calls } = installMemoryFetch([]);
