@@ -23,17 +23,17 @@ import type { NeedsYouList } from "../../src/generated/NeedsYouList";
 import { expectNoRawId, expectTitled } from "./needs-you-title";
 
 /**
- * M28 (KC8), restart history, `GET /api/crew/tasks/{id}/ledger`, and the `worker_stopped_twice` Inbox row against the
+ * M28 (KC8), restart history, `GET /api/crew/tasks/{id}/ledger`, and the manual recovery Inbox row against the
  * real service and a real browser. Crew workers run on macOS and Linux, so this spec runs where confinement exists and skips on unsupported platforms.
  *
  * The worker is the fake Claude with `ORBYN_FAKE_HANG_ALL=1`, so the worker turn stays `running` across `SIGKILL`:
  * - Start `orbynd` #1 on a fresh `--data-dir`, start a worker task via `crew_start`, wait for `running`, kill #1 (`SIGKILL`).
  * - Restart `orbynd` #2 on the same `--data-dir`: recovery excuses downtime and resumes the task once (`round: 1`).
- * - Kill #2 (`SIGKILL`) and restart `orbynd` #3 on the same `--data-dir`: recovery excuses downtime and stops the task
- *   (`already_resumed` / `worker_stopped_twice`).
+ * - Kill #2 (`SIGKILL`) and restart `orbynd` #3 on the same `--data-dir`: recovery excuses downtime and holds the task
+ *   (`already_resumed` / `needs_person`).
  * - Assert `GET /api/crew/tasks/{id}/ledger` (200 oldest-first safe fields, 404 `not_found` for unknown task id),
  *   the legacy `#/crew/flow/task/{id}` redirect to `#/crew/activity?task={id}` opening `CrewTaskDetailDrawer`, and the
- *   Inbox `"Stopped: its worker stopped twice"` row + `Dismiss` persistence.
+ *   Inbox hold that survives a refused dismissal and reload.
  */
 
 const WEB = resolve(import.meta.dirname, "../..");
@@ -332,7 +332,7 @@ function assertSafeLedgerLine(line: CrewTaskLedgerLine) {
   expect(Number.isNaN(Date.parse(line.at))).toBe(false);
 }
 
-test("real worker resumes once, stops on second restart, opens task detail drawer, and dismisses worker_stopped_twice", async ({
+test("real worker resumes once, waits for manual recovery on second restart, and stays in Inbox after a refused dismissal", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -469,7 +469,7 @@ test("real worker resumes once, stops on second restart, opens task detail drawe
   activeDaemon = null;
   await sleep(2_000);
 
-  // Restart #2 (orbynd #3) on the same dataDir (with UI): task should stop as worker_stopped_twice.
+  // Restart #2 (orbynd #3) on the same dataDir (with UI): a second interruption requires manual recovery.
   activeDaemon = await startOrbynd(true);
   await expect
     .poll(
@@ -488,8 +488,9 @@ test("real worker resumes once, stops on second restart, opens task detail drawe
     "GET",
     `/api/crew/flow/tasks/${encodeURIComponent(taskId)}`,
   );
-  expect(detailAfterSecondRestart.row.state).toBe("stopped");
-  expect(detailAfterSecondRestart.row.stop_detail).toBe("worker_stopped_twice");
+  expect(detailAfterSecondRestart.row.state).toBe("needs_person");
+  expect(detailAfterSecondRestart.row.stop_detail ?? null).toBeNull();
+  const pause = "Automatic resume paused after 2 interruptions.";
   expect(detailAfterSecondRestart.row.resumed).toBe(true);
 
   // Verify GET /api/crew/tasks/{id}/ledger (200) oldest-first entries and safe fields only.
@@ -556,10 +557,8 @@ test("real worker resumes once, stops on second restart, opens task detail drawe
   );
   const drawer = page.getByRole("dialog");
   await expect(drawer).toBeVisible({ timeout: PAGE_READY });
-  await expect(drawer.getByRole("alert")).toContainText(
-    "Worker stopped again after resuming once.",
-    { timeout: PAGE_READY },
-  );
+  await expect(drawer).toContainText("Waiting on you", { timeout: PAGE_READY });
+  await expect(drawer).not.toContainText("Worker stopped again after resuming once.");
   await expect(drawer.getByRole("region", { name: "Progress" })).toBeVisible();
   await expect(drawer.locator("details.ch-drawer-tech")).toHaveJSProperty(
     "open",
@@ -575,20 +574,22 @@ test("real worker resumes once, stops on second restart, opens task detail drawe
   expect(needs.items).toHaveLength(1);
   const item = needs.items[0]!;
   expect([item.kind, item.id, item.dismissible, item.reason]).toEqual([
-    "worker_stopped_twice",
+    "task_needs_person",
     taskId,
-    true,
-    "The worker stopped twice.",
+    false,
+    expect.stringContaining(pause),
   ]);
+  expect(item.reason).toContain("Last durable progress:");
+  expect(item.reason).toContain("Resume is manual.");
   expectTitled(item, OUTCOME);
 
-  // Verify Review waiting_elsewhere and Dashboard live.needs_you APIs before Inbox dismissal.
+  // Verify Review waiting_elsewhere and Dashboard live.needs_you APIs before attempting dismissal.
   const reviewBefore = await activeDaemon.api<AutopilotReviewQueue>(
     "GET",
     "/api/crew/autopilot/review?limit=50&offset=0",
   );
   expect(reviewBefore.waiting_elsewhere).toEqual([
-    { kind: "worker_stopped_twice", count: 1 },
+    { kind: "task_needs_person", count: 1 },
   ]);
 
   const utcOffset = await page.evaluate(() => -new Date().getTimezoneOffset());
@@ -597,81 +598,53 @@ test("real worker resumes once, stops on second restart, opens task detail drawe
     `/api/crew/dashboard?project=${encodeURIComponent(added.id)}&days=60&utc_offset_minutes=${utcOffset}`,
   );
   expect(dashBefore.live.needs_you).toEqual([
-    { kind: "worker_stopped_twice", count: 1 },
+    { kind: "task_needs_person", count: 1 },
   ]);
 
   await page.goto(`${activeDaemon.page}#/crew/inbox`);
   const filterBar = page.getByRole("group", { name: "Filter the inbox" });
-  const stopsChip = filterBar.getByRole("button", { name: "Stops 1" });
-  await expect(stopsChip).toBeVisible({ timeout: PAGE_READY });
-  await stopsChip.click();
+  const questionsChip = filterBar.getByRole("button", { name: "Questions 1" });
+  await expect(questionsChip).toBeVisible({ timeout: PAGE_READY });
+  await questionsChip.click();
 
   const rows = page
     .getByRole("list", { name: "Needs you" })
     .getByRole("listitem");
   await expect(rows).toHaveCount(1);
   const row = rows.first();
-  await expect(row).toHaveAttribute("data-kind", "stopped");
-  await expect(row).toContainText("Stopped: its worker stopped twice");
-  await expect(row).toContainText("The worker stopped twice.");
-  await expect(row).toContainText("Dismiss hides this stop on this device.");
+  await expect(row).toHaveAttribute("data-kind", "questions");
+  await expect(row).toContainText("Asked you a question");
+  await expect(row).toContainText(pause);
+  await expect(row.getByRole("button", { name: "Open thread" })).toBeVisible();
+  await expect(row.getByRole("button", { name: /Dismiss/ })).toHaveCount(0);
   await expect(row).toContainText(
     OUTCOME.split(/\s+/).join(" ").slice(0, 60),
   );
   await expectNoRawId(rows, item);
   await expect(
     page.getByText("Resumed tasks are running again; see Activity."),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(page.locator(".fv-nav-count")).toHaveAttribute(
     "aria-label",
     "1 thing waits for you",
   );
 
-  // Click Dismiss -> POST /api/crew/needs-you/dismiss { kind: "worker_stopped_twice", id } and verify persistence across reload.
-  const dismissRequestPromise = page.waitForRequest(
-    (req) =>
-      req.method() === "POST" &&
-      new URL(req.url()).pathname === "/api/crew/needs-you/dismiss",
-  );
-  const dismissResponsePromise = page.waitForResponse(
-    (res) =>
-      res.request().method() === "POST" &&
-      new URL(res.url()).pathname === "/api/crew/needs-you/dismiss",
-  );
-  await row
-    .getByRole("button", { name: "Dismiss: Stopped: its worker stopped twice" })
-    .click();
-  const dismissReq = await dismissRequestPromise;
-  const dismissRes = await dismissResponsePromise;
-  expect(dismissReq.postDataJSON()).toEqual({
-    kind: "worker_stopped_twice",
+  // A held task needs a decision. Even a direct dismissal request must leave the wait intact.
+  const refused = await activeDaemon.raw("POST", "/api/crew/needs-you/dismiss", {
+    kind: item.kind,
     id: taskId,
   });
-  expect(dismissRes.status()).toBe(200);
-  expect(await dismissRes.json()).toEqual({ dismissed: true });
+  expect(refused.status).toBe(400);
+  expect(refused.body).toMatchObject({ code: "invalid_input" });
 
-  await expect(
-    page.getByText("Nothing needs you", { exact: true }),
-  ).toBeVisible({ timeout: PAGE_READY });
-  await expect(
-    page.getByText("Stopped: its worker stopped twice"),
-  ).toHaveCount(0);
-  await expect(page.locator(".fv-nav-count")).toHaveCount(0);
-  expect(
-    await page.evaluate(() =>
-      window.localStorage.getItem("orbyn.needsyou.dismissedStops"),
-    ),
-  ).toBeNull();
-
-  // Confirm it stays dismissed across reload, and Review and Dashboard APIs clear together.
   await page.reload();
-  await expect(
-    page.getByText("Nothing needs you", { exact: true }),
-  ).toBeVisible({ timeout: PAGE_READY });
-  await expect(
-    page.getByText("Stopped: its worker stopped twice"),
-  ).toHaveCount(0);
-  await expect(page.locator(".fv-nav-count")).toHaveCount(0);
+  await expect(rows).toHaveCount(1, { timeout: PAGE_READY });
+  await expect(row).toContainText(pause);
+  await expect(row.getByRole("button", { name: /Dismiss/ })).toHaveCount(0);
+  await expect(page.locator(".fv-nav-count")).toHaveAttribute(
+    "aria-label",
+    "1 thing waits for you",
+  );
   expect(
     await page.evaluate(() =>
       window.localStorage.getItem("orbyn.needsyou.dismissedStops"),
@@ -679,17 +652,17 @@ test("real worker resumes once, stops on second restart, opens task detail drawe
   ).toBeNull();
   expect(
     (await activeDaemon.api<NeedsYouList>("GET", "/api/crew/needs-you")).items,
-  ).toEqual([]);
+  ).toEqual([item]);
 
   const reviewAfter = await activeDaemon.api<AutopilotReviewQueue>(
     "GET",
     "/api/crew/autopilot/review?limit=50&offset=0",
   );
-  expect(reviewAfter.waiting_elsewhere ?? []).toEqual([]);
+  expect(reviewAfter.waiting_elsewhere).toEqual(reviewBefore.waiting_elsewhere);
 
   const dashAfter = await activeDaemon.api<CrewDashboard>(
     "GET",
     `/api/crew/dashboard?project=${encodeURIComponent(added.id)}&days=60&utc_offset_minutes=${utcOffset}`,
   );
-  expect(dashAfter.live.needs_you).toEqual([]);
+  expect(dashAfter.live.needs_you).toEqual(dashBefore.live.needs_you);
 });
