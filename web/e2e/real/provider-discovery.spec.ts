@@ -67,7 +67,7 @@ test("a fake engine named on PATH and a cursor-agent binary are discovered with 
   expectEnginePath(cline?.path, join(forgeBin, `cline${suffix}`));
   // The Cursor engine is reached through its `cursor-agent` program, and the PATH lookup found that name.
   const cursor = engines.find((engine) => engine.id === "cursor");
-  expect(cursor).toMatchObject({ id: "cursor", name: "Cursor", installed: true });
+  expect(cursor).toMatchObject({ id: "cursor", name: "Grok Build (Cursor)", installed: true });
   expectEnginePath(cursor?.path, join(forgeBin, `cursor-agent${suffix}`));
   // ACP engines report no version: their probe is a path and auth state (the ACP driver's probe), not a version command.
   expect([cline?.version ?? null, cursor?.version ?? null]).toEqual([null, null]);
@@ -105,11 +105,19 @@ test("an instance's program override is the program the service uses", async () 
 
 test("Settings › Providers lists the engines the service found on PATH as installed", async ({ page }) => {
   await page.goto(`${service.page}#/settings/providers`);
-  const providers = page.getByRole("table", { name: "Providers" });
+  const providers = page.getByRole("table", { name: "Other providers", exact: true });
   await expect(providers).toBeVisible();
-  for (const name of ["Cline", "Cursor"]) {
-    const row = providers.getByRole("row").filter({ hasText: name }).first();
+  for (const name of ["Cline", "Grok Build (Cursor)"]) {
+    const open = page.getByRole("button", { name: `Open ${name}`, exact: true });
+    const row = providers.getByRole("row").filter({ has: open });
     await expect(row).toBeVisible();
     await expect(row).not.toContainText(/not installed/i);
+    // A provider can be installed without being ready to run. Check the installation stage itself.
+    await providers.locator(open).click();
+    await page.getByText("Runtime diagnostics", { exact: true }).click();
+    const steps = page.getByRole("list", { name: "Readiness steps" });
+    const installed = steps.getByRole("listitem").filter({ has: page.getByText("Installed", { exact: true }) });
+    await expect(installed).toContainText("Passed");
+    await page.getByRole("button", { name: "All providers", exact: true }).click();
   }
 });
