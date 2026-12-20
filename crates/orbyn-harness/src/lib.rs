@@ -2,6 +2,7 @@
 
 pub mod benchmark;
 mod benchmark_eval;
+pub mod context;
 pub mod event;
 pub mod loop_runner;
 pub mod model;
@@ -18,6 +19,12 @@ pub use benchmark::{
     RawTrialMetadata, RecordedTrial, RunComparisonMode, RuntimeKind, RuntimeProfile,
     SanitizedTrialRecord, TaskStratum, TrialObservation, TrialProvenance,
     evaluate_paired_comparison, grade_trial, is_pinned_model_revision, sanitize_trial_record,
+};
+pub use context::{
+    AssembledContext, BudgetStopReason, CacheInputAccounting, CompactionOutcome, ContextBudget,
+    ContextItem, ContextItemKind, NormalizedUsage, OmissionRecord, PriceCard, RunBudgetLimits,
+    RunBudgetTracker, SummaryError, assemble_context, assemble_turn_context, compact_with_retry,
+    invalidate_on_account_switch,
 };
 pub use event::{HarnessError, HarnessEvent, TurnInput, TurnLimits, TurnOutcome};
 pub use loop_runner::{run_turn, run_turn_with_host};
