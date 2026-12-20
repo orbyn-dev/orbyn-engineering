@@ -33,7 +33,13 @@ for (const hash of ["#/issues", "#/pulls", "#/usage", "#/tasks", "#/skills", "#/
     await openOnWindows(page, hash);
     expect((await boxOf(page, ".titlebar")).height).toBe(44);
     for (const part of [".main", ".sidebar"]) expect((await boxOf(page, part)).y, part).toBe(44);
-    expect((await boxOf(page, ".main h1")).y).toBeGreaterThanOrEqual(44);
+    // Wide Issues uses a screen-reader-only title. Measure the first visible control row.
+    if (hash === "#/issues") {
+      await expect(page.getByRole("heading", { level: 1, name: "Issues", exact: true })).toHaveCount(1);
+      await expect(page.locator(".main .iss-toolbar")).toBeVisible();
+    }
+    const content = hash === "#/issues" ? ".main .iss-toolbar" : ".main h1";
+    expect((await boxOf(page, content)).y).toBeGreaterThanOrEqual(44);
     const brand = await boxOf(page, ".titlebar-brand");
     expect(brand.x + brand.width / 2).toBeCloseTo(640, 0);
     await expect(page.locator(".titlebar-brand")).toHaveText("Orbyn Engineering");
