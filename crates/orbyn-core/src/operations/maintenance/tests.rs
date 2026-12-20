@@ -370,3 +370,169 @@ async fn reset_app_data_wipes_app_state_preserves_repos_and_never_follows_symlin
 
     core.shutdown().await;
 }
+
+struct EndlessSilenceSource {
+    stopped: bool,
+    stop_tx: std::sync::mpsc::Sender<()>,
+    stop_rx: std::sync::mpsc::Receiver<()>,
+    stopped_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    stopped_notify: std::sync::Arc<tokio::sync::Notify>,
+}
+
+impl EndlessSilenceSource {
+    fn new() -> (
+        Self,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        std::sync::Arc<tokio::sync::Notify>,
+    ) {
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel();
+        let stopped_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped_notify = std::sync::Arc::new(tokio::sync::Notify::new());
+        (
+            Self {
+                stopped: false,
+                stop_tx,
+                stop_rx,
+                stopped_flag: std::sync::Arc::clone(&stopped_flag),
+                stopped_notify: std::sync::Arc::clone(&stopped_notify),
+            },
+            stopped_flag,
+            stopped_notify,
+        )
+    }
+}
+
+impl orbyn_voice::audio::AudioSource for EndlessSilenceSource {
+    fn sample_rate_hz(&self) -> u32 {
+        orbyn_voice::TARGET_SAMPLE_RATE_HZ
+    }
+
+    fn read_chunk(
+        &mut self,
+        max_samples: usize,
+    ) -> orbyn_voice::VoiceResult<Option<orbyn_voice::AudioFrame>> {
+        if self.stopped {
+            return Ok(None);
+        }
+        match self
+            .stop_rx
+            .recv_timeout(std::time::Duration::from_millis(5))
+        {
+            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        Ok(Some(orbyn_voice::AudioFrame {
+            samples: vec![0.0; max_samples.min(160)],
+            sample_rate_hz: orbyn_voice::TARGET_SAMPLE_RATE_HZ,
+            timestamp_ms: 0,
+        }))
+    }
+
+    fn stop(&mut self) {
+        self.stopped = true;
+        let _ = self.stop_tx.send(());
+        self.stopped_flag
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.stopped_notify.notify_waiters();
+    }
+}
+
+#[tokio::test]
+async fn reset_app_data_stops_live_voice_capture_and_resets_computer_overlay_mode() {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+
+    use crate::plugins::voice::VoiceStartRequest;
+    use orbyn_contracts::{ComputerMode, ComputerUseConfig, VoiceConfig};
+    use orbyn_voice::asr::FakeAsrBackend;
+    use orbyn_voice::vad::EnergyVad;
+
+    let dir = TempDir::new();
+    let core = cleanup_core(&dir);
+    core.workspace.provision().await.unwrap();
+
+    let (lines, mut sent) = tokio::sync::mpsc::unbounded_channel();
+    core.shell.attach(lines);
+
+    core.set_computer_use_config(ComputerUseConfig {
+        enabled: true,
+        mode: ComputerMode::Controlled,
+        ..ComputerUseConfig::default()
+    })
+    .unwrap();
+    let initial_mode = sent.try_recv().expect("initial overlay mode message");
+    assert_eq!(initial_mode["type"], "computer_overlay_set_mode");
+    assert_eq!(initial_mode["mode"], "controlled");
+
+    let voice_cfg = core
+        .set_voice_config(VoiceConfig {
+            enabled: true,
+            ..VoiceConfig::default()
+        })
+        .unwrap();
+    let (source, audio_stopped, audio_stopped_notify) = EndlessSilenceSource::new();
+    let started = core
+        .voice
+        .start_with_runtime(
+            &voice_cfg,
+            VoiceStartRequest::default(),
+            Box::new(source),
+            Box::new(FakeAsrBackend::with_transcript("ignored")),
+            Box::new(EnergyVad::new(0.05, 320)),
+            None,
+        )
+        .expect("live voice capture should start");
+    assert!(started.listening);
+    assert!(core.voice_status().unwrap().listening);
+
+    let result = core.reset_app_data().await.unwrap();
+    assert!(result.reset);
+
+    assert!(
+        !core.voice_status().unwrap().listening,
+        "reset_app_data must stop active voice capture"
+    );
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let notified = audio_stopped_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if audio_stopped.load(Ordering::SeqCst) {
+                return;
+            }
+            notified.await;
+        }
+    })
+    .await
+    .expect("AudioSource::stop must be invoked when reset_app_data stops capture");
+    assert!(!core.voice_config().unwrap().enabled);
+    assert_eq!(core.computer_use_config().unwrap().mode, ComputerMode::Off);
+
+    let mut guide_only_idx = None;
+    let mut clear_idx = None;
+    let mut idx = 0usize;
+    while let Ok(msg) = sent.try_recv() {
+        if guide_only_idx.is_none()
+            && msg["type"] == "computer_overlay_set_mode"
+            && msg["mode"] == "guide_only"
+        {
+            guide_only_idx = Some(idx);
+        }
+        if clear_idx.is_none()
+            && msg["type"] == "computer_overlay_dispatch"
+            && msg["command"]["kind"] == "clear"
+        {
+            clear_idx = Some(idx);
+        }
+        idx += 1;
+    }
+    let guide_only_idx =
+        guide_only_idx.expect("reset_app_data must reset shell overlay mode to Off (guide_only)");
+    let clear_idx = clear_idx.expect("reset_app_data must clear Computer Use overlay annotations");
+    assert!(
+        guide_only_idx < clear_idx,
+        "overlay mode reset (guide_only) must precede overlay clear dispatch"
+    );
+
+    core.shutdown().await;
+}
