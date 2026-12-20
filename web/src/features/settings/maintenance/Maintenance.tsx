@@ -42,6 +42,8 @@ const REPAIR_NOTICE_BYTES = 1024 ** 3;
 const SIGNATURE_REASON =
   /^(The update is unsigned, so it cannot be installed\.|The update signature does not carry the version it was signed for\.|The update was signed for version .+, not the announced .+\.)$/;
 
+const CLEANUP_SCOPE = "Cleanup applies to all projects in this environment. Worktrees follow each project’s cleanup rules.";
+
 const RETENTION = [
   { key: "browser_artifacts_after_days", title: settingsLabel("maintenance-browser-artifacts-days"), description: "Screenshots and downloads the Browser panel saved" },
   { key: "logs_after_days", title: settingsLabel("maintenance-logs-days"), description: "Log files that are no longer written to" },
@@ -189,7 +191,7 @@ export function EnvironmentCleanup({ query, disabled }: { query: ProjectScopesQu
           <span className="t3" aria-hidden>days</span>
         </span>
       </SettingRow>)}
-      <SettingRow title="Run automatically" description="Removes what the rules above allow, on its own. Off by default.">
+      <SettingRow title="Run automatically" description={`Off by default. ${CLEANUP_SCOPE}`}>
         <NativeSelect
           ariaLabel="Run automatically"
           disabled={busy}
@@ -213,7 +215,7 @@ export function EnvironmentCleanup({ query, disabled }: { query: ProjectScopesQu
         <ConfirmDialog title="Delete old files now?" confirmLabel="Delete now" tone="danger" cancelFocus onClose={() => setConfirming(false)}
           confirmDisabled={busy || preview.status !== "ready" || preview.refreshing || safety.blocked}
           onConfirm={async () => { await run(); preview.reload(); }}>
-          <p>They are removed from disk. This can’t be undone.</p>
+          <p>{CLEANUP_SCOPE} Deletion can’t be undone.</p>
           {preview.refreshing ? <p role="status">Checking affected paths…</p> : preview.status === "error"
             ? <p role="alert">Couldn’t refresh affected paths. <NativeButton size="sm" onClick={preview.reload}>Retry</NativeButton></p>
             : <>{safety.warning}

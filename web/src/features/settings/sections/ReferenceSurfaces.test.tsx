@@ -52,7 +52,7 @@ it("s-x-maint-retention: turns automatic cleanup off or on a chosen cadence thro
   const auto = await screen.findByRole("button", { name: "Run automatically" });
   await waitFor(() => expect(auto).not.toBeDisabled());
   expect(auto).toHaveTextContent("Off");
-  expect(screen.getByText("Removes what the rules above allow, on its own. Off by default.")).toBeVisible();
+  expect(screen.getByText("Off by default. Cleanup applies to all projects in this environment. Worktrees follow each project’s cleanup rules.")).toBeVisible();
 
   await user.click(auto);
   await user.click(screen.getByRole("option", { name: "Every 7 days" }));
@@ -74,6 +74,7 @@ it("s-x-maint-delete, s-x-worktrees-delete: asks before deleting old files, name
   await user.click(await screen.findByRole("button", { name: "Delete now…" }));
   const ask = await screen.findByRole("dialog", { name: "Delete old files now?" });
   expect(requested("POST", "/api/storage/cleanup")).toBe(false);
+  expect(within(ask).getByText("Cleanup applies to all projects in this environment. Worktrees follow each project’s cleanup rules. Deletion can’t be undone.")).toBeVisible();
   expect(within(ask).getByText("Browser artifacts older than 14 days")).toBeVisible();
   expect(within(ask).getByText("3 · 48 MB")).toBeVisible();
   expect(within(ask).getByText("Rotated logs older than 7 days")).toBeVisible();
