@@ -4,7 +4,7 @@ use orbyn_contracts::{Run, ScheduledTask, TaskRun, Thread, WebhookDelivery};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::error::{CoreError, Result};
-use crate::{Store, run_row};
+use crate::{AuditRecord, Store, insert_audit, run_row};
 
 /// A task's delivery log keeps this many rows.
 const MAX_DELIVERIES: i64 = 200;
@@ -86,6 +86,20 @@ pub(crate) fn check_task_checkout(
     }
     check_project_trusted(conn, &task.project_id)?;
     check_pin(saved_checkout(conn, task)?.ok_or_else(changed)?, bound)
+}
+
+fn audit_task_row(tx: &Transaction<'_>, actor: &str, action: &str, id: &str) -> Result<()> {
+    let record = AuditRecord {
+        actor: actor.to_owned(),
+        action: action.to_owned(),
+        target: id.to_owned(),
+        decision: None,
+        source: "user".into(),
+        thread_id: None,
+        run_id: None,
+        detail: serde_json::Value::Null,
+    };
+    insert_audit(tx, &record).map(|_| ())
 }
 
 impl Store {
@@ -177,22 +191,7 @@ impl Store {
                     target_checkout = excluded.target_checkout",
                 params![task.id, text, next_run, secret, checkout],
             )?;
-            if let Some(actor) = audit_actor {
-                crate::insert_audit(
-                    tx,
-                    &crate::AuditRecord {
-                        actor: actor.to_owned(),
-                        action: "task.save".into(),
-                        target: task.id.clone(),
-                        decision: None,
-                        source: "user".into(),
-                        thread_id: None,
-                        run_id: None,
-                        detail: serde_json::Value::Null,
-                    },
-                )?;
-            }
-            Ok(())
+            audit_actor.map_or(Ok(()), |a| audit_task_row(tx, a, "task.save", &task.id))
         })
     }
 
@@ -345,22 +344,29 @@ impl Store {
     }
 
     pub fn delete_task(&self, id: &str) -> Result<()> {
+        self.delete_task_impl(id, None)
+    }
+
+    pub fn delete_task_audited(&self, id: &str, actor: &str) -> Result<()> {
+        self.delete_task_impl(id, Some(actor))
+    }
+
+    fn delete_task_impl(&self, id: &str, actor: Option<&str>) -> Result<()> {
         self.commit(|tx, _| {
-            let gone = tx.execute("DELETE FROM scheduled_tasks WHERE id = ?1", [id])?;
-            if gone == 0 {
+            if tx.execute("DELETE FROM scheduled_tasks WHERE id = ?1", [id])? == 0 {
                 return Err(CoreError::NotFound("scheduled task".into()));
             }
-            Ok(())
+            actor.map_or(Ok(()), |a| audit_task_row(tx, a, "task.delete", id))
         })
     }
 
-    pub fn set_task_token(&self, id: &str, digest: &str) -> Result<()> {
+    pub fn set_task_token_audited(&self, id: &str, digest: &str, actor: &str) -> Result<()> {
         self.commit(|tx, _| {
-            tx.execute(
-                "UPDATE scheduled_tasks SET token_sha256 = ?2 WHERE id = ?1",
-                params![id, digest],
-            )?;
-            Ok(())
+            let sql = "UPDATE scheduled_tasks SET token_sha256 = ?2 WHERE id = ?1";
+            if tx.execute(sql, params![id, digest])? == 0 {
+                return Err(CoreError::NotFound("scheduled task".into()));
+            }
+            audit_task_row(tx, actor, "task.rotate_token", id)
         })
     }
 
