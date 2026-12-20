@@ -91,9 +91,24 @@ test("an old refresh response cannot replace a newly selected period", async ({ 
   await expect(page.getByRole("button", { name: "Scan again" })).toBeEnabled();
 });
 
-test("a failed transport retains figures and offers a working retry at narrow width", async ({ page }) => {
+for (const stale of [false, true]) {
+  test(`a failed transport retains ${stale ? "stale" : "fresh"} figures and offers a working retry at narrow width`, async ({ page }) => {
+    await checkRetry(page, stale);
+  });
+}
+
+async function checkRetry(page: Page, stale: boolean) {
   await page.setViewportSize({ width: 390, height: 844 });
   writeHistory(404);
+  if (stale) {
+    // Age only the initial report. The retry receives the unmodified service response.
+    await page.route("**/api/usage?**", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), scanned_at: new Date(Date.now() - 25 * 3600_000).toISOString() } });
+    });
+  }
+  const data = page.locator(".usage-history .usage-data");
+  const total = data.getByRole("region", { name: "Totals" }).locator(".usage-reading-card b").first();
   await page.goto(`${service.page}#/usage`);
   const row = page.getByRole("row", { name: /freshness-model/ });
   await expect(row).toContainText("404");
@@ -102,11 +117,26 @@ test("a failed transport retains figures and offers a working retry at narrow wi
   await expect(page.getByRole("alert")).toContainText("Some sources didn’t answer");
   await expect(page.getByRole("alert")).toContainText("Measured tokens below are from the last good read");
   await expect(row).toContainText("404");
-  await expect(page.getByRole("region", { name: "Totals" }).locator(".usage-reading-card b").first()).toHaveCSS("opacity", "1");
+  await expect(data).toHaveCSS("opacity", stale ? "0.5" : "1");
+  await expect(total).toHaveCSS("opacity", "1");
   await page.screenshot({ path: test.info().outputPath("refresh-error-narrow.png") });
   await page.unroute("**/api/usage/refresh?**");
   writeHistory(505);
-  await page.getByRole("alert").getByRole("button", { name: "Retry" }).click();
+  const held = await holdRefresh(page);
+  try {
+    await page.getByRole("alert").getByRole("button", { name: "Retry" }).click();
+    await held.ready;
+    await expect(page.locator(".usage-history[data-refreshing]")).toBeVisible();
+    await expect(row).toContainText("404");
+    await expect(data).toHaveCSS("opacity", stale ? "0.5" : "1");
+    await page.screenshot({ path: test.info().outputPath("retry-pending.png"), animations: "disabled" });
+    await expect(total).toHaveCSS("opacity", stale ? "1" : "0.4");
+    await expect(data.locator(".usage-chart")).toHaveCSS("opacity", stale ? "1" : "0.4");
+  } finally {
+    await held.release();
+  }
   await expect(row).toContainText("505");
   await expect(page.getByRole("alert")).toHaveCount(0);
-});
+  await expect(data).toHaveCSS("opacity", "1");
+  await expect(total).toHaveCSS("opacity", "1");
+}
