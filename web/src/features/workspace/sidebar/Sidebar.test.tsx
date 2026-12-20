@@ -451,6 +451,7 @@ it("draws teammate-first rows and labels the flat conversation list Teammates", 
   render(<Sidebar route={{ name: "thread", id: row.id }} />);
   await flushMicrotasks();
   const link = screen.getByRole("link", { name: /Keep explicit notification choices/ });
+  expect(link).toHaveClass("teammate-row");
   expect(link.querySelector(".thread-row-name")).toHaveTextContent("Builder");
   expect(link.querySelector(".thread-row-title")).toHaveTextContent("Keep explicit notification choices");
   expect(link.querySelector(".row-rest time")).not.toBeNull();
@@ -467,10 +468,13 @@ it("draws teammate-first rows and labels the flat conversation list Teammates", 
 });
 it("uses the published teammate-first sidebar and narrow drawer values", () => {
   const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
-  expect(css).toMatch(/\.sidebar \.thread-row\s*\{[^}]*gap:\s*9px;[^}]*min-height:\s*46px;[^}]*padding:\s*7px 8px;[^}]*border-radius:\s*8px;/s);
-  expect(css).toMatch(/\.sidebar \.thread-row-body\s*\{[^}]*flex-direction:\s*column;/s);
-  expect(css).toMatch(/\.sidebar \.thread-row-name\s*\{[^}]*font-size:\s*13px;[^}]*font-weight:\s*550;/s);
-  expect(css).toMatch(/\.sidebar \.thread-row-title\s*\{[^}]*order:\s*2;[^}]*font-size:\s*12px;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row\s*\{[^}]*gap:\s*9px;[^}]*min-height:\s*46px;[^}]*padding:\s*7px 8px;[^}]*border-radius:\s*8px;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-body\s*\{[^}]*flex-direction:\s*column;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-name\s*\{[^}]*font-size:\s*13px;[^}]*font-weight:\s*550;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-title\s*\{[^}]*order:\s*2;[^}]*font-size:\s*12px;/s);
+  expect(css).toMatch(/@container teammate-row \(max-width: 200px\)\s*\{\s*\.sidebar \.teammate-row\s*\{\s*min-height:\s*28px;\s*padding-block:\s*4px;\s*\}\s*\.sidebar \.teammate-row \.thread-row-name\s*\{\s*display:\s*none;\s*\}/s);
+  expect(css).not.toMatch(/\.sidebar\s+\.thread-row\s*\{/);
+  expect(css).not.toMatch(/\.sidebar \.thread-row-title\s*\{/);
   expect(css).toMatch(/\.sidebar-slim \.sidebar-new-chat\s*\{\s*order:\s*1;\s*\}/s);
   expect(css).toMatch(/\.sidebar-slim \.sidebar-search-trigger\s*\{\s*order:\s*2;\s*\}/s);
   expect(css).toMatch(/\.shell\[data-nav-mode="drawer"\] \.sidebar\s*\{[^}]*max-width:\s*82%;[^}]*box-shadow:\s*16px 0 48px #0002;/s);

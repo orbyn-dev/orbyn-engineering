@@ -88,7 +88,7 @@
 .update-pill-failed > .nav-row { flex: 1; min-width: 0; }
 .update-pill-failed > .icon-btn { flex: none; }
 
-li[data-thread-item] { position: relative; }
+li[data-thread-item] { position: relative; container: teammate-row / inline-size; }
 .sb-bot-face {
   display: inline-flex;
   align-items: center;
@@ -360,22 +360,22 @@ li[data-thread-item] { position: relative; }
 }
 
 /* Teammate-first rows (ux-sidebar-expanded, #3811): [Avatar] Name + Timestamp, then a 1-line preview. */
-.sidebar .thread-row {
+.sidebar .teammate-row {
   gap: 9px;
   min-height: 46px;
   padding: 7px 8px;
   border-radius: 8px;
   color: var(--color-text);
 }
-.sidebar .thread-row .sb-bot-face { width: 28px; height: 28px; }
-.sidebar .thread-row-body {
+.sidebar .teammate-row .sb-bot-face { width: 28px; height: 28px; }
+.sidebar .teammate-row .thread-row-body {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
-.sidebar .thread-row-title {
+.sidebar .teammate-row .thread-row-title {
   order: 2;
   flex: none;
   min-width: 0;
@@ -385,7 +385,7 @@ li[data-thread-item] { position: relative; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sidebar .thread-row-name {
+.sidebar .teammate-row .thread-row-name {
   order: 1;
   overflow: hidden;
   color: var(--color-text);
@@ -395,8 +395,15 @@ li[data-thread-item] { position: relative; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sidebar .thread-row[aria-current="page"] .thread-row-name { font-weight: 650; }
-.sidebar .thread-row .row-trailing { align-self: flex-start; padding-top: 2px; }
+.sidebar .teammate-row[aria-current="page"] .thread-row-name { font-weight: 650; }
+.sidebar .teammate-row .row-trailing { align-self: flex-start; padding-top: 2px; }
+.sidebar .teammate-row:has(.row-woke, .row-pin) .thread-row-body { flex-basis: calc(100% - 37px); }
+.sidebar .teammate-row:has(.row-woke, .row-pin) .thread-row-title { flex-basis: auto; padding-block: 0; }
+/* A very narrow sidebar keeps one-line rows for the title. */
+@container teammate-row (max-width: 200px) {
+  .sidebar .teammate-row { min-height: 28px; padding-block: 4px; }
+  .sidebar .teammate-row .thread-row-name { display: none; }
+}
 /* Narrow drawer over the thread (ux-sidebar-calm-narrow, #3811). */
 .shell[data-nav-mode="drawer"] .sidebar {
   max-width: 82%;

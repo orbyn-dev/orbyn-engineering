@@ -455,7 +455,7 @@ export const ThreadRow = memo(function ThreadRow({
     >
       <a
         ref={rowEl}
-        className="thread-row"
+        className="thread-row teammate-row"
         title={details}
         aria-describedby={detailsId}
         data-unread={unread || undefined}
