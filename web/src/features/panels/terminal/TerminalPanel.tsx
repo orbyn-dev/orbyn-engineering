@@ -9,6 +9,7 @@ import { useUi } from "../../../product/state/ui";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { charactersOver, chipId, promptWithChips, terminalSelection } from "../../../product/composer/composerContext";
 import { Button } from "../../../ui/controls";
+import { terminalBrowser } from "./browser/terminalBrowser";
 import { terminalUrl } from "./terminalSocket";
 import { registerTerminal, terminalKey } from "./terminalControls";
 import { captureFocusReturn } from "../../../ui/focusReturn";
@@ -201,7 +202,8 @@ export function TerminalPanel({
         }),
       );
 
-      const socket = new WebSocket(terminalUrl(threadId, window.location, terminalId, observe), protocols);
+      const socket = new WebSocket(terminalUrl(threadId, window.location, terminalId, observe, !observe), protocols);
+      const browser = observe ? null : terminalBrowser(threadId, terminalId, () => !disposed && socket.readyState === WebSocket.OPEN);
       socket.binaryType = "arraybuffer";
       const encoder = new TextEncoder();
 
@@ -231,6 +233,8 @@ export function TerminalPanel({
         if (!disposed) setConnection("closed");
       };
       socket.onmessage = (message: MessageEvent<ArrayBuffer | string>) => {
+        if (disposed) return;
+        if (typeof message.data === "string" && browser?.(message.data)) return;
         terminal.write(typeof message.data === "string" ? message.data : new Uint8Array(message.data));
       };
       const input = terminal.onData((data) => {
