@@ -24,6 +24,9 @@
   width: 100%;
   min-width: 0;
 }
+.textgen-unified-error {
+  margin: -6px 0 12px;
+}
 .textgen-capability-pill {
   flex: none;
 }

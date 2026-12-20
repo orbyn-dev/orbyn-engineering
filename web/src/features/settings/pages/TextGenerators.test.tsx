@@ -281,6 +281,30 @@ describe("Settings › Threads › Text generators", () => {
     expect(stored()).toEqual({ claude: "haiku-5-5" });
   });
 
+  it("shows a visible alert beneath the unified picker when a save fails while Per-provider overrides is collapsed", async () => {
+    const user = userEvent.setup();
+    store({ codex: "gpt-5.2-codex" });
+    render(<TextGenerators />);
+
+    const toggle = await screen.findByRole("button", { name: "Per-provider overrides" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    const modelSelect = screen.getByRole("button", { name: "Text generator model" });
+    await user.click(modelSelect);
+    mock.fail("/api/settings/preferences", 1, 400, "invalid_input", "Codex does not list gpt-5.2-codex-max as a model.", "PUT");
+    await user.click(within(screen.getByRole("listbox", { name: "Text generator model" })).getByRole("option", { name: /GPT-5\.2 Codex Max/ }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toBeVisible();
+    expect(alert).toHaveTextContent("Codex does not list gpt-5.2-codex-max as a model.");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+
+    await user.click(toggle);
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    await waitFor(() => expect(listReads()).toBe(2));
+    expect(stored()).toEqual({ codex: "gpt-5.2-codex" });
+  });
+
   it("shows capability labels and disables pickers for unsupported providers while omitting them from the unified picker", async () => {
     const user = userEvent.setup();
     const baseFetch = vi.mocked(fetch).getMockImplementation();
