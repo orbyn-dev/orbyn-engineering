@@ -28,6 +28,7 @@ impl Core {
         let thread = match &task.thread_id {
             Some(thread) => {
                 let bound = self.task_thread(thread, &task.project_id)?;
+                self.store.check_task_checkout(task, &bound)?;
                 self.verify_scheduled_checkout(&bound).await?;
                 bound
             }
@@ -56,7 +57,7 @@ impl Core {
                 created
             }
         };
-        let queued = self.runs.enqueue_scheduled(&thread, prompt)?;
+        let queued = self.runs.enqueue_scheduled(task, &thread, prompt)?;
         Ok((thread.id, queued.id))
     }
 }

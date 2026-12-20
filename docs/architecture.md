@@ -3403,9 +3403,14 @@ mode unless the task saved its own `permission_mode`, and on the task's saved `m
 when set (otherwise the project default selection), and needs a trusted project at that moment. A failed firing records why and
 tries again at the next time. Changing a task by id replaces what it does and keeps
 what it earned: its history, pause, token and, unless replaced, signing secret. It
-stays in its project, and its thread must be in that project too. The transactions that save
-a binding and queue a prompt each recheck the thread's project, working directory,
-worktree path and branch against the validated thread. Before queueing into a linked worktree, the
+stays in its project, and its thread must be in that project too. Saving a task on a
+trusted project's existing thread pins its working directory and worktree identity
+(path, branch and base, or no worktree). Older tasks keep their previous behavior
+until explicitly edited. Pausing, resuming and clock claims preserve the pin.
+A changed or missing binding blocks firing and edits that keep the same thread.
+Choose another thread or clear the target to change it. The service compares the
+saved checkout before launch and checks the binding and trust again in the same
+transaction that queues the prompt. Before queueing into a linked worktree, the
 service verifies that the checkout exists, belongs to the project, is unlocked and
 on the saved branch, and contains the thread's working directory. Another thread's queued or
 running work in the checkout blocks the firing. Queue insertion checks occupancy

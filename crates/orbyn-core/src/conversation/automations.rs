@@ -284,21 +284,14 @@ impl Core {
         let after_run = self.after_run_for(&request, existing.as_ref())?;
         // Keep paused tasks paused and preserve the next slot on a name or prompt edit.
         let enabled = existing.as_ref().is_none_or(|task| task.enabled);
-        let unchanged = existing
+        let kept_next = existing
             .as_ref()
-            .is_some_and(|task| task.schedule == request.schedule);
-        let kept_next = unchanged
-            .then(|| {
-                existing
-                    .as_ref()
-                    .and_then(|task| task.next_run_at.as_deref())
-            })
-            .flatten()
+            .filter(|task| task.schedule == request.schedule)
+            .and_then(|task| task.next_run_at.as_deref())
             .and_then(parse_time);
-        let due = if kept_next.is_some() {
-            kept_next
-        } else {
-            next_run(&request.schedule, unix_now())?
+        let due = match kept_next {
+            Some(next) => Some(next),
+            None => next_run(&request.schedule, unix_now())?,
         };
         let next = due.filter(|_| enabled);
         let keeps_secret = existing.as_ref().is_some_and(|task| task.has_secret);
@@ -324,12 +317,19 @@ impl Core {
             last_status: existing
                 .as_ref()
                 .map_or_else(|| "never".to_owned(), |task| task.last_status.clone()),
-            created_at: existing.map_or_else(now, |task| task.created_at),
+            created_at: existing
+                .as_ref()
+                .map_or_else(now, |task| task.created_at.clone()),
             after_run,
         };
         self.audit_task(actor, "task.save", &task.id)?;
-        self.store
-            .save_task_with_target(&task, next, request.secret.as_deref(), bound.as_ref())?;
+        self.store.save_task_checked(
+            &task,
+            next,
+            request.secret.as_deref(),
+            bound.as_ref(),
+            existing.as_ref(),
+        )?;
         Ok(task)
     }
 
@@ -406,8 +406,8 @@ impl Core {
             None
         };
         task.next_run_at = next.and_then(rfc3339);
-        self.store.save_task(&task, next, None)?;
-        Ok(task)
+        // A pause or resume must not recreate a deleted task without its checkout.
+        self.store.set_task_enabled(&task, next)
     }
 
     pub fn delete_task(&self, id: &str, actor: &str) -> Result<()> {

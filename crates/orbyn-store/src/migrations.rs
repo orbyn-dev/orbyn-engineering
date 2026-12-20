@@ -160,7 +160,6 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (140, sql!("crew_planning/crew_workflows.sql")),
     (141, sql!("core/plugins_and_computer_grants.sql")),
-    // 142–153: stall asks (142), dispatch intents (143), store hardening/cascade/index (144–147), channel runs (148), claude cleanup (149), provenance (150), optional gates/repair proposals (151–152), decision dedup (153).
     (
         142,
         sql!("crew_planning/checkpoints/crew_checkpoint_requests_all_channel.sql"),
@@ -176,6 +175,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (151, sql!("crew_reality_optional_gates.sql")),
     (152, sql!("crew_maintenance_repair_proposals.sql")),
     (153, sql!("crew_decisions/crew_decision_task_seen.sql")),
+    (154, sql!("automations/scheduled_task_checkout.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
