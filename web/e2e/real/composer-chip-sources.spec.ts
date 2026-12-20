@@ -6,6 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { openPanelTab, send, settled, startProject, threadIdOf, toggleTerminal, type Service } from "./service";
+import { tabMenuAction } from "../support/workspacePanel";
 
 /**
  * B40: a review comment on a diff line, the file a reply revealed at its line, a
@@ -74,7 +75,7 @@ test("diff, file, terminal and page-element chips are sent as labelled blocks", 
   const patch = page.locator("[data-diff-file='notes.txt']");
   await expect(patch.locator(".d2 .l").first()).toBeVisible();
   await expect(patch.getByRole("button", { name: "Comment on line 2", exact: true })).toBeAttached();
-  await page.getByRole("button", { name: "Maximise panel", exact: true }).first().click();
+  await tabMenuAction(page, "Maximise panel");
   const viewOption = async (name: string) => {
     await page.getByRole("button", { name: "View options", exact: true }).click();
     await page.getByRole("menu", { name: "View options" }).getByRole("menuitemradio", { name }).click();
@@ -86,7 +87,7 @@ test("diff, file, terminal and page-element chips are sent as labelled blocks", 
   await page.getByRole("textbox", { name: "Review comment on notes.txt line 2" }).fill("Why change two?");
   await page.getByRole("button", { name: "Comment", exact: true }).click();
   await viewOption("Unified");
-  await page.getByRole("button", { name: "Restore", exact: true }).first().click();
+  await tabMenuAction(page, "Restore");
   await expect(chips(page).locator("li[data-kind=review]")).toContainText("notes.txt:2");
 
   // File: the link in the reply reveals line 3, and the open file joins the message there.

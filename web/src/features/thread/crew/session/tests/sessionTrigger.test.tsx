@@ -217,7 +217,8 @@ describe("ThreadView session panel trigger", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Show side panel" }));
     expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Maximise panel" }));
+    fireEvent.contextMenu(screen.getByRole("tab", { name: "Session" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Maximise panel" }));
     expect(useUi.getState().panelMaximized).toBe(true);
     await user.keyboard("{Escape}");
     await waitFor(() => expect(useUi.getState().panelOpen).toBe(false));

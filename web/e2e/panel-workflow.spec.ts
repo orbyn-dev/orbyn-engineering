@@ -179,7 +179,9 @@ for (const [platform, modifier, shortcut] of [["MacIntel", "Meta", "⌘D"], ["Wi
     await expect(panel(page).getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press(`${modifier}+Alt+Shift+b`);
     await expect(panel(page)).toHaveAttribute("data-maximized", "true");
-    await expect(panel(page).getByRole("button", { name: "Restore", exact: true })).toBeVisible();
+    await panel(page).getByRole("tab", { name: "Changes" }).click({ button: "right" });
+    await expect(page.getByRole("menuitem", { name: "Restore" })).toBeVisible();
+    await page.keyboard.press("Escape");
     await page.keyboard.press(`${modifier}+Alt+Shift+b`);
     await expect(panel(page)).not.toHaveAttribute("data-maximized", "true");
     await expect(panel(page).getByRole("separator", { name: "Resize panel" })).toBeVisible();

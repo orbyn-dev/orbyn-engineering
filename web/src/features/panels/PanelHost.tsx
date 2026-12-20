@@ -1,4 +1,4 @@
-import { Check, CloudOff, FolderOpen, ListChecks, Maximize2, Minimize2, MoreHorizontal, RefreshCw, X } from "lucide-react";
+import { Check, CloudOff, FolderOpen, ListChecks, Maximize2, Minimize2, RefreshCw, X } from "lucide-react";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { captureFocusReturn } from "../../ui/focusReturn";
@@ -491,35 +491,9 @@ export function PanelHost({
         plusOpen={plusMenu !== null}
         onTogglePlus={(rect) => setPlusMenu(plusMenu ? null : { x: rect.right - 200, y: rect.bottom + 4 })}
         endControls={
-          <>
-            {tab !== null && mode !== "sheet" ? (
-              <IconButton
-                label="Tab menu"
-                pressed={tabMenu !== null}
-                aria-haspopup="menu"
-                onClick={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  setTabMenu(tabMenu ? null : { x: rect.right - 200, y: rect.bottom + 4 });
-                }}
-              >
-                <MoreHorizontal size={14} aria-hidden />
-              </IconButton>
-            ) : null}
-            {mode === "sheet" ? (
-              <IconButton label="Close side panel" onClick={onReturn}>
-                <X size={14} aria-hidden />
-              </IconButton>
-            ) : (
-              <>
-                <IconButton label={maximized ? "Restore" : "Maximise panel"} onClick={onToggleMaximize}>
-                  {maximized ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
-                </IconButton>
-                <IconButton label="Close side panel" onClick={onReturn}>
-                  <X size={14} aria-hidden />
-                </IconButton>
-              </>
-            )}
-          </>
+          <IconButton label="Close side panel" onClick={onReturn}>
+            <X size={14} aria-hidden />
+          </IconButton>
         }
       />
       {tab !== null && isFileTab(tab) ? (

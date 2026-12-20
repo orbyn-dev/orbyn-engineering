@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openPanelTab, send, settled, startProject, type Service } from "./service";
+import { openTabMenu, tabMenuAction } from "../support/workspacePanel";
 
 /**
  * F70 / #1060: a multi-repository thread's file tab of ANOTHER repository, through a real `orbynd` and the real page.
@@ -228,7 +229,7 @@ test("a foreign tab's line comment, file chip and Copy path name its repository"
   await expect(fileChip).toHaveText(`${secondName}/README.md`);
 
   // Copy path is the file's absolute path: the thread's task folder, the repository's worktree folder, then the file.
-  await page.getByRole("button", { name: "Tab menu", exact: true }).click();
+  await openTabMenu(page);
   const copy = page.getByRole("menuitem", { name: "Copy path" });
   await expect(copy).toBeEnabled();
   await copy.click();
@@ -322,11 +323,11 @@ test("the primary repository's file tab names it, while an ordinary thread's tab
   const foreignGroup = await pickRepository(page, secondName, "second-only.txt");
   await openFile(foreignGroup, "README.md");
   // Give Changes and both same-named file tabs room outside the overflow menu.
-  await page.getByRole("button", { name: "Maximise panel", exact: true }).click();
+  await tabMenuAction(page, "Maximise panel");
   await expect(page.getByRole("tab", { name: `README.md (${secondName})`, exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: `README.md (${primaryName})`, exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Restore", exact: true }).click();
+  await tabMenuAction(page, "Restore");
 
   // An ordinary thread in the same project keeps the file tab it always had: the command palette opens its file as the
   // thread's own tab, named by the file alone, and there is no repository chooser because it works in one repository.
