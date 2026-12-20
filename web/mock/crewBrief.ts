@@ -1,6 +1,9 @@
 /** Mock of POST /api/crew/tasks and the Crew Next-Gen reads/actions for preview captures and tests. */
 import type { CrewTaskFromBrief } from "../src/generated/CrewTaskFromBrief.ts";
 import type { CrewTaskFromBriefDone } from "../src/generated/CrewTaskFromBriefDone.ts";
+import type { AlwaysOnState } from "../src/generated/AlwaysOnState.ts";
+import type { CrewContinuityState } from "../src/generated/CrewContinuityState.ts";
+import type { CrewWorkspacesState } from "../src/generated/CrewWorkspacesState.ts";
 import type { MockResponse } from "./api.ts";
 
 export interface CrewBriefMock {
@@ -56,6 +59,9 @@ export function createCrewNextgenMock(): CrewNextgenMock {
   let paused: Array<Record<string, unknown>> = [];
   let features: Array<Record<string, unknown>> = [];
   let realityRuns: Array<Record<string, unknown>> = [];
+  let continuity: CrewContinuityState = { projectId: "p-app", checkpoints: [], activeHolds: [], policies: [] };
+  let workspaces: CrewWorkspacesState = { projectId: "p-app", workspaces: [], grants: [], takeovers: [] };
+  let alwaysOn: AlwaysOnState = { projectId: "p-app", observations: [], runnerLeases: [] };
   const reset = (next: string) => {
     scenario = next;
     const chain = (id: string, name: string, triggerKind: string, actionKind: string, requiresApproval: boolean, nextRoutineId?: string) => ({
@@ -70,7 +76,7 @@ export function createCrewNextgenMock(): CrewNextgenMock {
       feature("feat-prefs", "preferences-persist", "Preferences survive restart", "verified", { boundDecisionIds: ["dec-theme"], boundCheckIds: ["chk-pref"], boundPaths: ["src/theme.ts"], verifiedRevision: "a41c9e2", evidenceUri: "artifact://prefs-a41c9e2" }),
       feature("feat-format", "new-format", "New format not checked", "at_risk", { boundPaths: ["export/csv.ts"], lastCheckedAt: NG_NOW }),
       feature("feat-fixture", "previous-fixture", "Previous fixture changed", "invalidated", { repairAttemptsForRev: 1, boundDesignFrames: ["crew-reality-compare"] }),
-      feature("feat-smoke", "smoke-test", "Smoke test passed", "restored", { boundCheckIds: ["chk-smoke"], boundDecisionIds: ["dec-theme"], verifiedRevision: "a41c9e2", evidenceUri: "artifact://smoke-a41c9e2", watcherEnabled: false }),
+      feature("feat-smoke", "smoke-test", "Smoke test passed", "restored", { boundCheckIds: ["chk-smoke"], boundDecisionIds: ["dec-theme"], verifiedRevision: "a41c9e2", evidenceUri: "artifact://smoke-a41c9e2", watcherEnabled: next === "crew-nextgen-receipts" }),
     ];
     const candidate = (runId: string, id: string, label: string, branch: string, passed: boolean, extra: Record<string, unknown> = {}) => ({
       id, runId, projectId: "p-app", label, worktreeBranch: branch, status: passed ? "passed" : "queued", functionalPassed: passed, existingTestsPassed: passed, migrationCompatible: passed, securityPassed: passed, latencyP95Ms: passed ? 42 : undefined, memoryPeakMb: passed ? 96 : undefined, metrics: {}, createdAt: NG_NOW, updatedAt: NG_NOW, ...extra,
@@ -86,6 +92,11 @@ export function createCrewNextgenMock(): CrewNextgenMock {
         candidate(runId, runId + "-b", "Hash index", "reality/hash", !proposed, { latencyP95Ms: proposed ? undefined : 55, memoryPeakMb: proposed ? undefined : 128, offlineCompatible: proposed ? undefined : true }),
       ],
     }];
+    continuity = { projectId: "p-app", checkpoints: [{
+      id: "ckpt-restart", projectId: "p-app", runId: "run-compared", botId: "builder", objective: "Export invoices", completedSteps: ["unit tests"], changedFiles: ["src/export.ts"], assumptions: [], remainingTasks: ["open PR"], verifiedEvidence: ["48/48 tests"], replaySafety: "after_accept", interruptionReason: "Builder paused after a provider disconnect", status: "paused_for_owner", createdAt: NG_NOW, updatedAt: NG_NOW,
+    }], activeHolds: [], policies: [{ projectId: "p-app", botId: "builder", mode: "strict", orderedTargets: [], requireCapabilityParity: true, updatedBy: "person", updatedAt: NG_NOW }] };
+    workspaces = { projectId: "p-app", workspaces: [{ id: "ws-1", projectId: "p-app", runId: "run-compared", role: "frontend", worktreePath: "wt/invoice-export", status: "active", createdAt: NG_NOW }], grants: [{ id: "gr-1", projectId: "p-app", role: "reviewer", appId: "wt/invoice-ro", scope: "read", expiresAt: "42m left", grantedBy: "person", createdAt: NG_NOW }], takeovers: [{ workspaceId: "ws-1", active: false, epoch: 7 as unknown as bigint, secretInDom: false }] };
+    alwaysOn = { projectId: "p-app", observations: [{ id: "obs-1", projectId: "p-app", kind: "design_drift", sourceKey: "orbyn-designs:crew-activity-receipts", revision: "e7d03bb", dedupKey: "design-drift:receipts", summary: "Frames changed after review", affectedDecisionIds: ["dec-theme"], status: "open", firstSeenAt: NG_NOW, lastSeenAt: NG_NOW }], runnerLeases: [{ projectId: "p-app", jobKey: "step-watch", ownerHost: "laptop-mac", acquiredAt: NG_NOW, expiresAt: "2026-11-07T16:00:00Z", stuckDeadlineAt: "2026-11-07T16:30:00Z" }] };
   };
   const briefing = () => ({
     projectId: "p-app",
@@ -173,6 +184,9 @@ export function createCrewNextgenMock(): CrewNextgenMock {
       }
       if (action === "cancel" && method === "POST") { run.status = "cancelled"; run.updatedAt = NG_NOW; return ok(run); }
     }
+    if (head === "continuity" && !id && method === "GET") return ok(continuity);
+    if (head === "workspaces" && !id && method === "GET") return ok(workspaces);
+    if (head === "always-on" && !id && method === "GET") return ok(alwaysOn);
     return null;
   };
   return { handle, reset };

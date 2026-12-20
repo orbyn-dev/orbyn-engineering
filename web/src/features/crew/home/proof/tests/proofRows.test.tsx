@@ -342,9 +342,7 @@ describe("S4 proof row surfaces", () => {
 
   it("keeps the Run proof block when the ledger has nothing, and opens the proof link from While you were away", async () => {
     vi.spyOn(nextgenApi, "getBriefing").mockResolvedValue({ ...sampleBriefing, verifiedOutcomes: [], unresolvedBlockers: [], decisionsNeedingAttention: [], pausedCheckpoints: [], discoveredRegressions: [], recommendedNextActions: [], routines: [] });
-    const user = userEvent.setup();
     render(<ProjectReturnBriefing projectId="p-app" proofRows={rows().slice(0, 1)} />);
-    await user.click(screen.getByText("While you were away"));
     await screen.findByRole("group", { name: "Run proof" });
     expect(screen.getByText("Verified outcomes")).toBeVisible();
     expect(screen.getByRole("link", { name: "Open proof" })).toHaveAttribute("href", "#/pulls/p-app/142?run=1");
@@ -366,7 +364,7 @@ describe("S4 proof row surfaces", () => {
     );
     const activityList = screen.getByRole("list", { name: "Run proof" });
     expect(within(activityList).getAllByRole("listitem")).toHaveLength(2);
-    await user.click(screen.getByText("While you were away"));
+    await user.click(await screen.findByRole("button", { name: "Review while you were away" }));
     const briefing = await screen.findByRole("group", { name: "Run proof" });
     expect(within(briefing).getByText("Verified outcomes")).toBeVisible();
     expect(within(briefing).getByText("Stale receipt")).toBeVisible();

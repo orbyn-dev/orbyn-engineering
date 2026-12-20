@@ -170,6 +170,7 @@ export type Scenario =
   /** Crew Next-Gen: briefing/routines, compared or proposed Reality runs, feature health and the repair proposal Inbox row. */
   | "crew-nextgen"
   | "crew-nextgen-proposed"
+  | "crew-nextgen-receipts"
   | `providers${"" | `-${string}`}`;
 
 export type Subscriber = (event: WireThreadEvent) => void;

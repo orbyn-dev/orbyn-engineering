@@ -552,15 +552,9 @@ it("clears a failed write after the project record reload succeeds", async () =>
   expect(await screen.findByText("Workspace theme persistence")).toBeVisible();
 });
 
-it("loads the briefing only on expansion and drops it on collapse", async () => {
-  const user = userEvent.setup();
+it("loads the While you were away destination on mount", async () => {
   const read = vi.spyOn(client, "request").mockResolvedValue(sampleBriefing);
   render(<ProjectReturnBriefing projectId="p1" />);
-  expect(read).not.toHaveBeenCalled();
-  const summary = screen.getByText("While you were away");
-  await user.click(summary);
   expect(await screen.findByRole("region", { name: "Return Briefing" })).toBeVisible();
   expect(read).toHaveBeenCalledExactlyOnceWith("GET", "/api/crew/projects/p1/briefing", undefined, expect.any(AbortSignal));
-  await user.click(summary);
-  await waitFor(() => expect(screen.queryByText("Return Briefing")).toBeNull());
 });

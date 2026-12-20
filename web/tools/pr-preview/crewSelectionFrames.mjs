@@ -11,7 +11,7 @@ export const crewSelectionFrames = {
   "crew-return-briefing": {
     route: "#/crew/activity?project=p-app",
     scenario: "crew",
-    steps: openSummary("While you were away"),
+    steps: openDestination("Review while you were away"),
   },
   "crew-reality-compare": {
     route: "#/crew/activity?project=p-app",
@@ -27,7 +27,7 @@ export const crewSelectionFrames = {
     route: "#/crew/activity?project=p-app",
     scenario: "crew",
     steps: [
-      ...openSummary("While you were away"),
+      ...openDestination("Review while you were away"),
       { do: "click", role: "button", name: "Approve next step" },
       { do: "wait", ms: 600 },
     ],
