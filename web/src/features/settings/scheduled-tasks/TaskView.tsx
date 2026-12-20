@@ -6,9 +6,10 @@ import { serviceUrl } from "../api";
 import type { PermissionMode, ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from "../../../api/types";
 import { dayStamp, tookWords, weekdayStamp } from "../../../lib/format";
 import { cadence, nextFiring } from "./scheduleTime";
+import { AWAKE, topics, useRefreshOn } from "../../../lib/dataRefresh";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { ScheduleScope } from "./ScheduleScope";
-import { useConnectionKind } from "../../../product/state/connection";
+import { connectionKind, useConnection, useConnectionKind } from "../../../product/state/connection";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
@@ -74,8 +75,19 @@ function RunRow({ run, now }: { run: TaskRun; now: number }) {
   );
 }
 
+/** Only the mounted tab reads again. Use reload so a failed recovery offers Retry instead of silently keeping stale history. */
+function useHistoryRefresh(reload: () => Promise<void>) {
+  useRefreshOn(topics(AWAKE), () => {
+    if (!connectionKind(useConnection.getState())) return reload();
+  });
+  useEffect(() => useConnection.subscribe((next, previous) => {
+    if (connectionKind(previous) && !connectionKind(next)) void reload();
+  }), [reload]);
+}
+
 function Runs({ task }: { task: ScheduledTask }) {
   const runs = useAsync(`task-runs:${task.id}`, (signal) => api.taskRuns(task.id, signal), { keep: true });
+  useHistoryRefresh(runs.reload);
   if (runs.status === "loading") return <Loading label="Loading runs" rows={3} />;
   if (runs.status === "error") {
     return (
@@ -123,6 +135,7 @@ function DeliveryRow({ delivery }: { delivery: WebhookDelivery }) {
 function Deliveries({ task }: { task: ScheduledTask }) {
   const address = useAsync(`webhook:${task.id}`, (signal) => api.taskWebhook(task.id, signal), { keep: true });
   const deliveries = useAsync(`deliveries:${task.id}`, (signal) => api.taskDeliveries(task.id, signal), { keep: true });
+  useHistoryRefresh(deliveries.reload);
   if (deliveries.status === "loading") return <Loading label="Loading deliveries" rows={3} />;
   if (deliveries.status === "error") {
     return (
