@@ -27,7 +27,7 @@ export interface PopoverOptions {
    * goes to the next stop's `focus()`, Shift+Tab to the previous one's. Tab past the last stop and
    * Shift+Tab before the first close it by the usual rule. Focus in no stop follows `kind`.
    */
-  stops?: readonly PopoverStop[];
+  stops?: readonly PopoverStop[] | (() => readonly PopoverStop[]);
   /** Hides it. Focus has already moved; this runs once per opening. */
   onClose(): void;
   /** What a window or viewport resize does. By default the popover closes and returns focus; an owner that
@@ -150,7 +150,7 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
     const inRoot = (target: EventTarget | null) => target instanceof Node && !!root.current?.contains(target);
     const inTrigger = (target: EventTarget | null) => target instanceof Node && !!latest.current.trigger?.()?.contains(target);
     const onKeyDown = (event: KeyboardEvent) => {
-      const { stops, kind: mode } = latest.current;
+      const { stops: configuredStops, kind: mode } = latest.current;
       const close = dismiss;
       const target = event.target;
       const element = root.current;
@@ -167,6 +167,7 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
         return;
       }
       if (event.key !== "Tab") return;
+      const stops = typeof configuredStops === "function" ? configuredStops() : configuredStops;
       const index = stops?.findIndex((entry) => target instanceof Node && !!entry.root.current?.contains(target)) ?? -1;
       if (stops && index >= 0) {
         const next = stops[index + (event.shiftKey ? -1 : 1)];

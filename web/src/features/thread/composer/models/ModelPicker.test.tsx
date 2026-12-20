@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api } from "../../../../api/client";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
 import { setEngineHostApi } from "../../../enginehost";
 import { ModelPickerTrigger } from "./ModelPicker";
@@ -85,13 +86,45 @@ it("Shift+Tab from the chips goes to the search field, and from the search field
   expect(screen.getByRole("button", { name: "Before" })).toHaveFocus();
 });
 
-it("Tab goes search field to the chips, and from the chips closes past the trigger", async () => {
+it("Tab reaches the chips and available Recheck actions before closing past the trigger", async () => {
   const { user, chip, search } = await openWithNeighbours();
   expect(search).toHaveFocus();
   await user.keyboard("{Tab}");
   expect(chip).toHaveFocus();
+  const recheck = await screen.findByRole("button", { name: "Recheck Codex" });
+  await user.keyboard("{Tab}");
+  expect(recheck).toHaveFocus();
   await user.keyboard("{Tab}");
   expect(screen.getByRole("button", { name: "After" })).toHaveFocus();
+});
+
+it.each(["success", "failure"])("keeps keyboard focus in the picker during Recheck and after %s", async (outcome) => {
+  const { user, chip, search } = await openWithNeighbours();
+  const recheck = await screen.findByRole("button", { name: "Recheck Codex" });
+  const record = await api.readiness("codex");
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  const probe = vi.spyOn(api, "readiness").mockImplementationOnce(async () => {
+    await pending;
+    if (outcome === "failure") throw new Error("Offline");
+    return { ...record, first_failing_step: undefined, actions: [], stages: record.stages.map(({ step }) => ({ step, status: "ready" })) };
+  });
+  try {
+    await user.keyboard("{Tab}{Tab}");
+    expect(recheck).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(recheck).toBeDisabled();
+    expect(search).toHaveFocus();
+    await user.tab();
+    expect(chip).toHaveFocus();
+    finish();
+    if (outcome === "success") await waitFor(() => expect(recheck).not.toBeInTheDocument());
+    else await waitFor(() => expect(recheck).toBeEnabled());
+    expect(chip).toHaveFocus();
+  } finally {
+    finish();
+    probe.mockRestore();
+  }
 });
 
 it("Escape closes from the chips and returns focus to the trigger", async () => {
