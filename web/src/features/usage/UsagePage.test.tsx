@@ -470,7 +470,7 @@ for (const used of [62, 100]) {
   it(`usage-limits-unreported: keeps the full Claude Code line collapsed under Other providers with Codex at ${used}%`, async () => {
     server.setLimits(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] }, { engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: used })] }]));
     await openLimits();
-    expect(within(await expandOtherProviders(1)).getByText(/Claude doesn\u2019t report one\. Usage is on the Usage tab\./)).toBeVisible();
+    expect(within(await expandOtherProviders(1)).getByText(/Claude doesn\u2019t report a limit\. See Tokens for usage\./)).toBeVisible();
   });
 }
 
