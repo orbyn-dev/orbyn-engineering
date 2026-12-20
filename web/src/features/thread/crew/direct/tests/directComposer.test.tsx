@@ -123,6 +123,7 @@ afterEach(() => {
 });
 
 function setup(props: Partial<DirectComposerProps> = {}) {
+  const user = userEvent.setup();
   const onStop = vi.fn();
   const onRefreshBots = vi.fn();
   const onSent = vi.fn();
@@ -142,15 +143,14 @@ function setup(props: Partial<DirectComposerProps> = {}) {
       {...props}
     />,
   );
-  return { ...view, onStop, onRefreshBots, onSent };
+  return { ...view, user, onStop, onRefreshBots, onSent };
 }
 
 const textbox = () => screen.getByRole("textbox") as HTMLTextAreaElement;
 
 describe("DirectComposer", () => {
   it("shows the recipient before typing and keeps independent drafts per route", async () => {
-    const user = userEvent.setup();
-    const { onSent } = setup();
+    const { user, onSent } = setup();
     expect(screen.getByRole("radio", { name: "Message U2 directly" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("radio", { name: "Ask Chief about U2" })).toHaveAttribute("aria-checked", "false");
     expect(screen.getByText("Sends once to U2; no Chief turn.")).toBeInTheDocument();
@@ -172,9 +172,45 @@ describe("DirectComposer", () => {
     expect(onSent).not.toHaveBeenCalled();
   });
 
+  it("tabs once through the recipient group and routes keyboard drafts only to the selected recipient", async () => {
+    const { user } = setup();
+    const direct = screen.getByRole("radio", { name: "Message U2 directly" });
+    const chief = screen.getByRole("radio", { name: "Ask Chief about U2" });
+    await user.tab();
+    expect(direct).toHaveFocus();
+    await user.tab();
+    expect(chief).not.toHaveFocus();
+    await user.type(textbox(), "bot only");
+    direct.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(chief).toHaveFocus();
+    expect(chief).toBeChecked();
+    expect(direct).not.toBeChecked();
+    expect(screen.getByRole("group", { name: "Ask Chief about U2" })).toBeVisible();
+    expect(textbox()).toHaveValue("");
+    await user.type(textbox(), "chief only{Enter}");
+    expect(useUi.getState().drafts.lead).toBe("chief only");
+    expect(posts).toHaveLength(0);
+    chief.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(direct).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(chief).toHaveFocus();
+    await user.keyboard("{ArrowLeft}");
+    expect(direct).toHaveFocus();
+    expect(direct).toBeChecked();
+    expect(screen.getByRole("group", { name: "Direct message to U2" })).toBeVisible();
+    expect(textbox()).toHaveValue("bot only");
+    expect(posts).toHaveLength(0);
+    await user.click(textbox());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toMatchObject({ text: "bot only", action: "send" });
+    expect(useUi.getState().drafts.lead).toBe("chief only");
+  });
+
   it("sends one direct message with a durable client id, clears the draft and reports the real acknowledgment", async () => {
-    const user = userEvent.setup();
-    const { onSent, onRefreshBots } = setup();
+    const { user, onSent, onRefreshBots } = setup();
     await user.type(textbox(), "hello U2");
     await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -191,8 +227,7 @@ describe("DirectComposer", () => {
   });
 
   it("offers Steer with explicit Queue and Stop while running; Enter matches the visible primary and Stop only targets U2", async () => {
-    const user = userEvent.setup();
-    const { onStop } = setup({ botState: "executing", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
+    const { user, onStop } = setup({ botState: "executing", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
     expect(screen.getByRole("button", { name: "Steer U2" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Queue for U2" })).toBeInTheDocument();
     expect(screen.getByText("Enter: Steer U2 · Queue explicit · Stop separate")).toBeInTheDocument();
@@ -215,9 +250,8 @@ describe("DirectComposer", () => {
   });
 
   it("restores a failed draft when it is still empty and shows the decline with a same-id Retry", async () => {
-    const user = userEvent.setup();
     postHandler = (body) => json({ message: messageFor(body, "declined", "This bot is paused."), replayed: false, delegated_bots: [] });
-    setup();
+    const { user } = setup();
     await user.type(textbox(), "restore me");
     await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(screen.getByText("Declined · This bot is paused.")).toBeInTheDocument());
@@ -236,10 +270,9 @@ describe("DirectComposer", () => {
   });
 
   it("treats a declined dispatch failure as Not started while keeping a same-id Retry for the retained draft", async () => {
-    const user = userEvent.setup();
     const reason = "The message was not dispatched: The bot session could not be reached.";
     postHandler = (body) => json({ message: messageFor(body, "declined", reason), replayed: false, delegated_bots: [] });
-    setup();
+    const { user } = setup();
     await user.type(textbox(), "start this turn");
     await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(screen.getByText("Not started")).toBeInTheDocument());
@@ -258,13 +291,12 @@ describe("DirectComposer", () => {
   });
 
   it("uses the service reason_code for a declined failure and keeps the same-id Retry", async () => {
-    const user = userEvent.setup();
     const reason = "The message was not dispatched: The bot session could not be reached.";
     postHandler = (body) => {
       const message = { ...messageFor(body, "declined", reason), reason_code: "not_dispatched" };
       return json({ message, replayed: false, delegated_bots: [] });
     };
-    setup();
+    const { user } = setup();
     await user.type(textbox(), "code says not started");
     await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(screen.getByText("Not started")).toBeInTheDocument());
@@ -279,13 +311,12 @@ describe("DirectComposer", () => {
   });
 
   it("keeps newer text typed while a send fails and retains the failed text for retry", async () => {
-    const user = userEvent.setup();
     let release: ((response: Response) => void) | null = null;
     postHandler = (body) => new Promise<Response>((resolve) => {
       release = (response) => resolve(response);
       void body;
     });
-    setup();
+    const { user } = setup();
     await user.type(textbox(), "first message");
     await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -300,9 +331,8 @@ describe("DirectComposer", () => {
   });
 
   it("marks an unanswered request uncertain and retries under the same client id", async () => {
-    const user = userEvent.setup();
     postHandler = () => Promise.reject(new TypeError("Failed to fetch"));
-    setup();
+    const { user } = setup();
     await user.type(textbox(), "did you get this?");
     await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(screen.getByText(/Retrying uses the same message id/)).toBeInTheDocument());
@@ -319,9 +349,8 @@ describe("DirectComposer", () => {
   });
 
   it("marks a server uncertain ack and offers Send again with a fresh id", async () => {
-    const user = userEvent.setup();
     postHandler = (body) => json({ message: messageFor(body, "uncertain", "run admission failed"), replayed: false, delegated_bots: [] });
-    setup();
+    const { user } = setup();
     await user.type(textbox(), "maybe delivered");
     await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(screen.getByText("Uncertain")).toBeInTheDocument());
@@ -335,8 +364,7 @@ describe("DirectComposer", () => {
   });
 
   it("asks the Chief by carrying an addressed draft and citation into the Chief composer, leaving the bot draft alone", async () => {
-    const user = userEvent.setup();
-    const { onSent } = setup({ botState: "executing", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
+    const { user, onSent } = setup({ botState: "executing", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
     await user.click(screen.getByRole("radio", { name: "Message U2 directly" }));
     await user.type(textbox(), "direct draft stays");
     await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
@@ -360,8 +388,7 @@ describe("DirectComposer", () => {
   });
 
   it("keeps a retired session read-only and offers only Ask Chief about history", async () => {
-    const user = userEvent.setup();
-    setup({ botState: "retired", hasSession: true });
+    const { user } = setup({ botState: "retired", hasSession: true });
     expect(screen.getByText(/Retired · read-only/)).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: "Stop U2" })).toBeNull();
@@ -374,8 +401,7 @@ describe("DirectComposer", () => {
 
   it("keeps the draft and disables sending while offline", async () => {
     useConnection.setState({ offline: true });
-    const user = userEvent.setup();
-    setup();
+    const { user } = setup();
     expect(screen.getByRole("status")).toHaveTextContent("Offline · your message stays in this draft and is not rerouted.");
     expect(screen.getByRole("button", { name: "Send to U2" })).toBeDisabled();
     expect(textbox()).toBeDisabled();
@@ -389,8 +415,7 @@ describe("DirectComposer", () => {
   });
 
   it("continues a paused session instead of offering a send the backend declines", async () => {
-    const user = userEvent.setup();
-    setup({ botState: "paused", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
+    const { user } = setup({ botState: "paused", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
     expect(screen.getByRole("button", { name: "Continue U2" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Steer U2" })).toBeNull();
     expect(textbox()).toHaveAccessibleName("Continue U2");
@@ -402,13 +427,12 @@ describe("DirectComposer", () => {
   });
 
   it("restores a persisted draft after a simulated page reload and keeps the two recipients isolated", async () => {
-    const user = userEvent.setup();
-    const view = setup();
+    const { user, unmount } = setup();
     await user.type(textbox(), "focus the dialog after reload");
     const key = "p1|lead|direct|U2|no-session|no-attempt";
     expect(JSON.parse(window.localStorage.getItem(DIRECT_DRAFT_STORE_KEY) ?? "null")).toMatchObject({ v: 1, d: { [key]: "focus the dialog after reload" } });
 
-    view.unmount();
+    unmount();
     // Emulate a reload: memory is cleared and the stored table is read again.
     reloadDirectStoreForTest();
     setup();
@@ -432,8 +456,7 @@ describe("DirectComposer", () => {
     const draftKey = "p1|lead|direct|U2|no-session|no-attempt";
 
     it("shows the quote chip beside existing text, removes only the quote and never sends", async () => {
-      const user = userEvent.setup();
-      setup();
+      const { user } = setup();
       await user.type(textbox(), "Focus the dialog when it opens.");
       act(() => setDirectQuote(quoteKey, quote));
       expect(screen.getByText(quoteChipHeader(quote))).toBeInTheDocument();
@@ -449,8 +472,7 @@ describe("DirectComposer", () => {
     });
 
     it("sends the quote above the preserved text only when Send is pressed, then clears both", async () => {
-      const user = userEvent.setup();
-      const { onSent } = setup();
+      const { user, onSent } = setup();
       await user.type(textbox(), "Focus the dialog when it opens.");
       act(() => setDirectQuote(quoteKey, quote));
       expect(posts).toHaveLength(0);
@@ -466,8 +488,7 @@ describe("DirectComposer", () => {
     });
 
     it("allows an explicit Send of a quote with no typed text", async () => {
-      const user = userEvent.setup();
-      setup();
+      const { user } = setup();
       act(() => setDirectQuote(quoteKey, quote));
       expect(screen.getByRole("button", { name: "Send to U2" })).toBeEnabled();
       await user.click(screen.getByRole("button", { name: "Send to U2" }));
@@ -477,7 +498,6 @@ describe("DirectComposer", () => {
     });
 
     it("keeps quotes separated per bot and per recipient and leaves the Chief draft alone", async () => {
-      const user = userEvent.setup();
       const u3Quote: DirectQuote = { ...quote, authorId: "U3", authorName: "U3", authorRole: "Reviewer", text: "The review is clean." };
       const chiefRouteQuote: DirectQuote = { ...quote, authorId: "chief", authorName: "Chief of Staff", authorRole: null, text: "Chief route text." };
       act(() => {
@@ -487,7 +507,7 @@ describe("DirectComposer", () => {
       });
       useComposerChips.setState({ chips: { lead: [{ id: "c1", kind: "citation", threadId: "lead", text: "Chief citation stays" }] } });
       useUi.setState({ drafts: { lead: "Chief draft stays" } });
-      setup();
+      const { user } = setup();
       await user.type(textbox(), "U2 direct text");
       expect(screen.getByText(quoteChipHeader(quote))).toBeInTheDocument();
       expect(screen.queryByText(quoteChipHeader(u3Quote))).toBeNull();
@@ -509,8 +529,7 @@ describe("DirectComposer", () => {
     });
 
     it("persists the quote beside the typed draft across a reload", async () => {
-      const user = userEvent.setup();
-      const view = setup();
+      const { user, unmount } = setup();
       await user.type(textbox(), "keep my text after reload");
       act(() => setDirectQuote(quoteKey, quote));
       expect(JSON.parse(window.localStorage.getItem(DIRECT_DRAFT_STORE_KEY) ?? "null")).toMatchObject({
@@ -518,7 +537,7 @@ describe("DirectComposer", () => {
         d: { [draftKey]: "keep my text after reload" },
         q: { [quoteKey]: quote },
       });
-      view.unmount();
+      unmount();
       reloadDirectStoreForTest();
       setup();
       expect(textbox().value).toBe("keep my text after reload");
@@ -528,9 +547,8 @@ describe("DirectComposer", () => {
     });
 
     it("restores typed text and keeps the chip on a failed quoted send, and Retry sends the same prompt", async () => {
-      const user = userEvent.setup();
       postHandler = (body) => json({ message: messageFor(body, "declined", "This bot is paused."), replayed: false, delegated_bots: [] });
-      setup();
+      const { user } = setup();
       await user.type(textbox(), "retry this with the quote");
       act(() => setDirectQuote(quoteKey, quote));
       await user.click(screen.getByRole("button", { name: "Send to U2" }));

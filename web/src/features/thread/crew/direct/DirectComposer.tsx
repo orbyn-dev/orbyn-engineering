@@ -411,7 +411,7 @@ export function DirectComposer({
   }, [botId, deliveries, failureStoreKey, offline, onRefreshBots, queueBusy, threadId]);
 
   return (
-    <div className="crew-direct-composer" role="group" aria-label={"Direct message to " + botName}>
+    <div className="crew-direct-composer" role="group" aria-label={chief ? ariaLabel : "Direct message to " + botName}>
       <DirectRecipientSwitch recipient={recipient} botName={botName} onSelect={setRecipient} />
       {directReadOnly ? (
         <div className="crew-direct-readonly" role="note">
