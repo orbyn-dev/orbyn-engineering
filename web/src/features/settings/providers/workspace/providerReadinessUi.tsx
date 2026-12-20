@@ -7,7 +7,7 @@ import type { ReadinessStep } from "../../../../generated/ReadinessStep";
 import { ProviderLogo } from "../../../../product/ui/ProviderLogo";
 import { StatusPill, type StatusPillTone } from "../../../../ui/native";
 import {
-  STEP_LABELS, readinessStagePlan, shortenHome, stageOf, type ReadinessRecord, type StatusTone,
+  STEP_LABELS, familyOf, readinessStagePlan, shortenHome, stageOf, type ReadinessRecord, type StatusTone,
 } from "./providerWorkspaceData";
 
 export const pillTone = (tone: StatusTone): StatusPillTone =>
@@ -78,6 +78,7 @@ function readyDetail(step: ReadinessStep, engine: EngineStatus, record: Readines
     case "runtime_reachable":
       return "The installed runtime reported no problem.";
     case "authenticated":
+      if (familyOf(engine) === "deepseek") return record.account ? `Connected · ${record.account}.` : "Connected.";
       if (record.account) return `Signed in as ${record.account}.`;
       return engine.auth === "not_applicable" ? "Sign-in is not required for this adapter." : "Signed in.";
     case "model_available": {
@@ -96,6 +97,10 @@ function readyDetail(step: ReadinessStep, engine: EngineStatus, record: Readines
 export function stageDetail(stage: ReadinessStage, engine: EngineStatus, record: ReadinessRecord, models: EngineModels | null): string {
   if (stage.status === "ready") return `Passed · ${readyDetail(stage.step, engine, record, models)}`;
   const detail = stage.detail?.trim();
+  if (stage.step === "authenticated" && stage.status === "failed" && familyOf(engine) === "deepseek"
+    && (!detail || detail === "The engine is signed out.")) {
+    return "Failed · Check your API key in Connections.";
+  }
   if (detail) return `${stageWord[stage.status]} · ${detail}`;
   return stage.status === "not_checked" ? "Not checked." : `${stageWord[stage.status]}.`;
 }
@@ -165,7 +170,7 @@ export function RoleCapabilities({ engine, record, ready, limited }: {
     const all = ROLE_ITEMS.every(([, key]) => caps[key]);
     const first = record?.first_failing_step;
     if (limited) fit = { tone: "wait", label: all ? "Declared · not verified" : "Role limited" };
-    else if (!ready) fit = { tone: "wait", label: first === "authenticated" ? "Crew unavailable until sign-in" : "Crew unavailable" };
+    else if (!ready) fit = { tone: "wait", label: first === "authenticated" && familyOf(engine) !== "deepseek" ? "Crew unavailable until sign-in" : "Crew unavailable" };
     else if (all) fit = { tone: "good", label: "Chat · Chief · Crew roles" };
     else fit = { tone: "wait", label: "Chat works · role limited" };
   }

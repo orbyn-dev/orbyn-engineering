@@ -237,7 +237,7 @@ function Notice({ item }: { item: NoticeItem }) {
         {!record && !quota && item.code && !preparation && !resendable && !item.signIn ? <Pill>{item.code}</Pill> : null}
         {!record && copy.bundledSignIn ? (
           <div className="notice-actions">
-            <Button small tone="primary" onClick={() => navigate({ name: "settings", section: "providers" })}>Open connection settings</Button>
+            <Button small tone="primary" onClick={() => navigate({ name: "settings", section: "providers" })}>Open provider settings</Button>
           </div>
         ) : null}
         {resendable && threadId ? <div className="notice-actions"><ResendButton threadId={threadId} seq={item.seq} label="Resend" /></div> : null}

@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { EngineStatus } from "../../../../../api/types";
 import type { MockApi } from "../../../../../../mock/api";
 import { refreshEngineReadiness } from "../../../../../product/engines/readiness";
 import { useConnection } from "../../../../../product/state/connection";
@@ -92,6 +93,30 @@ describe("recoverable setup card", () => {
     const again = await card("Antigravity");
     expect(within(again).getByRole("button", { name: "Recheck" })).toBeVisible();
     expect(mock).toBeTruthy();
+  });
+
+  it("opens DeepSeek Connections for an installed harness that needs an API key", async () => {
+    const user = userEvent.setup();
+    mock.reset("providers");
+    const engines = mock.handle("GET", "/api/engines").body as EngineStatus[];
+    const deepseek = engines.find((engine) => engine.id === "deepseek")!;
+    deepseek.auth = "logged_out";
+    deepseek.sign_in_command = "dsh login";
+    await useWorkspace.getState().refreshEngines();
+    render(<ProvidersSection />);
+    const setup = await card("DeepSeek Harness");
+    expect(within(setup).getByText("API key required")).toBeVisible();
+    expect(row("DeepSeek Harness")).not.toHaveTextContent("Sign in required");
+    await user.click(within(setup).getByRole("button", { name: "Open connections" }));
+    expect(await screen.findByRole("heading", { name: "DeepSeek Harness · Connections" })).toBeVisible();
+    expect(await screen.findByText("API key required", { selector: ".pw-callout-title" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "API key settings" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Runtime" }));
+    expect(screen.getByText("Failed · Check your API key in Connections.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
+    expect(writes()).toEqual([]);
   });
 
   it("provider-setup-card: a missing external DeepSeek CLI offers Locate executable + Recheck and opens the existing dialog", async () => {

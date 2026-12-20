@@ -144,12 +144,16 @@ export function defaultModelSummary(_engine: EngineStatus, models: EngineModels 
   return { main: chosen.label, small: `${option.label} ${value.label}` };
 }
 
+export function authRequired(engine?: EngineStatus | null): string {
+  return engine && familyOf(engine) === "deepseek" ? "API key required" : "Sign in required";
+}
+
 export function authText(engine: EngineStatus | null, record: ReadinessRecord | null): string {
   const account = record?.account ?? engine?.account ?? null;
   const isDeepSeek = engine !== null && familyOf(engine) === "deepseek" && !engine.instance_of;
   switch (engine?.auth) {
     case "logged_in": return account ? `Signed in · ${account}` : isDeepSeek ? "Connected" : "Signed in";
-    case "logged_out": return isDeepSeek ? "API key required" : "Sign in required";
+    case "logged_out": return authRequired(engine);
     case "not_applicable": return "Sign-in not required";
     case "unknown":
     default: return account ? `Signed in · ${account}` : "Sign-in unknown";
@@ -377,7 +381,7 @@ export function readinessStatus(record: ReadinessRecord | null, options: {
     const earlier = readinessStagePlan(record).slice(0, 4).every((entry) => entry.status === "ready");
     if (earlier) return { label: "Ready", tone: "good", failing, failingNote: "not verified yet" };
   }
-  return { label: first === "authenticated" ? "Sign in required" : "Not ready", tone: "wait", ...(failing ? { failing } : {}) };
+  return { label: first === "authenticated" ? authRequired(options.engine) : "Not ready", tone: "wait", ...(failing ? { failing } : {}) };
 }
 
 /** Actions shown at the first failing step. Sign in is dropped where the adapter has no login; Locate stays for external adapters. */
@@ -393,14 +397,15 @@ export function displayedActions(record: ReadinessRecord | null, engine: EngineS
   }
   // External providers can pick a path whenever a step fails; a ready provider shows Locate in the Runtime callout.
   if (source === "external" && record.first_failing_step) actions.add("locate_executable");
-  if (!engine?.sign_in_command && !["claude", "codex", "antigravity"].includes(engine ? familyOf(engine) : "")) {
+  const family = engine ? familyOf(engine) : "";
+  if (family === "deepseek" || (!engine?.sign_in_command && !["claude", "codex", "antigravity"].includes(family))) {
     actions.delete("sign_in");
   }
   return (["sign_in", "refresh_models", "locate_executable", "recheck"] as const).filter((action) => actions.has(action));
 }
 
 export const SETUP_STEPS: readonly ReadinessStep[] = ["runtime_installed", "runtime_reachable", "authenticated"];
-export type SetupAction = "sign_in" | "locate_executable";
+export type SetupAction = "sign_in" | "locate_executable" | "connections";
 
 /** A provider whose first failing readiness step is install/executable/sign-in can be finished elsewhere and recovered by Recheck. */
 export function setupFailure(record: ReadinessRecord | null, engine: EngineStatus | null, limited: boolean): { step: ReadinessStep; action: SetupAction | null } | null {
@@ -408,6 +413,7 @@ export function setupFailure(record: ReadinessRecord | null, engine: EngineStatu
   const step = record.first_failing_step;
   if (!step || !SETUP_STEPS.includes(step)) return null;
   const acts = displayedActions(record, engine, limited);
+  if (step === "authenticated" && familyOf(engine) === "deepseek") return { step, action: "connections" };
   if (step === "authenticated") return { step, action: acts.includes("sign_in") ? "sign_in" : null };
   return { step, action: acts.includes("locate_executable") ? "locate_executable" : null };
 }

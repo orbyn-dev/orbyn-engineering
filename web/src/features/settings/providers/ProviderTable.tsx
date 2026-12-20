@@ -140,12 +140,12 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
     const removableLocalAcp = instance?.driver === "_local_acp" && !openable;
     const running = removableLocalAcp ? Object.values(threads).find((t) => t.engine === engine.id && t.active_run !== null) : undefined;
     const runningReason = running ? `A thread is running on ${engine.name}: “${running.title}”. Stop it, then remove it.` : null;
-    const signedOutCommand = engine.installed
+    const isDeepSeek = (engine.instance_of ?? engine.id) === "deepseek";
+    const signedOutCommand = !isDeepSeek && engine.installed
       && (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out" || entry?.labels.includes("signed_out"))
       ? engine.sign_in_command
       : null;
     const preview = isPreviewProvider(engine);
-    const isDeepSeek = (engine.instance_of ?? engine.id) === "deepseek";
     const installHint = !engine.installed && isDeepSeek
       ? (engine.install_command ?? "npm install -g --ignore-scripts @deepseek-ai/dsh")
       : null;

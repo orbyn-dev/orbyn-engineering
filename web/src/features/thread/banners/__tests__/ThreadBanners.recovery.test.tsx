@@ -54,8 +54,7 @@ const failed: Thread = {
 };
 
 describe("Provider error attribution, bundled recovery, and attachment-preserving retry", () => {
-  const deepseekMsg =
-    "DeepSeek isn't connected. Open connection settings to sign in or check your API key, then try again.";
+  const deepseekMsg = "Check your API key in DeepSeek → Connections, then retry.";
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -66,7 +65,7 @@ describe("Provider error attribution, bundled recovery, and attachment-preservin
     clearInitialThreadModes();
   });
 
-  it("offers Open connection settings and attachment-preserving Retry for bundled DeepSeek sign-in failures without auto-retrying", async () => {
+  it("offers Open provider settings and attachment-preserving Retry for bundled DeepSeek sign-in failures without auto-retrying", async () => {
     const user = userEvent.setup();
     const start = vi.spyOn(api, "startRun").mockResolvedValue({} as never);
     useWorkspace.setState({
@@ -97,7 +96,7 @@ describe("Provider error attribution, bundled recovery, and attachment-preservin
             name: "engine.sign_in_required",
             value: { command: null, engine: "deepseek", bundled: true },
           }),
-          wire(9, { type: "RUN_ERROR", message: deepseekMsg, code: "engine_failed" }),
+          wire(9, { type: "RUN_ERROR", message: "DeepSeek isn't connected. Open connection settings to sign in or check your API key, then try again.", code: "engine_failed" }),
         ]),
       },
     });
@@ -106,7 +105,7 @@ describe("Provider error attribution, bundled recovery, and attachment-preservin
     expect(start).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent(deepseekMsg);
     expect(screen.getByText(deepseekMsg)).toBeVisible();
-    const settingsBtn = screen.getByRole("button", { name: "Open connection settings" });
+    const settingsBtn = screen.getByRole("button", { name: "Open provider settings" });
     expect(settingsBtn).toBeVisible();
 
     await user.click(settingsBtn);
@@ -152,7 +151,7 @@ describe("Provider error attribution, bundled recovery, and attachment-preservin
     // Thread engine was switched to Claude Code after DeepSeek failed.
     render(<ThreadErrorBanner thread={{ ...failed, engine: "claude" }} />);
     expect(screen.getByText(`DeepSeek failed: ${deepseekMsg}`)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Open connection settings" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open provider settings" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
   });
 
@@ -258,15 +257,52 @@ describe("Provider error attribution, bundled recovery, and attachment-preservin
     });
     render(<ThreadErrorBanner thread={{ ...failed, engine: "deepseek" }} />);
     expect(screen.getByRole("alert")).toHaveTextContent(deepseekMsg);
-    expect(screen.getByRole("button", { name: "Open connection settings" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Open provider settings" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open provider settings" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open connection settings" })).toBeNull();
+  });
+
+  it("does not infer DeepSeek from a bundled flag when a different provider failed", () => {
+    useThreadLogs.setState({
+      logs: {
+        t: applyEvents("t", emptyLog, [
+          ...prompt,
+          wire(8, { type: "CUSTOM", name: "engine.sign_in_required", value: {
+            command: null, engine: "opencode", bundled: true,
+          } }),
+          wire(9, { type: "RUN_ERROR", message: "This engine is not signed in. Sign in through its own CLI, then try again.", code: "engine_failed" }),
+        ]),
+      },
+    });
+    render(<ThreadErrorBanner thread={{ ...failed, engine: "deepseek" }} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("OpenCode failed");
+    expect(screen.getByRole("alert")).not.toHaveTextContent(deepseekMsg);
+    expect(screen.getByRole("button", { name: "Open provider settings" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open connection settings" })).toBeNull();
+  });
+
+  it("replaces stale CLI login guidance for a named DeepSeek account", () => {
+    useThreadLogs.setState({
+      logs: {
+        t: applyEvents("t", emptyLog, [
+          ...prompt,
+          wire(8, { type: "CUSTOM", name: "engine.sign_in_required", value: {
+            command: "dsh login", engine: "deepseek:work", bundled: false,
+          } }),
+          wire(9, { type: "RUN_ERROR", message: "This engine is not signed in. Run `dsh login`, then try again.", code: "engine_failed" }),
+        ]),
+      },
+    });
+    render(<ThreadErrorBanner thread={{ ...failed, engine: "deepseek:work" }} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(deepseekMsg);
+    expect(screen.getByRole("alert")).not.toHaveTextContent("dsh login");
+    expect(screen.getByRole("button", { name: "Open provider settings" })).toBeVisible();
   });
 
   it.each([
     'no API key for provider route "deepseek-official"',
     "missing api key for DeepSeek",
     "provider failed with missing_credential",
-  ])("matches raw dsh auth failure (%s) as bundled DeepSeek recovery with Open connection settings", (rawMessage) => {
+  ])("matches raw dsh auth failure (%s) as bundled DeepSeek recovery with Open provider settings", (rawMessage) => {
     useThreadLogs.setState({
       logs: {
         t: applyEvents("t", emptyLog, [
@@ -281,7 +317,7 @@ describe("Provider error attribution, bundled recovery, and attachment-preservin
     });
     render(<ThreadErrorBanner thread={{ ...failed, engine: "deepseek" }} />);
     expect(screen.getByRole("alert")).toHaveTextContent(rawMessage);
-    expect(screen.getByRole("button", { name: "Open connection settings" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Open provider settings" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open provider settings" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open connection settings" })).toBeNull();
   });
 });
