@@ -45,7 +45,7 @@ it("resets the model and an unsupported permission mode when the engine changes"
   await pick(user, dialog, "Model", chosen.label);
   await pick(user, dialog, "Permission mode", "Auto");
   expect(within(dialog).getByRole("button", { name: "Model" })).toHaveTextContent(chosen.label);
-  await pick(user, dialog, "Engine", "DeepSeek");
+  await pick(user, dialog, "Engine", "DeepSeek Harness");
   expect(within(dialog).getByRole("button", { name: "Model" })).toHaveTextContent("Project default");
   expect(within(dialog).getByRole("button", { name: "Permission mode" })).toHaveTextContent("Project default");
   await user.click(within(dialog).getByRole("button", { name: "Permission mode" }));
