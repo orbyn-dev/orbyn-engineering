@@ -93,58 +93,59 @@
   }
 }
 
+/* Settings · 640px narrow (settings-sidebar-narrow, Pass 643): the synced sidebar becomes the 260px drawer over a scrim,
+   opened from the work area's Open Settings navigation bar. */
 @media (max-width: 640px) {
   .settings-page {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
   }
-  .settings-side {
-    max-height: 140px;
-    width: auto;
-    padding: calc(var(--titlebar-h) + 8px) 12px 10px;
-    border-right: 0;
-    border-bottom: 1px solid var(--color-border);
+  .settings-narrow-bar {
+    padding-top: calc(var(--titlebar-h) + 8px);
   }
-  .shell[data-layout="phone"] .settings-side {
-    padding: 8px 12px 10px;
+  .shell[data-layout="phone"] .settings-narrow-bar {
+    padding-top: 8px;
   }
-  .settings-group {
-    display: none;
+  .settings-page > .settings-side {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 3;
+    width: var(--sidebar-w, 260px);
+    max-width: 82%;
+    box-shadow: 16px 0 44px var(--color-shadow);
+    visibility: hidden;
+    pointer-events: none;
   }
-  .settings-nav {
-    flex-direction: row;
-    flex-wrap: wrap;
-    flex-shrink: 0;
-    overflow-x: visible;
-    overflow-y: hidden;
-    scrollbar-width: none;
-    /* The chips keep their place: the box grows 4 px each way (cancelled by the margin) so a tabbed chip's 2 px ring
-       and its 2 px offset stay inside this scroller's clip, and scroll-padding keeps the same room at either end. */
-    margin: -4px;
-    padding: 4px;
-    scroll-padding: 4px;
+  .shell[data-layout="phone"] .settings-page > .settings-side {
+    padding-top: 8px;
   }
-  .settings-nav::-webkit-scrollbar {
-    display: none;
+  .settings-page[data-nav-open="true"] > .settings-side {
+    visibility: visible;
+    pointer-events: auto;
   }
+  .settings-page .settings-side .preferences-back {
+    width: 100%;
+    height: 32px;
+    margin: 0;
+    justify-content: flex-start;
+    gap: 9px;
+    padding: 0 10px;
+    border-radius: var(--radius-7);
+    font-size: var(--text-nav);
+    font-weight: 400;
+  }
+  .settings-page .settings-side .settings-search { gap: 10px; }
+  .settings-page .settings-side .settings-group {
+    padding: 12px 10px 4px;
+    font-size: var(--text-meta);
+    font-weight: 500;
+    line-height: 17px;
+  }
+  .settings-page .settings-side .settings-group-list:first-child > .settings-group { padding-top: 4px; }
+  .settings-page .settings-side .settings-nav a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+  .settings-page .settings-side .settings-leaves { margin-left: auto; }
   .settings-page > .sidebar-rail-wrap {
     display: none;
-  }
-  .settings-nav a {
-    flex: none;
-    white-space: nowrap;
-  }
-  .settings-group-list {
-    flex: none;
-    flex-direction: row;
-  }
-  .settings-nav[data-searching="true"] {
-    flex-direction: column;
-    overflow-x: hidden;
-  }
-  .settings-nav[data-searching="true"] > div {
-    flex-direction: column;
-    margin-top: 0;
   }
   .settings-head {
     padding: 12px 16px 4px;
@@ -152,29 +153,7 @@
   .settings-body {
     padding: 6px 16px 76px;
   }
-}
-
-@media (min-width: 600px) and (max-width: 640px) {
-  .settings-side {
-    max-height: 156px;
-  }
-}
-@media (max-width: 640px) {
   .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-head {
     padding-right: 16px;
   }
-}
-
-@media (max-width: 640px) {
-  .settings-page .settings-side {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: 6px 10px;
-    max-height: none;
-  }
-  .settings-side .settings-search, .settings-side .preferences-back { margin: 0; }
-  .settings-side .settings-nav { grid-column: 1 / -1; }
-  .settings-page .preferences-details { padding-inline: 16px; scroll-padding-inline: 16px; }
-  .preferences-details a, .settings-page .settings-nav a { min-height: 40px; }
 }

@@ -148,6 +148,50 @@
   min-height: 0;
   background: var(--color-background);
 }
+.settings-narrow-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--text-nav);
+}
+.settings-narrow-bar strong {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-nav-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  /* The same 28 px control as the title bar buttons. */
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-7);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--m-fast) var(--m-io),
+    color var(--m-fast) var(--m-io);
+}
+.settings-nav-toggle:hover {
+  background: var(--color-rowHover);
+  color: var(--color-text);
+}
+.settings-nav-toggle:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.settings-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--color-backdrop);
+}
 .settings-head {
   display: flex;
   align-items: baseline;

@@ -143,10 +143,12 @@
   .settings-search-menu {
     left: 10px;
     width: calc(100% - 20px);
-    top: calc(var(--titlebar-h) + 46px);
+    top: calc(var(--titlebar-h) + 80px);
+    max-height: calc(100% - var(--titlebar-h) - 92px);
   }
   .shell[data-layout="phone"] .settings-search-menu {
-    top: 46px;
+    top: 86px;
+    max-height: calc(100% - 98px);
   }
 }
 
