@@ -113,18 +113,3 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
     expect(reduced).toMatch(/\.settings-page \[data-anchored="true"\] \{\s*animation: none;/);
   });
 });
-
-describe("the phone settings section row (pb-k55-chips)", () => {
-  it("gives a tabbed chip's ring room inside the row's scroller instead of clipping it", () => {
-    const phone = media(pages, 640);
-    const nav = (() => {
-      for (const [, selectors = "", body = ""] of phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (selectors.trim() === ".settings-nav") return body;
-      return "";
-    })();
-    // The scroller clips its content, so the room must be inside the clip: the 2px ring and its 2px offset need 4px.
-    expect(nav).toMatch(/overflow-y:\s*hidden/);
-    expect(px(nav, "padding")).toBeGreaterThanOrEqual(4);
-    expect(px(nav, "margin")).toBeLessThanOrEqual(-4);
-    expect(px(nav, "scroll-padding")).toBeGreaterThanOrEqual(4);
-  });
-});

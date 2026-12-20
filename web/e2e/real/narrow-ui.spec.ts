@@ -224,11 +224,11 @@ test("redact-settings-narrow: secrets rows, formats, and pattern columns adapt c
       await expectFitsInside(line, 768);
     }
 
-    // 640 px (<= 640): settings nav becomes a horizontal strip, pattern table drops Type/Applies to, and Add a pattern stacks .secrets-two.
+    // 640 px (<= 640): the Settings sidebar sits behind the narrow drawer bar, the pattern table drops Type/Applies to, and Add a pattern stacks .secrets-two.
     await page.setViewportSize({ width: 640, height: 900 });
     await noPageHorizontalOverflow(page);
     expect(await page.locator(".settings-page").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length)).toBe(1);
-    expect(await page.locator(".settings-nav").evaluate((el) => getComputedStyle(el).flexDirection)).toBe("row");
+    await expect(page.locator(".settings-narrow-bar")).toBeVisible();
     await expect(table.getByRole("columnheader", { name: "Type" })).toBeHidden();
     await expect(table.getByRole("columnheader", { name: "Applies to" })).toBeHidden();
     await expectFitsInside(table, 640);
@@ -236,11 +236,11 @@ test("redact-settings-narrow: secrets rows, formats, and pattern columns adapt c
       await expectFitsInside(line, 640);
     }
 
-    // 520 px (<= 640): stacked settings nav + pattern table without Type/Applies to, and Add a pattern stacks .secrets-two.
+    // 520 px (<= 640): the narrow drawer bar stays, the pattern table has no Type/Applies to, and Add a pattern stacks .secrets-two.
     await page.setViewportSize({ width: 520, height: 900 });
     await noPageHorizontalOverflow(page);
     expect(await page.locator(".settings-page").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length)).toBe(1);
-    expect(await page.locator(".settings-nav").evaluate((el) => getComputedStyle(el).flexDirection)).toBe("row");
+    await expect(page.locator(".settings-narrow-bar")).toBeVisible();
     await expect(table.getByRole("columnheader", { name: "Type" })).toBeHidden();
     await expect(table.getByRole("columnheader", { name: "Applies to" })).toBeHidden();
     await expectFitsInside(table, 520);

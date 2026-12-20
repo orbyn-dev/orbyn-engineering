@@ -7,7 +7,7 @@ import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
 import { navigate, useRoute } from "../../product/state/route";
-import { ArrowLeft, ArrowUpRight, ChevronRight, Search, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChevronRight, PanelLeft, Search, X } from "lucide-react";
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNarrowPage } from "./useNarrowPage";
 import { SettingsCrumbs } from "./SettingsCrumbs";
@@ -101,6 +101,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   const collapsed = useUi((state) => state.sidebarCollapsed);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [navOpen, setNavOpen] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const [target, setTarget] = useState<{ id: string; anchor?: boolean } | null>(null);
   const shell = useAsync("settings-search-shell", (signal, how) => api.shell(signal, how.force), { keep: true });
@@ -122,7 +123,6 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   // A page that is off on this device opens General with a note that says so (a page that does not exist has its own note).
   const off = (section === "account" && !accountOn) || (section === "crew" && !crewOn);
   const current = off ? "general" : (section ?? "general");
-  const selectedGroup = groupOf.get(current) ?? "General";
   // Neither flag is off until its read has answered, so the note waits for that answer rather than flashing a page that is on.
   const offKnown = section === "crew" ? crewOffKnown : section === "account" ? accountOffKnown : false;
   const unavailableRow = !off && section && addressRow && !ADDRESS_ROWS.has(`${section}/${addressRow}`);
@@ -135,6 +135,14 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   const { Component: View, fallback } = resolveSettingsSectionPanel(current);
   // A sub-page belongs to its own page only.
   const open = sub && SUBPAGES[sub].parent === current ? sub : null;
+  // The narrow drawer closes on navigation and when the window widens; opening it shows the active row.
+  useEffect(() => {
+    setNavOpen(false);
+  }, [current, open, narrow]);
+  useEffect(() => {
+    if (!narrow || !navOpen) return;
+    ref.current?.querySelector<HTMLElement>('.settings-nav [aria-current="page"]')?.focus();
+  }, [narrow, navOpen]);
   // Escape closes settings from anywhere, unless a dialog, menu or field is handling its own.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -164,8 +172,6 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
 
   const term = query.normalize("NFKC").trim().toLocaleLowerCase();
   const visible = (entry: SettingsSection) => (entry !== "account" || accountOn) && (entry !== "crew" || crewOn);
-  const activeSections = groups.find(group => group.label === selectedGroup)?.sections.filter(visible) ?? [];
-  const related = destinations.filter(item => item.group === selectedGroup);
   const destinationResults = destinations.filter(item =>
     [item.label, item.keywords].some(label => label.toLocaleLowerCase().includes(term)));
   const sectionResults = groups.flatMap((group) => group.sections).filter((entry) =>
@@ -269,10 +275,12 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
       ref={setRef}
       className="settings-page"
       data-sidebar-collapsed={collapsed ? "true" : undefined}
+      data-nav-open={narrow && navOpen ? "true" : undefined}
       role="region"
       aria-label="Settings"
     >
-      <div className="settings-side">
+      <aside className="settings-side" aria-label="Settings navigation"
+        aria-hidden={narrow && !navOpen ? true : undefined} inert={narrow && !navOpen}>
         <NativeButton className="preferences-back" size="sm" variant="ghost" onClick={onClose}
           icon={<ArrowLeft size={16} strokeWidth={1.5} aria-hidden />}>Return to workspace</NativeButton>
         <div className="settings-search">
@@ -308,6 +316,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
                     event.preventDefault();
                     setQuery("");
                     setTarget({ id: item.id });
+                    if (narrow) setNavOpen(false);
                     navigate(sectionRoute(item.section, item.id));
                   }}>
                   <span>{item.title}</span><small>{groupOf.get(item.section)} › {labels[item.section]}</small>
@@ -316,13 +325,13 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
               ))}
               {sectionResults.length ? <p className="mh">Sections</p> : null}
               {sectionResults.map((section) => <a key={section} aria-label={labels[section]} aria-description={groupOf.get(section)}
-                onClick={() => { setQuery(""); setTarget(null); }} href={routeHref(sectionRoute(section))}>
+                onClick={() => { setQuery(""); setTarget(null); if (narrow) setNavOpen(false); }} href={routeHref(sectionRoute(section))}>
                 <span>{labels[section]}</span><small>{groupOf.get(section)}</small>
                 <ChevronRight size={14} aria-hidden />
               </a>)}
               {destinationResults.length ? <p className="mh">Open</p> : null}
               {destinationResults.map(item => <a key={item.name} href={routeHref({ name: item.name })}
-                aria-label={item.label} onClick={() => setQuery("")}>
+                aria-label={item.label} onClick={() => { setQuery(""); if (narrow) setNavOpen(false); }}>
                 <span>{item.label}</span><small>{item.group}</small><ArrowUpRight size={14} aria-hidden />
               </a>)}
             </> : <p role="status">No settings found</p>}
@@ -337,37 +346,30 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             if (event.target instanceof HTMLElement) event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
           }}
         >
-          {narrow ? groups.map(group => {
-            const entry = group.sections.find(visible);
-            if (!entry) return null;
-            const Icon = group.icon;
-            return <a key={group.label} href={routeHref(sectionRoute(entry))}
-              onClick={() => { setQuery(""); setTarget(null); }}
-              aria-current={group.label === selectedGroup ? "page" : undefined}>
-              <Icon size={16} strokeWidth={1.6} aria-hidden />{group.label}
-            </a>;
-          }) : <SettingsPanelList current={current} visible={visible} labelOf={(entry) => labels[entry]}
-            hrefOf={(entry) => routeHref(sectionRoute(entry))} onOpen={() => { setQuery(""); setTarget(null); }} />}
+          <SettingsPanelList current={current} visible={visible} labelOf={(entry) => labels[entry]}
+            hrefOf={(entry) => routeHref(sectionRoute(entry))}
+            onOpen={() => { setQuery(""); setTarget(null); if (narrow) setNavOpen(false); }} />
         </nav>
-      </div>
+      </aside>
+      {narrow && navOpen ? <div className="settings-scrim" aria-hidden="true" onClick={() => setNavOpen(false)} /> : null}
       {!collapsed && !narrow ? <SidebarRail /> : null}
-      <div className="settings-main">
+      <div className="settings-main" inert={narrow && navOpen}>
+        {narrow ? (
+          <div className="settings-narrow-bar">
+            <button type="button" className="settings-nav-toggle"
+              aria-label="Open Settings navigation" title="Open Settings navigation"
+              aria-expanded={navOpen} onClick={() => setNavOpen(true)}>
+              <PanelLeft size={16} strokeWidth={1.5} aria-hidden />
+            </button>
+            <strong>Settings · {open ? SUBPAGES[open].label : labels[current]}</strong>
+          </div>
+        ) : null}
         {/* The page owns the only h1; its sections start at h2. */}
         <h1 className="sr-only" tabIndex={-1} data-page-title>{open ? SUBPAGES[open].label : labels[current]}</h1>
         {open ? <SettingsCrumbs section={current} label={labels[current]} sub={open} narrow={narrow} labelOf={(entry) => labels[entry]} /> : null}
         <header className="settings-head">
           <span className="settings-title" aria-hidden>{open ? SUBPAGES[open].label : labels[current]}</span>
         </header>
-        {/* A narrow window has room for the six group chips only, so the open group's pages sit above its settings. */}
-        {narrow && !open && <nav className="preferences-details" aria-label="Settings pages">
-          {activeSections.map(entry => <a key={entry} href={routeHref(sectionRoute(entry))}
-            onClick={() => { setTarget(null); setQuery(""); }} aria-current={entry === current ? "page" : undefined}>
-            {labels[entry] === selectedGroup ? "Overview" : labels[entry]}
-          </a>)}
-          {related.map(item => <a key={item.name} href={routeHref({ name: item.name })}>
-            {item.label}<ArrowUpRight size={12} aria-hidden />
-          </a>)}
-        </nav>}
         <div className="settings-scroll">
           <div className="settings-body">
             {note && dismissed !== note.key ? (

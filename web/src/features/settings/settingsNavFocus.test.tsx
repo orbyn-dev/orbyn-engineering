@@ -62,44 +62,6 @@ describe("the wide settings panel", () => {
 });
 
 describe("the phone settings chip row (pb-k55-chips)", () => {
-  it("reveals the chip that keyboard focus reaches, not only the open page", async () => {
-    observeWidth(390);
-    render(<SettingsPage section="general" onClose={() => undefined} />);
-    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    const last = within(nav).getByRole("link", { name: "Account & usage" });
-    vi.mocked(Element.prototype.scrollIntoView).mockClear();
-    last.focus();
-    // The browser scrolls a focused chip only when it is wholly outside the row; a chip the end of the row
-    // cuts in half stays cut, so the row reveals the chip itself.
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
-    expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest", inline: "nearest" });
-  });
-
-  it("shows the six groups and the current group’s pages without mixing in history", async () => {
-    observeWidth(390);
-    render(<SettingsPage section="chat" onClose={() => undefined} />);
-    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    expect(within(nav).getAllByRole("link").map(link => link.textContent)).toEqual([
-      "General", "Chat & Code", "Projects", "Crew & automation", "Connections & access", "Account & usage",
-    ]);
-    expect(within(nav).getByRole("link", { name: "Chat & Code" })).toHaveAttribute("aria-current", "page");
-    const details = screen.getByRole("navigation", { name: "Settings pages" });
-    expect(within(details).getByRole("link", { name: "Chat" })).toHaveAttribute("aria-current", "page");
-    expect(within(details).getByRole("link", { name: "Archive" })).toHaveAttribute("href", "#/archive");
-    expect(within(details).queryByRole("link", { name: "Worktrees" })).toBeNull();
-  });
-
-  it("opens Providers from Connections & access and keeps the Connections deep link", async () => {
-    observeWidth(390);
-    render(<SettingsPage section="connections" onClose={() => undefined} />);
-    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    expect(within(nav).getByRole("link", { name: "Connections & access" })).toHaveAttribute("href", "#/settings/providers");
-    const pages = screen.getByRole("navigation", { name: "Settings pages" });
-    const connections = within(pages).getByRole("link", { name: "Connections" });
-    expect(connections).toHaveAttribute("href", "#/settings/connections");
-    expect(connections).toHaveAttribute("aria-current", "page");
-  });
-
   it("aligns the chip strip + compact header with the back link at <= 640 px, and keeps the sidebar + breadcrumb from 641 px", async () => {
     const pages = readCss("features/settings/styles/settings-extras.css");
     expect(pages).toContain("@media (max-width: 640px)");
@@ -126,7 +88,7 @@ describe("the phone settings chip row (pb-k55-chips)", () => {
       const { unmount } = render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
       expect(await screen.findByRole("link", { name: "Back to Appearance" })).toBeVisible();
       expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
-      expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Open Settings navigation" })).toBeVisible();
       unmount();
     }
   });
