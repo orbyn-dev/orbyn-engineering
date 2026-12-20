@@ -1,7 +1,7 @@
 import { continuationSteps } from "../../../lib/planChecks";
 import { StepCheckText } from "../session-plan/SessionPlanFields";
 import { dependencyLabel } from "../../../lib/sessionPlanSteps";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Thread } from "../../../api/types";
 import type { SessionPlanContinuation } from "../../../generated/SessionPlanContinuation";
 import type { SessionPlanStep } from "../../../generated/SessionPlanStep";
@@ -38,6 +38,14 @@ function Links({ threadId, current, canWrite, onNavigate, source, projectName }:
   const [created, setCreated] = useState<SessionPlanContinuation | null>(null);
   const [failure, setFailure] = useState("");
   const pending = useRef(false);
+  const opener = useRef<{ button: HTMLButtonElement; parent: HTMLDialogElement | null } | null>(null);
+  useLayoutEffect(() => {
+    if (preview || !opener.current) return;
+    // WebKit can leave pointer focus on the outer dialog. Saving can remove the button.
+    const { button, parent } = opener.current;
+    opener.current = null;
+    if (parent?.open) (button.isConnected ? button : parent).focus({ preventScroll: true });
+  }, [preview]);
   const { plan, revision } = current;
   const eligible = canWrite && plan && !source.lifecycle?.archived_at && !source.lifecycle?.parent_thread_id && source.engine !== "terminal";
   if (read.status === "error") return <p role="alert">Couldn’t load linked sessions. <Button small onClick={read.reload}>Retry links</Button></p>;
@@ -73,7 +81,10 @@ function Links({ threadId, current, canWrite, onNavigate, source, projectName }:
   const close = () => setPreview(false);
   return <>
     {!preview && failure && <p role="alert">{failure}</p>}
-    {eligible && !exists && !failure && <Button small onClick={() => setPreview(true)}>Continue in new session…</Button>}
+    {eligible && !exists && !failure && <Button small onClick={(event) => {
+      opener.current = { button: event.currentTarget, parent: event.currentTarget.closest("dialog") };
+      setPreview(true);
+    }}>Continue in new session…</Button>}
     {links.map((link) => {
       const inbound = link.target_thread_id === threadId;
       if (!inbound && link.source_thread_id !== threadId) return null;
