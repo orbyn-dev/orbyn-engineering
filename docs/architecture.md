@@ -1189,8 +1189,8 @@ id, Claude's `AskUserQuestion` takes one string per question, and an ACP agent a
 no questions, only permissions answered with an option. So the typed answer reaches
 the engine and the files stay in the record.
 Claude's CLI control channel maps MCP elicitations as the engine host did: schema forms to typed
-questions (raw enum values with colliding labels quoted apart, string `oneOf` choices by their
-titles, multi-choice arrays with item choices and item bounds, secret fields, and folded
+questions (raw enum values and titled string `oneOf` choices, quoting the raw value when labels
+collide; multi-choice arrays with item choices and item bounds, secret fields, and folded
 `__other` companions; dismissed or invalid declined), URL or unsupported forms to permissions
 (accept or decline), and pending ones to `cancel`; a `control_cancel_request` dismisses or expires
 the open question or approval. One-shot MCP App/OAuth control sessions use the same mapping when

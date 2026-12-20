@@ -425,23 +425,48 @@ fn enum_options(value: &Value) -> Option<Choices> {
 
 fn titled_options(value: &Value) -> Option<Choices> {
     let entries = value.as_array().filter(|entries| !entries.is_empty())?;
-    entries
+    let mut parsed = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let entry = entry.as_object()?;
+        let raw = entry.get("const")?.as_str()?;
+        let text = |key: &str| {
+            entry
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+        };
+        let label = text("title").or_else(|| text("const"))?.to_owned();
+        parsed.push((label, text("description").map(str::to_owned), raw));
+    }
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for (label, _, _) in &parsed {
+        *counts.entry(label.as_str()).or_default() += 1;
+    }
+    let mut labels: Vec<String> = parsed
         .iter()
-        .map(|entry| {
-            let entry = entry.as_object()?;
-            let raw = entry.get("const")?.as_str()?;
-            let text = |key: &str| {
-                entry
-                    .get(key)
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|text| !text.is_empty())
-            };
-            let label = text("title").or_else(|| text("const"))?.to_owned();
-            let description = text("description").map_or_else(|| label.clone(), str::to_owned);
-            Some((label, description, raw.to_owned()))
+        .map(|(label, _, raw)| {
+            if counts.get(label.as_str()).copied() == Some(1) {
+                label.clone()
+            } else {
+                quoted(raw)
+            }
         })
-        .collect()
+        .collect();
+    let mut used = HashSet::new();
+    if !labels.iter().all(|label| used.insert(label.as_str())) {
+        labels = parsed.iter().map(|(_, _, raw)| quoted(raw)).collect();
+    }
+    Some(
+        labels
+            .into_iter()
+            .zip(parsed)
+            .map(|(label, (_, description, raw))| {
+                let description = description.unwrap_or_else(|| label.clone());
+                (label, description, raw.to_owned())
+            })
+            .collect(),
+    )
 }
 
 pub(super) fn permission(

@@ -381,6 +381,79 @@ async fn mcp_elicitation_arrays_dedup_unknowns_and_enforce_bounds() {
 }
 
 #[tokio::test]
+async fn mcp_elicitation_duplicate_one_of_titles_map_to_distinct_raw_values() {
+    let mut h = spawn_harness(false);
+    let schema = json!({
+        "type": "object",
+        "required": ["target", "tags"],
+        "properties": {
+            "target": { "type": "string", "title": "Target", "oneOf": [
+                { "const": "a", "title": "Same", "description": "Alpha" },
+                { "const": "b", "title": "Same" },
+                { "const": "c", "title": "Unique" }
+            ]},
+            "trimmed": { "type": "string", "title": "Trimmed", "oneOf": [
+                { "const": "x" },
+                { "const": " x " }
+            ]},
+            "clash": { "type": "string", "title": "Clash", "oneOf": [
+                { "const": "a", "title": "Same" },
+                { "const": "b", "title": "Same" },
+                { "const": "c", "title": "\"a\"" }
+            ]},
+            "tags": { "type": "array", "title": "Tags", "minItems": 1, "maxItems": 2,
+                "items": { "anyOf": [
+                    { "const": "r", "title": "Same" },
+                    { "const": "w", "title": "Same" },
+                    { "const": "c", "title": "Unique" }
+                ]}}
+        }
+    });
+    send(&mut h, form("req-dup-a", "Pick details", schema.clone()));
+    let ask = question(&mut h.event_rx).await;
+    let field = |id: &str| ask.questions.iter().find(|q| q.id == id).unwrap();
+    let labels = |id: &str| {
+        field(id)
+            .options
+            .iter()
+            .map(|o| o.label.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels("target"), ["\"a\"", "\"b\"", "Unique"]);
+    assert_eq!(field("target").options[0].description, "Alpha");
+    assert_eq!(field("target").options[1].description, "\"b\"");
+    assert_eq!(labels("trimmed"), ["\"x\"", "\" x \""]);
+    assert_eq!(labels("clash"), ["\"a\"", "\"b\"", "\"c\""]);
+    assert_eq!(labels("tags"), ["\"r\"", "\"w\"", "Unique"]);
+    let answers = Answers::from([
+        ("target".into(), vec!["\"b\"".into()]),
+        ("trimmed".into(), vec!["\" x \"".into()]),
+        ("tags".into(), vec!["\"r\"".into(), "\"w\"".into()]),
+    ]);
+    ask.reply.send(Some(answers)).unwrap();
+    let sent = read_json_line(&mut h.reader).await;
+    assert_eq!(
+        sent["response"]["response"]["content"],
+        json!({ "target": "b", "trimmed": " x ", "tags": ["r", "w"] })
+    );
+
+    send(&mut h, form("req-dup-b", "Pick details", schema));
+    let ask = question(&mut h.event_rx).await;
+    let answers = Answers::from([
+        ("target".into(), vec!["\"a\"".into()]),
+        ("tags".into(), vec!["\"w\"".into()]),
+    ]);
+    ask.reply.send(Some(answers)).unwrap();
+    let sent = read_json_line(&mut h.reader).await;
+    assert_eq!(
+        sent["response"]["response"]["content"],
+        json!({ "target": "a", "tags": ["w"] })
+    );
+    send(&mut h, done());
+    assert_eq!(h.handle.await.unwrap().0, End::Finished);
+}
+
+#[tokio::test]
 async fn mcp_elicitation_other_companions_fold_but_keep_secrets() {
     let mut h = spawn_harness(false);
     let schema = json!({
