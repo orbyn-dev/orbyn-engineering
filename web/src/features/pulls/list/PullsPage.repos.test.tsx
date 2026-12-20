@@ -263,7 +263,7 @@ describe("per-repository pull requests (#2735)", () => {
       id === "r-planner" ? [pr(7, { title: "Planner change" })] : [],
     );
     const action = vi.spyOn(pullsApi, "action").mockResolvedValue(undefined);
-    const closeMany = vi.spyOn(pullsApi, "closeMany").mockResolvedValue([]);
+    const closeMany = vi.spyOn(pullsApi, "closeMany").mockResolvedValue([{ number: 7, ok: true, message: null }]);
     await chooseMultiRepoProject();
     fireEvent.click(await screen.findByRole("checkbox", { name: "Select #7" }));
     fireEvent.click(await screen.findByRole("button", { name: "orbyn-engineering", expanded: false }));
@@ -292,6 +292,34 @@ describe("per-repository pull requests (#2735)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open · 2" }));
     expect(pick("Primary draft")).toBeChecked();
     expect(pick("Planner ready")).not.toBeChecked();
+  });
+
+  it("waits for every close and retries only the failed repository even with matching numbers", async () => {
+    vi.spyOn(pullsApi, "projectPulls").mockImplementation(async (_project, _q, _sig, id) =>
+      !id ? [pr(7, { title: "Primary change" })] : id === "r-planner" ? [pr(7, { title: "Planner change" })] : [],
+    );
+    const pending = deferred<void>();
+    const action = vi.spyOn(pullsApi, "action").mockReturnValue(pending.promise);
+    const closeMany = vi.spyOn(pullsApi, "closeMany")
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockResolvedValueOnce([{ number: 7, ok: true, message: null }]);
+    await chooseMultiRepoProject();
+    await screen.findByText("Planner change");
+    const pick = (title: string) => within(screen.getByText(title).closest("li")!).getByRole("checkbox");
+    const close = () => screen.getByRole("button", { name: "Close selected" });
+    fireEvent.click(pick("Primary change"));
+    fireEvent.click(pick("Planner change"));
+    await act(async () => { fireEvent.click(close()); });
+    expect(close()).toBeDisabled();
+    expect(action).toHaveBeenCalledWith("eng", 7, "close", "r-planner");
+    await act(async () => pending.resolve());
+    expect(pick("Primary change")).toBeChecked();
+    expect(pick("Planner change")).not.toBeChecked();
+    await act(async () => { fireEvent.click(close()); });
+    expect(closeMany).toHaveBeenCalledTimes(2);
+    expect(closeMany).toHaveBeenLastCalledWith("eng", [7]);
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Close selected" })).toBeNull();
   });
 
   it("keeps same-numbered PRs in two repositories separate in details lookup and row actions", async () => {

@@ -325,6 +325,31 @@ describe("closing several at once", () => {
     expect(screen.queryByText(/selected/)).toBeNull();
   });
 
+  it("blocks a duplicate Close and keeps a newer selection when the first close finishes", async () => {
+    two();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const close = vi.spyOn(pullsApi, "closeMany").mockImplementation(async () => {
+      await held;
+      return [{ number: 1, ok: true, message: null }];
+    });
+    render(<PullsPage initialView="table" />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select #1" }));
+    const button = screen.getByRole("button", { name: "Close selected" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select #3" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select #1" }));
+    expect(screen.getByRole("button", { name: "Close selected" })).toBeDisabled();
+    await act(async () => release());
+    expect(screen.getByRole("checkbox", { name: "Select #1" })).toBeChecked();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("checkbox", { name: "Select #3" })).toBeChecked();
+    expect(close).toHaveBeenCalledWith("p", [1]);
+    expect(screen.getByRole("button", { name: "Close selected" })).toBeEnabled();
+  });
+
   it("names the pull requests the service could not close", async () => {
     two();
     vi.spyOn(pullsApi, "closeMany").mockResolvedValue([{ number: 1, ok: true }, { number: 2, ok: false }] as never);
@@ -334,6 +359,13 @@ describe("closing several at once", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close selected" }));
     await settle();
     expect(toasts()).toContain("Couldn't close #2");
+    expect(screen.getByRole("checkbox", { name: "Select #1" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select #2" })).toBeChecked();
+    vi.mocked(pullsApi.closeMany).mockResolvedValueOnce([{ number: 2, ok: true, message: null }]);
+    fireEvent.click(screen.getByRole("button", { name: "Close selected" }));
+    await settle();
+    expect(pullsApi.closeMany).toHaveBeenLastCalledWith("p", [2]);
+    expect(screen.queryByRole("button", { name: "Close selected" })).toBeNull();
   });
 
   it("keeps the selection and says so when the request itself fails", async () => {

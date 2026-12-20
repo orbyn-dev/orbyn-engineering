@@ -73,6 +73,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   const setSelected = (next: { project: string; number: number; run?: boolean; repo?: string } | null) =>
     navigate(next ? { name: "pulls", project: next.project, number: next.number, ...(next.run ? { run: true } : {}), ...(next.repo ? { repo: next.repo } : {}) } : { name: "pulls" });
   const [selection, setPicked] = useState<PullRowEntry[]>([]);
+  const [closingPicked, setClosingPicked] = useState(false);
   const [merging, setMerging] = useState<PullRowEntry | null>(null);
   const [closing, setClosing] = useState<PullRowEntry | null>(null);
   const [repoByProject, setRepoByProject] = useState<Record<string, string | null>>(place.query?.repoByProject ?? {});
@@ -163,15 +164,9 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   }, [open]);
   /** The row may leave the list: focus goes to the row now in its place, or else the heading. */
   const afterRowAction = (entry: PullRowEntry) => {
-    const at = rows.findIndex(
-      (one) =>
-        one.project_id === entry.project_id &&
-        one.pull.number === entry.pull.number &&
-        (one.repo_id ?? null) === (entry.repo_id ?? null),
-    );
-    const reload = repoPulls.active
-      ? Promise.resolve(repoPulls.reload())
-      : list.reload();
+    const at = rows.findIndex(one => one.project_id === entry.project_id &&
+      one.pull.number === entry.pull.number && (one.repo_id ?? null) === (entry.repo_id ?? null));
+    const reload = repoPulls.active ? Promise.resolve(repoPulls.reload()) : list.reload();
     void reload.then(() =>
       requestAnimationFrame(() => {
         const buttons = document.querySelectorAll<HTMLElement>(".pull-rows .pull-open");
@@ -199,12 +194,12 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   // static skeleton, and the rows then fade in as it leaves.
   const skeletonShown = useWaited(loading) || (filterWaiting && details.waited);
   // A hidden pick must never be closed or become selected again when a delayed row returns.
-  const rowsShown = table && !open && !signedOut && (filterWaiting ? !skeletonShown : !loading);
+  const keepPicks = table && !open && !signedOut && (filterWaiting ? !skeletonShown : !loading || repoPulls.refreshing);
   const picked = useMemo(() => {
-    if (!selection.length || !rowsShown) return [];
+    if (!selection.length || !keepPicks) return [];
     const visible = new Set(rows.map((row) => detailsKey(row.project_id, row.pull.number, row.repo_id)));
     return selection.filter((row) => visible.has(detailsKey(row.project_id, row.pull.number, row.repo_id)));
-  }, [selection, rowsShown, rows]);
+  }, [selection, keepPicks, rows]);
   if (picked.length !== selection.length) setPicked(picked);
   const [revealed, setRevealed] = useState(false);
   useEffect(() => {
@@ -229,29 +224,37 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
       (failure: unknown) => pushToast(`Couldn't do that. ${toFailure(failure).message}`),
     );
   };
+  const currentRefresh = useRef(refresh);
+  currentRefresh.current = refresh;
   const closePicked = async () => {
-    const byProject = new Map<string, number[]>();
+    if (closingPicked || !picked.length) return;
+    setClosingPicked(true);
+    const byProject = new Map<string, PullRowEntry[]>();
+    const closed = new Set<PullRowEntry>();
     const scoped: PullRowEntry[] = [];
     for (const entry of picked) {
       if (entry.repo_id) scoped.push(entry);
-      else byProject.set(entry.project_id, [...(byProject.get(entry.project_id) ?? []), entry.pull.number]);
+      else byProject.set(entry.project_id, [...(byProject.get(entry.project_id) ?? []), entry]);
     }
-    try {
-      const results = await Promise.all([
-        ...[...byProject].map(([project, numbers]) => pullsApi.closeMany(project, numbers)),
-        ...scoped.map((entry) =>
-          pullsApi.action(entry.project_id, entry.pull.number, "close", entry.repo_id).then(
-            () => [{ number: entry.pull.number, ok: true, message: null }],
-            (err: unknown) => [{ number: entry.pull.number, ok: false, message: toFailure(err).message }],
-          ),
-        ),
-      ]);
-      const failed = results.flat().filter((result) => !result.ok);
-      pushToast(failed.length > 0 ? `Couldn't close ${failed.map((result) => `#${result.number}`).join(", ")}` : `Closed ${picked.length}`);
-      setPicked([]);
-      refresh();
-    } catch (failure) {
-      pushToast(`Couldn't close those. ${toFailure(failure).message}`);
+    const results = await Promise.allSettled([
+      ...[...byProject].map(async ([project, entries]) => {
+        const results = await pullsApi.closeMany(project, entries.map(row => row.pull.number));
+        const ok = new Set(results.filter(result => result.ok).map(result => result.number));
+        for (const row of entries) if (ok.has(row.pull.number)) closed.add(row);
+      }),
+      ...scoped.map(async entry => {
+        await pullsApi.action(entry.project_id, entry.pull.number, "close", entry.repo_id);
+        closed.add(entry);
+      }),
+    ]);
+    setClosingPicked(false);
+    const failed = picked.filter(row => !closed.has(row));
+    const error = results.find(result => result.status === "rejected");
+    if (error && !closed.size) pushToast(`Couldn't close those. ${toFailure(error.reason).message}`);
+    else pushToast(failed.length ? `Couldn't close ${failed.map(row => `#${row.pull.number}`).join(", ")}` : `Closed ${closed.size}`);
+    if (closed.size) {
+      setPicked(current => current.filter(row => !closed.has(row)));
+      currentRefresh.current();
     }
   };
   const nameOf = useCallback((id: string) => projects?.find((project) => project.id === id)?.name ?? "", [projects]);
@@ -469,10 +472,10 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
             <span className="sr-only" aria-live="polite">
               {filterWaiting ? "Loading details" : ""}
             </span>
-            {picked.length > 0 ? (
+            {!loading && picked.length > 0 ? (
               <div className="pulls-bulk" role="status">
                 <b>{picked.length} selected</b>
-                <Button small aria-label="Close selected" onClick={() => void closePicked()}>
+                <Button small aria-label="Close selected" busy={closingPicked} onClick={() => void closePicked()}>
                   Close
                 </Button>
                 <Button small onClick={() => setPicked([])}>
@@ -580,7 +583,8 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
       },
       onPick: (entry: PullRowEntry) => {
         const same = (one: PullRowEntry) => one.project_id === entry.project_id && one.pull.number === entry.pull.number && (one.repo_id ?? null) === (entry.repo_id ?? null);
-        setPicked(picked.some(same) ? picked.filter((one) => !same(one)) : [...picked, entry]);
+        // A reselected row is a new pick even if the list still uses the same object.
+        setPicked(picked.some(same) ? picked.filter((one) => !same(one)) : [...picked, { ...entry }]);
       },
       onOpen: (entry: PullRowEntry) => openRow(entry),
       onOpenRun: (entry: PullRowEntry) => openRow(entry, true),
