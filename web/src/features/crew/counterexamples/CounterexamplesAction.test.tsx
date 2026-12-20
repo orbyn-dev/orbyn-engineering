@@ -1,8 +1,10 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiFailure } from "../../../api/client";
 import type { CounterexampleComparisonView } from "../../../generated/CounterexampleComparisonView";
 import type { CounterexampleProject } from "../../../generated/CounterexampleProject";
+import { forgetKept } from "../../../lib/keptData";
 import { useConnection } from "../../../product/state/connection";
 import { counterexamplesApi } from "./api";
 import { CounterexamplesAction } from "./CounterexamplesAction";
@@ -95,7 +97,8 @@ const api = {
 
 beforeEach(() => {
   vi.restoreAllMocks();
-  act(() => useConnection.setState({ remote: false }));
+  forgetKept();
+  act(() => useConnection.setState({ remote: false, offline: false, serviceDown: false }));
   api.list.mockReset();
   api.startRun.mockReset();
   api.cancelRun.mockReset();
@@ -105,7 +108,9 @@ beforeEach(() => {
   vi.mocked(counterexamplesApi).mockReturnValue(api as unknown as ReturnType<typeof counterexamplesApi>);
 });
 afterEach(() => {
-  act(() => useConnection.setState({ remote: false }));
+  vi.useRealTimers();
+  forgetKept();
+  act(() => useConnection.setState({ remote: false, offline: false, serviceDown: false }));
 });
 
 async function open() {
@@ -251,5 +256,222 @@ describe("Counterexamples composer action", () => {
     const runs = within(dialog).getAllByRole("button", { name: "Run" });
     expect(runs).toHaveLength(1);
     expect(runs[0]).toBeDisabled();
+  });
+
+  it("hides stale project controls and stops the 900ms poll loop on 401/403", async () => {
+    vi.useFakeTimers();
+    const running = {
+      id: "r1",
+      projectId: "p1",
+      scenarioId: "s1",
+      scenarioVersion: 1,
+      digest: scenario.digest,
+      fixture: "reviewsSwitchIdentity" as const,
+      fixtureDigest: scenario.fixtureDigest,
+      revision: "runner",
+      status: "running" as const,
+      createdAt: "2026-12-16T01:00:00Z",
+      updatedAt: "2026-12-16T01:00:00Z",
+    };
+    api.list
+      .mockResolvedValueOnce({ ...ready, runs: [running] })
+      .mockRejectedValueOnce(new ApiFailure("unauthorized", "Session expired.", 401))
+      .mockRejectedValueOnce(new ApiFailure("service_unavailable", "Service temporarily unavailable.", 503))
+      .mockResolvedValueOnce(ready);
+    render(<CounterexamplesAction projectId="p1" threadId="t1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Counterexamples" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const dialog = screen.getByRole("dialog", { name: "Counterexamples" });
+    expect(within(dialog).getByRole("button", { name: "Stop" })).toBeEnabled();
+    expect(api.list).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900);
+    });
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Session expired.");
+    expect(within(dialog).getByRole("button", { name: "Retry" })).toBeVisible();
+    expect(within(dialog).queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Run" })).toBeNull();
+    expect(within(dialog).queryByRole("region", { name: "Scenarios" })).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(api.list).toHaveBeenCalledTimes(2);
+
+    // A transient 503 after 401 must not resurrect stale project controls.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(api.list).toHaveBeenCalledTimes(3);
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Service temporarily unavailable.");
+    expect(within(dialog).queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(within(dialog).queryByRole("region", { name: "Scenarios" })).toBeNull();
+
+    // A fresh ready response clears the auth latch and restores controls.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(api.list).toHaveBeenCalledTimes(4);
+    expect(within(dialog).getByRole("button", { name: "Run" })).toBeEnabled();
+  });
+
+  it("disables mutating controls and stops polling on transient read errors", async () => {
+    vi.useFakeTimers();
+    const running = {
+      id: "r1",
+      projectId: "p1",
+      scenarioId: "s1",
+      scenarioVersion: 1,
+      digest: scenario.digest,
+      fixture: "reviewsSwitchIdentity" as const,
+      fixtureDigest: scenario.fixtureDigest,
+      revision: "runner",
+      status: "running" as const,
+      createdAt: "2026-12-16T01:00:00Z",
+      updatedAt: "2026-12-16T01:00:00Z",
+    };
+    const draft = { ...scenario, id: "s2", title: "Draft scenario", status: "draft" as const };
+    api.list
+      .mockResolvedValueOnce({ ...variantReady, scenarios: [scenario, draft], runs: [running] })
+      .mockRejectedValueOnce(new ApiFailure("service_unavailable", "Service temporarily unavailable.", 503));
+    render(<CounterexamplesAction projectId="p1" threadId="t1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Counterexamples" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const dialog = screen.getByRole("dialog", { name: "Counterexamples" });
+    expect(within(dialog).getByRole("button", { name: "Stop" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Accept" })).toBeEnabled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900);
+    });
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Service temporarily unavailable.");
+    expect(within(dialog).getByRole("button", { name: "Stop" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Accept" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Start comparison" })).toBeDisabled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(api.list).toHaveBeenCalledTimes(2);
+  });
+
+  it("pauses polling while disconnected and triggers a fresh reload on reconnect", async () => {
+    vi.useFakeTimers();
+    const running = {
+      id: "r1",
+      projectId: "p1",
+      scenarioId: "s1",
+      scenarioVersion: 1,
+      digest: scenario.digest,
+      fixture: "reviewsSwitchIdentity" as const,
+      fixtureDigest: scenario.fixtureDigest,
+      revision: "runner",
+      status: "running" as const,
+      createdAt: "2026-12-16T01:00:00Z",
+      updatedAt: "2026-12-16T01:00:00Z",
+    };
+    api.list
+      .mockResolvedValueOnce({ ...ready, runs: [running] })
+      .mockResolvedValueOnce(ready);
+    render(<CounterexamplesAction projectId="p1" threadId="t1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Counterexamples" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const dialog = screen.getByRole("dialog", { name: "Counterexamples" });
+    expect(within(dialog).getByRole("button", { name: "Stop" })).toBeEnabled();
+    expect(api.list).toHaveBeenCalledTimes(1);
+
+    act(() => useConnection.setState({ serviceDown: true }));
+    expect(within(dialog).getByRole("button", { name: "Stop" })).toBeDisabled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(api.list).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      useConnection.setState({ serviceDown: false });
+      await Promise.resolve();
+    });
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(within(dialog).getByRole("button", { name: "Run" })).toBeEnabled();
+  });
+
+  it("dispatches only one request on rapid double-click of Run before re-render", async () => {
+    let resolveRun!: () => void;
+    api.list.mockResolvedValue(ready);
+    api.startRun.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRun = resolve;
+        }),
+    );
+    api.startRun.mockResolvedValue(undefined);
+    await open();
+    const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
+    const run = await within(dialog).findByRole("button", { name: "Run" });
+    act(() => {
+      fireEvent.click(run);
+      fireEvent.click(run);
+    });
+    expect(api.startRun).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      resolveRun();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Run" }));
+      await Promise.resolve();
+    });
+    expect(api.startRun).toHaveBeenCalledTimes(2);
+  });
+
+  it("dispatches only one request on rapid double-click of Start comparison before re-render", async () => {
+    let resolveCompare!: () => void;
+    api.list.mockResolvedValue(variantReady);
+    api.compareStart.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveCompare = resolve;
+        }),
+    );
+    api.compareStart.mockResolvedValue(comparisonView());
+    const user = await open();
+    const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
+    const comparisons = await within(dialog).findByRole("region", { name: "Comparisons" });
+    const fillCandidates = async () => {
+      const labels = within(comparisons).getAllByLabelText("Label");
+      const revisions = within(comparisons).getAllByLabelText("Frozen revision");
+      await user.type(labels[0]!, "Candidate A");
+      await user.type(revisions[0]!, "aaaaaaa");
+      await user.type(labels[1]!, "Candidate B");
+      await user.type(revisions[1]!, "bbbbbbb");
+    };
+    await fillCandidates();
+    const submit = within(comparisons).getByRole("button", { name: "Start comparison" });
+    act(() => {
+      fireEvent.click(submit);
+      fireEvent.click(submit);
+    });
+    expect(api.compareStart).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      resolveCompare();
+      await Promise.resolve();
+    });
+    await fillCandidates();
+    await act(async () => {
+      fireEvent.click(within(comparisons).getByRole("button", { name: "Start comparison" }));
+      await Promise.resolve();
+    });
+    expect(api.compareStart).toHaveBeenCalledTimes(2);
   });
 });
