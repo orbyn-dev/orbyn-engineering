@@ -1,12 +1,14 @@
 //! Direct provider profiles, destination-bound credentials, and the test-only
 //! scripted `EngineDriver` adapter over `orbyn-harness`.
 
+pub mod context_usage;
 pub mod credentials;
 pub mod profiles;
 pub mod receipts;
 pub mod responses_transport;
 pub mod transport;
 
+pub use context_usage::{build_harness_context_from_store, to_thread_usage};
 pub use credentials::{
     CredentialError, HarnessCredentialResolver, InstanceSecretHarnessResolver,
     MemoryHarnessCredentialResolver, RedactedSecret,
