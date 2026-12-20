@@ -84,6 +84,6 @@ it("labels a task's no_approvals permission mode in its facts", () => {
   ready();
   installMockFetch();
   const task = { ...fixtures.scheduledTasks()[0]!, permission_mode: "no_approvals" as const };
-  render(<TaskView task={task} onBack={() => undefined} onChanged={() => undefined} onEdit={() => undefined} />);
+  render(<TaskView task={task} onBack={() => undefined} onEdit={() => undefined} />);
   expect(screen.getByText("No approvals")).toBeVisible();
 });
