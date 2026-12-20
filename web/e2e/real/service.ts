@@ -537,34 +537,35 @@ export async function libraryReady(service: Service) {
 /** A running service with one trusted repository, for specs that start from a thread. */
 export async function startProject(options: ServiceOptions = {}) {
   const service = await startService(options);
-  await libraryReady(service);
-  const project = await service.api<{ id: string }>("POST", "/api/projects/add", { path: service.repo });
-  await service.api("POST", `/api/projects/${project.id}/trust`);
-  const engines = await service.api<{ id: string; name: string }[]>("GET", "/api/engines");
-  return { service, projectId: project.id, engines };
+  try {
+    await libraryReady(service);
+    const project = await service.api<{ id: string }>("POST", "/api/projects/add", { path: service.repo });
+    await service.api("POST", `/api/projects/${project.id}/trust`);
+    const engines = await service.api<{ id: string; name: string }[]>("GET", "/api/engines");
+    return { service, projectId: project.id, engines };
+  } catch (error) {
+    try {
+      await service.stop();
+    } catch (cleanup) {
+      // eslint-disable-next-line preserve-caught-error -- Setup is the cause. Both errors are retained.
+      throw new AggregateError([error, cleanup], "Project setup and service cleanup failed", { cause: error });
+    }
+    throw error;
+  }
 }
 
-/** A write that starts a turn on a thread: the routes the composer's Send reaches. The id is captured, not skipped. */
 const THREAD_WRITE = /^\/api\/threads\/([^/]+)\/(?:runs|queue|steer)$/;
 
 /**
- * Sends from the composer and waits for the service to take the prompt. Until then
- * the thread still reads as idle, so `settled` would pass before the run began.
- * A slash command stays in the client.
- *
- * With `thread`, both halves of the send belong to that thread. The composer's field is named for the thread it is
- * bound to (`Message <title>`), so the field this types into is that thread's own composer: a window still showing the
- * thread it was on, or still saying "Loading thread", has no such field and the send waits. The response it waits for
- * is a write to that thread's own route, so a response that belongs to another thread cannot satisfy it.
+ * Wait for the prompt write before checking for idle. Slash commands stay local.
+ * With a thread, match both the composer title and the response route to avoid stale sends.
  */
 export async function send(page: Page, text: string, thread?: { id: string; title: string }) {
   const box = thread
     ? page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true })
     : page.getByRole("textbox", { name: /^Message/ });
   await box.fill(text);
-  // The composer ignores Enter until it can send: the draft's Send control stays disabled while
-  // the model defaults, the engine list and the checkout load, and a press made in that window is
-  // dropped, so no run request ever leaves. Wait for the control itself to say the composer is ready.
+  // Enter is ignored until the model, engine list and checkout are ready.
   const composer = page.locator("form.composer").filter({ has: box });
   await expect(composer.locator('button.send-btn[type="submit"]')).toBeEnabled();
   const taken = text.startsWith("/")
