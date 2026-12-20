@@ -149,17 +149,26 @@ export function LinkForm({ thread, onDone, onCancel }: { thread: Thread; onDone(
   );
 }
 
-function IssueList({ thread, onOpen, sheet = false }: { thread: Thread; onOpen(): void; sheet?: boolean }) {
-  const { issues, reload } = useThreadIssues(thread.id);
+function IssueList({ thread, anchor, onOpen, sheet = false }: { thread: Thread; anchor: HTMLElement; onOpen(): void; sheet?: boolean }) {
+  const { issues, unlinked } = useThreadIssues(thread.id);
   const [linking, setLinking] = useState(false);
   const phone = useLayoutWidth() === "phone";
+  const onUnlinked = async (issue: IssueRef) => {
+    const menu = anchor.closest("header")?.querySelector<HTMLElement>("[data-details-toggle]");
+    const restore = root.current && (document.activeElement === document.body || root.current.contains(document.activeElement));
+    unlinked(issue);
+    // When the last link disappears the popover loses its trigger too.
+    if (restore && menu) requestAnimationFrame(() => {
+      if (!anchor.isConnected && document.activeElement === document.body) menu.focus();
+    });
+  };
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => { root.current?.querySelector<HTMLElement>(".iss-prow-open")?.focus(); }, [linking]);
   if (linking) return <div className="iss-pop" data-sheet={sheet || undefined}><LinkForm thread={thread} onDone={() => setLinking(false)} onCancel={() => setLinking(false)} /></div>;
   return (
     <div className="iss-pop" ref={root} data-sheet={sheet || undefined}>
       <div className="iss-pop-head">{issues.length === 1 ? "1 linked issue" : `${issues.length} linked issues`}</div>
-      {issues.map((issue) => <Row key={refKey(issue)} thread={thread} issue={issue} phone={phone} onOpen={onOpen} onUnlinked={reload} />)}
+      {issues.map((issue) => <Row key={refKey(issue)} thread={thread} issue={issue} phone={phone} onOpen={onOpen} onUnlinked={() => onUnlinked(issue)} />)}
       <button type="button" className="iss-link-open" aria-expanded={linking} onClick={() => setLinking(true)}><Plus size={14} aria-hidden />Link an issue…</button>
     </div>
   );
@@ -171,9 +180,12 @@ function IssueList({ thread, onOpen, sheet = false }: { thread: Thread; onOpen()
  */
 export function IssueChip({ thread }: { thread: Thread }) {
   const { issues } = useThreadIssues(thread.id);
+  return issues.length ? <LinkedIssueChip key={thread.id} thread={thread} issues={issues} /> : null;
+}
+
+function LinkedIssueChip({ thread, issues }: { thread: Thread; issues: IssueRef[] }) {
   const [open, setOpen] = useState<{ anchor: HTMLElement; sheet: boolean } | null>(null);
   const sheet = useLayoutWidth() === "phone";
-  if (issues.length === 0) return null;
   const one = issues.length === 1 ? issues[0]! : null;
   const label = one ? one.display_key : `Issues ${issues.length}`;
   const everyClosed = issues.every((issue) => issue.state.category === "closed");
@@ -200,9 +212,9 @@ export function IssueChip({ thread }: { thread: Thread }) {
                   <span className="pulls-grab" aria-hidden />
                   <div className="pulls-sheet-head"><b>{issues.length === 1 ? "Issue" : `${issues.length} linked issues`}</b><IconButton label="Close" onClick={dismiss}><X size={14} aria-hidden /></IconButton></div>
                 </div>
-                <div className="pulls-sheet-body"><IssueList thread={thread} sheet onOpen={dismiss} /></div>
+                <div className="pulls-sheet-body"><IssueList anchor={open.anchor} thread={thread} sheet onOpen={dismiss} /></div>
               </>
-            ) : <IssueList thread={thread} onOpen={dismiss} />
+            ) : <IssueList anchor={open.anchor} thread={thread} onOpen={dismiss} />
           }
         </ToolbarPopover>
       ) : null}

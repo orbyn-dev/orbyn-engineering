@@ -49,10 +49,22 @@ function useEnsureLinks(): number {
 }
 
 /** A thread's linked issues, oldest link first. Empty until read, and when there are none. */
-export function useThreadIssues(threadId: string): { issues: IssueRef[]; reload(): Promise<void> } {
+export function useThreadIssues(threadId: string): { issues: IssueRef[]; reload(): Promise<void>; unlinked(issue: IssueRef): void } {
   const version = useEnsureLinks();
   const issues = useLinks((state) => state.byThread[threadId] ?? EMPTY);
-  return { issues, reload: () => reloadIssueLinks(version) };
+  const client = issuesApi();
+  const reload = () => reloadIssueLinks(version, { afterWrite: true });
+  const unlinked = (removed: IssueRef) => {
+    if (client !== issuesApi()) return;
+    // The write succeeded. Keep that fact even if the next read fails or another unlink is pending.
+    useLinks.setState(({ byThread, readFrom }) => {
+      if (readFrom !== version) return {};
+      const remaining = (byThread[threadId] ?? EMPTY).filter((item) => refKey(item) !== refKey(removed));
+      return { byThread: { ...byThread, [threadId]: remaining } };
+    });
+    void reload();
+  };
+  return { issues, reload, unlinked };
 }
 
 /** The thread ids that link this issue, for its Linked threads card. */
