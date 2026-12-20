@@ -5812,7 +5812,7 @@ debug builds and technical-tester builds with the explicit Cargo `devtools` feat
 (see docs/setup.md). This removes the shipped inspector, not the product page's IPC authority:
 a hostile script in the product origin can still call its allowed `invoke` commands, but cannot
 click the native dialog. The startup commands still require the separate startup document.
-The shell's side is `desktop/src-tauri/src/presence.rs`: the Tauri command `crew_presence(hold_id)`,
+The shell's side is `desktop/src-tauri/src/presence/mod.rs`: the Tauri command `crew_presence(hold_id)`,
 granted to the `main` window by the `allow-crew-presence` permission and allowed at run time only
 from the bundled product document (`desktop_origin::is_application`). It sends `presence_describe`,
 waits for `presence_hold` (10 s), shows a native `tauri-plugin-dialog` message (called from Rust,
