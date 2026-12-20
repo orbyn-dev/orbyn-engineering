@@ -1,4 +1,4 @@
-import { ActivityRecords } from "./ActivityRecords";
+import { ActivityRecords, RecordDestination } from "./ActivityRecords";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -310,21 +310,24 @@ describe("Pass 614 Next-Gen Crew cards", () => {
 
 });
 
-it("reads only the requested Activity record and hides it after project change", async () => {
-  const user = userEvent.setup();
-  const read = vi.spyOn(client, "request").mockResolvedValue(sampleMaintenance);
+it("loads the Activity receipts eagerly and clears them after a project change", async () => {
+  const read = vi.spyOn(client, "request").mockImplementation(async (method, path) => {
+    const fixtures: Record<string, unknown> = {
+      "/api/crew/projects/p1/briefing": sampleBriefing, "/api/crew/projects/p1/continuity": sampleContinuity, "/api/crew/projects/p1/profile": { project_id: "p1", roster: [{ id: "builder", enabled: true }] },
+      "/api/crew/projects/p1/workspaces": sampleWorkspaces, "/api/crew/projects/p1/always-on": sampleAlwaysOn, "/api/crew/projects/p1/reality": { projectId: "p1", runs: [sampleRealityRun] }, "/api/crew/projects/p1/maintenance": sampleMaintenance,
+    };
+    if (method === "GET" && path in fixtures) return fixtures[path];
+    throw new Error(`unexpected ${method} ${path}`);
+  });
   const view = render(<ActivityRecords key="p1" projectId="p1" />);
-  expect(read).not.toHaveBeenCalled();
-  await user.click(screen.getByText("Feature health"));
-  expect(await screen.findByText("Workspace theme persistence")).toBeVisible();
-  expect(read).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText(/Watcher paused · Evidence preserved/)).toBeVisible();
   expect(read).toHaveBeenCalledWith("GET", "/api/crew/projects/p1/maintenance", undefined, expect.any(AbortSignal));
+  expect(read).toHaveBeenCalledWith("GET", "/api/crew/projects/p1/always-on", undefined, expect.any(AbortSignal));
   view.rerender(<ActivityRecords key="p2" projectId="p2" />);
-  expect(screen.queryByText("Workspace theme persistence")).toBeNull();
-  expect(read).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(/Watcher paused · Evidence preserved/)).toBeNull();
 });
 
-it("wires Continuity fallback policy through ActivityRecords", async () => {
+it("wires Continuity fallback policy through the Continuity destination", async () => {
   const user = userEvent.setup();
   const request = vi.spyOn(client, "request").mockImplementation(async (method, path, body) => {
     if (method === "GET" && path === "/api/crew/projects/p1/continuity") return sampleContinuity;
@@ -342,8 +345,7 @@ it("wires Continuity fallback policy through ActivityRecords", async () => {
     }
     throw new Error(`unexpected ${method} ${path}`);
   });
-  render(<ActivityRecords projectId="p1" />);
-  await user.click(screen.getByText("Continuity"));
+  render(<RecordDestination projectId="p1" destination="continuity" onBack={vi.fn()} />);
   await screen.findByText("Continuity paused · PauseForOwner");
   expect(screen.getByRole("combobox", { name: "Policy bot" })).toHaveValue("builder");
   expect(screen.getByText("Per-bot policy · builder")).toBeVisible();
@@ -437,7 +439,7 @@ it("wires workspace takeover leases, heartbeats, teardown and grants", async () 
     vi.useRealTimers();
   }
 });
-it("restores a persisted takeover lease after reload and can release it", async () => {
+it("restores a persisted takeover lease in the Workspace destination after reload and can release it", async () => {
   sessionStorage.setItem("orbyn.crew.takeover.p1", JSON.stringify({ "ws-1": "lease-restored" }));
   const timers: Array<() => void> = [];
   const realInterval = window.setInterval.bind(window);
@@ -445,8 +447,12 @@ it("restores a persisted takeover lease after reload and can release it", async 
     if (ms === 20_000) { timers.push(h as () => void); return 1 as unknown as number; }
     return realInterval(h, ms, ...rest) as unknown as number;
   }) as typeof window.setInterval);
-  const request = vi.spyOn(client, "request").mockResolvedValue({} as never);
-  const view = render(<ActivityRecords projectId="p1" />);
+  const request = vi.spyOn(client, "request").mockImplementation(async (method, path) => {
+    if (method === "GET" && path === "/api/crew/projects/p1/workspaces") return sampleWorkspaces;
+    return {} as never;
+  });
+  const view = render(<RecordDestination projectId="p1" destination="workspace" onBack={vi.fn()} />);
+  await screen.findByText("Browser control · Epoch 7");
   await waitFor(() => expect(timers.length).toBeGreaterThan(0));
   await act(async () => { timers[timers.length - 1]!(); });
   await waitFor(() => expect(request).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/workspaces/ws-1/takeover/heartbeat", { leaseId: "lease-restored" }));
@@ -455,7 +461,7 @@ it("restores a persisted takeover lease after reload and can release it", async 
   expect(sessionStorage.getItem("orbyn.crew.takeover.p1")).toBeNull();
   sessionStorage.clear();
 });
-it("keeps takeover heartbeats across collapse and releases on unmount", async () => {
+it("keeps takeover heartbeats in the Workspace destination and releases on unmount", async () => {
   const user = userEvent.setup();
   const heartbeatTimers: Array<() => void> = [];
   const realInterval = window.setInterval.bind(window);
@@ -476,13 +482,10 @@ it("keeps takeover heartbeats across collapse and releases on unmount", async ()
     }
     return {} as never;
   });
-  const view = render(<ActivityRecords projectId="p1" />);
-  await user.click(screen.getByText("Workspace access"));
+  const view = render(<RecordDestination projectId="p1" destination="workspace" onBack={vi.fn()} />);
   await screen.findByText("Browser control · Epoch 7");
   await user.click(screen.getAllByRole("button", { name: "Take control" })[0]!);
   await waitFor(() => expect(request).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/workspaces/ws-1/takeover", { viewerId: "person" }));
-  await user.click(screen.getByText("Workspace access"));
-  await waitFor(() => expect(screen.queryByText("Browser control · Epoch 7")).toBeNull());
   expect(heartbeatTimers.length).toBeGreaterThan(0);
   await act(async () => { heartbeatTimers[heartbeatTimers.length - 1]!(); });
   await waitFor(() => expect(request).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/workspaces/ws-1/takeover/heartbeat", { leaseId: "lease-1" }));
@@ -501,23 +504,27 @@ it("renders Always-On observations and runner leases and dismisses observations"
   expect(onDismiss).toHaveBeenCalledWith(sampleAlwaysOn.observations[0]);
 });
 
-it("loads Always-On through ActivityRecords and dismisses with the person route", async () => {
+it("loads Always-On inline and dismisses the observation from the receipt", async () => {
   const user = userEvent.setup();
+  let dismissed = false;
   const request = vi.spyOn(client, "request").mockImplementation(async (method, path) => {
-    if (method === "GET" && path === "/api/crew/projects/p1/always-on") return sampleAlwaysOn;
+    if (method === "GET" && path === "/api/crew/projects/p1/always-on") {
+      return dismissed ? { ...sampleAlwaysOn, observations: sampleAlwaysOn.observations.map((o) => ({ ...o, status: "dismissed" as const })) } : sampleAlwaysOn;
+    }
     if (method === "POST" && path === "/api/crew/projects/p1/always-on/observations/obs-1/dismiss") {
+      dismissed = true;
       return { ...sampleAlwaysOn.observations[0], status: "dismissed" };
     }
     throw new Error(`unexpected ${method} ${path}`);
   });
   render(<ActivityRecords projectId="p1" />);
-  await user.click(screen.getByText("Always-On"));
-  await screen.findByText("Unit test failed");
+  await screen.findByText(/1 open observation · 1 runner lease/);
   await user.click(screen.getByRole("button", { name: "Dismiss" }));
   await waitFor(() => expect(request).toHaveBeenCalledWith(
     "POST",
     "/api/crew/projects/p1/always-on/observations/obs-1/dismiss",
   ));
+  await screen.findByText(/0 open observations · 1 runner lease/);
 });
 
 it("clears a failed write after the project record reload succeeds", async () => {
@@ -535,11 +542,11 @@ it("clears a failed write after the project record reload succeeds", async () =>
     }
     return {} as never;
   });
-  render(<ActivityRecords projectId="p1" />);
-  await user.click(screen.getByText("Feature health"));
+  render(<RecordDestination projectId="p1" destination="feature-health" onBack={vi.fn()} />);
   await screen.findByText("Workspace theme persistence");
   await user.click(screen.getAllByRole("button", { name: "Pause watcher" })[0]!);
-  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh feature health.");
+  await user.click(screen.getByRole("button", { name: "Retry" }));
   await act(async () => { resolveReload(sampleMaintenance); });
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   expect(await screen.findByText("Workspace theme persistence")).toBeVisible();

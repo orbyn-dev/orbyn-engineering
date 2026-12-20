@@ -1,6 +1,6 @@
 import "./styles/activityReports.css";
 import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
@@ -16,7 +16,7 @@ import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
 import { StepWatchHistory } from "../stepWatch/StepWatches";
 import { ProjectReturnBriefing } from "../nextgen";
-import { ActivityRecords } from "../nextgen/ActivityRecords";
+import { ActivityRecords, RecordDestination, type RecordDestination as RecordDestinationId } from "../nextgen/ActivityRecords";
 import { CrewGoalActivity } from "./CrewGoalActivity";
 import { RunDiagramAction } from "./RunDiagram";
 import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
@@ -255,9 +255,30 @@ function CrewActivityContent({
   const routeFilter: ActivityFilter = route.name === "crew" && route.tab === "activity"
     ? route.filter ?? "all"
     : initialFilter ?? "all";
+  const remote = useConnection((state) => state.remote);
   const [filter, setFilter] = useState(routeFilter);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(() => initialTaskId ?? readHashTaskId());
   const [drawerTrigger, setDrawerTrigger] = useState<HTMLElement | null>(null);
+  const [recordDestination, setRecordDestination] = useState<{ projectId: string; destination: RecordDestinationId } | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const savedScroll = useRef(0);
+  const openRecord = (destination: RecordDestinationId) => {
+    if (!project) return;
+    savedScroll.current = bodyRef.current?.scrollTop ?? 0;
+    setRecordDestination({ projectId: project.id, destination });
+  };
+  const activeDestination = recordDestination && recordDestination.projectId === project?.id
+    && project?.trusted && !remote && filter === "all" ? recordDestination.destination : null;
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    if (activeDestination) body.scrollTop = 0;
+    else if (savedScroll.current) { body.scrollTop = savedScroll.current; savedScroll.current = 0; }
+  }, [activeDestination]);
+
+  useEffect(() => {
+    if (recordDestination && (!project?.trusted || remote || filter !== "all" || recordDestination.projectId !== project?.id)) { setRecordDestination(null); savedScroll.current = 0; }
+  }, [project?.trusted, project?.id, remote, filter, recordDestination]);
 
   useEffect(() => {
     setFilter(routeFilter);
@@ -267,7 +288,6 @@ function CrewActivityContent({
     if (initialTaskId !== undefined) setSelectedTaskId(initialTaskId || null);
   }, [initialTaskId]);
 
-  const remote = useConnection((state) => state.remote);
   const global = useCrewProfiles((state) => state.global);
   const projectProfile = useCrewProfiles((state) => (project ? state.projects[project.id] : undefined));
   const botAnimations = global.botAnimations;
@@ -354,8 +374,16 @@ function CrewActivityContent({
     (flowTasksError?.status === 404 ? null : flowTasksError) ?? meaningfulBgError;
   const remoteWhy = remote ? "Not available from another computer" : undefined;
 
+  if (activeDestination && project) {
+    return (
+      <div className="ch-body" ref={bodyRef}>
+        <RecordDestination key={`${project.id}-${activeDestination}`} projectId={project.id} destination={activeDestination} onBack={() => setRecordDestination(null)} />
+      </div>
+    );
+  }
+
   return (
-    <div className="ch-body">
+    <div className="ch-body" ref={bodyRef}>
       {renderBgReader && project ? (
         <BackgroundActivityReader key={backgroundAttempt} projectId={project.id} onData={onInternalBg} onError={onInternalBgError} />
       ) : null}
@@ -376,6 +404,9 @@ function CrewActivityContent({
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "reviewer"} onClick={() => pickFilter("reviewer")}>Reviewer</button>
       </div>
 
+      {project?.trusted && filter === "all" && !remote && (
+        <ActivityRecords key={`activity-${project.id}`} projectId={project.id} onOpenDestination={openRecord} />
+      )}
       {project?.trusted && filter === "all" && !remote && (
         <ProjectReturnBriefing key={`briefing-${project.id}`} projectId={project.id} proofRows={proofRows} runRows={runRows} />
       )}
@@ -499,12 +530,6 @@ function CrewActivityContent({
       {activityData.hasMore ? (
         <Button small tone="quiet" disabled={activityData.loading} onClick={activityData.loadOlder}>Load older</Button>
       ) : null}
-      {project?.trusted && filter === "all" && !remote && (
-        <details className="ch-records-disclosure">
-          <summary>Project records</summary>
-          <ActivityRecords key={`activity-${project.id}`} projectId={project.id} />
-        </details>
-      )}
       <CrewTaskDetailDrawer
         taskId={selectedTaskId}
         projectId={project?.id ?? null}

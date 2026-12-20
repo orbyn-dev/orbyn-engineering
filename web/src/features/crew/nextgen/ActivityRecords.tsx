@@ -1,14 +1,19 @@
 import { useEffect, useState, type JSX, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { getCrewSettings, getProjectCrewProfile } from "../home/crewChannelApi";
-import type { CrewFallbackPolicy } from "../../../generated/CrewFallbackPolicy";
+import type { AlwaysOnObservationKind } from "../../../generated/AlwaysOnObservationKind";
+import type { AlwaysOnState } from "../../../generated/AlwaysOnState";
 import type { CrewContinuityState } from "../../../generated/CrewContinuityState";
+import type { CrewFallbackPolicy } from "../../../generated/CrewFallbackPolicy";
+import type { CrewMaintenanceState } from "../../../generated/CrewMaintenanceState";
+import type { CrewRealityProject } from "../../../generated/CrewRealityProject";
+import type { CrewWorkspacesState } from "../../../generated/CrewWorkspacesState";
 import { AlwaysOnCard } from "./AlwaysOnCard";
 import { crewNextGenApi } from "./api";
 import { ContinuityCard } from "./ContinuityCard";
 import { FeatureHealthCard } from "./FeatureHealthCard";
 import { RealityRecords } from "./RealityRecord";
-import { WorkspacesRecord, useWorkspaceTakeover } from "./WorkspacesRecord";
+import { WorkspacesRecord } from "./WorkspacesRecord";
 import "./nextgen.css";
 
 type Write = (action: () => Promise<unknown>) => Promise<boolean>;
@@ -76,6 +81,75 @@ export function RecordSection<T extends { projectId: string }>({
   );
 }
 
+export type RecordDestination = "while-away" | "continuity" | "workspace" | "always-on" | "compare" | "feature-health";
+const DESTINATION_TITLES: Record<RecordDestination, string> = {
+  "while-away": "Return briefing", continuity: "Continuity", workspace: "Workspace access",
+  "always-on": "Always-On", compare: "Compare evidence", "feature-health": "Feature health",
+};
+const OBSERVATION_KIND_LABELS: Record<AlwaysOnObservationKind, string> = {
+  ci_failure: "CI failure", issue_triage: "Issue triage", design_drift: "Design drift", dependency_compat: "Dependency compatibility",
+  perf_regression: "Performance regression", flaky_test: "Flaky test", stale_pr: "Stale pull request",
+};
+const SCOPE_LABELS = { read: "Read", write: "Write", deploy_preview: "Deploy preview" } as const;
+
+interface RecordView<T> {
+  data: T | null; error: boolean; writeError: boolean; busy: boolean; write: Write; retry: () => void;
+}
+
+function useRecord<T extends { projectId: string }>(projectId: string, load: (project: string, signal: AbortSignal) => Promise<T>): RecordView<T> {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState(false);
+  const [writeError, setWriteError] = useState(false);
+  const [version, setVersion] = useState(0);
+  const [pending, setPending] = useState(0);
+  useEffect(() => { setData(null); setError(false); setWriteError(false); }, [projectId]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(projectId, controller.signal).then((value) => {
+      if (controller.signal.aborted) return;
+      if (value.projectId !== projectId) throw new Error("Wrong project");
+      setData(value); setError(false);
+    }).catch(() => { if (!controller.signal.aborted) { setData(null); setError(true); } });
+    return () => controller.abort();
+  }, [projectId, load, version]);
+  const write: Write = (action) => {
+    setPending((count) => count + 1);
+    return action().then(() => { setWriteError(false); setVersion((count) => count + 1); return true; }, () => { setWriteError(true); return false; })
+      .finally(() => { setPending((count) => count - 1); });
+  };
+  const retry = () => { setError(false); setWriteError(false); setVersion((count) => count + 1); };
+  return { data: data && data.projectId === projectId ? data : null, error, writeError, busy: pending > 0, write, retry };
+}
+
+function Receipt({ id, label, tone, mark, summary, meta, state = "ready", actions, writeError, onRetry }: {
+  id: RecordDestination; label: string; tone: "wait" | "blue" | "good" | "bad" | "muted"; mark: string;
+  summary: ReactNode; meta?: string; state?: string; actions?: ReactNode; writeError?: boolean; onRetry?: () => void;
+}): JSX.Element {
+  return (
+    <div className={`cng-rec cng-rec-${tone}`} role="listitem" data-record={id} data-state={state}>
+      <span className={`cng-rec-mark ${tone}`} aria-hidden="true">{mark}</span>
+      <span className="cng-rec-text"><b>{label}</b> <span className="cng-rec-arrow" aria-hidden="true">→</span> {summary}
+        {meta ? <span className="cng-rec-meta"> · {meta}</span> : null}
+        {writeError ? <span className="cng-rec-alert" role="alert"> Could not refresh {label.toLowerCase()}.</span> : null}
+      </span>
+      {actions || writeError ? <span className="cng-rec-acts">{actions}{writeError ? <button type="button" className="cng-rec-act" onClick={onRetry}>Retry</button> : null}</span> : null}
+    </div>
+  );
+}
+
+function RecordSlot<T extends { projectId: string }>({ view, id, label, render }: {
+  view: RecordView<T>; id: RecordDestination; label: string; render: (data: T, view: RecordView<T>) => JSX.Element;
+}): JSX.Element {
+  if (view.error) {
+    return <Receipt id={id} label={label} tone="bad" mark="!" state="error" summary={<span role="alert">Could not refresh {label.toLowerCase()}.</span>}
+      actions={<button type="button" className="cng-rec-act" onClick={view.retry}>Retry</button>} />;
+  }
+  if (!view.data) {
+    return <Receipt id={id} label={label} tone="blue" mark="…" state="loading" summary={<span role="status">Loading…</span>} />;
+  }
+  return render(view.data, view);
+}
+
 async function resolveFallbackBotId(projectId: string, policy?: CrewFallbackPolicy): Promise<string> {
   if (policy?.botId) return policy.botId;
   const profile = await getProjectCrewProfile(projectId);
@@ -90,59 +164,156 @@ async function resolveFallbackBotId(projectId: string, policy?: CrewFallbackPoli
 }
 
 type ContinuityRecord = CrewContinuityState & { botIds: string[] };
-
 async function loadContinuity(projectId: string, signal: AbortSignal): Promise<ContinuityRecord> {
   const state = await crewNextGenApi(projectId).getContinuity(signal);
   const roster = await getProjectCrewProfile(projectId, signal)
     .then((profile) => profile.roster.filter((bot) => bot.enabled).map((bot) => bot.id))
     .catch(() => [] as string[]);
-  const botIds = [...new Set([...roster, ...state.policies.map((policy) => policy.botId)])];
-  return { ...state, botIds };
+  return { ...state, botIds: [...new Set([...roster, ...state.policies.map((policy) => policy.botId)])] };
 }
 const workspaces = (id: string, signal: AbortSignal) => crewNextGenApi(id).getWorkspaces(signal);
 const alwaysOn = (id: string, signal: AbortSignal) => crewNextGenApi(id).getAlwaysOn(signal);
 const reality = (id: string, signal: AbortSignal) => crewNextGenApi(id).getReality(signal);
 const maintenance = (id: string, signal: AbortSignal) => crewNextGenApi(id).getMaintenance(signal);
 
-// Keep the Activity list mounted and fetch each project record only when opened.
-export function ActivityRecords({ projectId }: { projectId: string }): JSX.Element {
+export function ActivityRecords({ projectId, onOpenDestination }: { projectId: string; onOpenDestination?: (destination: RecordDestination) => void }): JSX.Element {
   const api = crewNextGenApi(projectId);
-  const takeover = useWorkspaceTakeover(projectId);
+  const continuity = useRecord<ContinuityRecord>(projectId, loadContinuity);
+  const workspace = useRecord<CrewWorkspacesState>(projectId, workspaces);
+  const always = useRecord<AlwaysOnState>(projectId, alwaysOn);
+  const compare = useRecord<CrewRealityProject>(projectId, reality);
+  const health = useRecord<CrewMaintenanceState>(projectId, maintenance);
+  const open = (destination: RecordDestination) => onOpenDestination?.(destination);
   return (
-    <section className="cng-records" aria-label="Crew records">
-      <RecordSection title="Continuity" projectId={projectId} load={loadContinuity}>
-        {(state, write, busy) => <ContinuityCard state={state} bots={state.botIds} disabled={busy}
-          onSelectMode={(mode, policy, selectedBot) => write(async () => {
-            const botId = selectedBot ?? await resolveFallbackBotId(projectId, policy);
-            await api.setFallbackPolicy({
-              botId,
-              mode,
-              orderedTargets: policy?.orderedTargets ?? [],
-              requireCapabilityParity: policy?.requireCapabilityParity ?? true,
-            });
-          })}
-          onResumeCheckpoint={(c) => write(() => api.resumeCheckpoint(c.id))}
-          onAbandonCheckpoint={(c) => write(() => api.abandonCheckpoint(c.id))}
-          onClearHold={(hold) => write(() => api.clearProviderHold(hold.id))} />}
-      </RecordSection>
-      <RecordSection title="Workspace access" projectId={projectId} load={workspaces}>
-        {(state, write, busy) => <WorkspacesRecord projectId={projectId} state={state}
-          write={write} busy={busy} takeover={takeover} />}
-      </RecordSection>
-      <RecordSection title="Always-On" projectId={projectId} load={alwaysOn}>
-        {(state, write, busy) => <AlwaysOnCard state={state} disabled={busy}
-          onDismissObservation={(obs) => write(() => api.dismissObservation(obs.id))} />}
-      </RecordSection>
-      <RecordSection title="Compare evidence" projectId={projectId} load={reality}>
-        {(data, write, busy) => <RealityRecords projectId={projectId} data={data} write={write} busy={busy} />}
-      </RecordSection>
-      <RecordSection title="Feature health" projectId={projectId} load={maintenance}>
-        {(state, write, busy) => <FeatureHealthCard state={state} disabled={busy}
-          onToggleWatcher={(feature, enabled) => write(() => api.setFeatureWatcher(feature.id, { enabled }))}
-          onToggleAllWatchers={(enabled) => write(() => api.setAllFeatureWatchers({ enabled }))}
-          onRegisterFeature={(input) => write(() => api.registerFeatureHealth(input))}
-          onProposeRepair={(feature) => write(() => api.requestFeatureRepair(feature.id, feature.verifiedRevision ? { revision: feature.verifiedRevision } : {}))} />}
-      </RecordSection>
+    <section className="cng-records" aria-label="Project records">
+      <div className="cng-records-head"><span>Project records</span></div>
+      <div className="cng-receipts" role="list">
+        <RecordSlot view={continuity} id="continuity" label="Continuity" render={(state, view) => {
+          const paused = state.checkpoints.find((checkpoint) => checkpoint.status === "paused_for_owner");
+          const holds = state.activeHolds.filter((hold) => !hold.clearedAt);
+          const mode = state.policies[0]?.mode === "authorized_fallback" ? "Authorized fallback" : "Strict (NoSilentModelSwap)";
+          const summary = paused ? paused.interruptionReason ?? paused.objective : holds.length ? `${holds.length} active provider ${holds.length === 1 ? "hold" : "holds"}` : "No paused checkpoints";
+          const alert = Boolean(paused || holds.length);
+          return <Receipt id="continuity" label="Continuity" tone={alert ? "wait" : "good"} mark={alert ? "!" : "✓"} state={alert ? "ready" : "empty"} summary={summary} meta={paused ? `${mode} · PauseForOwner` : mode} writeError={view.writeError} onRetry={view.retry}
+            actions={<>{paused ? <button type="button" className="cng-rec-act primary" disabled={view.busy} onClick={() => void view.write(() => api.resumeCheckpoint(paused.id))}>Resume</button> : null}
+              <button type="button" className="cng-rec-act" aria-label="Open Continuity detail" onClick={() => open("continuity")}>Open</button></>} />;
+        }} />
+        <RecordSlot view={workspace} id="workspace" label="Workspace access" render={(state, view) => {
+          const count = state.workspaces.filter((ws) => ws.status !== "torn_down").length;
+          const grants = state.grants.filter((grant) => !grant.revokedAt);
+          const takeover = state.takeovers.some((status) => status.active);
+          const empty = count === 0 && grants.length === 0;
+          const scopes = [...new Set(grants.map((grant) => grant.scope))].map((scope) => `${SCOPE_LABELS[scope]} granted`);
+          const summary = empty ? "No active workspaces or grants" : `${count} ${count === 1 ? "workspace" : "workspaces"} · ${grants.length} ${grants.length === 1 ? "grant" : "grants"} · ${takeover ? "owner in control" : "browser control idle"}`;
+          return <Receipt id="workspace" label="Workspace access" tone={empty ? "good" : takeover ? "wait" : "blue"} mark={empty ? "✓" : takeover ? "!" : "↻"} state={empty ? "empty" : "ready"} summary={summary} meta={empty || scopes.length === 0 ? undefined : scopes.join(" · ")} writeError={view.writeError} onRetry={view.retry}
+            actions={<button type="button" className="cng-rec-act" aria-label="Open workspace access detail" onClick={() => open("workspace")}>Open</button>} />;
+        }} />
+        <RecordSlot view={always} id="always-on" label="Always-On" render={(state, view) => {
+          const openObservations = state.observations.filter((observation) => observation.status === "open");
+          const first = openObservations[0];
+          const leases = state.runnerLeases.length;
+          const leaseCount = `${leases} ${leases === 1 ? "runner lease" : "runner leases"}`;
+          const summary = view.busy && first
+            ? `${OBSERVATION_KIND_LABELS[first.kind]} open · ${leaseCount}`
+            : `${openObservations.length} open ${openObservations.length === 1 ? "observation" : "observations"} · ${leaseCount}`;
+          return <Receipt id="always-on" label="Always-On" tone={first ? "wait" : "good"} mark={first ? "!" : "✓"} state={view.busy ? "busy" : first ? "ready" : "empty"} summary={summary} meta={first ? `${OBSERVATION_KIND_LABELS[first.kind]} at ${first.revision}` : undefined} writeError={view.writeError} onRetry={view.retry}
+            actions={<><button type="button" className="cng-rec-act" disabled={view.busy || !first} onClick={() => { if (first) void view.write(() => api.dismissObservation(first.id)); }}>{view.busy ? "Dismissing…" : "Dismiss"}</button>
+              <button type="button" className="cng-rec-act" aria-label="Open Always-On detail" onClick={() => open("always-on")}>Open</button></>} />;
+        }} />
+        <RecordSlot view={compare} id="compare" label="Compare evidence" render={(data, view) => {
+          const run = data.runs[0];
+          const outcome = !run ? { tone: "good" as const, mark: "✓", state: "empty", summary: "No comparisons yet." }
+            : run.status === "no_winner" || run.status === "inconclusive" ? { tone: "wait" as const, mark: "!", state: "ready", summary: "No winner · Inconclusive" }
+            : run.status === "cancelled" ? { tone: "muted" as const, mark: "↻", state: "ready", summary: "Comparison cancelled" }
+            : run.status === "proposed" || run.status === "running" ? { tone: "blue" as const, mark: "↻", state: "running", summary: `Comparison running · ${run.candidates.length} ${run.candidates.length === 1 ? "candidate" : "candidates"}` }
+            : { tone: "blue" as const, mark: "↻", state: "ready", summary: "Comparison complete · Owner decision required" };
+          const running = run?.status === "proposed" || run?.status === "running";
+          const meta = run ? `${running ? "" : `${run.candidates.length} ${run.candidates.length === 1 ? "candidate" : "candidates"} · `}Base ${run.baseRevision} · Fixture ${run.fixtureDigest}` : undefined;
+          return <Receipt id="compare" label="Compare evidence" {...outcome} summary={outcome.summary} meta={meta} writeError={view.writeError} onRetry={view.retry}
+            actions={<button type="button" className="cng-rec-act" aria-label="Open compare evidence detail" onClick={() => open("compare")}>Open</button>} />;
+        }} />
+        <RecordSlot view={health} id="feature-health" label="Feature health" render={(state, view) => {
+          const features = state.features;
+          const atRisk = features.filter((feature) => feature.healthState === "at_risk").length;
+          const invalidated = features.filter((feature) => feature.healthState === "invalidated").length;
+          const restored = features.filter((feature) => feature.healthState === "restored").length;
+          const verified = features.filter((feature) => feature.healthState === "verified").length;
+          const paused = features.some((feature) => !feature.watcherEnabled);
+          const decisions = features.reduce((sum, feature) => sum + feature.boundDecisionIds.length, 0);
+          const checks = features.reduce((sum, feature) => sum + feature.boundCheckIds.length, 0);
+          const parts = [atRisk ? `${atRisk} at risk` : null, invalidated ? `${invalidated} invalidated` : null, restored ? `${restored} restored` : null].filter(Boolean);
+          const empty = features.length === 0;
+          const summary = empty ? "No maintained features registered for this project yet." : paused ? "Watcher paused · Evidence preserved" : parts.length > 0 ? parts.join(" · ") : `${verified} verified`;
+          const meta = empty ? undefined : paused ? `${decisions} bound ${decisions === 1 ? "decision" : "decisions"} · ${checks} ${checks === 1 ? "check" : "checks"}` : "Watcher on";
+          const tone = empty || paused || atRisk || invalidated ? (empty ? "good" : "wait") : "good";
+          return <Receipt id="feature-health" label="Feature health" tone={tone} mark={tone === "good" ? "✓" : "!"} state={empty ? "empty" : paused ? "paused" : "ready"} summary={summary} meta={meta} writeError={view.writeError} onRetry={view.retry}
+            actions={<button type="button" className="cng-rec-act" aria-label="Open feature health detail" onClick={() => open("feature-health")}>Open</button>} />;
+        }} />
+      </div>
+    </section>
+  );
+}
+
+function DestinationRecord<T extends { projectId: string }>({ projectId, load, name, children }: {
+  projectId: string; load: (project: string, signal: AbortSignal) => Promise<T>; name: string;
+  children: (data: T, write: Write, busy: boolean) => ReactNode;
+}): JSX.Element {
+  const { data, error, writeError, busy, write, retry } = useRecord<T>(projectId, load);
+  if (error) {
+    return <div className="cng-dest-error" role="alert">Could not refresh {name}. <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></div>;
+  }
+  if (!data) return <p role="status" className="cng-dest-loading">Loading…</p>;
+  return (
+    <>
+      {writeError ? <p className="cng-dest-error" role="alert">Could not refresh {name}. <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></p> : null}
+      {children(data, write, busy)}
+    </>
+  );
+}
+
+export function RecordDestination({ projectId, destination, onBack }: {
+  projectId: string; destination: RecordDestination; onBack: () => void;
+}): JSX.Element {
+  const api = crewNextGenApi(projectId);
+  const title = DESTINATION_TITLES[destination];
+  return (
+    <section className="cng-dest" aria-label={`${title} record`}>
+      <div className="cng-dest-head">
+        <button type="button" className="cng-dest-back" aria-label="Back to Activity" onClick={onBack}>← Activity</button>
+        <h2 className="cng-dest-title">{title}</h2>
+      </div>
+      {destination === "continuity" ? (
+          <DestinationRecord projectId={projectId} load={loadContinuity} name="continuity">
+            {(state, write, busy) => <ContinuityCard state={state} bots={state.botIds} disabled={busy}
+              onSelectMode={(mode, policy, selectedBot) => write(async () => {
+                const botId = selectedBot ?? await resolveFallbackBotId(projectId, policy);
+                await api.setFallbackPolicy({ botId, mode, orderedTargets: policy?.orderedTargets ?? [], requireCapabilityParity: policy?.requireCapabilityParity ?? true });
+              })}
+              onResumeCheckpoint={(checkpoint) => write(() => api.resumeCheckpoint(checkpoint.id))}
+              onAbandonCheckpoint={(checkpoint) => write(() => api.abandonCheckpoint(checkpoint.id))}
+              onClearHold={(hold) => write(() => api.clearProviderHold(hold.id))} />}
+          </DestinationRecord>
+        ) : destination === "workspace" ? (
+          <DestinationRecord projectId={projectId} load={workspaces} name="workspace access">
+            {(state, write, busy) => <WorkspacesRecord projectId={projectId} state={state} write={write} busy={busy} />}
+          </DestinationRecord>
+        ) : destination === "always-on" ? (
+          <DestinationRecord projectId={projectId} load={alwaysOn} name="always-on">
+            {(state, write, busy) => <AlwaysOnCard state={state} disabled={busy} onDismissObservation={(observation) => write(() => api.dismissObservation(observation.id))} />}
+          </DestinationRecord>
+        ) : destination === "compare" ? (
+          <DestinationRecord projectId={projectId} load={reality} name="compare evidence">
+            {(data, write, busy) => <RealityRecords projectId={projectId} data={data} write={write} busy={busy} />}
+          </DestinationRecord>
+        ) : (
+          <DestinationRecord projectId={projectId} load={maintenance} name="feature health">
+            {(state, write, busy) => <FeatureHealthCard state={state} disabled={busy}
+              onToggleWatcher={(feature, enabled) => write(() => api.setFeatureWatcher(feature.id, { enabled }))}
+              onToggleAllWatchers={(enabled) => write(() => api.setAllFeatureWatchers({ enabled }))}
+              onRegisterFeature={(input) => write(() => api.registerFeatureHealth(input))}
+              onProposeRepair={(feature) => write(() => api.requestFeatureRepair(feature.id, feature.verifiedRevision ? { revision: feature.verifiedRevision } : {}))} />}
+          </DestinationRecord>
+        )}
     </section>
   );
 }
