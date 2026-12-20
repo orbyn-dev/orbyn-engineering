@@ -162,6 +162,18 @@ describe("CrewProjectSetup Chief of Staff restoration", () => {
     expect(fromWireProjectProfile(wire, DEFAULT_CREW_GLOBAL).useGlobalDefaults).toBe(false);
   });
 
+  it("retains specialist metadata and detected stack through a cached restart", () => {
+    const wire = toWireProjectProfile(specialistProfile(), DEFAULT_CREW_GLOBAL);
+    wire.detected_stack = ["rust", "typescript"];
+    Object.assign(wire.roster[0]!, { face_shape: "diamond", face_color: "#A855F7", skill_profile: "build-skills" });
+    const profile = fromWireProjectProfile(wire, DEFAULT_CREW_GLOBAL);
+    const cached = JSON.parse(JSON.stringify({ projects: { "p-spec": profile } }));
+    const restored = useCrewProfiles.persist.getOptions().merge!(cached, useCrewProfiles.getState());
+    const saved = toWireProjectProfile(restored.projects["p-spec"]!, restored.global);
+    expect(saved.roster).toEqual(wire.roster);
+    expect(saved.detected_stack).toEqual(wire.detected_stack);
+  });
+
   it("uses the new role's face defaults when changing role type without losing its skill profile", () => {
     const wire = toWireProjectProfile(specialistProfile(), DEFAULT_CREW_GLOBAL);
     wire.roster = [{ ...wire.roster[0]!, id: "specialist", role: "custom", face_shape: "diamond",
