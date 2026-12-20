@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../api/client";
@@ -19,7 +19,7 @@ beforeEach(() => {
   setDevicesApi(devices);
 });
 
-afterEach(() => { setAgentApi(null); setDevicesApi(null); setDevicesPlannedApi(null); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); setAgentApi(null); setDevicesApi(null); setDevicesPlannedApi(null); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const available: PlatformStatus[] = [{ platform: "android", available: true }, { platform: "ios", available: true }];
 const INSTALL_NOTE = "Install downloads agent-device 0.21.44 from the npm registry, checks it against a pinned hash, and unpacks it into Orbyn’s own folder. Nothing is run and nothing is added to your PATH.";

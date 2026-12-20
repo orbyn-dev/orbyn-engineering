@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../api/client";
@@ -9,7 +9,7 @@ import { setDevicesApi } from "./api";
 import { setDevicesPlannedApi } from "./planned";
 import { SetupHub } from "./setup/SetupHub";
 
-afterEach(() => { setAgentApi(null); setDevicesApi(null); setDevicesPlannedApi(null); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); setAgentApi(null); setDevicesApi(null); setDevicesPlannedApi(null); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const available: PlatformStatus[] = [{ platform: "android", available: true }, { platform: "ios", available: true }];
 const MISSING_TOOL_NOTE = "Not found on this computer. Orbyn installs no toolchain: use the vendor’s own installer, then Check again.";

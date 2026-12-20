@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../api/client";
 import { PIXEL_PNG } from "../../../mock/devices";
@@ -59,6 +59,7 @@ const flush = async (ms = 0) => {
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => {
+  cleanup();
   setDevicesApi(null);
   setDevicesPlannedApi(null);
   vi.restoreAllMocks();
@@ -179,7 +180,8 @@ it("restarts the stream on the new client when the installed DevicesApi is repla
   expect(first.calls.map((action) => action.type)).toEqual(["frame"]);
   expect(firstSignal?.aborted).toBe(false);
 
-  const second = install({});
+  let second!: ReturnType<typeof install>;
+  act(() => { second = install({}); });
   await flush();
 
   expect(firstSignal?.aborted).toBe(true);

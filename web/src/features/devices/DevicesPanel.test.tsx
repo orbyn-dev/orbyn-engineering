@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { createAgentDeviceApiMock, createDevicesMock, createDevicesPlannedMock, deviceFixtures } from "../../../mock/devices";
@@ -10,6 +10,8 @@ import { setDevicesPlannedApi } from "./planned";
 import { useUi } from "../../product/state/ui";
 
 afterEach(() => {
+  cleanup();
+  setAgentApi(null);
   setDevicesApi(null);
   setDevicesPlannedApi(null);
   useUi.setState({ devices: { open: [], active: null, names: {}, float: null } });
@@ -377,7 +379,6 @@ it("opens the setup hub on step 1 from Setup and tools, and on Agent access from
   await user.click(entry);
   expect(await screen.findByRole("heading", { name: "Agent access" })).toBeVisible();
   expect(await screen.findByRole("switch", { name: "Let agents use devices" })).toBeVisible();
-  setAgentApi(null);
 });
 
 it("device-menu: draws its four entries, Tool versions opens the Tool versions page and All devices returns to the list", async () => {

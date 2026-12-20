@@ -1,10 +1,10 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { setDevicesApi } from "./api";
 import { DevicesLivePreview } from "./DevicesLivePreview";
 import { setDevicesPlannedApi } from "./planned";
 
-afterEach(() => { setDevicesApi(null); setDevicesPlannedApi(null); });
+afterEach(() => { cleanup(); setDevicesApi(null); setDevicesPlannedApi(null); });
 
 it("draws the touch frame with its screen sketch, bar and tools button without Planned pills", async () => {
   render(<DevicesLivePreview frame="device-input-touch" />);
