@@ -479,6 +479,7 @@ fn zero_secrets_appear_in_debug_display_serialization_or_errors() {
         context: String::new(),
         model: Some(plan.requested_model.clone()),
         limits: TurnLimits::default(),
+        tool_results: Vec::new(),
     };
 
     let mut surfaces = vec![

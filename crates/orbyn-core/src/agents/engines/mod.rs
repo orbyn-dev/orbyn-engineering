@@ -234,7 +234,8 @@ impl EngineManager {
                 if !collides {
                     drivers.push(DriverSlot {
                         current: Arc::new(
-                            crate::agents::driver::harness::ScriptedHarnessDriver::from_prompt_directives(),
+                            crate::agents::driver::harness::ScriptedHarnessDriver::from_prompt_directives()
+                                .with_store(Arc::clone(&store)),
                         ),
                         legacy: None,
                         registered: true,
