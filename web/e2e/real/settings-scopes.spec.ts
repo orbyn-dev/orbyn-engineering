@@ -31,7 +31,13 @@ test("logical project settings resolve Mixed and reset explicit overrides throug
     await page.goto(scopeUrl);
     const environment = await service.api<{ environment_label: string }>("GET", "/api/info");
     expect(environment.environment_label.trim()).not.toBe("");
-    await expect(page.getByRole("button", { name: "Device scope", exact: true })).toContainText(environment.environment_label);
+    // Worktrees selects a project. Its inherited cleanup rule names the device.
+    await expect(page.getByRole("button", { name: `Project scope: ${group!.label}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Device scope", exact: true })).toHaveCount(0);
+    const cleanup = page.getByRole("button", { name: "Automatic worktree cleanup", exact: true, expanded: false });
+    await cleanup.click();
+    await expect(page.getByText(`from ${environment.environment_label}`, { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Automatic worktree cleanup", exact: true, expanded: true }).click();
     type Preference = { key: string; value: unknown; source: string };
     const pref = async (id: string, key: string) => (await service.api<Preference[]>("GET", `/api/preferences?project_id=${id}`)).find((entry) => entry.key === key);
     await page.getByRole("searchbox", { name: "Search settings" }).fill("Branch prefix");
