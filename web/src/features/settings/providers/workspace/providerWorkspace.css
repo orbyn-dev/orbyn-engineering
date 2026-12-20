@@ -4,7 +4,6 @@
 
 /* The provider workspace needs the room the five-column frames use; other Settings pages keep their 760px column. */
 .settings-page:has(.provider-workspace) .settings-head,
-.settings-page:has(.provider-workspace) .preferences-details,
 .settings-page .settings-body:has(.provider-workspace) {
   max-width: 1120px;
 }
