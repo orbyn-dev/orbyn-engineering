@@ -38,6 +38,7 @@ function releaseSpeed(moves: { y: number; at: number }[], now: number): number {
  */
 export function ToolbarPopover({
   anchor,
+  triggerLabel,
   label,
   role = "dialog",
   layout = "popover",
@@ -47,6 +48,7 @@ export function ToolbarPopover({
   children,
 }: {
   anchor: HTMLElement;
+  triggerLabel?: string;
   label: string;
   role?: "dialog" | "menu";
   /** A sheet rises from the bottom edge of a phone instead of hanging from the button. */
@@ -97,6 +99,7 @@ export function ToolbarPopover({
     kind: role === "menu" ? "menu" : "fields",
     root: ref,
     trigger: () => anchor,
+    triggerLabel,
     active: layout === "popover",
     closing,
     onClose: exit,
@@ -136,6 +139,12 @@ export function ToolbarPopover({
       element.style.right = `${left < 8 ? Math.max(8, window.innerWidth - element.offsetWidth - 8) : right}px`;
       element.style.transformOrigin = "top right";
     }
+  }, [anchor, layout, triggerLabel]);
+
+  // Repositioning after a label change must preserve the list's own focus choice.
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
     const first = element.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled)");
     if (first) first.focus();
     else {

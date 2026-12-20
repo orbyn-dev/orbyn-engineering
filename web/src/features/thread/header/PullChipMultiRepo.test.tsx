@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createReposMock } from "../../../../mock/repos";
@@ -107,6 +107,36 @@ describe("pull request chip across a thread's repositories", () => {
     const user = await open();
     await user.click(await screen.findByRole("button", { name: "Unlink #31" }));
     await waitFor(() => expect(unlink).toHaveBeenCalledWith("t", 31, "r2"));
+  });
+
+  it("keeps the surviving row focused when the chip shrinks, then dismisses on a real resize", async () => {
+    setReposApi(createReposMock({ threads: { t: two() } }));
+    const lists = { primary: [pull(7)], r2: [pull(7)] };
+    serve(lists);
+    vi.spyOn(pullsApi, "unlink").mockImplementation(async () => { lists.primary = []; });
+    render(<PullChip thread={thread} />);
+    const chip = await screen.findByRole("button", { name: "Pull requests" });
+    let notify!: () => void;
+    vi.stubGlobal("ResizeObserver", class {
+      callback: () => void;
+      constructor(callback: () => void) { this.callback = callback; }
+      observe(node: Element) { if (node === chip) notify = this.callback; }
+      disconnect() {}
+    });
+    vi.spyOn(chip, "getBoundingClientRect").mockImplementation(() =>
+      new DOMRect(500, 0, chip.textContent === "PRs 2" ? 80 : 60, 26));
+    const user = userEvent.setup();
+    await user.click(chip);
+    const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
+    const survivor = await within(dialog).findByRole("button", { name: "orbyn-planner #7 Pull 7" });
+    await user.click(within(dialog).getAllByRole("button", { name: "Unlink #7" })[0]!);
+    await waitFor(() => expect(chip).toHaveTextContent("#7"));
+    act(notify);
+    expect(survivor).toHaveFocus();
+    expect(dialog.style.right).toBe(`${window.innerWidth - 560}px`);
+    act(() => { window.dispatchEvent(new Event("resize")); });
+    expect(chip).toHaveFocus();
+    expect(screen.queryByRole("dialog", { name: "Pull requests" })).toBeNull();
   });
 
   it("opens the second repository's pull request with its repository named in the address", async () => {

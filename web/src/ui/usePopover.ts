@@ -33,6 +33,8 @@ export interface PopoverOptions {
   /** What a window or viewport resize does. By default the popover closes and returns focus; an owner that
    * re-anchors its own panel on resize passes "keep". */
   resize?: "dismiss" | "keep";
+  /** Reset the movement baseline only when the owner repositions for a changed trigger label. */
+  triggerLabel?: string;
 }
 
 /**
@@ -40,7 +42,7 @@ export interface PopoverOptions {
  * real user action outside and a route change. See `focusReturn.ts` for where focus goes.
  * Returns `dismiss`, for closing from inside (choosing something) with the same focus rule.
  */
-export function usePopover({ kind, root, trigger, active = true, closing, stops, onClose, resize = "dismiss" }: PopoverOptions) {
+export function usePopover({ kind, root, trigger, active = true, closing, stops, onClose, resize = "dismiss", triggerLabel }: PopoverOptions) {
   const state = useRef<{ focusReturn: FocusReturn | null; moved: boolean }>({ focusReturn: null, moved: false });
   const id = useId();
   const markedRoot = useRef<HTMLElement | null>(null);
@@ -249,7 +251,7 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
       viewport?.removeEventListener("resize", dismissMoved);
       observer?.disconnect();
     };
-  }, [active, closing, dismiss, resize]);
+  }, [active, closing, dismiss, resize, triggerLabel]);
 
   // Closed from outside (the trigger toggling it): the same as Escape, unless focus moved on already.
   useLayoutEffect(() => {
