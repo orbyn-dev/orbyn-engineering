@@ -439,6 +439,6 @@ li[data-file-over] .thread-row {
   overflow-x: hidden;
   overflow-y: auto;
 }
-.dialog-body:has(.dialog-field):last-child {
+.dialog-body:has(.dialog-field):not(:has(~ .dialog-foot)) {
   padding-bottom: 20px;
 }
