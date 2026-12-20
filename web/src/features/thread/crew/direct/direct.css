@@ -60,6 +60,7 @@
 }
 .crew-recipient-option:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 .crew-recipient-hint {
+  overflow-wrap: anywhere;
   flex-basis: 100%;
   font-size: 11px;
   color: var(--color-muted);
@@ -120,15 +121,11 @@
 .crew-direct-stop:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 
 .crew-direct-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
+  overflow-wrap: anywhere;
   font-size: 11px;
   color: var(--color-muted);
   padding: 0 2px;
 }
-.crew-direct-foot .grow { flex: 1 1 auto; }
 .crew-direct-note {
   margin: 0;
   padding: 0 2px;
