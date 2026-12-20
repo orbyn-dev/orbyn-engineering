@@ -57,8 +57,9 @@ test("stops and restarts a running engine host against the live service", async 
     await expect(claude).toContainText("One host for every Cursor thread");
     await expect(claude.getByRole("button", { name: "Try again" })).toHaveCount(0);
 
-    // Maintenance › Processes draws the live host, with its two person actions.
+    // Maintenance › Diagnostics & processes draws the live host, with its two person actions.
     await page.goto(`${service.page}#/settings/maintenance`);
+    await page.getByRole("button", { name: "Diagnostics & processes", exact: true }).click();
     const processes = page.getByRole("list", { name: "Processes" });
     const row = processes.getByRole("listitem").filter({ hasText: "Cursor engine host" });
     await expect(row).toBeVisible({ timeout: 20_000 });
