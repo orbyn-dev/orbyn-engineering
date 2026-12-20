@@ -1,4 +1,5 @@
-import { useId, useState } from "react";
+import { useId } from "react";
+import { createStore, useStore } from "zustand";
 import { ApiFailure } from "../../../api/client";
 import { Button } from "../../../ui/controls";
 import { issuesApi, markNotOffered, useCommentRefused } from "../api";
@@ -6,9 +7,16 @@ import type { IssueDetail } from "../contract";
 import { COMMENT_MAX, byteLength, commentProblem, routeAbsent } from "../model/edit";
 import type { IssueWriter } from "./IssueEdit";
 import { useQueuePlace } from "../../../lib/useQueueReturn";
-import { reasonOf, refKey } from "../model/model";
+import { reasonOf } from "../model/model";
 
-const issueDrafts = () => new Map<string, string>();
+// A completion may reach a different mount of the same comment box.
+interface Draft {
+  draft: string;
+  error: string | null;
+  // A lost acknowledgement is not permission to repeat a POST.
+  unconfirmed?: Set<string>;
+}
+const issueDrafts = () => createStore<Record<string, Draft>>(() => ({}));
 
 /**
  * The comment box under an issue's comments, the way the issue page's other editors are drawn: a minimal inline form (no
@@ -17,22 +25,23 @@ const issueDrafts = () => new Map<string, string>();
  * - The text is the person's, and it goes out as the `body` field of `POST /api/issues/item/comment`, never as markup.
  * - One click is one write, through the page's own guard: while a write is in flight a second click, or another control's
  *   write, sends nothing.
- * - A failed write loses nothing: the draft stays exactly as it was typed and the form says nothing changed.
+ * - An uncertain outcome keeps the draft and checks the tracker before offering a resend.
  * - A blank comment, or one over 64 KiB, is refused on this side before anything is sent.
  * - A 405, a 404 that is not `not_found`, or the SPA fallback's own 404 `not_found` means this service has no comment route: the
  *   box stays disabled with a calm note for the life of this client.
  */
-export function CommentBox({ issue, write, writing }: { issue: IssueDetail; write: IssueWriter; writing: boolean }) {
+export function CommentBox({ issue, draftKey: key, write, writing }: { issue: IssueDetail; draftKey: string; write: IssueWriter; writing: boolean }) {
   const refused = useCommentRefused();
   const drafts = useQueuePlace(issueDrafts);
-  const key = refKey(issue);
-  const [draft, setDraft] = useState(() => drafts.get(key) ?? "");
-  const update = (value: string) => {
-    if (value) drafts.set(key, value);
-    else drafts.delete(key);
-    setDraft(value);
+  const entry = useStore(drafts, (all) => all[key]);
+  const draft = entry?.draft ?? "";
+  const error = entry?.error;
+  const update = (value: string, failure: string | null = null, unconfirmed?: Set<string>) => {
+    const next = { ...drafts.getState() };
+    if (value) next[key] = { draft: value, error: failure, unconfirmed };
+    else delete next[key];
+    drafts.setState(next, true);
   };
-  const [error, setError] = useState<string | null>(null);
   const field = useId();
   const bytes = byteLength(draft);
   const problem = commentProblem(draft);
@@ -42,22 +51,41 @@ export function CommentBox({ issue, write, writing }: { issue: IssueDetail; writ
   const shown = draft === "" ? null : problem;
   const save = async () => {
     if (writing || problem) return;
-    setError(null);
     const text = draft;
+    const api = issuesApi();
+    let unconfirmed = entry?.unconfirmed;
     try {
-      // The route answers the stored comment; the page shows it where the tracker's comments are, oldest first.
       const done = await write(async () => {
-        const posted = await issuesApi().comment(issue, text);
-        return { ...issue, comments: [...issue.comments, posted], comment_count: issue.comment_count + 1 };
+        if (!unconfirmed) {
+          try {
+            const posted = await api.comment(issue, text);
+            return { ...issue, comments: [...issue.comments, posted], comment_count: issue.comment_count + 1 };
+          } catch (failure) {
+            if (failure instanceof ApiFailure && failure.status >= 400 && failure.status < 500 && failure.status !== 408) throw failure;
+            unconfirmed = new Set(issue.comments.map((comment) => comment.id));
+          }
+        }
+        return api.get(issue);
       });
-      if (done && drafts.get(key) === text) update("");
-    } catch (failure) {
-      if (failure instanceof ApiFailure && routeAbsent(failure.status, failure.code, failure.message)) {
-        markNotOffered("comment");
+      if (!done || drafts.getState()[key]?.draft !== text) return;
+      if (!unconfirmed) {
+        update("");
         return;
       }
-      // The draft stays exactly as it was typed.
-      setError(`${reasonOf(failure)} Nothing changed.`);
+      // Text alone cannot confirm authorship. Preserve the draft and never replay it automatically.
+      const before = unconfirmed;
+      const match = done.comments.some((comment) => !before.has(comment.id) && comment.body === text);
+      if (match) update(text, "A matching comment appeared. Check it before posting again.", unconfirmed);
+      else update(text, "Couldn’t confirm the post. No matching comment is visible yet. Check before retrying.");
+    } catch (failure) {
+      if (drafts.getState()[key]?.draft !== text) return;
+      if (unconfirmed) {
+        update(text, "Couldn’t confirm the post. Check the tracker again before retrying.", unconfirmed);
+      } else if (failure instanceof ApiFailure && routeAbsent(failure.status, failure.code, failure.message)) {
+        if (api === issuesApi()) markNotOffered("comment");
+      } else {
+        update(text, `${reasonOf(failure)} Nothing changed.`);
+      }
     }
   };
   if (refused) {
@@ -85,7 +113,7 @@ export function CommentBox({ issue, write, writing }: { issue: IssueDetail; writ
       />
       <div className="iss-edit-foot">
         <span className={over ? "iss-edit-count iss-edit-over" : near ? "iss-edit-count iss-edit-warn" : "iss-edit-count iss-quiet"}>{Math.ceil(bytes / 1024)} of {COMMENT_MAX / 1024} KiB</span>
-        <Button small tone="primary" type="submit" busy={writing} disabled={problem !== null}>Comment</Button>
+        <Button small tone="primary" type="submit" busy={writing} disabled={problem !== null}>{entry?.unconfirmed ? "Check again" : "Comment"}</Button>
       </div>
       {shown ? <p className="iss-edit-error" role="alert">{shown}</p> : null}
       {error ? <p className="iss-edit-error" role="alert">{error}</p> : null}

@@ -1,5 +1,6 @@
 import { ArrowLeft, ExternalLink as ExternalIcon, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useQueuePlace } from "../../../lib/useQueueReturn";
 import { relativeTime, compactAge } from "../../../lib/format";
 import { safeHref } from "../../../lib/links";
 import { useWaited } from "../../../lib/motion";
@@ -154,7 +155,7 @@ function Activity({ events }: { events: Detail["activity"] }) {
 }
 
 /** `page` is the issue as a page: it adds the description pencil (Planned until the service offers editing) and the linked pull requests after the description; the panel tab does not. */
-export function Body({ issue, page = false, edit }: { issue: Detail; page?: boolean; edit?: EditProps }) {
+export function Body({ issue, page = false, edit }: { issue: Detail; page?: boolean; edit?: EditProps & { writeKey: string } }) {
   return (
     <div className="iss-main">
       {page && edit ? <EditableEntry issue={issue} edit={edit} /> : <Entry issue={issue} />}
@@ -167,7 +168,7 @@ export function Body({ issue, page = false, edit }: { issue: Detail; page?: bool
         </article>
       ))}
       {/* The page adds the comment box; the panel tab stays read only. */}
-      {page && edit ? <CommentBox issue={issue} write={edit.write} writing={edit.writing} /> : null}
+      {page && edit ? <CommentBox issue={issue} draftKey={edit.writeKey} write={edit.write} writing={edit.writing} /> : null}
     </div>
   );
 }
@@ -191,6 +192,10 @@ function Facts({ issue, edit, host }: { issue: Detail; edit: EditProps; host?: s
   );
 }
 
+// Keep a pending write in the queue while the detail is unmounted. A returning
+// screen reads the tracker again instead of accepting the old screen's snapshot.
+const issueWrites = () => new Map<string, { onReturn?: () => void }>();
+
 /** One issue as a page. Start a thread is a click; the state, description, labels and assignees are written only when the service offers them, one write at a time. */
 export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { cacheScope?: string; tracker: string; scope: string; issueKey: string; host?: string | null }) {
   const version = useApiVersion();
@@ -200,8 +205,7 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
   const embedded = !!cacheScope;
   const detailKey = "issues:detail:" + JSON.stringify([cacheScope, version, host, tracker, scope, issueKey]);
   const matches = (issue: Detail) => issue.tracker === tracker && issue.scope === scope && issue.key === issueKey;
-  const activeKey = useRef(detailKey);
-  activeKey.current = detailKey;
+  const activeKey = useRef<string | null>(detailKey);
   const metadata = useRef<{ key: string; states: Detail["states"]; reactions: Detail["reactions"] } | null>(null);
   const metadataRead = useRef(0);
   const read = useAsync(detailKey, async (signal) => {
@@ -220,13 +224,34 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
   const waited = useWaited(read.status === "loading");
   // One write at a time on this page, whichever control makes it: a second click, or another control, while one is in flight is
   // refused and calls nothing. The answer is the updated issue and replaces what is shown; the fields a write leaves out are kept.
-  const [writing, setWriting] = useState(false);
-  const locked = useRef(false);
+  const writes = useQueuePlace(issueWrites);
+  const writeKey = JSON.stringify([version, host, tracker, scope, issueKey]);
+  const [writing, setWriting] = useState(() => writes.has(writeKey));
+  const { reloadNow } = read;
+  useLayoutEffect(() => {
+    activeKey.current = detailKey;
+    const pending = writes.get(writeKey);
+    setWriting(!!pending);
+    if (pending) pending.onReturn = () => {
+      setWriting(false);
+      void reloadNow();
+    };
+    return () => {
+      activeKey.current = null;
+      if (pending) delete pending.onReturn;
+    };
+  }, [detailKey, writeKey, writes, reloadNow]);
+  const finishWrite = () => {
+    const pending = writes.get(writeKey);
+    writes.delete(writeKey);
+    if (activeKey.current === detailKey) setWriting(false);
+    pending?.onReturn?.();
+  };
   const shown = useRef(read.data);
   shown.current = read.data;
   const write: IssueWriter = async (call) => {
-    if (locked.current) return null;
-    locked.current = true;
+    if (writes.has(writeKey)) return null;
+    writes.set(writeKey, {});
     setWriting(true);
     try {
       const next = await call();
@@ -238,21 +263,20 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
       if (activeKey.current === detailKey && next.tracker === tracker && next.scope === scope && next.key === issueKey) {
         metadataRead.current += 1;
         metadata.current = { key: detailKey, states: merged.states, reactions: merged.reactions };
+        read.setData(merged);
       }
-      read.setData(merged);
       void reloadIssueLinks(version);
       return next;
     } finally {
-      locked.current = false;
-      setWriting(false);
+      finishWrite();
     }
   };
   // The card's link is a write on this page too: it takes the same guard, then reads the links again from a read that starts
   // after the write, so the card lists the thread the tracker now holds rather than an answer read before it.
   const linkThread = async (threadId: string): Promise<boolean> => {
     const target = read.data;
-    if (!target || locked.current) return false;
-    locked.current = true;
+    if (!target || writes.has(writeKey)) return false;
+    writes.set(writeKey, {});
     setWriting(true);
     try {
       await issuesApi().link(threadId, target);
@@ -266,8 +290,7 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
       await reloadIssueLinks(version, { afterWrite: true });
       return true;
     } finally {
-      locked.current = false;
-      setWriting(false);
+      finishWrite();
     }
   };
   const back = <a className="iss-back" href={routeHref({ name: "issues" })}><ArrowLeft size={14} aria-hidden />Back to Issues</a>;
@@ -307,7 +330,7 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
                 {href ? <a className="btn btn-secondary" href={href} target="_blank" rel="noopener noreferrer"><ExternalIcon size={14} aria-hidden />Open on {trackerName(read.data.tracker)}</a> : null}
                 <Button tone="primary" onClick={() => setStarting(true)}>Start a thread</Button>
               </div>
-              <Body issue={read.data} page edit={{ issue: read.data, offered, write, writing }} />
+              <Body issue={read.data} page edit={{ issue: read.data, offered, write, writing, writeKey }} />
             </div>
             <aside className="iss-right">
               <Facts issue={read.data} edit={{ issue: read.data, offered, write, writing }} host={host} />

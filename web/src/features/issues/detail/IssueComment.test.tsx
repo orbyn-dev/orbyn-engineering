@@ -2,10 +2,13 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createIssuesMock } from "../../../../mock/issues";
+import { ApiFailure, NETWORK_ERROR } from "../../../api/client";
 import type { Project, Thread } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { QueueScope } from "../../../lib/useQueueReturn";
+import { setViewportWidth } from "../../../test-support";
 import { IssuesPage } from "../list/IssuesPage";
+import { IssueDetail } from "./IssueDetail";
 import { setIssuesApi } from "../api";
 import { resetIssueLinks } from "../model/links";
 
@@ -83,13 +86,13 @@ it("sends the comment exactly as typed: the contract refuses a blank body and do
 it("a failed write loses nothing: the draft stays, the form says nothing changed, and the retry works", async () => {
   const mock = createIssuesMock();
   setIssuesApi(mock);
-  mock.failNext("comment");
+  vi.spyOn(mock, "comment").mockRejectedValueOnce(new ApiFailure("invalid", "Comment rejected.", 422));
   const user = userEvent.setup();
   open();
   const area = await box();
   await user.type(area, "My careful reply");
   await user.click(commentButton());
-  expect(await screen.findByRole("alert")).toHaveTextContent("GitHub did not answer. Nothing changed.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Comment rejected. Nothing changed.");
   expect(area).toHaveValue("My careful reply");
   await user.click(commentButton());
   await waitFor(() => expect(area.value).toBe(""));
@@ -152,4 +155,89 @@ it("restores an unposted comment when returning to the issue in this queue", asy
   view.rerender(<QueueScope><IssuesPage /></QueueScope>);
   expect(await box()).toHaveValue("Keep this note");
   expect(mock.writes).toEqual([]);
+});
+
+it.each(["success", "failure"])("keeps a pending comment locked across A → B → A and reconciles %s", async (result) => {
+  setViewportWidth(1400);
+  const mock = createIssuesMock();
+  const post = mock.comment;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  const comment = vi.spyOn(mock, "comment").mockImplementationOnce(async (...args) => {
+    await pending;
+    if (result === "failure") mock.failNext("comment");
+    else await mock.update(args[0], { title: "Updated elsewhere during the post" });
+    return post(...args);
+  });
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  window.location.hash = ISSUE;
+  render(<QueueScope><IssuesPage /></QueueScope>);
+  const select = async (name: string) => {
+    await user.click(await screen.findByRole("button", { name }));
+    await screen.findByRole("heading", { name });
+  };
+  await user.type(await box(), "One reply");
+  await user.click(commentButton());
+  await select("Project icon picker is not reachable by keyboard");
+  await user.type(await box(), "Other draft");
+  await select("Login sends people back to /home");
+  expect(await box()).toHaveValue("One reply");
+  fireEvent.submit(screen.getByRole("form", { name: "Comment" }));
+  expect(comment).toHaveBeenCalledTimes(1);
+  expect(await box()).toBeDisabled();
+  await act(async () => { release(); });
+  if (result === "failure") {
+    expect(await screen.findByRole("alert")).toHaveTextContent("No matching comment is visible yet.");
+    expect(await box()).toHaveValue("One reply");
+    await user.click(commentButton());
+  }
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "Comment" })).toHaveValue(""));
+  expect(await screen.findByText("One reply")).toBeVisible();
+  if (result === "success") {
+    expect(await screen.findByRole("heading", { name: "Updated elsewhere during the post" })).toBeVisible();
+  }
+  expect(comment).toHaveBeenCalledTimes(result === "failure" ? 2 : 1);
+  await select("Project icon picker is not reachable by keyboard");
+  expect(await box()).toHaveValue("Other draft");
+});
+
+it("keeps drafts separate for the same tracker, scope and number on different hosts", async () => {
+  setIssuesApi(createIssuesMock());
+  const view = (host: string) => (
+    <QueueScope>
+      <IssueDetail key={host} host={host} tracker="github" scope="orbyn-dev/orbyn-engineering" issueKey="412" />
+    </QueueScope>
+  );
+  const { rerender } = render(view("first.example"));
+  fireEvent.change(await box(), { target: { value: "First host only" } });
+  rerender(view("second.example"));
+  expect(await box()).toHaveValue("");
+  fireEvent.change(await box(), { target: { value: "Second host only" } });
+  rerender(view("first.example"));
+  expect(await box()).toHaveValue("First host only");
+});
+
+it.each([false, true])("rechecks a lost reply without repeating a committed POST (first read fails: %s)", async (failRead) => {
+  const mock = createIssuesMock();
+  const post = mock.comment;
+  const comment = vi.spyOn(mock, "comment").mockImplementationOnce(async (...args) => {
+    await post(...args);
+    if (failRead) mock.failNext("get");
+    throw new ApiFailure(NETWORK_ERROR, "Connection lost.", 0);
+  });
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open();
+  const area = await box();
+  await user.type(area, "Do not repeat this");
+  await user.click(commentButton());
+  const check = await screen.findByRole("button", { name: "Check again" });
+  expect(screen.getByRole("alert")).not.toHaveTextContent("Nothing changed.");
+  expect(area).toHaveValue("Do not repeat this");
+  await user.click(check);
+  expect(await screen.findByText(/A matching comment appeared/)).toBeVisible();
+  expect(screen.getAllByRole("article").at(-1)).toHaveTextContent("Do not repeat this");
+  expect(area).toHaveValue("Do not repeat this");
+  expect(comment).toHaveBeenCalledTimes(1);
 });
