@@ -257,6 +257,43 @@ describe("per-repository pull requests (#2735)", () => {
     expect(screen.getByRole("button", { name: "Open · 4" })).toBeInTheDocument();
   });
 
+  it("never closes a hidden secondary PR after switching projects to another #7", async () => {
+    vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [{ project_id: "solo", pull: pr(7, { title: "Solo change" }) }], failed: [] });
+    vi.spyOn(pullsApi, "projectPulls").mockImplementation(async (_project, _q, _sig, id) =>
+      id === "r-planner" ? [pr(7, { title: "Planner change" })] : [],
+    );
+    const action = vi.spyOn(pullsApi, "action").mockResolvedValue(undefined);
+    const closeMany = vi.spyOn(pullsApi, "closeMany").mockResolvedValue([]);
+    await chooseMultiRepoProject();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select #7" }));
+    fireEvent.click(await screen.findByRole("button", { name: "orbyn-engineering", expanded: false }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /^solo-project/ }));
+    await screen.findByText("Solo change");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select #7" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close selected" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Close selected" })).toBeNull());
+    expect(closeMany).toHaveBeenCalledWith("solo", [7]);
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it("retains only visible picks and does not restore a filtered-out same-number row", async () => {
+    vi.spyOn(pullsApi, "projectPulls").mockImplementation(async (_project, _q, _sig, id) =>
+      !id ? [pr(7, { title: "Primary draft", draft: true })] : id === "r-planner" ? [pr(7, { title: "Planner ready" })] : [],
+    );
+    await chooseMultiRepoProject();
+    const pick = (title: string) => within(screen.getByText(title).closest("li")!).getByRole("checkbox");
+    await screen.findByText("Planner ready");
+    fireEvent.click(pick("Primary draft"));
+    fireEvent.click(pick("Planner ready"));
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Drafts · 1" }));
+    expect(screen.queryByText("Planner ready")).toBeNull();
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open · 2" }));
+    expect(pick("Primary draft")).toBeChecked();
+    expect(pick("Planner ready")).not.toBeChecked();
+  });
+
   it("keeps same-numbered PRs in two repositories separate in details lookup and row actions", async () => {
     vi.spyOn(pullsApi, "projectPulls").mockImplementation(async (_project, _q, _sig, repoId) => {
       if (!repoId) return [pr(7, { title: "Primary #7" })];
