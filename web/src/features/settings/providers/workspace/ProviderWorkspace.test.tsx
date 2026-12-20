@@ -222,13 +222,21 @@ describe("selected harness", () => {
     expect(within(declared).getAllByText("None").length).toBeGreaterThan(0);
     expect(within(declared).getAllByText("Unknown").length).toBeGreaterThan(0);
     expect(within(declared).getAllByText("Unavailable").length).toBeGreaterThan(0);
-    expect(screen.getByText("What Orbyn hides for this adapter")).toBeVisible();
-    expect(screen.getByText(/No provider-native reasoning controls are declared/)).toBeVisible();
-    expect(screen.getByText("No cost or usage claims")).toBeVisible();
-    expect(screen.getByText(/Never runs an external installer|No paid traffic during discovery/)).toBeVisible();
-    expect(screen.getAllByRole("button", { name: "Locate executable" }).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Orbyn hasn’t verified the capabilities this adapter reports/)).toBeVisible();
+    expect(screen.getByText("Usage and cost unavailable")).toBeVisible();
+    expect(screen.getByText(/Your provider may still charge for requests/)).toBeVisible();
+    expect(screen.getByText("Executable", { selector: "small" }).parentElement).toHaveTextContent("Executable~/bin/acme-agent");
+    expect(screen.queryByText(/chosen by you/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Locate executable" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Recheck" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Remove adapter" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Refresh models" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Remove (Custom adapter|adapter)$/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Custom adapter?" });
+    expect(dialog).toHaveTextContent("External installations and user data stay untouched.");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(wireWrites().some((call) => call.method === "DELETE")).toBe(false);
   });
 
   it("provider-readiness-shared: one record page reads the same shared hook and names the surfaces that read it", async () => {
@@ -528,7 +536,7 @@ describe("models, behavior and connections", () => {
     const noop = () => {};
     const callbacks = {
       onRecheck: noop, onRefreshModels: noop, onSignIn: noop, onLocate: noop,
-      onAddProvider: noop, onOpenStates: noop, onOpenShared: noop, onRemoveAdapter: noop,
+      onAddProvider: noop, onOpenStates: noop, onOpenShared: noop,
     };
 
     const { rerender } = render(

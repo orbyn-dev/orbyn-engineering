@@ -17,7 +17,6 @@ export interface RuntimeCallbacks {
   onAddProvider(): void;
   onOpenStates(): void;
   onOpenShared(): void;
-  onRemoveAdapter(): void;
 }
 
 export interface RuntimeAreaProps extends RuntimeCallbacks {
@@ -55,8 +54,8 @@ function failingLabel(record: ReadinessRecord): string | null {
 }
 
 /** The truthful limited adapter: declared rows only, no controls it does not declare, no cost or usage claims. */
-function LimitedRuntime({ engine, record, matrix, callbacks }: {
-  engine: EngineStatus; record: ReadinessRecord; matrix: MatrixEntry | null; callbacks: RuntimeCallbacks;
+function LimitedRuntime({ engine, record, matrix }: {
+  engine: EngineStatus; record: ReadinessRecord; matrix: MatrixEntry | null;
 }) {
   const ready = !record.first_failing_step;
   const localServiceHost = localServiceHostLabel(useHostOsText());
@@ -87,41 +86,21 @@ function LimitedRuntime({ engine, record, matrix, callbacks }: {
         <div className="pw-cap"><small>Billing mode</small><b><TonePill tone={billing === "Unknown" ? "muted" : "good"} label={billing} /></b></div>
         <div className="pw-cap"><small>Usage</small><b><TonePill tone="muted" label="Unavailable" /></b></div>
       </div>
-      <Callout title="What Orbyn hides for this adapter">
-        <p>
-          No provider-native reasoning controls are declared for this adapter, so effort, variant and service tier stay hidden.
-          There is no model list, so Refresh models is not shown. There is no native login, so Sign in is not shown.
-          Locate executable and Recheck remain because the adapter is external.
-        </p>
+      <Callout title="Adapter limits">
+        <p>Orbyn hasn’t verified the capabilities this adapter reports. Sign-in, model refresh and effort settings aren’t available here.</p>
       </Callout>
-      <Callout title="No cost or usage claims" tone="warn">
-        <p>
-          Billing mode is {billing === "Unknown" ? "unknown" : billing}, so Orbyn shows no cost estimates and no rate card.
-          Token counts are Unavailable, not zero. A provider with no such route says so rather than rendering a blank row.
-        </p>
+      <Callout title="Usage and cost unavailable" tone="warn">
+        <p>Orbyn can’t show token counts or estimate costs here. Your provider may still charge for requests.</p>
       </Callout>
       <h3 className="pw-h">Adapter</h3>
       <Facts items={[
         ["Adapter", engine.name === engine.id ? engine.id : `${engine.name} ${engine.version ?? ""}`.trim()],
         ["Protocol", engine.tier === "acp" ? "ACP" : engine.tier],
         ["Provider", "Custom / untested"],
-        ["Executable", record.runtime.path ? `${shortenHome(record.runtime.path)} · chosen by you` : "Not reported"],
+        ["Executable", record.runtime.path ? shortenHome(record.runtime.path) : "Not reported"],
         ["Execution host", record.host === "local" ? localServiceHost : record.host],
         ["Last probe", `${formatProbeTime(record.probed_at)}${relativeFrom(record.probed_at) ? ` · ${relativeFrom(record.probed_at)}` : ""}`],
       ]} />
-      <Callout
-        title="No paid traffic during discovery"
-        actions={<>
-          <NativeButton size="sm" onClick={callbacks.onRecheck}>Recheck</NativeButton>
-          <NativeButton size="sm" onClick={callbacks.onLocate}>Locate executable</NativeButton>
-          <NativeButton size="sm" variant="ghost" onClick={callbacks.onRemoveAdapter}>Remove adapter</NativeButton>
-        </>}
-      >
-        <p>
-          Declared capabilities are not verified ones. Role fit is shown only for capabilities Orbyn has observed on this version;
-          the unsupported roles and controls stay visible so the limitation is truthful.
-        </p>
-      </Callout>
     </>
   );
 }
@@ -129,7 +108,7 @@ function LimitedRuntime({ engine, record, matrix, callbacks }: {
 export function RuntimeArea(props: RuntimeAreaProps) {
   const localServiceHost = localServiceHostLabel(useHostOsText());
   const { engine, record, models, matrix, checking, error, offline, limited, status, ...callbacks } = props;
-  if (record && limited) return <LimitedRuntime engine={engine} record={record} matrix={matrix} callbacks={callbacks} />;
+  if (record && limited) return <LimitedRuntime engine={engine} record={record} matrix={matrix} />;
 
   const ready = record !== null && !record.first_failing_step;
   const healthy = record !== null && status.tone === "good";

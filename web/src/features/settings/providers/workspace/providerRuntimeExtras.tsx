@@ -9,7 +9,7 @@ import { api, ApiFailure } from "../../api";
 import { EngineHostCard } from "../../engineHost/HostCard";
 import { SettingGroup, SettingRow } from "../../rows/SettingRow";
 import { NativeSessions } from "../../maintenance/NativeSessions";
-import { familyOf } from "./providerWorkspaceData";
+import { familyOf, isCustomAdapter } from "./providerWorkspaceData";
 import { CursorCard } from "../cursor/CursorCard";
 import { InstallBanner, InstallBody, InstallLog, useInstallView, VendorInstall } from "../InstallPanel";
 import { FeedbackAction, hasFeedback } from "../ProviderParts";
@@ -80,7 +80,10 @@ export function RuntimeExtras({ engine, store, onRecheck, onRemoved }: RuntimeEx
             onRemoved();
           }}
         >
-          <p>It leaves Orbyn’s list. Its sign-in and sessions stay with the engine.</p>
+          <p>
+            It leaves Orbyn’s list. Its sign-in and sessions stay with the engine.
+            {!instance && isCustomAdapter(engine) && " External installations and user data stay untouched."}
+          </p>
         </ConfirmDialog>
       ) : null}
     </div>

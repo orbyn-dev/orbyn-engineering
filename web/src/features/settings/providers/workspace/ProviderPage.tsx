@@ -1,7 +1,6 @@
-/** One selected harness: header, tabs, area content and the locate/remove dialogs (frames provider-*). */
+/** One selected harness: header, tabs, area content and the executable dialog (frames provider-*). */
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { EngineHostBanner } from "../../engineHost/HostCard";
-import { ConfirmDialog } from "../../../../ui/Dialog";
 import { NativeButton } from "../../../../ui/native";
 import type { EngineStatus } from "../../../../api/types";
 import type { ProviderExecutableView } from "../../../../generated/ProviderExecutableView";
@@ -74,7 +73,7 @@ export function ProviderPage(props: ProviderPageProps) {
   const title = `${displayName}${tab === "Runtime" ? "" : ` · ${AREA_TITLE[tab]}`}`;
   const tabs = limited ? LIMITED_TABS : PROVIDER_TABS;
   const usage = useProviderUsage(engine, tab === "Usage");
-  const [dialog, setDialog] = useState<"locate" | "remove" | null>(initialDialog ?? null);
+  const [dialog, setDialog] = useState<"locate" | null>(initialDialog ?? null);
   const [localSignIn, setLocalSignIn] = useState(0);
   const signInFocus = signInToken + localSignIn;
   useEffect(() => { if (tab !== "Connections") setLocalSignIn(0); }, [tab]);
@@ -203,7 +202,6 @@ export function ProviderPage(props: ProviderPageProps) {
             onAddProvider={onAddProvider}
             onOpenStates={onOpenStates}
             onOpenShared={() => onOpenShared(engine.id)}
-            onRemoveAdapter={() => setDialog("remove")}
           />
         ) : null}
         {tab === "Runtime" ? (
@@ -267,21 +265,6 @@ export function ProviderPage(props: ProviderPageProps) {
           onChanged={executableChanged}
           onRecheck={() => void recheck()}
         />
-      ) : null}
-      {dialog === "remove" ? (
-        <ConfirmDialog
-          title={`Remove ${displayName}?`}
-          confirmLabel="Remove"
-          tone="danger"
-          onClose={() => setDialog(null)}
-          onConfirm={async () => {
-            await api.removeCustomEngine(engine.id);
-            await refreshEngines();
-            onGone();
-          }}
-        >
-          <p>It leaves Orbyn’s list. Its sign-in and sessions stay with the provider. Existing external installations and user data stay untouched.</p>
-        </ConfirmDialog>
       ) : null}
     </div>
   );
