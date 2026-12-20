@@ -98,7 +98,7 @@ test("diff, file, terminal and page-element chips are sent as labelled blocks", 
   await expect(code.getByRole("button", { name: "Ln 3, Col 1" })).toBeVisible();
   await editor.press("Shift+End");
   await code.getByRole("button", { name: "Run command", exact: true }).click();
-  await page.getByRole("button", { name: "Send selection to Chat" }).click();
+  await page.getByRole("listbox", { name: "Run command" }).getByRole("option", { name: "Send selection to Chat", exact: true }).click();
   await expect(chips(page).locator("li[data-kind=file]")).toContainText("notes.txt:3");
 
   // Terminal: a selection in the drawer.
