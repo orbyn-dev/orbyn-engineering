@@ -181,7 +181,8 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
     act(item: NeedsItem, action: NeedsAction, anchor: HTMLElement, event?: MouseEvent<HTMLButtonElement>) {
       const destination = item.project && (projects?.length ?? 0) > 1 ? { ...activity, repo: item.project } : activity;
       const session = item.thread ? threads[item.thread] : undefined;
-      const lead = session ? chiefChat(session) : item.thread;
+      const workerQuestion = item.kind === "questions" && item.id.startsWith("question:") && session?.lifecycle?.relation === "subagent";
+      const lead = session && !workerQuestion ? chiefChat(session) : item.thread;
       if (action.key === "open-thread" && lead) navigate({ name: "thread", id: lead });
       else if (item.kind === "terminal_attention") {
         // Open terminal goes to the thread and brings the terminal forward and writes nothing; answering stays in the thread.

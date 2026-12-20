@@ -2,6 +2,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
+import { useWorkspace } from "../../../product/state/workspace";
+import type { Thread } from "../../../generated/Thread";
 import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
 import { useWrites } from "../writes/store";
@@ -68,6 +70,23 @@ describe("the question rows of the Inbox", () => {
     await user.click(within(rows[0]!).getByRole("button", { name: `Open thread: ${TITLE}` }));
     expect(window.location.hash).toBe("#/threads/t-question-thread");
     expect(writes()).toEqual([]);
+  });
+
+  it("counts the worker question once and opens its answer card instead of the parent", async () => {
+    const previous = useWorkspace.getState().threads;
+    const worker = { id: "t-question-thread", title: "Worker", project_id: "demo",
+      lifecycle: { relation: "subagent", parent_thread_id: "parent" },
+      active_run: { state: "awaiting_approval", id: "pending" } } as Thread;
+    useWorkspace.setState({ threads: { [worker.id]: worker } });
+    try {
+      const { user, rows } = await open();
+      expect(screen.queryByText("Input needed in Chat")).toBeNull();
+      await user.click(within(rows[0]!).getByRole("button", { name: `Open thread: ${TITLE}` }));
+      expect(window.location.hash).toBe("#/threads/t-question-thread");
+      expect(writes()).toEqual([]);
+    } finally {
+      useWorkspace.setState({ threads: previous });
+    }
   });
 
   it("draws no Open thread button when the task has no lead thread", async () => {

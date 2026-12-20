@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type { AutopilotReviewQueue } from "../../src/generated/AutopilotReviewQueue";
 import type { CrewDashboard } from "../../src/generated/CrewDashboard";
+import type { FlowRunPage } from "../../src/generated/FlowRunPage";
 import type { NeedsYouList } from "../../src/generated/NeedsYouList";
 import type { QuestionRequest } from "../../src/generated/QuestionRequest";
 import { expectNoRawId, expectTitled } from "./needs-you-title";
@@ -163,7 +164,7 @@ async function startWorker(
 }
 
 const run = (task: string) =>
-  service.api<{ state: string }>("GET", `/api/crew/flow/tasks/${task}/run`);
+  service.api<FlowRunPage>("GET", `/api/crew/flow/tasks/${task}/run`);
 const needsYou = () => service.api<NeedsYouList>("GET", "/api/crew/needs-you");
 const review = () =>
   service.api<AutopilotReviewQueue>(
@@ -353,9 +354,12 @@ test("a typed answer from the worker's own thread clears the item and the worker
   await expect
     .poll(async () => (await run(started.task)).state, { timeout: 90_000 })
     .toBe("passed");
-  expect(git(project, "log", "--format=%s", "-n", "5")).toContain(
-    "the file is committed",
-  );
+  // Writers commit in isolated worktrees. Inspect this task's verified commit, even
+  // when another worker already used the same subject and main has not moved.
+  const { commit } = await run(started.task);
+  expect(commit).toMatch(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+  expect(git(project, "show", "-s", "--format=%s", commit!)).toBe("crew worker: the file is committed");
+  expect(git(project, "show", `${commit}:ask-b.txt`)).toContain(`Orbyn-Task: ${started.task}, round 1`);
 });
 
 test("a question the service hid is one line and a masked answer box, never any of its text", async ({
