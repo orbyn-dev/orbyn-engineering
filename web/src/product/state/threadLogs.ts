@@ -9,7 +9,7 @@ import type { ThreadLog } from "../timeline/types";
 import { engineById, useWorkspace } from "./workspace";
 import { useUi } from "./ui";
 import { permissionToasts } from "./healthToasts";
-import { consumeAppNote, reconnectAppNote } from "./mcpAppNotes";
+import { consumeAppNote, reconnectAppNote } from "./mcp/notes";
 import { applySteerEvents } from "./steerMarks";
 
 export interface LocalPrompt {

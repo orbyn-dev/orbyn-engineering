@@ -1,6 +1,6 @@
 import { Maximize2, Minimize2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { removeAppNote, updateAppNote, useAppNote } from "../../../product/state/mcpAppNotes";
+import { removeAppNote, updateAppNote, useAppNote } from "../../../product/state/mcp/notes";
 import { api } from "../api";
 import { resolveTheme, useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";

@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import { useThreadLogs } from "../../../product/state/threadLogs";
-import { reconnectAppNote, updateAppNote } from "../../../product/state/mcpAppNotes";
+import { reconnectAppNote, updateAppNote } from "../../../product/state/mcp/notes";
 import { useUi } from "../../../product/state/ui";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 import type { ToolItem } from "../../../product/timeline/types";

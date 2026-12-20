@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { create } from "zustand";
-import { api } from "../../api/client";
+import { api } from "../../../api/client";
 
 type Receipt = Awaited<ReturnType<typeof api.mcpAppContext>>;
 const key = (receipt: Receipt) => JSON.stringify([receipt.render_id, receipt.note_id]);
