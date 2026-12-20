@@ -509,7 +509,8 @@ describe("Composer", () => {
     const first = render(<Composer thread={thread} engine={null} showContext />);
     expect(first.container.querySelector(".composer-context dl")?.children).toHaveLength(2);
     expect(first.container.querySelector(".composer-branch-pending")).toHaveAttribute("aria-hidden", "true");
-    expect(screen.getByText("opus")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    expect(screen.getByRole("menuitem", { name: /^Model/ })).toHaveTextContent("opus");
     first.unmount();
 
     const kiro = {
@@ -540,11 +541,13 @@ describe("Composer", () => {
     transport.threads[kiroThread.id] = kiroThread;
     transport.models.kiro = catalog;
     render(<Composer thread={kiroThread} engine={kiro} showContext />);
-    const chip = await screen.findByRole("button", { name: "Auto" });
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    const chip = await screen.findByRole("menuitem", { name: /^Model/ });
+    expect(chip).toHaveTextContent("Auto");
     expect(within(chip).getByText("Unmanaged")).toBeVisible();
     expect(screen.getAllByText("Unmanaged").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Orbyn cannot ask before Kiro acts.")).toBeVisible();
-    expect(screen.queryByRole("button", { name: /^Permissions:/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /^Permissions:/ })).toBeNull();
   });
 });
 

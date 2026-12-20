@@ -82,8 +82,16 @@ test("send shortcut modes follow the setting", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.getByRole("region", { name: "Settings" })).toBeHidden();
   await expect(box(page)).toBeFocused();
-  // Settings opened directly close onto a draft, which has to follow the setting too.
-  await expect(page.locator("[data-model-trigger]")).toBeVisible();
+  // Settings opened directly can close onto a draft (inline model picker) or a thread (its
+  // model row lives in the + menu); the composer in either place has to follow the setting.
+  const composerActions = page.getByRole("button", { name: "Composer actions" });
+  if (await composerActions.count()) {
+    await composerActions.click();
+    await expect(page.getByRole("menu", { name: "Composer actions" })).toBeVisible();
+    await page.keyboard.press("Escape");
+  } else {
+    await expect(page.locator("[data-model-trigger]")).toBeVisible();
+  }
   await box(page).fill("one");
   await box(page).press("Enter");
   await expect(box(page)).toHaveValue("one\n");
@@ -157,7 +165,8 @@ test("stash saves and restores a draft", async ({ page }) => {
   await expect(box(page)).toHaveValue("");
   await box(page).fill("and this");
   await box(page).press("ControlOrMeta+s");
-  await page.getByRole("button", { name: "2 stashed prompts" }).click();
+  await page.getByRole("button", { name: "Composer actions" }).click();
+  await page.getByRole("menuitem", { name: /^Stashed prompts/ }).click();
   await page.getByRole("region", { name: "Stashed prompts" }).getByRole("button", { name: "keep this for later" }).click();
   await expect(box(page)).toHaveValue("keep this for later");
   await box(page).fill("");

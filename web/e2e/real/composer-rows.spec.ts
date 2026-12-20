@@ -37,19 +37,28 @@ test("a goal shows at the end of the thread and can be cleared", async ({ page }
   await expect(page.getByText("Goal: ship the thing")).toBeHidden({ timeout: 10_000 });
 });
 
-test("a narrow composer folds its controls into one menu", async ({ page }) => {
+test("a narrow composer keeps its controls in the + menu, upward inside the window", async ({ page }) => {
   const id = await fresh(page, "hello");
   await settled(service, id);
   await page.setViewportSize({ width: 420, height: 800 });
-  await page.getByRole("button", { name: "Composer controls" }).click();
-  await expect(page.getByRole("menuitem", { name: "Effort" })).toBeVisible();
+  await page.getByRole("button", { name: "Composer actions" }).click();
+  const menu = page.getByRole("menu", { name: "Composer actions" });
+  await expect(menu).toBeVisible();
+  const menuBox = await menu.boundingBox();
+  const composerBox = await page.locator(".composer-box").boundingBox();
+  expect(menuBox).not.toBeNull();
+  expect(composerBox).not.toBeNull();
+  expect(menuBox!.x).toBeGreaterThanOrEqual(0);
+  expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(420);
+  expect(menuBox!.y).toBeLessThan(composerBox!.y);
+  await expect(page.getByRole("menuitem", { name: /^Effort:/ })).toBeVisible();
   await page.getByRole("menuitem", { name: /^Permissions/ }).click();
   await expect(page.getByRole("menu", { name: "Composer options" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Composer controls" }).click();
-  // Plan mode is removed (B66): the folded menu holds the model, effort and permissions only.
+  // Plan mode is removed (B66): the + menu holds the model, effort and permissions only.
   await expect(page.getByRole("menuitem", { name: "Plan" })).toHaveCount(0);
   await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
 });
 
 test("a thread dragged onto the composer becomes a link", async ({ page }) => {

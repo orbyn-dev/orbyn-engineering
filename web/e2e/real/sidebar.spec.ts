@@ -173,7 +173,8 @@ test("the composer picks model and effort and sets access", async ({ page }) => 
   const id = ids.Delta ?? "";
   await page.goto(`${service.page}#/threads/${id}`);
   await expect(page.getByRole("textbox", { name: /^Message Delta/ })).toBeVisible();
-  const trigger = page.locator("[data-model-trigger]");
+  await page.getByRole("button", { name: "Composer actions" }).click();
+  const trigger = page.locator(".composer-plus-menu [data-model-trigger]");
   await expect(trigger).toBeVisible();
   await trigger.click();
   const picker = page.getByRole("dialog", { name: "Choose a model" });
@@ -193,26 +194,25 @@ test("the composer picks model and effort and sets access", async ({ page }) => 
   await claudeOption.click();
   await expect.poll(async () => (await thread(id) as unknown as { model: string | null }).model).not.toBeNull();
   await expect(trigger).toBeVisible();
-  await expect(trigger).toHaveAccessibleName(label === "Default" ? "Default model" : label);
+  await expect(trigger).toContainText(label === "Default" ? "Default model" : label.replace(/^(gpt-|claude[ -])/i, ""));
 
-  const effort = page.getByRole("button", { name: /^Effort:/ });
+  const effort = page.getByRole("menuitem", { name: /^Effort:/ });
   if (await effort.isVisible()) {
     await effort.click();
     const value = page.getByRole("menuitemradio").first();
     const name = (await value.locator("span").first().innerText()).trim();
     await value.click();
-    await expect(page.getByRole("button", { name: new RegExp(`^Effort: ${name}`) })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: new RegExp(`^Effort: ${name}`) })).toBeVisible();
     expect((await thread(id) as unknown as { effort: string | null }).effort).not.toBeNull();
   }
 
-  await page.getByRole("button", { name: "Permissions: Full access", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Permissions: Full access", exact: true }).click();
   await expect(page.getByText("Runs all commands without restrictions.")).toBeVisible();
   await page.getByRole("menuitemradio", { name: "Supervised" }).click();
   await expect
     .poll(async () => (await thread(id) as unknown as { lifecycle: { permission_mode: string } }).lifecycle.permission_mode)
     .toBe("supervised");
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Permissions: Supervised", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Permissions: Supervised", exact: true })).toBeVisible();
   await service.api("PATCH", `/api/threads/${id}`, { permission_mode: "full_access" });
 });
 

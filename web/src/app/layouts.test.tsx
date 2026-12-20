@@ -156,7 +156,7 @@ describe("layouts by window width", () => {
     expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Terminal" })).toBeNull();
     expect(screen.getByRole("textbox", { name: "Message Explain how the event log resumes" })).toHaveAttribute("placeholder", "Ask anything. @ files, $ skills, / commands");
-    expect(screen.getByRole("button", { name: "Attach files" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Composer actions" })).toBeVisible();
     expect(panel()).not.toBeInTheDocument();
   });
 

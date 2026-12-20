@@ -20,8 +20,6 @@ import { useDraftStore } from "../../../product/state/draftStore";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Menu } from "../../../ui/Menu";
-import { Presence } from "../../../ui/Presence";
 import { useHostLine } from "../../enginehost";
 import { useCompacting } from "../ThreadStates";
 import { api } from "../api";
@@ -315,33 +313,34 @@ export function Composer({
               cancelUpload={cancel}
               onRemoveSnapshotText={removeSnapshotText}
             />
-            <ComposerField
-              field={field}
-              mirror={mirror}
-              thread={thread}
-              engine={engine}
-              draft={draft}
-              styled={styled}
-              layout={layout}
-              compacting={compacting}
-              serviceDown={serviceDown}
-              pendingHere={pendingHere}
-              suggestOpen={suggestions.suggestOpen}
-              listboxId={suggestions.suggestId}
-              activeOptionId={suggestions.activeOptionId}
-              setDraft={setDraft}
-              setCaret={setCaret}
-              setHighlight={suggestions.setHighlight}
-              setMenuDismissed={suggestions.setMenuDismissed}
-              onKeyDown={onKeyDown}
-              onPaste={onPaste}
-            />
             <span id="composer-help" className="sr-only">
               Enter to send, Shift+Enter for a new line
             </span>
             <ComposerBar
-              bar={controls.bar}
               followUp={pendingHere.length ? "Decline and reply" : defaultSteer && canSteer ? "Steer" : "Queue"}
+              field={
+                <ComposerField
+                  field={field}
+                  mirror={mirror}
+                  thread={thread}
+                  engine={engine}
+                  draft={draft}
+                  styled={styled}
+                  layout={layout}
+                  compacting={compacting}
+                  serviceDown={serviceDown}
+                  pendingHere={pendingHere}
+                  suggestOpen={suggestions.suggestOpen}
+                  listboxId={suggestions.suggestId}
+                  activeOptionId={suggestions.activeOptionId}
+                  setDraft={setDraft}
+                  setCaret={setCaret}
+                  setHighlight={suggestions.setHighlight}
+                  setMenuDismissed={suggestions.setMenuDismissed}
+                  onKeyDown={onKeyDown}
+                  onPaste={onPaste}
+                />
+              }
               filePicker={filePicker}
               thread={thread}
               engine={engine}
@@ -351,23 +350,19 @@ export function Composer({
               draft={draft}
               stashes={stashes}
               stashOpen={stashOpen}
-              narrowBar={controls.narrowBar}
-              foldCrew={controls.foldCrew}
-              showOverflow={controls.showOverflow}
-              overflowOpen={controls.overflow !== null}
               contextMeter={contextMeter}
-              showContext={showContext}
-              access={controls.access}
               accessView={controls.accessView}
               busy={busy}
               stopping={stopping}
               sending={sending}
               canSend={canSend}
               serviceDown={serviceDown}
+              effortShown={controls.effortShown}
+              effortLevel={controls.effortLevel}
               traits={controls.traits}
+              plus={controls.plus}
               upload={upload}
               setStashOpen={setStashOpen}
-              openOverflow={controls.openOverflow}
               pickModel={controls.pickModel}
               stop={stop}
               optionalActions={
@@ -391,17 +386,6 @@ export function Composer({
             traits={controls.traits}
           />
           {controls.traits.menu}
-          <Presence>
-            {controls.overflow && controls.overflowItems ? (
-              <Menu
-                x={controls.overflow.x}
-                y={controls.overflow.y}
-                label="Composer controls"
-                onClose={() => controls.setOverflow(null)}
-                items={controls.overflowItems}
-              />
-            ) : null}
-          </Presence>
         </div>
       </form>
       {goal.dialog}

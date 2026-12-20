@@ -1,20 +1,23 @@
-import { ArrowUp, Archive, ListPlus, SlidersHorizontal, Square } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
-import type { EngineStatus, ModelInfo, PermissionMode, Thread } from "../../../api/types";
+import { ArrowUp, ListPlus, Plus, Square } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import type { EngineStatus, ModelInfo, Thread } from "../../../api/types";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
+import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
+import { shortModelName } from "../../../product/state/modelStore";
+import { useCommand } from "../../../product/shell/shortcuts";
 import type { StashedPrompt } from "../../../product/state/ui";
-import { IconButton } from "../../../ui/controls";
-import { AttachFilesButton } from "./attachments/AttachFilesButton";
+import { Presence } from "../../../ui/Presence";
+import { ComposerPlusMenu } from "./menu/ComposerPlusMenu";
 import { ContextMeter } from "./view/ComposerExtras";
-import { ACCESS, EffortTrigger, type AccessView, type useTraitsMenu } from "./chips/ComposerTraits";
+import type { AccessView, useTraitsMenu } from "./chips/ComposerTraits";
 import { toolbarModel } from "./composerConstants";
-import { ModelPickerTrigger } from "./models/ModelPicker";
+import { ModelPopover } from "./models/ModelPicker";
 import "./composerBar.css";
 
-/** The row under the field: attach, stash, model, effort, access and send or stop. */
+/** The single composer pill: + menu, message field and send (or stop). */
 export function ComposerBar({
-  bar,
   followUp,
+  field,
   filePicker,
   thread,
   engine,
@@ -24,32 +27,25 @@ export function ComposerBar({
   draft,
   stashes,
   stashOpen,
-  narrowBar,
-  foldCrew = false,
-  showOverflow = narrowBar,
-  overflowOpen = false,
   contextMeter,
-  showContext,
-  access,
   accessView,
   busy,
   stopping,
   sending,
   canSend,
   serviceDown,
+  effortShown,
+  effortLevel,
   traits,
+  plus,
   upload,
   setStashOpen,
-  openOverflow,
   pickModel,
   stop,
   optionalActions,
-  snapshotButton,
-  voiceButton,
-  modeToggle,
 }: {
   followUp: "Decline and reply" | "Steer" | "Queue";
-  bar: RefObject<HTMLDivElement | null>;
+  field: ReactNode;
   filePicker: RefObject<HTMLInputElement | null>;
   thread: Thread;
   engine: EngineStatus | null;
@@ -59,127 +55,143 @@ export function ComposerBar({
   draft: string;
   stashes: StashedPrompt[];
   stashOpen: boolean;
-  narrowBar: boolean;
-  foldCrew?: boolean;
-  showOverflow?: boolean;
-  overflowOpen?: boolean;
   contextMeter: boolean;
-  showContext: boolean;
-  access: PermissionMode;
   accessView: AccessView;
   busy: boolean;
   stopping: boolean;
   sending: boolean;
   canSend: boolean;
   serviceDown: boolean;
+  effortShown: boolean;
+  effortLevel: { label: string } | null;
   traits: Pick<ReturnType<typeof useTraitsMenu>, "openAt">;
+  plus: RefObject<HTMLButtonElement | null>;
   upload(files: FileList | File[] | null): void;
   setStashOpen(open: boolean): void;
-  openOverflow(element: HTMLElement): void;
   pickModel(next: { engine: string; model: string | null }): Promise<void>;
   stop(): Promise<void>;
-  /** Optional bar action contributions rendered after Attach. */
+  /** The action contributions, rendered through the contribution host inside the + menu. */
   optionalActions?: ReactNode;
-  /** The Snap Shot button, present only when the shell supports the feature and the setting is on. */
-  snapshotButton?: ReactNode;
-  /** The Streaming Voice mic button for Talk to Chief of Staff. */
-  voiceButton?: ReactNode;
-  /** Team | Solo reply scope toggle when Crew Preview is active. */
-  modeToggle?: ReactNode;
 }) {
-  const AccessIcon = ACCESS[access].icon;
+  const menuId = useId();
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [modelPicker, setModelPicker] = useState<{ anchor: DOMRect; trigger: HTMLElement } | null>(null);
   const unmanaged = isUnmanaged(engine);
+  const raw = model?.label ?? thread.model;
+  const modelValue = toolbarModel(raw ? shortModelName(raw) : engineName);
+
+  useEffect(() => {
+    setMenuOpen(false);
+    setModelPicker(null);
+  }, [thread.id]);
+
+  useCommand("modelPicker.toggle", () => {
+    const anchor = plus.current;
+    if (!anchor || busy || !engine || anchor.closest("[data-side-chat]")) return false;
+    setMenuOpen(false);
+    setModelPicker((current) => current ? null : { anchor: anchor.getBoundingClientRect(), trigger: anchor });
+  });
+
+  const openModel = (trigger: HTMLElement) => {
+    const target = trigger.closest("[hidden]") ? plus.current : trigger;
+    if (!target) return;
+    setModelPicker((current) => current?.trigger === target ? null : { anchor: target.getBoundingClientRect(), trigger: target });
+  };
+
   return (
-    <div ref={bar} className="composer-bar" data-fold-crew={foldCrew || undefined}>
-      <AttachFilesButton filePicker={filePicker} onPick={upload} />
-      {optionalActions}
-      {snapshotButton}
-      {voiceButton}
-      {modeToggle}
-      {stashes.length > 0 ? (
-        <button
-          type="button"
-          className="composer-control"
-          aria-label={`${stashes.length} stashed prompts`}
-          onClick={() => setStashOpen(!stashOpen)}
-        >
-          <Archive size={14} aria-hidden />
-          <span>{stashes.length}</span>
-        </button>
-      ) : null}
-      <span className="composer-spacer" />
-      {contextMeter ? <ContextMeter threadId={thread.id} disabled={busy} /> : null}
-      {showOverflow ? (
-        <IconButton
-          label="Composer controls"
-          aria-haspopup="menu"
-          aria-expanded={overflowOpen}
-          onClick={(event) => openOverflow(event.currentTarget)}
-        >
-          <SlidersHorizontal size={16} aria-hidden />
-        </IconButton>
-      ) : null}
-      <span className="composer-controls" data-folded={narrowBar || undefined}>
-      {engine ? (
-        <ModelPickerTrigger
-          engines={installed}
-          selected={{ engine: thread.engine, model: thread.model }}
-          disabled={busy}
-          onPick={(next) => void pickModel(next)}
-        />
-      ) : (
-        <span className="composer-control">{toolbarModel(thread.model ?? engineName)}</span>
-      )}
-      <EffortTrigger
-        model={model}
-        effort={thread.effort ?? null}
-        extras={thread.options}
-        access={unmanaged ? null : access}
-        accessLabel={accessView.label}
-        disabled={busy}
-        onOpen={(element) => traits.openAt(element, false)}
+    <>
+      <input
+        ref={filePicker}
+        type="file"
+        multiple
+        hidden
+        aria-label="Attach files"
+        onChange={(event) => upload(event.target.files)}
       />
-      {!showContext && !unmanaged ? (
+      <div className="composer-pill">
         <button
+          ref={plus}
           type="button"
-          className="composer-control composer-access"
+          className={menuOpen ? "composer-pill-btn open" : "composer-pill-btn"}
+          aria-label="Composer actions"
+          title="Composer actions"
           aria-haspopup="menu"
-          aria-label={`Permissions: ${accessView.label}`}
-          title={accessView.locked ?? undefined}
-          data-dimmed={accessView.dimmed || undefined}
-          disabled={busy || !thread.lifecycle || !!accessView.locked}
-          onClick={(event) => traits.openAt(event.currentTarget, true)}
+          aria-expanded={menuOpen}
+          aria-controls={menuId}
+          onClick={() => setMenuOpen((open) => !open)}
         >
-          <AccessIcon size={14} aria-hidden />
-          <span>{accessView.label}</span>
+          <Plus size={16} aria-hidden />
         </button>
-      ) : null}
-      </span>
-      {busy ? (
-        <button
-          type="button"
-          className="send-btn stop-btn"
-          aria-label="Stop"
-          title={stopping ? "Stopping run…" : "Stop this run"}
-          aria-busy={stopping || undefined}
-          disabled={stopping || serviceDown}
-          onClick={() => void stop()}
-        >
-          <Square size={12} fill="currentColor" aria-hidden />
-        </button>
-      ) : null}
-      {!busy || draft.trim() || canSend ? (
-        <button
-          type="submit"
-          className={busy ? "send-btn queue-btn" : "send-btn"}
-          title={busy ? followUp : "Send"}
-          aria-label={serviceDown ? "Send, unavailable" : busy ? followUp : "Send"}
-          aria-busy={sending || undefined}
-          disabled={!canSend}
-        >
-          {busy && followUp === "Queue" ? <ListPlus size={17} aria-hidden /> : <ArrowUp size={16} aria-hidden />}
-        </button>
-      ) : null}
-    </div>
+        {field}
+        <span className="composer-pill-actions">
+          {optionalActions}
+          {contextMeter ? <ContextMeter threadId={thread.id} disabled={busy} /> : null}
+          {busy ? (
+            <button
+              type="button"
+              className="send-btn stop-btn"
+              aria-label="Stop"
+              title={stopping ? "Stopping run…" : "Stop this run"}
+              aria-busy={stopping || undefined}
+              disabled={stopping || serviceDown}
+              onClick={() => void stop()}
+            >
+              <Square size={12} fill="currentColor" aria-hidden />
+            </button>
+          ) : null}
+          {!busy || draft.trim() || canSend ? (
+            <button
+              type="submit"
+              className={busy ? "send-btn queue-btn" : "send-btn"}
+              title={busy ? followUp : "Send"}
+              aria-label={serviceDown ? "Send, unavailable" : busy ? followUp : "Send"}
+              aria-busy={sending || undefined}
+              disabled={!canSend}
+            >
+              {busy && followUp === "Queue" ? <ListPlus size={17} aria-hidden /> : <ArrowUp size={16} aria-hidden />}
+            </button>
+          ) : null}
+        </span>
+      </div>
+      <ComposerPlusMenu
+        id={menuId}
+        open={menuOpen}
+        panelRef={menuRef}
+        trigger={() => plus.current}
+        onClose={() => setMenuOpen(false)}
+        onAttach={() => filePicker.current?.click()}
+        modelValue={modelValue}
+        modelDisabled={!engine || busy}
+        modelOpen={modelPicker !== null}
+        modelNote={<UnmanagedLabel engine={engine} />}
+        onOpenModel={openModel}
+        effortLabel={effortShown ? effortLevel?.label ?? "Default" : null}
+        effortDisabled={busy}
+        onOpenEffort={(trigger) => traits.openAt(trigger, false)}
+        access={unmanaged ? null : {
+          label: accessView.label,
+          disabled: busy || !thread.lifecycle || !!accessView.locked,
+          locked: accessView.locked,
+          dimmed: accessView.dimmed,
+        }}
+        onOpenAccess={(trigger) => traits.openAt(trigger, true)}
+        stashCount={stashes.length}
+        onOpenStash={() => setStashOpen(!stashOpen)}
+      />
+      <Presence>
+        {modelPicker && engine ? (
+          <ModelPopover
+            engines={installed}
+            selected={{ engine: thread.engine, model: model?.id ?? thread.model }}
+            anchor={modelPicker.anchor}
+            portalContainer={modelPicker.trigger.closest("dialog")}
+            trigger={() => modelPicker.trigger}
+            onPick={(next) => void pickModel(next)}
+            onClose={() => setModelPicker(null)}
+          />
+        ) : null}
+      </Presence>
+    </>
   );
 }
