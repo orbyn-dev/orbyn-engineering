@@ -19,7 +19,11 @@ use crate::error::{CoreError, Result};
 use crate::util::{hex, new_id, now, parse_time, random_bytes, random_token, sha256_hex, unix_now};
 
 mod fire;
+mod prerequisites;
 mod schedule;
+pub use prerequisites::AutomationRuntime;
+#[cfg(any(test, feature = "test-support"))]
+pub use prerequisites::ScheduledPrerequisiteFixture;
 pub use schedule::{next_after_fire, next_run};
 
 const MAX_FILTERS: usize = 16;
@@ -275,6 +279,7 @@ impl Core {
         }
         self.store.project(&request.project_id)?;
         self.engines.driver(&request.engine)?;
+        prerequisites::validate_prerequisite(request.prerequisite.as_ref())?;
         let bound = request
             .thread_id
             .as_deref()
@@ -304,6 +309,7 @@ impl Core {
             model: request.model.filter(|model| !model.trim().is_empty()),
             permission_mode: request.permission_mode,
             schedule: request.schedule,
+            prerequisite: request.prerequisite,
             enabled,
             signature: request.signature,
             has_secret: keeps_secret || request.secret.is_some(),
@@ -392,11 +398,17 @@ impl Core {
         };
         task.next_run_at = next.and_then(rfc3339);
         // A pause or resume must not recreate a deleted task without its checkout.
-        self.store.set_task_enabled(&task, next)
+        let updated = self.store.set_task_enabled(&task, next)?;
+        if !enabled {
+            self.automations.cancel(id);
+        }
+        Ok(updated)
     }
 
     pub fn delete_task(&self, id: &str, actor: &str) -> Result<()> {
-        self.store.delete_task_audited(id, actor)
+        self.store.delete_task_audited(id, actor)?;
+        self.automations.cancel(id);
+        Ok(())
     }
 
     /// Issues a new webhook token. The old one stops working at once.
@@ -434,7 +446,7 @@ impl Core {
     /// Fires now and records how that went. A manual run keeps the next scheduled slot if it is
     /// still ahead; at or after a due slot it moves to the next aligned slot.
     pub async fn run_task(&self, id: &str) -> Result<String> {
-        let task = self.store.task(id)?;
+        let mut task = self.store.task(id)?;
         let now = unix_now();
         if task.enabled
             && let Some(due) = task.next_run_at.as_deref().and_then(parse_time)
@@ -442,15 +454,28 @@ impl Core {
         {
             let next = next_after_fire(&task.schedule, due, now)?;
             // A simultaneous clock claim already moved the slot. Never overwrite it.
-            self.store.claim_task_slot(id, due, next)?;
+            if self.store.claim_task_slot(id, due, next)? {
+                task.next_run_at = next.and_then(rfc3339);
+            }
         }
-        self.fire_recorded(&task, &task.prompt, "manual").await
+        match self
+            .fire_recorded_outcome(&task, &task.prompt, "manual")
+            .await?
+        {
+            fire::RecordedFire::Started(thread) => Ok(thread),
+            fire::RecordedFire::SkippedPrerequisite(reason)
+            | fire::RecordedFire::PrerequisiteError(reason)
+            | fire::RecordedFire::Cancelled(reason) => Err(CoreError::PolicyDenied(reason)),
+            fire::RecordedFire::DuplicateInFlight => Err(CoreError::PolicyDenied(
+                "This task is already starting.".into(),
+            )),
+        }
     }
 
     /// Whether a clock-fired task should wait: the preference is on and the task's
     /// engine reports a limit window nearly used up. An engine that reports nothing
     /// never holds a task back.
-    async fn near_limit(&self, task: &ScheduledTask) -> bool {
+    pub(super) async fn near_limit(&self, task: &ScheduledTask) -> bool {
         if self.preference("task_skip_near_limit", None).ok() != Some(json!(true)) {
             return false;
         }
@@ -464,59 +489,12 @@ impl Core {
             })
     }
 
-    /// Clock and follow-up claims have already been persisted before this first await.
-    async fn fire_scheduled(&self, task: &ScheduledTask, source: &str) -> Result<()> {
-        if self.near_limit(task).await {
-            self.store
-                .record_task_status(&task.id, "skipped: near the usage limit", None)?;
-            return self
-                .store
-                .record_task_run(&task.id, source, None, "skipped", None);
-        }
-        self.fire_recorded(task, &task.prompt, source)
-            .await
-            .map(|_| ())
-    }
-
-    async fn fire_recorded(
-        &self,
-        task: &ScheduledTask,
-        prompt: &str,
-        source: &str,
-    ) -> Result<String> {
-        // Noted first: the run `fire` queues must not be older than its history row.
-        let began = self.store.begin_task_run(&task.id, source);
-        let fired = self.fire(task, prompt).await;
-        let (status, thread, queued, error) = match &fired {
-            Ok((thread, queued)) => (
-                "started",
-                Some(thread.as_str()),
-                Some(queued.as_str()),
-                None,
-            ),
-            Err(error) => ("refused", None, None, Some(error.public_message())),
-        };
-        let settled = began.and_then(|id| {
-            self.store
-                .finish_task_run(&id, thread, queued, status, error.as_deref())
-        });
-        if let Err(error) = settled {
-            tracing::warn!(%error, "could not record a task run");
-        }
-        self.store.record_task_status(
-            &task.id,
-            error.as_deref().unwrap_or("started"),
-            Some(&crate::util::now()),
-        )?;
-        fired.map(|(thread, _)| thread)
-    }
-
     /// One pass of the clock. A due slot is claimed in the database before anything is enqueued,
     /// so a second pass (or a restart after an enqueue) cannot fire the same slot twice; a missed
     /// slot is caught up once and the next one keeps the schedule's anchor.
     pub async fn run_due_tasks(&self) {
         let now = unix_now();
-        for task in self.store.due_tasks(now).unwrap_or_default() {
+        for mut task in self.store.due_tasks(now).unwrap_or_default() {
             let Some(previous_due) = task.next_run_at.as_deref().and_then(parse_time) else {
                 continue;
             };
@@ -528,7 +506,7 @@ impl Core {
                 }
             };
             match self.store.claim_task_slot(&task.id, previous_due, next) {
-                Ok(true) => {}
+                Ok(true) => task.next_run_at = next.and_then(rfc3339),
                 Ok(false) => continue,
                 Err(error) => {
                     tracing::debug!(%error, task = %task.id, "a scheduled slot could not be claimed");
@@ -616,8 +594,17 @@ impl Core {
         if status == "accepted" {
             let tag = random_bytes::<8>().map_or_else(|_| new_id(), |bytes| hex(&bytes));
             let prompt = render(&task.prompt, headers, &body, &format!("webhook-data-{tag}"));
-            match self.fire_recorded(&task, &prompt, "webhook").await {
-                Ok(thread) => delivery.thread_id = Some(thread),
+            match self.fire_recorded_outcome(&task, &prompt, "webhook").await {
+                Ok(fire::RecordedFire::Started(thread)) => delivery.thread_id = Some(thread),
+                Ok(fire::RecordedFire::SkippedPrerequisite(_)) => {
+                    "skipped".clone_into(&mut delivery.status);
+                }
+                Ok(fire::RecordedFire::DuplicateInFlight) => {
+                    "duplicate".clone_into(&mut delivery.status);
+                }
+                Ok(fire::RecordedFire::PrerequisiteError(_) | fire::RecordedFire::Cancelled(_)) => {
+                    "failed".clone_into(&mut delivery.status);
+                }
                 Err(error) => {
                     tracing::debug!(%error, "a webhook did not start its task");
                     "failed".clone_into(&mut delivery.status);

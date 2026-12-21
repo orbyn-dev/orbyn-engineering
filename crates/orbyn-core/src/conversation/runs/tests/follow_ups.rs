@@ -13,6 +13,7 @@ fn task(project: &str, schedule: orbyn_contracts::TaskSchedule) -> orbyn_contrac
         model: None,
         permission_mode: None,
         schedule,
+        prerequisite: None,
         signature: None,
         secret: None,
         filters: Vec::new(),

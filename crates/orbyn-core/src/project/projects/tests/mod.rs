@@ -103,6 +103,7 @@ fn interval_task(project: &str) -> orbyn_contracts::UpsertTask {
             after_thread: None,
             only_on_success: false,
         },
+        prerequisite: None,
         signature: None,
         secret: None,
         filters: Vec::new(),
@@ -115,4 +116,5 @@ fn interval_task(project: &str) -> orbyn_contracts::UpsertTask {
 mod git_and_clone;
 mod lifecycle;
 mod removal;
+mod scheduled_prerequisites;
 mod scheduled_tasks;

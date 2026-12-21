@@ -132,6 +132,8 @@ pub struct Core {
     /// Pushes published global `default_theme` changes to streaming environment subscribers.
     pub(crate) environment_theme_tx:
         tokio::sync::watch::Sender<Option<orbyn_contracts::EnvironmentTheme>>,
+    /// Scheduled automation runtime guards (in-flight dedupe, prerequisite timeout/cancel).
+    pub(crate) automations: crate::conversation::automations::AutomationRuntime,
     _lock: OwnerLock,
 }
 
@@ -385,6 +387,7 @@ impl Core {
             code_runs: crate::tools::mcp::code::CodeRuns::new(),
             issues: crate::issues::IssueDesk::new(Self::issue_credentials()),
             repos: crate::repos::RepoDesk::default(),
+            automations: crate::conversation::automations::AutomationRuntime::default(),
             credentials,
             org_billing_credentials: Self::issue_credentials(),
             antigravity,

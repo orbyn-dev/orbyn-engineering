@@ -1,4 +1,4 @@
-//! Regression tests for replaying non-idempotent automation migrations 155 and 156.
+//! Regression tests for replaying non-idempotent automation migrations 155, 156, and 157.
 
 use super::*;
 
@@ -129,6 +129,95 @@ fn migrations_155_and_156_rewind_preserve_data_checksums_and_fail_closed_on_part
         let recorded: bool = conn
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 156)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!recorded);
+
+        conn.execute_batch(restore_col_sql).unwrap();
+        drop(conn);
+        assert!(Store::open(&path, "epoch-c").is_ok());
+    }
+}
+
+#[test]
+fn migration_157_rewind_preserves_prerequisite_state_and_next_run_at() {
+    let dir = TempDir::new();
+    let path = dir.path().join("migration-157-rewind.sqlite3");
+    let store = Store::open(&path, "epoch-a").unwrap();
+    drop(store);
+
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        conn.execute(
+            "INSERT INTO scheduled_tasks (id, task, prerequisite_state) VALUES ('task-157', '{}', 'refs/heads/main:abc123')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO task_runs (id, task_id, source, started_at, started_unix, status, next_run_at)
+             VALUES ('tr-157', 'task-157', 'schedule', '2026-01-01T00:00:00Z', 1767225600, 'skipped_prerequisite', '2026-01-01T00:05:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute("DELETE FROM schema_migrations WHERE version = 157", [])
+            .unwrap();
+    }
+
+    let reopened = Store::open(&path, "epoch-a").unwrap();
+    let sql = migrations::MIGRATIONS
+        .iter()
+        .find(|(v, _)| *v == 157)
+        .unwrap()
+        .1;
+    let recorded: String = reopened
+        .reader()
+        .query_row(
+            "SELECT checksum FROM schema_migrations WHERE version = 157",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(recorded, crate::db::migration_checksum::checksum(sql));
+    assert_eq!(
+        reopened
+            .task_prerequisite_state("task-157")
+            .unwrap()
+            .as_deref(),
+        Some("refs/heads/main:abc123")
+    );
+    let runs = reopened.task_runs("task-157").unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].outcome, "skipped_prerequisite");
+    assert_eq!(runs[0].next_run_at.as_deref(), Some("2026-01-01T00:05:00Z"));
+    drop(reopened);
+
+    // Fail closed if only one of migration 157's two columns exists.
+    let partial_cases = [
+        (
+            "ALTER TABLE scheduled_tasks DROP COLUMN prerequisite_state",
+            "ALTER TABLE scheduled_tasks ADD COLUMN prerequisite_state TEXT",
+        ),
+        (
+            "ALTER TABLE task_runs DROP COLUMN next_run_at",
+            "ALTER TABLE task_runs ADD COLUMN next_run_at TEXT",
+        ),
+    ];
+    for (drop_col_sql, restore_col_sql) in partial_cases {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(drop_col_sql).unwrap();
+        conn.execute("DELETE FROM schema_migrations WHERE version = 157", [])
+            .unwrap();
+        drop(conn);
+
+        assert!(Store::open(&path, "epoch-b").is_err());
+
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let recorded: bool = conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 157)",
                 [],
                 |row| row.get(0),
             )

@@ -194,6 +194,7 @@ impl Core {
                         after_thread: None,
                         only_on_success: false,
                     },
+                    prerequisite: None,
                     signature: None,
                     secret: None,
                     filters: Vec::new(),

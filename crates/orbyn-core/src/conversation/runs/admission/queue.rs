@@ -3,7 +3,11 @@ use super::super::*;
 enum QueueSource<'a> {
     Message,
     CrewNote,
-    Scheduled(&'a orbyn_contracts::ScheduledTask, &'a Thread),
+    Scheduled(
+        &'a orbyn_contracts::ScheduledTask,
+        &'a Thread,
+        Option<&'a str>,
+    ),
 }
 
 impl RunManager {
@@ -99,6 +103,7 @@ impl RunManager {
         task: &orbyn_contracts::ScheduledTask,
         bound: &Thread,
         prompt: &str,
+        prerequisite_state: Option<&str>,
     ) -> Result<QueuedMessage> {
         check_person_thread(bound)?;
         self.enqueue_asked(
@@ -106,7 +111,7 @@ impl RunManager {
             prompt,
             &[],
             &ModelSelection::default(),
-            QueueSource::Scheduled(task, bound),
+            QueueSource::Scheduled(task, bound, prerequisite_state),
         )
     }
 
@@ -143,7 +148,9 @@ impl RunManager {
                         .enqueue_crew_note(thread_id, prompt, attachments, wanted)
                 }
                 QueueSource::Message => self.store.enqueue(thread_id, prompt, attachments, wanted),
-                QueueSource::Scheduled(task, bound) => self.store.enqueue_task(task, bound, prompt),
+                QueueSource::Scheduled(task, bound, prerequisite_state) => self
+                    .store
+                    .enqueue_task_with_prerequisite(task, bound, prompt, prerequisite_state),
             })?;
         if !matches!(source, QueueSource::CrewNote)
             && let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade)
