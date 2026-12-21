@@ -271,6 +271,9 @@ impl RunManager {
         })?;
         let url = format!("{}/mcp/{token}", self.base_url);
         let chosen = selection::of_thread(&thread);
+        let forge_identity =
+            crate::agents::driver::forge_env::resolve_run_forge_identity(&self.store, &checkout)
+                .await;
         let spec = RunSpec {
             run_id: String::new(),
             thread_id: thread.id.clone(),
@@ -299,6 +302,7 @@ impl RunManager {
             crew_task: None,
             result_schema: None,
             attachments: Vec::new(),
+            forge_identity,
         };
         // No update may begin while this process starts and is parked: it would hold
         // the binary being replaced, which Windows refuses.

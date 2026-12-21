@@ -1,6 +1,6 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiFailure } from "../../../api/client";
+import { api, ApiFailure } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
 import type { PullRequestDetail } from "../../../api/types";
 import { deleteBranchChoice, rememberDeleteBranch, resetMergeOptions, useMergeOptions } from "../model/mergeOptions";
@@ -16,6 +16,11 @@ beforeEach(() => {
   vi.spyOn(pullsApi, "mergeMethodSetting").mockResolvedValue(null);
   vi.spyOn(pullsApi, "detail").mockResolvedValue(detail);
   vi.spyOn(pullsApi, "merge").mockResolvedValue(undefined);
+  vi.spyOn(api, "projectForgeIdentity").mockResolvedValue({
+    provider: "github", host: "github.com", repository: "team/a", account: "you",
+    rule_scope: "host_default", rule_target: "*", rule_label: "host default",
+    status: "ready", available_accounts: ["you"], problem: null, origin_id: "o1",
+  });
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -108,6 +113,7 @@ describe("the merge dialog from a row", () => {
     const props = { projectId: "p", initialMethod: "squash", onClose: vi.fn(), onMerged: vi.fn(), onStale: vi.fn() };
     const { rerender } = render(<MergeDialog {...props} detail={detail} />);
     rerender(<MergeDialog {...props} detail={{ ...detail, head_sha: "newer" } as PullRequestDetail} />);
+    await flush();
     fireEvent.click(screen.getByRole("button", { name: "Merge" }));
     await flush();
     expect(vi.mocked(pullsApi.merge).mock.calls[0]?.[2]).toMatchObject({ expected_head: "abc" });

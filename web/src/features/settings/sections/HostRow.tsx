@@ -24,7 +24,17 @@ export function HostRow({ forge, off, busy, offline, onTurn, onRescan }: {
     : forge.id === "forgejo" && !forge.installed ? "Install gt 2 or later, or tea for basic access."
     : forge.id === "forgejo" && forge.program === "tea" ? "Install gt 2 or later for code review."
     : null;
-  const sub = forge.problem ?? forge.accounts.join(", ");
+  const sub =
+    forge.problem ??
+    (forge.id === "github" && forge.host_accounts !== undefined
+      ? forge.host_accounts
+          .map((entry) => (entry.available ? `@${entry.account}` : `@${entry.account} (unavailable)`))
+          .join(", ")
+      : forge.host_accounts && forge.host_accounts.length > 0
+        ? forge.host_accounts
+            .map((entry) => (entry.available ? `@${entry.account}` : `@${entry.account} (unavailable)`))
+            .join(", ")
+        : forge.accounts.join(", "));
   return (
     <div role="row" className="set-tr set-host" data-off={off || undefined}>
       <span role="cell"><span className="set-mark">{forge.name.charAt(0).toUpperCase()}</span></span>

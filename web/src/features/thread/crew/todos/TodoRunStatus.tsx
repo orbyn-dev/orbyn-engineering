@@ -31,6 +31,7 @@ export function TodoRunStatus({
   goalActive = false,
   onContinue,
   onStop,
+  stopPending = false,
   continuing = false,
 }: {
   expanded: boolean;
@@ -43,6 +44,7 @@ export function TodoRunStatus({
   goalActive?: boolean;
   onContinue?: () => void;
   onStop?: () => void;
+  stopPending?: boolean;
   continuing?: boolean;
 }) {
   const offline = useConnectionKind() !== null;
@@ -76,7 +78,7 @@ export function TodoRunStatus({
         ) : null}
         <div className="cng-todo-collapsed-row">
           <span>Last activity {shortClock(worker?.last_activity_at) ?? "Unknown"}</span>
-          {onStop && running ? <Button small tone="secondary" disabled={offline} onClick={onStop}>Stop {name}</Button> : null}
+          {onStop && running ? <Button small tone="secondary" busy={stopPending} disabled={offline || stopPending} onClick={onStop}>{stopPending ? "Stopping…" : `Stop ${name}`}</Button> : null}
         </div>
       </div>
     );
@@ -111,7 +113,7 @@ export function TodoRunStatus({
           <Button small tone="primary" busy={continuing} onClick={onContinue}>{cont.label}</Button>
         ) : null}
         {onStop && (running || pausedAtBudget) ? (
-          <Button small tone="secondary" disabled={offline} onClick={onStop}>Stop {name}</Button>
+          <Button small tone="secondary" busy={stopPending} disabled={offline || stopPending} onClick={onStop}>{stopPending ? "Stopping…" : `Stop ${name}`}</Button>
         ) : null}
       </div>
     </div>

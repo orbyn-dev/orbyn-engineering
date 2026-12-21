@@ -264,6 +264,7 @@ async fn a_named_kiro_instance_enforces_autopilot_off_on_start_and_readvert() {
         crew_task: None,
         result_schema: None,
         attachments: Vec::new(),
+        forge_identity: None,
     };
     let handle = driver.start_run(spec, tx).await.unwrap();
     let mut last = None;

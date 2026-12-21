@@ -581,8 +581,7 @@ impl Core {
             ));
         }
         let cwd = Path::new(&record.path);
-        // Git walks up to a parent checkout when the selected folder loses its
-        // .git. A worktree would also install origin for its other checkouts.
+        // Reject missing .git or linked worktrees so origin stays scoped to this repo.
         if !record.is_git
             || record.clone_state.is_some()
             || canonicalize(cwd)? != cwd
@@ -595,6 +594,7 @@ impl Core {
             ));
         }
         self.publish_checkout(
+            Some(project_id),
             cwd,
             &record.name,
             &request.publication,

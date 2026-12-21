@@ -76,25 +76,22 @@ export function HarnessConnectionsSection({ offline = false }: HarnessConnection
     };
   }, []);
 
-  const restoreFocus = () => {
-    const el = triggerRef.current;
+  // Add is disabled until the closed form has committed, including after an async save.
+  useEffect(() => {
+    if (formState.mode !== "closed") return;
+    const trigger = triggerRef.current;
     triggerRef.current = null;
-    if (el?.isConnected) {
-      queueMicrotask(() => {
-        if (el.isConnected) el.focus();
-      });
-    }
-  };
+    if (trigger?.isConnected) trigger.focus();
+  }, [formState.mode]);
 
-  const openForm = (next: { mode: "create" } | { mode: "edit"; profile: ManagedProviderProfile }) => {
-    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const openForm = (trigger: HTMLElement, next: { mode: "create" } | { mode: "edit"; profile: ManagedProviderProfile }) => {
+    triggerRef.current = trigger;
     setActionError(null);
     setFormState(next);
   };
 
   const closeForm = () => {
     setFormState({ mode: "closed" });
-    restoreFocus();
   };
 
   const loadProfiles = useCallback(async (signal?: AbortSignal) => {
@@ -209,7 +206,7 @@ export function HarnessConnectionsSection({ offline = false }: HarnessConnection
           variant="primary"
           type="button"
           disabled={offline || formState.mode !== "closed"}
-          onClick={() => openForm({ mode: "create" })}
+          onClick={(event) => openForm(event.currentTarget, { mode: "create" })}
         >
           Add connection
         </NativeButton>
@@ -345,7 +342,7 @@ export function HarnessConnectionsSection({ offline = false }: HarnessConnection
                   </div>
 
                   <div className="harness-action-group">
-                    <NativeButton size="sm" type="button" disabled={offline || isBusy || isProbing} onClick={() => openForm({ mode: "edit", profile })}>Edit</NativeButton>
+                    <NativeButton size="sm" type="button" disabled={offline || isBusy || isProbing} onClick={(event) => openForm(event.currentTarget, { mode: "edit", profile })}>Edit</NativeButton>
                     <NativeButton
                       size="sm"
                       type="button"

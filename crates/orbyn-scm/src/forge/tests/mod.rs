@@ -59,6 +59,7 @@ fn details_response() -> Value {
     } })
 }
 
+mod auth_isolation;
 mod core_ops;
 mod details;
 mod details_pages;

@@ -14,6 +14,7 @@ export function useComposerControls({
   thread,
   engine,
   busy,
+  serviceDown,
   canSteer,
   canSend,
   gateRefused,
@@ -27,6 +28,7 @@ export function useComposerControls({
   queued,
   stash,
   send,
+  stop,
   reloadQueue,
   setError,
 }: {
@@ -34,6 +36,7 @@ export function useComposerControls({
   thread: Thread;
   engine: EngineStatus | null;
   busy: boolean;
+  serviceDown: boolean;
   canSteer: boolean;
   canSend: boolean;
   gateRefused: boolean;
@@ -47,6 +50,7 @@ export function useComposerControls({
   queued: QueuedMessage[] | null;
   stash: () => void;
   send: (followUp?: "default" | "opposite") => Promise<boolean>;
+  stop: () => Promise<void>;
   reloadQueue: () => void;
   setError: (message: string | null) => void;
 }) {
@@ -103,6 +107,7 @@ export function useComposerControls({
     thread,
     model,
     busy,
+    serviceDown,
     canSteer,
     canPickAccess,
     effortShown,
@@ -119,6 +124,7 @@ export function useComposerControls({
     plus,
     stash,
     send,
+    stop,
     reloadQueue,
     setEffort,
     onOption: setOption,

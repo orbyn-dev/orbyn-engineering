@@ -268,6 +268,7 @@ fn test_run_spec(
         crew_task: None,
         result_schema: None,
         attachments: Vec::new(),
+        forge_identity: None,
     }
 }
 
@@ -312,6 +313,7 @@ fn routing_session_binding_and_revocation_fail_closed() {
         None,
         &ro_policy,
         &[],
+        false,
     )
     .expect("initial admission succeeds");
     assert_eq!(
@@ -344,6 +346,7 @@ fn routing_session_binding_and_revocation_fail_closed() {
         None,
         &ro_policy,
         &[],
+        false,
     )
     .err()
     .expect("endpoint change must fail closed");
@@ -359,6 +362,7 @@ fn routing_session_binding_and_revocation_fail_closed() {
         None,
         &ro_policy,
         &[],
+        false,
     )
     .err()
     .expect("revoked profile must fail closed");
@@ -372,6 +376,7 @@ fn routing_session_binding_and_revocation_fail_closed() {
         None,
         &ro_policy,
         &[],
+        false,
     )
     .err()
     .expect("malformed binding must fail closed");
@@ -448,9 +453,17 @@ fn routing_scope_precedence_global_project_crew_and_thread_override() {
                 reason: "test".into(),
             },
         );
-        let r =
-            resolve_admitted_route(&s, &store, Some(&mgr), creds.clone(), None, &ro_policy, &[])
-                .unwrap();
+        let r = resolve_admitted_route(
+            &s,
+            &store,
+            Some(&mgr),
+            creds.clone(),
+            None,
+            &ro_policy,
+            &[],
+            false,
+        )
+        .unwrap();
         (r.plan.profile_id, r.plan.requested_model)
     };
 

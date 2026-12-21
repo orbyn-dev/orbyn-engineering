@@ -8,10 +8,16 @@
 //! role grants on cancellation.
 
 pub mod grants;
+pub mod lease_manager;
+mod lease_types;
 mod runtime;
 pub(crate) use runtime::WorkspacePermit;
 pub mod takeover;
 
+#[cfg(test)]
+mod lease_regression_tests;
+#[cfg(test)]
+mod lease_tests;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +29,11 @@ use orbyn_contracts::{
     RoleWorkspaceStatus, TakeControlResponse, WorkspaceRole,
 };
 
+pub use lease_manager::{
+    AcquireWorkspaceLease, DEFAULT_MAX_CONCURRENT_LEASES, ReleaseReceipt, WorkerWorkspaceLease,
+    WorkerWorkspaceLeaseManager, WorkspaceCapabilities, WorkspaceCapability, WorkspaceLeaseError,
+    WorkspaceLeaseState,
+};
 pub use takeover::{BrowserTakeoverCoordinator, TAKEOVER_SILENCE_TIMEOUT_MS};
 
 use crate::app::Core;

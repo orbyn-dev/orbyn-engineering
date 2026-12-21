@@ -73,6 +73,7 @@ fn sample_spec(dir: &TempDir, mode: PermissionMode) -> RunSpec {
         crew_task: None,
         result_schema: None,
         attachments: Vec::new(),
+        forge_identity: None,
     }
 }
 

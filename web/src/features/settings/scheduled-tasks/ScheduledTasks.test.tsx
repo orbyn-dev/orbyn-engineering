@@ -230,18 +230,18 @@ it("s-x-task-history-deliveries: shows who sent each delivery as the sender's ow
   expect(screen.queryByText("From", { exact: true })).toBeNull();
 });
 
-it("s-x-task-deliveries-outcomes: answers a delivery as 202 Accepted or 200 with one of six outcomes, each explained, and only Failed in the failed style", async () => {
+it("s-x-task-deliveries-outcomes: answers a delivery as 202 Accepted or 200 with a recorded outcome, each explained, and only Failed in the failed style", async () => {
   const delivery = (id: string, status: string) => ({ id, task_id: "task-hook", status, received_at: "2026-10-30T10:00:00Z", headers: {}, body: "{}", prompt: null, thread_id: null });
-  vi.spyOn(api, "taskDeliveries").mockResolvedValue(["accepted", "bad_signature", "filtered", "duplicate", "stale", "disabled", "failed"].map((status, at) => delivery(`d${at}`, status)));
+  vi.spyOn(api, "taskDeliveries").mockResolvedValue(["accepted", "bad_signature", "filtered", "duplicate", "stale", "disabled", "skipped", "failed"].map((status, at) => delivery(`d${at}`, status)));
   const user = await openIncomingHook();
   await user.click(screen.getByRole("tab", { name: "Webhook deliveries" }));
   const table = await screen.findByRole("table", { name: "Deliveries" });
-  const answers = ["202 Accepted", "200 Bad signature", "200 Filtered out", "200 Duplicate", "200 Stale", "200 Disabled", "200 Failed"];
+  const answers = ["202 Accepted", "200 Bad signature", "200 Filtered out", "200 Duplicate", "200 Stale", "200 Disabled", "200 Skipped", "200 Failed"];
   expect(answers.map((text) => within(table).getByText(text).textContent)).toEqual(answers);
   const deliveryPill = (text: string) => within(table).getByText(text).closest(".native-status-pill") as HTMLElement;
   expect(deliveryPill("200 Bad signature").closest("[title]")).toHaveAttribute("title", "The signature didn’t match. Nothing ran.");
   expect(deliveryPill("200 Stale").closest("[title]")).toHaveAttribute("title", "Too old to run. Nothing ran.");
-  expect(deliveryPill("200 Failed").closest("[title]")).toHaveAttribute("title", "Accepted, but the run failed.");
+  expect(deliveryPill("200 Failed").closest("[title]")).toHaveAttribute("title", "The task could not start. Check Runs for details.");
   expect(deliveryPill("200 Failed")).toHaveAttribute("data-tone", "failed");
   expect(deliveryPill("200 Bad signature")).not.toHaveAttribute("data-tone", "failed");
 });

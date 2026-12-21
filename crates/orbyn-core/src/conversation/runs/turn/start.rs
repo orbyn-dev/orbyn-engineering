@@ -493,8 +493,7 @@ impl RunManager {
                 explicit_skills,
             },
         )?;
-        // Slice 2 native reconciliation: after a compaction episode, the next run records which
-        // required sources it re-sent (or names the ones it honestly could not re-resolve).
+        // Slice 2 native reconciliation: record re-sent or unresolved required sources.
         if context_record
             .get("after_compaction")
             .and_then(serde_json::Value::as_bool)
@@ -519,18 +518,18 @@ impl RunManager {
                 tracing::warn!(%error, "could not record the native compaction reconciliation");
             }
         }
-        // Capture the resolved model and runtime identity now, so a later usage event is
-        // attributed to what actually ran rather than the thread's config at read time.
+        // Capture resolved model and runtime identity now for accurate usage attribution.
         let usage_context = self
             .engines
             .run_usage_context(&thread.engine, driver.as_ref(), chosen.model.clone())
             .await;
-        if let Err(error) = self
+        let _ = self
             .store
             .record_run_usage_context(&scope.run_id, &usage_context)
-        {
-            tracing::debug!(%error, "could not record run usage context");
-        }
+            .map_err(|error| tracing::debug!(%error, "could not record run usage context"));
+        let forge_identity =
+            crate::agents::driver::forge_env::resolve_run_forge_identity(&self.store, &checkout)
+                .await;
         let spec = RunSpec {
             run_id: scope.run_id.clone(),
             thread_id: thread.id.clone(),
@@ -554,6 +553,7 @@ impl RunManager {
             crew_task,
             result_schema,
             attachments: files,
+            forge_identity,
         };
         let (sender, receiver) = mpsc::channel(EVENT_BUFFER);
         let mut warm = warm;

@@ -402,6 +402,7 @@ async fn core_stop_background_task_routes_through_claude_cli_or_returns_not_foun
             crew_task: None,
             result_schema: None,
             attachments: vec![],
+            forge_identity: None,
         };
         let handle = driver.start_run(spec, events_tx).await.unwrap();
         crate::testing::poll_until(Duration::from_secs(5), || {

@@ -243,6 +243,7 @@ fn resume_spec(cwd: &std::path::Path, session: &str) -> crate::agents::driver::R
         crew_task: None,
         result_schema: None,
         attachments: vec![],
+        forge_identity: None,
     }
 }
 

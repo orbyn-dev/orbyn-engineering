@@ -1,0 +1,382 @@
+import { Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { canSendPersonKey } from "../../../../api/personKey";
+import type { ForgeHostAccount } from "../../../../generated/ForgeHostAccount";
+import type { ForgeIdentityRule } from "../../../../generated/ForgeIdentityRule";
+import type { ForgeIdentityScope } from "../../../../generated/ForgeIdentityScope";
+import type { ForgeStatus } from "../../../../generated/ForgeStatus";
+import { toFailure, useAsync } from "../../../../lib/useAsync";
+import { NativeButton, NativeSelect, type NativeSelectOption } from "../../../../ui/native";
+import { forgeIdentityEndpoints } from "../../api";
+import "../../../../product/ui/forge-identity/forgeIdentityBanner.css";
+import "./forgeIdentityRules.css";
+
+/** Returns structured host accounts directly when the backend supplies them (even when empty), failing closed. */
+export function extractGitHubHostAccounts(forges?: ForgeStatus[]): ForgeHostAccount[] {
+  const github = forges?.find((forge) => forge.id === "github");
+  if (!github) return [];
+  if (github.host_accounts !== undefined) return github.host_accounts;
+  return github.accounts.map((account, index) => ({
+    host: "github.com",
+    account,
+    active: index === 0,
+    available: true,
+  }));
+}
+
+function accountOptionsFor(accounts: ForgeHostAccount[], currentAccount?: string): NativeSelectOption[] {
+  const seen = new Set<string>();
+  const options: NativeSelectOption[] = [];
+  for (const entry of accounts) {
+    if (seen.has(entry.account)) continue;
+    seen.add(entry.account);
+    options.push({
+      value: entry.account,
+      label: entry.available ? `@${entry.account}` : `@${entry.account} (unavailable)`,
+      description: entry.active ? "Active CLI account" : entry.available ? "Signed in" : "Logged out or revoked",
+      disabled: !entry.available,
+    });
+  }
+  if (currentAccount && !seen.has(currentAccount)) {
+    options.unshift({
+      value: currentAccount,
+      label: `@${currentAccount} (unavailable)`,
+      description: "Logged out or revoked",
+      disabled: true,
+    });
+  }
+  return options;
+}
+
+export function ForgeIdentityRules({
+  forges,
+  offline,
+  rulesVersion = 0,
+  onRulesChanged,
+}: {
+  forges?: ForgeStatus[];
+  offline: boolean;
+  rulesVersion?: number;
+  onRulesChanged?: () => void;
+}) {
+  const rulesState = useAsync("forge-identity-rules", (signal) => forgeIdentityEndpoints.forgeIdentityRules(signal));
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [newScope, setNewScope] = useState<Extract<ForgeIdentityScope, "owner" | "repository">>("owner");
+  const [newHost, setNewHost] = useState("github.com");
+  const [newTarget, setNewTarget] = useState("");
+  const [newAccount, setNewAccount] = useState("");
+  const seenVersion = useRef(rulesVersion);
+  const canMutate = canSendPersonKey();
+
+  useEffect(() => {
+    if (seenVersion.current !== rulesVersion) {
+      seenVersion.current = rulesVersion;
+      rulesState.reload();
+    }
+  }, [rulesVersion, rulesState]);
+
+  const hostAccounts = useMemo(() => extractGitHubHostAccounts(forges), [forges]);
+  const hosts = useMemo(() => {
+    const set = new Set<string>();
+    for (const entry of hostAccounts) set.add(entry.host);
+    for (const rule of rulesState.data ?? []) {
+      if (rule.provider === "github") set.add(rule.host);
+    }
+    if (set.size === 0) set.add("github.com");
+    return [...set].sort();
+  }, [hostAccounts, rulesState.data]);
+
+  const rules = useMemo(
+    () => (rulesState.data ?? []).filter((rule) => rule.provider === "github"),
+    [rulesState.data],
+  );
+
+  const scopedRules = useMemo(
+    () =>
+      rules
+        .filter((rule) => rule.scope !== "host_default")
+        .sort((a, b) => (a.scope === b.scope ? a.target.localeCompare(b.target) : a.scope === "owner" ? -1 : 1)),
+    [rules],
+  );
+
+  const accountsForHost = (host: string) => hostAccounts.filter((entry) => entry.host === host);
+  const isAvailable = (host: string, account: string) =>
+    accountsForHost(host).some((entry) => entry.account === account && entry.available);
+
+  const saveRule = async (
+    key: string,
+    body: { host: string; scope: ForgeIdentityScope; target: string; account: string },
+  ): Promise<boolean> => {
+    if (!canMutate || offline || busyKey) return false;
+    setBusyKey(key);
+    setError(null);
+    try {
+      await forgeIdentityEndpoints.upsertForgeIdentityRule({ provider: "github", ...body });
+      rulesState.reload();
+      onRulesChanged?.();
+      return true;
+    } catch (cause) {
+      setError(toFailure(cause).message);
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const removeRule = async (rule: ForgeIdentityRule) => {
+    if (!canMutate || offline || busyKey) return;
+    setBusyKey(rule.id);
+    setError(null);
+    try {
+      await forgeIdentityEndpoints.deleteForgeIdentityRule(rule.id);
+      rulesState.reload();
+      onRulesChanged?.();
+    } catch (cause) {
+      setError(toFailure(cause).message);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const openAddForm = () => {
+    const defaultHost = hosts[0] ?? "github.com";
+    const firstAvailable = accountsForHost(defaultHost).find((entry) => entry.available)?.account ?? "";
+    setNewHost(defaultHost);
+    setNewAccount(firstAvailable);
+    setNewTarget("");
+    setError(null);
+    setAdding(true);
+  };
+
+  const submitAdd = async () => {
+    const target = newTarget.trim();
+    if (!target || !newAccount) {
+      setError("Enter a target and choose an account.");
+      return;
+    }
+    const saved = await saveRule("add", { host: newHost, scope: newScope, target, account: newAccount });
+    if (saved) {
+      setAdding(false);
+      setNewTarget("");
+    }
+  };
+
+  const availableForNewHost = accountsForHost(newHost).filter((entry) => entry.available);
+  const controlsDisabled = !canMutate || offline || busyKey !== null;
+
+  return (
+    <section
+      className="fi-rules-section"
+      role="region"
+      aria-label="GitHub account rules"
+      data-github-identity-rules="active"
+    >
+      <div className="fi-rules-head">
+        <div className="fi-rules-title">
+          <b>GitHub account rules</b>
+          <p className="fi-rules-sub">
+            Precedence: Repository override → Org/Owner rule → Host default.
+          </p>
+        </div>
+        <NativeButton
+          size="sm"
+          disabled={controlsDisabled || hostAccounts.every((entry) => !entry.available)}
+          icon={<Plus size={13} strokeWidth={1.75} aria-hidden />}
+          onClick={openAddForm}
+        >
+          Add rule
+        </NativeButton>
+      </div>
+
+      {!canMutate ? (
+        <p className="fi-rules-sub" role="status">Open the desktop app to edit account rules.</p>
+      ) : null}
+
+      {error ? <p className="fi-rule-alert" role="alert">{error}</p> : null}
+
+      {adding && canMutate ? (
+        <div className="fi-add-form" role="region" aria-label="Add GitHub account rule">
+          <div className="fi-add-grid">
+            <div className="fi-add-field">
+              <span>Scope</span>
+              <NativeSelect
+                ariaLabel="Rule scope"
+                value={newScope}
+                options={[
+                  { value: "owner", label: "Org / Owner" },
+                  { value: "repository", label: "Repository" },
+                ]}
+                onChange={(val) => setNewScope(val as "owner" | "repository")}
+              />
+            </div>
+            {hosts.length > 1 ? (
+              <div className="fi-add-field">
+                <span>Host</span>
+                <NativeSelect
+                  ariaLabel="Rule host"
+                  value={newHost}
+                  options={hosts.map((host) => ({ value: host, label: host }))}
+                  onChange={(host) => {
+                    setNewHost(host);
+                    setNewAccount(accountsForHost(host).find((entry) => entry.available)?.account ?? "");
+                  }}
+                />
+              </div>
+            ) : null}
+            <label className="fi-add-field">
+              <span>{newScope === "owner" ? "Org or owner" : "Repository (owner/repo)"}</span>
+              <input
+                type="text"
+                value={newTarget}
+                placeholder={newScope === "owner" ? "team" : "team/a"}
+                onChange={(event) => setNewTarget(event.target.value)}
+              />
+            </label>
+            <div className="fi-add-field">
+              <span>Account</span>
+              <NativeSelect
+                ariaLabel="Rule account"
+                value={newAccount}
+                placeholder="Choose account…"
+                options={accountOptionsFor(availableForNewHost)}
+                onChange={setNewAccount}
+              />
+            </div>
+          </div>
+          <div className="fi-add-actions">
+            <NativeButton size="sm" onClick={() => setAdding(false)} disabled={busyKey === "add"}>
+              Cancel
+            </NativeButton>
+            <NativeButton
+              size="sm"
+              variant="primary"
+              disabled={busyKey === "add" || !newTarget.trim() || !newAccount}
+              onClick={() => void submitAdd()}
+            >
+              Save rule
+            </NativeButton>
+          </div>
+        </div>
+      ) : null}
+
+      {rulesState.status === "loading" && !rulesState.data ? (
+        <p className="fi-rules-sub" role="status">Loading account rules…</p>
+      ) : rulesState.status === "error" ? (
+        <p className="fi-rule-alert" role="alert">Couldn’t load account rules. {rulesState.error.message}</p>
+      ) : (
+        <ul className="fi-rules-list" aria-label="GitHub identity resolution rules">
+          {hosts.map((host) => {
+            const defaultRule = rules.find((rule) => rule.scope === "host_default" && rule.host === host);
+            const accounts = accountsForHost(host);
+            const blocked = Boolean(defaultRule && !isAvailable(host, defaultRule.account));
+            const options = accountOptionsFor(accounts, defaultRule?.account);
+            return (
+              <li
+                key={`host:${host}`}
+                className="fi-rule-item"
+                data-rule-scope="host-default"
+                data-identity-status={blocked ? "blocked" : "ready"}
+              >
+                <div className="fi-rule-top">
+                  <div className="fi-rule-meta">
+                    <strong>Host default</strong>
+                    <span className="fi-rule-target">{host} · fallback when no org or repo rule matches</span>
+                  </div>
+                  {blocked ? (
+                    <span className="fi-pill fi-pill-blocked" role="alert" data-identity-status="blocked">
+                      Unavailable
+                    </span>
+                  ) : defaultRule ? (
+                    <span className="fi-pill fi-pill-ready" data-identity-status="ready">
+                      Verified
+                    </span>
+                  ) : null}
+                </div>
+                <div className="fi-rule-controls">
+                  <div className="fi-rule-select-wrap">
+                    <NativeSelect
+                      ariaLabel={`Host default account for ${host}`}
+                      value={defaultRule?.account ?? ""}
+                      placeholder="Select host default account…"
+                      disabled={controlsDisabled || options.length === 0}
+                      options={options}
+                      onChange={(account) =>
+                        void saveRule(`host:${host}`, { host, scope: "host_default", target: "*", account })
+                      }
+                    />
+                  </div>
+                </div>
+                {blocked && defaultRule ? (
+                  <p className="fi-rule-alert" role="alert">
+                    Pinned account @{defaultRule.account} is unavailable (logged out or revoked). Choose an active account or sign back in.
+                  </p>
+                ) : null}
+              </li>
+            );
+          })}
+
+          {scopedRules.map((rule) => {
+            const accounts = accountsForHost(rule.host);
+            const blocked = !isAvailable(rule.host, rule.account);
+            const options = accountOptionsFor(accounts, rule.account);
+            const scopeLabel = rule.scope === "owner" ? "Org/Owner rule" : "Repository rule";
+            const targetDisplay = rule.scope === "owner" ? `${rule.host}/${rule.target}/*` : `${rule.host}/${rule.target}`;
+            return (
+              <li
+                key={rule.id}
+                className="fi-rule-item"
+                data-rule-scope={rule.scope === "owner" ? "org-owner" : "repository-override"}
+                data-identity-status={blocked ? "blocked" : "ready"}
+              >
+                <div className="fi-rule-top">
+                  <div className="fi-rule-meta">
+                    <strong>{scopeLabel}</strong>
+                    <span className="fi-rule-target">{targetDisplay}</span>
+                  </div>
+                  {blocked ? (
+                    <span className="fi-pill fi-pill-blocked" role="alert" data-identity-status="blocked">
+                      Unavailable
+                    </span>
+                  ) : (
+                    <span className="fi-pill fi-pill-ready" data-identity-status="ready">
+                      Verified
+                    </span>
+                  )}
+                </div>
+                <div className="fi-rule-controls">
+                  <div className="fi-rule-select-wrap">
+                    <NativeSelect
+                      ariaLabel={`${scopeLabel} account for ${rule.host}/${rule.target}`}
+                      value={rule.account}
+                      disabled={controlsDisabled}
+                      options={options}
+                      onChange={(account) =>
+                        void saveRule(rule.id, { host: rule.host, scope: rule.scope, target: rule.target, account })
+                      }
+                    />
+                  </div>
+                  <NativeButton
+                    size="sm"
+                    disabled={controlsDisabled}
+                    icon={<Trash2 size={13} strokeWidth={1.6} aria-hidden />}
+                    onClick={() => void removeRule(rule)}
+                    aria-label={`Remove rule for ${rule.target}`}
+                  >
+                    Remove
+                  </NativeButton>
+                </div>
+                {blocked ? (
+                  <p className="fi-rule-alert" role="alert">
+                    Pinned account @{rule.account} is unavailable (logged out or revoked). Re-authenticate or switch accounts.
+                  </p>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}

@@ -8,6 +8,7 @@ import type { TextGenerators } from "../../src/generated/TextGenerators.ts";
 import * as fixtures from "../fixtures.ts";
 import { acpRegistry, historyScan } from "../history.ts";
 import { cleanupPreview, cleanupSummary, diagnostics, onlyKinds } from "../maintenance.ts";
+import { handleForgeIdentitySettings, handleProjectForgeIdentity } from "./forge/identities.ts";
 import type { MockContext } from "./state.ts";
 import { err, resolveTextModel, TEXT_GENERATOR_SAMPLES, type MockResponse } from "./types.ts";
 import {
@@ -248,6 +249,9 @@ export function handleSettingsRoutes(
         return { status: 200, body: { engines } satisfies TextGenerators };
       }
       case "PUT /api/projects": {
+        if (seg[3] === "forge-identity" && seg.length === 4) {
+          return handleProjectForgeIdentity(ctx, "PUT", seg[2] ?? "", query.get("repo_id"), data);
+        }
         if (seg[3] !== "preferences") break;
         const projectId = seg[2] ?? "";
         if (!ctx.projects.some((project) => project.id === projectId)) return err(404, "not_found", "Project not found.");
@@ -426,11 +430,14 @@ export function handleSettingsRoutes(
           const kept = { ...report, entries };
           return { status: 200, body: query.get("dry_run") === "true" ? kept : { ...kept, dry_run: false } };
         }
-      case "GET /api/settings":
+      case "GET /api/settings": {
+        const forgeReply = handleForgeIdentitySettings(ctx, "GET", seg, data);
+        if (forgeReply) return forgeReply;
         if (seg[2] === "provider-instances" && seg[3] && seg[4] === "secrets" && seg.length === 5) {
           return { status: 200, body: { available: true, keys: [...instanceSecretsFor(ctx, seg[3])].sort() } };
         }
         return { status: 200, body: ctx.settings };
+      }
       // Where a kept attachment came from (docs/snapshots.md): the service answers for a Local image route.
       case "PUT /api/attachments":
         if (seg[3] !== "source") break;
@@ -446,7 +453,9 @@ export function handleSettingsRoutes(
         ctx.savedFiles.set(key, { content, revision, count: (ctx.savedFiles.get(key)?.count ?? 0) + 1 });
         return { status: 200, body: { path, content, revision, size: content.length, binary: false, truncated: false } };
       }
-      case "PUT /api/settings":
+      case "PUT /api/settings": {
+        const forgeReply = handleForgeIdentitySettings(ctx, "PUT", seg, data);
+        if (forgeReply) return forgeReply;
         if (seg[2] === "provider-instances" && seg[3] && seg[4] === "secrets" && seg[5] && seg.length === 6) {
           const secretKey = seg[5];
           if (!VALID_SECRET_KEY.test(secretKey)) return err(400, "invalid_key", "Invalid environment variable name.");
@@ -494,13 +503,17 @@ export function handleSettingsRoutes(
         }
         ctx.settings = data as ServerSettings;
         return { status: 200, body: ctx.settings };
-      case "DELETE /api/settings":
+      }
+      case "DELETE /api/settings": {
+        const forgeReply = handleForgeIdentitySettings(ctx, "DELETE", seg, data);
+        if (forgeReply) return forgeReply;
         if (seg[2] === "provider-instances" && seg[3] && seg[4] === "secrets" && seg[5] && seg.length === 6) {
           const keys = instanceSecretsFor(ctx, seg[3]);
           keys.delete(seg[5]);
           return { status: 200, body: { available: true, keys: [...keys].sort() } };
         }
         break;
+      }
       case "GET /api/workspace":
         return { status: 200, body: workspaceBody(ctx) };
       case "POST /api/workspace":

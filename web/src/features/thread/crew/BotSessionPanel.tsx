@@ -5,7 +5,7 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button, IconButton } from "../../../ui/controls";
-import { BotFace, DEFAULT_BOT_FACE_STYLE, formatCrewModelLabel, resolveEffectiveRoles, toWireProvider, useCrewProfiles } from "../../crew";
+import { BotFace, DEFAULT_BOT_FACE_STYLE, botAllStopKey, botStopKey, formatCrewModelLabel, resolveEffectiveRoles, toWireProvider, useCrewProfiles, usePendingStop } from "../../crew";
 import { addToChiefDraft } from "./direct/chiefDraft";
 import { quoteReplyToBot } from "./direct/directQuote";
 import { DirectComposer } from "./direct/DirectComposer";
@@ -79,6 +79,9 @@ export function BotSessionPanel({
 
   const resolvedThreadId = threadId ?? bot.thread_id;
   const parentId = resolvedThreadId ?? "";
+  const botStopPending = usePendingStop(parentId ? botStopKey(parentId, bot.bot_id) : null);
+  const allStopPending = usePendingStop(parentId ? botAllStopKey(parentId) : null);
+  const stopPending = botStopPending || allStopPending;
   // A bot state change refreshes the session view so its attempt/approval/failure ids can drive motion.
   const session = useThreadSessionView(parentId, bot.state + ":" + (bot.active_task_id ?? "") + ":" + (bot.worker_thread_id ?? ""));
   const threadSkillInventory = sessionSkillInventoryOf(session.view?.skill_inventory);
@@ -278,7 +281,8 @@ export function BotSessionPanel({
           {onStop && active && recipient[0] === "chief" ? (
             <IconButton
               label={"Stop " + bot.bot_name}
-              disabled={offline}
+              disabled={offline || stopPending}
+              busy={stopPending}
               className="crew-dhd-stop"
               onClick={() => onStop(bot.bot_id)}
             >
@@ -447,6 +451,7 @@ export function BotSessionPanel({
               goalActive={goalActive}
               onContinue={retired ? undefined : continueTodo}
               onStop={onStop && !active && !retired ? () => onStop(bot.bot_id) : undefined}
+              stopPending={stopPending}
               continuing={todoContinuing}
             />
           </section>

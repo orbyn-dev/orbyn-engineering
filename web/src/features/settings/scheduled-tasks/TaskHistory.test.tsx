@@ -85,3 +85,41 @@ it("retires a delayed recovery when another task opens", async () => {
   expect(screen.getByRole("table", { name: "Runs" })).toBeVisible();
   expect(runs.mock.calls.at(-1)?.[0]).toBe("task-review");
 });
+
+it("explains skipped checks, cancellations and check failures without showing raw Git errors", async () => {
+  const base = fixtures.taskRuns("task-hook")[0]!;
+  const results = [
+    ["skipped_prerequisite", "Branch 'main' has not changed since the last run (abc1234)."],
+    ["prerequisite_error", "Prerequisite check timed out after 5000ms."],
+    ["prerequisite_error", "Could not read branch 'main': fatal: /private/repo"],
+    ["cancelled", "Task was paused before starting."],
+  ] as const;
+  vi.spyOn(api, "taskRuns").mockResolvedValue(results.map(([outcome, error], i) => ({
+    ...base, id: String(i), outcome, error, thread_id: null,
+  })));
+  const table = await openHistory();
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows.map((row) => within(row).getAllByRole("cell")[2]?.textContent)).toEqual([
+    "Skipped · Branch 'main' has not changed since the last run (abc1234).",
+    "Check failed · The branch check timed out.",
+    "Check failed · Check the branch and checkout access.",
+    "Cancelled · Task was paused before starting.",
+  ]);
+  expect(within(table).getAllByText("No run started")).toHaveLength(4);
+  expect(within(table).queryByText("Open thread")).toBeNull();
+  expect(wireWrites().filter(({ path }) => path.startsWith("/api/tasks"))).toEqual([]);
+});
+
+it("marks cancelled runs before starting as No run started while keeping destination and thread for started cancelled runs", async () => {
+  const base = fixtures.taskRuns("task-hook")[0]!;
+  vi.spyOn(api, "taskRuns").mockResolvedValue([
+    { ...base, id: "cancelled-before-start", outcome: "cancelled", error: "Task was paused before starting.", thread_id: null },
+    { ...base, id: "cancelled-after-start", outcome: "cancelled", error: null, thread_id: "task-hook-thread-3" },
+  ]);
+  const table = await openHistory();
+  const [beforeStart, afterStart] = within(table).getAllByRole("row").slice(1);
+  expect(within(beforeStart!).getAllByRole("cell")[3]?.textContent).toBe("No run started");
+  expect(within(beforeStart!).queryByRole("button", { name: "Open thread" })).toBeNull();
+  expect(within(afterStart!).getAllByRole("cell")[3]?.textContent).toBe("Not recorded");
+  expect(within(afterStart!).getByRole("button", { name: "Open thread" })).toBeVisible();
+});

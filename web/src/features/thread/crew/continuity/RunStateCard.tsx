@@ -68,6 +68,7 @@ export function RunStateCard({
   onContinue,
   onStop,
   canStop,
+  stopPending,
   onReviewChanges,
   live = true,
 }: {
@@ -78,6 +79,7 @@ export function RunStateCard({
   onContinue?: (worker: WorkerRunRead) => void;
   onStop?: (worker: WorkerRunRead) => void;
   canStop?: (worker: WorkerRunRead) => boolean;
+  stopPending?: (worker: WorkerRunRead) => boolean;
   onReviewChanges?: () => void;
   /** False when no delegated bot is live; a running worker row alone must not show the Running card. */
   live?: boolean;
@@ -164,7 +166,11 @@ export function RunStateCard({
           </dl>
           <p className="cng-note">No stop reason is recorded while running. Stop ends the active run; recorded changes, checks and receipts are kept.</p>
           <div className="cng-actions">
-            {stop && runningWorker ? <Button small tone="secondary" onClick={() => stop(runningWorker)}>Stop</Button> : null}
+            {stop && runningWorker ? (
+              <Button small tone="secondary" busy={Boolean(stopPending?.(runningWorker))} disabled={Boolean(stopPending?.(runningWorker))} onClick={() => stop(runningWorker)}>
+                {stopPending?.(runningWorker) ? "Stopping…" : "Stop"}
+              </Button>
+            ) : null}
             {onReviewChanges ? (
               <button type="button" className="text-action" onClick={onReviewChanges}>Review changes</button>
             ) : null}
@@ -208,7 +214,9 @@ export function RunStateCard({
               <Button small tone="primary" onClick={() => onContinue(paused)}>{continueCopy(target, budget).label}</Button>
             ) : null}
             {stop ? (
-              <Button small tone="secondary" onClick={() => stop(paused)}>Stop</Button>
+              <Button small tone="secondary" busy={Boolean(stopPending?.(paused))} disabled={Boolean(stopPending?.(paused))} onClick={() => stop(paused)}>
+                {stopPending?.(paused) ? "Stopping…" : "Stop"}
+              </Button>
             ) : null}
             {onReviewChanges ? (
               <button type="button" className="text-action" onClick={onReviewChanges}>Review changes</button>

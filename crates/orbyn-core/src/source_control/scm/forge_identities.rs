@@ -25,7 +25,7 @@ fn forge_status_id(provider: ForgeProvider) -> &'static str {
 
 /// Returns `(available_accounts, has_unavailable_accounts)` for `host`.
 /// For GitHub, never falls back from empty `host_accounts` to flat `accounts`.
-fn observed_accounts_for_host(
+pub(super) fn observed_accounts_for_host(
     status: &ForgeStatus,
     provider: ForgeProvider,
     host: &str,
@@ -68,6 +68,7 @@ impl Core {
         let rule = self.store.upsert_forge_identity_rule(request)?;
         let target = format!("{}:{}", rule.host, rule.target);
         self.scm_audit(actor, "forge_identity.upsert", &target, None)?;
+        let _ = self.invalidate_pending_forge_approvals(None, "system:forge_identity_changed");
         Ok(rule)
     }
 
@@ -81,10 +82,11 @@ impl Core {
             return Err(CoreError::NotFound("Forge identity rule not found.".into()));
         }
         self.scm_audit(actor, "forge_identity.delete", id, None)?;
+        let _ = self.invalidate_pending_forge_approvals(None, "system:forge_identity_changed");
         Ok(())
     }
 
-    async fn live_forge_status(&self, provider: ForgeProvider) -> ForgeStatus {
+    pub(super) async fn live_forge_status(&self, provider: ForgeProvider) -> ForgeStatus {
         #[cfg(any(test, feature = "test-support"))]
         {
             let key = crate::util::swr::key(&["forges"]);
@@ -99,10 +101,12 @@ impl Core {
         crate::source_control::forge::forge_status(provider_to_forge(provider)).await
     }
 
-    /// Resolves the forge identity for the selected repository of `project_id` using live CLI status.
-    pub async fn project_forge_identity(&self, project_id: &str) -> Result<ResolvedForgeIdentity> {
-        let project = self.repo_project(project_id)?;
-        let origin = inspect_origin(Path::new(&project.path)).await?;
+    /// Resolves the forge identity for a checkout directory using live CLI status.
+    pub(crate) async fn resolve_checkout_forge_identity(
+        &self,
+        cwd: &Path,
+    ) -> Result<ResolvedForgeIdentity> {
+        let origin = inspect_origin(cwd).await?;
         let rules = self.store.list_forge_identity_rules()?;
         let status = self.live_forge_status(origin.provider).await;
         let (available_accounts, has_unavailable_accounts) =
@@ -117,6 +121,13 @@ impl Core {
             available_accounts: &available_accounts,
             has_unavailable_accounts,
         }))
+    }
+
+    /// Resolves the forge identity for the selected repository of `project_id` using live CLI status.
+    pub async fn project_forge_identity(&self, project_id: &str) -> Result<ResolvedForgeIdentity> {
+        let project = self.repo_project(project_id)?;
+        self.resolve_checkout_forge_identity(Path::new(&project.path))
+            .await
     }
 
     /// Sets or clears the repository-scoped forge identity override for the selected repository
@@ -139,18 +150,18 @@ impl Core {
                 return Err(CoreError::SettingsConflict);
             }
         }
-        if !origin.transport_supported {
-            return Err(CoreError::Invalid(
-                "This repository's remote transport is not supported for scoped forge identities."
-                    .into(),
-            ));
-        }
-
         let account = request
             .account
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty());
+
+        if account.is_some() && !origin.transport_supported {
+            return Err(CoreError::Invalid(
+                "This repository's remote transport is not supported for scoped forge identities."
+                    .into(),
+            ));
+        }
 
         // Re-check origin immediately before writing to avoid writing against a moved remote.
         let prewrite_origin = inspect_origin(cwd).await?;
@@ -171,15 +182,19 @@ impl Core {
                 })?;
             self.scm_audit(actor, "forge_identity.project_set", &audit_target, None)?;
         } else {
-            self.store.delete_forge_identity_rule_by_key(
-                origin.provider,
-                &origin.host,
-                ForgeIdentityScope::Repository,
-                &origin.repository,
-            )?;
+            if !origin.host.is_empty() && !origin.repository.is_empty() {
+                self.store.delete_forge_identity_rule_by_key(
+                    origin.provider,
+                    &origin.host,
+                    ForgeIdentityScope::Repository,
+                    &origin.repository,
+                )?;
+            }
             self.scm_audit(actor, "forge_identity.project_clear", &audit_target, None)?;
         }
 
+        let _ = self
+            .invalidate_pending_forge_approvals(Some(project_id), "system:forge_identity_changed");
         self.project_forge_identity(project_id).await
     }
 
@@ -375,5 +390,122 @@ mod tests {
             assert_eq!(res.status, expected);
             assert_eq!(res.account, None);
         }
+    }
+
+    #[tokio::test]
+    async fn clearing_stale_override_succeeds_after_remote_transport_becomes_unsupported() {
+        let dir = crate::testing::TempDir::new();
+        let (core, project_id) =
+            setup_project(dir.path(), "https://github.com/orbyn-dev/demo-app.git");
+        let repo_dir = dir.path().join("repo");
+
+        seed_synthetic_github_status(
+            &core,
+            vec!["alice-work".into()],
+            vec![acct("github.com", "alice-work", true, true)],
+        );
+
+        let initial = core.project_forge_identity(&project_id).await.unwrap();
+        let pinned = core
+            .set_project_forge_identity(
+                &project_id,
+                &SetProjectForgeIdentity {
+                    account: Some("alice-work".into()),
+                    origin_id: initial.origin_id.clone(),
+                },
+                "tester",
+            )
+            .await
+            .unwrap();
+        assert_eq!(pinned.rule_scope, Some(ForgeIdentityScope::Repository));
+        assert_eq!(core.list_forge_identity_rules().unwrap().len(), 1);
+
+        // Switch origin to an unsupported HTTP transport.
+        let status = Command::new("git")
+            .args([
+                "remote",
+                "set-url",
+                "origin",
+                "http://github.com/orbyn-dev/demo-app.git",
+            ])
+            .current_dir(&repo_dir)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let unsupported = core.project_forge_identity(&project_id).await.unwrap();
+        assert_eq!(
+            unsupported.status,
+            ForgeIdentityStatus::UnsupportedTransport
+        );
+
+        // Setting a new override still fails on unsupported transport.
+        let set_err = core
+            .set_project_forge_identity(
+                &project_id,
+                &SetProjectForgeIdentity {
+                    account: Some("alice-work".into()),
+                    origin_id: unsupported.origin_id.clone(),
+                },
+                "tester",
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(set_err, CoreError::Invalid(_)));
+
+        // Clearing the stale override succeeds and deletes the stored rule.
+        let cleared = core
+            .set_project_forge_identity(
+                &project_id,
+                &SetProjectForgeIdentity {
+                    account: None,
+                    origin_id: unsupported.origin_id.clone(),
+                },
+                "tester",
+            )
+            .await
+            .unwrap();
+        assert_eq!(cleared.status, ForgeIdentityStatus::UnsupportedTransport);
+        assert!(core.list_forge_identity_rules().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn bitbucket_and_originless_repos_report_unsupported() {
+        let dir = crate::testing::TempDir::new();
+        let (bb_core, bb_project) =
+            setup_project(dir.path(), "https://bitbucket.org/orbyn-dev/demo-app.git");
+        let bb_err = bb_core
+            .project_forge_identity(&bb_project)
+            .await
+            .unwrap_err();
+        assert!(matches!(bb_err, CoreError::Unsupported(_)));
+
+        let local_dir = crate::testing::TempDir::new();
+        let repo_dir = local_dir.path().join("repo");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        let status = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo_dir)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let mut config =
+            crate::app::CoreConfig::new(local_dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        let project = core
+            .store
+            .add_project(crate::store::NewProject {
+                path: repo_dir.to_str().unwrap(),
+                name: "local-only",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "tester").unwrap();
+
+        let missing_origin_err = core.project_forge_identity(&project.id).await.unwrap_err();
+        assert!(matches!(missing_origin_err, CoreError::Unsupported(_)));
     }
 }

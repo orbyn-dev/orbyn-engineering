@@ -177,6 +177,7 @@ mod tests {
             crew_task: None,
             result_schema: None,
             attachments: Vec::new(),
+            forge_identity: None,
         }
     }
 

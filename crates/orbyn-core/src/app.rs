@@ -290,7 +290,7 @@ impl Core {
             keybinding_writer.clone(),
         ));
         account.set_host_id(usage.host_id());
-        let crew = CrewRuntime::open(&store)?;
+        let crew = CrewRuntime::open(&store, config.data_dir.clone())?;
         // Counterexamples executes only through an explicitly configured, capability-verified
         // runner. `ORBYN_COUNTEREXAMPLES_RUNNER` is the service's way to name one; no default is
         // chosen and a missing runner can never produce a pass.

@@ -89,6 +89,9 @@ pub struct EngineConfig {
     /// Predeclared non-shell verification profiles for coding mode.
     pub harness_verification_profiles:
         Vec<crate::agents::driver::harness::ApprovedVerificationProfile>,
+    /// Explicit opt-in policy for lead-only Crew delegation (`ORBYN_HARNESS_CREW_DELEGATION`).
+    pub harness_crew_delegation:
+        Option<crate::agents::driver::harness::crew_delegation::CrewDelegationPolicy>,
 }
 
 impl Default for EngineConfig {
@@ -112,6 +115,7 @@ impl Default for EngineConfig {
             harness_readonly_beta: None,
             harness_coding_mode: false,
             harness_verification_profiles: Vec::new(),
+            harness_crew_delegation: None,
         }
     }
 }
@@ -236,16 +240,14 @@ impl EngineManager {
             .collect();
         if let Some(harness_cfg) = config.harness_readonly_beta.as_ref() {
             let id = crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID;
-            let collides = drivers
-                .iter()
-                .any(|slot| slot.current.descriptor().id == id)
+            let collides = drivers.iter().any(|s| s.current.descriptor().id == id)
                 || store
                     .list_custom_engines()
-                    .map_or(true, |rows| rows.iter().any(|row| row.id == id));
+                    .map_or(true, |r| r.iter().any(|row| row.id == id));
             if collides {
                 tracing::warn!(
                     engine_id = id,
-                    "custom or existing engine already uses '{id}'; skipping Orbyn Harness read-only beta registration"
+                    "custom or existing engine already uses '{id}'; skipping Orbyn Harness registration"
                 );
             } else {
                 match crate::agents::driver::harness::OrbynHarnessDriver::new(
@@ -254,13 +256,19 @@ impl EngineManager {
                 ) {
                     Ok(driver) => {
                         let coding = config.harness_coding_mode || harness_cfg.coding_enabled;
-                        let mut profiles = harness_cfg.verification_profiles.clone();
-                        if profiles.is_empty() {
-                            profiles = config.harness_verification_profiles.clone();
-                        }
+                        let profiles = if harness_cfg.verification_profiles.is_empty() {
+                            config.harness_verification_profiles.clone()
+                        } else {
+                            harness_cfg.verification_profiles.clone()
+                        };
+                        let crew = harness_cfg
+                            .crew_delegation
+                            .clone()
+                            .or_else(|| config.harness_crew_delegation.clone());
                         let driver = driver
                             .with_coding_enabled(coding)
-                            .with_verification_profiles(profiles);
+                            .with_verification_profiles(profiles)
+                            .with_crew_delegation(crew);
                         drivers.push(DriverSlot {
                             current: Arc::new(driver),
                             legacy: None,
@@ -268,11 +276,7 @@ impl EngineManager {
                         });
                     }
                     Err(err) => {
-                        tracing::warn!(
-                            engine_id = id,
-                            error = %err,
-                            "invalid Orbyn Harness read-only beta configuration; skipping registration"
-                        );
+                        tracing::warn!(engine_id = id, error = %err, "invalid Orbyn Harness configuration; skipping")
                     }
                 }
             }

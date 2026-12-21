@@ -250,6 +250,56 @@ fn parse_remote_origin_handles_https_ssh_case_insensitive_git_and_rejects_unsupp
     ] {
         assert!(!parse_remote_origin(bad, ForgeProvider::Github).transport_supported);
     }
+
+    let http_repo = parse_remote_origin(
+        "http://github.com/Orbyn-Dev/Demo.git",
+        ForgeProvider::Github,
+    );
+    assert!(!http_repo.transport_supported);
+    assert_eq!(http_repo.host, "github.com");
+    assert_eq!(http_repo.repository, "orbyn-dev/demo");
+}
+
+#[test]
+fn parse_remote_origin_preserves_gitlab_subgroups_and_normalizes_azure_devops_paths() {
+    let gitlab_a = parse_remote_origin(
+        "https://gitlab.com/Acme/Subgroup-A/Service.git",
+        ForgeProvider::Gitlab,
+    );
+    let gitlab_b = parse_remote_origin(
+        "git@gitlab.com:Acme/Subgroup-B/Service.git",
+        ForgeProvider::Gitlab,
+    );
+    let gitlab_deep = parse_remote_origin(
+        "ssh://git@gitlab.example.com:2222/Org/Team/Platform/Api.git",
+        ForgeProvider::Gitlab,
+    );
+    assert!(gitlab_a.transport_supported);
+    assert!(gitlab_b.transport_supported);
+    assert!(gitlab_deep.transport_supported);
+    assert_eq!(gitlab_a.repository, "acme/subgroup-a/service");
+    assert_eq!(gitlab_b.repository, "acme/subgroup-b/service");
+    assert_ne!(gitlab_a.repository, gitlab_b.repository);
+    assert_eq!(gitlab_deep.repository, "org/team/platform/api");
+
+    let az_https = parse_remote_origin(
+        "https://dev.azure.com/AcmeOrg/CoreProj/_git/ServiceRepo",
+        ForgeProvider::AzureDevops,
+    );
+    let az_ssh = parse_remote_origin(
+        "git@ssh.dev.azure.com:v3/AcmeOrg/CoreProj/ServiceRepo",
+        ForgeProvider::AzureDevops,
+    );
+    let az_default = parse_remote_origin(
+        "https://dev.azure.com/AcmeOrg/_git/AcmeOrg.git",
+        ForgeProvider::AzureDevops,
+    );
+    assert!(az_https.transport_supported);
+    assert!(az_ssh.transport_supported);
+    assert!(az_default.transport_supported);
+    assert_eq!(az_https.repository, "acmeorg/coreproj/servicerepo");
+    assert_eq!(az_ssh.repository, "acmeorg/coreproj/servicerepo");
+    assert_eq!(az_default.repository, "acmeorg/acmeorg");
 }
 
 #[test]

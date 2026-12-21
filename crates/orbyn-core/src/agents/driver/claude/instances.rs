@@ -75,7 +75,7 @@ impl ClaudeDriver {
         &self,
         spec: &RunSpec,
         chrome_enabled: bool,
-    ) -> Vec<(String, String)> {
+    ) -> crate::error::Result<Vec<(String, String)>> {
         let confined = spec.confine.is_some();
         let env = run_env(
             self.task_tools,
@@ -86,6 +86,10 @@ impl ClaudeDriver {
             worker_env(task, "claude", spec.model.as_deref())
         });
         let agent = crate::agents::agent_access::env(spec);
+        let forge = crate::agents::driver::forge_env::prepare_run_forge_env(
+            &spec.run_dir,
+            spec.forge_identity.as_ref(),
+        )?;
         let extra = self.instance_env(confined);
         let mut out: Vec<(String, String)> = with_identity(&env, &identity)
             .into_iter()
@@ -103,7 +107,15 @@ impl ClaudeDriver {
         // The connection's own environment (for example an explicit instance ANTHROPIC_API_KEY)
         // comes last; confined workers keep plain settings and withhold every bound secret.
         out.extend(self.instance_spawn_env(confined));
-        out
+        if spec.forge_identity.is_some() {
+            out.retain(|(k, _)| {
+                !crate::source_control::forge::auth_context::AMBIENT_GITHUB_ENV_VARS
+                    .iter()
+                    .any(|s| k.eq_ignore_ascii_case(s))
+            });
+            out.extend(forge);
+        }
+        Ok(out)
     }
 
     /// The environment for auxiliary CLI processes (MCP App calls, MCP OAuth and

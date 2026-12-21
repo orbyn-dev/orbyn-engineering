@@ -30,11 +30,33 @@ export function scheduleLabel(schedule: ScheduledTask["schedule"]): string {
   }
 }
 
-export type TaskTone = "idle" | "ok" | "fail";
+/** A prerequisite error can include raw Git stderr or a local path. Show the actionable cause only. */
+function checkFailure(reason: string) {
+  if (reason.startsWith("Prerequisite check timed out")) return "The branch check timed out.";
+  if (reason.includes("was not found in the checkout")) return "The branch was not found in this checkout.";
+  if (reason.includes("detached HEAD")) return "Choose a checkout on a branch.";
+  return "Check the branch and checkout access.";
+}
 
-/** `last_status` is "never", "started", or the reason the last firing failed. */
-export function taskTone(task: Pick<ScheduledTask, "last_status">): TaskTone {
-  if (task.last_status === "never") return "idle";
-  if (task.last_status === "started") return "ok";
-  return "fail";
+export function taskCheck(outcome: string, reason: string | null) {
+  switch (outcome) {
+    case "prerequisite_error":
+      return { label: "Check failed", reason: checkFailure(reason ?? ""), failed: true };
+    case "skipped_prerequisite":
+    case "skipped":
+      return { label: "Skipped", reason, failed: false };
+    case "cancelled":
+      return { label: "Cancelled", reason, failed: false };
+    default:
+      return null;
+  }
+}
+
+/** The list and thread receive the same outcome and reason joined in last_status. */
+export function taskStatus({ last_status: status }: Pick<ScheduledTask, "last_status">) {
+  if (status === "never" || status === "started") return { tone: status === "never" ? "idle" : "ok", text: null };
+  const split = status.indexOf(": ");
+  const check = taskCheck(split < 0 ? status : status.slice(0, split), split < 0 ? null : status.slice(split + 2));
+  if (!check) return { tone: "fail", text: `Failed · ${status}` };
+  return { tone: check.failed ? "fail" : "neutral", text: [check.label, check.reason].filter(Boolean).join(" · ") };
 }

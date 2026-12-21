@@ -2,7 +2,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use orbyn_core::CoreConfig;
-use orbyn_core::agents::driver::harness::{ApprovedVerificationProfile, OrbynHarnessConfig};
+use orbyn_core::agents::driver::harness::crew_delegation::CrewDelegationPolicy;
+use orbyn_core::agents::driver::harness::{
+    ApprovedVerificationProfile, OrbynHarnessConfig, default_crew_delegation_policy,
+};
 use orbyn_core::agents::engines::EngineConfig;
 
 #[cfg(any(test, debug_assertions))]
@@ -44,6 +47,11 @@ pub(crate) fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConf
             .ok()
             .as_deref(),
     )?;
+    let harness_crew_delegation = parse_harness_crew_delegation(
+        std::env::var("ORBYN_HARNESS_CREW_DELEGATION")
+            .ok()
+            .as_deref(),
+    )?;
     let harness_readonly_beta = parse_harness_readonly_beta(
         env_flag("ORBYN_HARNESS_READONLY_BETA"),
         std::env::var("ORBYN_HARNESS_LOCAL_ENDPOINT")
@@ -64,6 +72,7 @@ pub(crate) fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConf
         harness_readonly_beta,
         harness_coding_mode,
         harness_verification_profiles,
+        harness_crew_delegation,
         lookup_latest: !env_flag("ORBYN_OFFLINE"),
         update_timeout: defaults.update_timeout,
         known_engine_ids: known_engine_ids(std::env::var_os("ORBYN_KNOWN_ENGINE_IDS").as_deref())?,
@@ -304,4 +313,24 @@ pub(crate) fn parse_harness_verification_profiles(
         }
     }
     Ok(profiles)
+}
+
+pub(crate) fn parse_harness_crew_delegation(
+    raw: Option<&str>,
+) -> Result<Option<CrewDelegationPolicy>, String> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if raw == "0" || raw.eq_ignore_ascii_case("false") {
+        return Ok(None);
+    }
+    if raw == "1" || raw.eq_ignore_ascii_case("true") {
+        return Ok(Some(default_crew_delegation_policy()));
+    }
+    let p: CrewDelegationPolicy = serde_json::from_str(raw)
+        .map_err(|e| format!("Invalid ORBYN_HARNESS_CREW_DELEGATION JSON: {e}"))?;
+    if p.max_concurrent_workers == 0 {
+        return Err("Invalid ORBYN_HARNESS_CREW_DELEGATION: max_concurrent_workers >= 1".into());
+    }
+    Ok(Some(p))
 }

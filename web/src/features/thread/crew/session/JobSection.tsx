@@ -10,6 +10,7 @@ import {
   type JobLogPhase,
 } from "./jobLog";
 import type { JobRow } from "./sessionRows";
+import { isPendingStop, jobStopKey, runPendingStop, usePendingStopsRevision } from "../../../crew";
 import { getCrewJobLog, stopBackgroundJob } from "./sessionViewApi";
 
 /**
@@ -218,23 +219,27 @@ export function JobSection({
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [openLogId, setOpenLogId] = useState<string | null>(null);
-  const [stopping, setStopping] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string | null>>({});
+  usePendingStopsRevision();
   const connection = useConnectionKind();
   const stop = async (row: JobRow) => {
     const job = row.job;
-    setStopping((previous) => ({ ...previous, [job.task_id]: true }));
+    const targetThreadId = job.worker_thread_id ?? threadId;
+    const key = jobStopKey(targetThreadId, job.task_id);
+    if (isPendingStop(key)) return;
     setErrors((previous) => ({ ...previous, [job.task_id]: null }));
-    try {
-      await stopBackgroundJob(job.worker_thread_id ?? threadId, job.task_id);
+    const pending = runPendingStop(key, async () => {
+      await stopBackgroundJob(targetThreadId, job.task_id);
       onRefresh();
+    });
+    if (pending === false) return;
+    try {
+      await pending;
     } catch (failure) {
       setErrors((previous) => ({
         ...previous,
         [job.task_id]: failure instanceof Error && failure.message ? failure.message : "Couldn't stop this job.",
       }));
-    } finally {
-      setStopping((previous) => ({ ...previous, [job.task_id]: false }));
     }
   };
   return (
@@ -244,7 +249,7 @@ export function JobSection({
         const open = openId === job.task_id;
         const logOpen = openLogId === job.task_id;
         const canStop = job.stoppable && job.state === "running";
-        const busy = Boolean(stopping[job.task_id]);
+        const busy = isPendingStop(jobStopKey(job.worker_thread_id ?? threadId, job.task_id));
         const error = errors[job.task_id];
         const task = job.worker_thread_id ? undefined : threadTasks[job.task_id];
         const tail = row.outputTail ?? (job.worker_thread_id ? null : task?.outputTail?.trim() ?? null);

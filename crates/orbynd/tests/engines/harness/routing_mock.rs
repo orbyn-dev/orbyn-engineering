@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::Notify;
+use tokio::sync::{Barrier, Notify};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug)]
@@ -25,6 +25,10 @@ pub(super) enum MockReply {
         first: Vec<u8>,
         rest: Vec<Vec<u8>>,
         release: Arc<Notify>,
+    },
+    BarrierSse {
+        barrier: Arc<Barrier>,
+        frames: Vec<Vec<u8>>,
     },
 }
 
@@ -288,6 +292,10 @@ async fn write_reply(stream: &mut tokio::net::TcpStream, reply: MockReply) {
             let _ = stream.flush().await;
             release.notified().await;
             write_frames(stream, rest).await;
+        }
+        MockReply::BarrierSse { barrier, frames } if stream.write_all(SSE).await.is_ok() => {
+            barrier.wait().await;
+            write_frames(stream, frames).await;
         }
         _ => {}
     }

@@ -342,13 +342,20 @@ describe("DirectComposer", () => {
     expect(textbox().value).toBe("did you get this?");
     expect(screen.getByText("Uncertain")).toBeInTheDocument();
     const row = screen.getByText("Send · did you get this?").closest("[role='listitem']") as HTMLElement;
-    const retry = within(row).getByRole("button", { name: "Retry" });
-
     postHandler = (body) => json({ message: messageFor(body, "delivered"), replayed: false, delegated_bots: [] });
-    await user.click(retry);
+    await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+    await user.type(textbox(), "did you get this?");
+    expect(within(row).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(within(row).getByText("Switch to U2 to retry.")).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Message U2 directly" }));
+    expect(posts).toHaveLength(1);
+    await user.click(within(row).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(posts).toHaveLength(2));
-    expect(posts[1]!.body.client_message_id).toBe(posts[0]!.body.client_message_id);
+    expect(posts[1]!.body).toEqual(posts[0]!.body);
     expect(await screen.findAllByText("Delivered to U2.")).not.toHaveLength(0);
+    expect(textbox().value).toBe("");
+    await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+    expect(textbox().value).toBe("did you get this?");
   });
 
   it("marks a server uncertain ack and offers Send again with a fresh id", async () => {

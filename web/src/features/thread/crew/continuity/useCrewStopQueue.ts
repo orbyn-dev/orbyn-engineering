@@ -3,17 +3,15 @@ import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
 import { isDelegatedBotLive } from "../botMapping";
 import type { StopRequest } from "./StopTaskDialog";
-import { shouldConfirmStop } from "../../../crew";
+import { botAllStopKey, botStopKey, isPendingStop, runPendingStop, shouldConfirmStop } from "../../../crew";
 import { markAllLiveHumanStops, markLiveHumanStop } from "./liveStop";
 
 // Lock only actual writes. Opening or cancelling a confirmation never occupies a slot.
 export function useBotStopDelivery() {
-  const inFlight = useRef(new Set<string>());
   return useCallback((thread: string, bot: string, send: () => Promise<unknown>) => {
-    const key = JSON.stringify([thread, bot]);
-    if (inFlight.current.has(key)) return;
-    inFlight.current.add(key);
-    return Promise.resolve().then(send).finally(() => inFlight.current.delete(key));
+    if (isPendingStop(botAllStopKey(thread))) return;
+    const pending = runPendingStop(botStopKey(thread, bot), send);
+    return pending === false ? undefined : pending;
   }, []);
 }
 
@@ -58,6 +56,7 @@ export function useCrewStopQueue({
 
   const requestStopBot = useCallback(
     (botId: string, afterConfirmation?: () => void) => {
+      if (isPendingStop(botAllStopKey(threadId))) return;
       const run = () => deliver(threadId, botId, async () => {
         const result = await stopBot(botId);
         markLiveHumanStop(threadId, botId);
@@ -77,10 +76,15 @@ export function useCrewStopQueue({
   );
   const requestStopAll = useCallback(
     () => {
-      const run = () => stopAll().then((res) => {
-        markAllLiveHumanStops(threadId, bots.filter(isDelegatedBotLive).map((bot) => bot.bot_id));
-        return res;
-      });
+      const run = () => {
+        const pending = runPendingStop(botAllStopKey(threadId), () =>
+          stopAll().then((res) => {
+            markAllLiveHumanStops(threadId, bots.filter(isDelegatedBotLive).map((bot) => bot.bot_id));
+            return res;
+          }),
+        );
+        return pending === false ? undefined : pending;
+      };
       if (!confirmRequired) return run();
       const request: Confirmation = {
         threadId, name: "delegated bots",

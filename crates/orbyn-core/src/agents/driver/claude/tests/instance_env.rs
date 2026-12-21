@@ -309,12 +309,14 @@ fn launch_env_sets_claude_code_enable_cfc_only_when_unconfined_and_chrome_enable
     assert!(
         driver
             .build_launch_env(&unconfined, true)
+            .unwrap()
             .iter()
             .any(|(k, v)| k == "CLAUDE_CODE_ENABLE_CFC" && v == "1")
     );
     assert!(
         !driver
             .build_launch_env(&unconfined, false)
+            .unwrap()
             .iter()
             .any(|(k, _)| k == "CLAUDE_CODE_ENABLE_CFC")
     );
@@ -324,6 +326,7 @@ fn launch_env_sets_claude_code_enable_cfc_only_when_unconfined_and_chrome_enable
     assert!(
         !driver
             .build_launch_env(&confined, true)
+            .unwrap()
             .iter()
             .any(|(k, _)| k == "CLAUDE_CODE_ENABLE_CFC")
     );

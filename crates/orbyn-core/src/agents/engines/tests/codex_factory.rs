@@ -117,6 +117,7 @@ pub(super) fn run_spec(dir: &Path, prompt: &str) -> RunSpec {
         crew_task: None,
         result_schema: None,
         attachments: Vec::new(),
+        forge_identity: None,
     }
 }
 

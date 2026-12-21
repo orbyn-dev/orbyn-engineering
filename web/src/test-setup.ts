@@ -7,6 +7,7 @@ import { forgetKept } from "./lib/keptData";
 import { resetLimitsStore } from "./lib/limitsStore";
 import { resetHistoryImportForTests } from "./features/onboarding/historyImport";
 import { useThreadLogs } from "./product/state/threadLogs";
+import { resetStopRunRegistry } from "./product/runs/stopRunRegistry";
 import { useConnection } from "./product/state/connection";
 import { useUi } from "./product/state/ui";
 import { useWorkspace } from "./product/state/workspace";
@@ -26,6 +27,7 @@ afterEach(() => {
   forgetKept();
   resetLimitsStore();
   resetHistoryImportForTests();
+  resetStopRunRegistry();
   useWorkspace.setState(useWorkspace.getInitialState(), true);
   useThreadLogs.setState(useThreadLogs.getInitialState(), true);
   useUi.setState(useUi.getInitialState(), true);

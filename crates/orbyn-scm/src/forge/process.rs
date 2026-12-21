@@ -158,6 +158,20 @@ pub(super) async fn spawn(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     orbyn_host::child_env::for_tool(builder.as_std_mut());
+    let active_auth = if forge == Forge::GitHub {
+        super::auth_context::current_forge_auth()
+    } else {
+        None
+    };
+    if let Some(auth) = &active_auth {
+        for var in super::auth_context::AMBIENT_GITHUB_ENV_VARS {
+            builder.env_remove(var);
+        }
+        builder
+            .env("GH_TOKEN", auth.token.expose())
+            .env("GH_HOST", &auth.host)
+            .env("GH_PROMPT_DISABLED", "1");
+    }
     if program == "az" {
         // Probing or calling the extension must never trigger an install.
         builder.env("AZURE_EXTENSION_USE_DYNAMIC_INSTALL", "no");
@@ -165,11 +179,24 @@ pub(super) async fn spawn(
     let output = tokio::time::timeout(FORGE_TIMEOUT, run_owned(builder, input))
         .await
         .map_err(|_| CoreError::Git(format!("{program} did not finish in time.")))?
-        .map_err(|error| CoreError::Git(format!("Could not run {program}: {error}")))?;
+        .map_err(|error| {
+            let msg = format!("Could not run {program}: {error}");
+            let msg = match &active_auth {
+                Some(auth) => super::auth_context::redact_forge_secret(&msg, auth.token.expose()),
+                None => msg,
+            };
+            CoreError::Git(msg)
+        })?;
+    let mut stdout = text(&output.stdout);
+    let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    if let Some(auth) = &active_auth {
+        stdout = super::auth_context::redact_forge_secret(&stdout, auth.token.expose());
+        stderr = super::auth_context::redact_forge_secret(&stderr, auth.token.expose());
+    }
     Ok(Output {
         success: output.status.success(),
-        stdout: text(&output.stdout),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        stdout,
+        stderr,
     })
 }
 

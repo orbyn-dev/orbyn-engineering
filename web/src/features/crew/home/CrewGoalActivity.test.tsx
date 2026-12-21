@@ -12,6 +12,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import * as channel from "./crewChannelApi";
 import { CrewGoalActivity } from "./CrewGoalActivity";
 import { attemptBars, goalActivitySummary, goalRows, goalWindow } from "./goalRows";
+import { resetPendingStopsForTests } from "../writes/pendingStops";
 
 const thread: Thread = {
   id: "t-done", project_id: "p-app", title: "Export invoices", engine: "claude", model: "opus", cwd: "/r",
@@ -32,7 +33,10 @@ beforeEach(() => {
   vi.spyOn(channel, "getThreadBots").mockResolvedValue(snapshot);
   vi.spyOn(channel, "subscribeThreadChannel").mockReturnValue(() => {});
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  resetPendingStopsForTests();
+  vi.restoreAllMocks();
+});
 
 describe("Crew goal history", () => {
   it("projects only explicit prerequisites, preserves both attempts and excludes superseded checks", () => {
@@ -377,5 +381,33 @@ describe("Crew goal history", () => {
   it("keeps Crew Activity row title links at least 24px tall", () => {
     const css = readFileSync(join(process.cwd(), "src/features/crew/home/styles/activityReports.css"), "utf8");
     expect(css).toMatch(/\.ch-pv-list\s+\.ch-pv-row-btn\s*\{[^}]*min-height:\s*24px;/s);
+  });
+
+  it("keeps goal Stop disabled across remount and sends at most one controlCrewGoal stop request", async () => {
+    const user = userEvent.setup();
+    let resolve!: (next: typeof goal) => void;
+    const controlSpy = vi.spyOn(channel, "controlCrewGoal").mockImplementation(
+      () => new Promise((res) => { resolve = res; }),
+    );
+    const first = render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    await user.click(await screen.findByRole("button", { name: "Stop" }));
+    await user.click(screen.getByRole("button", { name: "Stop goal" }));
+    expect(controlSpy).toHaveBeenCalledTimes(1);
+    expect(controlSpy).toHaveBeenCalledWith(thread.id, goal.id, "stop");
+
+    first.unmount();
+
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    const remountedStop = await screen.findByRole("button", { name: "Stopping…" });
+    expect(remountedStop).toBeDisabled();
+    await user.click(remountedStop);
+    expect(controlSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolve({ ...goal, state: "stopped" });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Stopping…" })).toBeNull();
+    });
   });
 });
