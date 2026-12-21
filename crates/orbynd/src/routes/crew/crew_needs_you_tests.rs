@@ -290,3 +290,69 @@ async fn needs_you_answer_requires_person_key_local_only_preview_and_delivers_an
     let (_, after) = app.get("/api/crew/needs-you").await;
     assert_eq!(after["count"], 0);
 }
+
+#[tokio::test]
+async fn stale_dismiss_returns_409_and_version_is_exposed() {
+    let app = serve("needs-you-stale-http", true, false).await;
+    let (task, _) = seed_task(&app.core, "needs-you-stale");
+    app.core
+        .store
+        .add_crew_run(&task, "lead-1", "member-01")
+        .unwrap();
+    app.core
+        .store
+        .move_crew_task(&task, "needs_person", None)
+        .unwrap();
+
+    let (status, list) = app.get("/api/crew/needs-you").await;
+    assert_eq!(status, 200);
+    let item = &list["items"][0];
+    let since = item["since"].as_str().unwrap().to_owned();
+    let version = item["version"].as_str().unwrap().to_owned();
+    assert_eq!(version, format!("v1:could_not_start:{task}:{since}"));
+
+    // Mismatched expected_version returns 409 stale and leaves the item untouched.
+    let (status, body) = post(
+        &app,
+        "/api/crew/needs-you/dismiss",
+        json!({
+            "kind": "could_not_start",
+            "id": task,
+            "expected_since": since,
+            "expected_version": "v1:could_not_start:stale:2020-01-01T00:00:00Z",
+        }),
+    )
+    .await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["code"], "stale");
+
+    // Matching tokens succeed with 200.
+    let (status, done) = post(
+        &app,
+        "/api/crew/needs-you/dismiss",
+        json!({
+            "kind": "could_not_start",
+            "id": task,
+            "expected_since": since,
+            "expected_version": version,
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{done}");
+    assert_eq!(done, json!({ "dismissed": true }));
+
+    // Second client sending the same tokens gets 409 stale.
+    let (status, second) = post(
+        &app,
+        "/api/crew/needs-you/dismiss",
+        json!({
+            "kind": "could_not_start",
+            "id": task,
+            "expected_since": since,
+            "expected_version": version,
+        }),
+    )
+    .await;
+    assert_eq!(status, 409, "{second}");
+    assert_eq!(second["code"], "stale");
+}

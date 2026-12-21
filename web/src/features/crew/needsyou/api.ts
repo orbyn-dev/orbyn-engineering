@@ -166,9 +166,18 @@ export const needsApi = {
    * merge behind the item is never touched. A service without the route (or with Preview off) answers 404, which the Inbox
    * reads as "keep hiding it here".
    */
-  dismissNeedsYou(kind: NeedsYouKind, id: string): Promise<NeedsYouDismissed> {
+  dismissNeedsYou(
+    kind: NeedsYouKind,
+    id: string,
+    expected?: { expected_since?: string; expected_version?: string },
+  ): Promise<NeedsYouDismissed> {
     invalidateNeedsYouSnapshot();
-    const body: NeedsYouDismissBody = { kind, id };
+    const body: NeedsYouDismissBody = {
+      kind,
+      id,
+      ...(expected?.expected_since ? { expected_since: expected.expected_since } : {}),
+      ...(expected?.expected_version ? { expected_version: expected.expected_version } : {}),
+    };
     return request<NeedsYouDismissed>("POST", "/api/crew/needs-you/dismiss", body).then((result) => {
       invalidateNeedsYouSnapshot();
       return result;

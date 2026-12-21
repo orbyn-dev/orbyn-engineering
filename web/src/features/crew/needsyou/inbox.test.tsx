@@ -116,7 +116,9 @@ describe("the Needs you inbox on live data", () => {
     await user.click(within(item).getByRole("button", { name: /^Dismiss/ }));
     await waitFor(() => expect(screen.queryByText("Stopped · too many denials")).toBeNull());
     const posts = vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url) === "/api/crew/needs-you/dismiss" && init?.method === "POST");
-    expect(posts.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ kind: "tripwire_stop", id: "task-client" }]);
+    expect(posts.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      expect.objectContaining({ kind: "tripwire_stop", id: "task-client", expected_since: expect.any(String) }),
+    ]);
     expect(window.localStorage.getItem("orbyn.needsyou.dismissedStops")).toBeNull();
     view.unmount();
     render(<NeedsYouInbox />);
