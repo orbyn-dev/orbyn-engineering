@@ -1,6 +1,5 @@
-//! Engine drivers. A driver turns one engine's protocol into `EngineEvent`s and
-//! carries `PermissionRequest`s back and forth. It holds no store, policy or UI
-//! logic: the run manager owns all of that.
+//! Engine drivers: turns an engine protocol into `EngineEvent`s and carries
+//! `PermissionRequest`s. No store, policy or UI logic: the run manager owns that.
 pub mod acp;
 pub mod agui;
 pub mod claude;
@@ -9,6 +8,7 @@ mod control;
 pub mod diagnostics;
 mod effort;
 pub mod failure;
+pub mod forge_env;
 /// First-party model harness profiles, credentials, and scripted test driver.
 pub mod harness;
 pub mod host;
@@ -28,7 +28,7 @@ use orbyn_contracts::{
     EngineFeedbackRequest, EngineTier, InstallerKind, ModelInfo, ModelOption,
 };
 use serde_json::Value;
-pub use spec::{ApprovalSpec, InstanceEnv, RunSpec};
+pub use spec::{ApprovalSpec, InstanceEnv, RunForgeIdentity, RunSpec};
 use std::path::PathBuf;
 use tokio::sync::{mpsc, oneshot};
 

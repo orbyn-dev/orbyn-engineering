@@ -142,7 +142,11 @@ pub(in crate::agents::driver::acp) fn spawn_confined_with_secret(
         builder.env_remove(key);
     }
     builder.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+    crate::agents::driver::forge_env::strip_ambient_forge_env(builder.as_std_mut());
     builder.envs(env.iter().copied());
+    if env.iter().any(|(k, _)| *k == "GH_CONFIG_DIR") {
+        crate::agents::driver::forge_env::strip_ambient_forge_env(builder.as_std_mut());
+    }
     if let Some(c) = confine {
         c.scrub_env(builder.as_std_mut());
     }

@@ -217,6 +217,7 @@ mod tests {
                 crew_task: None,
                 result_schema: None,
                 attachments: Vec::new(),
+                forge_identity: None,
             };
             let (tx, _rx) = tokio::sync::mpsc::channel(16);
             let handle = driver.start_run(spec, tx).await.unwrap();

@@ -6,6 +6,26 @@ use std::path::PathBuf;
 
 use super::RunKind;
 
+fn default_ready_status() -> orbyn_contracts::ForgeIdentityStatus {
+    orbyn_contracts::ForgeIdentityStatus::Ready
+}
+
+/// Resolved GitHub forge identity carried into an agent run's isolated child environment.
+/// Never contains raw tokens or secrets.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RunForgeIdentity {
+    pub host: String,
+    pub repository: String,
+    #[serde(default)]
+    pub account: Option<String>,
+    #[serde(default)]
+    pub rule_label: String,
+    #[serde(default)]
+    pub origin_id: Option<String>,
+    #[serde(default = "default_ready_status")]
+    pub status: orbyn_contracts::ForgeIdentityStatus,
+}
+
 /// A named connection's spawn environment, split by source: non-secret `environment` values
 /// and bound keychain secrets. Confined runs keep the plain settings and withhold every
 /// secret; values are never logged or returned.
@@ -76,6 +96,8 @@ pub struct RunSpec {
     pub result_schema: Option<serde_json::Value>,
     /// Paths to files attached to this turn (masked copies where applicable).
     pub attachments: Vec<PathBuf>,
+    /// Resolved GitHub forge identity for child-process isolation (`None` for non-GitHub checkouts).
+    pub forge_identity: Option<RunForgeIdentity>,
 }
 
 impl RunSpec {

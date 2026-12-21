@@ -46,7 +46,11 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
   for (const [name, value] of Object.entries(fromCore ? confinement.env : process.env)) {
     if (typeof value === "string") env[name] = value;
   }
-  mergeOptionEnv(env, request.options?.env ?? request.env, { makeError: hostError });
+  const optEnv = request.options?.env ?? request.env;
+  mergeOptionEnv(env, optEnv, { makeError: hostError });
+  if (optEnv?.GH_CONFIG_DIR) {
+    for (const k of Object.keys(env)) if (/^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GH_HOST)$/i.test(k)) delete env[k];
+  }
   const binary = request.piPath ?? "pi";
   const launch = prefix === undefined ? piLaunch(binary, env) : { command: binary, args: [] };
   const [command, ...head] = prefix === undefined ? [launch.command, ...launch.args] : [...prefix, binary];

@@ -264,7 +264,21 @@ pub fn pi(spec: &RunSpec, program: &str, args: &[String], env: &InstanceEnv) -> 
     if let Value::Object(fields) = extension.fields() {
         options.extend(fields);
     }
-    let filtered = filtered_instance_env(spec, env);
+    let mut filtered = filtered_instance_env(spec, env);
+    let forge = crate::agents::driver::forge_env::prepare_run_forge_env(
+        &spec.run_dir,
+        spec.forge_identity.as_ref(),
+    )?;
+    if spec.forge_identity.is_some() {
+        filtered.retain(|k, _| {
+            !crate::source_control::forge::auth_context::AMBIENT_GITHUB_ENV_VARS
+                .iter()
+                .any(|s| k.eq_ignore_ascii_case(s))
+        });
+        for (k, v) in forge {
+            filtered.insert(k, v);
+        }
+    }
     if !filtered.is_empty() {
         options.insert("env".into(), json!(filtered));
     }
@@ -287,6 +301,18 @@ pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
         );
     }
     crate::agents::agent_access::merge_env(&mut agent.env, crate::agents::agent_access::env(spec));
+    let forge = crate::agents::driver::forge_env::prepare_run_forge_env(
+        &spec.run_dir,
+        spec.forge_identity.as_ref(),
+    )?;
+    if spec.forge_identity.is_some() {
+        agent.env.retain(|(k, _)| {
+            !crate::source_control::forge::auth_context::AMBIENT_GITHUB_ENV_VARS
+                .iter()
+                .any(|s| k.eq_ignore_ascii_case(s))
+        });
+        crate::agents::agent_access::merge_env(&mut agent.env, forge);
+    }
     let mut options = Map::new();
     // A confined worker's ACP agent receives plain settings only; bound secrets were
     // moved to the agent's secret environment and are omitted here.

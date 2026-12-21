@@ -303,6 +303,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         crew_task: None,
         result_schema: None,
         attachments: Vec::new(),
+        forge_identity: None,
     };
     let handle = driver.start_run(spec, tx).await.unwrap();
     let mut collected = Vec::new();
@@ -470,6 +471,7 @@ async fn static_unsupported_acp_route_fails_before_dispatch() {
         crew_task: None,
         result_schema: None,
         attachments: Vec::new(),
+        forge_identity: None,
     };
     let (events, _receiver) = tokio::sync::mpsc::channel(4);
     let error = driver

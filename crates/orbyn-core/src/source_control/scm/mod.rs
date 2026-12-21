@@ -4,6 +4,7 @@
 //! the user. Writes wait for the thread's run to finish.
 
 mod branch;
+pub(crate) mod forge_enforcement;
 mod forge_identities;
 mod forges;
 mod pulls;
@@ -25,6 +26,7 @@ use serde_json::{Value, json};
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
+use crate::source_control::forge::auth_context::with_optional_forge_auth;
 use crate::source_control::forge::{create_pull, fetch_pull, forge_of, number_from_url};
 use crate::source_control::git::{git, text};
 use crate::store::AuditRecord;
@@ -208,10 +210,16 @@ impl Core {
         }
         let branch = text(&git(cwd, &["branch", "--show-current"]).await?);
         if action.push {
+            let auth = self
+                .enforce_checkout_forge_write(cwd, Some(&thread.project_id))
+                .await?;
             self.scm_audit(actor, "git.push", &branch, Some(id))?;
-            let outcome = git_user(cwd, &["push", "-u", "origin", &branch], PUSH_TIMEOUT)
-                .await
-                .map(|_| None);
+            let outcome = with_optional_forge_auth(
+                auth,
+                git_user(cwd, &["push", "-u", "origin", &branch], PUSH_TIMEOUT),
+            )
+            .await
+            .map(|_| None);
             // A push to a branch that has a pull request moves its commits, files and checks.
             if let Ok(thread) = self.store.thread(id) {
                 self.scm_reads.project_all_changed(&thread.project_id);
@@ -247,39 +255,47 @@ impl Core {
     ) -> Result<String> {
         let forge = forge_of(cwd).await?;
         self.ensure_host_enabled(forge)?;
+        let auth = self
+            .enforce_checkout_forge_write(cwd, Some(project_id))
+            .await?;
         let body = if self.orbyn_coauthor_attribution_enabled(Some(project_id)) {
             crate::source_control::attribution::append_body_attribution(&draft.body)
         } else {
             draft.body.clone()
         };
-        let url = create_pull(
-            forge,
-            cwd,
-            branch,
-            &draft.title,
-            &body,
-            draft.base.as_deref(),
+        let url = with_optional_forge_auth(
+            auth.clone(),
+            create_pull(
+                forge,
+                cwd,
+                branch,
+                &draft.title,
+                &body,
+                draft.base.as_deref(),
+            ),
         )
         .await?;
         self.scm_reads.lists_changed();
         // The pull request exists now; a failed lookup must not report otherwise.
         match number_from_url(&url) {
             Some(number) => {
-                let pull = fetch_pull(forge, cwd, number).await.unwrap_or(PullRequest {
-                    number,
-                    title: draft.title.clone(),
-                    url: url.clone(),
-                    state: "open".into(),
-                    head: branch.to_owned(),
-                    base: draft.base.clone().unwrap_or_default(),
-                    author: None,
-                    draft: false,
-                    updated_at: None,
-                    labels: Vec::new(),
-                    review_state: None,
-                    checks_state: None,
-                    checks: None,
-                });
+                let pull = with_optional_forge_auth(auth, fetch_pull(forge, cwd, number))
+                    .await
+                    .unwrap_or(PullRequest {
+                        number,
+                        title: draft.title.clone(),
+                        url: url.clone(),
+                        state: "open".into(),
+                        head: branch.to_owned(),
+                        base: draft.base.clone().unwrap_or_default(),
+                        author: None,
+                        draft: false,
+                        updated_at: None,
+                        labels: Vec::new(),
+                        review_state: None,
+                        checks_state: None,
+                        checks: None,
+                    });
                 self.store.link_pull(id, &self.pull_repo(id)?, &pull)?;
             }
             None => tracing::warn!("the forge returned no pull request number"),

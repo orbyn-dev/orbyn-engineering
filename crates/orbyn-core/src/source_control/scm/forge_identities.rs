@@ -25,7 +25,7 @@ fn forge_status_id(provider: ForgeProvider) -> &'static str {
 
 /// Returns `(available_accounts, has_unavailable_accounts)` for `host`.
 /// For GitHub, never falls back from empty `host_accounts` to flat `accounts`.
-fn observed_accounts_for_host(
+pub(super) fn observed_accounts_for_host(
     status: &ForgeStatus,
     provider: ForgeProvider,
     host: &str,
@@ -68,6 +68,7 @@ impl Core {
         let rule = self.store.upsert_forge_identity_rule(request)?;
         let target = format!("{}:{}", rule.host, rule.target);
         self.scm_audit(actor, "forge_identity.upsert", &target, None)?;
+        let _ = self.invalidate_pending_forge_approvals(None, "system:forge_identity_changed");
         Ok(rule)
     }
 
@@ -81,10 +82,11 @@ impl Core {
             return Err(CoreError::NotFound("Forge identity rule not found.".into()));
         }
         self.scm_audit(actor, "forge_identity.delete", id, None)?;
+        let _ = self.invalidate_pending_forge_approvals(None, "system:forge_identity_changed");
         Ok(())
     }
 
-    async fn live_forge_status(&self, provider: ForgeProvider) -> ForgeStatus {
+    pub(super) async fn live_forge_status(&self, provider: ForgeProvider) -> ForgeStatus {
         #[cfg(any(test, feature = "test-support"))]
         {
             let key = crate::util::swr::key(&["forges"]);
@@ -99,10 +101,12 @@ impl Core {
         crate::source_control::forge::forge_status(provider_to_forge(provider)).await
     }
 
-    /// Resolves the forge identity for the selected repository of `project_id` using live CLI status.
-    pub async fn project_forge_identity(&self, project_id: &str) -> Result<ResolvedForgeIdentity> {
-        let project = self.repo_project(project_id)?;
-        let origin = inspect_origin(Path::new(&project.path)).await?;
+    /// Resolves the forge identity for a checkout directory using live CLI status.
+    pub(crate) async fn resolve_checkout_forge_identity(
+        &self,
+        cwd: &Path,
+    ) -> Result<ResolvedForgeIdentity> {
+        let origin = inspect_origin(cwd).await?;
         let rules = self.store.list_forge_identity_rules()?;
         let status = self.live_forge_status(origin.provider).await;
         let (available_accounts, has_unavailable_accounts) =
@@ -117,6 +121,13 @@ impl Core {
             available_accounts: &available_accounts,
             has_unavailable_accounts,
         }))
+    }
+
+    /// Resolves the forge identity for the selected repository of `project_id` using live CLI status.
+    pub async fn project_forge_identity(&self, project_id: &str) -> Result<ResolvedForgeIdentity> {
+        let project = self.repo_project(project_id)?;
+        self.resolve_checkout_forge_identity(Path::new(&project.path))
+            .await
     }
 
     /// Sets or clears the repository-scoped forge identity override for the selected repository
@@ -180,6 +191,8 @@ impl Core {
             self.scm_audit(actor, "forge_identity.project_clear", &audit_target, None)?;
         }
 
+        let _ = self
+            .invalidate_pending_forge_approvals(Some(project_id), "system:forge_identity_changed");
         self.project_forge_identity(project_id).await
     }
 

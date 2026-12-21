@@ -2,6 +2,7 @@
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
+use crate::source_control::forge::auth_context::with_optional_forge_auth;
 use crate::source_control::forge::{self, ALL_FORGES, Forge};
 use crate::source_control::git::git;
 use orbyn_contracts::{ForgeStatus, PublishProject, RepositoryForgeAccess, SetRepositoryForge};
@@ -104,6 +105,7 @@ impl Core {
             return Err(CoreError::FolderUntrusted);
         }
         self.publish_checkout(
+            Some(project_id),
             Path::new(&project.path),
             &project.name,
             request,
@@ -117,6 +119,7 @@ impl Core {
     /// a different checkout after that choice has been made.
     pub(crate) async fn publish_checkout(
         &self,
+        project_id: Option<&str>,
         cwd: &Path,
         default_name: &str,
         request: &PublishProject,
@@ -146,12 +149,18 @@ impl Core {
             }
         };
         self.ensure_host_enabled(forge)?;
+        let auth = self
+            .enforce_publish_forge_write(forge, name, project_id)
+            .await?;
         self.scm_audit(actor, "git.publish", name, None)?;
         match forge {
             Forge::Azure | Forge::Forgejo => {
                 forge::publish::create_and_push(forge, cwd, name, request, expected_branch).await
             }
-            _ => forge::publish(forge, cwd, name, request.private).await,
+            _ => {
+                with_optional_forge_auth(auth, forge::publish(forge, cwd, name, request.private))
+                    .await
+            }
         }
     }
 

@@ -44,6 +44,7 @@ pub(super) fn sample_spec(checkout: PathBuf, thread_id: &str, run_id: &str) -> R
         crew_task: None,
         result_schema: None,
         attachments: Vec::new(),
+        forge_identity: None,
     }
 }
 
