@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { BotFace } from "../../bot-faces";
 import {
   WorkerPreviewTile,
@@ -75,7 +75,17 @@ export function WorkerStrip({
   const [stripOpen, setStripOpen] = useState(true);
   const [compareOpen, setCompareOpen] = useState(false);
   const [pinnedIds, setPinnedIds] = useState<string[] | null>(null);
+  const [docHidden, setDocHidden] = useState<boolean>(() =>
+    typeof document !== "undefined" ? document.hidden : false,
+  );
   const stripBodyId = useId();
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVisibilityChange = () => setDocHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
 
   const effectivePinned = useMemo(() => {
     if (pinnedIds === null) {
@@ -156,7 +166,7 @@ export function WorkerStrip({
                 const lease = leaseLabel(worker);
                 const isPinned = effectivePinned.includes(worker.botId);
                 const isStale = stale || worker.stale;
-                const animateFace = !isStale && !worker.paused && worker.state === "executing";
+                const animateFace = !isStale && !docHidden && !worker.paused && worker.state === "executing";
                 const surfaceAttr = surfaceForMode(worker.mode);
 
                 return (
@@ -174,6 +184,7 @@ export function WorkerStrip({
                         type="button"
                         className="lcb-worker-select"
                         aria-pressed={isSelected}
+                        data-face-animated={animateFace ? "true" : "false"}
                         onClick={() => onSelectWorker?.(worker)}
                       >
                         <BotFace

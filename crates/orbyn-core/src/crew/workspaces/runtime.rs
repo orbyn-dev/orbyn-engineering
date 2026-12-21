@@ -258,6 +258,25 @@ pub(crate) struct WorkspacePermit {
 }
 
 impl WorkspacePermit {
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        workspace_id: &str,
+        project_id: &str,
+        browser_profile_dir: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            app: "browser",
+            id: workspace_id.to_owned(),
+            project: project_id.to_owned(),
+            run: "test-run".to_owned(),
+            role: WorkspaceRole::Qa,
+            scope: RoleGrantScope::Write,
+            epoch: 0,
+            browser_profile_dir,
+            tool: "orbyn_preview_open".to_owned(),
+        }
+    }
+
     pub(crate) fn workspace_id(&self) -> &str {
         &self.id
     }
