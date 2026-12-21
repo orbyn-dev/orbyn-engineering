@@ -5,6 +5,7 @@ import { api } from "../api";
 import { serviceUrl } from "../api";
 import type { PermissionMode, Project, ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from "../../../api/types";
 import { dayStamp, tookWords, weekdayStamp } from "../../../lib/format";
+import { taskCheck } from "../../../product/tasks/taskSchedule";
 import { cadence, nextFiring } from "./scheduleTime";
 import { AWAKE, topics, useRefreshOn } from "../../../lib/dataRefresh";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -21,16 +22,14 @@ import { tabKeys } from "../../../ui/tabKeys";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { Empty, Loading } from "../../../product/ui/states";
 
-/** How a run ended, as the service names it; Refused and Skipped say why after a dot. */
+/** Outcomes outside scheduled checks and cancellations. */
 const OUTCOMES: Record<string, { label: string; tone?: "blue" | "bad"; icon?: "check" | "spin" }> = {
   queued: { label: "Queued" },
   running: { label: "Running", tone: "blue", icon: "spin" },
   completed: { label: "Completed", icon: "check" },
   failed: { label: "Failed", tone: "bad" },
-  cancelled: { label: "Cancelled" },
   interrupted: { label: "Interrupted" },
   refused: { label: "Refused" },
-  skipped: { label: "Skipped" },
 };
 
 /**
@@ -44,7 +43,8 @@ const DELIVERY_STATES: Record<string, { label: string; meaning?: string; tone?: 
   duplicate: { label: "Duplicate", meaning: "Already received. Nothing ran twice." },
   stale: { label: "Stale", meaning: "Too old to run. Nothing ran." },
   disabled: { label: "Disabled", meaning: "The task or its webhook is off. Nothing ran." },
-  failed: { label: "Failed", meaning: "Accepted, but the run failed.", tone: "bad" },
+  skipped: { label: "Skipped", meaning: "The prerequisite was not met. Nothing ran." },
+  failed: { label: "Failed", meaning: "The task could not start. Check Runs for details.", tone: "bad" },
 };
 
 const SENDER_LIMIT = 80;
@@ -56,10 +56,13 @@ function Pill({ tone, check, title, label }: { tone?: "blue" | "bad"; check?: bo
 }
 
 function RunRow({ run, now, projects }: { run: TaskRun; now: number; projects: readonly Project[] | null }) {
-  const outcome = OUTCOMES[run.outcome] ?? { label: run.outcome };
+  const check = taskCheck(run.outcome, run.error);
+  const outcome = check ? { label: check.label, tone: check.failed ? "bad" as const : undefined, icon: undefined }
+    : OUTCOMES[run.outcome] ?? { label: run.outcome };
   const started = new Date(run.started_at).getTime();
   const end = run.ended_at ? new Date(run.ended_at).getTime() : run.outcome === "running" ? now : null;
-  const reason = (run.outcome === "refused" || run.outcome === "skipped") && run.error ? run.error : null;
+  const reason = check?.reason ?? (run.outcome === "refused" ? run.error : null);
+  const neverStarted = !run.destination && !run.thread_id && (run.outcome === "skipped_prerequisite" || run.outcome === "prerequisite_error");
   const destProject = run.destination
     ? projects?.find((entry) => entry.id === run.destination?.project_id)?.name
     : undefined;
@@ -72,7 +75,7 @@ function RunRow({ run, now, projects }: { run: TaskRun; now: number; projects: r
         {reason ? <> <span className="t3 set-run-reason">· {reason}</span></> : null}
       </span>
       <span role="cell">
-        <RunDestination destination={run.destination} projectName={destProject} />
+        {neverStarted ? <span className="t3">No run started</span> : <RunDestination destination={run.destination} projectName={destProject} />}
       </span>
       <span role="cell">
         {run.thread_id ? <NativeButton size="sm" variant="ghost" onClick={() => navigate({ name: "thread", id: run.thread_id ?? "" })}>Open thread</NativeButton> : null}
