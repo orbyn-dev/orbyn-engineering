@@ -88,10 +88,6 @@ impl Core {
     /// Lists all active issue watches on a thread.
     pub fn thread_issue_watches(&self, thread_id: &str) -> Result<Vec<IssueWatch>> {
         self.require_issues_enabled()?;
-        self.thread_issue_watches_original(thread_id)
-    }
-
-    pub(crate) fn thread_issue_watches_original(&self, thread_id: &str) -> Result<Vec<IssueWatch>> {
         self.store.thread(thread_id)?;
         Ok(self
             .store
@@ -103,13 +99,6 @@ impl Core {
 
     /// Lists active (undismissed) link suggestions for a thread.
     pub fn list_link_suggestions(&self, thread_id: &str) -> Result<Vec<ThreadLinkSuggestion>> {
-        self.list_link_suggestions_original(thread_id)
-    }
-
-    pub(crate) fn list_link_suggestions_original(
-        &self,
-        thread_id: &str,
-    ) -> Result<Vec<ThreadLinkSuggestion>> {
         self.store.thread(thread_id)?;
         self.store.list_link_suggestions(thread_id)
     }

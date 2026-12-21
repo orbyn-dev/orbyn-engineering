@@ -233,19 +233,11 @@ impl Core {
     }
 
     pub fn project_step_watches(&self, project: &str) -> Result<Vec<StepWatch>> {
-        self.project_step_watches_original(project)
-    }
-
-    pub(crate) fn project_step_watches_original(&self, project: &str) -> Result<Vec<StepWatch>> {
         self.store.project(project)?;
         Ok(self.project_coverage(self.store.step_cards(Some(project), None, None)?))
     }
 
     pub fn thread_step_watches(&self, id: &str) -> Result<Vec<StepWatch>> {
-        self.thread_step_watches_original(id)
-    }
-
-    pub(crate) fn thread_step_watches_original(&self, id: &str) -> Result<Vec<StepWatch>> {
         let thread = self.scoped_thread(id)?;
         let repo = self.pull_repo(id)?;
         Ok(self.project_coverage(self.store.step_cards(
@@ -256,10 +248,6 @@ impl Core {
     }
 
     pub fn step_needs_you(&self) -> Result<Vec<StepWatch>> {
-        self.step_needs_you_original()
-    }
-
-    pub(crate) fn step_needs_you_original(&self) -> Result<Vec<StepWatch>> {
         Ok(self.project_coverage(self.store.step_cards(None, None, None)?))
     }
 
