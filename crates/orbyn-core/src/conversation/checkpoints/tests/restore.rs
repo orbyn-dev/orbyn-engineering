@@ -477,6 +477,13 @@ async fn fork_fallback_bring_back_and_side_chat_context_record_structured_handof
     );
     assert!(fork_handoff.summary_text.contains("parent-only-history"));
 
+    // Empty fork returns accurate wording before any fork delta runs are added.
+    let empty_err = core.bring_back(&fork.id, "tester").unwrap_err();
+    assert!(
+        empty_err.to_string().contains("forked thread"),
+        "unexpected empty fork error: {empty_err}"
+    );
+
     // Run delta work on fork and bring it back into parent without repeating parent history.
     ran(&core.store, &fork.id, "fork-only-delta", "s1", None);
     core.bring_back(&fork.id, "tester").unwrap();

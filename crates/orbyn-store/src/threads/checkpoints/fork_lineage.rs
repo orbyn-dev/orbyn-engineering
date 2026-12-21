@@ -78,7 +78,7 @@ fn format_item_line(item: &HistoricalItem) -> String {
     format!("{tag} {}", item.text)
 }
 
-fn pack_handoff_items(
+pub(crate) fn pack_handoff_items(
     items: Vec<HistoricalItem>,
     max_chars: usize,
 ) -> (String, Vec<HistoricalItem>, Vec<String>, u64) {
@@ -102,6 +102,7 @@ fn pack_handoff_items(
             item.text = trimmed;
             item.truncated |= trunc;
             let final_line = truncate_chars(&format_item_line(&item), max_chars, true).0;
+            used = final_line.chars().count();
             kept_rev.push((item, final_line));
         } else {
             omitted_rev.push(item.id);
@@ -406,11 +407,8 @@ impl Store {
                     .into_iter()
                     .filter(|e| e.seq > fork_through)
                     .collect();
-                let next_through = fork_through.min(self.min_rewind_through_after(
-                    &curr_id,
-                    fork_through,
-                    curr_through,
-                )?);
+                let min_rw = self.min_rewind_through_after(&curr_id, fork_through, curr_through)?;
+                let next_through = fork_through.min(curr_through).min(min_rw);
                 segments.push((curr_id, own));
                 if segments.len() >= MAX_FORK_LINEAGE_DEPTH || next_through <= 0 {
                     break;

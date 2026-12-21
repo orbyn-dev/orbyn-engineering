@@ -312,9 +312,14 @@ impl Core {
             delta.summary_text.clone()
         };
         if handoff_body.trim().is_empty() {
-            return Err(CoreError::Invalid(
-                "This side chat has no messages yet.".into(),
-            ));
+            let kind = if relation == Some("fork") {
+                "forked thread"
+            } else {
+                "side chat"
+            };
+            return Err(CoreError::Invalid(format!(
+                "This {kind} has no messages yet."
+            )));
         }
         self.audit_thread(
             actor,
@@ -326,6 +331,7 @@ impl Core {
         delta.target_engine = Some(parent_thread.engine);
         if delta.summary_text.trim().is_empty() {
             delta.summary_text = handoff_body.clone();
+            delta.estimated_tokens = (delta.summary_text.chars().count() as u64).div_ceil(4);
         }
         self.store.create_context_handoff(&delta)?;
         let prefix = if relation == Some("side") {

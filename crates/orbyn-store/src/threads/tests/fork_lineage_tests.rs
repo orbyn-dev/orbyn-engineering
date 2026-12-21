@@ -1,10 +1,12 @@
 //! Tests for ancestor-chain fork lineage walking, ForkDeltaSummary, and SideChatContext.
 
-use orbyn_contracts::{AgUiEvent, ContextHandoffStrategy, HistoricalItemKind, RunState};
+use orbyn_contracts::{
+    AgUiEvent, ContextHandoffStrategy, HistoricalItem, HistoricalItemKind, RunState,
+};
 
 use crate::tests::{admit, fixture};
 use crate::threads::changes::Snapshot;
-use crate::threads::checkpoints::fork_lineage::SIDE_CHAT_FRAMING_MAX_CHARS;
+use crate::threads::checkpoints::fork_lineage::{SIDE_CHAT_FRAMING_MAX_CHARS, pack_handoff_items};
 use crate::{AuditRecord, NewThread, Store};
 
 fn complete_run(
@@ -483,4 +485,66 @@ fn side_chat_context_enforces_utf8_8k_cap_and_includes_digest_and_live_pointer()
             .iter()
             .any(|item| item.kind == HistoricalItemKind::FileChange)
     );
+}
+
+#[test]
+fn fork_lineage_through_seq_before_fork_boundary_never_leaks_post_cutoff_parent_history() {
+    let f = fixture();
+    let parent = f.thread.clone();
+    complete_run(&f.store, &parent, "parent-early", "early-reply", &[]);
+    let cutoff = f.store.latest_seq(&parent).unwrap();
+    complete_run(&f.store, &parent, "parent-after-cutoff", "late-reply", &[]);
+
+    let fork_through = f.store.latest_seq(&parent).unwrap();
+    let parent_thread = f.store.thread(&parent).unwrap();
+    let fork = f
+        .store
+        .fork_thread(
+            &parent_thread,
+            fork_through,
+            "Forked at tip",
+            "tester",
+            None,
+        )
+        .unwrap();
+    let items = f
+        .store
+        .read_fork_history_items(&fork.id, Some(cutoff))
+        .unwrap();
+    let texts: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
+    assert!(texts.contains(&"parent-early"));
+    assert!(texts.contains(&"early-reply"));
+    assert!(!texts.contains(&"parent-after-cutoff"));
+    assert!(!texts.contains(&"late-reply"));
+}
+
+#[test]
+fn pack_handoff_items_oversized_newest_item_omits_older_items_within_budget() {
+    let mk = |id: &str, seq: i64, text: &str| HistoricalItem {
+        id: id.into(),
+        kind: HistoricalItemKind::UserMessage,
+        role: Some("user".into()),
+        thread_id: "t1".into(),
+        run_id: None,
+        seq,
+        ts: "2026-01-01T00:00:00Z".into(),
+        text: text.into(),
+        status: None,
+        truncated: false,
+    };
+    let items = vec![
+        mk("older-small", 1, "keep-me-out"),
+        mk("newest-huge", 2, &"x".repeat(120)),
+    ];
+    let (summary, included, omitted, omitted_count) = pack_handoff_items(items, 40);
+    assert!(
+        summary.chars().count() <= 40,
+        "summary len {} exceeded budget 40: {summary}",
+        summary.chars().count()
+    );
+    assert_eq!(included.len(), 1);
+    assert_eq!(included[0].id, "newest-huge");
+    assert!(included[0].truncated);
+    assert_eq!(omitted, vec!["older-small".to_string()]);
+    assert_eq!(omitted_count, 1);
 }
