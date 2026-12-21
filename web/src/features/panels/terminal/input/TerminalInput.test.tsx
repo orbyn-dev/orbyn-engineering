@@ -97,7 +97,7 @@ describe("terminal input", () => {
   it("english-detected: Esc keeps a suggested prompt in the shell", async () => {
     const { field, user } = setup();
     await user.type(field, "why is it slow?{Escape}");
-    expect(screen.getByText(/Nothing is sent to Claude/)).toBeTruthy();
+    expect(screen.getByText(/not sent to Claude/)).toBeTruthy();
     await user.keyboard("{Enter}");
     expect(write).toHaveBeenCalledWith("why is it slow?\r");
     expect(prompts()).toHaveLength(0);
@@ -251,7 +251,7 @@ describe("terminal input", () => {
       expect(screen.getByText(/Reads like a question\. Enter sends it as a prompt to Claude \(Sonnet\); Esc keeps it in the shell\./)).toBeTruthy();
       await user.keyboard("{Escape}");
       expect(document.querySelector(".term-input-chip")).toBeNull();
-      expect(screen.getByText(/Nothing is sent to Claude/)).toBeTruthy();
+      expect(screen.getByText(/not sent to Claude/)).toBeTruthy();
       await user.keyboard("{Enter}");
       expect(write).toHaveBeenCalledExactlyOnceWith("why does the redirect test fail?\r");
       expect(prompts()).toHaveLength(0);

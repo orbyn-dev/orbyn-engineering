@@ -78,7 +78,7 @@ const sharedNames = (logins: Iterable<string>, candidates: readonly IssuePerson[
  * built, so the picker and the wire body refuse in the same words.
  */
 const sharedProblem = (names: readonly string[]): string =>
-  `The list the tracker gave has more than one ${names.join(", ")}, so this write cannot tell which of them to assign: uncheck them to remove them, or change the assignees in the tracker.`;
+  `Multiple tracker users match ${names.join(", ")}. Uncheck them here to remove them, or update assignees in the tracker.`;
 
 /**
  * What a replacement write sends for the people chosen in a picker, or why it cannot be built: `{ problem }`.
@@ -102,7 +102,7 @@ export function assigneeChoice(tracker: TrackerKind, chosen: readonly string[], 
   const unresolved = chosen.filter((login) => !ids.has(login));
   if (unresolved.length === 0) return { people };
   const names = unresolved.join(", ");
-  return { problem: `The list the tracker gave has no id for ${names}, so this write cannot keep them assigned: uncheck them to remove them, or change the assignees in the tracker.` };
+  return { problem: `No tracker ID found for ${names}. Uncheck them here to remove them, or update assignees in the tracker.` };
 }
 
 /**

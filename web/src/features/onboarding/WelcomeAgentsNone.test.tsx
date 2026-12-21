@@ -39,7 +39,7 @@ it("welcome-agents-none: none installed after the read says so, links the maker 
   expect(screen.getByRole("heading", { name: "Connect an agent" })).toBeInTheDocument();
   expect(screen.getByText("Orbyn didn’t find an agent on this computer yet.")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Install one, then come back" })).toBeInTheDocument();
-  expect(screen.getByText("Claude Code, Codex and OpenCode are installed by their own makers. Orbyn installs nothing itself.")).toBeInTheDocument();
+  expect(screen.getByText("Orbyn doesn’t install agents. Install Claude Code, Codex, or OpenCode from its vendor, then check again.")).toBeInTheDocument();
   const link = await screen.findByRole("link", { name: "Claude Code · code.claude.com" });
   expect(link).toHaveAttribute("href", "https://code.claude.com/docs/en/setup");
   expect(link).toHaveAttribute("target", "_blank");

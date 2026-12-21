@@ -27,7 +27,7 @@ export function AgentsNone({ engines, onCheckAgain }: { engines: readonly Engine
   return (
     <section className="welcome-none" aria-labelledby="welcome-none-title">
       <h3 id="welcome-none-title">Install one, then come back</h3>
-      <p>Claude Code, Codex and OpenCode are installed by their own makers. Orbyn installs nothing itself.</p>
+      <p>Orbyn doesn’t install agents. Install Claude Code, Codex, or OpenCode from its vendor, then check again.</p>
       <ul className="welcome-none-makers" aria-label="Where each maker explains the install">
         {engines.map((engine) => (
           <VendorLine key={`${engine.id}:${round}`} engine={engine} />
