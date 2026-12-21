@@ -88,8 +88,8 @@ function HandoffTokenBudgetControl({
         type="number"
         min={HANDOFF_TOKEN_MIN}
         max={HANDOFF_TOKEN_MAX}
-        step={256}
-        aria-label="Handoff token budget"
+        step={1}
+        aria-label={settingsLabel("threads-handoff-token-budget")}
         disabled={disabled}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
@@ -224,7 +224,7 @@ export function ThreadsSection() {
       ] }, { title: "Context", rows: [
         { key: "context_recovery_host_trigger", title: settingsLabel("threads-recover-context"),
           description: "Compact a finished thread automatically when the host finds its context nearly full" },
-        { key: "context_handoff_token_cap", title: "Handoff token budget",
+        { key: "context_handoff_token_cap", title: settingsLabel("threads-handoff-token-budget"),
           description: "Token budget carried forward when switching engines, forking, or rotating sessions (1K–64K)",
           render: (value, save, control) => (
             <HandoffTokenBudgetControl
@@ -233,7 +233,7 @@ export function ThreadsSection() {
               disabled={control.disabled}
             />
           ) },
-        { key: "context_handoff_auto_rotate", title: "Auto-rotate session when context is full",
+        { key: "context_handoff_auto_rotate", title: settingsLabel("threads-handoff-auto-rotate"),
           description: "Start a fresh session automatically with a structured handoff when the context window fills up" },
       ] }]} />
       <TextGenerators />

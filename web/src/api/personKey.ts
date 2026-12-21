@@ -426,6 +426,8 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   // Session plans influence future prompts. Only the write needs the person key.
   ["POST", "/api/threads/{id}/session-plan"],
   ["POST", "/api/threads/{id}/session-plan/continue"],
+  // Context handoff pins carry user-authored constraints into future handoffs.
+  ["POST", "/api/threads/{id}/handoff-pin"],
   // Persistent memory: every write, approve, forget and restore is Person-class; reads are Local.
   ["POST", "/api/memory"],
   ["PATCH", "/api/memory/{id}"],

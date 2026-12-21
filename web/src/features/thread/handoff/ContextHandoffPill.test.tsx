@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgUiEvent, WireThreadEvent } from "../../../api/types";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 import { OpenStateScope } from "../../../ui/openState";
-import { ThreadItemView } from "./items";
-import { TimelineThread } from "./timelineThread";
+import { ThreadItemView } from "../timeline/items";
+import { TimelineThread } from "../timeline/timelineThread";
 
 const wire = (seq: number, event: AgUiEvent): WireThreadEvent => ({
   seq,
@@ -123,6 +123,27 @@ describe("ContextHandoffPill", () => {
     expect(screen.getByText("None omitted.")).toBeVisible();
   });
 
+  it("renders singular item phrasing when counts are 1", async () => {
+    const user = userEvent.setup();
+    const item = buildHandoffItem({
+      id: "h-singular",
+      strategy: "full_thread_summary",
+      source_engine: "claude",
+      target_engine: "codex",
+      included_count: 1,
+      omitted_count: 1,
+      estimated_tokens: 1200,
+      token_budget: 16000,
+      included_items: [],
+      omitted_item_ids: [],
+    });
+
+    renderPill(item);
+    await user.click(screen.getByRole("button", { name: /Context handoff/ }));
+    expect(screen.getByText("1 item carried in this handoff.")).toBeVisible();
+    expect(screen.getByText("1 item omitted.")).toBeVisible();
+  });
+
   it("submits 'Pin constraint for handoffs' to POST /api/threads/{id}/handoff-pin with success and error feedback", async () => {
     const user = userEvent.setup();
     const fetchSpy = vi.spyOn(globalThis, "fetch");
@@ -162,6 +183,7 @@ describe("ContextHandoffPill", () => {
     await user.click(screen.getByRole("button", { name: /Context handoff/ }));
 
     const input = screen.getByRole("textbox", { name: "Pin constraint for handoffs" });
+    expect(input).toHaveAttribute("maxLength", "4000");
     const submit = screen.getByRole("button", { name: "Pin constraint" });
     expect(submit).toBeDisabled();
 

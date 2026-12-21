@@ -29,7 +29,7 @@ import { turnOutcomeText, workSegments } from "../tools/toolCalls";
 import { PlanRow } from "../trail/PlanRow";
 import { TrailRun, trailKeys } from "../trail/ToolTrail";
 import { useThreadOfTimeline, useTimelineRuns } from "./timelineThread";
-import { ContextHandoffPill } from "./ContextHandoffPill";
+import { ContextHandoffPill } from "../handoff/ContextHandoffPill";
 import { BotResultRow } from "../crew/BotResultRow";
 import { ComparisonCard, InlineFindingCard } from "../../crew";
 import type { ActivityItem, ApprovalItem, DiffSummaryItem, MessageItem, NoticeItem, ReasoningItem, StoppedItem, StoppedTask, ToolItem } from "../../../product/timeline/types";

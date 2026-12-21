@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { AgUiEvent, WireThreadEvent } from "../../api/types";
-import { applyEvents, emptyLog } from "./projection";
-import { arrangeTimeline } from "./timeline";
+import type { AgUiEvent, WireThreadEvent } from "../../../api/types";
+import { applyEvents, emptyLog } from "../projection";
+import { arrangeTimeline } from "../timeline";
 
 const ev = (seq: number, event: AgUiEvent): WireThreadEvent => ({
   seq,

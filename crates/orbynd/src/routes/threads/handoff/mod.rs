@@ -130,6 +130,16 @@ mod handoff_pin_tests {
         .await;
         assert!(empty.is_err());
 
+        let oversized = pin_handoff_constraint(
+            State(state.clone()),
+            Path(thread.id.clone()),
+            ApiJson(PinHandoffConstraint {
+                text: "x".repeat(4001),
+            }),
+        )
+        .await;
+        assert!(oversized.is_err());
+
         let missing = pin_handoff_constraint(
             State(state),
             Path("missing-thread".into()),

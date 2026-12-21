@@ -1,5 +1,5 @@
-import type { JsonValue } from "../../api/types";
-import type { ContextHandoffIncludedItem, ContextHandoffTimelineItem } from "./types";
+import type { JsonValue } from "../../../api/types";
+import type { ContextHandoffIncludedItem, ContextHandoffTimelineItem } from "../types";
 
 function record(value: JsonValue | undefined): { [key in string]?: JsonValue } | null {
   if (value === undefined) return null;

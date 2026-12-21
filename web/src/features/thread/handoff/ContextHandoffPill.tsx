@@ -6,7 +6,7 @@ import type { ContextHandoffTimelineItem } from "../../../product/timeline/types
 import { Button } from "../../../ui/controls";
 import { useOpenState } from "../../../ui/openState";
 import { pinHandoffConstraint } from "../api";
-import { useThreadOfTimeline } from "./timelineThread";
+import { useThreadOfTimeline } from "../timeline/timelineThread";
 
 const ITEM_KIND_LABELS: Readonly<Record<string, string>> = {
   user_message: "User",
@@ -76,7 +76,7 @@ export function ContextHandoffPill({ item }: { item: ContextHandoffTimelineItem 
 
   return (
     <div className="handoff-mark" data-minimap={item.key}>
-      <div className="handoff-divider" role="separator" aria-label={summary}>
+      <div className="handoff-divider">
         <span className="handoff-line" aria-hidden />
         <button
           type="button"
@@ -123,7 +123,9 @@ export function ContextHandoffPill({ item }: { item: ContextHandoffTimelineItem 
               </ul>
             ) : (
               <p className="handoff-empty">
-                {item.includedCount > 0 ? `${item.includedCount} items carried in this handoff.` : "No items carried."}
+                {item.includedCount > 0
+                  ? `${item.includedCount} ${item.includedCount === 1 ? "item" : "items"} carried in this handoff.`
+                  : "No items carried."}
               </p>
             )}
           </div>
@@ -139,7 +141,9 @@ export function ContextHandoffPill({ item }: { item: ContextHandoffTimelineItem 
               </ul>
             ) : (
               <p className="handoff-empty">
-                {item.omittedCount > 0 ? `${item.omittedCount} items omitted.` : "None omitted."}
+                {item.omittedCount > 0
+                  ? `${item.omittedCount} ${item.omittedCount === 1 ? "item" : "items"} omitted.`
+                  : "None omitted."}
               </p>
             )}
           </div>
@@ -153,6 +157,7 @@ export function ContextHandoffPill({ item }: { item: ContextHandoffTimelineItem 
                 id={inputId}
                 type="text"
                 className="handoff-pin-input"
+                maxLength={4000}
                 placeholder="Rule or constraint to carry across future handoffs…"
                 value={pinText}
                 disabled={pinning || !threadId}
