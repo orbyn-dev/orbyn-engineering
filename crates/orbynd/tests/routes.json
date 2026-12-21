@@ -767,6 +767,7 @@
     ["POST","/api/threads/{id}/force-stop","local"],
     ["POST","/api/threads/{id}/fork","local"],
     ["POST","/api/threads/{id}/git/action","local"],
+    ["POST","/api/threads/{id}/handoff-pin","unclassified"],
     ["POST","/api/threads/{id}/issue-links","person"],
     ["POST","/api/threads/{id}/issue-links/remove","person"],
     ["POST","/api/threads/{id}/issue-watches","local"],
