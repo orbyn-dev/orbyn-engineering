@@ -2,6 +2,7 @@
 //! sessions: rewinds, forks and engine switches all use it.
 
 mod handoff;
+mod ledger;
 
 use orbyn_contracts::{AgUiEvent, Checkpoint, ModelSelection, Thread};
 use rusqlite::{OptionalExtension, Row, params};
@@ -14,7 +15,6 @@ use crate::{
 
 /// The most conversation a handoff carries. Older text is dropped first.
 pub const HANDOFF_BUDGET_CHARS: usize = 16_000;
-
 fn checkpoint_row(row: &Row<'_>) -> rusqlite::Result<Checkpoint> {
     Ok(Checkpoint {
         run_id: row.get("run_id")?,

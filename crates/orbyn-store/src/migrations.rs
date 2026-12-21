@@ -183,6 +183,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
         159,
         sql!("crew_planning/workflows/crew_workflows_versioning.sql"),
     ),
+    (160, sql!("threads/handoffs/context_handoffs.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -303,7 +304,6 @@ CREATE TABLE pull_guides (
 // A custom answer may carry files. They are kept beside the answer it belongs
 // to and are never sent to an engine that has no attachment field for them.
 const QUESTION_ATTACHMENTS: &str = "ALTER TABLE question_requests ADD COLUMN attachments TEXT;";
-
 // Image selections are remembered atomically with metadata. This also fences
 // writers that do not advance the revision when project trust changes.
 const PROJECT_IMAGE_HISTORY: &str = r#"
