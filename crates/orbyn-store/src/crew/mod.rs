@@ -219,7 +219,7 @@ mod crew_oracle_tests;
 pub(super) mod crew_plan_steps;
 #[path = "planning/crew_workflows.rs"]
 mod crew_workflows;
-pub use crew_workflows::MAX_CREW_WORKFLOWS;
+pub use crew_workflows::{MAX_CREW_WORKFLOWS, crew_workflow_revision};
 
 pub(super) use crew::read_object;
 pub use crew::{CrewPinnedRef, CrewTask};

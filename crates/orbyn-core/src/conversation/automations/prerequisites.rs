@@ -385,6 +385,7 @@ impl ScheduledPrerequisiteFixture {
                 only_on_success: false,
             },
             prerequisite: Some(TaskPrerequisite::BranchChanged { branch }),
+            crew_workflow: None,
             signature: None,
             secret: None,
             filters: Vec::new(),

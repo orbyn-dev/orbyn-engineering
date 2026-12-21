@@ -6,4 +6,4 @@ import type { CrewWorkflowStep } from "./CrewWorkflowStep";
  * One workflow as `GET /api/crew/projects/{id}/workflows` lists it: the ordered steps inline and
  * their counts. Prompt templates are already secret-scanned at save; no secret value is stored.
  */
-export type CrewWorkflowSummary = { id: string, project_id: string, name: string, step_count: number, counts: CrewWorkflowCounts, steps: Array<CrewWorkflowStep>, created_at: string, updated_at: string, };
+export type CrewWorkflowSummary = { id: string, project_id: string, name: string, version: number, revision: string, step_count: number, counts: CrewWorkflowCounts, steps: Array<CrewWorkflowStep>, created_at: string, updated_at: string, };

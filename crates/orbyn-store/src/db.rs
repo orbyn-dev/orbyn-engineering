@@ -420,6 +420,10 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
                                 "forge_identity_rules_by_provider_host",
                             )?
                     }
+                    159 => {
+                        migration_checksum::has_column(&tx, "crew_workflows", "version")?
+                            && migration_checksum::has_column(&tx, "crew_workflows", "revision")?
+                    }
                     _ => false,
                 };
                 if !already_applied {

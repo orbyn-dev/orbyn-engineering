@@ -246,7 +246,7 @@ impl Core {
     }
 
     /// Creates or changes a task. Trust is checked here and again at each firing.
-    pub fn save_task(&self, request: UpsertTask, actor: &str) -> Result<ScheduledTask> {
+    pub fn save_task(&self, mut request: UpsertTask, actor: &str) -> Result<ScheduledTask> {
         let existing = request
             .id
             .as_deref()
@@ -280,6 +280,9 @@ impl Core {
         self.store.project(&request.project_id)?;
         self.engines.driver(&request.engine)?;
         prerequisites::validate_prerequisite(request.prerequisite.as_ref())?;
+        // Verify pinned Crew workflow version, revision, graph, and roster readiness before saving,
+        // and normalize any optional objective template in place.
+        self.prepare_crew_workflow_binding(&request.project_id, &mut request.crew_workflow)?;
         let bound = request
             .thread_id
             .as_deref()
@@ -293,10 +296,8 @@ impl Core {
             .filter(|task| task.schedule == request.schedule)
             .and_then(|task| task.next_run_at.as_deref())
             .and_then(parse_time);
-        let due = match kept_next {
-            Some(next) => Some(next),
-            None => next_run(&request.schedule, unix_now())?,
-        };
+        let due =
+            kept_next.map_or_else(|| next_run(&request.schedule, unix_now()), |n| Ok(Some(n)))?;
         let next = due.filter(|_| enabled);
         let keeps_secret = existing.as_ref().is_some_and(|task| task.has_secret);
         let task = ScheduledTask {
@@ -310,6 +311,7 @@ impl Core {
             permission_mode: request.permission_mode,
             schedule: request.schedule,
             prerequisite: request.prerequisite,
+            crew_workflow: request.crew_workflow,
             enabled,
             signature: request.signature,
             has_secret: keeps_secret || request.secret.is_some(),
@@ -318,13 +320,11 @@ impl Core {
             max_age_seconds: request.max_age_seconds,
             timestamp_path: request.timestamp_path,
             next_run_at: next.and_then(rfc3339),
-            last_run_at: existing.as_ref().and_then(|task| task.last_run_at.clone()),
+            last_run_at: existing.as_ref().and_then(|t| t.last_run_at.clone()),
             last_status: existing
                 .as_ref()
-                .map_or_else(|| "never".to_owned(), |task| task.last_status.clone()),
-            created_at: existing
-                .as_ref()
-                .map_or_else(now, |task| task.created_at.clone()),
+                .map_or_else(|| "never".to_owned(), |t| t.last_status.clone()),
+            created_at: existing.as_ref().map_or_else(now, |t| t.created_at.clone()),
             after_run,
         };
         self.store.save_task_checked(

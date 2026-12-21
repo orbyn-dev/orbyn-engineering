@@ -21,7 +21,7 @@ const counts = (steps: CrewWorkflowStep[]): CrewWorkflowCounts => ({
   delivery: steps.filter((one) => one.kind === "delivery").length,
 });
 const workflow = (id: string, projectId: string, name: string, steps: CrewWorkflowStep[], at = AT): CrewWorkflowSummary => ({
-  id, project_id: projectId, name, step_count: steps.length, counts: counts(steps), steps, created_at: at, updated_at: at,
+  id, project_id: projectId, name, version: 1, revision: `mock-${id}`, step_count: steps.length, counts: counts(steps), steps, created_at: at, updated_at: at,
 });
 
 const BUG_FIX_STEPS: CrewWorkflowStep[] = [

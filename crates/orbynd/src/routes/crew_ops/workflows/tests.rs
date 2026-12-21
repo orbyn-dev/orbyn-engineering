@@ -2,8 +2,9 @@
 //! `404` for unknown/other-project ids, `403` for remote/no-person deletes, and preview gating.
 
 use orbyn_contracts::{
-    CrewWorkflow, CrewWorkflowCheck, CrewWorkflowCounts, CrewWorkflowRole, CrewWorkflowStep,
-    CrewWorkflowStepKind, CrewWorkflowsResponse,
+    CrewBotConfig, CrewBotRole, CrewWorkflow, CrewWorkflowBinding, CrewWorkflowCheck,
+    CrewWorkflowCounts, CrewWorkflowDryRunPreview, CrewWorkflowRole, CrewWorkflowStep,
+    CrewWorkflowStepKind, CrewWorkflowsResponse, ProjectCrewProfile, ProjectCrewProfileState,
 };
 use orbyn_core::crew::fixtures;
 use serde_json::Value;
@@ -58,6 +59,8 @@ fn workflow(id: &str, project: &str, name: &str) -> CrewWorkflow {
         id: id.into(),
         project_id: project.into(),
         name: name.into(),
+        version: 1,
+        revision: String::new(),
         steps: vec![work, check, review],
         created_at: "2026-12-17T00:00:00Z".into(),
         updated_at: "2026-12-17T00:00:00Z".into(),
@@ -235,4 +238,108 @@ async fn a_remote_viewer_reads_and_only_the_local_person_deletes() {
         body["message"],
         "Do this from the computer the app runs on."
     );
+}
+
+#[tokio::test]
+async fn dry_run_route_previews_valid_and_invalid_bindings_with_zero_side_effects() {
+    let app = serve_with(
+        "workflows-dry-run",
+        true,
+        false,
+        fixture::person_access(KEY),
+    )
+    .await;
+    let project = project_and_seed(&app);
+
+    let mut profile = ProjectCrewProfile::unconfigured(&project);
+    profile.state = ProjectCrewProfileState::Ready;
+    profile.roster = vec![
+        CrewBotConfig {
+            id: "b".into(),
+            name: "Builder".into(),
+            role: CrewBotRole::Builder,
+            provider: "claude".into(),
+            enabled: true,
+            ..Default::default()
+        },
+        CrewBotConfig {
+            id: "t".into(),
+            name: "Tester".into(),
+            role: CrewBotRole::Tester,
+            provider: "claude".into(),
+            enabled: true,
+            ..Default::default()
+        },
+        CrewBotConfig {
+            id: "r".into(),
+            name: "Reviewer".into(),
+            role: CrewBotRole::Reviewer,
+            provider: "claude".into(),
+            enabled: true,
+            ..Default::default()
+        },
+    ];
+    app.core
+        .store
+        .save_project_crew_profile(&profile, "test")
+        .unwrap();
+
+    let saved = app.core.store.crew_workflow(&project, "wf-bug").unwrap();
+    let binding = CrewWorkflowBinding {
+        workflow_id: saved.id.clone(),
+        workflow_version: saved.version,
+        workflow_revision: saved.revision.clone(),
+        objective_template: Some("Fix CSV midnight".into()),
+    };
+
+    let (status, body) = app
+        .call_as(
+            "POST",
+            &format!("/api/crew/projects/{project}/workflows/dry-run"),
+            Some(serde_json::to_value(&binding).unwrap()),
+            Some("token"),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let preview: CrewWorkflowDryRunPreview = serde_json::from_value(body).unwrap();
+    assert!(preview.valid, "errors: {:?}", preview.errors);
+    assert_eq!(preview.step_count, 3);
+    assert_eq!(preview.roles, vec!["builder", "tester", "reviewer"]);
+    assert_eq!(preview.checks, vec!["verify: cargo test (project)"]);
+
+    // Drifted revision reports invalid safely.
+    let drifted = CrewWorkflowBinding {
+        workflow_revision: "bad-revision".into(),
+        ..binding
+    };
+    let (status, body) = app
+        .call_as(
+            "POST",
+            &format!("/api/crew/projects/{project}/workflows/dry-run"),
+            Some(serde_json::to_value(&drifted).unwrap()),
+            Some("token"),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let preview: CrewWorkflowDryRunPreview = serde_json::from_value(body).unwrap();
+    assert!(!preview.valid);
+    assert!(
+        preview
+            .errors
+            .iter()
+            .any(|msg| msg.contains("revision mismatch"))
+    );
+
+    // Dry-run created zero threads, runs, or scheduled tasks.
+    let conn = app.core.store.writer_for_test();
+    for table in ["threads", "runs", "scheduled_tasks"] {
+        let count: i64 = conn
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 0, "dry-run must not write to {table}");
+    }
 }

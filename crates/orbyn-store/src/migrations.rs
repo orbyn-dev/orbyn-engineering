@@ -179,6 +179,10 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (156, sql!("automations/task_run_destination.sql")),
     (157, sql!("automations/scheduled_task_prerequisites.sql")),
     (158, sql!("scm/forge_identity_rules.sql")),
+    (
+        159,
+        sql!("crew_planning/workflows/crew_workflows_versioning.sql"),
+    ),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -198,13 +202,10 @@ CREATE TABLE engine_installs (
 );
 CREATE INDEX engine_installs_by_engine ON engine_installs (engine, finished_at DESC);
 "#;
-// The account's settings sync, per zone: the cursor and the capture switch, the local copy
-// of the zone's record with each field's stamp (and whether this device applied it: only a field
-// that came from the account is ever applied, and once), the outbox of fields not yet uploaded (one row
-// per changed field, with the time the person made the edit and the stamp it replaced, so a
-// concurrent edit on another device can be told from an older one), the offline edits that lost,
-// and the settings kept local because they are over a limit. Non-secret: no key, token or
-// password is stored here, and nothing is written until the person's account is on.
+// Account settings sync per zone: cursor, capture switch, local zone record with field stamps,
+// pending outbox (with base stamps for concurrent edits), lost offline edits, and over-limit
+// skipped settings. Non-secret: no key, token or password is stored here, and nothing is written
+// until the person's account is on.
 const ACCOUNT_SYNC: &str = r#"
 CREATE TABLE account_sync (
     zone TEXT PRIMARY KEY,
@@ -324,9 +325,8 @@ ALTER TABLE projects ADD COLUMN metadata_revision INTEGER NOT NULL DEFAULT 0
     CHECK(typeof(metadata_revision) = 'integer' AND metadata_revision >= 0);
 "#;
 
-// Semantic writer fence: older cleanup writers ignore project Off/Custom and
-// could remove a protected worktree. Preserve all existing values; schema 19
-// rejects this version before opening its writer. No backfill or table rewrite.
+// Semantic writer fence: older cleanup writers ignore project Off/Custom and could remove a
+// protected worktree. Preserve all existing values; schema 19 rejects this before opening.
 const WORKTREE_CLEANUP: &str = "SELECT 1;";
 
 // Captured project code and input belong to preparation, never to a retry request.
