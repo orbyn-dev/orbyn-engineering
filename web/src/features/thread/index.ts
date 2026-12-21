@@ -2,6 +2,7 @@
 import "./styles/thread-core.css";
 import "./styles/thread-markdown.css";
 import "./styles/thread-attachments.css";
+import "./styles/thread-handoff.css";
 export { EffortTrigger, useTraitsMenu } from "./composer/chips/ComposerTraits";
 export { sizeComposerField, toolbarModel, toolbarEffort } from "./composer/composerConstants";
 export { ModelPickerTrigger } from "./composer/models/ModelPicker";

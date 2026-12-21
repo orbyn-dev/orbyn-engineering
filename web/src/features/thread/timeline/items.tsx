@@ -29,6 +29,7 @@ import { turnOutcomeText, workSegments } from "../tools/toolCalls";
 import { PlanRow } from "../trail/PlanRow";
 import { TrailRun, trailKeys } from "../trail/ToolTrail";
 import { useThreadOfTimeline, useTimelineRuns } from "./timelineThread";
+import { ContextHandoffPill } from "./ContextHandoffPill";
 import { BotResultRow } from "../crew/BotResultRow";
 import { ComparisonCard, InlineFindingCard } from "../../crew";
 import type { ActivityItem, ApprovalItem, DiffSummaryItem, MessageItem, NoticeItem, ReasoningItem, StoppedItem, StoppedTask, ToolItem } from "../../../product/timeline/types";
@@ -545,6 +546,8 @@ function ItemView({ item, live, quoteToBot }: { item: Exclude<TimelineEntry, Wor
       return <InlineFindingCard item={item} />;
     case "counterexample_comparison":
       return <ComparisonCard item={item} />;
+    case "context_handoff":
+      return <ContextHandoffPill item={item} />;
   }
 }
 

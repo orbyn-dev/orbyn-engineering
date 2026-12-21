@@ -1,5 +1,6 @@
 import type { McpAppView } from "./mcpAppBridge";
 import type { Approval, AttachmentSource, JsonValue, WireThreadEvent } from "../../api/types";
+import type { ContextHandoffStrategy } from "../../generated/ContextHandoffStrategy";
 
 export interface ItemBase {
   key: string;
@@ -171,6 +172,34 @@ export interface CounterexampleComparisonItem extends ItemBase {
   fallbackMessageId: string | null;
 }
 
+/** One normalized historical item carried inside a `context.handoff` custom event. */
+export interface ContextHandoffIncludedItem {
+  id: string;
+  kind: string;
+  role: string | null;
+  seq: number | null;
+  ts: string | null;
+  text: string;
+  status: string | null;
+  truncated: boolean;
+}
+
+/** Structured context handoff boundary projected from `CUSTOM "context.handoff"`. */
+export interface ContextHandoffTimelineItem extends ItemBase {
+  kind: "context_handoff";
+  handoffId: string;
+  strategy: ContextHandoffStrategy | (string & {});
+  sourceEngine: string | null;
+  targetEngine: string | null;
+  includedCount: number;
+  omittedCount: number;
+  estimatedTokens: number;
+  tokenBudget: number;
+  includedItems: readonly ContextHandoffIncludedItem[];
+  omittedItemIds: readonly string[];
+  summaryText?: string | null;
+}
+
 export type ThreadItem =
   | MessageItem
   | ReasoningItem
@@ -183,7 +212,8 @@ export type ThreadItem =
   | StoppedItem
   | BotResultItem
   | CounterexampleFindingItem
-  | CounterexampleComparisonItem;
+  | CounterexampleComparisonItem
+  | ContextHandoffTimelineItem;
 
 export interface TimelineEntry {
   seq: number;
