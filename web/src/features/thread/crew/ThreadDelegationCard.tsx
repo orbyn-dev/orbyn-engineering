@@ -109,7 +109,20 @@ export function ThreadDelegationCard({
       goalState={goalState}
       live={live > 0}
       onContinue={onContinueBot ?? ((worker) => { if (worker.bot_id) onSelectBot(worker.bot_id); })}
-      onStop={onStopBot ? (worker) => { if (worker.bot_id) void onStopBot(worker.bot_id); } : undefined}
+      canStop={(worker) => !offline && bots.some((bot) =>
+        bot.bot_id === worker.bot_id && isDelegatedBotLive(bot)
+        && (!threadId || bot.thread_id === threadId)
+        && (!worker.worker_thread_id || bot.worker_thread_id === worker.worker_thread_id)
+        && (!worker.task_id || bot.active_task_id === worker.task_id || (bot.state === "paused" && !bot.active_task_id))
+      )}
+      onStop={onStopBot ? async (worker) => {
+        if (!worker.bot_id) return;
+        try {
+          await onStopBot(worker.bot_id);
+        } catch {
+          useUi.getState().pushToast("Couldn’t stop " + (worker.bot_name ?? "this worker") + ". Try again.");
+        }
+      } : undefined}
       onReviewChanges={() => openPanelTab("diff")}
     />
     <div className="crew-delcard" role="region" aria-label="Delegated bots">
