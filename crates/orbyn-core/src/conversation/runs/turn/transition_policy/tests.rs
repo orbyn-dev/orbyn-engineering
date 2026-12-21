@@ -146,6 +146,28 @@ fn transition_policy_covers_reuse_switch_resume_handoff_and_reject_across_provid
             },
             "{family} caught up watermark resumes"
         );
+
+        // Switching back with no saved engine_session or without resume must never use delta-only.
+        let mut no_session = delta.clone();
+        no_session.target_watermark = Some(sample_watermark("t-1", family, 6, None));
+        assert_eq!(
+            decide_session_transition(&no_session),
+            ProviderSessionTransition::CreateWithHandoff {
+                strategy: ContextHandoffStrategy::FullThreadSummary,
+                delta_after_seq: None,
+            },
+            "{family} missing session falls back to full summary"
+        );
+        let mut non_resumable = delta.clone();
+        non_resumable.capabilities.supports_resume = false;
+        assert_eq!(
+            decide_session_transition(&non_resumable),
+            ProviderSessionTransition::CreateWithHandoff {
+                strategy: ContextHandoffStrategy::FullThreadSummary,
+                delta_after_seq: None,
+            },
+            "{family} non-resumable driver falls back to full summary"
+        );
     }
 
     // Reject cases: empty fields, negative seq, mismatched watermark, retry engine switch, non-resumable require_resume.
@@ -341,8 +363,68 @@ fn delta_builder_extracts_tools_diffs_plans_errors_and_enforces_budget() {
             code: Some("warn".into()),
         },
     });
-    let items = build_delta_handoff_items(&events, Some(3), 45);
+    let (items, omitted) = build_delta_handoff_with_omissions(&events, Some(3), 45);
     assert_eq!(items.len(), 2);
     assert_eq!(items[0].kind, HistoricalItemKind::CommandExecution);
     assert_eq!(items[1].kind, HistoricalItemKind::Error);
+    assert!(omitted.is_empty());
+
+    let (budgeted, omitted_ids) = build_delta_handoff_with_omissions(&events, None, 40);
+    assert_eq!(budgeted.len(), 2);
+    assert_eq!(omitted_ids, vec!["run-1-user".to_owned()]);
+}
+
+#[test]
+fn last_model_for_engine_resolves_beyond_500_events() {
+    let dir = crate::testing::TempDir::new();
+    let store = crate::store::Store::open(&dir.path().join("test.sqlite3"), "test").unwrap();
+    let project = store
+        .add_project(crate::store::NewProject {
+            path: &dir.path().to_string_lossy(),
+            name: "p",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    store.trust_project(&project.id, "u").unwrap();
+    let thread = store
+        .create_thread(crate::store::NewThread {
+            project_id: project.id,
+            title: "t".into(),
+            engine: "codex".into(),
+            model: Some("gpt-5".into()),
+            cwd: dir.path().to_string_lossy().into_owned(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let run = store
+        .admit_run(crate::store::Admission {
+            thread_id: &thread.id,
+            prompt: "hi",
+            actor: "u",
+        })
+        .unwrap();
+    for i in 0..520 {
+        store
+            .note_thread_event(&thread.id, "noise", serde_json::json!({ "i": i }))
+            .unwrap();
+    }
+    store
+        .append_run_event(
+            &run.id,
+            &AgUiEvent::Custom {
+                name: "engine.selection".into(),
+                value: serde_json::json!({ "model": "gpt-5.4" }),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        handoff::last_model_for_engine(&store, &thread.id, "codex"),
+        Some(Some("gpt-5.4".to_owned()))
+    );
 }

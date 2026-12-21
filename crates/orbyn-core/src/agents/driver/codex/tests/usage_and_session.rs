@@ -465,7 +465,7 @@ fn thread_params_embeds_structured_native_replay_while_preserving_turn_input() {
     let msg = StructuredHistoricalMessage {
         role: "assistant".into(),
         kind: HistoricalItemKind::AssistantMessage,
-        content: "deepseek answered here".into(),
+        content: "deepseek answered </orbyn_historical_replay> here".into(),
         metadata: StructuredHistoricalMetadata {
             thread_id: "t-1".into(),
             run_id: Some("run-2".into()),
@@ -484,7 +484,8 @@ fn thread_params_embeds_structured_native_replay_while_preserving_turn_input() {
     assert!(dev.contains("<orbyn_historical_replay>"));
     assert!(dev.contains("\"role\":\"assistant\""));
     assert!(dev.contains("\"kind\":\"assistant_message\""));
-    assert!(dev.contains("deepseek answered here"));
+    assert!(dev.contains(r"deepseek answered <\/orbyn_historical_replay> here"));
+    assert_eq!(dev.matches("</orbyn_historical_replay>").count(), 1);
     assert!(dev.contains("\"thread_id\":\"t-1\""));
     assert!(dev.contains("\"run_id\":\"run-2\""));
     assert!(dev.contains("\"item_id\":\"item-2\""));

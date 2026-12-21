@@ -22,6 +22,8 @@ struct MultiDriver {
     family: String,
     seen: Arc<Mutex<Vec<(String, RunSpec)>>>,
     session_prefix: String,
+    emit_session: bool,
+    fail_first_resume_once: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[async_trait]
@@ -66,11 +68,24 @@ impl EngineDriver for MultiDriver {
             guard.len()
         };
         let cancel = CancellationToken::new();
+        let emit_session = self.emit_session;
+        let fail_session_lost = spec.resume.is_some()
+            && self
+                .fail_first_resume_once
+                .swap(false, std::sync::atomic::Ordering::SeqCst);
         let sess = format!("{}-sess-{count}", self.session_prefix);
         let msg_id = format!("reply-{count}");
         let reply_text = format!("{}-reply-{count}: {}", self.id, spec.user_prompt);
         let task: JoinHandle<()> = tokio::spawn(async move {
-            let _ = events.send(EngineEvent::Session(sess)).await;
+            if fail_session_lost {
+                let _ = events
+                    .send(EngineEvent::Finished(EngineOutcome::SessionLost))
+                    .await;
+                return;
+            }
+            if emit_session {
+                let _ = events.send(EngineEvent::Session(sess)).await;
+            }
             let _ = events
                 .send(
                     AgUiEvent::TextMessageStart {
@@ -146,6 +161,8 @@ async fn ping_pong_codex_to_deepseek_to_codex_sends_delta_only_and_native_replay
             family: id.into(),
             seen: seen.clone(),
             session_prefix: id.into(),
+            emit_session: true,
+            fail_first_resume_once: Arc::default(),
         }));
     }
     core.workspace
@@ -282,5 +299,212 @@ async fn ping_pong_codex_to_deepseek_to_codex_sends_delta_only_and_native_replay
     assert_eq!(
         delta_handoff.consumed_by_run_id.as_deref(),
         Some(r3.id.as_str())
+    );
+}
+
+#[tokio::test]
+async fn session_loss_retry_after_engine_switch_recovers_with_full_summary() {
+    let dir = TempDir::new();
+    let root = crate::testing::library(&dir.path().join("library"));
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    let core = Core::open(config).unwrap();
+
+    let seen: Arc<Mutex<Vec<(String, RunSpec)>>> = Arc::default();
+    let fail_once = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    core.engines.register(Arc::new(MultiDriver {
+        id: "codex".into(),
+        family: "codex".into(),
+        seen: seen.clone(),
+        session_prefix: "codex".into(),
+        emit_session: true,
+        fail_first_resume_once: fail_once,
+    }));
+    core.engines.register(Arc::new(MultiDriver {
+        id: "deepseek".into(),
+        family: "deepseek".into(),
+        seen: seen.clone(),
+        session_prefix: "deepseek".into(),
+        emit_session: true,
+        fail_first_resume_once: Arc::default(),
+    }));
+    core.workspace
+        .setup(orbyn_contracts::WorkspaceSetup {
+            url: None,
+            adopt_path: Some(root.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    let project = core.new_project("proj", false, None).await.unwrap();
+    core.store.trust_project(&project.id, "t").unwrap();
+    let thread = core
+        .create_thread(CreateThread {
+            project_id: Some(project.id),
+            engine: "codex".into(),
+            model: None,
+            title: None,
+            worktree: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: None,
+            options: BTreeMap::new(),
+            branch_name_seed: None,
+        })
+        .await
+        .unwrap();
+
+    let r1 = core.runs.admit(&thread.id, "codex turn one", "t").unwrap();
+    assert_eq!(wait_run(&core, &r1.id).await, RunState::Completed);
+    wait_thread_idle(&core, &thread.id).await;
+
+    core.switch_engine(
+        &thread.id,
+        &orbyn_contracts::SwitchEngine {
+            engine: "deepseek".into(),
+            model: None,
+            effort: None,
+            options: BTreeMap::new(),
+        },
+        "t",
+    )
+    .unwrap();
+    let r2 = core
+        .runs
+        .admit(&thread.id, "deepseek turn two", "t")
+        .unwrap();
+    assert_eq!(wait_run(&core, &r2.id).await, RunState::Completed);
+    wait_thread_idle(&core, &thread.id).await;
+
+    core.switch_engine(
+        &thread.id,
+        &orbyn_contracts::SwitchEngine {
+            engine: "codex".into(),
+            model: None,
+            effort: None,
+            options: BTreeMap::new(),
+        },
+        "t",
+    )
+    .unwrap();
+    let r3 = core
+        .runs
+        .admit(&thread.id, "codex turn three", "t")
+        .unwrap();
+    assert_eq!(wait_run(&core, &r3.id).await, RunState::Completed);
+    wait_thread_idle(&core, &thread.id).await;
+
+    let recorded = seen.lock().unwrap().clone();
+    assert_eq!(recorded.len(), 4);
+    assert_eq!(recorded[2].1.resume.as_deref(), Some("codex-sess-1"));
+    assert_eq!(recorded[3].1.resume, None);
+    assert!(recorded[3].1.context.contains("codex turn one"));
+    assert!(recorded[3].1.context.contains("deepseek turn two"));
+}
+
+#[tokio::test]
+async fn ping_pong_without_prior_session_uses_full_summary_never_delta() {
+    let dir = TempDir::new();
+    let root = crate::testing::library(&dir.path().join("library"));
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    let core = Core::open(config).unwrap();
+
+    let seen: Arc<Mutex<Vec<(String, RunSpec)>>> = Arc::default();
+    for id in ["codex", "deepseek"] {
+        core.engines.register(Arc::new(MultiDriver {
+            id: id.into(),
+            family: id.into(),
+            seen: seen.clone(),
+            session_prefix: id.into(),
+            emit_session: id != "codex",
+            fail_first_resume_once: Arc::default(),
+        }));
+    }
+    core.workspace
+        .setup(orbyn_contracts::WorkspaceSetup {
+            url: None,
+            adopt_path: Some(root.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    let project = core.new_project("proj", false, None).await.unwrap();
+    core.store.trust_project(&project.id, "t").unwrap();
+    let thread = core
+        .create_thread(CreateThread {
+            project_id: Some(project.id),
+            engine: "codex".into(),
+            model: None,
+            title: None,
+            worktree: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: None,
+            options: BTreeMap::new(),
+            branch_name_seed: None,
+        })
+        .await
+        .unwrap();
+
+    let r1 = core.runs.admit(&thread.id, "codex turn one", "t").unwrap();
+    assert_eq!(wait_run(&core, &r1.id).await, RunState::Completed);
+    wait_thread_idle(&core, &thread.id).await;
+
+    core.switch_engine(
+        &thread.id,
+        &orbyn_contracts::SwitchEngine {
+            engine: "deepseek".into(),
+            model: None,
+            effort: None,
+            options: BTreeMap::new(),
+        },
+        "t",
+    )
+    .unwrap();
+    let r2 = core
+        .runs
+        .admit(&thread.id, "deepseek turn two", "t")
+        .unwrap();
+    assert_eq!(wait_run(&core, &r2.id).await, RunState::Completed);
+    wait_thread_idle(&core, &thread.id).await;
+
+    core.switch_engine(
+        &thread.id,
+        &orbyn_contracts::SwitchEngine {
+            engine: "codex".into(),
+            model: None,
+            effort: None,
+            options: BTreeMap::new(),
+        },
+        "t",
+    )
+    .unwrap();
+    let r3 = core
+        .runs
+        .admit(&thread.id, "codex turn three", "t")
+        .unwrap();
+    assert_eq!(wait_run(&core, &r3.id).await, RunState::Completed);
+    wait_thread_idle(&core, &thread.id).await;
+
+    let recorded = seen.lock().unwrap().clone();
+    assert_eq!(recorded.len(), 3);
+    assert_eq!(recorded[2].1.resume, None);
+    let native = recorded[2].1.native_handoff_messages();
+    assert!(native.iter().any(|m| m.content.contains("codex turn one")));
+    assert!(
+        native
+            .iter()
+            .any(|m| m.content.contains("deepseek turn two"))
+    );
+
+    let latest_handoff = core
+        .store
+        .list_context_handoffs(&thread.id)
+        .unwrap()
+        .into_iter()
+        .find(|h| h.consumed_by_run_id.as_deref() == Some(r3.id.as_str()))
+        .unwrap();
+    assert_eq!(
+        latest_handoff.strategy,
+        ContextHandoffStrategy::FullThreadSummary
     );
 }

@@ -59,8 +59,9 @@ pub(super) fn developer_instructions(spec: &RunSpec, connector_note: &str) -> St
     if !replay.is_empty()
         && let Ok(encoded) = serde_json::to_string(&replay)
     {
+        let safe = encoded.replace("</", r"<\/");
         parts.push(format!(
-            "<orbyn_historical_replay>\n{encoded}\n</orbyn_historical_replay>"
+            "<orbyn_historical_replay>\n{safe}\n</orbyn_historical_replay>"
         ));
     }
     parts.push(connector_note.to_owned());

@@ -4,6 +4,7 @@ mod extract;
 mod handoff;
 
 pub use extract::build_delta_handoff_items;
+use extract::build_delta_handoff_with_omissions;
 pub(super) use handoff::{record_completed_watermark, record_session_watermark};
 
 use orbyn_contracts::{
@@ -193,6 +194,8 @@ pub fn decide_session_transition(input: &TransitionInput) -> ProviderSessionTran
     if !input.is_retry
         && let Some(wm) = &input.target_watermark
         && wm.last_seen_seq > 0
+        && wm.engine_session.is_some()
+        && input.capabilities.supports_resume
     {
         if wm.last_seen_seq < input.current_through_seq {
             return ProviderSessionTransition::CreateWithHandoff {
@@ -201,7 +204,6 @@ pub fn decide_session_transition(input: &TransitionInput) -> ProviderSessionTran
             };
         }
         if let Some(session) = wm.engine_session.as_deref()
-            && input.capabilities.supports_resume
             && (!model_changed || input.capabilities.supports_in_session_model_switch)
         {
             if input.has_warm_process {

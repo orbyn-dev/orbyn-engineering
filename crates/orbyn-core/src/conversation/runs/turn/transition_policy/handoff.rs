@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use super::{
     DEFAULT_HANDOFF_BUDGET_CHARS, DEFAULT_HANDOFF_TOKEN_BUDGET, HandoffPayload,
     ProviderSessionTransition, ProviderTransitionCapabilities, TransitionInput,
-    build_delta_handoff_items, decide_session_transition, render_handoff_for_driver,
-    render_summary_text,
+    build_delta_handoff_items, build_delta_handoff_with_omissions, decide_session_transition,
+    render_handoff_for_driver, render_summary_text,
 };
 use crate::agents::driver::{EngineDriver, RunKind, StructuredHistoricalMessage};
 use crate::agents::engines::warm::WarmEntry;
@@ -103,19 +103,49 @@ fn run_engine(store: &Store, run_id: &str) -> Option<String> {
         .ok()
 }
 
-fn last_model_for_engine(store: &Store, thread_id: &str, engine: &str) -> Option<Option<String>> {
-    let events = store.events_after(thread_id, 0, 500).ok()?;
-    for event in events.into_iter().rev() {
-        let AgUiEvent::Custom { name, value } = event.event else {
+pub(super) fn last_model_for_engine(
+    store: &Store,
+    thread_id: &str,
+    engine: &str,
+) -> Option<Option<String>> {
+    let conn = store.reader();
+    if let Ok(model) = conn.query_row(
+        "SELECT ruc.model
+         FROM runs r
+         JOIN run_usage_context ruc ON ruc.run_id = r.id
+         WHERE r.thread_id = ?1
+           AND r.engine = ?2
+           AND r.state = 'completed'
+         ORDER BY r.rowid DESC
+         LIMIT 1",
+        rusqlite::params![thread_id, engine],
+        |row| row.get::<_, Option<String>>(0),
+    ) {
+        return Some(model);
+    }
+    let mut stmt = conn
+        .prepare(
+            "SELECT te.event, te.run_id
+             FROM thread_events te
+             WHERE te.thread_id = ?1
+               AND json_extract(te.event, '$.type') = 'CUSTOM'
+               AND json_extract(te.event, '$.name') = 'engine.selection'
+             ORDER BY te.seq DESC",
+        )
+        .ok()?;
+    let rows = stmt
+        .query_map([thread_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })
+        .ok()?;
+    for row in rows.flatten() {
+        let Some(run_id) = row.1.as_deref() else {
             continue;
         };
-        if name != "engine.selection" {
-            continue;
-        }
-        let Some(run_id) = event.run_id.as_deref() else {
-            continue;
-        };
-        if run_engine(store, run_id).as_deref() == Some(engine) {
+        if run_engine(store, run_id).as_deref() == Some(engine)
+            && let Ok(event) = serde_json::from_str::<AgUiEvent>(&row.0)
+            && let AgUiEvent::Custom { value, .. } = event
+        {
             return Some(
                 value
                     .get("model")
@@ -135,10 +165,12 @@ struct LedgerEntry<'a> {
     through_seq: i64,
     summary_text: String,
     included_items: Vec<HistoricalItem>,
+    omitted_item_ids: Vec<String>,
 }
 
 fn persist_handoff_ledger(store: &Store, entry: LedgerEntry<'_>) {
     let estimated_tokens = (entry.summary_text.chars().count() as u64).div_ceil(4);
+    let omitted_count = entry.omitted_item_ids.len() as u64;
     let record = ContextHandoff {
         id: new_id(),
         thread_id: entry.thread_id.to_owned(),
@@ -149,8 +181,8 @@ fn persist_handoff_ledger(store: &Store, entry: LedgerEntry<'_>) {
         through_seq: entry.through_seq,
         summary_text: entry.summary_text,
         included_items: entry.included_items,
-        omitted_item_ids: Vec::new(),
-        omitted_count: 0,
+        omitted_item_ids: entry.omitted_item_ids,
+        omitted_count,
         estimated_tokens,
         token_budget: DEFAULT_HANDOFF_TOKEN_BUDGET,
         created_at: now(),
@@ -188,10 +220,13 @@ impl RunManager {
         }
         let family = driver.family();
         let capabilities = ProviderTransitionCapabilities::for_driver(driver);
-        let source_engine = self
-            .store
-            .previous_run(&thread.id, &scope.run_id)?
-            .and_then(|id| run_engine(&self.store, &id));
+        let source_engine = if retry {
+            Some(scope.engine.clone())
+        } else {
+            self.store
+                .previous_run(&thread.id, &scope.run_id)?
+                .and_then(|id| run_engine(&self.store, &id))
+        };
         let previous_model = self.store.last_session_model(&thread.id)?;
         let target_watermark = self
             .store
@@ -220,7 +255,7 @@ impl RunManager {
             target_watermark: target_watermark.clone(),
             current_through_seq,
             is_retry: retry,
-            session_lost: false,
+            session_lost: retry,
             is_compact: *kind == RunKind::Compact,
             require_resume: false,
             capabilities,
@@ -260,7 +295,7 @@ impl RunManager {
                 {
                     *resume = Some(prior_session.clone());
                 }
-                let effective_after = if !model_compatible_for_resume && resume.is_none() {
+                let effective_after = if resume.is_none() {
                     None
                 } else {
                     delta_after_seq
@@ -270,7 +305,7 @@ impl RunManager {
                 } else {
                     ContextHandoffStrategy::FullThreadSummary
                 };
-                let mut items = build_delta_handoff_items(
+                let (mut items, omitted_item_ids) = build_delta_handoff_with_omissions(
                     &effective_events,
                     effective_after,
                     DEFAULT_HANDOFF_BUDGET_CHARS,
@@ -293,6 +328,7 @@ impl RunManager {
                         through_seq: current_through_seq,
                         summary_text: summary.clone(),
                         included_items: items.clone(),
+                        omitted_item_ids,
                     },
                 );
                 match render_handoff_for_driver(&capabilities, &items) {
@@ -307,7 +343,12 @@ impl RunManager {
                 }
             }
             ProviderSessionTransition::CreateWithHandoff { strategy, .. } => {
+                let model_changed = previous_model.as_ref().is_some_and(|prev| {
+                    selection::explicit_model(prev.as_deref())
+                        != selection::explicit_model(chosen.model.as_deref())
+                });
                 let rotated_for_model = !engine_changed
+                    && model_changed
                     && resume.is_some()
                     && !retry
                     && *kind == RunKind::Turn
@@ -330,7 +371,7 @@ impl RunManager {
                 }
 
                 if (engine_changed || rotated_for_model) && !all_items.is_empty() {
-                    let mut items = build_delta_handoff_items(
+                    let (mut items, omitted_item_ids) = build_delta_handoff_with_omissions(
                         &effective_events,
                         None,
                         DEFAULT_HANDOFF_BUDGET_CHARS,
@@ -350,6 +391,7 @@ impl RunManager {
                             through_seq: current_through_seq,
                             summary_text: summary.clone(),
                             included_items: items.clone(),
+                            omitted_item_ids,
                         },
                     );
                     match render_handoff_for_driver(&capabilities, &items) {

@@ -36,6 +36,14 @@ pub fn build_delta_handoff_items(
     delta_after_seq: Option<i64>,
     budget_chars: usize,
 ) -> Vec<HistoricalItem> {
+    build_delta_handoff_with_omissions(effective_events, delta_after_seq, budget_chars).0
+}
+
+pub(super) fn build_delta_handoff_with_omissions(
+    effective_events: &[ThreadEvent],
+    delta_after_seq: Option<i64>,
+    budget_chars: usize,
+) -> (Vec<HistoricalItem>, Vec<String>) {
     let mut items: Vec<HistoricalItem> = Vec::new();
     let mut active_messages: HashMap<String, usize> = HashMap::new();
     let mut active_tools: HashMap<String, usize> = HashMap::new();
@@ -209,12 +217,18 @@ pub fn build_delta_handoff_items(
 
     items.retain(|item| !item.text.trim().is_empty());
     if budget_chars == 0 {
-        return items;
+        return (items, Vec::new());
     }
 
     let mut kept = Vec::new();
+    let mut omitted_ids = Vec::new();
     let mut used = 0usize;
+    let mut full = false;
     for mut item in items.into_iter().rev() {
+        if full {
+            omitted_ids.push(item.id);
+            continue;
+        }
         let len = item.text.chars().count();
         if used + len <= budget_chars {
             used += len;
@@ -224,11 +238,13 @@ pub fn build_delta_handoff_items(
             item.text = item.text.chars().skip(skip).collect();
             item.truncated = true;
             kept.push(item);
-            break;
+            full = true;
         } else {
-            break;
+            omitted_ids.push(item.id);
+            full = true;
         }
     }
     kept.reverse();
-    kept
+    omitted_ids.reverse();
+    (kept, omitted_ids)
 }
