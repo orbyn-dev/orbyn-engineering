@@ -81,7 +81,7 @@ export function BotSessionPanel({
   const threadSkillInventory = sessionSkillInventoryOf(session.view?.skill_inventory);
   const sessionReactions = useSessionReactions(parentId, session.view);
 
-  // The selected worker's own row and attempt key the direct draft and its statistics.
+  // The selected worker's own row and attempt key the direct draft.
   const worker = useMemo(() => {
     const workers = session.view?.workers ?? [];
     return workers.find((entry) =>
@@ -209,7 +209,13 @@ export function BotSessionPanel({
       : roleConfig?.isolatedWorktree
         ? "Isolated worktree"
         : "Shared workspace");
-  const rawContextPercent = contextPercent ?? bot.context_percent ?? null;
+  // The same bot may have several attempts. Never attribute an ambiguous reading to this tab.
+  const matches = session.view?.workers.filter((row) =>
+    row.bot_id === bot.bot_id &&
+    (!bot.worker_thread_id || row.worker_thread_id === bot.worker_thread_id) &&
+    (!bot.active_task_id || (row.attempt_id ?? row.task_id) === bot.active_task_id));
+  const statsWorker = matches?.length === 1 ? matches[0] ?? null : null;
+  const rawContextPercent = contextPercent ?? bot.context_percent ?? statsWorker?.context_percent ?? null;
   const pct =
     typeof rawContextPercent === "number" && Number.isFinite(rawContextPercent)
       ? Math.min(100, Math.max(0, Math.round(rawContextPercent)))
@@ -290,7 +296,7 @@ export function BotSessionPanel({
         </span>
         <span className="crew-dstrip-sep" aria-hidden="true">·</span>
         <span className="crew-dstrip-chip">{scopeLabel}</span>
-        {stripContextChip ? (
+        {!detailsOpen && stripContextChip ? (
           <>
             <span className="crew-dstrip-sep" aria-hidden="true">·</span>
             <span className="crew-dstrip-chip">{stripContextChip}</span>
@@ -361,8 +367,7 @@ export function BotSessionPanel({
 
           <WorkerStats
             botName={bot.bot_name}
-            worker={worker}
-            fallbackContextPercent={contextPercent ?? bot.context_percent ?? null}
+            worker={statsWorker}
             turns={transcript.turnCount}
           />
 

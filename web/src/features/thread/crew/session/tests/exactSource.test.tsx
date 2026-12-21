@@ -18,8 +18,7 @@ import { SessionPanel } from "../SessionPanel";
 /**
  * Synthetic-exact reproduction of the recorded source-session fixture (#3574):
  * - Chief 6 turns / 141 steps, 8,049,685 tokens, 85.87% cache hit, ~65 tok/s, 34% context;
- * - U2 1 turn / 97 steps (97 steps live in the usage row; the worker pane only reports turns and
- *   keeps steps Unknown, as the session view never reports a total);
+ * - U2 1 turn / 97 steps in the usage row, separate from the Builder session fixture;
  * - 10 Chief to-dos (3 complete / 1 in progress / 6 pending), 8 shared tasks (2 complete / 1 in
  *   progress / 1 Ready / 4 blocked), 12 jobs (3 running / 6 finished / 2 failed / 1 stopped).
  * These are invented fixtures shaped to the recorded counts, not live source captures.
@@ -90,7 +89,7 @@ describe("Synthetic-exact source session fixture (#3574)", () => {
     expect(history.map((state) => state.plan?.steps.length)).toEqual([10, 8, 11, 11]);
   });
 
-  it("pins the exact source usage rows and the two-pane readings (Chief 6/141; U2 1 turn, steps Unknown; 1/97 in usage)", async () => {
+  it("pins the exact source usage rows and the two-pane readings (Chief 6/141; U2 1/97 in usage)", async () => {
     const rows = usageSessions().sessions;
     expect(rows.find((row) => row.thread_id === "mock-session-chief")).toMatchObject({
       turns: 6, steps: 141, cumulative_tokens: 8_049_685, uncached_input_tokens: 500_000, cache_read_tokens: 6_000_000,
@@ -109,12 +108,29 @@ describe("Synthetic-exact source session fixture (#3574)", () => {
     expect(await screen.findByText("43,520 / 128,000 tokens")).toBeVisible();
     expect(await screen.findByText("8,049,685 tokens · 85.87% cache hit · ~65 tok/s · 6 turns · 141 steps")).toBeVisible();
 
-    // The worker pane reports the exact turn count; the session view never reports a step total,
-    // so steps stay Unknown there while the exact 97 sits in the two-pane usage row.
+    // This session worker is w-trace-replay-1, not the separate mock-session-builder usage row.
     const worker = view().workers[0]!;
-    render(<WorkerStats botName="U2 · Builder" worker={worker} turns={1} />);
-    expect(screen.getByLabelText("U2 · Builder session statistics")).toHaveTextContent("1 turn");
-    expect(screen.getByText(/Elapsed .* · Steps, cache hit, tok\/s: Unknown/)).toBeInTheDocument();
+    const pane = render(<WorkerStats botName="Builder" worker={worker} turns={1} />);
+    const readings = screen.getByLabelText("Builder session statistics");
+    expect(readings).toHaveTextContent("6 turns");
+    expect(readings).toHaveTextContent("4 steps");
+    expect(readings).not.toHaveTextContent("97 steps");
+
+    // Core sets unknown when cumulative usage is unavailable, even with measured counts and rates.
+    const partial = { ...worker, cumulative_tokens: null, stats: { ...worker.stats!, unknown: true } };
+    pane.rerender(<WorkerStats botName="Builder" worker={partial} turns={1} />);
+    expect(readings).toHaveTextContent("6 turns");
+    expect(readings).toHaveTextContent("4 steps");
+    expect(readings).toHaveTextContent("85.87% cache hit");
+    expect(readings).toHaveTextContent("~65 tok/s");
+    expect(readings).not.toHaveTextContent("Cumulative");
+
+    const absent = { ...partial, stats: { unknown: true, measured_zero: false } };
+    pane.rerender(<WorkerStats botName="Builder" worker={absent} turns={1} />);
+    expect(readings).not.toHaveTextContent(/turn|steps|cache hit|tok\/s|Cumulative/);
+    pane.rerender(<WorkerStats botName="Builder" worker={{ ...worker, stats: null }} turns={1} />);
+    expect(readings).toHaveTextContent("1 run");
+    expect(readings).not.toHaveTextContent(/turn|steps|cache hit|tok\/s/);
   });
 
   it("renders the exact section counts and fold labels in the Session panel", async () => {
