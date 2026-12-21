@@ -28,7 +28,7 @@ use orbyn_contracts::{
     EngineFeedbackRequest, EngineTier, InstallerKind, ModelInfo, ModelOption,
 };
 use serde_json::Value;
-pub use spec::{ApprovalSpec, InstanceEnv, RunForgeIdentity, RunSpec};
+pub use spec::*;
 use std::path::PathBuf;
 use tokio::sync::{mpsc, oneshot};
 

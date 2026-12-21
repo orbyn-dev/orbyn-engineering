@@ -6,6 +6,7 @@ mod selection;
 mod stall;
 mod start;
 mod trackers;
+pub mod transition_policy;
 
 use super::*;
 use crate::store::SoloPlanStamp;

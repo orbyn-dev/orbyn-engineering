@@ -46,6 +46,27 @@ impl InstanceEnv {
     }
 }
 
+/// Provenance and sequencing metadata for a structured historical handoff item.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StructuredHistoricalMetadata {
+    pub thread_id: String,
+    pub run_id: Option<String>,
+    pub item_id: String,
+    pub seq: i64,
+    pub ts: String,
+    pub status: Option<String>,
+    pub truncated: bool,
+}
+
+/// One normalized historical message or activity item for native provider replay (such as Codex).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StructuredHistoricalMessage {
+    pub role: String,
+    pub kind: orbyn_contracts::HistoricalItemKind,
+    pub content: String,
+    pub metadata: StructuredHistoricalMetadata,
+}
+
 /// Everything a driver needs for one run.
 #[derive(Clone, Debug)]
 pub struct RunSpec {
@@ -105,6 +126,11 @@ impl RunSpec {
     /// [`RunSpec::is_channel_bot`]; it is never forwarded as an engine config option.
     pub(crate) const CHANNEL_BOT_OPTION: &'static str = "orbyn:channel_bot";
 
+    /// Internal run-option key carrying serialized [`StructuredHistoricalMessage`] replay items
+    /// for drivers that support native historical replay (such as Codex). Never forwarded as
+    /// a provider config option.
+    pub(crate) const NATIVE_HANDOFF_OPTION: &'static str = "orbyn:native_handoff";
+
     /// Marks a channel-bot child run's options without touching the model-option choices.
     pub(crate) fn channel_bot_options(
         mut options: std::collections::BTreeMap<String, String>,
@@ -116,12 +142,33 @@ impl RunSpec {
         options
     }
 
+    /// Attaches structured historical replay messages onto `options` when non-empty.
+    pub(crate) fn with_native_handoff_options(
+        mut options: BTreeMap<String, String>,
+        messages: Option<&[StructuredHistoricalMessage]>,
+    ) -> BTreeMap<String, String> {
+        if let Some(messages) = messages.filter(|list| !list.is_empty())
+            && let Ok(encoded) = serde_json::to_string(messages)
+        {
+            options.insert(Self::NATIVE_HANDOFF_OPTION.to_owned(), encoded);
+        }
+        options
+    }
+
     /// True for a channel-bot child run (a Crew bot dispatched through the channel router,
     /// which has no formal `crew_task` row).
     pub fn is_channel_bot(&self) -> bool {
         self.options
             .get(Self::CHANNEL_BOT_OPTION)
             .is_some_and(|value| value == "1")
+    }
+
+    /// Returns any structured historical replay messages carried on this run spec.
+    pub fn native_handoff_messages(&self) -> Vec<StructuredHistoricalMessage> {
+        self.options
+            .get(Self::NATIVE_HANDOFF_OPTION)
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or_default()
     }
 }
 

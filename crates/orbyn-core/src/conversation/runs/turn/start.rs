@@ -84,31 +84,28 @@ impl RunManager {
         if cancel.is_cancelled() {
             return Ok(StartResult::Cancelled);
         }
+        // Resolve session reuse, in-session model switch, restart-and-resume, or
+        // full/delta context handoff via the unified provider transition policy.
+        // For drivers supporting native historical replay (such as Codex), structured
+        // replay messages ride on `RunSpec.options` while keeping `RunContext.handoff`
+        // populated for backwards compatibility with existing callers and tests.
+        // When returning to a prior provider whose watermark lags behind new thread
+        // events, `DeltaSinceTargetLastSeen` filters handoff history to `seq > last_seen_seq`
+        // and reattaches the target provider's saved session if compatible.
+        // Preparation retries (`!run_owns_engine`) leave the thread's session and handoff alone.
         let mut handoff = self.store.run_handoff(&scope.run_id)?;
         let mut resume = self.store.run_engine_session(&scope.run_id)?;
-        if !retry
-            && kind == RunKind::Turn
-            && driver.family() == "codex"
-            && resume.is_some()
-            && let Some(previous_model) = self.store.last_session_model(&thread.id)?
-            && selection::explicit_model(previous_model.as_deref())
-                != selection::explicit_model(chosen.model.as_deref())
-            && self.store.run_owns_engine(&scope.run_id)?
-        {
-            let rotated = self.reset_session_with_handoff(
-                thread,
-                &scope.run_id,
-                "engine.session_rotated",
-                json!({
-                    "reason": "model_changed",
-                    "from": previous_model,
-                    "to": chosen.model,
-                }),
-            )?;
-            warm = None;
-            resume = None;
-            handoff = Some(rotated);
-        }
+        let native_handoff = self.resolve_turn_transition(
+            thread,
+            driver.as_ref(),
+            scope,
+            &chosen,
+            &kind,
+            retry,
+            &mut warm,
+            &mut resume,
+            &mut handoff,
+        )?;
         let mcp_url = if descriptor.capabilities.mcp {
             let binding = McpBinding {
                 scope: scope.clone(),
@@ -544,7 +541,10 @@ impl RunManager {
             user_prompt: sent_prompt,
             model: chosen.model.clone(),
             effort: chosen.effort.clone(),
-            options: RunSpec::channel_bot_options(chosen.options.clone(), channel_bot),
+            options: RunSpec::with_native_handoff_options(
+                RunSpec::channel_bot_options(chosen.options.clone(), channel_bot),
+                native_handoff.as_deref(),
+            ),
             resume,
             mcp_url,
             server_url,
