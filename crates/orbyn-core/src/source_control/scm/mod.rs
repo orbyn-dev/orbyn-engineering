@@ -4,6 +4,7 @@
 //! the user. Writes wait for the thread's run to finish.
 
 mod branch;
+mod forge_identities;
 mod forges;
 mod pulls;
 pub mod read_cache;

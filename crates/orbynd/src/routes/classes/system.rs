@@ -103,6 +103,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "PUT",
+        "/api/settings/forge-identities",
+        "creates or updates a machine-local forge identity rule",
+    ),
+    (
+        "DELETE",
+        "/api/settings/forge-identities/{id}",
+        "deletes a machine-local forge identity rule",
+    ),
+    (
+        "PUT",
         "/api/settings/provider-instances/{id}/secrets/{key}",
         "saves or replaces a provider instance secret env var in the keychain",
     ),

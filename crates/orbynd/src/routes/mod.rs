@@ -93,6 +93,8 @@ mod engines;
 mod explorer;
 #[path = "scm/files.rs"]
 mod files;
+#[path = "scm/forge_identities.rs"]
+mod forge_identities;
 #[path = "account/gate.rs"]
 mod gate;
 #[path = "account/governance.rs"]
@@ -316,6 +318,9 @@ mod engine_host_tests;
 #[cfg(test)]
 mod fixture;
 #[cfg(test)]
+#[path = "scm/forge_identities_tests.rs"]
+mod forge_identities_tests;
+#[cfg(test)]
 #[path = "account/gate_tests.rs"]
 mod gate_tests;
 #[cfg(test)]
@@ -403,6 +408,7 @@ pub fn router(state: AppState) -> Router {
         .merge(source_control::routes())
         .merge(sem::routes())
         .merge(pulls::routes())
+        .merge(forge_identities::routes())
         .merge(usage::routes(state.clone()))
         .merge(claude_auth::routes(state.clone()))
         .merge(acp_registry::routes(state.clone()))

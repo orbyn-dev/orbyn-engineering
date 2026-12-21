@@ -284,6 +284,7 @@ fn forge_stub(name: &str) -> ForgeStatus {
         signed_in: false,
         enabled: true,
         accounts: Vec::new(),
+        host_accounts: Vec::new(),
         viewer: None,
         problem: None,
     }
@@ -298,8 +299,7 @@ async fn forges_answer_from_memory_without_asking_the_clis() {
     let core = Core::open(config).unwrap();
     let key = crate::util::swr::key(&["forges"]);
     core.scm_reads.forges.put(&key, vec![forge_stub("kept")]);
-    // Asking for a rescan runs the real CLIs, so it is left to the end-to-end tests;
-    // here only what is kept.
+    // Asking for a rescan runs the real CLIs (left to end-to-end tests); here only what is kept.
     let started = Instant::now();
     for _ in 0..100 {
         assert_eq!(core.forges(false).await[0].id, "kept");
