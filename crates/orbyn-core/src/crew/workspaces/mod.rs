@@ -8,6 +8,8 @@
 //! role grants on cancellation.
 
 pub mod grants;
+pub mod guest_desktop;
+pub mod guest_types;
 pub mod lease_manager;
 mod lease_types;
 mod runtime;
