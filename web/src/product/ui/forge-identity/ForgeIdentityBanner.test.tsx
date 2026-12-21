@@ -1,0 +1,216 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, ApiFailure } from "../../../api/client";
+import { pullsApi } from "../../../api/pulls";
+import type { Approval, PullRequestDetail, Thread } from "../../../api/types";
+import type { ResolvedForgeIdentity } from "../../../generated/ResolvedForgeIdentity";
+import { GitActionDialog } from "../../../features/panels/diff/GitActionDialog";
+import { MergeDialog } from "../../../features/pulls/detail/MergeDialog";
+import { ApprovalCard } from "../../../features/thread/prompts/ApprovalCard";
+import { PLANS } from "../../git/plans";
+import { ForgeIdentityBanner } from "./ForgeIdentityBanner";
+
+const READY_IDENTITY: ResolvedForgeIdentity = {
+  provider: "github",
+  host: "github.com",
+  repository: "team/a",
+  account: "red",
+  rule_scope: "repository",
+  rule_target: "team/a",
+  rule_label: "repository rule",
+  status: "ready",
+  available_accounts: ["blue", "red"],
+  problem: null,
+  origin_id: "origin-1",
+};
+
+const BLOCKED_UNAVAILABLE: ResolvedForgeIdentity = {
+  ...READY_IDENTITY,
+  account: null,
+  status: "account_unavailable",
+  available_accounts: ["blue"],
+  problem: "Pinned account @red is unavailable (logged out or revoked).",
+};
+
+const BLOCKED_MISSING: ResolvedForgeIdentity = {
+  ...READY_IDENTITY,
+  account: null,
+  rule_scope: null,
+  rule_target: null,
+  rule_label: "no rule matched",
+  status: "missing_mapping",
+  problem: "No GitHub account rule matches github.com/team/a.",
+};
+
+const BLOCKED_REMOTE_CHANGED: ResolvedForgeIdentity = {
+  ...READY_IDENTITY,
+  account: null,
+  status: "remote_changed",
+  problem: "The repository remote changed since it was last verified.",
+};
+
+const THREAD = { id: "t-1", project_id: "p-1", title: "Demo", engine: "codex" } as Thread;
+
+const PULL_DETAIL = {
+  pull: { number: 42, base: "main", head: "feat/x", title: "Add identity check" },
+  body: "PR body",
+  head_sha: "abc123",
+  capabilities: ["merge"],
+} as unknown as PullRequestDetail;
+
+beforeEach(() => {
+  window.location.hash = "";
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("ForgeIdentityBanner", () => {
+  it("renders the ready preview line with Verified badge", () => {
+    const onBlockedChange = vi.fn();
+    render(<ForgeIdentityBanner identity={READY_IDENTITY} onBlockedChange={onBlockedChange} />);
+
+    const banner = screen.getByRole("region", { name: "Pre-write identity preview" });
+    expect(banner).toHaveAttribute("data-identity-status", "ready");
+    expect(banner).toHaveTextContent("github.com/team/a · @red · repository rule");
+    expect(screen.getByText("Verified")).toBeVisible();
+    expect(onBlockedChange).toHaveBeenCalledWith(false);
+  });
+
+  it.each([
+    ["account_unavailable", BLOCKED_UNAVAILABLE, "github.com/team/a · account unavailable"],
+    ["missing_mapping", BLOCKED_MISSING, "github.com/team/a · no account mapped"],
+    ["remote_changed", BLOCKED_REMOTE_CHANGED, "github.com/team/a · remote changed"],
+  ] as const)("renders status-specific blocked alert for %s and navigates on Manage accounts", async (_kind, identity, headline) => {
+    const user = userEvent.setup();
+    const onBlockedChange = vi.fn();
+    const onManageAccounts = vi.fn();
+    render(
+      <ForgeIdentityBanner
+        identity={identity}
+        onBlockedChange={onBlockedChange}
+        onManageAccounts={onManageAccounts}
+      />,
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveAttribute("data-identity-status", "blocked");
+    expect(alert).toHaveTextContent(headline);
+    expect(alert).toHaveTextContent(identity.problem!);
+    expect(onBlockedChange).toHaveBeenCalledWith(true);
+
+    await user.click(screen.getByRole("button", { name: "Manage accounts" }));
+    expect(onManageAccounts).toHaveBeenCalledOnce();
+    expect(window.location.hash).toBe("#/settings/source-control");
+  });
+
+  it("fails closed while loading and on fetch error, with Retry recovery", async () => {
+    const user = userEvent.setup();
+    const onBlockedChange = vi.fn();
+    const spy = vi
+      .spyOn(api, "projectForgeIdentity")
+      .mockRejectedValueOnce(new ApiFailure("bad_gateway", "Service unavailable.", 502))
+      .mockResolvedValueOnce(READY_IDENTITY);
+
+    render(<ForgeIdentityBanner projectId="p-1" onBlockedChange={onBlockedChange} />);
+
+    expect(onBlockedChange).toHaveBeenCalledWith(true);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Service unavailable.");
+    expect(onBlockedChange).toHaveBeenLastCalledWith(true);
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("github.com/team/a · @red · repository rule")).toBeVisible();
+    expect(onBlockedChange).toHaveBeenLastCalledWith(false);
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("GitActionDialog pre-write identity guard", () => {
+  const pushPlan = PLANS.find((entry) => entry.label === "Push")!.plan;
+  const commitPlan = PLANS.find((entry) => entry.label === "Commit")!.plan;
+
+  it("disables remote push/PR action when identity is blocked, and enables when ready", async () => {
+    vi.spyOn(api, "branches").mockResolvedValue([]);
+    vi.spyOn(api, "projectForgeIdentity").mockResolvedValue(BLOCKED_UNAVAILABLE);
+
+    const { unmount } = render(<GitActionDialog thread={THREAD} plan={pushPlan} onClose={vi.fn()} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(BLOCKED_UNAVAILABLE.problem!);
+    const pushBtn = screen.getByRole("button", { name: pushPlan.title });
+    await waitFor(() => expect(pushBtn).toBeDisabled());
+
+    unmount();
+
+    vi.spyOn(api, "projectForgeIdentity").mockResolvedValue(READY_IDENTITY);
+    render(<GitActionDialog thread={THREAD} plan={pushPlan} onClose={vi.fn()} />);
+
+    expect(await screen.findByText("github.com/team/a · @red · repository rule")).toBeVisible();
+    expect(screen.getByRole("button", { name: pushPlan.title })).toBeEnabled();
+  });
+
+  it("keeps local commit unblocked without fetching remote forge identity", async () => {
+    vi.spyOn(api, "branches").mockResolvedValue([]);
+    const spy = vi.spyOn(api, "projectForgeIdentity").mockResolvedValue(BLOCKED_UNAVAILABLE);
+
+    render(<GitActionDialog thread={THREAD} plan={commitPlan} onClose={vi.fn()} />);
+
+    expect(screen.getByRole("button", { name: commitPlan.title })).toBeEnabled();
+    expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe("MergeDialog pre-write identity guard", () => {
+  it("disables Merge when forge identity is blocked", async () => {
+    vi.spyOn(pullsApi, "creditsSetting").mockResolvedValue(false);
+    vi.spyOn(api, "projectForgeIdentity").mockResolvedValue(BLOCKED_MISSING);
+
+    render(
+      <MergeDialog
+        projectId="p-1"
+        detail={PULL_DETAIL}
+        initialMethod="squash"
+        onClose={vi.fn()}
+        onMerged={vi.fn()}
+        onStale={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(BLOCKED_MISSING.problem!);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Merge" })).toBeDisabled());
+  });
+});
+
+describe("ApprovalCard pre-write identity guard", () => {
+  function makeApproval(forgeIdentity: ResolvedForgeIdentity): Approval {
+    return {
+      id: "ap-1",
+      thread_id: "t-1",
+      run_id: "run-1",
+      kind: "command",
+      summary: "git push origin feat/identity",
+      detail: { command: "git push origin feat/identity", forge_identity: forgeIdentity },
+      state: "pending",
+      created_at: "2026-01-01T00:00:00Z",
+      decided_at: null,
+    } as unknown as Approval;
+  }
+
+  it("disables Allow and Always allow when approval.detail.forge_identity is blocked while keeping Deny enabled", () => {
+    render(<ApprovalCard approval={makeApproval(BLOCKED_UNAVAILABLE)} />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(BLOCKED_UNAVAILABLE.problem!);
+    expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Always allow this command" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
+  });
+
+  it("keeps Allow enabled when approval.detail.forge_identity is ready", () => {
+    render(<ApprovalCard approval={makeApproval(READY_IDENTITY)} />);
+
+    expect(screen.getByText("github.com/team/a · @red · repository rule")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled();
+  });
+});

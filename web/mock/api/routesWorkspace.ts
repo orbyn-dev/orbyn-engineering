@@ -9,6 +9,7 @@ import { providerList } from "../providers.ts";
 import { providerMatrix, providerReadiness } from "../providers/providerWorkspace.ts";
 import { noteSetupProbe } from "../providers/workspaceSetup.ts";
 import { handleOrgBillingRoute } from "../orgBilling/handler.ts";
+import { handleProjectForgeIdentity, mockForgesResponse } from "./forge/identities.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
 import { capabilityMatrix, readinessFor } from "./readiness.ts";
@@ -125,6 +126,9 @@ export function handleWorkspaceRoutes(
         };
       }
       case "GET /api/projects": {
+        if (seg[3] === "forge-identity" && seg.length === 4) {
+          return handleProjectForgeIdentity(ctx, "GET", seg[2] ?? "", query.get("repo_id"), data);
+        }
         if (seg[3] === "icon") {
           const project = ctx.projects.find((entry) => entry.id === seg[2]);
           return project ? { status: 200, body: { project_id: project.id, project_path: project.path, image: null } }
@@ -218,18 +222,8 @@ export function handleWorkspaceRoutes(
           },
         };
       }
-      case "GET /api/forges": {
-        const off = (ctx.preferenceValues.disabled_source_control_hosts ?? []) as string[];
-        const enabled = !off.includes("github");
-        return {
-          status: 200,
-          body: [
-            ctx.scenario === "pulls-signed-out"
-              ? { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: false, enabled, accounts: [], problem: null }
-              : { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: true, enabled, accounts: ["you"], viewer: "you", problem: null },
-          ],
-        };
-      }
+      case "GET /api/forges":
+        return mockForgesResponse(ctx);
       case "GET /api/clones":
         return { status: 200, body: ctx.clones };
       case "POST /api/clones": {

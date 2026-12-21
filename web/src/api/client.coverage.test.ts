@@ -348,4 +348,25 @@ describe("api calls", () => {
       { run_id: "r1", restore_files: true },
     ]);
   });
+
+  it("reads, writes, and deletes forge identity rules and project overrides", async () => {
+    const fetchMock = json(200, {});
+    vi.stubGlobal("fetch", fetchMock);
+    await api.forgeIdentityRules();
+    await api.upsertForgeIdentityRule({ provider: "github", host: "github.com", scope: "owner", target: "team", account: "blue" });
+    await api.deleteForgeIdentityRule("rule/1");
+    await api.projectForgeIdentity("p/1");
+    await api.projectForgeIdentity("p/1", "r 2");
+    await api.setProjectForgeIdentity("p/1", { account: "red", origin_id: "o1" });
+    await api.setProjectForgeIdentity("p/1", { account: null }, "r 2");
+    expect(sent(fetchMock)).toEqual([
+      ["GET", "/api/settings/forge-identities", undefined],
+      ["PUT", "/api/settings/forge-identities", { provider: "github", host: "github.com", scope: "owner", target: "team", account: "blue" }],
+      ["DELETE", "/api/settings/forge-identities/rule%2F1", undefined],
+      ["GET", "/api/projects/p%2F1/forge-identity", undefined],
+      ["GET", "/api/projects/p%2F1/forge-identity?repo_id=r%202", undefined],
+      ["PUT", "/api/projects/p%2F1/forge-identity", { account: "red", origin_id: "o1" }],
+      ["PUT", "/api/projects/p%2F1/forge-identity?repo_id=r%202", { account: null }],
+    ]);
+  });
 });
