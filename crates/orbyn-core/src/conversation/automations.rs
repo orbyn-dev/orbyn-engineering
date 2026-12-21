@@ -12,18 +12,26 @@ use orbyn_contracts::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use time::OffsetDateTime;
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::util::{hex, new_id, now, parse_time, random_bytes, random_token, sha256_hex, unix_now};
 
+mod admission;
+#[cfg(test)]
+mod admission_tests;
 mod fire;
 mod prerequisites;
 mod schedule;
+pub use admission::{
+    AdmittedTriggerFire, TriggerSourceKind, WorkflowAdmissionOutcome, WorkflowAdmissionRequest,
+    canonical_dedupe_key,
+};
+pub(crate) use fire::child_report;
 pub use prerequisites::AutomationRuntime;
 #[cfg(any(test, feature = "test-support"))]
 pub use prerequisites::ScheduledPrerequisiteFixture;
+pub(crate) use schedule::rfc3339;
 pub use schedule::{next_after_fire, next_run};
 
 const MAX_FILTERS: usize = 16;
@@ -466,27 +474,10 @@ impl Core {
             fire::RecordedFire::SkippedPrerequisite(reason)
             | fire::RecordedFire::PrerequisiteError(reason)
             | fire::RecordedFire::Cancelled(reason) => Err(CoreError::PolicyDenied(reason)),
-            fire::RecordedFire::DuplicateInFlight => Err(CoreError::PolicyDenied(
-                "This task is already starting.".into(),
-            )),
+            fire::RecordedFire::DuplicateInFlight | fire::RecordedFire::DuplicateAdmitted => Err(
+                CoreError::PolicyDenied("This task is already starting.".into()),
+            ),
         }
-    }
-
-    /// Whether a clock-fired task should wait: the preference is on and the task's
-    /// engine reports a limit window nearly used up. An engine that reports nothing
-    /// never holds a task back.
-    pub(super) async fn near_limit(&self, task: &ScheduledTask) -> bool {
-        if self.preference("task_skip_near_limit", None).ok() != Some(json!(true)) {
-            return false;
-        }
-        self.engine_limits(&task.engine, false)
-            .await
-            .is_ok_and(|limits| {
-                limits
-                    .windows
-                    .iter()
-                    .any(|window| window.used_percent >= NEAR_LIMIT_PERCENT)
-            })
     }
 
     /// One pass of the clock. A due slot is claimed in the database before anything is enqueued,
@@ -513,7 +504,14 @@ impl Core {
                     continue;
                 }
             }
-            if let Err(error) = self.fire_scheduled(&task, "schedule").await {
+            if let Err(error) = self
+                .fire_scheduled(
+                    &task,
+                    "schedule",
+                    Some((TriggerSourceKind::Timed, format!("slot:{previous_due}"))),
+                )
+                .await
+            {
                 tracing::debug!(%error, "a scheduled task did not start");
             }
         }
@@ -525,26 +523,6 @@ impl Core {
                 tracing::debug!(%error, "a follow-up task did not start");
             }
         }
-    }
-
-    /// Fires once for each run of the followed thread that ended. The run is marked
-    /// answered first, so a failed firing does not repeat, as with any other task.
-    async fn answer_finished_run(&self, task: ScheduledTask) -> Result<()> {
-        let Some(target) = task.schedule.after_thread.clone() else {
-            return Ok(());
-        };
-        let Some(run) = self.store.latest_run(&target)? else {
-            return Ok(());
-        };
-        if !run.state.is_terminal() || task.after_run.as_deref() == Some(run.id.as_str()) {
-            return Ok(());
-        }
-        if !self.store.claim_follow_up(&task, &run.id)?
-            || (task.schedule.only_on_success && run.state != orbyn_contracts::RunState::Completed)
-        {
-            return Ok(());
-        }
-        self.fire_scheduled(&task, "after_thread").await
     }
 
     /// Handles a webhook request. A wrong token looks exactly like an unknown task;
@@ -594,12 +572,20 @@ impl Core {
         if status == "accepted" {
             let tag = random_bytes::<8>().map_or_else(|_| new_id(), |bytes| hex(&bytes));
             let prompt = render(&task.prompt, headers, &body, &format!("webhook-data-{tag}"));
-            match self.fire_recorded_outcome(&task, &prompt, "webhook").await {
+            let occurrence = key
+                .as_deref()
+                .map(|k| (TriggerSourceKind::Webhook, format!("webhook:{k}")));
+            match self
+                .fire_recorded_outcome_for_occurrence(&task, &prompt, "webhook", occurrence)
+                .await
+            {
                 Ok(fire::RecordedFire::Started(thread)) => delivery.thread_id = Some(thread),
                 Ok(fire::RecordedFire::SkippedPrerequisite(_)) => {
                     "skipped".clone_into(&mut delivery.status);
                 }
-                Ok(fire::RecordedFire::DuplicateInFlight) => {
+                Ok(
+                    fire::RecordedFire::DuplicateInFlight | fire::RecordedFire::DuplicateAdmitted,
+                ) => {
                     "duplicate".clone_into(&mut delivery.status);
                 }
                 Ok(fire::RecordedFire::PrerequisiteError(_) | fire::RecordedFire::Cancelled(_)) => {
@@ -721,23 +707,6 @@ fn sender(headers: &BTreeMap<String, String>) -> Option<String> {
         .1
         .trim();
     (!agent.is_empty()).then(|| agent.chars().take(80).collect())
-}
-
-pub(crate) fn rfc3339(unix: i64) -> Option<String> {
-    OffsetDateTime::from_unix_timestamp(unix)
-        .ok()?
-        .format(&time::format_description::well_known::Rfc3339)
-        .ok()
-}
-
-/// A delegated thread's report to its parent.
-pub(crate) fn child_report(title: &str, state: &str, transcript: &str) -> String {
-    let count = transcript.chars().count();
-    let tail: String = transcript
-        .chars()
-        .skip(count.saturating_sub(MAX_RESULT_CHARS))
-        .collect();
-    format!("Delegated thread \"{title}\" ended: {state}.\n\n{tail}")
 }
 
 #[cfg(test)]

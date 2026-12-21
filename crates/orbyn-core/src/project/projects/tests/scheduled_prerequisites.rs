@@ -75,7 +75,8 @@ async fn prerequisite_true_admits_then_false_skips_with_zero_threads_or_provider
     );
 
     // 1. First firing: no prior baseline -> prerequisite is TRUE -> admits and creates thread #1.
-    make_due_and_run(&core, &task.id, crate::util::unix_now() - 1).await;
+    let base = crate::util::unix_now();
+    make_due_and_run(&core, &task.id, base - 600).await;
     let history = core.task_runs(&task.id).unwrap();
     assert_eq!(history.len(), 1);
     assert!(
@@ -90,7 +91,7 @@ async fn prerequisite_true_admits_then_false_skips_with_zero_threads_or_provider
     assert_eq!(core.store.list_all_threads(&project.id).unwrap().len(), 1);
 
     // 2. Second firing with no new commit -> prerequisite is FALSE -> skips cleanly.
-    make_due_and_run(&core, &task.id, crate::util::unix_now() - 1).await;
+    make_due_and_run(&core, &task.id, base - 300).await;
     let history = core.task_runs(&task.id).unwrap();
     assert_eq!(history.len(), 2);
     assert_eq!(history[0].outcome, "skipped_prerequisite");
@@ -115,7 +116,7 @@ async fn prerequisite_true_admits_then_false_skips_with_zero_threads_or_provider
     ScheduledPrerequisiteFixture::commit_file(&repo_dir, "next.txt", "change\n", "second commit")
         .await
         .unwrap();
-    make_due_and_run(&core, &task.id, crate::util::unix_now() - 1).await;
+    make_due_and_run(&core, &task.id, base - 1).await;
     let history = core.task_runs(&task.id).unwrap();
     assert_eq!(history.len(), 3);
     assert!(
@@ -315,7 +316,7 @@ async fn restart_and_missed_trigger_preserve_prerequisite_state_and_schedule_gri
         .unwrap();
 
     // First firing admits and records the baseline commit SHA.
-    make_due_and_run(&core_initial, &task.id, crate::util::unix_now() - 1).await;
+    make_due_and_run(&core_initial, &task.id, crate::util::unix_now() - 7200).await;
     assert_eq!(
         core_initial
             .store
