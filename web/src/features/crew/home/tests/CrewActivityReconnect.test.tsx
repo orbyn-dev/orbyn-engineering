@@ -1,10 +1,10 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { useConnection } from "../../../product/state/connection";
-import { installMockFetch } from "../../../test-support";
-import { useWrites } from "../writes/store";
-import { CrewActivityTab } from "./CrewActivityTab";
+import { useConnection } from "../../../../product/state/connection";
+import { installMockFetch } from "../../../../test-support";
+import { useWrites } from "../../writes/store";
+import { CrewActivityTab } from "../CrewActivityTab";
 
 afterEach(() => {
   cleanup();

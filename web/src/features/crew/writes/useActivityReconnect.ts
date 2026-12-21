@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { NETWORK_ERROR } from "../../../api/client";
-import type { Op } from "../writes/store";
+import type { Op } from "./store";
 import { useConnection } from "../../../product/state/connection";
 
 /** Re-read the mounted view once when the browser comes back. Never replay the write. */

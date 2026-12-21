@@ -3,7 +3,7 @@ import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
-import { useActivityReconnect, visibleTaskWrite } from "./useActivityReconnect";
+import { useActivityReconnect, visibleTaskWrite } from "../writes/useActivityReconnect";
 import { useConnection } from "../../../product/state/connection";
 import { SemReviewCertificate } from "../../../product/sem/SemReviewCertificate";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";

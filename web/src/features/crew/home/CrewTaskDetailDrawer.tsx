@@ -4,7 +4,7 @@ import { ApiFailure } from "../../../api/client";
 import type { FlowCell } from "../../../generated/FlowCell";
 import type { FlowStage } from "../../../generated/FlowStage";
 import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
-import { useActivityReconnect, visibleTaskWrite } from "./useActivityReconnect";
+import { useActivityReconnect, visibleTaskWrite } from "../writes/useActivityReconnect";
 import { useConnection } from "../../../product/state/connection";
 import { navigate, routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
