@@ -21,7 +21,7 @@ fn normalize_checkout_path(path: &str) -> String {
 impl Store {
     #[cfg(any(test, feature = "test-support"))]
     pub fn enqueue_scheduled(&self, bound: &Thread, prompt: &str) -> Result<QueuedMessage> {
-        self.enqueue_checked(None, bound, prompt)
+        self.enqueue_checked(None, bound, prompt, None)
     }
 
     pub fn enqueue_task(
@@ -30,7 +30,20 @@ impl Store {
         bound: &Thread,
         prompt: &str,
     ) -> Result<QueuedMessage> {
-        self.enqueue_checked(Some(task), bound, prompt)
+        self.enqueue_checked(Some(task), bound, prompt, None)
+    }
+
+    /// Enqueues a scheduled task prompt and atomically persists `prerequisite_state`
+    /// inside the same transaction, only when the task's prerequisite and thread binding
+    /// still match `task`.
+    pub fn enqueue_task_with_prerequisite(
+        &self,
+        task: &ScheduledTask,
+        bound: &Thread,
+        prompt: &str,
+        prerequisite_state: Option<&str>,
+    ) -> Result<QueuedMessage> {
+        self.enqueue_checked(Some(task), bound, prompt, prerequisite_state)
     }
 
     fn enqueue_checked(
@@ -38,12 +51,34 @@ impl Store {
         task: Option<&ScheduledTask>,
         bound: &Thread,
         prompt: &str,
+        prerequisite_state: Option<&str>,
     ) -> Result<QueuedMessage> {
         self.commit(|tx, _| {
             crate::governance::automations::check_task_target(tx, bound)?;
             crate::governance::automations::check_project_trusted(tx, &bound.project_id)?;
             if let Some(task) = task {
                 crate::governance::automations::check_task_checkout(tx, task, bound)?;
+                if prerequisite_state.is_some() {
+                    let current_json: Option<String> =
+                        rusqlite::OptionalExtension::optional(tx.query_row(
+                            "SELECT task FROM scheduled_tasks WHERE id = ?1",
+                            [&task.id],
+                            |row| row.get(0),
+                        ))?;
+                    let Some(current_json) = current_json else {
+                        return Err(CoreError::Stale(
+                            "The scheduled task was deleted before starting.".into(),
+                        ));
+                    };
+                    let current: ScheduledTask = serde_json::from_str(&current_json)?;
+                    if current.prerequisite != task.prerequisite
+                        || current.thread_id != task.thread_id
+                    {
+                        return Err(CoreError::Stale(
+                            "The scheduled task changed before starting.".into(),
+                        ));
+                    }
+                }
             }
             let (bound_worktree, bound_cwd): (Option<String>, String) = tx.query_row(
                 "SELECT worktree_path, cwd FROM threads WHERE id = ?1",
@@ -93,6 +128,12 @@ impl Store {
                 "UPDATE queued_messages SET scheduled = 1 WHERE id = ?1",
                 [&id],
             )?;
+            if let (Some(task), Some(state)) = (task, prerequisite_state) {
+                tx.execute(
+                    "UPDATE scheduled_tasks SET prerequisite_state = ?2 WHERE id = ?1",
+                    params![task.id, state],
+                )?;
+            }
             Ok(tx.query_row(
                 "SELECT * FROM queued_messages WHERE id = ?1",
                 [id],

@@ -406,6 +406,13 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
                         migration_checksum::has_column(&tx, "queued_messages", "scheduled")?
                             && migration_checksum::has_column(&tx, "runs", "queued_destination")?
                     }
+                    157 => {
+                        migration_checksum::has_column(
+                            &tx,
+                            "scheduled_tasks",
+                            "prerequisite_state",
+                        )? && migration_checksum::has_column(&tx, "task_runs", "next_run_at")?
+                    }
                     _ => false,
                 };
                 if !already_applied {

@@ -177,6 +177,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (154, sql!("threads/harness_step_receipts.sql")),
     (155, sql!("automations/scheduled_task_checkout.sql")),
     (156, sql!("automations/task_run_destination.sql")),
+    (157, sql!("automations/scheduled_task_prerequisites.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -249,8 +250,7 @@ CREATE TABLE account_skipped (
     PRIMARY KEY (zone, field)
 );
 "#;
-// One row per firing of a task, kept to the last 50. How the run ended is read from
-// the run when listed, so nothing here goes stale. The link to the run is in 28.
+// One row per firing of a task, kept to the last 50; run link is in migration 28.
 const TASK_RUNS: &str = r#"
 CREATE TABLE task_runs (
     id TEXT PRIMARY KEY,

@@ -685,29 +685,15 @@ mod tests {
                 params![serde_json::to_string(&script).unwrap(), made.id],
             )
             .unwrap();
-        let task = orbyn_contracts::ScheduledTask {
-            id: "task".into(),
-            project_id: made.project_id.clone(),
-            thread_id: Some(made.id.clone()),
-            name: "Tick".into(),
-            prompt: "go".into(),
-            engine: "claude".into(),
-            model: None,
-            permission_mode: None,
-            schedule: serde_json::from_value(serde_json::json!({ "kind": "webhook" })).unwrap(),
-            enabled: true,
-            signature: None,
-            has_secret: false,
-            filters: Vec::new(),
-            dedupe: None,
-            max_age_seconds: None,
-            timestamp_path: None,
-            next_run_at: None,
-            last_run_at: None,
-            last_status: "never".into(),
-            created_at: crate::util::now(),
-            after_run: None,
-        };
+        let task: orbyn_contracts::ScheduledTask = serde_json::from_value(serde_json::json!({
+            "id": "task", "project_id": made.project_id, "thread_id": made.id,
+            "name": "Tick", "prompt": "go", "engine": "claude",
+            "schedule": { "kind": "webhook" }, "enabled": true, "signature": null,
+            "dedupe": null, "max_age_seconds": null, "timestamp_path": null,
+            "next_run_at": null, "last_run_at": null, "last_status": "never",
+            "created_at": crate::util::now()
+        }))
+        .unwrap();
         store.save_task(&task, None, None).unwrap();
         let began = store.begin_task_run("task", "manual").unwrap();
         let message = store

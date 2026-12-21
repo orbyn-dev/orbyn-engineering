@@ -3,8 +3,8 @@ import type { JsonValue } from "../../../crates/orbyn-contracts/bindings/serde_j
 
 export type WebhookDelivery = { id: string, task_id: string, 
 /**
- * `accepted`, `bad_signature`, `filtered`, `duplicate`, `stale`, `disabled`
- * or `failed`.
+ * `accepted`, `bad_signature`, `filtered`, `duplicate`, `stale`, `disabled`,
+ * `skipped` or `failed`.
  */
 status: string, received_at: string, 
 /**

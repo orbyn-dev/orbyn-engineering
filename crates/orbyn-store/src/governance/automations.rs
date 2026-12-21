@@ -8,8 +8,6 @@ use crate::{AuditRecord, Store, insert_audit, run_row};
 
 /// A task's delivery log keeps this many rows.
 const MAX_DELIVERIES: i64 = 200;
-/// A task's run history keeps this many rows.
-const MAX_TASK_RUNS: i64 = 50;
 
 /// Save and firing must commit against the same target that the caller validated.
 pub(crate) fn check_task_target(tx: &Transaction<'_>, bound: &Thread) -> Result<()> {
@@ -181,6 +179,9 @@ impl Store {
                 check_task_target(tx, thread)?;
                 check_pin(pin, thread)?;
             }
+            let reset_prereq = original.is_some_and(|old| {
+                old.prerequisite != task.prerequisite || old.thread_id != task.thread_id
+            });
             let checkout = bound.map(|thread| checkout(thread).to_string());
             tx.execute(
                 "INSERT INTO scheduled_tasks (id, task, next_run_at, secret, target_checkout)
@@ -188,8 +189,9 @@ impl Store {
                  ON CONFLICT (id) DO UPDATE SET task = excluded.task,
                     next_run_at = excluded.next_run_at,
                     secret = COALESCE(excluded.secret, secret),
-                    target_checkout = excluded.target_checkout",
-                params![task.id, text, next_run, secret, checkout],
+                    target_checkout = excluded.target_checkout,
+                    prerequisite_state = CASE WHEN ?6 THEN NULL ELSE prerequisite_state END",
+                params![task.id, text, next_run, secret, checkout, reset_prereq],
             )?;
             audit_actor.map_or(Ok(()), |a| audit_task_row(tx, a, "task.save", &task.id))
         })
@@ -429,7 +431,7 @@ impl Store {
     /// creates. Returns the row to `finish_task_run` once the outcome is known.
     pub fn begin_task_run(&self, task_id: &str, source: &str) -> Result<String> {
         let id = crate::util::new_id();
-        self.record_task_row(&id, task_id, source, None, "starting", None)?;
+        self.record_task_row(&id, task_id, source, None, "starting", None, None)?;
         Ok(id)
     }
 
@@ -443,14 +445,7 @@ impl Store {
         status: &str,
         error: Option<&str>,
     ) -> Result<()> {
-        self.commit(|tx, _| {
-            tx.execute(
-                "UPDATE task_runs SET thread_id = ?2, queued_id = ?3, status = ?4, error = ?5
-                 WHERE id = ?1",
-                params![id, thread_id, queued_id, status, error],
-            )?;
-            Ok(())
-        })
+        self.finish_task_run_with_next(id, thread_id, queued_id, status, error, None)
     }
 
     /// Notes one finished firing. `status` is `started`, `refused` or `skipped`.
@@ -462,49 +457,7 @@ impl Store {
         status: &str,
         error: Option<&str>,
     ) -> Result<()> {
-        self.record_task_row(
-            &crate::util::new_id(),
-            task_id,
-            source,
-            thread_id,
-            status,
-            error,
-        )
-    }
-
-    fn record_task_row(
-        &self,
-        id: &str,
-        task_id: &str,
-        source: &str,
-        thread_id: Option<&str>,
-        status: &str,
-        error: Option<&str>,
-    ) -> Result<()> {
-        self.commit(|tx, _| {
-            tx.execute(
-                "INSERT INTO task_runs (id, task_id, source, started_at, started_unix,
-                    thread_id, status, error)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![
-                    id,
-                    task_id,
-                    source,
-                    crate::util::now(),
-                    crate::util::unix_now(),
-                    thread_id,
-                    status,
-                    error
-                ],
-            )?;
-            tx.execute(
-                "DELETE FROM task_runs WHERE task_id = ?1 AND id NOT IN
-                    (SELECT id FROM task_runs WHERE task_id = ?1
-                     ORDER BY started_unix DESC, rowid DESC LIMIT ?2)",
-                params![task_id, MAX_TASK_RUNS],
-            )?;
-            Ok(())
-        })
+        self.record_task_run_with_next(task_id, source, thread_id, status, error, None)
     }
 
     /// The latest run linked to each queued prompt carries its outcome and
@@ -512,8 +465,8 @@ impl Store {
     pub fn task_runs(&self, task_id: &str) -> Result<Vec<TaskRun>> {
         let conn = self.reader();
         let mut statement = conn.prepare(
-            "SELECT id, source, started_at, thread_id, status, error, queued_id FROM task_runs
-             WHERE task_id = ?1 ORDER BY started_unix DESC, rowid DESC",
+            "SELECT id, source, started_at, thread_id, status, error, queued_id, next_run_at
+             FROM task_runs WHERE task_id = ?1 ORDER BY started_unix DESC, rowid DESC",
         )?;
         let rows = statement
             .query_map([task_id], |row| {
@@ -525,12 +478,13 @@ impl Store {
                     row.get::<_, String>(4)?,
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, Option<String>>(6)?,
+                    row.get::<_, Option<String>>(7)?,
                 ))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         rows.into_iter()
             .map(
-                |(id, source, started_at, thread_id, status, error, queued_id)| {
+                |(id, source, started_at, thread_id, status, error, queued_id, next_run_at)| {
                     let (outcome, ended_at, destination) =
                         match (status.as_str(), queued_id.as_deref()) {
                             ("started", Some(queued)) => {
@@ -572,6 +526,7 @@ impl Store {
                         outcome,
                         thread_id,
                         error,
+                        next_run_at,
                     })
                 },
             )
