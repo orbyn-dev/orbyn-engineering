@@ -10,35 +10,26 @@ pub(super) struct Tool {
     pub(super) required: &'static [&'static str],
 }
 
-pub(super) const fn read(
-    name: &'static str,
-    description: &'static str,
-    args: &'static [(&'static str, &'static str)],
-    required: &'static [&'static str],
-) -> Tool {
-    Tool {
-        name,
-        description,
-        effect: false,
-        args,
-        required,
-    }
+macro_rules! tool_fn {
+    ($fn_name:ident, $effect:expr) => {
+        pub(super) const fn $fn_name(
+            name: &'static str,
+            description: &'static str,
+            args: &'static [(&'static str, &'static str)],
+            required: &'static [&'static str],
+        ) -> Tool {
+            Tool {
+                name,
+                description,
+                effect: $effect,
+                args,
+                required,
+            }
+        }
+    };
 }
-
-pub(super) const fn act(
-    name: &'static str,
-    description: &'static str,
-    args: &'static [(&'static str, &'static str)],
-    required: &'static [&'static str],
-) -> Tool {
-    Tool {
-        name,
-        description,
-        effect: true,
-        args,
-        required,
-    }
-}
+tool_fn!(read, false);
+tool_fn!(act, true);
 
 pub(super) const TOOLS: &[Tool] = &[
     act(
@@ -80,8 +71,17 @@ pub(super) const TOOLS: &[Tool] = &[
     read("orbyn_thread_list", "Threads in this project.", &[], &[]),
     read(
         "orbyn_thread_read",
-        "A thread and its recent text.",
-        &[("thread_id", "string")],
+        "Read a thread: view is summary (default, recent text with omitted_item_ids and \
+         omitted_count), activity (indexed item list with id, kind, role, run_id, seq, ts, \
+         status, total_chars, preview), or item (paginated item text for item_id; \
+         max_chars_per_item defaults to 4000, text_offset defaults to 0).",
+        &[
+            ("thread_id", "string"),
+            ("view", "string"),
+            ("item_id", "string"),
+            ("max_chars_per_item", "integer"),
+            ("text_offset", "integer"),
+        ],
         &["thread_id"],
     ),
     read(
