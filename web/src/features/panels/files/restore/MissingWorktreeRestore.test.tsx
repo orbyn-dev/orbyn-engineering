@@ -2,9 +2,11 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ThreadRestorePreview } from "../../../../generated/ThreadRestorePreview";
-import { fileTabId } from "../../../../product/state/ui";
+import { api } from "../../../../api/client";
+import { fileTabId, useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { useExplorer } from "../../../workspace";
+import { PanelHost } from "../../PanelHost";
 import { FileTab } from "../FileTab";
 
 let personKeyAllowed = true;
@@ -439,5 +441,150 @@ describe("MissingWorktreeRestore", () => {
     expect(await screen.findByRole("region", { name: "Missing managed worktree" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Restore worktree" }));
     expect(await screen.findByRole("textbox", { name: "Edit src/settings.ts" })).toBeInTheDocument();
+  });
+
+  it("PanelHost keeps the active thread's missing managed worktree tab reachable while hiding unrelated missing worktrees", async () => {
+    const thread = {
+      id: "t-1",
+      project_id: "p-1",
+      cwd: PREVIEW.path,
+      engine: "claude",
+      worktree: { path: PREVIEW.path, branch: PREVIEW.branch, base: "main" },
+    };
+    useWorkspace.setState({
+      threads: { "t-1": thread as never },
+      projects: { data: [{ id: "p-1", name: "Atlas", is_git: true, trusted: true } as never], loading: false, error: null },
+    });
+    useExplorer.setState({
+      worktrees: {
+        "p-1": {
+          data: {
+            project_id: "p-1",
+            git: true,
+            worktrees: [
+              {
+                id: "wt-1",
+                path: PREVIEW.path,
+                name: "notifications",
+                branch: PREVIEW.branch,
+                detached: false,
+                head: "a41c9e2",
+                is_main: false,
+                is_subfolder: false,
+                read_only: true,
+                read_only_reason: "missing",
+                dirty: null,
+                threads: [{ id: "t-1", title: "Notifications", running: false }],
+              },
+              {
+                id: "wt-other",
+                path: "/workspace/Atlas-wt/unrelated",
+                name: "unrelated",
+                branch: "feat/unrelated",
+                detached: false,
+                head: "deadbee",
+                is_main: false,
+                is_subfolder: false,
+                read_only: true,
+                read_only_reason: "missing",
+                dirty: null,
+                threads: [],
+              },
+            ],
+          },
+          loading: false,
+          error: null,
+        },
+      },
+      levels: {},
+      repoLevels: {},
+      shown: {},
+    } as never);
+
+    vi.spyOn(api, "diff").mockResolvedValue([]);
+    vi.spyOn(api, "keybindings").mockResolvedValue({ rules: [], issues: [] } as never);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        if (String(input).endsWith("/api/threads/t-1/worktree/restore")) {
+          return new Response(JSON.stringify(PREVIEW), { status: 200 });
+        }
+        return new Response("[]", { status: 200 });
+      }),
+    );
+
+    const unrelatedTab = fileTabId({ kind: "worktree", projectId: "p-1", worktreeId: "wt-other" });
+    useUi.setState({
+      panelOpen: true,
+      panelTab: WORKTREE_TAB,
+      panelTabOrder: ["diff", WORKTREE_TAB, unrelatedTab],
+      panelTabsClosed: [],
+    });
+
+    render(
+      <PanelHost
+        thread={thread as never}
+        mode="docked"
+        closing={false}
+        moves={false}
+        maximized={false}
+        onToggleMaximize={() => undefined}
+        onReturn={() => undefined}
+      />,
+    );
+
+    expect(await screen.findByRole("region", { name: "Missing managed worktree" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Restore worktree" })).toBeVisible();
+    expect(screen.getAllByRole("tab", { name: "Worktree" })).toHaveLength(1);
+  });
+
+  it("PanelHost renders MissingWorktree for a thread file tab when the thread's managed worktree is missing", async () => {
+    const thread = {
+      id: "t-1",
+      project_id: "p-1",
+      cwd: PREVIEW.path,
+      engine: "claude",
+      worktree: { path: PREVIEW.path, branch: PREVIEW.branch, base: "main" },
+    };
+    useWorkspace.setState({
+      threads: { "t-1": thread as never },
+      projects: { data: [{ id: "p-1", name: "Atlas", is_git: true, trusted: true } as never], loading: false, error: null },
+    });
+    seedMissingExplorerWorktree();
+
+    vi.spyOn(api, "diff").mockResolvedValue([]);
+    vi.spyOn(api, "keybindings").mockResolvedValue({ rules: [], issues: [] } as never);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        if (String(input).endsWith("/api/threads/t-1/worktree/restore")) {
+          return new Response(JSON.stringify(PREVIEW), { status: 200 });
+        }
+        return new Response("[]", { status: 200 });
+      }),
+    );
+
+    const threadFileTab = fileTabId({ kind: "thread", path: "src/settings.ts" });
+    useUi.setState({
+      panelOpen: true,
+      panelTab: threadFileTab,
+      panelTabOrder: ["diff", threadFileTab],
+      panelTabsClosed: [],
+    });
+
+    render(
+      <PanelHost
+        thread={thread as never}
+        mode="docked"
+        closing={false}
+        moves={false}
+        maximized={false}
+        onToggleMaximize={() => undefined}
+        onReturn={() => undefined}
+      />,
+    );
+
+    expect(await screen.findByRole("region", { name: "Missing managed worktree" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Restore worktree" })).toBeVisible();
   });
 });

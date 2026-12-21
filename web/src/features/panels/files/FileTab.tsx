@@ -22,14 +22,19 @@ import { MissingWorktree } from "./restore/MissingWorktreeRestore";
 
 type ExplorerTarget = Extract<FileTarget, { kind: "explorer" }>;
 
-/** Whether the worktree the thread runs in is one Orbyn must not write to (locked), for a file named by a link or tab of the thread. */
-function useOwnWorktreeLocked(threadId: string): boolean {
-  const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? "");
+/** The worktree the thread runs in, if known by the explorer, for read-only/missing checks on a thread file tab. */
+function useOwnWorktree(threadId: string): ExplorerWorktree | undefined {
+  const thread = useWorkspace((state) => state.threads[threadId]);
+  const projectId = thread?.project_id ?? "";
   const kept = useExplorer((state) => state.worktrees[projectId]);
   useEffect(() => {
     if (projectId && !kept) void useExplorer.getState().loadWorktrees(projectId, { thread: threadId });
   }, [projectId, kept, threadId]);
-  return !!(kept?.data?.worktrees ?? []).some((one) => one.read_only && (one.threads ?? []).some((thread) => thread.id === threadId));
+  return (kept?.data?.worktrees ?? []).find(
+    (one) =>
+      (one.threads ?? []).some((entry) => entry.id === threadId) ||
+      (thread?.worktree != null && thread.worktree.path === one.path),
+  );
 }
 
 /**
@@ -42,7 +47,8 @@ function useOwnWorktreeLocked(threadId: string): boolean {
 function ThreadFile({ threadId, tabId, path, locked, repoName, primaryRepo, previewRepoId }: { threadId: string; tabId: FileTabId; path: string; locked?: boolean; repoName?: string; primaryRepo?: boolean; previewRepoId?: string }) {
   const cwd = useWorkspace((state) => state.threads[threadId]?.cwd);
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? "");
-  const own = useOwnWorktreeLocked(threadId);
+  const ownWorktree = useOwnWorktree(threadId);
+  const own = !!ownWorktree?.read_only;
   const reveal = useUi((state) => state.fileReveal);
   const consume = useUi((state) => state.consumeFileReveal);
   const revealFile = useUi((state) => state.revealFile);
@@ -69,6 +75,9 @@ function ThreadFile({ threadId, tabId, path, locked, repoName, primaryRepo, prev
     revealFile(owned, line, { threadId, cwd: cwd ?? "" }, owner);
     closeTab(tabId);
   }, [elsewhere, owner, owned, line, threadId, cwd, revealFile, closeTab, tabId]);
+  if (ownWorktree?.read_only_reason === "missing" && projectId) {
+    return <MissingWorktree target={{ kind: "worktree", projectId, worktreeId: ownWorktree.id }} threadId={threadId} />;
+  }
   if (elsewhere) return <Loading label="Opening file" rows={6} />;
   if (resolved.value?.checkout_path) {
     return <Viewer threadId={threadId} tabId={tabId} path={resolved.value.checkout_path} line={line} locked={locked ?? own} {...(repoName === undefined ? {} : { repoName })} {...(primaryRepo === true ? { primaryRepo: true } : {})} {...(previewRepoId === undefined ? {} : { previewRepoId })} />;
