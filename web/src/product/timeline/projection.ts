@@ -1,6 +1,7 @@
 import { applyBackgroundTaskEvent, parseToolHeartbeat, readStoppedTask } from "./backgroundTasks";
 import { botReviewNotice, matchesLegacyBotResultMessage, readBotResult, readCounterexampleComparison, readCounterexampleFinding } from "./botResult";
 import { compactedUsage, compactingActivity, compactionSettledNotice, isRunningCompactionActivity } from "./compaction";
+import { formatHandoffSummary, readContextHandoff } from "./handoff";
 import { readMcpAppMarker } from "./mcpAppBridge";
 import { readPiNotify } from "./piNotify";
 import { createFold, emptyLog, extendSeen, logMeta, mutableBackgroundTasks, mutableItems, mutableRuns, mutableSent, mutableTimeline, patch, put, removeItemByKey, type Fold, type LogMeta } from "./state/projectionState";
@@ -446,6 +447,12 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
         put(fold, { ...base, key: `notice:${wire.seq}`, kind: "notice", ...notice });
         if (event.name === "context.compacted") fold.usage = compactedUsage(event.value, fold.usage);
         log(notice.text, null, notice.tone === "error" ? "error" : "neutral");
+      } else if (event.name === "context.handoff") {
+        const handoff = readContextHandoff(event.value, base);
+        if (handoff) {
+          put(fold, handoff);
+          log("Context handoff", formatHandoffSummary(handoff));
+        }
       } else if (event.name === "usage") {
         fold.usage = event.value;
       } else if (event.name === "background.task.started" || event.name === "background.task.progress" || event.name === "background.task.ended") {

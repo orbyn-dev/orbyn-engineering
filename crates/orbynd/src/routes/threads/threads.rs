@@ -1,5 +1,6 @@
 //! Threads: create, read, change, move and delete, their messages and items, and the preparation of a thread's checkout.
 
+mod handoff;
 mod restore;
 
 use std::collections::VecDeque;
@@ -31,6 +32,7 @@ const SEARCH_KEEP_ALIVE: Duration = Duration::from_secs(15);
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .merge(handoff::routes())
         .merge(restore::routes())
         .route("/api/threads/{id}/project", post(move_thread))
         .route("/api/threads/{id}/adopt", post(adopt_scratch))

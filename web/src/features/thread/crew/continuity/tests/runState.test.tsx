@@ -189,7 +189,7 @@ describe("Order 5 S2 run state card", () => {
     expect(card).toHaveTextContent("37%");
     expect(card).not.toHaveTextContent("Prepared draft");
     expect(card).not.toHaveTextContent("Unknown");
-    expect(card).toHaveTextContent("No stop reason is recorded while running. Stop ends the active run; recorded changes, checks and receipts are kept.");
+    expect(card).toHaveTextContent("Running. Stop ends the active run and keeps recorded changes, checks and receipts.");
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(onStop).toHaveBeenCalledWith(expect.objectContaining({ bot_id: "build" }));
     fireEvent.click(screen.getByRole("button", { name: "Review changes" }));

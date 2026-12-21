@@ -45,10 +45,6 @@ impl Core {
     }
 
     pub fn crew_flow_run(&self, id: &str) -> Result<wire::FlowRunPage> {
-        self.crew_flow_run_original(id)
-    }
-
-    pub(crate) fn crew_flow_run_original(&self, id: &str) -> Result<wire::FlowRunPage> {
         self.crew_preview_only()?;
         Self::flow_run_from_store(&self.store, id)
     }

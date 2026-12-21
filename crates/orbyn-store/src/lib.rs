@@ -113,7 +113,20 @@ pub use runs::{
 pub use session_plan::receipt::SoloPlanStamp;
 pub use session_plan::session_plan_prerequisites;
 pub use threads::changes::{KeptChange, Snapshot};
-pub use threads::checkpoints::NativeSessionMove;
+pub use threads::checkpoints::budget::{
+    DEFAULT_HANDOFF_TOKEN_CAP, FALLBACK_MODEL_WINDOW_TOKENS, FILE_ATTACHMENT_TOKENS, HandoffBudget,
+    HandoffBudgetInput, HandoffBudgetOutcome, IMAGE_ATTACHMENT_TOKENS, MAX_HANDOFF_BYTES,
+    MAX_HANDOFF_TOKEN_CAP, MIN_HANDOFF_TOKEN_CAP, MIN_WORK_RESERVE_TOKENS, estimate_tokens,
+    handoff_budget, resolve_handoff_token_cap,
+};
+pub use threads::checkpoints::selector::{
+    COMMAND_OUTPUT_TAIL_CHARS, MAX_OMITTED_ITEM_IDS, SelectedHistory, extract_historical_items,
+    select_history,
+};
+pub use threads::checkpoints::{
+    DEFAULT_MAX_CHARS_PER_ITEM, NativeSessionMove, ThreadItemPage, ThreadSummaryOmissions,
+    format_omitted_recovery_hint,
+};
 pub use threads::core::delete_thread_in;
 pub use threads::lifecycle::{LifecycleRules, LimitStop, TickReport, default_settings};
 pub use threads::repos as thread_repos;

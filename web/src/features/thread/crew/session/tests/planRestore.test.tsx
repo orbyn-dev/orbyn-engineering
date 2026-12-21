@@ -112,4 +112,17 @@ describe("W3 crash-loop held state rendering", () => {
     expect(screen.getByRole("group", { name: "Recovery" })).toHaveTextContent("last durable progress: 12 of 20 audit rows written");
     expect(screen.queryAllByRole("button", { name: /resume/i })).toHaveLength(0);
   });
+
+  it("renders 'last activity not recorded' when a recovery row has no lastActivity", () => {
+    render(
+      <RecoverySection
+        rows={[{ botId: "b1", workerThreadId: null, name: "Builder", status: "Interrupted", taskTitle: "Audit", lastProgress: null, lastActivity: null, crashLoop: true }]}
+        goalState={null}
+        onOpenBot={() => {}}
+      />,
+    );
+    const recovery = screen.getByRole("group", { name: "Recovery" });
+    expect(recovery).toHaveTextContent("last durable progress: not recorded · last activity not recorded");
+    expect(recovery).not.toHaveTextContent("last activity Unknown");
+  });
 });

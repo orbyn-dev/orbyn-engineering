@@ -480,6 +480,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/threads/{id}/vcs/refs/switch"),
     ("POST", "/api/threads/import"),
     ("POST", "/api/threads/{id}/transcripts"),
+    ("POST", "/api/threads/{id}/handoff-pin"),
     ("PUT", "/api/attachments/{id}/source"),
     ("POST", "/api/issues/trackers/{tracker}/connect"),
     ("POST", "/api/issues/trackers/{tracker}/disconnect"),

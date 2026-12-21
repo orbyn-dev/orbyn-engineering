@@ -367,11 +367,6 @@ impl Core {
 
     /// Everything that waits for the person, across every crew: newest first, ties by id, at most 200.
     pub fn crew_needs_you(&self) -> Result<wire::NeedsYouList> {
-        self.crew_needs_you_original()
-    }
-
-    /// Original end-to-end needs-you read, kept intact as the independent fallback.
-    pub(crate) fn crew_needs_you_original(&self) -> Result<wire::NeedsYouList> {
         self.crew_preview_only()?;
         let items = self.needs_you_list()?;
         Ok(wire::NeedsYouList {

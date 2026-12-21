@@ -77,30 +77,56 @@ describe("BackgroundTasks shared pending stop", () => {
       .mockResolvedValueOnce(undefined);
 
     const first = render(<BackgroundTasks threadId="t-a" />);
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    const firstStop = screen.getByRole("button", { name: "Stop cargo test" });
+    expect(firstStop).toHaveTextContent("Stop");
+    fireEvent.click(firstStop);
     expect(stopSpy).toHaveBeenCalledTimes(1);
     expect(stopSpy).toHaveBeenCalledWith("t-a", "task-42");
-    expect(screen.getByRole("button", { name: "Stopping…" })).toBeDisabled();
+    const firstStopping = screen.getByRole("button", { name: "Stopping cargo test" });
+    expect(firstStopping).toBeDisabled();
+    expect(firstStopping).toHaveTextContent("Stopping…");
     first.unmount();
 
     // Another thread with the same taskId is not locked.
     const other = render(<BackgroundTasks threadId="t-b" />);
-    expect(screen.getByRole("button", { name: "Stop" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Stop cargo test" })).not.toBeDisabled();
     other.unmount();
 
     // Reopening Activity panel for t-a keeps Stop disabled and sends no duplicate request.
     render(<BackgroundTasks threadId="t-a" />);
-    const remounted = screen.getByRole("button", { name: "Stopping…" });
+    const remounted = screen.getByRole("button", { name: "Stopping cargo test" });
     expect(remounted).toBeDisabled();
     fireEvent.click(remounted);
     expect(stopSpy).toHaveBeenCalledTimes(1);
 
     await act(async () => { rejectFirst(new Error("stop failed")); });
-    const retry = screen.getByRole("button", { name: "Stop" });
+    const retry = screen.getByRole("button", { name: "Stop cargo test" });
     expect(retry).not.toBeDisabled();
 
     await act(async () => { fireEvent.click(retry); });
     expect(stopSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives each running task Stop button a per-task aria-label while keeping visible Stop text", () => {
+    seedThreadTasks({
+      "t-multi": {
+        "task-1": { ...runningTask("task-1"), command: "cargo test" },
+        "task-2": { ...runningTask("task-2"), command: "npm run build" },
+      },
+    });
+    vi.spyOn(panelsApi, "stopBackgroundTask").mockImplementation(() => new Promise<void>(() => {}));
+
+    render(<BackgroundTasks threadId="t-multi" />);
+    const stopCargo = screen.getByRole("button", { name: "Stop cargo test" });
+    const stopBuild = screen.getByRole("button", { name: "Stop npm run build" });
+    expect(stopCargo).toHaveTextContent("Stop");
+    expect(stopBuild).toHaveTextContent("Stop");
+
+    fireEvent.click(stopBuild);
+    const stoppingBuild = screen.getByRole("button", { name: "Stopping npm run build" });
+    expect(stoppingBuild).toBeDisabled();
+    expect(stoppingBuild).toHaveTextContent("Stopping…");
+    expect(screen.getByRole("button", { name: "Stop cargo test" })).not.toBeDisabled();
   });
 
   it("shares the jobStopKey lock between JobSection and BackgroundTasks in both directions", async () => {
@@ -130,16 +156,16 @@ describe("BackgroundTasks shared pending stop", () => {
     // 1) Stop from JobSection disables Stop in BackgroundTasks and prevents duplicate call.
     fireEvent.click(within(sessionList).getByRole("button", { name: "Stop" }));
     expect(sessionStopSpy).toHaveBeenCalledTimes(1);
-    const activityStopping = within(activitySection).getByRole("button", { name: "Stopping…" });
+    const activityStopping = within(activitySection).getByRole("button", { name: "Stopping cargo test" });
     expect(activityStopping).toBeDisabled();
     fireEvent.click(activityStopping);
     expect(panelStopSpy).not.toHaveBeenCalled();
 
     await act(async () => { resolveSessionStop(); });
-    expect(within(activitySection).getByRole("button", { name: "Stop" })).not.toBeDisabled();
+    expect(within(activitySection).getByRole("button", { name: "Stop cargo test" })).not.toBeDisabled();
 
     // 2) Stop from BackgroundTasks disables Stop in JobSection and prevents duplicate call.
-    fireEvent.click(within(activitySection).getByRole("button", { name: "Stop" }));
+    fireEvent.click(within(activitySection).getByRole("button", { name: "Stop cargo test" }));
     expect(panelStopSpy).toHaveBeenCalledTimes(1);
     const sessionStopping = within(sessionList).getByRole("button", { name: "Stopping…" });
     expect(sessionStopping).toBeDisabled();

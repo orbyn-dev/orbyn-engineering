@@ -4,6 +4,7 @@
 
 pub(crate) mod context_sources;
 pub(crate) mod link_scan;
+pub(crate) mod overflow_rotation;
 mod recovery_trigger;
 mod shape;
 
@@ -541,6 +542,42 @@ impl RunManager {
         tasks.retain(|t| !t.is_finished());
         tasks.push(handle);
     }
+
+    pub(super) fn is_channel_bot(&self, thread: &Thread) -> bool {
+        crate::agents::context_recovery::is_channel_bot_child(thread)
+            || self
+                .crew
+                .get()
+                .and_then(Weak::upgrade)
+                .is_some_and(|c| c.is_channel_bot_thread(&thread.id))
+    }
+
+    pub(super) async fn resolve_overflow_window(
+        &self,
+        thread: &Thread,
+        model_id: Option<&str>,
+    ) -> (Option<u64>, Option<u64>, Option<u64>) {
+        use crate::agents::context_recovery::{
+            effective_capacity, pick_model_window, read_occupancy_from_store,
+        };
+        let cat = self
+            .engines
+            .models(&thread.engine, false)
+            .await
+            .ok()
+            .and_then(|c| pick_model_window(&c.models, model_id));
+        let usage = self.store.usage(&thread.id).ok().flatten();
+        let wm = self
+            .store
+            .provider_session_watermark(&thread.id, &thread.engine)
+            .ok()
+            .flatten();
+        let win = effective_capacity(cat, usage.as_ref().and_then(|u| u.context_window))
+            .or_else(|| wm.as_ref().and_then(|w| w.last_max_tokens));
+        let used = read_occupancy_from_store(&self.store, &thread.id, usage.as_ref())
+            .or_else(|| wm.as_ref().and_then(|w| w.last_used_tokens));
+        (win, used, wm.and_then(|w| w.auto_compact_threshold))
+    }
 }
 
 mod admission;
@@ -552,6 +589,7 @@ mod masked_files;
 pub mod result;
 mod stops;
 mod turn;
+pub use turn::transition_policy;
 
 #[cfg(test)]
 mod never_asks_tests;

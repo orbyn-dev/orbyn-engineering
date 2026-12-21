@@ -518,6 +518,9 @@ impl PumpState {
             task.abort();
             let _ = task.await;
         }
+        if matches!(outcome, EngineOutcome::Completed) {
+            super::transition_policy::record_completed_watermark(&runs.store, thread, scope);
+        }
         if let Some(base) = stalled_base {
             runs.skills.forget_run(&scope.run_id);
             EngineOutcome::Failed(stall_failure_message(base, thread, &self.last_step).await)

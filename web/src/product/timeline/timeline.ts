@@ -101,6 +101,7 @@ const staysVisible = (item: ThreadItem): boolean => {
     case "counterexample_comparison":
     case "stopped":
     case "bot_result":
+    case "context_handoff":
       return true;
     case "message":
       return item.role === "user";

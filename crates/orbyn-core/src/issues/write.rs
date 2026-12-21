@@ -224,10 +224,6 @@ impl Core {
     /// Every thread's linked issues, oldest link first.
     pub fn issue_links(&self) -> Result<BTreeMap<String, Vec<IssueRef>>> {
         self.require_issues_enabled()?;
-        self.issue_links_original()
-    }
-
-    pub(crate) fn issue_links_original(&self) -> Result<BTreeMap<String, Vec<IssueRef>>> {
         self.store.issue_links()
     }
 

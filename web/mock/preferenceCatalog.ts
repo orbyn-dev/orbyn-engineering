@@ -10,6 +10,8 @@ export const preferenceCatalog: Record<string, JsonValue> = {
   enable_provider_update_checks: true,
   continue_threads_after_update: true,
   context_recovery_host_trigger: false,
+  context_handoff_token_cap: 16000,
+  context_handoff_auto_rotate: true,
   enable_agent_browser_access: true,
   preview_zoom: 1,
   preview_appearance: "system",
@@ -82,6 +84,8 @@ export const preferenceCatalog: Record<string, JsonValue> = {
 export const projectPreferenceKeys: ReadonlySet<string> = new Set([
   "continue_threads_after_update",
   "context_recovery_host_trigger",
+  "context_handoff_token_cap",
+  "context_handoff_auto_rotate",
   "enable_agent_browser_access",
   "enable_agent_device_access",
   "auto_settle_after_days",

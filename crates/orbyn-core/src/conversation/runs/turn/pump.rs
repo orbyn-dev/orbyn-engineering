@@ -259,6 +259,14 @@ impl RunManager {
                                 if let Err(error) = self.store.set_engine_session(&scope.run_id, &session) {
                                     tracing::warn!(%error, "could not store the engine session");
                                 } else {
+                                    if self.store.run_owns_engine(&scope.run_id).unwrap_or(false) {
+                                        super::transition_policy::record_session_watermark(
+                                            &self.store,
+                                            &thread.id,
+                                            &scope.engine,
+                                            &session,
+                                        );
+                                    }
                                     let current = crate::agents::context_recovery::current_generation(
                                         &self.store,
                                         &thread.id,

@@ -8,12 +8,17 @@
 //! role grants on cancellation.
 
 pub mod grants;
+pub mod guest_coordinator;
+pub mod guest_desktop;
+mod guest_types;
 pub mod lease_manager;
 mod lease_types;
 mod runtime;
 pub(crate) use runtime::WorkspacePermit;
 pub mod takeover;
 
+#[cfg(test)]
+mod guest_desktop_tests;
 #[cfg(test)]
 mod lease_regression_tests;
 #[cfg(test)]
@@ -31,6 +36,16 @@ use orbyn_contracts::{
     RoleWorkspaceStatus, TakeControlResponse, WorkspaceRole,
 };
 
+pub use guest_coordinator::{
+    AllocateGuestRequest, GuestAllocation, GuestControlError, GuestDesktopCoordinator,
+    GuestReleaseOutcome, GuestTakeoverLease, GuestTeardownReceipt, GuestViewToken,
+    MAX_GUEST_VIEW_TOKEN_TTL_MS,
+};
+pub use guest_desktop::{
+    GuestDesktopBackend, GuestDesktopError, GuestDesktopHandle, GuestDesktopPlatformSupport,
+    GuestDesktopSpec, GuestFrameSnapshot, GuestInputAction, GuestResourceLimits,
+    HostGuestDesktopBackend, HostGuestDesktopProbe,
+};
 pub use lease_manager::{
     AcquireWorkspaceLease, DEFAULT_MAX_CONCURRENT_LEASES, ReleaseReceipt, WorkerWorkspaceLease,
     WorkerWorkspaceLeaseManager, WorkspaceCapabilities, WorkspaceCapability, WorkspaceLeaseError,

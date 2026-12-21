@@ -1,9 +1,21 @@
 //! Checkpoints and the conversation handoff that carries a thread across engine
 //! sessions: rewinds, forks and engine switches all use it.
 
+/// Token-aware handoff budget calculation.
+pub(crate) mod budget;
+/// Typed AG-UI event extraction into normalized historical items.
+mod extract;
+pub mod fork_lineage;
 mod handoff;
-
+mod ledger;
+mod read_items;
+/// Priority-tiered history selection and rendering.
+pub(crate) mod selector;
 use orbyn_contracts::{AgUiEvent, Checkpoint, ModelSelection, Thread};
+pub use read_items::{
+    DEFAULT_MAX_CHARS_PER_ITEM, ThreadItemPage, ThreadSummaryOmissions,
+    format_omitted_recovery_hint,
+};
 use rusqlite::{OptionalExtension, Row, params};
 
 use crate::error::{CoreError, Result};
@@ -14,7 +26,6 @@ use crate::{
 
 /// The most conversation a handoff carries. Older text is dropped first.
 pub const HANDOFF_BUDGET_CHARS: usize = 16_000;
-
 fn checkpoint_row(row: &Row<'_>) -> rusqlite::Result<Checkpoint> {
     Ok(Checkpoint {
         run_id: row.get("run_id")?,
@@ -31,7 +42,6 @@ pub struct RepositoryCheckpoint {
     pub end: Option<String>,
     pub created_at: String,
 }
-
 fn repository_checkpoint_row(row: &Row<'_>) -> rusqlite::Result<RepositoryCheckpoint> {
     Ok(RepositoryCheckpoint {
         start: row.get("start_sha")?,
@@ -39,7 +49,6 @@ fn repository_checkpoint_row(row: &Row<'_>) -> rusqlite::Result<RepositoryCheckp
         created_at: row.get("created_at")?,
     })
 }
-
 /// What a native rollback updated when the engine moved the thread to a new session
 /// id/file (for example, Pi's fork-based rollback).
 pub struct NativeSessionMove<'a> {
@@ -47,7 +56,6 @@ pub struct NativeSessionMove<'a> {
     pub old_session: &'a str,
     pub new_session: &'a str,
 }
-
 impl Store {
     pub fn add_checkpoint(&self, thread_id: &str, run_id: &str, sha: &str) -> Result<()> {
         self.commit(|tx, _| {
@@ -561,11 +569,10 @@ impl Store {
     ) -> Result<Thread> {
         let id = new_id();
         let stamp = now();
-        let handoff = if engine_session.is_some() {
-            None
-        } else {
-            Some(self.handoff_text(&parent.id, through)?)
-        };
+        let handoff = engine_session
+            .is_none()
+            .then(|| self.handoff_text(&parent.id, through))
+            .transpose()?;
         let options = serde_json::to_string(&parent.options)?;
         let new = NewThread {
             project_id: parent.project_id.clone(),
@@ -631,7 +638,6 @@ impl Store {
         with_run_state(&conn, thread)
     }
 }
-
 #[cfg(test)]
 mod tests {
     use orbyn_contracts::{AgUiEvent, RunState};
@@ -653,24 +659,18 @@ mod tests {
             .unwrap();
         f.store.mark_starting(&r1.id).unwrap();
         f.store.mark_running(&r1.id).unwrap();
-        f.store
-            .append_run_event(
-                &r1.id,
-                &AgUiEvent::TextMessageStart {
-                    message_id: "m-t1".into(),
-                    role: "assistant".into(),
-                },
-            )
-            .unwrap();
-        f.store
-            .append_run_event(
-                &r1.id,
-                &AgUiEvent::TextMessageContent {
-                    message_id: "m-t1".into(),
-                    delta: "Task 1 review: found issue A.".into(),
-                },
-            )
-            .unwrap();
+        for ev in [
+            AgUiEvent::TextMessageStart {
+                message_id: "m-t1".into(),
+                role: "assistant".into(),
+            },
+            AgUiEvent::TextMessageContent {
+                message_id: "m-t1".into(),
+                delta: "Task 1 review: found issue A.".into(),
+            },
+        ] {
+            f.store.append_run_event(&r1.id, &ev).unwrap();
+        }
         f.store
             .finish_run(&r1.id, RunState::Completed, None)
             .unwrap();

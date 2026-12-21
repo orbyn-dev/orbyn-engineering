@@ -111,14 +111,6 @@ impl Core {
     }
 
     pub fn crew_maintenance_state(&self, project_id: &str) -> Result<CrewMaintenanceState> {
-        self.crew_maintenance_state_original(project_id)
-    }
-
-    /// Original end-to-end maintenance state read, kept intact as the independent fallback.
-    pub(crate) fn crew_maintenance_state_original(
-        &self,
-        project_id: &str,
-    ) -> Result<CrewMaintenanceState> {
         self.maintenance_access(project_id)?;
         let features = self.store.list_crew_feature_health(project_id)?;
         Ok(CrewMaintenanceState {
