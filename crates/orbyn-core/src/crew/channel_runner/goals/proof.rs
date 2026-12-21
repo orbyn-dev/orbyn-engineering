@@ -8,8 +8,8 @@ use orbyn_contracts::{AgUiEvent, CrewGoal, ProjectCrewProfile, Thread};
 use serde_json::Value;
 
 use super::policy_gate::{
-    is_disallowed_tester_tool, matches_check, verify_review_independence,
-    verify_review_task_independence,
+    in_checkout, is_disallowed_verifier_tool, is_shell_tool, matches_check,
+    verify_review_independence, verify_review_task_independence,
 };
 use crate::app::Core;
 use crate::crew::{channel_runner::ActiveChannelBotRun, goal::CrewGoalStore, tool::invalid};
@@ -38,10 +38,15 @@ pub(in crate::crew::channel_runner) struct GoalProof {
     cwd: String,
     baseline: String,
     failed: bool,
+    policy_violation: Option<&'static str>,
     calls: HashMap<String, ObservedCall>,
 }
 
 impl GoalProof {
+    pub(in crate::crew) fn kind(&self) -> &str {
+        &self.kind
+    }
+
     pub(in crate::crew::channel_runner) fn observe(&mut self, event: &AgUiEvent) {
         match event {
             AgUiEvent::ToolCallStart {
@@ -53,15 +58,16 @@ impl GoalProof {
                     return;
                 }
                 let name = tool_call_name.to_ascii_lowercase();
-                if self.kind == "check" && is_disallowed_tester_tool(&name) {
+                if matches!(self.kind.as_str(), "check" | "review")
+                    && is_disallowed_verifier_tool(&name)
+                {
+                    self.policy_violation =
+                        Some("Read-only verification role invoked a disallowed tool.");
                     self.failed = true;
                     return;
                 }
                 let call = self.calls.entry(tool_call_id.clone()).or_default();
-                call.shell = matches!(
-                    name.as_str(),
-                    "bash" | "command" | "shell" | "exec_command" | "execute" | "terminal"
-                );
+                call.shell |= is_shell_tool(&name);
             }
             AgUiEvent::ToolCallArgs {
                 tool_call_id,
@@ -141,6 +147,9 @@ impl GoalProof {
                 Err("The worker did not confirm completion. Inspect its result before retrying.")
             };
         }
+        if let Some(reason) = self.policy_violation {
+            return Err(reason);
+        }
         if self.failed {
             return Err(
                 "A tool failed during verification. Diagnose the failure and rerun the step.",
@@ -213,19 +222,6 @@ fn requests_changes(summary: &str) -> bool {
             || upper.contains("VERDICT: CHANGES REQUESTED")
             || upper.contains("VERDICT: REJECT")
     })
-}
-
-fn in_checkout(data: &Value, cwd: &str) -> bool {
-    let mut matched = false;
-    for key in ["cwd", "workdir", "working_directory"] {
-        if let Some(value) = data.get(key) {
-            if value.as_str().map(Path::new) != Some(Path::new(cwd)) {
-                return false;
-            }
-            matched = true;
-        }
-    }
-    matched
 }
 
 fn inspection_command(command: &str) -> Option<&str> {
@@ -690,6 +686,7 @@ impl Core {
             cwd: cwd.to_owned(),
             baseline: goal.baseline_head.clone(),
             failed: false,
+            policy_violation: None,
             calls: HashMap::new(),
         };
         self.crew

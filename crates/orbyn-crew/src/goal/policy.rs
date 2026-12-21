@@ -39,7 +39,7 @@ pub struct ReviewRequirement {
 }
 
 /// Per-role tool and model permissions for a goal step.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RoleToolPolicy {
     /// When true (e.g., Tester / Reviewer), write/edit/delivery tools are always denied.
     pub read_only: bool,
@@ -49,20 +49,9 @@ pub struct RoleToolPolicy {
     pub allowed_tools: Vec<String>,
     /// Optional permitted model allowlist (`model` or `provider:model`). Empty means unrestricted.
     pub permitted_models: Vec<String>,
-    /// Maximum repair reopens allowed per work step (defaults to [`MAX_REPAIR_ATTEMPTS`]).
-    pub max_repair_attempts: usize,
-}
-
-impl Default for RoleToolPolicy {
-    fn default() -> Self {
-        Self {
-            read_only: false,
-            allowed_check_commands: Vec::new(),
-            allowed_tools: Vec::new(),
-            permitted_models: Vec::new(),
-            max_repair_attempts: MAX_REPAIR_ATTEMPTS,
-        }
-    }
+    /// Maximum repair reopens allowed per work step (`None` defaults to [`MAX_REPAIR_ATTEMPTS`];
+    /// `Some(0)` forbids all repairs).
+    pub max_repair_attempts: Option<usize>,
 }
 
 impl RoleToolPolicy {
@@ -73,7 +62,7 @@ impl RoleToolPolicy {
             allowed_check_commands,
             allowed_tools: Vec::new(),
             permitted_models: Vec::new(),
-            max_repair_attempts: MAX_REPAIR_ATTEMPTS,
+            max_repair_attempts: None,
         }
     }
 
@@ -84,16 +73,12 @@ impl RoleToolPolicy {
             allowed_check_commands: Vec::new(),
             allowed_tools: Vec::new(),
             permitted_models: Vec::new(),
-            max_repair_attempts: MAX_REPAIR_ATTEMPTS,
+            max_repair_attempts: None,
         }
     }
 
     pub fn effective_max_repairs(&self) -> usize {
-        if self.max_repair_attempts == 0 {
-            MAX_REPAIR_ATTEMPTS
-        } else {
-            self.max_repair_attempts
-        }
+        self.max_repair_attempts.unwrap_or(MAX_REPAIR_ATTEMPTS)
     }
 }
 
@@ -251,21 +236,20 @@ pub fn evaluate_step_policy(ctx: &StepPolicyContext<'_>) -> StepPolicyDecision {
     let req = review_requirement(ctx.risk_tier);
     let authors = upstream_work_authors(ctx.goal, &step.id);
 
-    // Check roster for any eligible independent reviewer. If none exists, fail closed and
-    // escalate rather than downgrading review protection.
-    if !ctx.available_bots.is_empty() {
-        let has_independent_reviewer = ctx.available_bots.iter().any(|candidate| {
-            candidate.enabled
-                && candidate.role == CrewBotRole::Reviewer
-                && !authors.contains(candidate.id.as_str())
-                && model_permitted(candidate, &ctx.role_policy.permitted_models)
-        });
-        if !has_independent_reviewer {
-            return StepPolicyDecision::Escalate {
-                code: "no_independent_reviewer",
-                reason: "No eligible independent reviewer is available. Escalating instead of downgrading review protection.".into(),
-            };
-        }
+    // Fail closed: require at least one eligible independent reviewer in the roster.
+    // An empty roster or one containing only upstream work authors escalates instead of
+    // downgrading review protection.
+    let has_independent_reviewer = ctx.available_bots.iter().any(|candidate| {
+        candidate.enabled
+            && candidate.role == CrewBotRole::Reviewer
+            && !authors.contains(candidate.id.as_str())
+            && model_permitted(candidate, &ctx.role_policy.permitted_models)
+    });
+    if !has_independent_reviewer {
+        return StepPolicyDecision::Escalate {
+            code: "no_independent_reviewer",
+            reason: "No eligible independent reviewer is available. Escalating instead of downgrading review protection.".into(),
+        };
     }
 
     if req.exclude_work_authors && authors.contains(ctx.bot.id.as_str()) {
@@ -310,32 +294,54 @@ pub fn evaluate_step_policy(ctx: &StepPolicyContext<'_>) -> StepPolicyDecision {
     StepPolicyDecision::Allow { review: Some(req) }
 }
 
-/// Returns true if a tool name represents a mutating, write, edit, or delivery operation
-/// that a read-only Tester or Reviewer must never invoke.
-pub fn is_disallowed_read_only_tool(tool_name: &str) -> bool {
+/// Returns true if a tool name represents a shell command runner across supported engines.
+pub fn is_shell_tool_name(tool_name: &str) -> bool {
     let lower = tool_name.trim().to_ascii_lowercase();
     matches!(
         lower.as_str(),
-        "write"
-            | "write_file"
-            | "write_to_file"
-            | "create_file"
-            | "edit"
-            | "edit_file"
-            | "replace_file_content"
-            | "multi_replace_file_content"
-            | "apply_patch"
-            | "patch"
-            | "delete"
-            | "delete_file"
-            | "remove_file"
-            | "deliver"
-            | "git_push"
-            | "git_commit"
-            | "create_pr"
-            | "merge_pr"
-            | "crew_delegate"
+        "bash"
+            | "command"
+            | "shell"
+            | "exec_command"
+            | "execute"
+            | "terminal"
+            | "run_command"
+            | "shell_command"
     )
+}
+
+/// Explicit fail-closed allowlist of non-shell read-only inspection tools permitted for
+/// `Tester` and `Reviewer` roles. Any unlisted tool (including engine-variant editors such as
+/// `MultiEdit`, `str_replace_editor`, `notebook_edit`, `file_change`, etc.) is denied.
+pub fn is_allowed_read_only_tool(tool_name: &str) -> bool {
+    let lower = tool_name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "read"
+            | "read_file"
+            | "get_file"
+            | "view_file"
+            | "view_file_outline"
+            | "view_code_item"
+            | "glob"
+            | "grep"
+            | "grep_search"
+            | "find_by_name"
+            | "search"
+            | "ripgrep"
+            | "list_dir"
+            | "ls"
+            | "cat"
+            | "head"
+            | "tail"
+            | "stat"
+    )
+}
+
+/// Returns true if a non-shell tool is disallowed for a read-only `Tester` or `Reviewer`.
+/// Shell tools are validated separately via command allowlist / write inspection.
+pub fn is_disallowed_read_only_tool(tool_name: &str) -> bool {
+    !is_allowed_read_only_tool(tool_name) && !is_shell_tool_name(tool_name)
 }
 
 /// Strict check command matcher: exact match or single shell wrapper (`sh -c '<check>'`, etc.).
@@ -405,7 +411,7 @@ pub fn evaluate_role_tool_action(
             ),
         },
         ActionKind::Tool => {
-            if is_disallowed_read_only_tool(target) {
+            if !is_allowed_read_only_tool(target) {
                 return ToolPolicyDecision::DenyRole {
                     code: "read_only_tool_denied",
                     reason: format!("Read-only {step_kind} role cannot invoke tool '{target}'."),

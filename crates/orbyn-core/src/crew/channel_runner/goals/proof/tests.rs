@@ -11,6 +11,7 @@ fn proof(kind: &str) -> GoalProof {
         baseline: "base123".into(),
         checks: vec!["cargo test".into()],
         failed: false,
+        policy_violation: None,
         calls: Default::default(),
     }
 }
@@ -453,15 +454,29 @@ fn read_only_tester_proof_rejects_write_tools_and_unlisted_commands() {
     command(&mut with_write_tool, "cargo test", 0);
     with_write_tool.observe(&AgUiEvent::ToolCallStart {
         tool_call_id: "edit-1".into(),
-        tool_call_name: "edit_file".into(),
+        tool_call_name: "MultiEdit".into(),
     });
-    assert!(with_write_tool.verify("VERDICT: PASS").is_err());
+    assert_eq!(
+        with_write_tool.verify("VERDICT: PASS"),
+        Err("Read-only verification role invoked a disallowed tool.")
+    );
+
+    let mut review_with_edit = proof("review");
+    command(&mut review_with_edit, "git diff base123...HEAD", 0);
+    review_with_edit.observe(&AgUiEvent::ToolCallStart {
+        tool_call_id: "edit-2".into(),
+        tool_call_name: "str_replace_editor".into(),
+    });
+    assert_eq!(
+        review_with_edit.verify("VERDICT: APPROVE"),
+        Err("Read-only verification role invoked a disallowed tool.")
+    );
 
     let mut with_unlisted_cmd = proof("check");
     command(&mut with_unlisted_cmd, "cargo test", 0);
     with_unlisted_cmd.observe(&AgUiEvent::ToolCallStart {
         tool_call_id: "extra-cmd".into(),
-        tool_call_name: "command".into(),
+        tool_call_name: "run_command".into(),
     });
     with_unlisted_cmd.observe(&AgUiEvent::ToolCallArgs {
         tool_call_id: "extra-cmd".into(),

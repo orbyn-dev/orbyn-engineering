@@ -1,4 +1,7 @@
-use orbyn_contracts::ActionKind;
+use orbyn_contracts::{ActionKind, CrewBotRole};
+use orbyn_crew::goal::policy::{
+    RoleToolPolicy, ToolPolicyDecision, evaluate_role_tool_action, is_allowed_read_only_tool,
+};
 use serde_json::Value;
 
 use super::channel_lease::{
@@ -57,14 +60,20 @@ impl Core {
                 return Review::Deny(reason);
             }
         }
-        let (bot_role, active_owned_paths, persistent_bot_id) = {
+        let (bot_role, active_owned_paths, persistent_bot_id, active_goal_step_kind) = {
             let reg = self
                 .crew
                 .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(active) = reg.active_by_child.get(&scope.thread_id) {
-                (Some(active.role), active.owned_paths.clone(), None)
+                let goal_step_kind = reg.goal_step_kind(&active.task_id).map(str::to_owned);
+                (
+                    Some(active.role),
+                    active.owned_paths.clone(),
+                    None,
+                    goal_step_kind,
+                )
             } else {
                 let bot_id = reg
                     .persistent_child
@@ -76,7 +85,7 @@ impl Core {
                     .get(&scope.thread_id)
                     .cloned()
                     .unwrap_or_default();
-                (None, owned, bot_id)
+                (None, owned, bot_id, None)
             }
         };
         let profile = crate::crew::profile::ProjectCrewStore::new(self.store.clone())
@@ -91,15 +100,39 @@ impl Core {
                 .find(|b| b.id == bot_id)
                 .map(|b| b.role)
         });
-        // Read-only bot roles (`Reviewer`, `Researcher`) must never modify files directly, even
-        // under `AutoEdits` or `FullAccess` or when Autopilot is `Off`.
-        if ask.kind == ActionKind::FileChange
-            && resolved_role.is_some_and(crate::crew::channel_runner::is_read_only_bot_role)
+        let read_only_step_kind = match active_goal_step_kind.as_deref() {
+            Some("check") => Some("check"),
+            Some("review") => Some("review"),
+            _ => match resolved_role {
+                Some(CrewBotRole::Tester) => Some("check"),
+                Some(CrewBotRole::Reviewer) => Some("review"),
+                _ => None,
+            },
+        };
+        // Read-only bot roles (`Reviewer`, `Researcher`, `Tester`) must never modify files
+        // or invoke non-allowlisted tools, even under `AutoEdits`/`FullAccess` or Autopilot `Off`.
+        if read_only_step_kind.is_some()
+            || resolved_role.is_some_and(crate::crew::channel_runner::is_read_only_bot_role)
         {
-            return Review::Deny(format!(
-                "Read-only Crew bot ({:?}) cannot modify files.",
-                resolved_role.expect("checked is_some")
-            ));
+            if ask.kind == ActionKind::FileChange {
+                return Review::Deny(format!(
+                    "Read-only Crew bot ({:?}) cannot modify files.",
+                    resolved_role
+                ));
+            }
+            if ask.kind == ActionKind::Tool {
+                let tool_name = ask
+                    .detail
+                    .get("tool")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&ask.target)
+                    .trim();
+                if !is_allowed_read_only_tool(tool_name) {
+                    return Review::Deny(format!(
+                        "Read-only Crew bot cannot invoke tool '{tool_name}'."
+                    ));
+                }
+            }
         }
 
         let Some(worktree) = scope.write_scope.as_ref().map(|w| w.checkout.clone()) else {
@@ -136,6 +169,44 @@ impl Core {
                 refusal.rule,
                 refusal.detail.as_deref(),
             ));
+        }
+
+        // Runtime enforcement of read-only Tester (configured checks only) and Reviewer policies
+        // BEFORE tool/command execution. Hard protections above always win.
+        if let Some(step_kind) = read_only_step_kind {
+            let role_policy = if step_kind == "check" {
+                RoleToolPolicy::read_only_tester(check_commands.clone())
+            } else {
+                RoleToolPolicy::read_only_reviewer()
+            };
+            let policy_target = if ask.kind == ActionKind::Tool {
+                ask.detail
+                    .get("tool")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&ask.target)
+            } else {
+                &ask.target
+            };
+            match evaluate_role_tool_action(
+                step_kind,
+                &role_policy,
+                ask.kind,
+                policy_target,
+                &merged_paths,
+                &scene,
+                hard::account_refused,
+            ) {
+                ToolPolicyDecision::Allow => {}
+                ToolPolicyDecision::DenyHard(refusal) if refusal.id != "N3" => {
+                    return Review::Deny(denied_words(
+                        refusal.id,
+                        refusal.rule,
+                        refusal.detail.as_deref(),
+                    ));
+                }
+                ToolPolicyDecision::DenyHard(_) => {}
+                ToolPolicyDecision::DenyRole { reason, .. } => return Review::Deny(reason),
+            }
         }
 
         if ask.kind == ActionKind::FileChange {

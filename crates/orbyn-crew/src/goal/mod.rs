@@ -147,11 +147,6 @@ fn spent_budget(goal: &CrewGoal) -> Option<String> {
 }
 
 pub fn spent_budget_with(goal: &CrewGoal, max_repair_attempts: usize) -> Option<String> {
-    let repair_cap = if max_repair_attempts == 0 {
-        MAX_REPAIR_ATTEMPTS
-    } else {
-        max_repair_attempts
-    };
     for step in &goal.plan.steps {
         let unsuccessful = goal
             .attempts
@@ -171,10 +166,10 @@ pub fn spent_budget_with(goal: &CrewGoal, max_repair_attempts: usize) -> Option<
         if step.kind == "work"
             && passed(goal, &step.id)
             && needs_repair(goal, &step.id)
-            && repair_attempts(goal, &step.id) >= repair_cap
+            && repair_attempts(goal, &step.id) >= max_repair_attempts
         {
             return Some(format!(
-                "Step {} exhausted its limit of {repair_cap} repair attempts. Review the evidence before starting a new goal.",
+                "Step {} exhausted its limit of {max_repair_attempts} repair attempts. Review the evidence before starting a new goal.",
                 step.id
             ));
         }
@@ -245,12 +240,7 @@ pub fn claim_with_repair_limit(
             step.id
         )));
     }
-    let repair_cap = if max_repair_attempts == 0 {
-        MAX_REPAIR_ATTEMPTS
-    } else {
-        max_repair_attempts
-    };
-    if let Some(reason) = spent_budget_with(goal, repair_cap) {
+    if let Some(reason) = spent_budget_with(goal, max_repair_attempts) {
         return Err(busy(reason));
     }
     let affected = plan::affected(&goal.plan, &step.id);
@@ -271,9 +261,9 @@ pub fn claim_with_repair_limit(
                 "This step already passed. Continue with the next ready step.",
             ));
         }
-        if repair_attempts(goal, &step.id) >= repair_cap {
+        if repair_attempts(goal, &step.id) >= max_repair_attempts {
             return Err(busy(format!(
-                "Step {} exhausted its limit of {repair_cap} repair attempts. Review the evidence before starting a new goal.",
+                "Step {} exhausted its limit of {max_repair_attempts} repair attempts. Review the evidence before starting a new goal.",
                 step.id
             )));
         }
@@ -407,19 +397,38 @@ pub fn control(goal: &mut CrewGoal, action: &str, summary: Option<&str>) -> Resu
     Ok(())
 }
 
-/// A result belongs to its exact tested revision. Preserve history and invalidate only
-/// the affected gates and their dependents. Keep independent work available to the lead.
-pub fn invalidate_revision(goal: &mut CrewGoal, head: &str) -> Result<bool> {
+/// Shared helper for `invalidate_revision` and `invalidate_candidate_revision`:
+/// supersedes non-work gates (optionally scoped to steps downstream of `work_step_id`)
+/// whose evidence does not match `Verified HEAD <head>`, retiring any active CI wait.
+fn supersede_gates(goal: &mut CrewGoal, head: &str, work_step_id: Option<&str>) -> Result<bool> {
     if goal.state != "active" {
         return Err(busy("The goal is no longer active."));
     }
+    if let Some(work_id) = work_step_id
+        && !goal
+            .plan
+            .steps
+            .iter()
+            .any(|s| s.id == work_id && s.kind == "work")
+    {
+        return Err(invalid("Choose a work step from the current goal."));
+    }
     if !is_commit(head) {
-        return Err(invalid("Use the full commit ID for the current checkout."));
+        return Err(invalid(if work_step_id.is_some() {
+            "Use the full commit ID for the candidate revision."
+        } else {
+            "Use the full commit ID for the current checkout."
+        }));
     }
     let expected = format!("Verified HEAD {head}");
-    let mut affected = std::collections::BTreeSet::new();
+    let scope = work_step_id.map(|id| plan::affected(&goal.plan, id));
+    let mut affected = BTreeSet::new();
     for step in &goal.plan.steps {
+        let in_scope = scope
+            .as_ref()
+            .is_none_or(|downstream| downstream.contains(step.id.as_str()));
         if step.kind != "work"
+            && in_scope
             && goal.attempts.iter().any(|a| {
                 a.step_id == step.id
                     && a.state == "succeeded"
@@ -466,6 +475,12 @@ pub fn invalidate_revision(goal: &mut CrewGoal, head: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// A result belongs to its exact tested revision. Preserve history and invalidate only
+/// the affected gates and their dependents. Keep independent work available to the lead.
+pub fn invalidate_revision(goal: &mut CrewGoal, head: &str) -> Result<bool> {
+    supersede_gates(goal, head, None)
+}
+
 /// When a `"work"` step produces a new candidate revision after a `"review"` (or `"check"`)
 /// already passed, supersede downstream review/check/delivery gates that verified an older
 /// candidate so the new candidate must be re-reviewed before delivery.
@@ -474,71 +489,7 @@ pub fn invalidate_candidate_revision(
     work_step_id: &str,
     candidate_rev: &str,
 ) -> Result<bool> {
-    if goal.state != "active" {
-        return Err(busy("The goal is no longer active."));
-    }
-    if !goal
-        .plan
-        .steps
-        .iter()
-        .any(|s| s.id == work_step_id && s.kind == "work")
-    {
-        return Err(invalid("Choose a work step from the current goal."));
-    }
-    if !is_commit(candidate_rev) {
-        return Err(invalid(
-            "Use the full commit ID for the candidate revision.",
-        ));
-    }
-    let expected = format!("Verified HEAD {candidate_rev}");
-    let downstream = plan::affected(&goal.plan, work_step_id);
-    let mut affected = BTreeSet::new();
-    for step in &goal.plan.steps {
-        if step.id != work_step_id
-            && step.kind != "work"
-            && downstream.contains(step.id.as_str())
-            && goal.attempts.iter().any(|a| {
-                a.step_id == step.id
-                    && a.state == "succeeded"
-                    && a.superseded_at.is_none()
-                    && a.evidence.as_deref().and_then(|text| text.lines().next())
-                        != Some(expected.as_str())
-            })
-        {
-            affected.extend(plan::affected(&goal.plan, &step.id));
-        }
-    }
-    let stamp = now();
-    let mut changed = false;
-    for attempt in &mut goal.attempts {
-        if affected.contains(attempt.step_id.as_str()) && attempt.superseded_at.is_none() {
-            attempt.superseded_at = Some(stamp.clone());
-            changed = true;
-        }
-        if attempt.superseded_at.is_some()
-            && attempt.state == "running"
-            && attempt.bot_id == "chief"
-            && attempt
-                .evidence
-                .as_deref()
-                .is_some_and(|s| s.starts_with("Waiting for CI "))
-            && goal
-                .plan
-                .steps
-                .iter()
-                .any(|s| s.id == attempt.step_id && s.kind == "delivery")
-        {
-            attempt.state = "interrupted".into();
-            attempt.ended_at = Some(stamp.clone());
-            changed = true;
-        }
-    }
-    if !changed {
-        return Ok(false);
-    }
-    goal.updated_at = stamp;
-    settle_budget(goal);
-    Ok(true)
+    supersede_gates(goal, candidate_rev, Some(work_step_id))
 }
 
 /// Bind the immutable history to the engine selection used by the channel at launch.

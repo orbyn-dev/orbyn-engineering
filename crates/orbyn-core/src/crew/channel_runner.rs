@@ -245,6 +245,11 @@ impl ChannelRunRegistry {
         self.goal_proofs.remove(task);
     }
 
+    /// Returns the active goal step kind (`"work"`, `"check"`, `"review"`) for `task`, if any.
+    pub(in crate::crew) fn goal_step_kind(&self, task: &str) -> Option<&str> {
+        self.goal_proofs.get(task).map(|p| p.kind())
+    }
+
     pub(crate) fn load(store: &Arc<Store>) -> Self {
         let mut last_launch_turns = HashMap::new();
         match store.crew_channel_last_launch() {

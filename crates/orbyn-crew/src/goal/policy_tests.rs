@@ -169,6 +169,21 @@ fn absent_independent_reviewer_escalates_and_high_risk_prefers_distinct_model() 
     run(&mut g, "work-1", "w-1", &author, "succeeded", "DONE");
 
     let policy = RoleToolPolicy::read_only_reviewer();
+    let escalated_empty = evaluate_step_policy(&StepPolicyContext {
+        goal: &g,
+        step_id: "review-1",
+        risk_tier: StepRiskTier::Standard,
+        bot: &author,
+        available_bots: &[],
+        role_policy: &policy,
+    });
+    assert!(matches!(
+        escalated_empty,
+        StepPolicyDecision::Escalate {
+            code: "no_independent_reviewer",
+            ..
+        }
+    ));
     let only_author = [author.clone()];
     let escalated = evaluate_step_policy(&StepPolicyContext {
         goal: &g,
@@ -320,7 +335,7 @@ fn read_only_tester_tool_policy_model_allowlist_and_hard_protection_precedence()
         ],
         allowed_tools: vec![],
         permitted_models: vec!["codex:gpt-5.4".into()],
-        max_repair_attempts: MAX_REPAIR_ATTEMPTS,
+        max_repair_attempts: None,
     };
     let eval = |kind: ActionKind, target: &str| {
         evaluate_role_tool_action("check", &policy, kind, target, &[], &scene, |_, _, _| false)
@@ -351,7 +366,20 @@ fn read_only_tester_tool_policy_model_allowlist_and_hard_protection_precedence()
             ..
         }
     ));
-    for tool in ["write_file", "edit_file", "apply_patch", "deliver"] {
+    assert_eq!(
+        eval(ActionKind::Tool, "read_file"),
+        ToolPolicyDecision::Allow
+    );
+    for tool in [
+        "write_file",
+        "edit_file",
+        "apply_patch",
+        "deliver",
+        "MultiEdit",
+        "str_replace_editor",
+        "notebook_edit",
+        "file_change",
+    ] {
         assert!(matches!(
             eval(ActionKind::Tool, tool),
             ToolPolicyDecision::DenyRole {
@@ -386,6 +414,31 @@ fn read_only_tester_tool_policy_model_allowlist_and_hard_protection_precedence()
         step_eval(&bad_bot),
         StepPolicyDecision::Deny {
             code: "model_not_permitted",
+            ..
+        }
+    ));
+
+    // Some(0) forbids even the first repair reopen.
+    let mut g_zero = new_delivery_goal();
+    let builder = bot("b-0", CrewBotRole::default(), "codex", "gpt-5.4");
+    let tester = bot("t-0", CrewBotRole::Tester, "codex", "gpt-5.4");
+    run(&mut g_zero, "work-1", "w-0", &builder, "succeeded", "DONE");
+    run(&mut g_zero, "check-1", "c-0", &tester, "failed", "boom");
+    let zero_policy = RoleToolPolicy {
+        max_repair_attempts: Some(0),
+        ..RoleToolPolicy::default()
+    };
+    assert!(matches!(
+        evaluate_step_policy(&StepPolicyContext {
+            goal: &g_zero,
+            step_id: "work-1",
+            risk_tier: StepRiskTier::Standard,
+            bot: &builder,
+            available_bots: &[],
+            role_policy: &zero_policy,
+        }),
+        StepPolicyDecision::Deny {
+            code: "repair_budget_exhausted",
             ..
         }
     ));
