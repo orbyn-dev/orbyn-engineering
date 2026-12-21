@@ -110,6 +110,7 @@
   font-size: var(--text-meta);
 }
 .task-last[data-tone="fail"] {
+  flex-wrap: nowrap;
   color: var(--color-danger);
 }
 .task-actions {

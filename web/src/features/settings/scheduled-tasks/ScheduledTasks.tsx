@@ -9,7 +9,7 @@ import type { ScheduledTask, WebhookFilter } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
 import { relativeTime } from "../../../lib/format";
 import { cadence, offsetLabel } from "./scheduleTime";
-import { taskTone, WEEKDAYS } from "../../../product/tasks/taskSchedule";
+import { taskStatus, WEEKDAYS } from "../../../product/tasks/taskSchedule";
 import { useTaskList } from "./manualRuns";
 import { ScheduleList, ScheduleScope } from "./ScheduleScope";
 import { useConnectionKind } from "../../../product/state/connection";
@@ -437,17 +437,15 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
 }
 /** Where the last firing ended: nothing yet, running or started, or the reason it failed. */
 function LastRun({ task }: { task: ScheduledTask }) {
-  const tone = taskTone(task);
+  const { tone, text } = taskStatus(task);
   if (tone === "idle") return <span className="task-last">—</span>;
   const when = task.last_run_at ? relativeTime(task.last_run_at) : "";
-  if (task.last_status.startsWith("skipped: ")) {
-    return <span className="task-last">Skipped · {task.last_status.slice("skipped: ".length)}</span>;
-  }
+  if (tone === "neutral") return <span className="task-last">{text}</span>;
   if (tone === "fail") {
     return (
       <span className="task-last" data-tone="fail">
         <X size={12} aria-hidden />
-        Failed · {task.last_status}
+        {text}
       </span>
     );
   }
