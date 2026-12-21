@@ -126,7 +126,7 @@ export function CodeQuitGuard() {
           onClick={() => void resume()}>{edits ? "Discard edits and reconnect" : "Retry"}</Button> : null}
       </>}>
       {edits ? <>
-        <p>The service stopped. Copy your changes before reconnecting. These files are still open in this window.</p>
+        <p>The service stopped. Copy any unsaved changes from the open files below before reconnecting.</p>
         {reconnect.changes.map(({ session, doc }, index) => (
           <details key={index} className="code-recover">
             <summary>{doc.file.path} · {projects?.find(row => row.id === session.root.projectId)?.name ?? session.root.projectId} · {session.root.worktreeId}</summary>

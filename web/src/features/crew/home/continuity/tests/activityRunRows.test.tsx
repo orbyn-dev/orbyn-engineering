@@ -47,9 +47,9 @@ describe("Order 5 S2 PR C run rows model", () => {
   it("maps stopped human, live and generic closures without inventing a cause", () => {
     const human = buildActivityRunRows("p-app", [input({ workers: [worker({ group: "waiting", status_label: "Stopped", stop_code: "stopped_by_you" })] })])[0]!;
     expect(human).toMatchObject({ kind: "stopped", title: "Builder stopped" });
-    expect(human.meta).toBe("Stopped · Stopped by you · Stop ended the active run · recorded changes, checks and receipts kept");
+    expect(human.meta).toBe("Stopped by you · recorded changes, checks and receipts kept");
     const live = buildActivityRunRows("p-app", [input({ workers: [worker({ group: "waiting", status_label: "Stopped", stop_code: "stopped" })], liveBotIds: ["build"] })])[0]!;
-    expect(live.meta).toContain("Stopped · Stopped by you");
+    expect(live.meta).toContain("Stopped by you");
     const generic = buildActivityRunRows("p-app", [input({ workers: [worker({ group: "waiting", status_label: "Stopped", stop_code: "stopped" })] })])[0]!;
     expect(generic.meta).not.toContain("Stopped by you");
     expect(generic.meta).toContain("recorded changes, checks and receipts kept");
@@ -78,7 +78,7 @@ describe("Order 5 S2 PR C run rows model", () => {
 
   it("maps a live direct human stop (P0 stopped + liveBotIds) to the human row", () => {
     const live = buildActivityRunRows("p-app", [input({ workers: [worker({ group: "settled", status_label: "Stopped", stop_code: "stopped" })], liveBotIds: ["build"] })])[0]!;
-    expect(live.meta).toContain("Stopped · Stopped by you · Stop ended the active run · recorded changes, checks and receipts kept");
+    expect(live.meta).toContain("Stopped by you · recorded changes, checks and receipts kept");
     const stale = buildActivityRunRows("p-app", [input({ workers: [worker({ group: "settled", status_label: "Stopped", stop_code: "stopped" })], liveBotIds: [] })])[0]!;
     expect(stale.meta).not.toContain("Stopped by you");
   });
@@ -113,7 +113,7 @@ describe("Order 5 S2 PR C run rows model", () => {
     expect(rows.map((row) => row.kind)).toEqual(["turn-budget", "fallback", "stopped"]);
     expect(rows[0]!.meta).toContain("Finite fallback · 20 turns");
     expect(rows[1]).toMatchObject({ title: "Builder running as Finite fallback" });
-    expect(rows[2]!.meta).toContain("Stopped · Stopped by you");
+    expect(rows[2]!.meta).toContain("Stopped by you");
     const pausedOnly = buildActivityRunRows("p-app", [input({
       policy: fallbackPolicy,
       workers: [worker({ bot_id: "qa", bot_name: "Tester", group: "waiting", status_label: "Paused", stop_code: "turn_budget", turns_used: 20, policy: fallbackPolicy })],
@@ -130,7 +130,7 @@ describe("Order 5 S2 PR C run rows model", () => {
     const liveIds = liveBotIdsFromItems(items, liveHumanStopOf);
     expect(liveIds).toEqual({ "t-1": ["build"] });
     const rows = buildActivityRunRows("p-app", [input({ threadTitle: "Tool calls, running", workers: [worker({ group: "settled", status_label: "Stopped", stop_code: "stopped" })], liveBotIds: liveIds["t-1"] })]);
-    expect(rows[0]!.meta).toContain("Stopped · Stopped by you · Stop ended the active run");
+    expect(rows[0]!.meta).toContain("Stopped by you · recorded changes, checks and receipts kept");
     expect(rows[0]!.meta).toContain("Tool calls, running");
     // Clearing through the shared store is visible to the same readers (no second store).
     clearLiveHumanStopsForTest();
@@ -254,7 +254,7 @@ describe("Order 5 S2 PR C bounded run-row reads", () => {
     const { result } = renderHook(() => useActivityRunRows("p-app", ["t-1"], { "t-1": "Login flow" }, { "t-1": ["build"] }, {}, true));
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(result.current).toHaveLength(1);
-    expect(result.current[0]!.meta).toContain("Stopped · Stopped by you");
+    expect(result.current[0]!.meta).toContain("Stopped by you");
     expect(result.current[0]!.meta).toContain("Login flow");
   });
 

@@ -484,7 +484,7 @@ export function backgroundItems(runs: { crew: BackgroundCrew; runs: BackgroundRu
           cost: daily
             ? reason
             : run.stop_reason === "budget"
-              ? "The run stopped at its budget. The budget cannot be changed; turn the crew off, or create a new crew with a bigger budget."
+              ? "Budget limit reached (fixed at creation). Turn this crew off or create a new one with a higher budget."
               : (reason || "A command is held for your approval before the run can go on."),
           // The next step of a daily stop is to wait; the time is the one the sentence carries, never one made up here.
           hint: daily
@@ -528,8 +528,8 @@ export function watchItems(read: { items: NeedsYouItem[]; names: Record<string, 
         ? `Watch · ${name} · turned failing ${whenLong(item.since)}`
         : `Watch · ${name} · ${streak ? `${streak} checks in a row · one row since` : "one row since"} ${whenLong(item.since)}`,
       cost: failing
-        ? `${reason} This is raised once for this change and is meant not to repeat while the check keeps failing. It resolves itself when a check passes.`
-        : `${reason} One row for the whole stretch: it is updated at each later check, not repeated, and it resolves itself when a check passes.`,
+        ? `${reason} Raised once for this change; clears automatically when a check passes.`
+        : `${reason} Updates in place on later checks; clears automatically when a check passes.`,
       since: time(item.since),
       ...shared(item),
       actions: [{ key: "open" as const, label: "Open", primary: true }],

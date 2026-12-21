@@ -154,7 +154,7 @@ describe("HarnessStatusStrip & resolveHarnessStatus", () => {
     const strip = screen.getByRole("region", { name: "Orbyn Harness status" });
     expect(within(strip).getByText("Disabled")).toBeInTheDocument();
     expect(within(strip).getByRole("alert")).toHaveTextContent(
-      /Orbyn Harness is disabled\. Existing conversation history remains readable without converting this thread/i,
+      /Orbyn Harness is disabled\. History stays readable without converting this thread; re-enable it or switch engines to send new turns\./i,
     );
   });
 
