@@ -552,6 +552,7 @@ mod masked_files;
 pub mod result;
 mod stops;
 mod turn;
+pub use turn::transition_policy;
 
 #[cfg(test)]
 mod never_asks_tests;

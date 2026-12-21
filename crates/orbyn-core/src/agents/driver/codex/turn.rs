@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::audio::build_turn_input;
+use super::audio::{build_turn_input, developer_instructions};
 use super::background::{Background, FOLLOW_UP_GRACE, idle_limit, limit};
 use super::events::{TurnMapper, parse_goal};
 use super::protocol::{
@@ -339,11 +339,7 @@ pub(super) fn thread_params(spec: &RunSpec, sandbox: &str) -> Value {
         "sandbox": sandbox_mode(spec, sandbox),
         "config": thread_config(spec),
     });
-    params["developerInstructions"] = json!(if spec.context.is_empty() {
-        CONNECTOR_NOTE.to_owned()
-    } else {
-        format!("{}\n{CONNECTOR_NOTE}", spec.context)
-    });
+    params["developerInstructions"] = json!(developer_instructions(spec, CONNECTOR_NOTE));
     if let Some(model) = &spec.model {
         params["model"] = json!(model);
     }

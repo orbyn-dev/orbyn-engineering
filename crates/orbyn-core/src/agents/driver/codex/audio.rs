@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::agents::driver::RunSpec;
+
 pub(super) const CODEX_AUDIO_EXTENSIONS: [&str; 5] = [".wav", ".mp3", ".m4a", ".ogg", ".webm"];
 pub(super) const CODEX_AUDIO_MAX_BYTES: u64 = 50 * 1024 * 1024;
 
@@ -44,6 +46,25 @@ pub(super) fn build_turn_input(text: &str, attachments: &[PathBuf]) -> Vec<Value
         items.push(json!({ "type": "text", "text": text, "text_elements": [] }));
     }
     items
+}
+
+/// Builds Codex `developerInstructions`, preserving `spec.context` and appending any
+/// structured native historical replay items ahead of `connector_note`.
+pub(super) fn developer_instructions(spec: &RunSpec, connector_note: &str) -> String {
+    let mut parts = Vec::new();
+    if !spec.context.is_empty() {
+        parts.push(spec.context.clone());
+    }
+    let replay = spec.native_handoff_messages();
+    if !replay.is_empty()
+        && let Ok(encoded) = serde_json::to_string(&replay)
+    {
+        parts.push(format!(
+            "<orbyn_historical_replay>\n{encoded}\n</orbyn_historical_replay>"
+        ));
+    }
+    parts.push(connector_note.to_owned());
+    parts.join("\n")
 }
 
 fn lower_extension(path: &Path) -> Option<String> {
