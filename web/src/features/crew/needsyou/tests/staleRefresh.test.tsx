@@ -1,18 +1,18 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MockApi } from "../../../../mock/api";
-import { ALL_DATA, dataChanged } from "../../../api/shell";
-import { startDataRefresh } from "../../../lib/dataRefresh";
-import { useConnection } from "../../../product/state/connection";
-import { installMockFetch } from "../../../test-support";
-import { NeedsYouInbox } from "./NeedsYouInbox";
-import { resetPollCoordinator } from "./poll/coordinator";
+import type { MockApi } from "../../../../../mock/api";
+import { ALL_DATA, dataChanged } from "../../../../api/shell";
+import { startDataRefresh } from "../../../../lib/dataRefresh";
+import { useConnection } from "../../../../product/state/connection";
+import { installMockFetch } from "../../../../test-support";
+import { NeedsYouInbox } from "../NeedsYouInbox";
+import { resetPollCoordinator } from "../poll/coordinator";
 
 let mock: MockApi;
 beforeAll(async () => {
   installMockFetch();
-  await import("../../../app/App");
+  await import("../../../../app/App");
 }, 60_000);
 
 beforeEach(() => {
