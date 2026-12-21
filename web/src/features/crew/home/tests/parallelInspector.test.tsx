@@ -158,7 +158,24 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("Parallel run inspector (#4286)", () => {
-  it("strictly separates all 6 states and never returns Verified when evidence is missing, empty, or unknown", () => {
+  it("does not claim a writer receipt verified the work before the dependent review", async () => {
+    const goal = sixStateGoal();
+    const writer = goal.attempts.find((a) => a.task_id === "att-u2-2")!;
+    Object.assign(writer, { state: "succeeded", ended_at: goal.updated_at, evidence: "Patch saved" });
+    vi.spyOn(channel, "getThreadBots").mockResolvedValue({ thread_id: thread.id, state: "dispatched", bots: [], goal });
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    const task = await screen.findByRole("button", { name: /Edit settings/ });
+    expect(task).not.toHaveTextContent("Verified");
+    expect(task).toHaveTextContent("Complete");
+    expect(summarizeGoalParallelism(goal).stateCounts.verified).toBe(1); // QA only
+    const attempts = document.querySelector(".cg-disc")!;
+    expect(attempts.querySelector('[data-evidence-state="complete"]')).toHaveTextContent("Complete");
+    expect(attempts.querySelectorAll('[data-evidence-state="verified"]')).toHaveLength(1);
+    expect(attempts.querySelector('[data-evidence-state="unknown"]')).toHaveTextContent("Unknown evidence");
+    expect(screen.getByRole("region", { name: "Task evidence" })).not.toHaveTextContent("Verified");
+  });
+
+  it("separates completion from verification and never returns Verified when evidence is missing, empty, or unknown", () => {
     expect(hasRecordedEvidence(undefined)).toBe(false);
     expect(hasRecordedEvidence(null)).toBe(false);
     expect(hasRecordedEvidence("   ")).toBe(false);
@@ -170,7 +187,7 @@ describe("Parallel run inspector (#4286)", () => {
     expect(classifyParallelState({ state: "running" })).toBe("executing");
     expect(classifyParallelState({ state: "queued", waitingOnCount: 1 })).toBe("waiting");
     expect(classifyParallelState({ state: "failed" })).toBe("failed");
-    expect(classifyParallelState({ state: "succeeded", evidence: "3 checks passed" })).toBe("verified");
+    expect(classifyParallelState({ kind: "check", state: "succeeded", evidence: "3 checks passed" })).toBe("verified");
     expect(classifyParallelState({ state: "succeeded", evidence: null })).toBe("unknown");
     expect(classifyParallelState({ state: "succeeded", evidence: "" })).toBe("unknown");
     expect(classifyParallelState({ state: "succeeded", evidence: "Unknown" })).toBe("unknown");
@@ -181,6 +198,7 @@ describe("Parallel run inspector (#4286)", () => {
       executing: "Executing",
       waiting: "Waiting",
       failed: "Failed",
+      complete: "Complete",
       verified: "Verified",
       unknown: "Unknown evidence",
     });
@@ -208,6 +226,7 @@ describe("Parallel run inspector (#4286)", () => {
       waiting: 2,
       queued: 1,
       failed: 1,
+      complete: 0,
       verified: 1,
       unknown: 1,
     });

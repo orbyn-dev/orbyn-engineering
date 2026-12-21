@@ -141,6 +141,7 @@ function TaskDetail({
   const detail = taskDetailModel(task, tasks, goal, goalAcceptance);
   const reading = detail.verification;
   const unitState = taskParallelState(task);
+  const unitLabel = PARALLEL_UNIT_LABELS[unitState];
   const missingVerifiedEvidence = task.verification === "verified" && unitState !== "verified";
   const progress = sessionDurableProgressOf(task.progress);
   const progressCopy = progress ? durableProgressCopy(progress) : null;
@@ -157,13 +158,18 @@ function TaskDetail({
       }}
     >
       <div className="crew-sp-task-meta">
-        <span className={"crew-sp-pill " + TONE_DOT[detail.stateTone]}>{detail.stateLabel}</span>
-        <span className="crew-sp-pstate" data-parallel-state={unitState}>
-          {PARALLEL_UNIT_LABELS[unitState]}
+        <span
+          className={"crew-sp-pill " + TONE_DOT[detail.stateTone]}
+          data-parallel-state={unitLabel === detail.stateLabel ? unitState : undefined}
+        >
+          {detail.stateLabel}
         </span>
-        {!missingVerifiedEvidence ? (
+        {unitLabel !== detail.stateLabel && (
+          <span className="crew-sp-pstate" data-parallel-state={unitState}>{unitLabel}</span>
+        )}
+        {!missingVerifiedEvidence && reading.label !== detail.stateLabel && reading.label !== unitLabel && (
           <span className={"crew-sp-pill " + TONE_DOT[reading.tone]}>{reading.label}</span>
-        ) : null}
+        )}
         {detail.gitCandidate ? <span className="crew-sp-chip">Git candidate {detail.gitCandidate}</span> : null}
       </div>
       {missingVerifiedEvidence ? (

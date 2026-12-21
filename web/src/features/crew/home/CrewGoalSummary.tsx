@@ -12,6 +12,7 @@ const STATE_ORDER: readonly ParallelUnitState[] = [
   "waiting",
   "queued",
   "failed",
+  "complete",
   "verified",
   "unknown",
 ];
@@ -199,7 +200,7 @@ export function CrewGoalSummary({ goal }: { goal: CrewGoal }) {
                       <span
                         className="cg-state-pill"
                         data-parallel-state={group.primary.parallelState}
-                        data-evidence-state={group.primary.hasEvidence ? "verified" : "unknown"}
+                        data-evidence-state={group.primary.parallelState}
                       >
                         {group.primary.parallelStateLabel}
                       </span>
@@ -251,7 +252,7 @@ export function CrewGoalSummary({ goal }: { goal: CrewGoal }) {
                           <span
                             className="cg-state-pill"
                             data-parallel-state={item.parallelState}
-                            data-evidence-state={item.hasEvidence ? "verified" : "unknown"}
+                            data-evidence-state={item.parallelState}
                           >
                             {item.parallelStateLabel}
                           </span>

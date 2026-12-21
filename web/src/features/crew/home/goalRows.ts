@@ -7,6 +7,7 @@ export type ParallelUnitState =
   | "executing"
   | "waiting"
   | "failed"
+  | "complete"
   | "verified"
   | "unknown";
 
@@ -15,6 +16,7 @@ export const PARALLEL_UNIT_LABELS: Readonly<Record<ParallelUnitState, string>> =
   executing: "Executing",
   waiting: "Waiting",
   failed: "Failed",
+  complete: "Complete",
   verified: "Verified",
   unknown: "Unknown evidence",
 };
@@ -45,8 +47,8 @@ export function hasRecordedEvidence(evidence: string | null | undefined): boolea
 }
 
 /**
- * Classifies a step/attempt/task into one of the 6 canonical parallel-run states:
- * Queued, Executing, Waiting, Failed, Verified, or Unknown evidence.
+ * A successful writer receipt proves completion. Only a passing check, review or
+ * explicit service verdict can establish verification.
  * Never returns "verified" when recorded evidence is missing, empty, or unknown.
  */
 export function classifyParallelState(input: {
@@ -55,6 +57,7 @@ export function classifyParallelState(input: {
   evidence?: string | null;
   superseded?: boolean;
   verification?: string | null;
+  kind?: string;
 }): ParallelUnitState {
   if (input.superseded) return "unknown";
   const state = (input.state ?? "").trim().toLowerCase();
@@ -70,9 +73,10 @@ export function classifyParallelState(input: {
   if (state === "succeeded" || state === "completed") {
     if (verification === "failed") return "failed";
     if (verification === "pending" || verification === "stale") return "waiting";
-    if (verification === "unknown") return "unknown";
-    if (hasRecordedEvidence(input.evidence)) return "verified";
-    return "unknown";
+    if (verification === "unknown" || !hasRecordedEvidence(input.evidence)) return "unknown";
+    if (verification === "verified") return "verified";
+    if (verification) return verification === "not_required" ? "complete" : "unknown";
+    return input.kind === "check" || input.kind === "review" ? "verified" : "complete";
   }
   return "unknown";
 }
