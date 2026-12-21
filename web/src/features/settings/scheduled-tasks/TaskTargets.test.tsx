@@ -5,6 +5,7 @@ import * as fixtures from "../../../../mock/fixtures";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import * as settingsApi from "../api";
 import { ScheduledTasksSection } from "./ScheduledTasks";
 import { TaskView } from "./TaskView";
 
@@ -87,3 +88,25 @@ it("labels a task's no_approvals permission mode in its facts", () => {
   render(<TaskView task={task} onBack={() => undefined} onEdit={() => undefined} />);
   expect(screen.getByText("No approvals")).toBeVisible();
 });
+
+it.each([undefined, { kind: "branch_changed" }, { kind: "branch_changed", branch: "release/stable" }] as const)(
+  "retains the saved prerequisite %j when renaming a schedule",
+  async (prerequisite) => {
+    ready();
+    installMockFetch();
+    const task = fixtures.scheduledTasks().find((entry) => entry.id === "task-review")!;
+    vi.spyOn(settingsApi, "listScheduledTasks").mockResolvedValueOnce([{ ...task, prerequisite }]);
+    window.location.hash = "#/tasks?task=task-review&edit=1";
+    const user = userEvent.setup();
+    render(<ScheduledTasksSection />);
+    const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
+    await user.type(within(dialog).getByLabelText("Name"), " updated");
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    const edits = vi.mocked(fetch).mock.calls.filter(([url, init]) =>
+      String(url) === "/api/tasks/task-review" && init?.method === "PUT");
+    expect(edits).toHaveLength(1);
+    const body = JSON.parse(String(edits[0]![1]?.body));
+    expect(body.name).toBe(task.name + " updated");
+    expect(body.prerequisite).toEqual(prerequisite);
+  },
+);
