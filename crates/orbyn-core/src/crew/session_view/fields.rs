@@ -99,6 +99,7 @@ pub(super) fn annotate_workers(
     goal: Option<&CrewGoal>,
     task_workers: &BTreeMap<String, String>,
     events_by_thread: &BTreeMap<String, Vec<ThreadEvent>>,
+    project_id: &str,
     parent_cwd: &str,
 ) {
     let verified = goal.map(verified_candidates).unwrap_or_default();
@@ -176,7 +177,13 @@ pub(super) fn annotate_workers(
                 }
             }
         }
-        if worker.workspace.is_none() {
+        if let Some(active_lease) = core
+            .crew
+            .workspace_leases
+            .active_for_worker(project_id, &worker.bot_id)
+        {
+            worker.workspace = Some(active_lease);
+        } else if worker.workspace.is_none() {
             worker.workspace = worker_workspace_lease(core, worker, parent_cwd);
         } else if let (Some(lease), Some(attempt_num)) =
             (worker.workspace.as_mut(), worker.attempt_number)
