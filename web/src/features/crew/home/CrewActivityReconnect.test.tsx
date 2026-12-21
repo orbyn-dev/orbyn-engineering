@@ -1,0 +1,47 @@
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import { useConnection } from "../../../product/state/connection";
+import { installMockFetch } from "../../../test-support";
+import { useWrites } from "../writes/store";
+import { CrewActivityTab } from "./CrewActivityTab";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  useConnection.setState({ offline: false, serviceDown: false });
+  useWrites.setState({ ops: {} });
+});
+
+it("refreshes stale Activity after reconnect without repeating Stop", async () => {
+  const user = userEvent.setup();
+  installMockFetch().reset("crew");
+  const original = globalThis.fetch;
+  let writes = 0;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("tasks?crew=crew-docs-0002")) return new Response("{}", { status: 503 });
+    if (String(input).endsWith("/task-redirect/cancel")) {
+      writes++;
+      useConnection.getState().setOffline(true);
+      throw new TypeError("Lost reply");
+    }
+    if (String(input).includes("/crew/flow/tasks?") && writes) {
+      if (useConnection.getState().offline) throw new TypeError("Offline");
+      const page = await (await original(input, init)).json();
+      for (const task of page.tasks) if (task.id === "task-redirect") task.state = "stopped";
+      return Response.json(page);
+    }
+    return original(input, init);
+  });
+  render(<CrewActivityTab project={null} bgRead={null} />);
+  const card = within((await screen.findByText("Use next in the auth redirect")).closest("article")!);
+  await screen.findByText(/1 source unavailable/);
+  await user.click(card.getByRole("button", { name: "Stop" }));
+  await screen.findByText(/2 sources unavailable/);
+  expect(card.getByRole("button", { name: "Stop" })).toBeDisabled();
+  act(() => useConnection.getState().setOffline(false));
+  await waitFor(() => expect(card.getByText("Stopped")).toBeVisible());
+  expect(card.queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(card.queryByText(/couldn’t confirm/)).toBeNull();
+  expect(writes).toBe(1);
+});

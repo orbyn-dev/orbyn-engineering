@@ -4,6 +4,7 @@ import { ApiFailure } from "../../../api/client";
 import type { FlowCell } from "../../../generated/FlowCell";
 import type { FlowStage } from "../../../generated/FlowStage";
 import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
+import { useActivityReconnect, visibleTaskWrite } from "./useActivityReconnect";
 import { useConnection } from "../../../product/state/connection";
 import { navigate, routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
@@ -149,7 +150,8 @@ export function CrewTaskDetailDrawer({
   const remote = useConnection((state) => state.remote);
   const ops = useWrites((state) => state.ops);
   const op = taskId ? ops[taskId] : undefined;
-  const busy = read.refreshing || op?.phase === "busy";
+  const offline = useActivityReconnect(enabled ? read.reloadNow : undefined);
+  const busy = offline || read.refreshing || op?.phase === "busy";
   const [retryTarget, setRetryTarget] = useState<string | null>(null);
   const confirmRetry = Boolean(retryTarget && retryTarget === taskId && !busy && !remote && detail?.row.could_not_start);
   useEffect(() => {
@@ -272,7 +274,7 @@ export function CrewTaskDetailDrawer({
   const summaryLine = [resolvedBotName, ...runtimeParts].join(" · ");
   const notice = detail ? detailNotice(detail, plainStatus) : null;
   const purpose = detail ? formatScrubbedError(detail.brief.purpose) : null;
-  const remoteWhy = remote ? "Not available from another computer" : undefined;
+  const remoteWhy = remote ? "Not available from another computer" : offline ? "Reconnect to continue" : undefined;
 
   const triggerReload = () => {
     void read.reload();
@@ -399,7 +401,7 @@ export function CrewTaskDetailDrawer({
                 </section>
               ) : null}
 
-              <WriteStatus id={detail.row.id} op={op} />
+              <WriteStatus id={detail.row.id} op={visibleTaskWrite(op, detail.row.state)} />
 
               <div className="ch-drawer-actions">
                 {threadId ? (
