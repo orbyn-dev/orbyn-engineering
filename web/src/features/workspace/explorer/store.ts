@@ -30,6 +30,8 @@ interface Loads {
   thread: string | null;
   quiet?: boolean;
   refresh?: boolean;
+  /** A successful restore supersedes any worktree list read begun before the write. */
+  afterRestore?: boolean;
 }
 
 interface ExplorerStore {
@@ -73,8 +75,9 @@ async function keep<T>(
   current: () => Kept<T> | undefined,
   put: (next: Kept<T>) => void,
   quiet: boolean,
+  supersede = false,
 ): Promise<void> {
-  const held = running.get(asked);
+  const held = supersede ? undefined : running.get(asked);
   if (held?.accepting && generation.get(slot) === held.generation) {
     // A pushed change is newer than the response already in flight. One rerun
     // absorbs the whole burst without queuing a callback for every event.
@@ -144,7 +147,7 @@ export const useExplorer = create<ExplorerStore>((set, get) => ({
       return get().loadRepoLevel(projectId, threadId, repoId === "" ? undefined : repoId, path, loads);
     }));
   },
-  loadWorktrees: (projectId, { thread, quiet = false, refresh = false }) =>
+  loadWorktrees: (projectId, { thread, quiet = false, refresh = false, afterRestore }) =>
     keep(
       `w:${projectId}`,
       `w:${projectId}:${thread ?? ""}:${refresh}`,
@@ -152,6 +155,7 @@ export const useExplorer = create<ExplorerStore>((set, get) => ({
       () => get().worktrees[projectId],
       (next) => set((state) => ({ worktrees: { ...state.worktrees, [projectId]: next } })),
       quiet,
+      afterRestore,
     ),
   loadLevel: (projectId, worktreeId, path, { quiet = false, refresh = false } = {}) => {
     const key = levelKey(projectId, worktreeId, path);
