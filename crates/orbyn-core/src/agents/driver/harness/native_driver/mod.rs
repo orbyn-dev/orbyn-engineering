@@ -1,7 +1,12 @@
 //! Opt-in built-in read-only `EngineDriver` backed by `orbyn-harness` and
 //! single-admission native provider routing.
 
+mod coding;
+#[cfg(test)]
+mod coding_tests;
 mod routing;
+
+pub use coding::{edit_file_tool_definition, run_verification_tool_definition};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,6 +29,9 @@ use crate::agents::driver::harness::credentials::{
     HarnessCredentialResolver, MemoryHarnessCredentialResolver,
 };
 use crate::agents::driver::harness::host_port::ReadOnlyHostPort;
+use crate::agents::driver::harness::verify_cmd::{
+    ApprovedVerificationProfile, probe_verification_confinement,
+};
 use crate::agents::driver::harness::{map_harness_events, translate_run_spec};
 use crate::agents::driver::{
     EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, ModelCatalog,
@@ -47,6 +55,11 @@ pub struct OrbynHarnessConfig {
     pub model_id: String,
     /// Whether read-only tool calling (`read_file` only) is verified and enabled.
     pub tools_verified: bool,
+    /// Explicit opt-in for governed coding mode (`edit_file` and predeclared `run_verification`).
+    /// Defaults to `false` (read-only).
+    pub coding_enabled: bool,
+    /// Predeclared non-shell verification profiles enabled in coding mode.
+    pub verification_profiles: Vec<ApprovedVerificationProfile>,
 }
 
 impl OrbynHarnessConfig {
@@ -56,12 +69,29 @@ impl OrbynHarnessConfig {
             endpoint_url: endpoint_url.into(),
             model_id: model_id.into(),
             tools_verified: true,
+            coding_enabled: false,
+            verification_profiles: Vec::new(),
         }
     }
 
     /// Sets whether the read-only `read_file` tool is enabled for this endpoint.
     pub fn with_tools_verified(mut self, tools_verified: bool) -> Self {
         self.tools_verified = tools_verified;
+        self
+    }
+
+    /// Explicitly opts into governed coding mode (`edit_file` + `run_verification`).
+    pub fn with_coding_enabled(mut self, coding_enabled: bool) -> Self {
+        self.coding_enabled = coding_enabled;
+        self
+    }
+
+    /// Attaches predeclared non-shell verification profiles for coding mode.
+    pub fn with_verification_profiles(
+        mut self,
+        profiles: Vec<ApprovedVerificationProfile>,
+    ) -> Self {
+        self.verification_profiles = profiles;
         self
     }
 
@@ -156,6 +186,8 @@ pub struct OrbynHarnessDriver {
     credentials: Arc<dyn HarnessCredentialResolver>,
     store: Arc<Store>,
     limits: TurnLimits,
+    coding_enabled: bool,
+    verification_profiles: Vec<ApprovedVerificationProfile>,
 }
 
 impl OrbynHarnessDriver {
@@ -166,12 +198,16 @@ impl OrbynHarnessDriver {
         store: Arc<Store>,
     ) -> std::result::Result<Self, ProviderValidationError> {
         let profile = config.validate()?;
+        let coding_enabled = config.coding_enabled;
+        let verification_profiles = config.verification_profiles.clone();
         Ok(Self {
             local_fallback: Some((config, profile)),
             connections: None,
             credentials: Arc::new(MemoryHarnessCredentialResolver::new()),
             store,
             limits: TurnLimits::default(),
+            coding_enabled,
+            verification_profiles,
         })
     }
 
@@ -183,9 +219,13 @@ impl OrbynHarnessDriver {
         credentials: Arc<dyn HarnessCredentialResolver>,
         local_fallback: Option<OrbynHarnessConfig>,
     ) -> std::result::Result<Self, ProviderValidationError> {
+        let mut coding_enabled = false;
+        let mut verification_profiles = Vec::new();
         let validated_local = match local_fallback {
             Some(cfg) => {
                 let profile = cfg.validate()?;
+                coding_enabled = cfg.coding_enabled;
+                verification_profiles = cfg.verification_profiles.clone();
                 Some((cfg, profile))
             }
             None => None,
@@ -196,6 +236,8 @@ impl OrbynHarnessDriver {
             credentials,
             store,
             limits: TurnLimits::default(),
+            coding_enabled,
+            verification_profiles,
         })
     }
 
@@ -203,6 +245,26 @@ impl OrbynHarnessDriver {
     pub fn with_limits(mut self, limits: TurnLimits) -> Self {
         self.limits = limits;
         self
+    }
+
+    /// Explicitly opts this driver into governed coding mode (default: `false`).
+    pub fn with_coding_enabled(mut self, coding_enabled: bool) -> Self {
+        self.coding_enabled = coding_enabled;
+        self
+    }
+
+    /// Configures predeclared non-shell verification profiles for coding mode.
+    pub fn with_verification_profiles(
+        mut self,
+        profiles: Vec<ApprovedVerificationProfile>,
+    ) -> Self {
+        self.verification_profiles = profiles;
+        self
+    }
+
+    /// Returns whether governed coding mode is explicitly enabled on this driver.
+    pub fn coding_enabled(&self) -> bool {
+        self.coding_enabled
     }
 
     /// Returns the validated local fallback configuration, when set.
@@ -216,10 +278,21 @@ impl EngineDriver for OrbynHarnessDriver {
     fn descriptor(&self) -> EngineDescriptor {
         EngineDescriptor {
             id: ORBYN_HARNESS_ENGINE_ID.into(),
-            name: "Orbyn Harness (Read-only Beta)".into(),
+            name: if self.coding_enabled {
+                "Orbyn Harness (Coding Beta)".into()
+            } else {
+                "Orbyn Harness (Read-only Beta)".into()
+            },
             tier: EngineTier::Native,
             capabilities: EngineCapabilities {
                 streaming: true,
+                approvals: self.coding_enabled,
+                managed: self.coding_enabled,
+                permission_modes: if self.coding_enabled {
+                    orbyn_contracts::PermissionMode::ALL.to_vec()
+                } else {
+                    Vec::new()
+                },
                 ..Default::default()
             },
         }
@@ -232,7 +305,11 @@ impl EngineDriver for OrbynHarnessDriver {
     async fn probe(&self) -> EngineProbe {
         EngineProbe {
             path: Some(PathBuf::from("orbyn-harness")),
-            version: Some("read-only beta".into()),
+            version: Some(if self.coding_enabled {
+                "coding beta".into()
+            } else {
+                "read-only beta".into()
+            }),
             auth: Some(AuthState::NotApplicable),
             ..EngineProbe::default()
         }
@@ -250,21 +327,57 @@ impl EngineDriver for OrbynHarnessDriver {
         spec: RunSpec,
         events: mpsc::Sender<EngineEvent>,
     ) -> Result<RunHandle> {
+        let coding_policy = coding::CodingModePolicy::evaluate(
+            self.coding_enabled,
+            &spec,
+            &self.verification_profiles,
+            probe_verification_confinement(),
+        );
         let admitted = routing::resolve_admitted_route(
             &spec,
             &self.store,
             self.connections.as_deref(),
             Arc::clone(&self.credentials),
             self.local_fallback.as_ref(),
+            &coding_policy,
+            &self.verification_profiles,
         )?;
 
         let mut input = translate_run_spec(&spec, self.limits.clone());
         input.model = Some(admitted.plan.requested_model.clone());
 
+        let prior = coding::reconcile_prior_run(&self.store, &spec.thread_id, &spec.run_id);
+        if let Some(notice) = prior.context_notice.as_deref() {
+            if !input.context.is_empty() {
+                input.context.push_str("\n\n");
+            }
+            input.context.push_str(notice);
+        }
+
         let host: Arc<dyn HostPort> = if !admitted.plan.tools_permitted {
             Arc::new(NoToolsHost)
         } else {
             match self.store.thread(&spec.thread_id) {
+                Ok(thread) if coding_policy.is_coding_active() => {
+                    let data_dir = spec.confine.as_ref().map(|c| c.data.clone()).or_else(|| {
+                        spec.run_dir
+                            .parent()
+                            .and_then(Path::parent)
+                            .map(Path::to_path_buf)
+                    });
+                    Arc::new(coding::CodingHostPort::new(
+                        Arc::clone(&self.store),
+                        thread.project_id,
+                        spec.run_id.clone(),
+                        spec.thread_id.clone(),
+                        spec.checkout.clone(),
+                        coding_policy,
+                        self.verification_profiles.clone(),
+                        data_dir,
+                        events.clone(),
+                        prior,
+                    ))
+                }
                 Ok(thread) => Arc::new(ReadOnlyHostPort::new(
                     Arc::clone(&self.store),
                     thread.project_id,

@@ -18,13 +18,15 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::{OrbynHarnessConfig, read_file_tool_definition};
+use super::OrbynHarnessConfig;
+use super::coding::CodingModePolicy;
 use crate::agents::driver::harness::connections::{
     EffectiveScope, HarnessConnectionError, HarnessConnectionsManager, ManagedProviderProfile,
 };
 use crate::agents::driver::harness::credentials::HarnessCredentialResolver;
 use crate::agents::driver::harness::responses_transport::OpenAiResponsesTransport;
 use crate::agents::driver::harness::transport::{AnthropicMessagesTransport, OpenAiChatTransport};
+use crate::agents::driver::harness::verify_cmd::ApprovedVerificationProfile;
 use crate::agents::driver::{ModelCatalog, RunSpec};
 use crate::error::{CoreError, Result};
 use crate::store::Store;
@@ -200,6 +202,8 @@ pub(crate) fn resolve_admitted_route(
     connections: Option<&HarnessConnectionsManager>,
     credentials: Arc<dyn HarnessCredentialResolver>,
     local_fallback: Option<&(OrbynHarnessConfig, ProviderProfile)>,
+    coding_policy: &CodingModePolicy,
+    verification_profiles: &[ApprovedVerificationProfile],
 ) -> Result<AdmittedRoute> {
     let thread = store.thread(&spec.thread_id).ok();
     let project_id = thread.as_ref().map(|t| t.project_id.clone());
@@ -237,6 +241,8 @@ pub(crate) fn resolve_admitted_route(
             &managed.endpoint_url,
             RouteSource::ManagedProfile,
             credentials,
+            coding_policy,
+            verification_profiles,
         );
     }
 
@@ -248,6 +254,8 @@ pub(crate) fn resolve_admitted_route(
             cfg.endpoint_url.trim(),
             RouteSource::LocalReadOnlyFallback,
             credentials,
+            coding_policy,
+            verification_profiles,
         );
     }
 
@@ -263,12 +271,11 @@ fn admit_profile(
     raw_url: &str,
     source: RouteSource,
     credentials: Arc<dyn HarnessCredentialResolver>,
+    coding_policy: &CodingModePolicy,
+    verification_profiles: &[ApprovedVerificationProfile],
 ) -> Result<AdmittedRoute> {
-    let tools = if profile.capabilities.tools_verified(profile.verification) {
-        vec![read_file_tool_definition()]
-    } else {
-        Vec::new()
-    };
+    let tools_permitted = profile.capabilities.tools_verified(profile.verification);
+    let tools = coding_policy.advertised_tools(tools_permitted, verification_profiles);
     let plan = AdmittedProviderPlan::from_profile(profile, requested_model, tools.len()).map_err(
         |err| {
             CoreError::Invalid(scrub_endpoint_text(
