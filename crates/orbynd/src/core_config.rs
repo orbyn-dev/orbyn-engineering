@@ -37,6 +37,7 @@ pub(crate) fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConf
             "ORBYN_CODEX_SANDBOX must be one of {SANDBOX_MODES:?}."
         ));
     }
+    let harness_beta = env_flag("ORBYN_HARNESS_BETA");
     let harness_readonly_beta = parse_harness_readonly_beta(
         env_flag("ORBYN_HARNESS_READONLY_BETA"),
         std::env::var("ORBYN_HARNESS_LOCAL_ENDPOINT")
@@ -53,6 +54,7 @@ pub(crate) fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConf
         codex_sandbox: sandbox,
         claude_task_tools: env_flag("ORBYN_CLAUDE_TASK_TOOLS"),
         harness_scripted_test: env_flag("ORBYN_HARNESS_SCRIPTED_TEST"),
+        harness_beta,
         harness_readonly_beta,
         lookup_latest: !env_flag("ORBYN_OFFLINE"),
         update_timeout: defaults.update_timeout,

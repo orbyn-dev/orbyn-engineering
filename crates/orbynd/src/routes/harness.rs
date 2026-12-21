@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
 use orbyn_core::agents::driver::harness::{
-    EffectiveScope, HarnessConnectionError, UpsertProfileSpec,
+    EffectiveScope, HarnessConnectionError, ProbePolicy, UpsertProfileSpec,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -35,6 +35,8 @@ pub fn routes() -> Router<AppState> {
 struct TestProfileRequest {
     #[serde(default)]
     allow_metered_text_probe: bool,
+    #[serde(default)]
+    allow_metered_tool_probe: bool,
     #[serde(default)]
     cancel: bool,
 }
@@ -135,11 +137,16 @@ async fn test_profile(
         cancel.cancel();
     }
     let _drop_guard = CancelOnDrop(cancel.clone());
+    let policy = ProbePolicy {
+        allow_metered_text_probe: req.allow_metered_text_probe,
+        allow_metered_tool_probe: req.allow_metered_tool_probe,
+        timeout: None,
+    };
     Ok(Json(
         state
             .core
             .harness_connections
-            .test_profile_connection(&id, req.allow_metered_text_probe, cancel)
+            .test_profile_connection_with_policy(&id, policy, cancel)
             .await
             .map_err(map_error)?,
     ))

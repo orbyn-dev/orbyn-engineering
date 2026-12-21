@@ -185,6 +185,22 @@ impl Core {
             .build()
             .map_err(|error| CoreError::Internal(error.to_string()))?;
         let credentials = Self::system_credentials();
+        let harness_credentials: Arc<
+            dyn crate::agents::driver::harness::HarnessCredentialResolver,
+        > = Arc::new(
+            crate::agents::driver::harness::InstanceSecretHarnessResolver::new(
+                crate::credentials::InstanceSecrets::new(
+                    credentials.backend().clone(),
+                    crate::credentials::default_instance_env_service(),
+                ),
+            ),
+        );
+        let harness_connections = Arc::new(
+            crate::agents::driver::harness::HarnessConnectionsManager::new(
+                store.clone(),
+                Arc::clone(&harness_credentials),
+            ),
+        );
         let mut engine_config = config.engines.clone();
         engine_config.cache_dir = Some(config.data_dir.join("model-cache"));
         engine_config.cursor_auth_dir = Some(config.data_dir.join("cursor-auth"));
@@ -200,7 +216,8 @@ impl Core {
             .with_instance_secrets(crate::credentials::InstanceSecrets::new(
                 credentials.backend().clone(),
                 crate::credentials::default_instance_env_service(),
-            )),
+            ))
+            .with_harness_connections(harness_connections.clone(), harness_credentials),
         );
         let workspace = Arc::new(Workspace::new(
             store.clone(),
@@ -296,19 +313,6 @@ impl Core {
             credentials.clone(),
             http.clone(),
         ));
-        let harness_connections = Arc::new(
-            crate::agents::driver::harness::HarnessConnectionsManager::new(
-                store.clone(),
-                Arc::new(
-                    crate::agents::driver::harness::InstanceSecretHarnessResolver::new(
-                        crate::credentials::InstanceSecrets::new(
-                            credentials.backend().clone(),
-                            crate::credentials::default_instance_env_service(),
-                        ),
-                    ),
-                ),
-            ),
-        );
         let kernel = kernel::build(&config.kernel_reads);
         let core = Self {
             config,

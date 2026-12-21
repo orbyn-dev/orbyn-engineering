@@ -79,6 +79,8 @@ pub struct EngineConfig {
     /// Opt-in registration of the scripted `orbyn-harness` test driver
     /// (`ORBYN_HARNESS_SCRIPTED_TEST=1`). Off by default; requires `harness-test-driver`.
     pub harness_scripted_test: bool,
+    /// Opt-in registration of the native Orbyn Harness beta engine (`ORBYN_HARNESS_BETA=1`).
+    pub harness_beta: bool,
     /// Opt-in registration of the read-only Orbyn Harness beta engine (`orbyn-harness`).
     /// Disabled by default (`None`).
     pub harness_readonly_beta: Option<crate::agents::driver::harness::OrbynHarnessConfig>,
@@ -101,6 +103,7 @@ impl Default for EngineConfig {
             kernel_drivers: factory::KernelDriverSelector::Legacy,
             kernel_providers: crate::agents::providers::adapter::KernelProviderSelector::Legacy,
             harness_scripted_test: false,
+            harness_beta: false,
             harness_readonly_beta: None,
         }
     }

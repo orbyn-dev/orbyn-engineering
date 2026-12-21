@@ -200,3 +200,257 @@ fn engine_manager_registers_readonly_beta_when_opted_in_without_collision() {
         "codex"
     );
 }
+
+#[test]
+fn engine_manager_registers_harness_beta_flag_without_local_endpoint() {
+    assert!(!EngineConfig::default().harness_beta);
+
+    let dir = TempDir::new();
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.engines.harness_beta = true;
+    let core = Core::open(config).expect("core opens with harness_beta");
+
+    let resolved = core
+        .engines
+        .driver(ORBYN_HARNESS_ENGINE_ID)
+        .expect("orbyn-harness resolves under harness_beta");
+    assert_eq!(resolved.descriptor().id, ORBYN_HARNESS_ENGINE_ID);
+    assert_eq!(resolved.descriptor().tier, EngineTier::Native);
+}
+
+fn local_profile_spec(
+    id: &str,
+    url: &str,
+    model: &str,
+) -> crate::agents::driver::harness::connections::UpsertProfileSpec {
+    crate::agents::driver::harness::connections::UpsertProfileSpec {
+        profile_id: id.into(),
+        name: format!("Profile {id}"),
+        protocol: orbyn_harness::ProviderProtocol::OpenAiChatCompletions,
+        url_mode: orbyn_harness::EndpointUrlMode::BaseUrl,
+        endpoint_url: url.into(),
+        auth_mode: orbyn_harness::AuthMode::NoneLocalTrusted,
+        credential_ref: None,
+        model_id: model.into(),
+        explicit_local_trust: true,
+        extra_headers: std::collections::BTreeMap::new(),
+        max_context_tokens: Some(32_000),
+    }
+}
+
+fn test_run_spec(
+    thread_id: &str,
+    resume: Option<String>,
+    model: Option<String>,
+) -> crate::agents::driver::RunSpec {
+    use std::path::PathBuf;
+    crate::agents::driver::RunSpec {
+        run_id: "r1".into(),
+        thread_id: thread_id.into(),
+        cwd: PathBuf::from("/tmp"),
+        checkout: PathBuf::from("/tmp"),
+        library: PathBuf::from("/tmp"),
+        local_skills: None,
+        prompt: "hi".into(),
+        user_prompt: "hi".into(),
+        context: String::new(),
+        kind: crate::agents::driver::RunKind::Turn,
+        mode: orbyn_contracts::PermissionMode::Supervised,
+        model,
+        effort: None,
+        options: std::collections::BTreeMap::new(),
+        resume,
+        mcp_url: None,
+        server_url: None,
+        run_dir: PathBuf::from("/tmp"),
+        confine: None,
+        crew_task: None,
+        result_schema: None,
+        attachments: Vec::new(),
+    }
+}
+
+#[test]
+fn routing_session_binding_and_revocation_fail_closed() {
+    use super::routing::{decode_session_binding, encode_session_binding, resolve_admitted_route};
+    use crate::agents::driver::harness::connections::{EffectiveScope, HarnessConnectionsManager};
+    use crate::agents::driver::harness::credentials::MemoryHarnessCredentialResolver;
+
+    let dir = TempDir::new();
+    let store =
+        Arc::new(crate::store::Store::open(&dir.path().join("orbyn.sqlite3"), "test").unwrap());
+    let creds = Arc::new(MemoryHarnessCredentialResolver::new());
+    let mgr = Arc::new(HarnessConnectionsManager::new(
+        Arc::clone(&store),
+        creds.clone(),
+    ));
+
+    mgr.upsert_profile(local_profile_spec(
+        "p1",
+        "http://127.0.0.1:18081",
+        "m-global",
+    ))
+    .expect("p1");
+    mgr.set_scope_selection(EffectiveScope::Global, Some("p1".into()), None)
+        .expect("global sel");
+
+    let spec = test_run_spec("t-missing", None, None);
+    let admitted = resolve_admitted_route(&spec, &store, Some(&mgr), creds.clone(), None)
+        .expect("initial admission succeeds");
+    assert_eq!(
+        (
+            admitted.plan.profile_id.as_str(),
+            admitted.plan.revision,
+            admitted.plan.requested_model.as_str()
+        ),
+        ("p1", 1, "m-global")
+    );
+
+    let encoded = encode_session_binding(&admitted.plan).expect("encoded");
+    let decoded = decode_session_binding(&encoded).expect("decoded");
+    assert_eq!((decoded.profile_id.as_str(), decoded.revision), ("p1", 1));
+
+    // Editing endpoint bumps revision to 2 -> existing session MUST fail closed!
+    let edited = mgr
+        .upsert_profile(local_profile_spec(
+            "p1",
+            "http://127.0.0.1:18082",
+            "m-global",
+        ))
+        .expect("edit p1");
+    assert_eq!(edited.revision, 2);
+    let err = resolve_admitted_route(
+        &test_run_spec("t-missing", Some(encoded), None),
+        &store,
+        Some(&mgr),
+        creds.clone(),
+        None,
+    )
+    .err()
+    .expect("endpoint change must fail closed");
+    assert!(err.to_string().contains("rebind required"), "{err}");
+
+    // Revoking profile and malformed harness bindings MUST fail closed.
+    mgr.revoke_profile_credential("p1").expect("revoke");
+    let rev_err = resolve_admitted_route(&spec, &store, Some(&mgr), creds.clone(), None)
+        .err()
+        .expect("revoked profile must fail closed");
+    assert!(rev_err.to_string().contains("revoked"), "{rev_err}");
+
+    let bad_bind = resolve_admitted_route(
+        &test_run_spec("t-missing", Some("orbyn-harness:v99:corrupt".into()), None),
+        &store,
+        Some(&mgr),
+        creds,
+        None,
+    )
+    .err()
+    .expect("malformed binding must fail closed");
+    assert!(
+        bad_bind.to_string().contains("rebind required"),
+        "{bad_bind}"
+    );
+}
+
+#[test]
+fn routing_scope_precedence_global_project_crew_and_thread_override() {
+    use super::routing::resolve_admitted_route;
+    use crate::agents::driver::harness::connections::{EffectiveScope, HarnessConnectionsManager};
+    use crate::agents::driver::harness::credentials::MemoryHarnessCredentialResolver;
+    use crate::store::{NewProject, NewThread};
+
+    let dir = TempDir::new();
+    let store =
+        Arc::new(crate::store::Store::open(&dir.path().join("orbyn.sqlite3"), "test").unwrap());
+    let project = store
+        .add_project(NewProject {
+            path: "/repo",
+            name: "repo",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    let thread = store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: "t".into(),
+            engine: ORBYN_HARNESS_ENGINE_ID.into(),
+            model: None,
+            cwd: "/repo".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let creds = Arc::new(MemoryHarnessCredentialResolver::new());
+    let mgr = Arc::new(HarnessConnectionsManager::new(
+        Arc::clone(&store),
+        creds.clone(),
+    ));
+
+    for (id, port, model) in [
+        ("p-glob", 18101, "m-glob"),
+        ("p-proj", 18102, "m-proj"),
+        ("p-crew", 18103, "m-crew"),
+        ("p-thr", 18104, "m-thr"),
+    ] {
+        mgr.upsert_profile(local_profile_spec(
+            id,
+            &format!("http://127.0.0.1:{port}"),
+            model,
+        ))
+        .unwrap();
+    }
+
+    let resolve = |model: Option<&str>, crew: Option<&str>, preset: Option<&str>| {
+        let mut s = test_run_spec(&thread.id, None, model.map(str::to_owned));
+        s.crew_task = crew.map(str::to_owned);
+        if let Some(p) = preset {
+            s.options.insert("worker_preset".into(), p.into());
+        }
+        let r = resolve_admitted_route(&s, &store, Some(&mgr), creds.clone(), None).unwrap();
+        (r.plan.profile_id, r.plan.requested_model)
+    };
+
+    mgr.set_scope_selection(EffectiveScope::Global, Some("p-glob".into()), None)
+        .unwrap();
+    assert_eq!(
+        resolve(None, None, None),
+        ("p-glob".into(), "m-glob".into())
+    );
+
+    mgr.set_scope_selection(
+        EffectiveScope::Project {
+            project_id: project.id.clone(),
+        },
+        Some("p-proj".into()),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        resolve(None, None, None),
+        ("p-proj".into(), "m-proj".into())
+    );
+
+    mgr.set_scope_selection(
+        EffectiveScope::CrewWorker {
+            project_id: project.id,
+            worker_preset: "reviewer".into(),
+        },
+        Some("p-crew".into()),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        resolve(None, Some("task-1"), Some("reviewer")),
+        ("p-crew".into(), "m-crew".into())
+    );
+    assert_eq!(
+        resolve(Some("p-thr:m-override"), Some("task-1"), Some("reviewer")),
+        ("p-thr".into(), "m-override".into())
+    );
+}

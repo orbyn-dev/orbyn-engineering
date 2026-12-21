@@ -34,6 +34,7 @@ const SYNTHETIC_PING_CONTENT: &str = "ping";
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ProbePolicy {
     pub allow_metered_text_probe: bool,
+    pub allow_metered_tool_probe: bool,
     pub timeout: Option<Duration>,
 }
 
@@ -45,6 +46,15 @@ impl ProbePolicy {
     pub fn metered_text() -> Self {
         Self {
             allow_metered_text_probe: true,
+            allow_metered_tool_probe: false,
+            timeout: None,
+        }
+    }
+
+    pub fn metered_tools() -> Self {
+        Self {
+            allow_metered_text_probe: true,
+            allow_metered_tool_probe: true,
             timeout: None,
         }
     }
@@ -173,6 +183,8 @@ pub async fn probe_custom_endpoint_at_revision(
         }
     };
 
+    let run_metered = policy.allow_metered_text_probe || policy.allow_metered_tool_probe;
+
     if let Some(models_url) = state.models_probe_url.clone() {
         let req = client.get(&models_url);
         let resp =
@@ -202,7 +214,7 @@ pub async fn probe_custom_endpoint_at_revision(
             let msg = format_http_error(status, resp, &cancel, secret.as_ref()).await;
             return Ok(state.failed(false, msg));
         }
-    } else if !policy.allow_metered_text_probe {
+    } else if !run_metered {
         let req = client.request(reqwest::Method::OPTIONS, &state.final_request_url);
         let resp =
             match send_authed(req, &profile, secret.as_ref(), &validated_headers, &cancel).await {
@@ -226,11 +238,15 @@ pub async fn probe_custom_endpoint_at_revision(
         }
     }
 
-    if !policy.allow_metered_text_probe {
+    if !run_metered {
         return Ok(state.finish(ProbeStatus::Reachable, false, VerificationState::Reachable));
     }
 
-    let payload = build_synthetic_text_probe_payload(profile.protocol, &profile.model_id);
+    let payload = if policy.allow_metered_tool_probe {
+        build_synthetic_tool_probe_payload(profile.protocol, &profile.model_id)
+    } else {
+        build_synthetic_text_probe_payload(profile.protocol, &profile.model_id)
+    };
     let req = client
         .post(&state.final_request_url)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -273,7 +289,7 @@ pub async fn probe_custom_endpoint_at_revision(
             drop(secret);
             return Ok(state.failed(
                 true,
-                "provider returned non-JSON response to synthetic text probe".into(),
+                "provider returned non-JSON response to synthetic probe".into(),
             ));
         }
     };
@@ -283,11 +299,20 @@ pub async fn probe_custom_endpoint_at_revision(
         return Ok(state.failed(true, msg));
     }
     drop(secret);
-    Ok(state.finish(
-        ProbeStatus::TextVerified,
-        true,
-        VerificationState::TextVerified,
-    ))
+    if policy.allow_metered_tool_probe {
+        state.capabilities.tools = CapabilitySupport::Verified;
+        Ok(state.finish(
+            ProbeStatus::ToolsVerified,
+            true,
+            VerificationState::ToolsVerified,
+        ))
+    } else {
+        Ok(state.finish(
+            ProbeStatus::TextVerified,
+            true,
+            VerificationState::TextVerified,
+        ))
+    }
 }
 
 async fn format_http_error(
@@ -321,6 +346,35 @@ fn build_synthetic_text_probe_payload(protocol: ProviderProtocol, model_id: &str
             "stream": false
         }),
     }
+}
+
+fn build_synthetic_tool_probe_payload(protocol: ProviderProtocol, model_id: &str) -> Value {
+    let mut payload = build_synthetic_text_probe_payload(protocol, model_id);
+    let tools = match protocol {
+        ProviderProtocol::OpenAiChatCompletions => json!([{
+            "type": "function",
+            "function": {
+                "name": "ping",
+                "description": "Synthetic tool capability probe.",
+                "parameters": { "type": "object", "properties": {} }
+            }
+        }]),
+        ProviderProtocol::OpenAiResponses => json!([{
+            "type": "function",
+            "name": "ping",
+            "description": "Synthetic tool capability probe.",
+            "parameters": { "type": "object", "properties": {} }
+        }]),
+        ProviderProtocol::AnthropicMessages => json!([{
+            "name": "ping",
+            "description": "Synthetic tool capability probe.",
+            "input_schema": { "type": "object", "properties": {} }
+        }]),
+    };
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("tools".to_owned(), tools);
+    }
+    payload
 }
 
 fn redirect_err(status: StatusCode) -> String {

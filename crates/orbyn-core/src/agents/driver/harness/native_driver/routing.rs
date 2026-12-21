@@ -1,0 +1,499 @@
+//! Single-admission provider routing for [`super::OrbynHarnessDriver`].
+//!
+//! Resolves the effective provider profile and model once per run, validates
+//! session revision bindings (failing closed on destination changes or revoked
+//! credentials), pins an immutable [`AdmittedProviderPlan`], and constructs the
+//! matching native [`ModelTransport`] strictly from `plan.protocol`.
+
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use orbyn_contracts::ModelInfo;
+use orbyn_harness::{
+    AdmittedProviderPlan, CacheInputAccounting, DeepSeekChatOptions, DeepSeekMessagesOptions,
+    ModelChunk, ModelTransport, NormalizedUsage, ProviderProfile, ProviderProtocol,
+    ResponsesToolDef, ToolDefinition, TurnInput, UsageDelta, VerificationState,
+};
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use super::{OrbynHarnessConfig, read_file_tool_definition};
+use crate::agents::driver::harness::connections::{
+    EffectiveScope, HarnessConnectionError, HarnessConnectionsManager, ManagedProviderProfile,
+};
+use crate::agents::driver::harness::credentials::HarnessCredentialResolver;
+use crate::agents::driver::harness::responses_transport::OpenAiResponsesTransport;
+use crate::agents::driver::harness::transport::{AnthropicMessagesTransport, OpenAiChatTransport};
+use crate::agents::driver::{ModelCatalog, RunSpec};
+use crate::error::{CoreError, Result};
+use crate::store::Store;
+
+const SESSION_BINDING_PREFIX: &str = "orbyn-harness:v1:";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct HarnessSessionBinding {
+    pub version: u8,
+    pub profile_id: String,
+    pub revision: u64,
+    pub model_id: String,
+}
+
+pub(crate) fn encode_session_binding(plan: &AdmittedProviderPlan) -> Option<String> {
+    let binding = HarnessSessionBinding {
+        version: 1,
+        profile_id: plan.profile_id.clone(),
+        revision: plan.revision,
+        model_id: plan.requested_model.clone(),
+    };
+    serde_json::to_string(&binding)
+        .ok()
+        .map(|json| format!("{SESSION_BINDING_PREFIX}{json}"))
+}
+
+pub(crate) fn decode_session_binding(raw: &str) -> Option<HarnessSessionBinding> {
+    let parsed: HarnessSessionBinding =
+        serde_json::from_str(raw.strip_prefix(SESSION_BINDING_PREFIX)?).ok()?;
+    (parsed.version == 1 && !parsed.profile_id.trim().is_empty()).then_some(parsed)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RouteSource {
+    ManagedProfile,
+    LocalReadOnlyFallback,
+}
+
+pub(crate) struct AdmittedRoute {
+    pub plan: AdmittedProviderPlan,
+    pub source: RouteSource,
+    pub raw_endpoint_url: String,
+    pub transport: Arc<RoutedTransport>,
+}
+
+impl AdmittedRoute {
+    pub(crate) fn scrub(&self, text: &str) -> String {
+        scrub_endpoint_text(text, &self.plan.normalized_route, &self.raw_endpoint_url)
+    }
+}
+
+enum TransportKind {
+    OpenAiChat(OpenAiChatTransport),
+    OpenAiResponses(OpenAiResponsesTransport),
+    AnthropicMessages(AnthropicMessagesTransport),
+}
+
+/// Protocol-specific `ModelTransport` wrapper accumulating observed usage across steps.
+pub(crate) struct RoutedTransport {
+    inner: TransportKind,
+    usage: Mutex<Option<NormalizedUsage>>,
+}
+
+impl RoutedTransport {
+    fn from_plan(
+        plan: &AdmittedProviderPlan,
+        credentials: Arc<dyn HarnessCredentialResolver>,
+        tools: Vec<ToolDefinition>,
+        raw_url: &str,
+    ) -> Result<Self> {
+        let map_err = |msg: String| {
+            CoreError::Invalid(scrub_endpoint_text(&msg, &plan.normalized_route, raw_url))
+        };
+        let inner = match plan.protocol {
+            ProviderProtocol::OpenAiChatCompletions => {
+                let mut t = OpenAiChatTransport::new(plan.clone(), credentials, tools)
+                    .map_err(|e| map_err(e.to_string()))?;
+                if is_deepseek_chat_route(plan) {
+                    t = t.with_deepseek_options(DeepSeekChatOptions::default());
+                }
+                TransportKind::OpenAiChat(t)
+            }
+            ProviderProtocol::OpenAiResponses => {
+                let resp_tools = tools
+                    .into_iter()
+                    .map(|t| ResponsesToolDef {
+                        name: t.name,
+                        description: t.description,
+                        parameters: t.parameters,
+                    })
+                    .collect();
+                let t = OpenAiResponsesTransport::new(plan.clone(), credentials)
+                    .map_err(|e| map_err(e.to_string()))?
+                    .with_tools(resp_tools);
+                TransportKind::OpenAiResponses(t)
+            }
+            ProviderProtocol::AnthropicMessages => {
+                let mut t = AnthropicMessagesTransport::new(plan.clone(), credentials, tools)
+                    .map_err(|e| map_err(e.to_string()))?;
+                if is_deepseek_messages_route(plan) {
+                    t = t.with_deepseek_options(DeepSeekMessagesOptions::default());
+                }
+                TransportKind::AnthropicMessages(t)
+            }
+        };
+        Ok(Self {
+            inner,
+            usage: Mutex::new(None),
+        })
+    }
+
+    fn record_step_usage(&self) {
+        let step = match &self.inner {
+            TransportKind::OpenAiChat(t) => t
+                .last_usage()
+                .map(|d| (d, CacheInputAccounting::InclusiveOfInput)),
+            TransportKind::AnthropicMessages(t) => t
+                .last_usage()
+                .map(|d| (d, CacheInputAccounting::ExclusiveOfInput)),
+            TransportKind::OpenAiResponses(t) => t.last_usage().map(|r| {
+                (
+                    UsageDelta {
+                        input_tokens: r.input_tokens,
+                        output_tokens: r.output_tokens,
+                        cached_read_tokens: r.cached_read_tokens,
+                        cache_write_tokens: None,
+                        reasoning_tokens: r.reasoning_tokens,
+                        total_tokens: r.total_tokens,
+                    },
+                    CacheInputAccounting::InclusiveOfInput,
+                )
+            }),
+        };
+        if let Some((delta, accounting)) = step
+            && !delta.is_empty()
+            && let Ok(mut guard) = self.usage.lock()
+        {
+            guard
+                .get_or_insert_with(NormalizedUsage::default)
+                .merge_turn_usage_with_accounting(&delta, accounting);
+        }
+    }
+
+    pub(crate) fn take_usage(&self) -> Option<NormalizedUsage> {
+        self.usage.lock().ok().and_then(|mut g| g.take())
+    }
+}
+
+#[async_trait]
+impl ModelTransport for RoutedTransport {
+    async fn stream_turn(
+        &self,
+        input: &TurnInput,
+        chunks: mpsc::Sender<ModelChunk>,
+        cancel: CancellationToken,
+    ) -> std::result::Result<(), String> {
+        let res = match &self.inner {
+            TransportKind::OpenAiChat(t) => t.stream_turn(input, chunks, cancel).await,
+            TransportKind::OpenAiResponses(t) => t.stream_turn(input, chunks, cancel).await,
+            TransportKind::AnthropicMessages(t) => t.stream_turn(input, chunks, cancel).await,
+        };
+        self.record_step_usage();
+        res
+    }
+}
+
+/// Resolves the effective provider profile once per run, validates any existing
+/// session revision binding, pins [`AdmittedProviderPlan`], and builds the
+/// matching native [`RoutedTransport`].
+pub(crate) fn resolve_admitted_route(
+    spec: &RunSpec,
+    store: &Store,
+    connections: Option<&HarnessConnectionsManager>,
+    credentials: Arc<dyn HarnessCredentialResolver>,
+    local_fallback: Option<&(OrbynHarnessConfig, ProviderProfile)>,
+) -> Result<AdmittedRoute> {
+    let thread = store.thread(&spec.thread_id).ok();
+    let project_id = thread.as_ref().map(|t| t.project_id.clone());
+    let thread_model = spec
+        .model
+        .as_deref()
+        .or_else(|| thread.as_ref().and_then(|t| t.model.as_deref()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let prior_binding = match spec.resume.as_deref() {
+        Some(raw) if raw.starts_with("orbyn-harness:") => match decode_session_binding(raw) {
+            Some(binding) => Some(binding),
+            None => {
+                return Err(CoreError::Invalid(
+                    "invalid or unsupported harness session binding; rebind required".into(),
+                ));
+            }
+        },
+        _ => None,
+    };
+
+    if let Some(mgr) = connections
+        && let Some((managed, model)) = resolve_managed_selection(
+            mgr,
+            spec,
+            project_id.as_deref(),
+            thread_model,
+            prior_binding.as_ref(),
+        )?
+    {
+        let profile = managed_to_provider_profile(&managed);
+        return admit_profile(
+            &profile,
+            &model,
+            &managed.endpoint_url,
+            RouteSource::ManagedProfile,
+            credentials,
+        );
+    }
+
+    if let Some((cfg, local_profile)) = local_fallback {
+        let model = thread_model.unwrap_or(&local_profile.model_id);
+        return admit_profile(
+            local_profile,
+            model,
+            cfg.endpoint_url.trim(),
+            RouteSource::LocalReadOnlyFallback,
+            credentials,
+        );
+    }
+
+    Err(CoreError::Invalid(
+        "No harness provider profile is configured for this scope. Configure a profile and effective model first."
+            .into(),
+    ))
+}
+
+fn admit_profile(
+    profile: &ProviderProfile,
+    requested_model: &str,
+    raw_url: &str,
+    source: RouteSource,
+    credentials: Arc<dyn HarnessCredentialResolver>,
+) -> Result<AdmittedRoute> {
+    let tools = if profile.capabilities.tools_verified(profile.verification) {
+        vec![read_file_tool_definition()]
+    } else {
+        Vec::new()
+    };
+    let plan = AdmittedProviderPlan::from_profile(profile, requested_model, tools.len()).map_err(
+        |err| {
+            CoreError::Invalid(scrub_endpoint_text(
+                &err.to_string(),
+                &profile.normalized_route,
+                raw_url,
+            ))
+        },
+    )?;
+    let transport = Arc::new(RoutedTransport::from_plan(
+        &plan,
+        credentials,
+        tools,
+        raw_url,
+    )?);
+    Ok(AdmittedRoute {
+        plan,
+        source,
+        raw_endpoint_url: raw_url.to_owned(),
+        transport,
+    })
+}
+
+fn resolve_managed_selection(
+    mgr: &HarnessConnectionsManager,
+    spec: &RunSpec,
+    project_id: Option<&str>,
+    thread_model: Option<&str>,
+    prior_binding: Option<&HarnessSessionBinding>,
+) -> Result<Option<(ManagedProviderProfile, String)>> {
+    if let Some(raw) = thread_model
+        && let Some((pid, mid)) = raw.split_once(':')
+    {
+        let pid = pid.trim();
+        if !pid.is_empty()
+            && let Ok(profile) = mgr.get_profile(pid)
+        {
+            if let Some(b) = prior_binding
+                && b.profile_id == profile.profile_id
+            {
+                mgr.validate_session_binding(&b.profile_id, b.revision)
+                    .map_err(map_conn_err)?;
+            }
+            ensure_not_revoked(&profile)?;
+            let m = mid.trim();
+            let selected = if m.is_empty() {
+                profile.model_id.clone()
+            } else {
+                m.to_owned()
+            };
+            return Ok(Some((profile, selected)));
+        }
+    }
+
+    if let Some(b) = prior_binding {
+        let profile = mgr
+            .validate_session_binding(&b.profile_id, b.revision)
+            .map_err(map_conn_err)?;
+        let selected = thread_model
+            .filter(|m| !m.is_empty())
+            .or_else(|| (!b.model_id.trim().is_empty()).then_some(b.model_id.as_str()))
+            .map_or_else(|| profile.model_id.clone(), str::to_owned);
+        return Ok(Some((profile, selected)));
+    }
+
+    let scope = scope_for_run(spec, project_id);
+    let Some(eff) = mgr
+        .resolve_effective_selection(&scope)
+        .map_err(map_conn_err)?
+    else {
+        return Ok(None);
+    };
+    let profile = mgr.get_profile(&eff.profile_id).map_err(map_conn_err)?;
+    ensure_not_revoked(&profile)?;
+    Ok(Some((
+        profile,
+        thread_model.map_or(eff.model_id, str::to_owned),
+    )))
+}
+
+fn scope_for_run(spec: &RunSpec, project_id: Option<&str>) -> EffectiveScope {
+    let Some(pid) = project_id.map(str::trim).filter(|s| valid_scope_part(s)) else {
+        return EffectiveScope::Global;
+    };
+    if spec.crew_task.is_some() || spec.is_channel_bot() {
+        let preset = spec
+            .options
+            .get("worker_preset")
+            .map(String::as_str)
+            .or(spec.crew_task.as_deref())
+            .map(str::trim)
+            .filter(|s| valid_scope_part(s));
+        if let Some(worker_preset) = preset {
+            return EffectiveScope::CrewWorker {
+                project_id: pid.to_owned(),
+                worker_preset: worker_preset.to_owned(),
+            };
+        }
+    }
+    EffectiveScope::Project {
+        project_id: pid.to_owned(),
+    }
+}
+
+fn valid_scope_part(value: &str) -> bool {
+    !value.is_empty() && !value.contains(':') && !value.chars().any(char::is_control)
+}
+
+fn ensure_not_revoked(profile: &ManagedProviderProfile) -> Result<()> {
+    if profile.credential_revoked || profile.verification == VerificationState::Restricted {
+        return Err(map_conn_err(HarnessConnectionError::CredentialRevoked {
+            profile_id: profile.profile_id.clone(),
+        }));
+    }
+    Ok(())
+}
+
+fn map_conn_err(err: HarnessConnectionError) -> CoreError {
+    CoreError::Invalid(err.to_string())
+}
+
+fn managed_to_provider_profile(m: &ManagedProviderProfile) -> ProviderProfile {
+    ProviderProfile {
+        profile_id: m.profile_id.clone(),
+        revision: m.revision,
+        name: m.name.clone(),
+        protocol: m.protocol,
+        base_url: m.normalized_route.clone(),
+        normalized_route: m.normalized_route.clone(),
+        auth_mode: m.auth_mode,
+        credential_ref: m.credential_ref.clone(),
+        model_id: m.model_id.clone(),
+        capabilities: m.capabilities.clone(),
+        verification: m.verification,
+        explicit_local_trust: m.explicit_local_trust,
+    }
+}
+
+pub(crate) fn catalog_from_connections(
+    connections: Option<&HarnessConnectionsManager>,
+    local_fallback: Option<&(OrbynHarnessConfig, ProviderProfile)>,
+) -> ModelCatalog {
+    if let Some(mgr) = connections
+        && let Ok(profiles) = mgr.list_profiles()
+        && !profiles.is_empty()
+    {
+        let models = profiles
+            .iter()
+            .enumerate()
+            .map(|(idx, p)| ModelInfo {
+                id: format!("{}:{}", p.profile_id, p.model_id),
+                label: format!("{} ({})", p.name, p.model_id),
+                description: Some(format!("Orbyn Harness profile '{}'", p.profile_id)),
+                is_default: idx == 0,
+                custom: false,
+                options: Vec::new(),
+                input_modalities: vec!["text".into()],
+                context_window: p.capabilities.max_context_tokens,
+                supports_tools: Some(p.tools_permitted),
+                upgrade: None,
+            })
+            .collect();
+        return ModelCatalog::engine(models);
+    }
+    if let Some((cfg, p)) = local_fallback {
+        return ModelCatalog::engine(vec![ModelInfo {
+            id: p.model_id.clone(),
+            label: p.model_id.clone(),
+            description: Some("Orbyn Harness read-only beta local model".into()),
+            is_default: true,
+            custom: false,
+            options: Vec::new(),
+            input_modalities: vec!["text".into()],
+            context_window: None,
+            supports_tools: Some(cfg.tools_verified),
+            upgrade: None,
+        }]);
+    }
+    ModelCatalog::engine(Vec::new())
+}
+
+pub(crate) fn scrub_endpoint_text(text: &str, normalized_route: &str, raw_url: &str) -> String {
+    let cleaned = text.replace(normalized_route, "[local-endpoint]");
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        cleaned
+    } else {
+        cleaned.replace(trimmed, "[local-endpoint]")
+    }
+}
+
+fn is_deepseek_chat_route(plan: &AdmittedProviderPlan) -> bool {
+    plan.protocol == ProviderProtocol::OpenAiChatCompletions
+        && (route_has_deepseek_host(&plan.normalized_route)
+            || plan
+                .requested_model
+                .to_ascii_lowercase()
+                .starts_with("deepseek-")
+            || route_path(&plan.normalized_route) == "/chat/completions")
+}
+
+fn is_deepseek_messages_route(plan: &AdmittedProviderPlan) -> bool {
+    plan.protocol == ProviderProtocol::AnthropicMessages
+        && (route_has_deepseek_host(&plan.normalized_route)
+            || plan
+                .requested_model
+                .to_ascii_lowercase()
+                .starts_with("deepseek-")
+            || route_path(&plan.normalized_route).ends_with("/anthropic/v1/messages"))
+}
+
+fn route_has_deepseek_host(route: &str) -> bool {
+    let authority = route
+        .split_once("://")
+        .map_or(route, |(_, rest)| rest)
+        .split('/')
+        .next()
+        .unwrap_or("");
+    let host = authority.split(':').next().unwrap_or("");
+    host.eq_ignore_ascii_case("api.deepseek.com")
+        || host.to_ascii_lowercase().ends_with(".deepseek.com")
+}
+
+fn route_path(route: &str) -> &str {
+    let no_q = route.split_once('?').map_or(route, |(p, _)| p);
+    let rest = no_q.split_once("://").map_or(no_q, |(_, r)| r);
+    rest.find('/').map_or("", |i| &rest[i..])
+}
