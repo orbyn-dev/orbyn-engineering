@@ -171,6 +171,7 @@ export function ComposerBar({
         onClose={() => setMenuOpen(false)}
         onAttach={() => filePicker.current?.click()}
         modelValue={modelValue}
+        modelTitle={raw || modelValue}
         modelDisabled={!engine || busy}
         modelOpen={modelPicker !== null}
         modelNote={<UnmanagedLabel engine={engine} />}

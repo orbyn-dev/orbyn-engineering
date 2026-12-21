@@ -11,6 +11,7 @@ export function ComposerPlusMenu({
   onClose,
   onAttach,
   modelValue,
+  modelTitle,
   modelDisabled,
   modelOpen,
   modelNote,
@@ -31,6 +32,7 @@ export function ComposerPlusMenu({
   onClose(): void;
   onAttach(): void;
   modelValue: string;
+  modelTitle: string;
   modelDisabled: boolean;
   modelOpen: boolean;
   modelNote?: ReactNode;
@@ -108,6 +110,7 @@ export function ComposerPlusMenu({
         className="composer-plus-item"
         data-keep-open=""
         data-model-trigger=""
+        title={modelTitle}
         aria-haspopup="dialog"
         aria-expanded={modelOpen}
         disabled={modelDisabled}
@@ -115,7 +118,8 @@ export function ComposerPlusMenu({
       >
         <Sparkles size={17} aria-hidden />
         <span className="composer-plus-label">Model</span>
-        <span className="composer-plus-val">{modelValue}</span>
+        <span className="composer-plus-val" aria-hidden={modelTitle !== modelValue}>{modelValue}</span>
+        {modelTitle !== modelValue && <span className="sr-only">{modelTitle}</span>}
         {modelNote}
         <span className="composer-plus-chev" aria-hidden>›</span>
       </button>
