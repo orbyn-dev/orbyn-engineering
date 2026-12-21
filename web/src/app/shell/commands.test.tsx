@@ -494,6 +494,32 @@ describe("thread commands", () => {
     expect(runShellCommand("thread.stop", threadRoute())).toBe(false);
   });
 
+  it("deduplicates in-flight fallback thread.stop requests, swallows cancel errors, and allows retry after settlement", async () => {
+    let rejectCancel!: (reason: Error) => void;
+    let cancelAttempts = 0;
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => {
+      if (String(input) === "/api/runs/r-1/cancel") {
+        cancelAttempts += 1;
+        return cancelAttempts === 1
+          ? new Promise<Response>((_, reject) => { rejectCancel = reject; })
+          : Promise.resolve(new Response(null, { status: 204 }));
+      }
+      return real(input, init);
+    }));
+    storeThread(thread("t1", { active_run: run("r-1") }));
+    expect(runShellCommand("thread.stop", threadRoute())).toBe(true);
+    expect(runShellCommand("thread.stop", threadRoute())).toBe(true);
+    await vi.waitFor(() =>
+      expect(sent().filter((request) => request.method === "POST" && request.url === "/api/runs/r-1/cancel")).toHaveLength(1),
+    );
+    rejectCancel(new Error("offline"));
+    await vi.waitFor(() => {
+      expect(runShellCommand("thread.stop", threadRoute())).toBe(true);
+      expect(sent().filter((request) => request.method === "POST" && request.url === "/api/runs/r-1/cancel")).toHaveLength(2);
+    });
+  });
+
   it("settles a thread and un-settles a settled one", async () => {
     storeThread(thread("t1"));
     expect(runShellCommand("thread.settle", threadRoute())).toBe(true);

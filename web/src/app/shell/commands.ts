@@ -12,6 +12,7 @@ import { toggleSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { acceptsCommand } from "./navigation/surface";
 
 const NEXT_THEME: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
+const stoppingRuns = new Set<string>();
 
 export const PANEL_KEYS: Record<string, ContextTab> = {
   Digit1: "diff",
@@ -165,10 +166,20 @@ export function runShellCommand(command: string, route: Route): boolean {
     case "threadPanel.toggle":
       ui.setPanelOpen(ui.panelOpen !== true);
       return true;
-    case "thread.stop":
-      if (!thread?.active_run) return false;
-      void api.cancelRun(thread.active_run.id);
+    case "thread.stop": {
+      const runId = thread?.active_run?.id;
+      if (!runId) return false;
+      if (!stoppingRuns.has(runId)) {
+        stoppingRuns.add(runId);
+        void api
+          .cancelRun(runId)
+          .catch(() => undefined)
+          .finally(() => {
+            stoppingRuns.delete(runId);
+          });
+      }
       return true;
+    }
     case "thread.settle":
       if (!thread) return false;
       void (thread.lifecycle?.settled_at ? unsettleThreads([thread]) : settleThreads([thread]));

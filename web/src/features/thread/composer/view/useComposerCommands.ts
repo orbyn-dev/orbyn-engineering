@@ -15,6 +15,7 @@ export function useComposerCommands({
   thread,
   model,
   busy,
+  serviceDown = false,
   canSteer = false,
   canPickAccess,
   effortShown,
@@ -31,6 +32,7 @@ export function useComposerCommands({
   plus,
   stash,
   send,
+  stop,
   reloadQueue,
   setEffort,
   onOption,
@@ -40,6 +42,7 @@ export function useComposerCommands({
   thread: Thread;
   model: ModelInfo | null;
   busy: boolean;
+  serviceDown?: boolean;
   canSteer?: boolean;
   canPickAccess: boolean;
   effortShown: boolean;
@@ -57,6 +60,7 @@ export function useComposerCommands({
   plus: RefObject<HTMLElement | null>;
   stash(): void;
   send(): Promise<boolean>;
+  stop(): Promise<void>;
   reloadQueue(): void;
   setEffort(value: string): Promise<void>;
   onOption(option: string, value: string): void;
@@ -70,6 +74,11 @@ export function useComposerCommands({
   });
   useOwnCommand("composer.stash", () => {
     stash();
+  });
+  useOwnCommand("thread.stop", () => {
+    if (!thread.active_run) return false;
+    if (!serviceDown) void stop();
+    return true;
   });
   useOwnCommand("composer.sendAndNewThread", () => {
     if (!canSend) return false;

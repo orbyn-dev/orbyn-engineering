@@ -1,0 +1,169 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Run, Thread } from "../../../../api/types";
+import { runHandlers } from "../../../../product/shell/shortcuts";
+import { useComposerChips } from "../../../../product/state/composerChipStore";
+import { useModelStore } from "../../../../product/state/modelStore";
+import { useUi } from "../../../../product/state/ui";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { Composer } from "../Composer";
+import { installComposerTransport, type ComposerTransport } from "../support/composerTransport";
+import { FORCE_STOP_AFTER_MS } from "./ComposerExtras";
+
+const makeRun = (id: string, threadId = "t1"): Run => ({
+  id,
+  thread_id: threadId,
+  state: "running",
+  error: null,
+  started_at: "2026-01-01T00:00:00Z",
+  ended_at: null,
+});
+
+const makeThread = (id: string, activeRun: Run | null = null): Thread => ({
+  id,
+  project_id: "p",
+  title: `Thread ${id}`,
+  engine: "claude",
+  model: "opus",
+  cwd: `/r/${id}`,
+  worktree: null,
+  skill_profile: null,
+  scratch: false,
+  active_run: activeRun,
+  last_run_state: null,
+  created_at: "",
+  updated_at: "",
+});
+
+let transport: ComposerTransport;
+
+beforeEach(() => {
+  useComposerChips.setState({ chips: {}, reviewDrafts: {} });
+  useModelStore.setState(useModelStore.getInitialState(), true);
+  useUi.setState({ drafts: {} });
+  useWorkspace.setState({ approvals: { data: [], error: null, loading: false } });
+  transport = installComposerTransport({
+    threads: { t1: makeThread("t1", makeRun("r1", "t1")), t2: makeThread("t2", makeRun("r2", "t2")) },
+    run: makeRun("r1", "t1"),
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("Composer stop run guard, keyboard routing and focus", () => {
+  it("sends one cancel on rapid double-click, stays disabled until a new run starts, and allows retry after failure", async () => {
+    const firstCancel = transport.defer("POST", "/api/runs/r1/cancel");
+    const running1 = makeThread("t1", makeRun("r1", "t1"));
+    const { rerender } = render(<Composer thread={running1} engine={null} showContext />);
+
+    const stopBtn = screen.getByRole("button", { name: "Stop" });
+    act(() => {
+      fireEvent.click(stopBtn);
+      fireEvent.click(stopBtn);
+    });
+
+    await waitFor(() => expect(transport.requestsFor("POST", "/api/runs/r1/cancel")).toHaveLength(1));
+    expect(stopBtn).toBeDisabled();
+
+    // First cancel fails -> re-enables Stop so the user can retry.
+    await act(async () => firstCancel.resolveError("internal", "Engine busy", 500));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Couldn't stop the run. Engine busy"));
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+
+    // Retry succeeds -> stays disabled while the same run is still active.
+    const retryCancel = transport.defer("POST", "/api/runs/r1/cancel");
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(transport.requestsFor("POST", "/api/runs/r1/cancel")).toHaveLength(2));
+    await act(async () => retryCancel.resolveEmpty(204));
+    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+
+    // A new run starts on the same thread -> Stop re-enables.
+    rerender(<Composer thread={makeThread("t1", makeRun("r2", "t1"))} engine={null} showContext />);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+  });
+
+  it("resets stopping state on thread switch, blocks duplicate cancel on A->B->A revisit, and ignores stale errors", async () => {
+    const t1Cancel = transport.defer("POST", "/api/runs/r1/cancel");
+    const t1 = makeThread("t1", makeRun("r1", "t1"));
+    const t2 = makeThread("t2", makeRun("r2", "t2"));
+    const { rerender } = render(<Composer thread={t1} engine={null} showContext />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(transport.requestsFor("POST", "/api/runs/r1/cancel")).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+
+    // Switch to t2 -> Stop is immediately enabled for t2.
+    rerender(<Composer thread={t2} engine={null} showContext />);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+
+    // Revisit t1 while its cancelRun is still in flight -> stays disabled and blocks duplicate cancels.
+    rerender(<Composer thread={t1} engine={null} showContext />);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+    act(() => {
+      expect(runHandlers("thread.stop")).toBe(true);
+    });
+    expect(transport.requestsFor("POST", "/api/runs/r1/cancel")).toHaveLength(1);
+
+    // Late error from prior visit's epoch is ignored and Stop re-enables cleanly.
+    await act(async () => t1Cancel.resolveError("internal", "Old thread failed", 500));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+  });
+
+  it("routes keyboard thread.stop through useStopRun without duplicates and shows Force stop", async () => {
+    vi.useFakeTimers();
+    const cancel = transport.defer("POST", "/api/runs/r1/cancel");
+    const t1 = makeThread("t1", makeRun("r1", "t1"));
+    render(<Composer thread={t1} engine={null} showContext />);
+
+    const stopBtn = screen.getByRole("button", { name: "Stop" });
+    await act(async () => {
+      expect(runHandlers("thread.stop")).toBe(true);
+      expect(runHandlers("thread.stop")).toBe(true);
+      fireEvent.click(stopBtn);
+      await Promise.resolve();
+    });
+
+    expect(transport.requestsFor("POST", "/api/runs/r1/cancel")).toHaveLength(1);
+    expect(stopBtn).toBeDisabled();
+
+    await act(async () => {
+      cancel.resolveEmpty(204);
+      await Promise.resolve();
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(FORCE_STOP_AFTER_MS);
+    });
+    expect(screen.getByRole("button", { name: "Force stop" })).toBeInTheDocument();
+  });
+
+  it("restores focus to the composer textarea on Stop while preserving unsaved draft text", async () => {
+    useUi.setState({ drafts: { t1: "unsaved follow-up draft" } });
+    const t1 = makeThread("t1", makeRun("r1", "t1"));
+    const { rerender } = render(<Composer thread={t1} engine={null} showContext />);
+
+    const textarea = screen.getByRole("textbox");
+    const stopBtn = screen.getByRole("button", { name: "Stop" });
+    stopBtn.focus();
+    expect(stopBtn).toHaveFocus();
+
+    fireEvent.click(stopBtn);
+    expect(textarea).toHaveFocus();
+    expect(textarea).toHaveValue("unsaved follow-up draft");
+
+    // Also restore focus when the Stop button unmounts while holding focus (e.g. run finishes).
+    const t1New = makeThread("t1", makeRun("r2", "t1"));
+    rerender(<Composer thread={t1New} engine={null} showContext />);
+    const nextStopBtn = screen.getByRole("button", { name: "Stop" });
+    nextStopBtn.focus();
+    expect(nextStopBtn).toHaveFocus();
+
+    rerender(<Composer thread={makeThread("t1", null)} engine={null} showContext />);
+    expect(textarea).toHaveFocus();
+    expect(textarea).toHaveValue("unsaved follow-up draft");
+  });
+});
