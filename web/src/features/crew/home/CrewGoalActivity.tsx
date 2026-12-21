@@ -109,6 +109,7 @@ function LiveGoal({ threadId }: { threadId: string }) {
       onReset: () => {
         setDisconnected(true);
         lastSeqRef.current = null;
+        sseEpochRef.current += 1;
         void reloadNow();
       },
       onError: () => setDisconnected(true),
@@ -139,7 +140,13 @@ function LiveGoal({ threadId }: { threadId: string }) {
           lastUpdatedAt={lastUpdatedAt}
           threadId={threadId}
           getSseEpoch={() => sseEpochRef.current}
-          update={(next) => read.setData({ goal: next, bots: [...bots] })}
+          update={(next, nextBots, expectedEpoch) => {
+            if (expectedEpoch !== undefined && sseEpochRef.current !== expectedEpoch) {
+              void read.reloadNow();
+              return;
+            }
+            read.setData({ goal: next, bots: [...(nextBots ?? bots)] });
+          }}
           updateBots={(nextBots, expectedEpoch) => {
             if (sseEpochRef.current === expectedEpoch) setLiveBots(nextBots);
           }}
@@ -164,7 +171,7 @@ function GoalPanel({ goal, bots, lastUpdatedAt, threadId, getSseEpoch, update, u
   lastUpdatedAt: string | null;
   threadId: string;
   getSseEpoch: () => number;
-  update: (next: CrewGoal) => void;
+  update: (next: CrewGoal, nextBots?: readonly DelegatedBotSummary[], expectedEpoch?: number) => void;
   updateBots: (next: readonly DelegatedBotSummary[], expectedEpoch: number) => void;
   refresh: () => Promise<unknown>;
   stale: boolean;
@@ -229,8 +236,11 @@ function GoalPanel({ goal, bots, lastUpdatedAt, threadId, getSseEpoch, update, u
     setError(undefined);
     try {
       const next = await stopThreadBot(threadId, botId);
-      updateBots(next.bots, epoch);
-      if (next.goal) update(next.goal);
+      if (next.goal) {
+        update(next.goal, next.bots, epoch);
+      } else {
+        updateBots(next.bots, epoch);
+      }
     } catch (failure) {
       setError(toFailure(failure).message);
     } finally {
