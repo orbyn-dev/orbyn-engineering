@@ -95,8 +95,8 @@ export function PanelHost({
     () => order.filter((id) => {
       const file = isFileTab(id) ? parseFileTab(id) : null;
       if (file?.kind === "worktree" || file?.kind === "explorer") {
-        if (file.projectId !== thread.project_id || (file.kind === "explorer" && file.repoId) || !checkout?.data || checkout.loading
-          || checkout.error || checkout.data.project_id !== thread.project_id) return false;
+        if (file.projectId !== thread.project_id || (file.kind === "explorer" && file.repoId) || !checkout?.data
+          || checkout.data.project_id !== thread.project_id) return false;
         const row = checkout.data.worktrees.find((entry) => entry.id === file.worktreeId);
         if (!row) return false;
         const ownManaged = thread.worktree != null && (

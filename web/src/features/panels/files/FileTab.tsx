@@ -49,6 +49,7 @@ function ThreadFile({ threadId, tabId, path, locked, repoName, primaryRepo, prev
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? "");
   const ownWorktree = useOwnWorktree(threadId);
   const own = !!ownWorktree?.read_only;
+  const missing = ownWorktree?.read_only_reason === "missing" && !!projectId;
   const reveal = useUi((state) => state.fileReveal);
   const consume = useUi((state) => state.consumeFileReveal);
   const revealFile = useUi((state) => state.revealFile);
@@ -61,7 +62,7 @@ function ThreadFile({ threadId, tabId, path, locked, repoName, primaryRepo, prev
     setLine(reveal.line);
     consume(reveal.nonce);
   }, [reveal, threadId, path, consume]);
-  const resolved = useResolvedThreadPath(threadId, cwd ? { threadId, cwd, path, basis: "thread", nonce: 0 } : null);
+  const resolved = useResolvedThreadPath(threadId, cwd && !missing ? { threadId, cwd, path, basis: "thread", nonce: 0 } : null);
   const full = fullPathOf(path);
   // A task-folder reference can name another repository of a multi-repository thread. Then its coordinates are that
   // repository's, and the file is that repository's tab, whose read carries the `repo_id` (the primary repository's
@@ -75,7 +76,7 @@ function ThreadFile({ threadId, tabId, path, locked, repoName, primaryRepo, prev
     revealFile(owned, line, { threadId, cwd: cwd ?? "" }, owner);
     closeTab(tabId);
   }, [elsewhere, owner, owned, line, threadId, cwd, revealFile, closeTab, tabId]);
-  if (ownWorktree?.read_only_reason === "missing" && projectId) {
+  if (missing && ownWorktree) {
     return <MissingWorktree target={{ kind: "worktree", projectId, worktreeId: ownWorktree.id }} threadId={threadId} />;
   }
   if (elsewhere) return <Loading label="Opening file" rows={6} />;

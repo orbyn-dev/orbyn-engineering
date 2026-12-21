@@ -26,6 +26,27 @@ const PREVIEW: ThreadRestorePreview = {
 
 const WORKTREE_TAB = fileTabId({ kind: "worktree", projectId: "p-1", worktreeId: "wt-1" });
 
+const RESTORED_WORKTREE = {
+  id: "wt-1",
+  path: PREVIEW.path,
+  name: "notifications",
+  branch: PREVIEW.branch,
+  detached: false,
+  head: "a41c9e2",
+  is_main: false,
+  is_subfolder: false,
+  read_only: false,
+  read_only_reason: null,
+  dirty: null,
+  threads: [{ id: "t-1", title: "Notifications", running: false }],
+};
+
+const RESTORED_WORKTREES_JSON = JSON.stringify({
+  project_id: "p-1",
+  git: true,
+  worktrees: [RESTORED_WORKTREE],
+});
+
 function seedManagedThread() {
   useWorkspace.setState({
     threads: {
@@ -139,29 +160,7 @@ describe("MissingWorktreeRestore", () => {
         }
         if (url.includes("/api/projects/p-1/worktrees")) {
           worktreeRefreshCount += 1;
-          return new Response(
-            JSON.stringify({
-              project_id: "p-1",
-              git: true,
-              worktrees: [
-                {
-                  id: "wt-1",
-                  path: PREVIEW.path,
-                  name: "notifications",
-                  branch: PREVIEW.branch,
-                  detached: false,
-                  head: "a41c9e2",
-                  is_main: false,
-                  is_subfolder: false,
-                  read_only: false,
-                  read_only_reason: null,
-                  dirty: null,
-                  threads: [{ id: "t-1", title: "Notifications", running: false }],
-                },
-              ],
-            }),
-            { status: 200 },
-          );
+          return new Response(RESTORED_WORKTREES_JSON, { status: 200 });
         }
         return new Response("{}", { status: 200 });
       }),
@@ -212,29 +211,7 @@ describe("MissingWorktreeRestore", () => {
           return new Response(JSON.stringify(PREVIEW), { status: 200 });
         }
         if (url.includes("/api/projects/p-1/worktrees")) {
-          return new Response(
-            JSON.stringify({
-              project_id: "p-1",
-              git: true,
-              worktrees: [
-                {
-                  id: "wt-1",
-                  path: PREVIEW.path,
-                  name: "notifications",
-                  branch: PREVIEW.branch,
-                  detached: false,
-                  head: "a41c9e2",
-                  is_main: false,
-                  is_subfolder: false,
-                  read_only: false,
-                  read_only_reason: null,
-                  dirty: null,
-                  threads: [{ id: "t-1", title: "Notifications", running: false }],
-                },
-              ],
-            }),
-            { status: 200 },
-          );
+          return new Response(RESTORED_WORKTREES_JSON, { status: 200 });
         }
         return new Response("{}", { status: 200 });
       }),
@@ -400,29 +377,7 @@ describe("MissingWorktreeRestore", () => {
           return new Response(JSON.stringify(PREVIEW), { status: 200 });
         }
         if (url.includes("/api/projects/p-1/worktrees")) {
-          return new Response(
-            JSON.stringify({
-              project_id: "p-1",
-              git: true,
-              worktrees: [
-                {
-                  id: "wt-1",
-                  path: PREVIEW.path,
-                  name: "notifications",
-                  branch: PREVIEW.branch,
-                  detached: false,
-                  head: "a41c9e2",
-                  is_main: false,
-                  is_subfolder: false,
-                  read_only: false,
-                  read_only_reason: null,
-                  dirty: null,
-                  threads: [{ id: "t-1", title: "Notifications", running: false }],
-                },
-              ],
-            }),
-            { status: 200 },
-          );
+          return new Response(RESTORED_WORKTREES_JSON, { status: 200 });
         }
         if (url.endsWith("/paths/resolve")) {
           return new Response(JSON.stringify({ cwd: PREVIEW.path, checkout_path: "src/settings.ts", repository_path: "src/settings.ts" }));
@@ -462,32 +417,15 @@ describe("MissingWorktreeRestore", () => {
             project_id: "p-1",
             git: true,
             worktrees: [
+              { ...RESTORED_WORKTREE, read_only: true, read_only_reason: "missing" },
               {
-                id: "wt-1",
-                path: PREVIEW.path,
-                name: "notifications",
-                branch: PREVIEW.branch,
-                detached: false,
-                head: "a41c9e2",
-                is_main: false,
-                is_subfolder: false,
-                read_only: true,
-                read_only_reason: "missing",
-                dirty: null,
-                threads: [{ id: "t-1", title: "Notifications", running: false }],
-              },
-              {
+                ...RESTORED_WORKTREE,
                 id: "wt-other",
                 path: "/workspace/Atlas-wt/unrelated",
                 name: "unrelated",
                 branch: "feat/unrelated",
-                detached: false,
-                head: "deadbee",
-                is_main: false,
-                is_subfolder: false,
                 read_only: true,
                 read_only_reason: "missing",
-                dirty: null,
                 threads: [],
               },
             ],
@@ -503,11 +441,24 @@ describe("MissingWorktreeRestore", () => {
 
     vi.spyOn(api, "diff").mockResolvedValue([]);
     vi.spyOn(api, "keybindings").mockResolvedValue({ rules: [], issues: [] } as never);
+    let previewGets = 0;
+    let resolveWorktrees!: (response: Response) => void;
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: string) => {
-        if (String(input).endsWith("/api/threads/t-1/worktree/restore")) {
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        const url = String(input);
+        if (url.endsWith("/api/threads/t-1/worktree/restore") && method === "GET") {
+          previewGets += 1;
           return new Response(JSON.stringify(PREVIEW), { status: 200 });
+        }
+        if (url.endsWith("/api/threads/t-1/worktree/restore") && method === "POST") {
+          return new Response(JSON.stringify(PREVIEW), { status: 200 });
+        }
+        if (url.includes("/api/projects/p-1/worktrees")) {
+          return new Promise<Response>((resolve) => {
+            resolveWorktrees = resolve;
+          });
         }
         return new Response("[]", { status: 200 });
       }),
@@ -521,6 +472,7 @@ describe("MissingWorktreeRestore", () => {
       panelTabsClosed: [],
     });
 
+    const user = userEvent.setup();
     render(
       <PanelHost
         thread={thread as never}
@@ -534,11 +486,20 @@ describe("MissingWorktreeRestore", () => {
     );
 
     expect(await screen.findByRole("region", { name: "Missing managed worktree" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Restore worktree" })).toBeVisible();
     expect(screen.getAllByRole("tab", { name: "Worktree" })).toHaveLength(1);
+    expect(previewGets).toBe(1);
+
+    await user.click(screen.getByRole("button", { name: "Restore worktree" }));
+    await waitFor(() => expect(useExplorer.getState().worktrees["p-1"]?.loading).toBe(true));
+    resolveWorktrees(new Response(RESTORED_WORKTREES_JSON, { status: 200 }));
+
+    const restored = await screen.findByText("Worktree restored");
+    expect(restored.closest("[data-worktree-state]")).toHaveAttribute("data-worktree-state", "restored");
+    expect(previewGets).toBe(1);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("PanelHost renders MissingWorktree for a thread file tab when the thread's managed worktree is missing", async () => {
+  it("PanelHost renders MissingWorktree for a thread file tab without resolving paths until restored", async () => {
     const thread = {
       id: "t-1",
       project_id: "p-1",
@@ -554,11 +515,27 @@ describe("MissingWorktreeRestore", () => {
 
     vi.spyOn(api, "diff").mockResolvedValue([]);
     vi.spyOn(api, "keybindings").mockResolvedValue({ rules: [], issues: [] } as never);
+    let resolvePathCalls = 0;
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: string) => {
-        if (String(input).endsWith("/api/threads/t-1/worktree/restore")) {
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        const url = String(input);
+        if (url.endsWith("/api/threads/t-1/worktree/restore") && method === "GET") {
           return new Response(JSON.stringify(PREVIEW), { status: 200 });
+        }
+        if (url.endsWith("/api/threads/t-1/worktree/restore") && method === "POST") {
+          return new Response(JSON.stringify(PREVIEW), { status: 200 });
+        }
+        if (url.includes("/api/projects/p-1/worktrees")) {
+          return new Response(RESTORED_WORKTREES_JSON, { status: 200 });
+        }
+        if (url.endsWith("/paths/resolve")) {
+          resolvePathCalls += 1;
+          return new Response(JSON.stringify({ cwd: PREVIEW.path, checkout_path: "src/settings.ts", repository_path: "src/settings.ts" }));
+        }
+        if (url.includes("/files/content")) {
+          return new Response(JSON.stringify({ path: "src/settings.ts", revision: "r1", content: "export const ok = true;\n", size: 24, binary: false, truncated: false }));
         }
         return new Response("[]", { status: 200 });
       }),
@@ -572,6 +549,7 @@ describe("MissingWorktreeRestore", () => {
       panelTabsClosed: [],
     });
 
+    const user = userEvent.setup();
     render(
       <PanelHost
         thread={thread as never}
@@ -585,6 +563,10 @@ describe("MissingWorktreeRestore", () => {
     );
 
     expect(await screen.findByRole("region", { name: "Missing managed worktree" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Restore worktree" })).toBeVisible();
+    expect(resolvePathCalls).toBe(0);
+
+    await user.click(screen.getByRole("button", { name: "Restore worktree" }));
+    expect(await screen.findByRole("textbox", { name: "Edit src/settings.ts" })).toBeInTheDocument();
+    expect(resolvePathCalls).toBe(1);
   });
 });
