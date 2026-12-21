@@ -34,7 +34,8 @@ pub use edit_host::{
     EditGrantToken, revert_approved_edit, sha256_hex,
 };
 pub use native_driver::{
-    ORBYN_HARNESS_ENGINE_ID, OrbynHarnessConfig, OrbynHarnessDriver, edit_file_tool_definition,
+    DELEGATE_CREW_TOOL_NAME, ORBYN_HARNESS_ENGINE_ID, OrbynHarnessConfig, OrbynHarnessDriver,
+    default_crew_delegation_policy, delegate_crew_tool_definition, edit_file_tool_definition,
     read_file_tool_definition, run_verification_tool_definition,
 };
 pub use profiles::{ProfileError, ProviderProfileRegistry};

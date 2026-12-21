@@ -50,9 +50,16 @@ impl EngineManager {
             if profiles.is_empty() {
                 profiles = self.config.harness_verification_profiles.clone();
             }
+            let crew = self
+                .config
+                .harness_readonly_beta
+                .as_ref()
+                .and_then(|cfg| cfg.crew_delegation.clone())
+                .or_else(|| self.config.harness_crew_delegation.clone());
             let driver = driver
                 .with_coding_enabled(coding)
-                .with_verification_profiles(profiles);
+                .with_verification_profiles(profiles)
+                .with_crew_delegation(crew);
             let mut slots = lock(&self.drivers);
             slots.retain(|slot| slot.current.descriptor().id != id);
             slots.push(DriverSlot {
