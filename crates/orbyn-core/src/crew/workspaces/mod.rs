@@ -19,6 +19,8 @@ mod lease_regression_tests;
 #[cfg(test)]
 mod lease_tests;
 #[cfg(test)]
+mod pilot_qualification_tests;
+#[cfg(test)]
 mod tests;
 
 use std::path::{Component, PathBuf};
