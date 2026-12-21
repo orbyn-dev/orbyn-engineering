@@ -30,7 +30,7 @@ function rowParallelState(row: GoalRow) {
   });
 }
 
-function GoalDetails({ row, stepTitles }: { row: GoalRow; stepTitles: ReadonlyMap<string, string> }) {
+export function GoalDetails({ row, stepTitles }: { row: GoalRow; stepTitles: ReadonlyMap<string, string> }) {
   const unitState = rowParallelState(row);
   const unitLabel = PARALLEL_UNIT_LABELS[unitState];
   const dependsTitles = row.step.depends_on.map((dep) => stepTitles.get(dep) ?? dep);
@@ -106,9 +106,32 @@ function GoalDetails({ row, stepTitles }: { row: GoalRow; stepTitles: ReadonlyMa
   );
 }
 
-export function CrewGoalRows({ goal, stale = false }: { goal: CrewGoal; stale?: boolean }) {
-  const [view, setView] = useState<"stages" | "timeline">("stages");
-  const [selected, setSelected] = useState<string>();
+export function CrewGoalRows({
+  goal,
+  stale = false,
+  view: controlledView,
+  onViewChange,
+  hideViewSwitch = false,
+  selectedStepId,
+  onSelectStep,
+}: {
+  goal: CrewGoal;
+  stale?: boolean;
+  view?: "stages" | "timeline";
+  onViewChange?: (next: "stages" | "timeline") => void;
+  hideViewSwitch?: boolean;
+  selectedStepId?: string | null;
+  onSelectStep?: (stepId: string) => void;
+}) {
+  const [internalView, setInternalView] = useState<"stages" | "timeline">("stages");
+  const [internalSelected, setInternalSelected] = useState<string>();
+  const view = controlledView ?? internalView;
+  const setView = onViewChange ?? setInternalView;
+  const selected = selectedStepId ?? internalSelected;
+  const setSelected = (stepId: string | undefined) => {
+    setInternalSelected(stepId);
+    if (stepId) onSelectStep?.(stepId);
+  };
   const [now, setNow] = useState(Date.now);
   const list = useRef<HTMLDivElement>(null);
   const detail = useRef<HTMLDivElement>(null);
@@ -133,15 +156,17 @@ export function CrewGoalRows({ goal, stale = false }: { goal: CrewGoal; stale?: 
   const focusRow = () => list.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
   return (
     <>
-      <div className="cg-options">
-        <Segmented<"stages" | "timeline">
-          label="Parallel runs view"
-          options={[{ value: "stages", label: "Stages" }, { value: "timeline", label: "Timeline" }]}
-          value={view}
-          onChange={setView}
-        />
-        <small>{timeline ? "Local time · Dashed bars show time in queue." : "Select a task for decisions and evidence."}</small>
-      </div>
+      {!hideViewSwitch && (
+        <div className="cg-options">
+          <Segmented<"stages" | "timeline">
+            label="Parallel runs view"
+            options={[{ value: "stages", label: "Stages" }, { value: "timeline", label: "Timeline" }]}
+            value={view}
+            onChange={setView}
+          />
+          <small>{timeline ? "Local time · Dashed bars show time in queue." : "Select a task for decisions and evidence."}</small>
+        </div>
+      )}
       <div className="cg-grid">
         <div className="cg-row cg-axis" aria-hidden="true">
           <span>Task and owner</span>
