@@ -1,5 +1,6 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../../api/client";
 import type { QueuedMessage } from "../../../api/types";
@@ -8,11 +9,11 @@ import { QueuedMessages } from "./QueuedMessages";
 
 afterEach(() => vi.restoreAllMocks());
 
-const queued = (id: string, prompt: string, held = false): QueuedMessage => ({
+const queued = (id: string, prompt: string, held = false, attachmentIds: string[] = []): QueuedMessage => ({
   id,
   thread_id: "th-crew-1",
   prompt,
-  attachment_ids: [],
+  attachment_ids: attachmentIds,
   held,
   created_at: "2026-12-11T00:00:00Z",
 });
@@ -241,5 +242,134 @@ describe("QueuedMessages", () => {
     await waitFor(() => expect(remove).toHaveBeenCalledWith("new-dup-id"));
     expect(remove).not.toHaveBeenCalledWith("q1");
     await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows a compact queue count badge and disables Move up / Move down at the top and bottom bounds", () => {
+    render(
+      <QueuedMessages
+        threadId="t1"
+        running
+        items={[queued("q1", "First item"), queued("q2", "Second item"), queued("q3", "Third item")]}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Queued · 3")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Move up: First item" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move down: First item" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Move up: Second item" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Move down: Second item" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Move up: Third item" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Move down: Third item" })).toBeDisabled();
+    expect(document.querySelector("select")).toBeNull();
+  });
+
+  it("reorders items via keyboard buttons while preserving focus and attachments", async () => {
+    const user = userEvent.setup();
+    const initial = [queued("q1", "First"), queued("q2", "Second"), queued("q3", "Third with file", false, ["att-1"])];
+    const reorder = vi
+      .spyOn(api, "reorderQueue")
+      .mockResolvedValueOnce([initial[0]!, initial[2]!, initial[1]!])
+      .mockResolvedValueOnce([initial[2]!, initial[0]!, initial[1]!]);
+    function Harness() {
+      const [items, setItems] = useState(initial);
+      return <QueuedMessages threadId="t1" running canSteer items={items} onChange={vi.fn()} onReordered={setItems} />;
+    }
+
+    render(<Harness />);
+    screen.getByRole("button", { name: "Move up: Third with file" }).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(reorder).toHaveBeenNthCalledWith(1, "t1", "q3", "q2", ["q1", "q2", "q3"]));
+    await waitFor(() => expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(["First", "Third with file", "Second"]));
+    expect(screen.getByRole("button", { name: "Move up: Third with file" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Add to the running turn: Third with file" })).not.toBeInTheDocument();
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(reorder).toHaveBeenNthCalledWith(2, "t1", "q3", "q1", ["q1", "q3", "q2"]));
+    await waitFor(() => expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Third with file", "First", "Second"]));
+    expect(screen.getByRole("button", { name: "Move up: Third with file" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move down: Third with file" })).toHaveFocus();
+  });
+
+  it("reorders items via pointer drag-and-drop with expected snapshot IDs", async () => {
+    const initial = [queued("q1", "Alpha"), queued("q2", "Beta"), queued("q3", "Gamma")];
+    const reorder = vi
+      .spyOn(api, "reorderQueue")
+      .mockResolvedValueOnce([initial[0]!, initial[2]!, initial[1]!])
+      .mockResolvedValueOnce([initial[2]!, initial[1]!, initial[0]!]);
+    function Harness() {
+      const [items, setItems] = useState(initial);
+      return <QueuedMessages threadId="t1" running items={items} onChange={vi.fn()} onReordered={setItems} />;
+    }
+
+    render(<Harness />);
+    const dataTransfer = { effectAllowed: "none", dropEffect: "none", setData: vi.fn(), getData: vi.fn(() => "q3") };
+    const rows = screen.getAllByRole("listitem");
+    fireEvent.dragStart(rows[2]!, { dataTransfer });
+    fireEvent.dragOver(rows[1]!, { dataTransfer });
+    expect(rows[1]!).toHaveAttribute("data-drop-target", "true");
+    fireEvent(rows[1]!, new MouseEvent("dragleave", { bubbles: true, relatedTarget: within(rows[1]!).getByText("Beta") }));
+    expect(rows[1]!).toHaveAttribute("data-drop-target", "true");
+    fireEvent.drop(rows[1]!, { dataTransfer });
+    await waitFor(() => expect(reorder).toHaveBeenNthCalledWith(1, "t1", "q3", "q2", ["q1", "q2", "q3"]));
+    await waitFor(() => expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Alpha", "Gamma", "Beta"]));
+
+    dataTransfer.getData.mockReturnValue("q1");
+    const nextRows = screen.getAllByRole("listitem");
+    fireEvent.dragStart(nextRows[0]!, { dataTransfer });
+    fireEvent.dragOver(nextRows[2]!, { dataTransfer });
+    fireEvent.drop(nextRows[2]!, { dataTransfer });
+    await waitFor(() => expect(reorder).toHaveBeenNthCalledWith(2, "t1", "q1", null, ["q1", "q3", "q2"]));
+  });
+
+  it("shows an inline 409 stale-snapshot notice, focuses Refresh order, and recovers cleanly", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "reorderQueue")
+      .mockRejectedValueOnce(new ApiFailure("stale", "The queue changed. Refresh it and try again.", 409))
+      .mockRejectedValueOnce(new ApiFailure("stale", "Only waiting prompts can move. Held, priority and Crew items stay in place.", 409));
+    const onChange = vi.fn();
+    const view = render(<QueuedMessages threadId="t1" running items={[queued("q1", "First"), queued("q2", "Second")]} onChange={onChange} />);
+
+    await user.click(screen.getByRole("button", { name: "Move up: Second" }));
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveAttribute("data-queue-stale", "409");
+    expect(within(notice).getByText("The queue changed. Refresh it and try again.")).toBeVisible();
+    const refreshBtn = within(notice).getByRole("button", { name: "Refresh order" });
+    expect(refreshBtn).toHaveFocus();
+    expect(onChange).not.toHaveBeenCalled();
+
+    await user.click(refreshBtn);
+    expect(onChange).toHaveBeenCalledOnce();
+    view.rerender(<QueuedMessages threadId="t1" running items={[queued("q2", "Second"), queued("q3", "Third")]} onChange={onChange} />);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByText("Queued · 2")).toBeVisible();
+
+    // Protected-row 409 renders backend message directly without mislabeling.
+    await user.click(screen.getByRole("button", { name: "Move up: Third" }));
+    const protectedNotice = await screen.findByRole("status");
+    expect(protectedNotice.textContent).not.toContain("Queue order changed.");
+    expect(within(protectedNotice).getByText(/Only waiting prompts can move/i)).toBeVisible();
+  });
+
+  it("locks crew-wake Remove and held Resume during reorder and restores focus on non-409 failure", async () => {
+    const user = userEvent.setup();
+    let rejectReorder!: (err: unknown) => void;
+    vi.spyOn(api, "reorderQueue").mockImplementation(() => new Promise((_, rej) => { rejectReorder = rej; }));
+    render(
+      <QueuedMessages
+        threadId="t1"
+        running
+        items={[queued("q-held", "Held item", true), queued("q-wake", WAKE_XML), queued("q1", "First"), queued("q2", "Second")]}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /Move up: Held item/ })).not.toBeInTheDocument();
+    const moveUp = screen.getByRole("button", { name: "Move up: Second" });
+    moveUp.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Remove queued bot results" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Resume" })).toBeDisabled();
+    await act(async () => { rejectReorder(new ApiFailure("internal", "Service unavailable", 500)); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Service unavailable");
+    expect(moveUp).toHaveFocus();
   });
 });

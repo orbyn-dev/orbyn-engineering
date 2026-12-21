@@ -100,6 +100,7 @@ export function Composer({
   const [limitsOpen, setLimitsOpen] = useState(false);
   const [editingQueue, setEditingQueue] = useState(false);
   const editingQueueRef = useRef(false);
+  const reorderingQueueRef = useRef(false);
   const [steeringQueue, setSteeringQueue] = useState(false);
   const steeringQueueRef = useRef(false);
   const steerTokenRef = useRef(0);
@@ -237,6 +238,7 @@ export function Composer({
   useEffect(() => {
     editingQueueRef.current = false;
     setEditingQueue(false);
+    reorderingQueueRef.current = false;
     steeringQueueRef.current = false;
     steerTokenRef.current += 1;
     setSteeringQueue(false);
@@ -247,11 +249,16 @@ export function Composer({
     setEditingQueue(active);
   }, []);
 
+  const setReordering = useCallback((active: boolean) => {
+    reorderingQueueRef.current = active;
+  }, []);
+
   const isEditingQueue = useCallback(() => editingQueueRef.current, []);
+  const isReorderingQueue = useCallback(() => reorderingQueueRef.current, []);
   const isSteeringQueue = useCallback(() => steeringQueueRef.current, []);
 
   const acquireSteerQueue = useCallback((): (() => void) | null => {
-    if (editingQueueRef.current || steeringQueueRef.current) return null;
+    if (editingQueueRef.current || steeringQueueRef.current || reorderingQueueRef.current) return null;
     steeringQueueRef.current = true;
     const token = ++steerTokenRef.current;
     setSteeringQueue(true);
@@ -277,6 +284,7 @@ export function Composer({
     editingQueue,
     steeringQueue,
     isEditingQueue,
+    isReorderingQueue,
     isSteeringQueue,
     acquireSteerQueue,
     field,
@@ -335,11 +343,13 @@ export function Composer({
                 queue.setData(current.map((item) => item.id === saved.id ? { ...item, prompt: saved.prompt } : item));
               }
             }}
+            onQueueReordered={(items) => queue.setData(items)}
             onQueueClose={() => field.current?.focus()}
             steeringQueue={steeringQueue}
             isSteeringQueue={isSteeringQueue}
             acquireSteerQueue={acquireSteerQueue}
             onEditingQueueChange={setEditing}
+            onReorderingQueueChange={setReordering}
             onCloseLimits={() => setLimitsOpen(false)}
             onRestoreStash={restoreStash}
             onDeleteStash={dropStash}
