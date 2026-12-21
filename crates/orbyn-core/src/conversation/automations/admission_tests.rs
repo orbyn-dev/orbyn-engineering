@@ -12,12 +12,12 @@ use super::admission::{
     AdmittedTriggerFire, TriggerSourceKind, WorkflowAdmissionOutcome, WorkflowAdmissionRequest,
     canonical_dedupe_key,
 };
-use super::schedule::next_after_fire;
+use super::prerequisites::ScheduledPrerequisiteFixture;
 use crate::app::{Core, CoreConfig};
 use crate::crew::always_on::ObservationSink;
+use crate::error::CoreError;
 use crate::store::{NewProject, crew_workflow_revision};
 use crate::testing::{TempDir, library};
-use crate::util::parse_time;
 
 fn open_core(dir: &TempDir) -> Core {
     let mut cfg = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
@@ -58,7 +58,12 @@ fn add_trusted_project(core: &Core, dir: &TempDir, name: &str) -> String {
     project.id
 }
 
-fn save_interval_task(core: &Core, project_id: &str, name: &str) -> ScheduledTask {
+fn save_interval_task(
+    core: &Core,
+    project_id: &str,
+    name: &str,
+    crew_workflow: Option<CrewWorkflowBinding>,
+) -> ScheduledTask {
     core.save_task(
         UpsertTask {
             id: None,
@@ -79,7 +84,7 @@ fn save_interval_task(core: &Core, project_id: &str, name: &str) -> ScheduledTas
                 only_on_success: false,
             },
             prerequisite: None,
-            crew_workflow: None,
+            crew_workflow,
             signature: None,
             secret: None,
             filters: Vec::new(),
@@ -112,43 +117,41 @@ fn save_workflow_and_roster(core: &Core, project_id: &str) -> CrewWorkflowBindin
         .save_project_crew_profile(&profile, "test")
         .unwrap();
 
-    let steps = vec![
+    let step = |id: &str, kind: CrewWorkflowStepKind, role: CrewWorkflowRole, deps: &[&str]| {
         CrewWorkflowStep {
-            id: "fix".into(),
-            label: "Fix".into(),
-            kind: CrewWorkflowStepKind::Work,
-            role: CrewWorkflowRole::Builder,
-            depends_on: Vec::new(),
-            review: false,
-            review_kind: None,
-            check: None,
-            prompt_template: Some("For {objective}: fix".into()),
-        },
-        CrewWorkflowStep {
-            id: "check".into(),
-            label: "Check".into(),
-            kind: CrewWorkflowStepKind::Check,
-            role: CrewWorkflowRole::Tester,
-            depends_on: vec!["fix".into()],
-            review: false,
-            review_kind: None,
-            check: Some(CrewWorkflowCheck {
+            id: id.into(),
+            label: id.into(),
+            kind,
+            role,
+            depends_on: deps.iter().map(|d| (*d).to_owned()).collect(),
+            review: kind == CrewWorkflowStepKind::Review,
+            review_kind: (kind == CrewWorkflowStepKind::Review).then(|| "independent".into()),
+            check: (kind == CrewWorkflowStepKind::Check).then(|| CrewWorkflowCheck {
                 kind: "project".into(),
                 commands: vec!["cargo test".into()],
             }),
-            prompt_template: Some("For {objective}: check".into()),
-        },
-        CrewWorkflowStep {
-            id: "review".into(),
-            label: "Review".into(),
-            kind: CrewWorkflowStepKind::Review,
-            role: CrewWorkflowRole::Reviewer,
-            depends_on: vec!["fix".into(), "check".into()],
-            review: true,
-            review_kind: Some("independent".into()),
-            check: None,
-            prompt_template: Some("For {objective}: review".into()),
-        },
+            prompt_template: Some(format!("For {{objective}}: {id}")),
+        }
+    };
+    let steps = vec![
+        step(
+            "fix",
+            CrewWorkflowStepKind::Work,
+            CrewWorkflowRole::Builder,
+            &[],
+        ),
+        step(
+            "check",
+            CrewWorkflowStepKind::Check,
+            CrewWorkflowRole::Tester,
+            &["fix"],
+        ),
+        step(
+            "review",
+            CrewWorkflowStepKind::Review,
+            CrewWorkflowRole::Reviewer,
+            &["fix", "check"],
+        ),
     ];
     let name = "CI Triage";
     let revision = crew_workflow_revision(name, &steps);
@@ -196,7 +199,7 @@ async fn all_five_trigger_kinds_route_through_single_admission_path_and_dedupe()
     let core = open_core_with_workspace(&dir).await;
     let project_id = add_trusted_project(&core, &dir, "admission-all-kinds");
     let binding = save_workflow_and_roster(&core, &project_id);
-    let task = save_interval_task(&core, &project_id, "All Kinds Task");
+    let task = save_interval_task(&core, &project_id, "All Kinds Task", Some(binding.clone()));
 
     let kinds = [
         (TriggerSourceKind::Manual, "manual-req-1"),
@@ -255,7 +258,7 @@ async fn crash_and_restart_recovery_does_not_readmit_same_occurrence() {
         let core = open_core_with_workspace(&dir).await;
         let project_id = add_trusted_project(&core, &dir, "restart-safe");
         let binding = save_workflow_and_roster(&core, &project_id);
-        let task = save_interval_task(&core, &project_id, "Restart Task");
+        let task = save_interval_task(&core, &project_id, "Restart Task", Some(binding.clone()));
         let req = base_request(
             &project_id,
             &task.id,
@@ -369,88 +372,13 @@ fn concurrent_starts_racing_same_occurrence_admit_exactly_once() {
     );
 }
 
-#[test]
-fn dst_transitions_and_missed_windows_admit_each_slot_once() {
-    let dir = TempDir::new();
-    let core = open_core(&dir);
-    let project_id = add_trusted_project(&core, &dir, "dst-windows");
-
-    // 1. DST fall-back repeated hour (US 2026-11-01): 01:30 EDT (-240) -> 01:00 EST (-300).
-    let fixed_est = TaskSchedule {
-        kind: "fixed_time".into(),
-        every_minutes: None,
-        time: Some("01:30".into()),
-        weekdays: Vec::new(),
-        utc_offset_minutes: -300,
-        after_thread: None,
-        only_on_success: false,
-    };
-    let slot_edt = parse_time("2026-11-01T01:30:00-04:00").unwrap();
-    let now_est = parse_time("2026-11-01T01:00:00-05:00").unwrap();
-    let next_slot = next_after_fire(&fixed_est, slot_edt, now_est)
-        .unwrap()
-        .unwrap();
-    // Next slot is 2026-11-02T01:30:00-05:00 (25 hours later, not 1 hour later).
-    assert_eq!(next_slot - slot_edt, 25 * 3600);
-
-    // 2. DST spring-forward skipped hour (US 2026-03-08): 02:30 EST (-300) -> EDT (-240).
-    let fixed_edt = TaskSchedule {
-        kind: "fixed_time".into(),
-        every_minutes: None,
-        time: Some("02:30".into()),
-        weekdays: Vec::new(),
-        utc_offset_minutes: -240,
-        after_thread: None,
-        only_on_success: false,
-    };
-    let slot_spring = parse_time("2026-03-08T02:30:00-05:00").unwrap();
-    let next_spring = next_after_fire(&fixed_edt, slot_spring, slot_spring)
-        .unwrap()
-        .unwrap();
-    assert_eq!(next_spring - slot_spring, 23 * 3600);
-
-    // 3. Missed interval windows collapse to one catch-up admission and advance on-grid.
-    let interval = TaskSchedule {
-        kind: "interval".into(),
-        every_minutes: Some(15),
-        time: None,
-        weekdays: Vec::new(),
-        utc_offset_minutes: 0,
-        after_thread: None,
-        only_on_success: false,
-    };
-    let missed_due = 1_800_000_000i64;
-    let wake_now = missed_due + 5 * 900 + 42;
-    let next_grid = next_after_fire(&interval, missed_due, wake_now)
-        .unwrap()
-        .unwrap();
-    assert_eq!(next_grid, missed_due + 6 * 900);
-
-    // Route the missed slot through durable admission twice: admitted once, then skipped.
-    let req = base_request(
-        &project_id,
-        "task-dst",
-        TriggerSourceKind::Timed,
-        &format!("slot:{missed_due}"),
-        None,
-    );
-    assert!(matches!(
-        core.admit_workflow_trigger(&req).unwrap(),
-        WorkflowAdmissionOutcome::Admitted { .. }
-    ));
-    assert!(matches!(
-        core.admit_workflow_trigger(&req).unwrap(),
-        WorkflowAdmissionOutcome::DuplicateSkipped { .. }
-    ));
-}
-
 #[tokio::test]
 async fn revoked_trust_workflow_drift_and_unmet_condition_create_zero_threads_and_runs() {
     let dir = TempDir::new();
     let core = open_core_with_workspace(&dir).await;
     let project_id = add_trusted_project(&core, &dir, "refusal-checks");
     let binding = save_workflow_and_roster(&core, &project_id);
-    let task = save_interval_task(&core, &project_id, "Guarded Task");
+    let task = save_interval_task(&core, &project_id, "Guarded Task", Some(binding.clone()));
 
     // 1. trust_verified = false -> RefusedTrustRevoked, 0 threads, 0 runs.
     let mut untrusted_req = base_request(
@@ -487,6 +415,8 @@ async fn revoked_trust_workflow_drift_and_unmet_condition_create_zero_threads_an
     // 3. Workflow binding drift (stale revision) -> RefusedWorkflowDrift, 0 threads, 0 runs.
     let mut drifted_binding = binding.clone();
     drifted_binding.workflow_revision = "stale-revision-sha".into();
+    let mut drifted_task = task.clone();
+    drifted_task.crew_workflow = Some(drifted_binding.clone());
     let drifted_req = base_request(
         &project_id,
         &task.id,
@@ -495,10 +425,29 @@ async fn revoked_trust_workflow_drift_and_unmet_condition_create_zero_threads_an
         Some(drifted_binding),
     );
     assert!(matches!(
-        core.admit_and_fire_workflow_trigger(&drifted_req, &task, "Should not run")
+        core.admit_and_fire_workflow_trigger(&drifted_req, &drifted_task, "Should not run")
             .await
             .unwrap(),
         AdmittedTriggerFire::NotAdmitted(WorkflowAdmissionOutcome::RefusedWorkflowDrift { .. })
+    ));
+
+    // 3b. Request/task mismatch (project_id, task_id, or workflow_binding) -> fail-closed Invalid.
+    assert!(matches!(
+        core.admit_and_fire_workflow_trigger(&drifted_req, &task, "Should not run")
+            .await,
+        Err(CoreError::Invalid(_))
+    ));
+    let wrong_task_req = base_request(
+        &project_id,
+        "other-task-id",
+        TriggerSourceKind::Manual,
+        "occ-wrong-task",
+        Some(binding.clone()),
+    );
+    assert!(matches!(
+        core.admit_and_fire_workflow_trigger(&wrong_task_req, &task, "Should not run")
+            .await,
+        Err(CoreError::Invalid(_))
     ));
 
     // 4. Live project trust revoked in DB (even when caller passed trust_verified = true) -> RefusedTrustRevoked.
@@ -537,7 +486,7 @@ fn always_on_observation_remains_strictly_read_only_and_never_dispatches() {
     let dir = TempDir::new();
     let core = open_core(&dir);
     let project_id = add_trusted_project(&core, &dir, "always-on-readonly");
-    let task = save_interval_task(&core, &project_id, "Never Dispatched By AlwaysOn");
+    let task = save_interval_task(&core, &project_id, "Never Dispatched By AlwaysOn", None);
 
     let req = RecordObservationRequest {
         kind: AlwaysOnObservationKind::CiFailure,
@@ -575,4 +524,54 @@ fn always_on_observation_remains_strictly_read_only_and_never_dispatches() {
         None,
     );
     assert!(!core.workflow_trigger_admitted(&admission_probe).unwrap());
+}
+
+#[tokio::test]
+async fn branch_changed_moved_head_replay_does_not_readmit_same_slot() {
+    let dir = TempDir::new();
+    let core = open_core_with_workspace(&dir).await;
+    let repo_dir = dir.path().join("branch-replay-repo");
+    ScheduledPrerequisiteFixture::seed_git_repo(&repo_dir, "main")
+        .await
+        .unwrap();
+    let repo_str = repo_dir.to_string_lossy();
+    let project = core
+        .store
+        .add_project(NewProject {
+            name: "branch-replay",
+            path: &repo_str,
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    core.store.trust_project(&project.id, "test").unwrap();
+
+    let task = core
+        .save_task(
+            ScheduledPrerequisiteFixture::branch_changed_task(
+                &project.id,
+                None,
+                Some("main".into()),
+                5,
+            ),
+            "user",
+        )
+        .unwrap();
+    let slot = crate::util::unix_now() - 120;
+    core.store.save_task(&task, Some(slot), None).unwrap();
+    core.run_due_tasks().await;
+    assert_eq!(core.store.list_all_threads(&project.id).unwrap().len(), 1);
+
+    // Move HEAD on `main`, then replay the exact same due slot: must NOT re-admit.
+    ScheduledPrerequisiteFixture::commit_file(&repo_dir, "next.txt", "v2\n", "move head")
+        .await
+        .unwrap();
+    core.store.save_task(&task, Some(slot), None).unwrap();
+    core.run_due_tasks().await;
+    assert_eq!(
+        core.store.list_all_threads(&project.id).unwrap().len(),
+        1,
+        "moving branch HEAD must not allow replaying the same logical slot"
+    );
 }

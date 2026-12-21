@@ -40,6 +40,7 @@ pub(super) enum RecordedFire {
     PrerequisiteError(String),
     Cancelled(String),
     DuplicateInFlight,
+    DuplicateAdmitted,
 }
 
 impl Core {
@@ -227,7 +228,7 @@ impl Core {
                 Ok(RecordedFire::PrerequisiteError(reason))
             }
             Ok(FireOutcome::Cancelled { reason }) => Ok(RecordedFire::Cancelled(reason)),
-            Ok(FireOutcome::DuplicateSkipped) => Ok(RecordedFire::DuplicateInFlight),
+            Ok(FireOutcome::DuplicateSkipped) => Ok(RecordedFire::DuplicateAdmitted),
             Err(error) => Err(error),
         }
     }
@@ -350,15 +351,11 @@ impl Core {
         };
 
         if let Some((source_kind, occurrence_key)) = occurrence {
-            let effective_occurrence = match next_prereq_state.as_deref() {
-                Some(state) => format!("{occurrence_key}:prereq:{state}"),
-                None => occurrence_key.clone(),
-            };
             let req = WorkflowAdmissionRequest {
                 project_id: task.project_id.clone(),
                 task_id: task.id.clone(),
                 source_kind: *source_kind,
-                occurrence_key: effective_occurrence,
+                occurrence_key: occurrence_key.clone(),
                 workflow_binding: task.crew_workflow.clone(),
                 trust_verified: project.trusted,
                 prerequisite_met: true,
@@ -416,4 +413,14 @@ impl Core {
             queued_id: queued.id,
         })
     }
+}
+
+/// A delegated thread's report to its parent.
+pub(crate) fn child_report(title: &str, state: &str, transcript: &str) -> String {
+    let count = transcript.chars().count();
+    let tail: String = transcript
+        .chars()
+        .skip(count.saturating_sub(super::MAX_RESULT_CHARS))
+        .collect();
+    format!("Delegated thread \"{title}\" ended: {state}.\n\n{tail}")
 }

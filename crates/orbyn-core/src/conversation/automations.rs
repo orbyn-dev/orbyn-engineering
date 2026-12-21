@@ -12,7 +12,6 @@ use orbyn_contracts::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use time::OffsetDateTime;
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -28,9 +27,11 @@ pub use admission::{
     AdmittedTriggerFire, TriggerSourceKind, WorkflowAdmissionOutcome, WorkflowAdmissionRequest,
     canonical_dedupe_key,
 };
+pub(crate) use fire::child_report;
 pub use prerequisites::AutomationRuntime;
 #[cfg(any(test, feature = "test-support"))]
 pub use prerequisites::ScheduledPrerequisiteFixture;
+pub(crate) use schedule::rfc3339;
 pub use schedule::{next_after_fire, next_run};
 
 const MAX_FILTERS: usize = 16;
@@ -473,9 +474,9 @@ impl Core {
             fire::RecordedFire::SkippedPrerequisite(reason)
             | fire::RecordedFire::PrerequisiteError(reason)
             | fire::RecordedFire::Cancelled(reason) => Err(CoreError::PolicyDenied(reason)),
-            fire::RecordedFire::DuplicateInFlight => Err(CoreError::PolicyDenied(
-                "This task is already starting.".into(),
-            )),
+            fire::RecordedFire::DuplicateInFlight | fire::RecordedFire::DuplicateAdmitted => Err(
+                CoreError::PolicyDenied("This task is already starting.".into()),
+            ),
         }
     }
 
@@ -571,12 +572,20 @@ impl Core {
         if status == "accepted" {
             let tag = random_bytes::<8>().map_or_else(|_| new_id(), |bytes| hex(&bytes));
             let prompt = render(&task.prompt, headers, &body, &format!("webhook-data-{tag}"));
-            match self.fire_recorded_outcome(&task, &prompt, "webhook").await {
+            let occurrence = key
+                .as_deref()
+                .map(|k| (TriggerSourceKind::Webhook, format!("webhook:{k}")));
+            match self
+                .fire_recorded_outcome_for_occurrence(&task, &prompt, "webhook", occurrence)
+                .await
+            {
                 Ok(fire::RecordedFire::Started(thread)) => delivery.thread_id = Some(thread),
                 Ok(fire::RecordedFire::SkippedPrerequisite(_)) => {
                     "skipped".clone_into(&mut delivery.status);
                 }
-                Ok(fire::RecordedFire::DuplicateInFlight) => {
+                Ok(
+                    fire::RecordedFire::DuplicateInFlight | fire::RecordedFire::DuplicateAdmitted,
+                ) => {
                     "duplicate".clone_into(&mut delivery.status);
                 }
                 Ok(fire::RecordedFire::PrerequisiteError(_) | fire::RecordedFire::Cancelled(_)) => {
@@ -698,23 +707,6 @@ fn sender(headers: &BTreeMap<String, String>) -> Option<String> {
         .1
         .trim();
     (!agent.is_empty()).then(|| agent.chars().take(80).collect())
-}
-
-pub(crate) fn rfc3339(unix: i64) -> Option<String> {
-    OffsetDateTime::from_unix_timestamp(unix)
-        .ok()?
-        .format(&time::format_description::well_known::Rfc3339)
-        .ok()
-}
-
-/// A delegated thread's report to its parent.
-pub(crate) fn child_report(title: &str, state: &str, transcript: &str) -> String {
-    let count = transcript.chars().count();
-    let tail: String = transcript
-        .chars()
-        .skip(count.saturating_sub(MAX_RESULT_CHARS))
-        .collect();
-    format!("Delegated thread \"{title}\" ended: {state}.\n\n{tail}")
 }
 
 #[cfg(test)]

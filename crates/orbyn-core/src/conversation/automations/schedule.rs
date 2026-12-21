@@ -106,6 +106,13 @@ fn next_fixed_after(schedule: &TaskSchedule, from: i64, previous_due: Option<i64
     Err(CoreError::Invalid("Choose at least one valid day.".into()))
 }
 
+pub(crate) fn rfc3339(unix: i64) -> Option<String> {
+    OffsetDateTime::from_unix_timestamp(unix)
+        .ok()?
+        .format(&time::format_description::well_known::Rfc3339)
+        .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
