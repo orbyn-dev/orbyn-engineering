@@ -1,7 +1,7 @@
 //! Startup SQLite integrity checks, corruption quarantine and restart recovery.
 //!
 //! `PRAGMA quick_check(1)` runs before any migration. A database that fails is moved
-//! aside with its WAL/SHM sidecars to `<db>.corrupt-<unix>` so the original files stay
+//! aside with its WAL/SHM/journal sidecars to `<db>.corrupt-<unix>` so the original files stay
 //! available for manual recovery, and a fresh database opens in its place.
 
 use std::path::{Path, PathBuf};
@@ -57,10 +57,13 @@ fn exists(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
 
-/// Moves the database and its WAL/SHM sidecars aside to the first free
+/// Moves the database and its WAL/SHM/journal sidecars aside to the first free
 /// `<path>.corrupt-<unix>[-n]` name and returns the quarantined main path.
 pub(crate) fn quarantine_database(path: &Path, reason: &str) -> Result<PathBuf> {
-    let stamp = unix_now();
+    quarantine_database_at(path, reason, unix_now())
+}
+
+pub(crate) fn quarantine_database_at(path: &Path, reason: &str, stamp: i64) -> Result<PathBuf> {
     for attempt in 0u64.. {
         let suffix = if attempt == 0 {
             format!(".corrupt-{stamp}")
@@ -68,7 +71,7 @@ pub(crate) fn quarantine_database(path: &Path, reason: &str) -> Result<PathBuf> 
             format!(".corrupt-{stamp}-{attempt}")
         };
         let destination = with_suffix(path, &suffix);
-        let sidecars = ["-wal", "-shm"];
+        let sidecars = ["-wal", "-shm", "-journal"];
         if exists(&destination)
             || sidecars
                 .iter()
@@ -76,7 +79,7 @@ pub(crate) fn quarantine_database(path: &Path, reason: &str) -> Result<PathBuf> 
         {
             continue;
         }
-        for sidecar in ["", "-wal", "-shm"] {
+        for sidecar in ["", "-wal", "-shm", "-journal"] {
             let source = with_suffix(path, sidecar);
             if !exists(&source) {
                 continue;

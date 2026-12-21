@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Stdio;
 
@@ -23,6 +23,39 @@ use crate::store::AuditRecord;
 use crate::util::new_id;
 
 const MAX_LIST: usize = 5_000;
+
+/// Atomically writes `bytes` to `path` via a unique sibling temp file, fsyncing
+/// before rename and always removing the temp file if any step fails.
+pub(crate) fn atomic_write(
+    path: &Path,
+    temp_prefix: &str,
+    bytes: &[u8],
+    preserve_permissions: bool,
+) -> std::io::Result<()> {
+    let partial = path.with_file_name(format!("{temp_prefix}{}", new_id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&partial)?;
+    let saved = (|| -> std::io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        if preserve_permissions && let Ok(meta) = std::fs::metadata(path) {
+            std::fs::set_permissions(&partial, meta.permissions())?;
+        }
+        std::fs::rename(&partial, path)
+    })();
+    if let Err(error) = saved {
+        let _ = std::fs::remove_file(&partial);
+        return Err(error);
+    }
+    Ok(())
+}
 
 impl Core {
     /// Resolve navigation coordinates without granting a new filesystem root. A multi-repository
@@ -365,6 +398,10 @@ impl Core {
         if current != request.base_revision {
             return Err(CoreError::FileConflict { revision: current });
         }
+        if let Some(parent) = full.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        atomic_write(&full, ".orbyn-save-", request.content.as_bytes(), true)?;
         self.store.append_audit(&AuditRecord {
             actor: actor.to_owned(),
             action: "file.write".into(),
@@ -375,18 +412,6 @@ impl Core {
             run_id: None,
             detail: json!({ "bytes": request.content.len() }),
         })?;
-        if let Some(parent) = full.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let partial = full.with_file_name(format!(".orbyn-save-{}", new_id()));
-        std::fs::write(&partial, &request.content)?;
-        if let Ok(meta) = std::fs::metadata(&full) {
-            std::fs::set_permissions(&partial, meta.permissions())?;
-        }
-        if let Err(error) = std::fs::rename(&partial, &full) {
-            let _ = std::fs::remove_file(&partial);
-            return Err(error.into());
-        }
         // The answer to a save carries the new revision whatever the file's size.
         self.read_file_sized(thread_id, &request.path, true).await
     }

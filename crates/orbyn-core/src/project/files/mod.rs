@@ -11,6 +11,7 @@ mod scope_guard;
 mod tests;
 
 pub use editors::installed_editors;
+pub(crate) use ops::atomic_write;
 pub(crate) use scope_guard::{inside, names_git, open_inside, opened_path};
 
 /// What a plain read returns; a larger file is `truncated` until asked for in full.
