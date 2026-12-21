@@ -265,10 +265,10 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
         ...webhook,
         project_id: project,
         name,
-        prompt,
-        engine,
+        prompt, engine,
         model: model || undefined,
         permission_mode: permissionMode || undefined,
+        prerequisite: task?.prerequisite,
         schedule: {
           ...task?.schedule,
           kind,
