@@ -10,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 
+use super::admission::{TriggerSourceKind, WorkflowAdmissionOutcome, WorkflowAdmissionRequest};
 use super::prerequisites::{PrerequisiteOutcome, evaluate_prerequisite};
 
 mod checkout;
@@ -29,6 +30,7 @@ pub(super) enum FireOutcome {
     Cancelled {
         reason: String,
     },
+    DuplicateSkipped,
 }
 
 /// Outcome of a recorded firing attempt, including in-flight deduplication.
@@ -41,8 +43,58 @@ pub(super) enum RecordedFire {
 }
 
 impl Core {
+    /// Whether a clock-fired task should wait: the preference is on and the task's
+    /// engine reports a limit window nearly used up. An engine that reports nothing
+    /// never holds a task back.
+    async fn near_limit(&self, task: &ScheduledTask) -> bool {
+        if self.preference("task_skip_near_limit", None).ok() != Some(serde_json::json!(true)) {
+            return false;
+        }
+        self.engine_limits(&task.engine, false)
+            .await
+            .is_ok_and(|limits| {
+                limits
+                    .windows
+                    .iter()
+                    .any(|window| window.used_percent >= super::NEAR_LIMIT_PERCENT)
+            })
+    }
+
+    /// Fires once for each run of the followed thread that ended. The run is marked
+    /// answered first, so a failed firing does not repeat, as with any other task.
+    pub(super) async fn answer_finished_run(&self, task: ScheduledTask) -> Result<()> {
+        let Some(target) = task.schedule.after_thread.clone() else {
+            return Ok(());
+        };
+        let Some(run) = self.store.latest_run(&target)? else {
+            return Ok(());
+        };
+        if !run.state.is_terminal() || task.after_run.as_deref() == Some(run.id.as_str()) {
+            return Ok(());
+        }
+        if !self.store.claim_follow_up(&task, &run.id)?
+            || (task.schedule.only_on_success && run.state != orbyn_contracts::RunState::Completed)
+        {
+            return Ok(());
+        }
+        self.fire_scheduled(
+            &task,
+            "after_thread",
+            Some((
+                TriggerSourceKind::FailedThread,
+                format!("thread:{target}:run:{}", run.id),
+            )),
+        )
+        .await
+    }
+
     /// Clock and follow-up claims have already been persisted before this first await.
-    pub(super) async fn fire_scheduled(&self, task: &ScheduledTask, source: &str) -> Result<()> {
+    pub(super) async fn fire_scheduled(
+        &self,
+        task: &ScheduledTask,
+        source: &str,
+        occurrence: Option<(TriggerSourceKind, String)>,
+    ) -> Result<()> {
         if self.near_limit(task).await {
             self.store
                 .record_task_status(&task.id, "skipped: near the usage limit", None)?;
@@ -55,7 +107,7 @@ impl Core {
                 task.next_run_at.as_deref(),
             );
         }
-        self.fire_recorded_outcome(task, &task.prompt, source)
+        self.fire_recorded_outcome_for_occurrence(task, &task.prompt, source, occurrence)
             .await
             .map(|_| ())
     }
@@ -68,13 +120,27 @@ impl Core {
         prompt: &str,
         source: &str,
     ) -> Result<RecordedFire> {
+        self.fire_recorded_outcome_for_occurrence(task, prompt, source, None)
+            .await
+    }
+
+    /// Fires a task with in-flight deduplication and optional durable occurrence admission.
+    pub(super) async fn fire_recorded_outcome_for_occurrence(
+        &self,
+        task: &ScheduledTask,
+        prompt: &str,
+        source: &str,
+        occurrence: Option<(TriggerSourceKind, String)>,
+    ) -> Result<RecordedFire> {
         let Some(guard) = self.automations.enter(&task.id) else {
             return Ok(RecordedFire::DuplicateInFlight);
         };
         let cancel = guard.cancel_token();
         // Noted first: the run `fire` queues must not be older than its history row.
         let began = self.store.begin_task_run(&task.id, source);
-        let fired = self.fire(task, prompt, source, &cancel).await;
+        let fired = self
+            .fire(task, prompt, source, &cancel, occurrence.as_ref())
+            .await;
         let next_run_at = self
             .store
             .task(&task.id)
@@ -117,6 +183,14 @@ impl Core {
                 format!("cancelled: {reason}"),
                 None,
             ),
+            Ok(FireOutcome::DuplicateSkipped) => (
+                "duplicate",
+                None,
+                None,
+                Some("Trigger occurrence was already admitted.".to_owned()),
+                "duplicate".to_owned(),
+                None,
+            ),
             Err(error) => {
                 let message = error.public_message();
                 (
@@ -153,6 +227,7 @@ impl Core {
                 Ok(RecordedFire::PrerequisiteError(reason))
             }
             Ok(FireOutcome::Cancelled { reason }) => Ok(RecordedFire::Cancelled(reason)),
+            Ok(FireOutcome::DuplicateSkipped) => Ok(RecordedFire::DuplicateInFlight),
             Err(error) => Err(error),
         }
     }
@@ -198,6 +273,7 @@ impl Core {
         prompt: &str,
         source: &str,
         cancel: &CancellationToken,
+        occurrence: Option<&(TriggerSourceKind, String)>,
     ) -> Result<FireOutcome> {
         let project = self.store.project(&task.project_id)?;
         if !project.trusted {
@@ -272,6 +348,38 @@ impl Core {
         } else {
             None
         };
+
+        if let Some((source_kind, occurrence_key)) = occurrence {
+            let effective_occurrence = match next_prereq_state.as_deref() {
+                Some(state) => format!("{occurrence_key}:prereq:{state}"),
+                None => occurrence_key.clone(),
+            };
+            let req = WorkflowAdmissionRequest {
+                project_id: task.project_id.clone(),
+                task_id: task.id.clone(),
+                source_kind: *source_kind,
+                occurrence_key: effective_occurrence,
+                workflow_binding: task.crew_workflow.clone(),
+                trust_verified: project.trusted,
+                prerequisite_met: true,
+                now_ms: crate::util::unix_now().saturating_mul(1_000),
+            };
+            match self.admit_workflow_trigger(&req)? {
+                WorkflowAdmissionOutcome::Admitted { .. } => {}
+                WorkflowAdmissionOutcome::DuplicateSkipped { .. } => {
+                    return Ok(FireOutcome::DuplicateSkipped);
+                }
+                WorkflowAdmissionOutcome::RefusedTrustRevoked => {
+                    return Err(CoreError::FolderUntrusted);
+                }
+                WorkflowAdmissionOutcome::RefusedWorkflowDrift { reason } => {
+                    return Err(CoreError::Invalid(reason));
+                }
+                WorkflowAdmissionOutcome::SkippedCondition { reason } => {
+                    return Ok(FireOutcome::SkippedPrerequisite { reason });
+                }
+            }
+        }
 
         let thread = match bound {
             Some(bound) => bound,

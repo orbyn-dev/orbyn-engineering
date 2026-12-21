@@ -18,9 +18,16 @@ use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::util::{hex, new_id, now, parse_time, random_bytes, random_token, sha256_hex, unix_now};
 
+mod admission;
+#[cfg(test)]
+mod admission_tests;
 mod fire;
 mod prerequisites;
 mod schedule;
+pub use admission::{
+    AdmittedTriggerFire, TriggerSourceKind, WorkflowAdmissionOutcome, WorkflowAdmissionRequest,
+    canonical_dedupe_key,
+};
 pub use prerequisites::AutomationRuntime;
 #[cfg(any(test, feature = "test-support"))]
 pub use prerequisites::ScheduledPrerequisiteFixture;
@@ -472,23 +479,6 @@ impl Core {
         }
     }
 
-    /// Whether a clock-fired task should wait: the preference is on and the task's
-    /// engine reports a limit window nearly used up. An engine that reports nothing
-    /// never holds a task back.
-    pub(super) async fn near_limit(&self, task: &ScheduledTask) -> bool {
-        if self.preference("task_skip_near_limit", None).ok() != Some(json!(true)) {
-            return false;
-        }
-        self.engine_limits(&task.engine, false)
-            .await
-            .is_ok_and(|limits| {
-                limits
-                    .windows
-                    .iter()
-                    .any(|window| window.used_percent >= NEAR_LIMIT_PERCENT)
-            })
-    }
-
     /// One pass of the clock. A due slot is claimed in the database before anything is enqueued,
     /// so a second pass (or a restart after an enqueue) cannot fire the same slot twice; a missed
     /// slot is caught up once and the next one keeps the schedule's anchor.
@@ -513,7 +503,14 @@ impl Core {
                     continue;
                 }
             }
-            if let Err(error) = self.fire_scheduled(&task, "schedule").await {
+            if let Err(error) = self
+                .fire_scheduled(
+                    &task,
+                    "schedule",
+                    Some((TriggerSourceKind::Timed, format!("slot:{previous_due}"))),
+                )
+                .await
+            {
                 tracing::debug!(%error, "a scheduled task did not start");
             }
         }
@@ -525,26 +522,6 @@ impl Core {
                 tracing::debug!(%error, "a follow-up task did not start");
             }
         }
-    }
-
-    /// Fires once for each run of the followed thread that ended. The run is marked
-    /// answered first, so a failed firing does not repeat, as with any other task.
-    async fn answer_finished_run(&self, task: ScheduledTask) -> Result<()> {
-        let Some(target) = task.schedule.after_thread.clone() else {
-            return Ok(());
-        };
-        let Some(run) = self.store.latest_run(&target)? else {
-            return Ok(());
-        };
-        if !run.state.is_terminal() || task.after_run.as_deref() == Some(run.id.as_str()) {
-            return Ok(());
-        }
-        if !self.store.claim_follow_up(&task, &run.id)?
-            || (task.schedule.only_on_success && run.state != orbyn_contracts::RunState::Completed)
-        {
-            return Ok(());
-        }
-        self.fire_scheduled(&task, "after_thread").await
     }
 
     /// Handles a webhook request. A wrong token looks exactly like an unknown task;
