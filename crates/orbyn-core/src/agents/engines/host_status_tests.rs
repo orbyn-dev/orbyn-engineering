@@ -181,7 +181,7 @@ fn a_running_host_reports_when_it_started_its_sdk_and_what_it_can_do() {
     running.since = Some(1_700_000_000);
     running.sdk = Some(HostSdk {
         name: "@cursor/sdk".into(),
-        version: "0.3.321".into(),
+        version: "1.5.5".into(),
     });
     running.capabilities = Some(vec!["steer".into(), "fork".into()]);
     let wire = contract(&running);
