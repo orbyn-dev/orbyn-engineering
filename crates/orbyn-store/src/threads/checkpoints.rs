@@ -1,6 +1,8 @@
 //! Checkpoints and the conversation handoff that carries a thread across engine
 //! sessions: rewinds, forks and engine switches all use it.
 
+pub(crate) mod budget;
+pub(crate) mod extract;
 mod handoff;
 mod ledger;
 
@@ -674,7 +676,6 @@ mod tests {
         f.store
             .finish_run(&r1.id, RunState::Completed, None)
             .unwrap();
-
         assert_eq!(
             f.store
                 .run_assistant_reply(&f.thread, &r1.id)
@@ -682,7 +683,6 @@ mod tests {
                 .as_deref(),
             Some("Task 1 review: found issue A.")
         );
-
         // Turn 2 on the same persistent thread: narration -> tool call -> final reply.
         let r2 = f
             .store

@@ -4,5 +4,6 @@ mod attachment_sources_tests;
 mod context_handoffs_durability_tests;
 mod context_handoffs_tests;
 mod create_audited_tests;
+mod handoff_budget_tests;
 mod plan_mode_drop_tests;
 mod thread_repos_tests;
