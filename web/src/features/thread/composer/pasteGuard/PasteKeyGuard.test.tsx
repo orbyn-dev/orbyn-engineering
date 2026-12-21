@@ -93,6 +93,36 @@ function pasteText(element: HTMLElement, text: string) {
   });
 }
 
+function checkReviewedSelection(renderField: () => HTMLTextAreaElement) {
+  it.each(["Keep as text", "Remove from message"])(
+    "preserves newer edits and inserts at the live caret after %s",
+    async (name) => {
+      const user = userEvent.setup();
+      const field = renderField();
+      await user.type(field, "old");
+      field.setSelectionRange(0, 3);
+      const pasted = `Intro\n${SYNTHETIC_OPENAI}`;
+      expect(pasteText(field, pasted)).toBe(false);
+      await user.clear(field);
+      await user.type(field, "updated");
+      field.setSelectionRange(1, 3, "forward");
+      await user.click(screen.getByRole("button", { name }));
+      expect(field).toHaveValue(`upd${name === "Keep as text" ? pasted : "Intro"}ated`);
+    },
+  );
+
+  it("replaces the original selection when the draft has not changed", async () => {
+    const user = userEvent.setup();
+    const field = renderField();
+    await user.type(field, "a old b");
+    field.setSelectionRange(2, 5);
+    expect(pasteText(field, `Intro\n${SYNTHETIC_OPENAI}`)).toBe(false);
+    field.setSelectionRange(7, 7);
+    await user.click(screen.getByRole("button", { name: "Remove from message" }));
+    expect(field).toHaveValue("a Intro b");
+  });
+}
+
 describe("PasteKeyGuard in existing thread Composer (#4285)", () => {
   let transport: ComposerTransport;
 
@@ -114,6 +144,11 @@ describe("PasteKeyGuard in existing thread Composer (#4285)", () => {
     setEngineHostApi(null);
     vi.restoreAllMocks();
     localStorage.clear();
+  });
+
+  checkReviewedSelection(() => {
+    render(<Composer thread={baseThread} engine={steerEngine} showContext />);
+    return screen.getByRole<HTMLTextAreaElement>("textbox");
   });
 
   it("Scenario 1: intercepts short pasted key before orbyn.drafts.v1 persistence and masks it immediately", async () => {
@@ -504,6 +539,11 @@ describe("PasteKeyGuard in new-thread DraftView (#4285)", () => {
     vi.restoreAllMocks();
     useDraftStore.setState(useDraftStore.getInitialState(), true);
     localStorage.clear();
+  });
+
+  checkReviewedSelection(() => {
+    render(<DraftView projectId="p-app" />);
+    return screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
   });
 
   it("Scenarios 4, 5 & 6: intercepts short and >32 KiB pastes before new-thread draft persistence and blocks send", async () => {
