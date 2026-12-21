@@ -94,8 +94,7 @@ impl Store {
                         |row| row.get(0),
                     )
                 {
-                    let is_bundled = engine == "deepseek" || engine.starts_with("deepseek:");
-                    obj.entry("bundled").or_insert_with(|| json!(is_bundled));
+                    obj.entry("bundled").or_insert_with(|| json!(false));
                     obj.insert("engine".into(), json!(engine));
                 }
                 insert_event(
