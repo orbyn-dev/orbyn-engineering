@@ -360,6 +360,7 @@ fn run_spec_translation_keeps_prompt_and_context_separate_without_internal_urls(
         crew_task: None,
         result_schema: None,
         attachments: vec![PathBuf::from("/tmp/secret.txt")],
+        forge_identity: None,
     };
 
     let input = translate_run_spec(&spec, TurnLimits::default());

@@ -130,3 +130,46 @@ fn where_nothing_can_restrict_a_confined_run_is_refused_not_started_bare() {
         "refused with the platform's own reason: {error:?}"
     );
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn confinement_frame_carries_only_non_secret_forge_paths_and_zero_raw_tokens() {
+    if crate::host::confine::unavailable().is_some() {
+        return;
+    }
+    let secret = "gho_synth_red_111111111111";
+    let (dir, mut spec) = confined_spec();
+    spec.run_dir = dir.path().to_path_buf();
+    spec.forge_identity = Some(crate::agents::driver::RunForgeIdentity {
+        host: "github.com".into(),
+        repository: "org-a/repo-1".into(),
+        account: Some("acct-red".into()),
+        rule_label: "repository rule".into(),
+        origin_id: Some("origin-1".into()),
+        status: orbyn_contracts::ForgeIdentityStatus::Ready,
+    });
+    let resolver = std::sync::Arc::new(|_: &str, _: &str| Ok(secret.to_owned()));
+    let frame = orbyn_scm::forge::auth_context::with_sync_token_resolver(resolver, || {
+        build(&spec, "cursor")
+    })
+    .unwrap()
+    .unwrap();
+    let serialized = serde_json::to_string(&frame).unwrap();
+    assert!(
+        !serialized.contains(secret),
+        "raw token leaked into confinement frame"
+    );
+    let env = frame["env"].as_object().unwrap();
+    assert_eq!(
+        env.get("ORBYN_FORGE_ACCOUNT").and_then(|v| v.as_str()),
+        Some("acct-red")
+    );
+    assert_eq!(
+        env.get("ORBYN_FORGE_HOST").and_then(|v| v.as_str()),
+        Some("github.com")
+    );
+    assert!(env.contains_key("GH_CONFIG_DIR"));
+    assert!(env.contains_key("GIT_CONFIG_GLOBAL"));
+    assert!(!env.contains_key("GH_TOKEN"));
+    assert!(!env.contains_key("GITHUB_TOKEN"));
+}

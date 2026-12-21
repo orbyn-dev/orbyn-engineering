@@ -86,12 +86,12 @@ impl Fixture {
             crew_task: None,
             result_schema: None,
             attachments: Vec::new(),
+            forge_identity: None,
         };
         let handle = self.driver.start_run(spec, tx).await.unwrap();
         let mut events = Vec::new();
         loop {
-            // A hang guard only: each event normally arrives at once, but a loaded
-            // Windows runner has taken longer than 10 seconds for one (#215).
+            // A hang guard only: loaded Windows runners can exceed 10s (#215).
             let event = tokio::time::timeout(Duration::from_secs(30), rx.recv())
                 .await
                 .unwrap()

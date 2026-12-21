@@ -442,21 +442,22 @@ impl CodexDriver {
             base.push(("CODEX_HOME", home.as_str()));
         }
         let agent = crate::agents::agent_access::env(&spec);
+        let forge = crate::agents::driver::forge_env::prepare_run_forge_env(
+            &spec.run_dir,
+            spec.forge_identity.as_ref(),
+        )?;
         let mut env = with_identity(&base, &identity);
-        env.extend(
-            agent
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str())),
-        );
-        // The connection's own environment and bound keychain secrets (for example
-        // OPENAI_API_KEY) come last; confined workers withhold every bound secret, and the
-        // declared server URL is the only endpoint this connection's credential may use.
+        env.extend(agent.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         let connection_env = self.instance_spawn_env(spec.confine.is_some());
-        env.extend(
-            connection_env
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str())),
-        );
+        env.extend(connection_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        if spec.forge_identity.is_some() {
+            env.retain(|(k, _)| {
+                !crate::source_control::forge::auth_context::AMBIENT_GITHUB_ENV_VARS
+                    .iter()
+                    .any(|s| k.eq_ignore_ascii_case(s))
+            });
+            env.extend(forge.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        }
         // A worker's process never starts unrestricted: the spawn path fails if it cannot
         // put the profile in front of it.
         let process =

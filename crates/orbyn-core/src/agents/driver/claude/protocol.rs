@@ -571,6 +571,7 @@ mod tests {
             crew_task: None,
             result_schema: None,
             attachments: Vec::new(),
+            forge_identity: None,
         };
         let turn_msg: Value = serde_json::from_str(&user_message(&base, "u1")).unwrap();
         assert_eq!(turn_msg["message"]["content"], base.user_prompt);

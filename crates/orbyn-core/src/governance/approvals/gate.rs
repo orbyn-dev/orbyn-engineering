@@ -293,6 +293,14 @@ impl ApprovalGate {
         };
         // The person's wait can be long, so the ask is kept for the lease to be asked again once they answer.
         let after_wait = ask.clone();
+        let mut detail = ask.detail;
+        crate::source_control::scm::forge_enforcement::enrich_scm_approval_detail(
+            &self.store,
+            scope,
+            &after_wait,
+            &mut detail,
+        )
+        .await;
         self.store.create_approval(NewApproval {
             id: id.clone(),
             run_id: scope.run_id.clone(),
@@ -300,7 +308,7 @@ impl ApprovalGate {
             kind: ask.kind,
             target: ask.target,
             summary: ask.summary,
-            detail: ask.detail,
+            detail,
             decision,
             via: current_via(),
         })?;

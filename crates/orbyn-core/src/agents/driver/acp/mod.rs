@@ -514,6 +514,18 @@ impl EngineDriver for AcpDriver {
             }
         }
         crate::agents::agent_access::merge_env(&mut owned, crate::agents::agent_access::env(&spec));
+        let forge = crate::agents::driver::forge_env::prepare_run_forge_env(
+            &spec.run_dir,
+            spec.forge_identity.as_ref(),
+        )?;
+        if spec.forge_identity.is_some() {
+            owned.retain(|(k, _)| {
+                !crate::source_control::forge::auth_context::AMBIENT_GITHUB_ENV_VARS
+                    .iter()
+                    .any(|s| k.eq_ignore_ascii_case(s))
+            });
+            crate::agents::agent_access::merge_env(&mut owned, forge);
+        }
         let env: Vec<(&str, &str)> = owned
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()))

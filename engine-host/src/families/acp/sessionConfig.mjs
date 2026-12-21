@@ -389,6 +389,9 @@ export function createSessionConfigOps({
     }
     for (const [key, value] of Object.entries(hooks.defaultEnv ?? {})) env[key] = value;
     for (const [key, value] of Object.entries(agent.env ?? {})) env[key] = value;
+    if (agent.env?.GH_CONFIG_DIR) {
+      for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GH_HOST"]) deleteEnvKey(env, k, { platform, caseInsensitive: platform === "win32" });
+    }
     const cwd = confinement?.cwd ?? requestCwd ?? process.cwd();
     const launch = prefix === undefined ? resolveWindowsLaunch(agent.command, env) : { command: agent.command, args: [] };
     const [command, ...args] = [...(prefix ?? []), launch.command, ...launch.args, ...acpAgentArgs(agent)];

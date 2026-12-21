@@ -10,6 +10,7 @@ use super::{PUSH_TIMEOUT, git_user, phase};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::source_control::branch_names;
+use crate::source_control::forge::auth_context::with_optional_forge_auth;
 use crate::source_control::forge::{create_pull, forge_of};
 use crate::source_control::git::{git, text};
 
@@ -140,10 +141,16 @@ impl Core {
         }
         let mut phases = Vec::new();
         if action.push {
+            let auth = self
+                .enforce_checkout_forge_write(cwd, Some(project_id))
+                .await?;
             self.scm_audit(actor, "git.push", branch, None)?;
-            let outcome = git_user(cwd, &["push", "-u", "origin", branch], PUSH_TIMEOUT)
-                .await
-                .map(|_| None);
+            let outcome = with_optional_forge_auth(
+                auth,
+                git_user(cwd, &["push", "-u", "origin", branch], PUSH_TIMEOUT),
+            )
+            .await
+            .map(|_| None);
             self.scm_reads.project_all_changed(project_id);
             let ok = outcome.is_ok();
             phases.push(phase("push", outcome));
@@ -155,6 +162,9 @@ impl Core {
             }
         }
         if let Some(draft) = &action.pull_request {
+            let auth = self
+                .enforce_checkout_forge_write(cwd, Some(project_id))
+                .await?;
             self.scm_audit(actor, "git.pull_request", &draft.title, None)?;
             let title = match draft.title.trim() {
                 "" => spelled(branch),
@@ -168,7 +178,11 @@ impl Core {
             let outcome = async {
                 let forge = forge_of(cwd).await?;
                 self.ensure_host_enabled(forge)?;
-                create_pull(forge, cwd, branch, &title, &body, draft.base.as_deref()).await
+                with_optional_forge_auth(
+                    auth,
+                    create_pull(forge, cwd, branch, &title, &body, draft.base.as_deref()),
+                )
+                .await
             }
             .await
             .map(Some);

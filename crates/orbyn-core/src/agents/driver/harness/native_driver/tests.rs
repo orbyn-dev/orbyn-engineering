@@ -268,6 +268,7 @@ fn test_run_spec(
         crew_task: None,
         result_schema: None,
         attachments: Vec::new(),
+        forge_identity: None,
     }
 }
 

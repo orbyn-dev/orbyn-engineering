@@ -406,6 +406,7 @@ impl EngineDriver for ClaudeDriver {
                 "base_url": self.base_url,
                 "mode": spec.mode,
                 "saved_login": crate::host::child_env::prefers_saved_login(),
+                "forge_identity": spec.forge_identity,
             })
             .to_string(),
         )
@@ -569,7 +570,7 @@ impl ClaudeDriver {
         let env = self.build_launch_env(
             spec,
             spec.confine.is_none() && parity::chrome::is_chrome_enabled(config_dir.as_deref()),
-        );
+        )?;
         let env_refs: Vec<(&str, &str)> =
             env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let process =

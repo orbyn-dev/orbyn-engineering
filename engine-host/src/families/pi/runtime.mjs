@@ -343,6 +343,9 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     const env = {};
     for (const [name, value] of Object.entries(fromCore ? confinement.env : process.env)) if (typeof value === "string") env[name] = value;
     const added = mergeOptionEnv(env, request.options?.env, { makeError: hostError });
+    if (request.options?.env?.GH_CONFIG_DIR) {
+      for (const k of Object.keys(env)) if (/^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GH_HOST)$/i.test(k)) delete env[k];
+    }
     if (added.length > 0) ctx.log({ type: "envAdded", keys: added });
     // The extension's own variables (endpoint file, path, runtime mode); a fork or ephemeral process runs no extension.
     if (!forking && !session.ephemeral) {

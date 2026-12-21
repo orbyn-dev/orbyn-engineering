@@ -67,6 +67,7 @@ fn spec(confine: Option<Confinement>, base: &Path) -> RunSpec {
         crew_task: Some(TASK.to_owned()),
         result_schema: None,
         attachments: Vec::new(),
+        forge_identity: None,
     }
 }
 
