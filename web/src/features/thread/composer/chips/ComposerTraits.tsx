@@ -68,13 +68,18 @@ function TraitsMenu({
     option.id === "effort"
       ? effortValue(model, effort)?.id
       : (extras[option.id] ?? option.values.find((value) => value.default)?.id);
-  const section = useRef<HTMLDivElement>(null);
+  const accessSection = useRef<HTMLDivElement>(null);
+  const effortSection = useRef<HTMLDivElement>(null);
+  const effortGroup = effortOption(model);
   const body = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const popover = usePopover({ kind: "fields", root: panel, trigger: () => trigger, closing, onClose });
   useEffect(() => {
-    if (toAccess) section.current?.scrollIntoView({ block: "end" });
-    body.current?.querySelector<HTMLElement>("[role^=menuitemradio][aria-checked=true]")?.focus();
+    const group = toAccess ? accessSection.current : effortSection.current ?? body.current;
+    if (toAccess) group?.scrollIntoView({ block: "end" });
+    const enabled = '[role="menuitemradio"]:not([aria-disabled="true"])';
+    const selected = group?.querySelector<HTMLElement>(enabled + '[aria-checked="true"]');
+    (selected ?? group?.querySelector<HTMLElement>(enabled))?.focus();
   }, [toAccess]);
   const onKey = (event: React.KeyboardEvent) => {
     const items = [...(body.current?.querySelectorAll<HTMLElement>("[role^=menuitemradio]") ?? [])];
@@ -89,7 +94,7 @@ function TraitsMenu({
     <FloatingPicker anchor={anchor} label="Composer options" className="traits-menu" closing={closing} panelRef={panel}>
       <div ref={body} className="traits-body" role="menu" aria-label="Composer options" onKeyDown={onKey}>
         {options.map((option, index) => (
-          <div key={option.id} role="group" aria-label={option.label}>
+          <div key={option.id} ref={option === effortGroup ? effortSection : undefined} role="group" aria-label={option.label}>
             {index > 0 ? <hr /> : null}
             <div className="traits-label">{option.label}</div>
             {option.values.map((value) => (
@@ -113,7 +118,7 @@ function TraitsMenu({
         ))}
         {options.length > 0 && access ? <hr /> : null}
         {access ? (
-          <div ref={section} data-composer-permissions>
+          <div ref={accessSection} data-composer-permissions>
             <div className="traits-label">Permissions</div>
             <div className="access-segment" role="group" aria-label="Permissions">
               {MODES.filter((mode) => modes.includes(mode) || refused?.modes.includes(mode)).map((mode) => {

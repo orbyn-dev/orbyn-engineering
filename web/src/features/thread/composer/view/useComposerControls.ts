@@ -80,7 +80,8 @@ export function useComposerControls({
   const models = useEngineModels(thread.engine);
   const model = resolveModel(models, thread.model);
   const effortLevel = effortSelectedValue(model, thread.effort ?? null, thread.options);
-  const effortShown = effortOption(model) !== null;
+  const effortShown = !!effortOption(model)?.values.length;
+  const canPickAccess = !busy && !unmanaged && !!thread.lifecycle && !accessView.locked;
   const setOption = (option: string, value: string) => {
     setError(null);
     api.patchThread(thread.id, { options: { [option]: value } }).then(putThread, (failure: unknown) => {
@@ -91,7 +92,7 @@ export function useComposerControls({
     model,
     effort: thread.effort ?? null,
     extras: thread.options ?? {},
-    access: unmanaged || accessView.locked ? null : access,
+    access: canPickAccess ? access : null,
     modes: offeredModes(engine),
     onEffort: (value) => void setEffort(value),
     onOption: setOption,
@@ -103,7 +104,8 @@ export function useComposerControls({
     model,
     busy,
     canSteer,
-    unmanaged,
+    canPickAccess,
+    effortShown,
     canSend,
     editingQueue,
     steeringQueue,

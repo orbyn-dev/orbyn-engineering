@@ -16,7 +16,8 @@ export function useComposerCommands({
   model,
   busy,
   canSteer = false,
-  unmanaged,
+  canPickAccess,
+  effortShown,
   canSend,
   editingQueue = false,
   steeringQueue = false,
@@ -40,7 +41,8 @@ export function useComposerCommands({
   model: ModelInfo | null;
   busy: boolean;
   canSteer?: boolean;
-  unmanaged: boolean;
+  canPickAccess: boolean;
+  effortShown: boolean;
   canSend: boolean;
   editingQueue?: boolean;
   steeringQueue?: boolean;
@@ -107,12 +109,12 @@ export function useComposerCommands({
   });
   useOwnCommand("composer.effort", () => {
     const trigger = plus.current;
-    if (!trigger) return false;
+    if (!trigger || busy || !effortShown) return false;
     traits.openAt(trigger, false);
   });
   useOwnCommand("composer.mode", () => {
     const trigger = plus.current;
-    if (!trigger || unmanaged) return false;
+    if (!trigger || !canPickAccess) return false;
     traits.openAt(trigger, true);
   });
 

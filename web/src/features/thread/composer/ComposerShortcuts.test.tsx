@@ -96,12 +96,18 @@ describe("composer menu shortcuts (K41)", () => {
     expect(within(menu).getByRole("menuitemradio", { name: /Medium/ })).toBeInTheDocument();
   });
 
-  it("composer.mode opens the permission menu", async () => {
+  it("composer.mode focuses the selected permission when effort is also available", async () => {
     const user = userEvent.setup();
+    mock.threads.find((thread) => thread.id === "t-done")!.model = "opus";
     await openThread("t-done");
     await chord(user, "a");
     const menu = await screen.findByRole("menu", { name: "Composer options" });
     expect(within(menu).getByRole("menuitemradio", { name: /Supervised/ })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitemradio", { name: /Medium/ })).toBeInTheDocument();
+    const permissions = within(menu).getByRole("group", { name: "Permissions" });
+    expect(within(permissions).getByRole("menuitemradio", { checked: true })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Composer actions" })).toHaveFocus());
   });
 
   it("composer.increaseEffort and decreaseEffort step and wrap at both ends", async () => {

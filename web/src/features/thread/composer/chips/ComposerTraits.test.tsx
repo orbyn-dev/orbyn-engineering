@@ -97,12 +97,12 @@ describe("an engine that never asks before acting", () => {
     expect(refusalSentence("kiro", "Kiro", ["supervised"])).toBe("Orbyn cannot ask before Kiro acts. Supervised is not available here.");
   });
 
-  it("draws the refused modes dimmed with the reason, and a press on one changes nothing and says why", () => {
+  it.each(["auto", "supervised"] as const)("focuses an offered mode and explains refused choices with %s saved", (access) => {
     const onAccess = vi.fn();
     const onRefused = vi.fn();
     function Open() {
       const traits = useTraitsMenu({
-        model: null, effort: null, extras: {}, access: "auto", modes: offeredModes(cursor),
+        model: null, effort: null, extras: {}, access, modes: offeredModes(cursor),
         refused: { modes: refusedModes(cursor), sentence: refusalSentence("cursor", "Cursor", refusedModes(cursor)), onPick: onRefused },
         onEffort: () => {}, onOption: () => {}, onAccess,
       });
@@ -116,6 +116,8 @@ describe("an engine that never asks before acting", () => {
     const supervised = screen.getByRole("menuitemradio", { name: "Supervised" });
     expect(supervised).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("menuitemradio", { name: "Auto" })).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("menuitemradio", { name: "Auto" })).toHaveFocus();
+    expect(onAccess).not.toHaveBeenCalled();
     expect(screen.getByText("Cursor does not ask before acting, so Supervised and Auto-accept edits are not available here.")).toBeVisible();
     fireEvent.click(supervised);
     expect(onAccess).not.toHaveBeenCalled();
@@ -143,6 +145,7 @@ it("keeps EffortTrigger and TraitsMenu in sync for config:reasoning_effort optio
   const onOption = vi.fn();
   const deepseekModel = {
     options: [
+      { id: "style", label: "Style", values: [{ id: "plain", label: "Plain", default: true }] },
       {
         id: "config:reasoning_effort",
         label: "Reasoning effort",
@@ -186,6 +189,7 @@ it("keeps EffortTrigger and TraitsMenu in sync for config:reasoning_effort optio
   render(<Harness />);
   const trigger = screen.getByRole("button", { name: "Effort: Medium" });
   await user.click(trigger);
+  expect(screen.getByRole("menuitemradio", { name: /Medium/ })).toHaveFocus();
   await user.click(screen.getByRole("menuitemradio", { name: "High" }));
 
   expect(onEffort).not.toHaveBeenCalled();
