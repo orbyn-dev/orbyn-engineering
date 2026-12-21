@@ -45,7 +45,7 @@ import type { SectionKey } from "./sessionTypes";
 import { sessionMonitoringOf, sessionWakeSuppressedOf } from "./sessionTypes";
 import { TaskSection } from "./TaskSection";
 import { todoStateOf } from "../todos/ToDoDock";
-import { sessionStatsOf } from "./progress/sessionProgress";
+import { sessionStatsOf, sessionStatsStateOf } from "./progress/sessionProgress";
 import { SessionStatsGrid } from "./progress/SessionStatsGrid";
 import { useThreadSessionView } from "./useThreadSessionView";
 import {
@@ -219,7 +219,7 @@ export function SessionPanel({
   }, []);
   const contextRecord = view?.context ?? null;
   const sessionStats = sessionStatsOf(view?.stats);
-  const sessionStatsState = sessionStats === null ? "absent" : sessionStats.unknown ? "unknown" : sessionStats.measured_zero ? "measured_zero" : "recorded";
+  const sessionStatsState = sessionStatsStateOf(sessionStats);
   const threadContext = useMemo(() => (contextRecord ? contextEvidenceFromSession(contextRecord) : null), [contextRecord]);
   // Context rows are evidence: never shown for an untrusted, imported, scratch or removed-project thread.
   const contextTrusted = Boolean(view?.environment.trusted) && !thread.imported_at && !thread.scratch && !thread.project_removed;
@@ -270,7 +270,7 @@ export function SessionPanel({
     [diffRead],
   );
   // All-Unknown session stats are noise; only recorded readings are shown.
-  const showSessionStats = Boolean(view && sessionStats && !sessionStats.unknown);
+  const showSessionStats = sessionStatsState === "recorded" || sessionStatsState === "measured_zero";
   const questionRows = questionOutline.rows.length;
   return (
     <aside className="crew-session-panel" role="complementary" aria-label="Session panel">
