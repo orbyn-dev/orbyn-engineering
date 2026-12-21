@@ -5,6 +5,7 @@
 pub(crate) mod budget;
 /// Typed AG-UI event extraction into normalized historical items.
 mod extract;
+pub mod fork_lineage;
 mod handoff;
 mod ledger;
 mod read_items;
@@ -568,11 +569,10 @@ impl Store {
     ) -> Result<Thread> {
         let id = new_id();
         let stamp = now();
-        let handoff = if engine_session.is_some() {
-            None
-        } else {
-            Some(self.handoff_text(&parent.id, through)?)
-        };
+        let handoff = engine_session
+            .is_none()
+            .then(|| self.handoff_text(&parent.id, through))
+            .transpose()?;
         let options = serde_json::to_string(&parent.options)?;
         let new = NewThread {
             project_id: parent.project_id.clone(),
