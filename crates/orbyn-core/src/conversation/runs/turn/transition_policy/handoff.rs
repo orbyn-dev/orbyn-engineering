@@ -1,5 +1,7 @@
 //! Watermark persistence and `RunManager` turn transition wiring.
 
+use std::path::PathBuf;
+
 use orbyn_contracts::{
     AgUiEvent, ContextHandoff, ContextHandoffStrategy, HandoffStatus, HistoricalItem,
     ModelSelection, ProviderThreadSessionWatermark, Thread,
@@ -411,5 +413,46 @@ impl RunManager {
                 }
             }
         }
+    }
+
+    /// Resolves provider session transition / delta handoff and then runs the
+    /// pre-turn overflow rotation check so both Phase 3 and Phase 6 compose cleanly.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::conversation::runs::turn) async fn prepare_turn_session(
+        &self,
+        thread: &Thread,
+        driver: &dyn EngineDriver,
+        scope: &RunScope,
+        chosen: &ModelSelection,
+        kind: &RunKind,
+        retry: bool,
+        prompt_text: &str,
+        files: &[PathBuf],
+        warm: &mut Option<WarmEntry>,
+        resume: &mut Option<String>,
+        handoff: &mut Option<String>,
+    ) -> Result<Option<Vec<StructuredHistoricalMessage>>> {
+        let mut native_handoff = self.resolve_turn_transition(
+            thread, driver, scope, chosen, kind, retry, warm, resume, handoff,
+        )?;
+        let had_resume = resume.is_some();
+        self.prepare_pre_turn_rotation(
+            thread,
+            &scope.run_id,
+            kind,
+            retry,
+            driver,
+            chosen,
+            prompt_text,
+            files,
+            warm,
+            resume,
+            handoff,
+        )
+        .await?;
+        if had_resume && resume.is_none() && native_handoff.is_some() {
+            native_handoff = None;
+        }
+        Ok(native_handoff)
     }
 }

@@ -6,6 +6,12 @@
 
 use super::*;
 
+use orbyn_contracts::ContextHandoffStrategy;
+
+use super::overflow_rotation::{
+    BG_WAIT_MSG, OverflowCheckInput, OverflowDecision, effective_model_window,
+    estimate_text_tokens, evaluate_overflow, fresh_handoff_budget, has_active_background_work,
+};
 use crate::agents::context_recovery::{
     CompactionOwner, CompactionRoute, HostTriggerDecision, HostTriggerInputs, HostTriggerRun,
     PendingRetry, RecoveryCode, RecoveryExtras, RetryDecision, classify_context_rejection,
@@ -32,6 +38,27 @@ impl RunManager {
         {
             tracing::warn!(%error, thread = %thread.id, "could not record a host compaction observation");
         }
+    }
+
+    fn note_skip_owner(
+        &self,
+        thread: &Thread,
+        route: &CompactionRoute,
+        generation: &str,
+        episode: Option<&str>,
+        code: RecoveryCode,
+    ) {
+        self.note_trigger(
+            thread,
+            route,
+            generation,
+            code,
+            &RecoveryExtras {
+                episode,
+                skip_owner_selected: true,
+                ..Default::default()
+            },
+        );
     }
 
     fn host_trigger_enabled(&self, thread: &Thread) -> bool {
@@ -195,68 +222,38 @@ impl RunManager {
                 if channel_bot {
                     // Q4: channel bots pause on the channel path (run_ended owns the checkpoint);
                     // never auto-continue or host-trigger outside channel tracking.
-                    let unsafe_extras = RecoveryExtras {
-                        episode: episode.as_deref(),
-                        skip_owner_selected: true,
-                        ..Default::default()
-                    };
-                    self.note_trigger(
+                    self.note_skip_owner(
                         &thread,
                         &route,
                         &generation,
+                        episode.as_deref(),
                         RecoveryCode::ReplayUnsafe,
-                        &unsafe_extras,
                     );
                     return;
                 }
+                let pause = |code| {
+                    self.pause_rejection(&thread, &route, &generation, code, episode.as_deref())
+                };
                 let retry_already = retry_used(&self.store, thread_id, &generation);
                 let host_used = host_attempt_spent(&self.store, thread_id, &generation);
                 match decide_retry(true, acted, native_reduction, retry_already) {
                     RetryDecision::Retry => {
-                        let reduced = RecoveryExtras {
-                            episode: episode.as_deref(),
-                            skip_owner_selected: true,
-                            ..Default::default()
-                        };
-                        self.note_trigger(
-                            &thread,
-                            &route,
-                            &generation,
-                            RecoveryCode::ReductionSucceeded,
-                            &reduced,
-                        );
-                        self.note_trigger(
-                            &thread,
-                            &route,
-                            &generation,
-                            RecoveryCode::RetryAllowed,
-                            &reduced,
-                        );
-                        if let Err(error) = self.admit(thread_id, prompt, "system:recovery_retry") {
-                            tracing::debug!(%error, thread = %thread_id, "could not admit the one retry");
-                            self.pause_rejection(
+                        for code in [RecoveryCode::ReductionSucceeded, RecoveryCode::RetryAllowed] {
+                            self.note_skip_owner(
                                 &thread,
                                 &route,
                                 &generation,
-                                RecoveryCode::RetryExhausted,
                                 episode.as_deref(),
+                                code,
                             );
                         }
+                        if let Err(error) = self.admit(thread_id, prompt, "system:recovery_retry") {
+                            tracing::debug!(%error, thread = %thread_id, "could not admit the one retry");
+                            pause(RecoveryCode::RetryExhausted);
+                        }
                     }
-                    RetryDecision::Exhausted => self.pause_rejection(
-                        &thread,
-                        &route,
-                        &generation,
-                        RecoveryCode::RetryExhausted,
-                        episode.as_deref(),
-                    ),
-                    RetryDecision::Unsafe => self.pause_rejection(
-                        &thread,
-                        &route,
-                        &generation,
-                        RecoveryCode::ReplayUnsafe,
-                        episode.as_deref(),
-                    ),
+                    RetryDecision::Exhausted => pause(RecoveryCode::RetryExhausted),
+                    RetryDecision::Unsafe => pause(RecoveryCode::ReplayUnsafe),
                     RetryDecision::NoReduction => {
                         let can_host = self.host_trigger_enabled(&thread)
                             && route.owner == CompactionOwner::HostTriggered
@@ -285,27 +282,43 @@ impl RunManager {
                                     .lock()
                                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                                     .remove(thread_id);
-                                self.pause_rejection(
+                                pause(RecoveryCode::RetryExhausted);
+                            }
+                        } else if route.owner == CompactionOwner::Unsupported
+                            && !self.host_trigger_enabled(&thread)
+                        {
+                            pause(RecoveryCode::UnsupportedRoute);
+                        } else {
+                            match self.run_overflow_rotation_recovery(&thread, prompt).await {
+                                Ok(()) => {
+                                    for code in [
+                                        RecoveryCode::ReductionSucceeded,
+                                        RecoveryCode::RetryAllowed,
+                                    ] {
+                                        self.note_skip_owner(
+                                            &thread,
+                                            &route,
+                                            &generation,
+                                            episode.as_deref(),
+                                            code,
+                                        );
+                                    }
+                                    if self
+                                        .admit(&thread.id, prompt, "system:overflow_rotation")
+                                        .is_err()
+                                    {
+                                        pause(RecoveryCode::RetryExhausted);
+                                    }
+                                }
+                                Err(RecoveryCode::ReplayUnsafe) => self.note_skip_owner(
                                     &thread,
                                     &route,
                                     &generation,
-                                    RecoveryCode::RetryExhausted,
                                     episode.as_deref(),
-                                );
+                                    RecoveryCode::ReplayUnsafe,
+                                ),
+                                Err(code) => pause(code),
                             }
-                        } else {
-                            let terminal = if route.owner == CompactionOwner::Unsupported {
-                                RecoveryCode::UnsupportedRoute
-                            } else {
-                                RecoveryCode::RetryExhausted
-                            };
-                            self.pause_rejection(
-                                &thread,
-                                &route,
-                                &generation,
-                                terminal,
-                                episode.as_deref(),
-                            );
                         }
                     }
                 }
@@ -369,60 +382,24 @@ impl RunManager {
             capacity,
             occupancy,
         };
-        let attempt_spent = host_attempt_spent(&self.store, &thread.id, generation);
-        if attempt_spent {
-            // One attempt already ran in this generation; a later crossing is recorded as deduped
-            // and never starts a second compact.
-            if decide_host_trigger(route, true, false, inputs, false)
-                == HostTriggerDecision::Trigger
-            {
+        let decision = decide_host_trigger(route, true, false, inputs, false);
+        if host_attempt_spent(&self.store, &thread.id, generation) {
+            if decision == HostTriggerDecision::Trigger {
                 deduped(self);
             }
             return;
         }
-        let decision = decide_host_trigger(route, true, false, inputs, false);
-        match decision {
+        let code = match decision {
             HostTriggerDecision::Trigger => {
                 self.request_host_compaction(thread, route, generation, episode);
+                return;
             }
-            HostTriggerDecision::CapacityUnknown => self.note_trigger(
-                thread,
-                route,
-                generation,
-                RecoveryCode::CapacityUnknown,
-                &RecoveryExtras {
-                    episode,
-                    skip_owner_selected: true,
-                    ..Default::default()
-                },
-            ),
-            HostTriggerDecision::OccupancyUnknown => self.note_trigger(
-                thread,
-                route,
-                generation,
-                RecoveryCode::OccupancyUnknown,
-                &RecoveryExtras {
-                    episode,
-                    skip_owner_selected: true,
-                    ..Default::default()
-                },
-            ),
-            HostTriggerDecision::ThresholdNotMet => self.note_trigger(
-                thread,
-                route,
-                generation,
-                RecoveryCode::ThresholdNotMet,
-                &RecoveryExtras {
-                    episode,
-                    skip_owner_selected: true,
-                    ..Default::default()
-                },
-            ),
-            HostTriggerDecision::AttemptSpent
-            | HostTriggerDecision::Disabled
-            | HostTriggerDecision::WrongOwner
-            | HostTriggerDecision::ChannelBot => {}
-        }
+            HostTriggerDecision::CapacityUnknown => RecoveryCode::CapacityUnknown,
+            HostTriggerDecision::OccupancyUnknown => RecoveryCode::OccupancyUnknown,
+            HostTriggerDecision::ThresholdNotMet => RecoveryCode::ThresholdNotMet,
+            _ => return,
+        };
+        self.note_skip_owner(thread, route, generation, episode, code);
     }
 
     /// Record the one automatic host attempt, then admit the provider's own manual compaction
@@ -477,7 +454,7 @@ impl RunManager {
 
     /// Pause after a rejection: preserve the existing handoff as a closed checkpoint, name the
     /// terminal cause, and never start another run.
-    fn pause_rejection(
+    pub(super) fn pause_rejection(
         &self,
         thread: &Thread,
         route: &CompactionRoute,
@@ -487,16 +464,12 @@ impl RunManager {
     ) {
         let handoff = self.store.recovery_handoff(&thread.id).unwrap_or_default();
         if handoff.trim().is_empty() {
-            self.note_trigger(
+            self.note_skip_owner(
                 thread,
                 route,
                 generation,
+                episode,
                 RecoveryCode::CheckpointUnavailable,
-                &RecoveryExtras {
-                    episode,
-                    skip_owner_selected: true,
-                    ..Default::default()
-                },
             );
         } else {
             if let Err(error) = self.store.set_handoff(&thread.id, &handoff) {
@@ -516,16 +489,111 @@ impl RunManager {
                 },
             );
         }
-        self.note_trigger(
-            thread,
-            route,
-            generation,
-            terminal,
-            &RecoveryExtras {
-                episode,
-                skip_owner_selected: true,
-                ..Default::default()
-            },
+        self.note_skip_owner(thread, route, generation, episode, terminal);
+    }
+
+    async fn run_overflow_rotation_recovery(
+        &self,
+        thread: &Thread,
+        prompt: &str,
+    ) -> std::result::Result<(), RecoveryCode> {
+        let already = self
+            .store
+            .latest_ready_context_handoff(&thread.id)
+            .ok()
+            .flatten()
+            .is_some_and(|h| h.strategy == ContextHandoffStrategy::OverflowRotation);
+        if already {
+            return Err(RecoveryCode::RetryExhausted);
+        }
+        let warn = |m: &str| {
+            let _ =
+                self.store
+                    .note_thread_event(&thread.id, "engine.warning", json!({ "message": m }));
+        };
+        if has_active_background_work(&self.store, &thread.id) {
+            warn(BG_WAIT_MSG);
+            return Err(RecoveryCode::ReplayUnsafe);
+        }
+        let (window, _, cap) = self
+            .resolve_overflow_window(thread, thread.model.as_deref())
+            .await;
+        if let OverflowDecision::RejectPromptTooLarge { message, .. } =
+            evaluate_overflow(&OverflowCheckInput {
+                model_window_tokens: window,
+                native_used_tokens: None,
+                prompt_text: prompt,
+                image_attachments: 0,
+                other_attachments: 0,
+                has_active_background_work: false,
+                auto_rotate_enabled: true,
+                token_cap_override: cap,
+            })
+        {
+            warn(&message);
+            return Err(RecoveryCode::RetryExhausted);
+        }
+        let (tokens, bytes) = fresh_handoff_budget(
+            effective_model_window(window, cap),
+            estimate_text_tokens(prompt),
         );
+        self.commit_overflow_rotation(thread, None, tokens, bytes)
+            .map(|_| ())
+            .map_err(|_| RecoveryCode::RetryExhausted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::overflow_rotation::tests::{make_rig, until_terminal};
+    use super::*;
+    use crate::agents::driver::{EngineEvent, EngineOutcome};
+    use crate::testing::poll_until;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn context_rejection_auto_rotates_and_retries_without_manual_compact() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let r = make_rig(
+            "fx",
+            Arc::new(move |spec, ev| {
+                let n = c.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let _ = ev.send(EngineEvent::Session(format!("s-{n}"))).await;
+                    let out = if n == 0 {
+                        EngineOutcome::Failed("context length exceeded".into())
+                    } else {
+                        assert!(spec.resume.is_none());
+                        let m = AgUiEvent::TextMessageContent {
+                            message_id: "m1".into(),
+                            delta: "ok".into(),
+                        };
+                        let _ = ev.send(m.into()).await;
+                        EngineOutcome::Completed
+                    };
+                    let _ = ev.send(EngineEvent::Finished(out)).await;
+                })
+            }),
+        )
+        .await;
+        let p = r.core.store.thread(&r.thread).unwrap().project_id;
+        r.core
+            .set_preferences(
+                Some(&p),
+                &BTreeMap::from([(HOST_TRIGGER_SETTING.into(), json!(true))]),
+            )
+            .unwrap();
+        let run = r.core.runs.admit(&r.thread, "hello", "t").unwrap();
+        assert_eq!(until_terminal(&r.core, &run.id).await, RunState::Failed);
+        let h = poll_until(Duration::from_secs(10), || {
+            let list = r.core.store.list_context_handoffs(&r.thread).unwrap();
+            (calls.load(Ordering::SeqCst) == 2 && !list.is_empty()).then_some(list)
+        })
+        .await
+        .unwrap();
+        assert_eq!(h[0].strategy, ContextHandoffStrategy::OverflowRotation);
     }
 }

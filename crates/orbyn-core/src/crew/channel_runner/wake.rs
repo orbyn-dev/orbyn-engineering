@@ -1,14 +1,24 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use orbyn_contracts::{RunState, ThreadChannelState};
+use orbyn_contracts::{
+    ContextHandoff, ContextHandoffStrategy, HistoricalItemKind, RunState, ThreadChannelState,
+};
 
+use super::restore::{
+    extract_thread_items, latest_crew_handoff, make_historical_item, scrub_text,
+    truncate_utf8_prefix,
+};
 use crate::app::Core;
+use crate::conversation::runs::overflow_rotation::pack_and_save_handoff;
 use crate::crew::channel_runner::wake_observation::{PendingWakeObservation, edge_for_ready_wake};
 use crate::crew::channel_wake::{
     BotWakeOutcome, DEFAULT_MAX_CONSECUTIVE_WAKES, WakeTransition, save_wake_snapshot,
 };
+use crate::crew::guard::{find_secret, redact};
 use crate::crew::profile::ProjectCrewStore;
 use crate::error::CoreError;
+use crate::store::Store;
 
 /// Serializes the Chief-of-Staff wake settlement path. Two bots in a batch can settle
 /// concurrently on separate tasks; the batch decision (pending results, goal-progress wake,
@@ -31,7 +41,8 @@ impl Core {
                 "A background run's lead thread takes no messages.".into(),
             ));
         }
-        let result = self.runs.enqueue_crew_note(lead_thread_id, text, &[]);
+        let enriched = self.enrich_cos_escalation_prompt(lead_thread_id, text, &[]);
+        let result = self.runs.enqueue_crew_note(lead_thread_id, &enriched, &[]);
         self.commit_wake_observation(observation, result.is_ok());
         result.map(|_| ())
     }
@@ -107,11 +118,18 @@ impl Core {
             }
             let observation =
                 self.observe_wake_before(parent_thread_id, edge_for_ready_wake(&ready));
-            let enqueue_result = self.runs.enqueue_crew_note(
-                parent_thread_id,
-                goal_prompt.as_deref().unwrap_or(&ready.prompt),
-                &[],
-            );
+            let base_prompt = goal_prompt.as_deref().unwrap_or(&ready.prompt);
+            let worker_threads = self.escalation_worker_threads(parent_thread_id, ready.outcomes());
+            let enriched_prompt = if worker_threads.is_empty()
+                && ready.outcomes().iter().all(|o| o.status == "Done")
+            {
+                base_prompt.to_owned()
+            } else {
+                self.enrich_cos_escalation_prompt(parent_thread_id, base_prompt, &worker_threads)
+            };
+            let enqueue_result =
+                self.runs
+                    .enqueue_crew_note(parent_thread_id, &enriched_prompt, &[]);
             self.commit_wake_observation(observation, enqueue_result.is_ok());
             if let Err(err) = enqueue_result {
                 tracing::warn!(
@@ -318,6 +336,262 @@ impl Core {
         self.note_wake_guidance(thread_id);
         if changed {
             self.persist_crew_wake_state();
+        }
+    }
+
+    fn escalation_worker_threads(&self, parent: &str, outcomes: &[BotWakeOutcome]) -> Vec<String> {
+        if !outcomes.iter().any(|o| o.status != "Done") {
+            return Vec::new();
+        }
+        let (mut threads, mut seen) = (Vec::new(), BTreeSet::new());
+        let reg = self
+            .crew
+            .channel_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bots = self.crew.channels.thread_bots(parent).bots;
+        let mut add = |w: Option<&String>| {
+            if let Some(w) = w
+                && seen.insert(w.clone())
+            {
+                threads.push(w.clone());
+            }
+        };
+        for o in outcomes.iter().filter(|o| o.status != "Done") {
+            add(self
+                .store
+                .crew_run(&o.task_id)
+                .ok()
+                .flatten()
+                .and_then(|r| r.worker_thread_id)
+                .as_ref());
+            add(bots
+                .iter()
+                .find(|b| b.bot_id == o.bot_id)
+                .and_then(|b| b.worker_thread_id.as_ref()));
+            add(reg
+                .persistent_child
+                .get(&(parent.to_owned(), o.bot_id.clone())));
+        }
+        threads
+    }
+
+    pub(in crate::crew) fn enrich_cos_escalation_prompt(
+        &self,
+        parent: &str,
+        prompt: &str,
+        workers: &[String],
+    ) -> String {
+        if prompt.contains("<crew-handoff-ref") {
+            return prompt.to_owned();
+        }
+        let mut seen = BTreeSet::new();
+        let cands: Vec<_> = workers
+            .iter()
+            .map(String::as_str)
+            .chain(std::iter::once(parent))
+            .filter(|id| seen.insert(*id))
+            .take(4)
+            .collect();
+        let mut refs = Vec::new();
+        for tid in cands {
+            let Some(h) = latest_crew_handoff(&self.store, tid) else {
+                continue;
+            };
+            let body = render_crew_handoff_enrichment(&h)
+                .unwrap_or_else(|| redact(truncate_utf8_prefix(&h.summary_text, 1_200)));
+            if body.trim().is_empty() || find_secret(&serde_json::json!(body)).is_some() {
+                continue;
+            }
+            refs.push(format!(
+                "<crew-handoff-ref handoff_id=\"{}\" thread_id=\"{}\" strategy=\"crew_handoff\" items=\"{}\" tokens=\"{}\" trust=\"data\">\n{}\n</crew-handoff-ref>",
+                h.id, h.thread_id, h.included_items.len(), h.estimated_tokens, body
+            ));
+            if refs.len() >= 2 {
+                break;
+            }
+        }
+        if refs.is_empty() {
+            prompt.to_owned()
+        } else {
+            format!("{prompt}\n\n{}", refs.join("\n"))
+        }
+    }
+}
+
+const MAX_HANDOFF_ENRICH_CHARS: usize = 1_800;
+const CREW_BUDGET: (u64, usize) = (8_000, 16_000);
+
+/// Builds and persists a structured `CrewHandoff` preserving goal, active plan,
+/// pinned constraints, and recent command/file outcomes into `context_handoffs`.
+pub(in crate::crew) fn build_crew_handoff(
+    store: &Store,
+    tid: &str,
+    src: Option<&str>,
+    dst: Option<&str>,
+    goal: Option<&str>,
+    active_plan: Option<&str>,
+    key_outcomes: &[String],
+) -> crate::error::Result<ContextHandoff> {
+    use HistoricalItemKind::{ActivePlan, CommandExecution, FileChange, PinnedConstraint};
+    let th = store.thread(tid).ok();
+    let proj = th.as_ref().map(|t| t.project_id.as_str());
+    let seq = store.latest_seq(tid).unwrap_or(0);
+    let (mut pinned, mut tl) = extract_thread_items(store, tid, proj, seq);
+    let item = |id, k, r, s, raw, st| {
+        make_historical_item(
+            id,
+            k,
+            Some(r),
+            tid,
+            s,
+            scrub_text(store, proj, raw),
+            Some(st),
+        )
+    };
+    for (v, k, r) in [
+        (goal, PinnedConstraint, "goal"),
+        (active_plan, ActivePlan, "active_plan"),
+    ] {
+        if let Some(raw) = v.map(str::trim).filter(|s| !s.is_empty()) {
+            pinned.retain(|i| i.role.as_deref() != Some(r) && i.kind != k);
+            let it = item(format!("crew-{r}:{tid}"), k, r, seq, raw, "active");
+            pinned.insert(if r == "goal" { 0 } else { pinned.len() }, it);
+        }
+    }
+    for (i, t) in key_outcomes
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .enumerate()
+    {
+        let l = t.to_ascii_lowercase();
+        let k = if l.contains("file") || l.contains("edited") || l.contains("wrote") {
+            FileChange
+        } else {
+            CommandExecution
+        };
+        let s = seq.saturating_add(i as i64 + 1);
+        tl.push(item(
+            format!("crew-outcome:{tid}:{i}"),
+            k,
+            "outcome",
+            s,
+            t,
+            "recorded",
+        ));
+    }
+    let eng = (
+        src.map(str::to_owned).or_else(|| th.map(|t| t.engine)),
+        dst.map(str::to_owned),
+    );
+    pack_and_save_handoff(
+        store,
+        tid,
+        eng,
+        ContextHandoffStrategy::CrewHandoff,
+        seq,
+        CREW_BUDGET,
+        (pinned, tl),
+    )
+}
+
+pub(in crate::crew) fn render_crew_handoff_enrichment(handoff: &ContextHandoff) -> Option<String> {
+    use HistoricalItemKind::{ActivePlan, CommandExecution, FileChange, PinnedConstraint};
+    let mut lines: Vec<_> = handoff
+        .included_items
+        .iter()
+        .filter_map(|i| match i.kind {
+            PinnedConstraint => Some((i.role.as_deref().unwrap_or("constraint"), i.text.trim())),
+            ActivePlan => Some(("active_plan", i.text.trim())),
+            FileChange => Some(("file_outcome", i.text.trim())),
+            CommandExecution => Some(("outcome", i.text.trim())),
+            _ => None,
+        })
+        .map(|(k, t)| format!("- [{k}] {}", redact(t)))
+        .collect();
+    if lines.is_empty() && !handoff.summary_text.trim().is_empty() {
+        lines.push(redact(handoff.summary_text.trim()));
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let esc = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\'', "&#39;")
+    };
+    let joined = lines.join("\n");
+    let body = truncate_utf8_prefix(&joined, MAX_HANDOFF_ENRICH_CHARS - 200);
+    let block = format!(
+        "<crew_handoff_context trust=\"data\" handoff_id=\"{}\" strategy=\"crew_handoff\">\n{}\n</crew_handoff_context>",
+        esc(&handoff.id),
+        esc(body)
+    );
+    (block.chars().count() <= MAX_HANDOFF_ENRICH_CHARS
+        && find_secret(&serde_json::json!(block)).is_none())
+    .then_some(block)
+}
+
+#[cfg(test)]
+pub(in crate::crew::channel_runner) mod tests {
+    use super::build_crew_handoff;
+    use crate::crew::channel_runner::tests::stub_core;
+    use crate::store::{NewProject, NewThread};
+    use crate::{app::Core, testing::TempDir};
+    use orbyn_contracts::Thread;
+    use std::sync::Arc;
+
+    pub(in crate::crew::channel_runner) fn crew_threads(
+        d: &TempDir,
+    ) -> (Arc<Core>, Thread, Thread) {
+        let core = stub_core(d, vec![]);
+        let cwd = d.path().display().to_string();
+        let np = NewProject {
+            path: &cwd,
+            name: "p",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        };
+        let pid = core.store.add_project(np).unwrap().id;
+        let th = |e: &str| {
+            let nt = NewThread {
+                project_id: pid.clone(),
+                title: "T".into(),
+                engine: e.into(),
+                model: None,
+                cwd: cwd.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            };
+            core.store.create_thread(nt).unwrap()
+        };
+        (core.clone(), th("codex"), th("claude"))
+    }
+
+    #[test]
+    fn cos_escalation_prompt_includes_crew_handoff_reference() {
+        let dir = TempDir::new();
+        let (core, lead, w) = crew_threads(&dir);
+        let o = ["edited auth.rs".into()];
+        let (g, p) = (Some("Ship auth"), Some("1. Patch auth"));
+        let h = build_crew_handoff(&core.store, &w.id, Some("claude"), Some("codex"), g, p, &o)
+            .unwrap();
+        let out = core.enrich_cos_escalation_prompt(&lead.id, "Escalated", &[w.id]);
+        for k in [
+            "<crew-handoff-ref",
+            &h.id,
+            "Ship auth",
+            "Patch auth",
+            "edited auth.rs",
+        ] {
+            assert!(out.contains(k));
         }
     }
 }
