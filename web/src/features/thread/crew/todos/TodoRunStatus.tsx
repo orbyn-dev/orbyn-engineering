@@ -1,5 +1,6 @@
 import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import type { SessionWorker } from "../../../../generated/SessionWorker";
+import { useConnectionKind } from "../../../../product/state/connection";
 import { Button } from "../../../../ui/controls";
 import { shortClock } from "../session/sessionFormat";
 import {
@@ -44,6 +45,7 @@ export function TodoRunStatus({
   onStop?: () => void;
   continuing?: boolean;
 }) {
+  const offline = useConnectionKind() !== null;
   const pv = policyView(worker?.policy ?? policy ?? null);
   const stop = stopLabelOf(worker?.stop_code ?? null, { statusLabel: worker?.status_label ?? statusLabel });
   const running = active || worker?.group === "running";
@@ -74,7 +76,7 @@ export function TodoRunStatus({
         ) : null}
         <div className="cng-todo-collapsed-row">
           <span>Last activity {shortClock(worker?.last_activity_at) ?? "Unknown"}</span>
-          {onStop && running ? <Button small tone="secondary" onClick={onStop}>Stop {name}</Button> : null}
+          {onStop && running ? <Button small tone="secondary" disabled={offline} onClick={onStop}>Stop {name}</Button> : null}
         </div>
       </div>
     );
@@ -109,7 +111,7 @@ export function TodoRunStatus({
           <Button small tone="primary" busy={continuing} onClick={onContinue}>{cont.label}</Button>
         ) : null}
         {onStop && (running || pausedAtBudget) ? (
-          <Button small tone="secondary" onClick={onStop}>Stop {name}</Button>
+          <Button small tone="secondary" disabled={offline} onClick={onStop}>Stop {name}</Button>
         ) : null}
       </div>
     </div>

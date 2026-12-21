@@ -51,7 +51,6 @@ import { useDirectAttachments } from "./attachments/useDirectAttachments";
 import { useDirectQuoteFocus } from "./useDirectQuoteFocus";
 import "./direct.css";
 type EditTarget = { id: string; draftKey: string; text: string; saved?: ScopedEdit };
-
 const RESTORED_EDIT = "Message locked. Your edit is in the original bot draft.";
 
 export interface DirectComposerProps {
@@ -64,6 +63,7 @@ export interface DirectComposerProps {
   hasSession: boolean;
   workerThreadId?: string | null;
   attemptId?: string | null;
+  recipientState?: [DirectRecipient, (next: DirectRecipient) => void];
   onStop?: (botId: string) => void;
   onRefreshBots?: () => void;
   onSent?: (text: string) => void;
@@ -84,12 +84,14 @@ export function DirectComposer({
   hasSession,
   workerThreadId,
   attemptId,
+  recipientState,
   onStop,
   onRefreshBots,
   onSent,
   attachmentCapability,
 }: DirectComposerProps) {
-  const [recipient, setRecipient] = useState<DirectRecipient>("direct");
+  const localRecipient = useState<DirectRecipient>("direct");
+  const [recipient, setRecipient] = recipientState ?? localRecipient;
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const scopeGenRef = useRef(0);
@@ -134,7 +136,7 @@ export function DirectComposer({
     setQueueError(null);
     setQueueOverrides({});
     return () => { scopeGenRef.current += 1; };
-  }, [botId, threadId]);
+  }, [botId, threadId, setRecipient]);
   useDirectQuoteFocus(focusRequest, fieldRef, setRecipient);
 
   const effectiveMessages = useMemo(
@@ -561,8 +563,8 @@ export function DirectComposer({
               ) : null}
               {!chief && <span className="crew-direct-hint">{model.statusLine}</span>}
               <span className="grow" />
-              {model.canStop && onStop ? (
-                <button type="button" className="crew-direct-stop" onClick={() => onStop(botId)}>
+              {!chief && model.canStop && onStop ? (
+                <button type="button" className="crew-direct-stop" disabled={offline} onClick={() => onStop(botId)}>
                   Stop {botName}
                 </button>
               ) : null}

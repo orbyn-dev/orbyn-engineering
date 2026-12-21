@@ -1,5 +1,6 @@
 import { FileDiff, Info, Square } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useConnectionKind } from "../../../product/state/connection";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
@@ -8,7 +9,7 @@ import { BotFace, DEFAULT_BOT_FACE_STYLE, formatCrewModelLabel, resolveEffective
 import { addToChiefDraft } from "./direct/chiefDraft";
 import { quoteReplyToBot } from "./direct/directQuote";
 import { DirectComposer } from "./direct/DirectComposer";
-import { newClientMessageId } from "./direct/directModel";
+import { newClientMessageId, type DirectRecipient } from "./direct/directModel";
 import { postDirectBotMessage } from "./session/sessionViewApi";
 import { useUi } from "../../../product/state/ui";
 import { WorkerStats } from "./direct/WorkerStats";
@@ -61,6 +62,8 @@ export function BotSessionPanel({
   onViewDiff,
   goalActive = false,
 }: BotSessionPanelProps) {
+  const recipient = useState<DirectRecipient>("direct");
+  const offline = useConnectionKind() !== null;
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [todoContinuing, setTodoContinuing] = useState(false);
   const [todoExpanded, setTodoExpanded] = useState(false);
@@ -224,7 +227,8 @@ export function BotSessionPanel({
   const contextFallback = waitingToStart ? "Waiting to start" : "Not reported yet";
   const stripContextChip =
     pct !== null ? `Context ${pct}%` : waitingToStart ? "Waiting to start" : null;
-  const canStop = Boolean(onStop && isBotActiveState(bot.state));
+  const active = isBotActiveState(bot.state);
+  const retired = bot.state === "retired";
   const continueTodo = () => {
     if (todoContinuing || !parentId || !bot.bot_id || !worker?.worker_thread_id) return;
     clearLiveHumanStop(parentId, bot.bot_id);
@@ -271,11 +275,12 @@ export function BotSessionPanel({
           <IconButton label="View diff" onClick={() => onViewDiff?.()}>
             <FileDiff size={15} aria-hidden />
           </IconButton>
-          {canStop ? (
+          {onStop && active && recipient[0] === "chief" ? (
             <IconButton
-              label="Stop bot"
+              label={"Stop " + bot.bot_name}
+              disabled={offline}
               className="crew-dhd-stop"
-              onClick={() => onStop?.(bot.bot_id)}
+              onClick={() => onStop(bot.bot_id)}
             >
               <Square size={13} aria-hidden />
             </IconButton>
@@ -415,6 +420,7 @@ export function BotSessionPanel({
       ) : null}
 
       <DirectComposer
+        recipientState={recipient}
         threadId={parentId}
         projectId={projectId}
         botId={bot.bot_id}
@@ -437,10 +443,10 @@ export function BotSessionPanel({
               worker={worker}
               policy={session.view?.policy ?? null}
               statusLabel={statusLabel}
-              active={isBotActiveState(bot.state)}
+              active={active}
               goalActive={goalActive}
-              onContinue={continueTodo}
-              onStop={onStop ? () => onStop(bot.bot_id) : undefined}
+              onContinue={retired ? undefined : continueTodo}
+              onStop={onStop && !active && !retired ? () => onStop(bot.bot_id) : undefined}
               continuing={todoContinuing}
             />
           </section>

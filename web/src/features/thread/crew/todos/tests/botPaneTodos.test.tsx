@@ -276,6 +276,69 @@ describe("BotSessionPanel execution view", () => {
     expect(screen.getByRole("progressbar", { name: "Context usage" })).toHaveAttribute("aria-valuenow", "51");
   });
 
+  it("keeps one Stop for the active bot across to-dos, recipients and offline transitions", async () => {
+    const view = { ...sessionView, workers: [{ ...sessionView.workers[0], plan: [{ text: "Check focus", status: "pending" }] }] };
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      input === "/api/crew/threads/thread-main/session" ? Response.json(view) : base(input, init)));
+    vi.spyOn(sse, "followThread").mockReturnValue(() => undefined);
+    const user = userEvent.setup();
+    const onStop = vi.fn();
+    const { rerender } = render(<BotSessionPanel bot={bot} threadId="thread-main" projectId="proj-1" onStop={onStop} />);
+    const panel = screen.getByRole("region", { name: "Builder bot session" });
+    const todoHead = await within(panel).findByRole("button", { name: /To-dos · 1 pending/ });
+    const onlyStop = () => {
+      expect(within(panel).getAllByRole("button", { name: /^Stop / })).toHaveLength(1);
+      return within(panel).getByRole("button", { name: "Stop Builder" });
+    };
+    expect(onlyStop().closest(".crew-direct-box")).not.toBeNull();
+    await user.click(todoHead);
+    expect(onlyStop().closest(".crew-direct-box")).not.toBeNull();
+    const direct = within(panel).getByRole("radio", { name: "Message Builder directly" });
+    const chief = within(panel).getByRole("radio", { name: "Ask Chief about Builder" });
+    direct.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(chief).toHaveFocus();
+    expect(onlyStop().closest(".crew-dhd")).not.toBeNull();
+    await user.click(onlyStop());
+    expect(onStop).toHaveBeenCalledExactlyOnceWith("builder");
+    act(() => useConnection.setState({ offline: true }));
+    expect(onlyStop()).toBeDisabled();
+    chief.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(direct).toHaveFocus();
+    expect(onlyStop()).toBeDisabled();
+    act(() => useConnection.setState({ offline: false }));
+    expect(onlyStop()).toBeEnabled();
+    rerender(<BotSessionPanel bot={{ ...bot, state: "paused" }} threadId="thread-main" projectId="proj-1" onStop={onStop} />);
+    expect(within(panel).getByRole("region", { name: "Run status" })).toContainElement(onlyStop());
+    act(() => useConnection.setState({ offline: true }));
+    expect(onlyStop()).toBeDisabled();
+    act(() => useConnection.setState({ offline: false }));
+    rerender(<BotSessionPanel bot={{ ...bot, state: "retired" }} threadId="thread-main" projectId="proj-1" onStop={onStop} />);
+    expect(within(panel).getByText("Check focus")).toBeVisible();
+    expect(within(panel).queryByRole("button", { name: /^Stop / })).toBeNull();
+  });
+
+  it("moves Stop to the header for Chief without to-dos and hides it for a retired bot", async () => {
+    const user = userEvent.setup();
+    const onStop = vi.fn();
+    vi.spyOn(sse, "followThread").mockReturnValue(() => undefined);
+    const show = (state: typeof bot.state) => <BotSessionPanel bot={{ ...bot, state }} threadId="thread-main" projectId="proj-1" onStop={onStop} />;
+    const { rerender } = render(show("acquiring"));
+    expect(screen.getByRole("button", { name: "Stop Builder" })).toBeEnabled();
+    await user.click(screen.getByRole("radio", { name: "Ask Chief about Builder" }));
+    rerender(show("compacting"));
+    const stop = screen.getByRole("button", { name: "Stop Builder" });
+    expect(stop.closest(".crew-dhd")).not.toBeNull();
+    await user.click(stop);
+    expect(onStop).toHaveBeenCalledExactlyOnceWith("builder");
+    await user.click(screen.getByRole("radio", { name: "Message Builder directly" }));
+    rerender(show("retired"));
+    expect(screen.getByText(/Retired · read-only/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Stop / })).toBeNull();
+  });
+
   it("moves run status out of the pill and switches it expanded from the Bot pill", async () => {
     const finitePolicy = {
       saved_policy: { mode: "finite", version: 1 },
@@ -319,7 +382,7 @@ describe("BotSessionPanel execution view", () => {
     } as Thread);
     const onStop = vi.fn();
     const pausedBot = { ...bot, state: "paused" as const, status_label: "Paused" };
-    render(<BotSessionPanel bot={pausedBot} threadId="thread-main" projectId="proj-1" onStop={onStop} />);
+    const { rerender } = render(<BotSessionPanel bot={pausedBot} threadId="thread-main" projectId="proj-1" onStop={onStop} />);
     const panel = screen.getByRole("region", { name: "Builder bot session" });
     const pill = await within(panel).findByRole("button", { name: "To-dos · 1 done · 1 active · 1 pending" });
     const runStatus = within(panel).getByRole("region", { name: "Run status" });
@@ -340,5 +403,10 @@ describe("BotSessionPanel execution view", () => {
     expect(stop).toBeVisible();
     await user.click(stop);
     expect(onStop).toHaveBeenCalledWith("builder");
+
+    rerender(<BotSessionPanel bot={{ ...pausedBot, state: "retired" }} threadId="thread-main" projectId="proj-1" onStop={onStop} />);
+    expect(within(panel).getByText("Add the focus trap to the settings dialog")).toBeVisible();
+    expect(within(panel).queryByRole("button", { name: /^Continue / })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /^Stop / })).toBeNull();
   });
 });

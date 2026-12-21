@@ -98,7 +98,7 @@ describe("Interactive BotSessionPanel", () => {
     expect(within(panel).queryByRole("progressbar")).toBeNull();
 
     // Stop button is rendered while executing.
-    const stopBtn = within(panel).getByRole("button", { name: "Stop bot" });
+    const stopBtn = within(panel).getByRole("button", { name: "Stop Builder" });
     await user.click(stopBtn);
     expect(onStop).toHaveBeenCalledWith("builder");
 
@@ -114,7 +114,7 @@ describe("Interactive BotSessionPanel", () => {
         onStop={onStop}
       />,
     );
-    expect(within(panel).queryByRole("button", { name: "Stop bot" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /^Stop / })).toBeNull();
 
     rerender(
       <BotSessionPanel
@@ -124,7 +124,7 @@ describe("Interactive BotSessionPanel", () => {
         onStop={onStop}
       />,
     );
-    expect(within(panel).queryByRole("button", { name: "Stop bot" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /^Stop / })).toBeNull();
   });
 
   it("shows calm queued/empty states, zero fake percentages, and surfaces last_summary and last_error", () => {
