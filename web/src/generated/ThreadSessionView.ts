@@ -18,7 +18,11 @@ import type { SessionWorker } from "./SessionWorker";
  * One thread-scoped session view. Sections are independent lists; counts are never summed across
  * them. Absent sections are empty.
  */
-export type ThreadSessionView = { thread_id: string, project_id: string, generated_at: string, environment: SessionEnvironment, 
+export type ThreadSessionView = { thread_id: string, project_id: string, generated_at: string, 
+/**
+ * Monotonic read-model revision for reconnect recovery; absent on older payloads.
+ */
+revision?: number, environment: SessionEnvironment, 
 /**
  * The approved goal's plan-level acceptance text, when a goal exists. Steps carry no
  * per-step acceptance today; `SessionTask::acceptance_checks` lists configured check commands.

@@ -108,6 +108,7 @@ fn attempt(step: &str, state: &str, superseded: bool) -> CrewGoalAttempt {
     CrewGoalAttempt {
         task_id: format!("task-{step}"),
         step_id: step.into(),
+        attempt_number: None,
         bot_id: "U2".into(),
         bot_name: "U2".into(),
         reason: "Owns it.".into(),

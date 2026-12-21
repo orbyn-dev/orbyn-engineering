@@ -11,3 +11,4 @@ mod questions;
 mod recovery;
 mod verification;
 mod view;
+mod worker_events;

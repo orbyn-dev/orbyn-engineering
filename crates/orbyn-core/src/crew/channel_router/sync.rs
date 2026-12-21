@@ -5,7 +5,8 @@ use orbyn_contracts::{
 
 use super::ThreadChannelService;
 use super::state::{
-    MAX_ACTIVE_TOOL_CALLS, classify_tool_kind, running_tool_status_label, status_label_for,
+    MAX_ACTIVE_TOOL_CALLS, classify_tool_kind, code_workspace_lease, running_tool_status_label,
+    status_label_for,
 };
 
 impl ThreadChannelService {
@@ -95,9 +96,16 @@ impl ThreadChannelService {
     /// Syncs a bot summary when its session enters `Acquiring` and emits a live SSE event.
     pub fn sync_bot_acquiring(&self, thread_id: &str, bot_id: &str, snap: &BotDrainSnapshot) {
         self.update_bot_and_emit(thread_id, bot_id, |bot| {
+            let task_changed = bot.active_task_id != snap.active_task_id;
             bot.state = snap.state;
             bot.status_label = "Starting".to_owned();
             bot.active_task_id = snap.active_task_id.clone();
+            if task_changed {
+                bot.attempt_id = snap.active_task_id.clone();
+                bot.attempt_number = None;
+                bot.started_at = None;
+                bot.ended_at = None;
+            }
             bot.queue_depth = snap.queue_depth;
             true
         });
@@ -130,8 +138,21 @@ impl ThreadChannelService {
             bot.state = snap.state;
             bot.status_label = "Working".to_owned();
             bot.active_task_id = snap.active_task_id.clone();
+            bot.attempt_id = snap.active_task_id.clone();
+            bot.started_at = Some(crate::util::now());
+            bot.ended_at = None;
             bot.queue_depth = snap.queue_depth;
             bot.worker_thread_id = Some(worker_thread_id.to_owned());
+            let next_generation = bot.workspace.as_ref().map_or(1, |w| {
+                if w.checkout.as_deref() == worktree.as_deref() {
+                    w.generation
+                } else {
+                    w.generation.saturating_add(1)
+                }
+            });
+            bot.workspace = worktree
+                .as_deref()
+                .and_then(|wt| code_workspace_lease(&bot.bot_id, wt, next_generation));
             bot.worktree = worktree;
             bot.owned_paths = owned_paths;
             bot.last_error = None;
@@ -272,6 +293,14 @@ impl ThreadChannelService {
             let Some(bot) = rec.bots.get_mut(bot_id) else {
                 return;
             };
+            let was_executing = matches!(
+                bot.state,
+                BotSessionState::Executing | BotSessionState::Compacting | BotSessionState::Paused
+            );
+            let matched_started_task = was_executing
+                && bot.started_at.is_some()
+                && bot.active_task_id.is_some()
+                && bot.attempt_id == bot.active_task_id;
             bot.state = snap.state;
             bot.active_task_id = snap.active_task_id.clone();
             bot.queue_depth = snap.queue_depth;
@@ -280,6 +309,17 @@ impl ThreadChannelService {
             bot.active_tool_calls.clear();
             bot.last_summary = last_summary;
             bot.last_error = last_error;
+            if snap.active_task_id.is_some() {
+                bot.attempt_id = snap.active_task_id.clone();
+                bot.attempt_number = None;
+                bot.started_at = None;
+                bot.ended_at = None;
+            } else if matched_started_task {
+                bot.ended_at = Some(crate::util::now());
+            } else {
+                bot.started_at = None;
+                bot.ended_at = None;
+            }
 
             if rec.state == ThreadChannelState::Dispatched
                 && (!rec.has_substantial_builder_diff || rec.review_id.is_some())

@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use orbyn_contracts::{
     BotFaceStyle, BotSessionState, CrewBotConfig, DelegatedBotSummary, FlowSubagents, RunState,
-    Thread, ThreadBotsResponse, ThreadChannelEvent,
+    SessionWorkspaceLease, SessionWorkspaceMode, Thread, ThreadBotsResponse, ThreadChannelEvent,
 };
 use tokio::sync::broadcast;
 
@@ -81,6 +81,12 @@ impl Core {
             }
         }
 
+        let parent_cwd = self
+            .store
+            .thread(thread_id)
+            .ok()
+            .map(|t| t.cwd.trim().to_owned())
+            .unwrap_or_default();
         let mut summaries = Vec::with_capacity(best_by_key.len());
         for (_, (raw_id, child)) in best_by_key {
             let (bot_id, bot_name, role, face_shape, face_style, face_color) =
@@ -139,6 +145,30 @@ impl Core {
                 }
             };
 
+            let started_at = latest_run
+                .as_ref()
+                .map(|r| r.started_at.clone())
+                .filter(|s| !s.trim().is_empty());
+            let ended_at = latest_run
+                .as_ref()
+                .and_then(|r| r.ended_at.clone())
+                .filter(|s| !s.trim().is_empty());
+            let workspace = child.worktree.as_ref().and_then(|wt| {
+                let checkout = wt.path.trim();
+                (!checkout.is_empty() && checkout != parent_cwd.as_str()).then(|| {
+                    SessionWorkspaceLease {
+                        workspace_id: format!("ws:code:{}", bot_id.to_ascii_lowercase()),
+                        mode: SessionWorkspaceMode::Code,
+                        generation: 1,
+                        checkout: Some(checkout.to_owned()),
+                        profile_id: None,
+                        preview_tab_id: None,
+                        expires_at: None,
+                        policy_revision: None,
+                    }
+                })
+            });
+
             summaries.push(DelegatedBotSummary {
                 thread_id: thread_id.to_owned(),
                 bot_id,
@@ -160,6 +190,11 @@ impl Core {
                 last_summary: None,
                 subagents: None,
                 helpers: Vec::new(),
+                attempt_id: None,
+                attempt_number: None,
+                started_at,
+                ended_at,
+                workspace,
             });
         }
         summaries
@@ -392,13 +427,19 @@ impl Core {
     pub fn crew_thread_channel_snapshot(&self, thread_id: &str) -> Result<ThreadChannelEvent> {
         self.crew_preview_only()?;
         require_non_empty_id("thread_id", thread_id)?;
-        let current = self.crew_thread_bots(thread_id)?;
+        let persisted = self.persisted_channel_bots(thread_id)?;
+        let (mut current, seq) = self
+            .crew
+            .channels
+            .merge_persisted_bots_with_seq(thread_id, persisted);
+        self.attach_bot_helpers(thread_id, &mut current.bots)?;
         Ok(ThreadChannelEvent {
             handoff: None,
             thread_id: current.thread_id,
             state: current.state,
             bots: current.bots,
             timestamp: crate::util::now(),
+            seq: Some(seq),
         })
     }
 

@@ -51,6 +51,8 @@ pub(crate) struct CrewRuntime {
     pub(crate) wake_observation: crate::crew::channel_runner::wake_observation::WakeObservation,
     /// Counterexamples: the approved runner, cached capabilities and per-run cancellation.
     pub(crate) counterexamples: crate::crew::counterexamples::CounterexamplesRuntime,
+    /// Monotonic per-thread `(canonical_fingerprint, revision)` cache for `ThreadSessionView`.
+    pub(crate) session_view_revisions: Mutex<HashMap<String, (u64, u64)>>,
 }
 
 impl CrewRuntime {
@@ -129,6 +131,7 @@ impl CrewRuntime {
             wake_persist_lock,
             wake_observation: Default::default(),
             counterexamples: Default::default(),
+            session_view_revisions: Mutex::new(HashMap::new()),
         })
     }
 }

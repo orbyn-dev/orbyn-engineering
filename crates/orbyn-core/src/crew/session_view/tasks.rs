@@ -169,11 +169,14 @@ pub(super) fn session_shared_tasks(
                     .attempts
                     .iter()
                     .filter(|a| a.step_id == step.id)
-                    .map(|a| SessionAttempt {
+                    .enumerate()
+                    .map(|(idx, a)| SessionAttempt {
                         task_id: a.task_id.clone(),
                         bot_id: a.bot_id.clone(),
                         bot_name: a.bot_name.clone(),
                         state: a.state.clone(),
+                        attempt_number: a.attempt_number.or(Some(idx as u32 + 1)),
+                        queued_at: non_empty(Some(&a.queued_at)).map(str::to_owned),
                         worker_thread_id: task_workers.get(&a.task_id).cloned(),
                         started_at: a.started_at.clone(),
                         ended_at: a.ended_at.clone(),
