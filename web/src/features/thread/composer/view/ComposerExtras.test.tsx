@@ -248,7 +248,62 @@ describe("ContextMeter", () => {
     render(<ContextMeter threadId="t" disabled={false} />);
     await userEvent.click(await screen.findByRole("button", { name: /Context 34% used/ }));
     expect(await screen.findByText("0% cache hit · ~65 tok/s · 2 turns · 7 steps")).toBeVisible();
+    expect(screen.getByRole("note")).toHaveTextContent("Partial — provider did not report complete usage");
     expect(screen.queryByText(/999 tokens/)).toBeNull();
+  });
+
+  it("reports failed session usage reads honestly with Retry busy state instead of Not recorded yet", async () => {
+    const user = userEvent.setup();
+    setUsage({ total_tokens: 43_520, context_window: 128_000 });
+    const retryRead = deferred<UsageSessionPage>();
+    vi.mocked(api.usageSessions)
+      .mockRejectedValueOnce(new ApiFailure("unavailable", "Usage store offline.", 503))
+      .mockReturnValueOnce(retryRead.promise);
+    render(<ContextMeter threadId="t" disabled={false} />);
+    await user.click(await screen.findByRole("button", { name: /Context 34% used/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Context and session usage" });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn’t read session usage");
+    expect(within(dialog).queryByText("Not recorded yet")).toBeNull();
+    const retryBtn = within(dialog).getByRole("button", { name: "Retry" });
+    await user.click(retryBtn);
+    expect(retryBtn).toBeDisabled();
+    expect(retryBtn).toHaveAttribute("aria-busy", "true");
+    await act(async () => retryRead.resolve(sessionPage({ cumulative_tokens: 4_200, turns: 2, steps: 5, cache_hit: null, speed_tokens_per_second: null })));
+    expect(await within(dialog).findByText("4,200 tokens · 2 turns · 5 steps")).toBeVisible();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("shows partial-coverage notes for unknown_requests, empty sessions with coverage, and omits them for complete usage", async () => {
+    const user = userEvent.setup();
+    setUsage({ total_tokens: 43_520, context_window: 128_000 });
+    const openDialog = async (page: UsageSessionPage) => {
+      vi.mocked(api.usageSessions).mockResolvedValueOnce(page);
+      const view = render(<ContextMeter threadId="t" disabled={false} />);
+      await user.click(await screen.findByRole("button", { name: /Context 34% used/ }));
+      return { view, dialog: await screen.findByRole("dialog", { name: "Context and session usage" }) };
+    };
+    const partialRow = sessionRow({ cumulative_tokens: 12_500, turns: 3, steps: 8, cache_hit: null, speed_tokens_per_second: null, unknown_requests: 2 });
+    const coverageNote = "One request lacked a token breakdown.";
+    const partial = await openDialog({ sessions: [partialRow], coverage: [coverageNote, coverageNote] });
+    expect(await within(partial.dialog).findByText("12,500 tokens · 3 turns · 8 steps")).toBeVisible();
+    const noteBox = within(partial.dialog).getByRole("note");
+    expect(within(noteBox).getByText("Partial — 2 requests with unknown token split")).toBeVisible();
+    expect(within(noteBox).getAllByText(coverageNote)).toHaveLength(1);
+    partial.view.unmount();
+    const splitNote = "2 requests had an unknown token split; totals remain included.";
+    const dedup = await openDialog({ sessions: [partialRow], coverage: [splitNote] });
+    const dedupNotes = within(dedup.dialog).getByRole("note");
+    expect(within(dedupNotes).getByText(splitNote)).toBeVisible();
+    expect(within(dedupNotes).queryByText("Partial — 2 requests with unknown token split")).toBeNull();
+    dedup.view.unmount();
+    const emptyNote = "Unattributed requests could not be matched to a thread.";
+    const empty = await openDialog({ sessions: [], coverage: [emptyNote, emptyNote] });
+    expect(await within(empty.dialog).findByText("Not recorded yet")).toBeVisible();
+    expect(within(within(empty.dialog).getByRole("note")).getAllByText(emptyNote)).toHaveLength(1);
+    empty.view.unmount();
+    const complete = await openDialog(sessionPage({ unknown_requests: 0, unknown: false }));
+    expect(await within(complete.dialog).findByText("8,049,685 tokens · 85.87% cache hit · ~65 tok/s · 6 turns · 141 steps")).toBeVisible();
+    expect(within(complete.dialog).queryByRole("note")).toBeNull();
   });
 
   it("closes popover and calls openUsageSession on Open Usage click", async () => {
