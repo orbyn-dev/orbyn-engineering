@@ -124,7 +124,7 @@ describe("the page's More actions menu", () => {
     expect(within(dialog).getByText("Delete the branch?")).toBeInTheDocument();
     expect(within(dialog).getByText("fix/login is deleted from the forge.")).toBeInTheDocument();
     expect(server.calls("POST", "/api/projects/p/pulls/142/action")).toHaveLength(0);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete branch" }));
+    await flush(); fireEvent.click(within(dialog).getByRole("button", { name: "Delete branch" }));
     await flush();
     expect(server.lastCall("POST", "/api/projects/p/pulls/142/action")?.body).toEqual({ action: "delete_branch" });
     expect(toasts()).toContain("Branch deleted");
@@ -377,7 +377,7 @@ describe("the compact panel", () => {
     const dialog = screen.getByRole("dialog", { hidden: true });
     expect(within(dialog).getByText("Close #142 without merging?")).toBeInTheDocument();
     expect(within(dialog).getByText(`“${server.detail.pull.title}” can be reopened later.`)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close pull request" }));
+    await flush(); fireEvent.click(within(dialog).getByRole("button", { name: "Close pull request" }));
     await flush();
     expect(server.lastCall("POST", "/api/projects/p/pulls/142/action")?.body).toEqual({ action: "close" });
     expect(toasts()).toContain("Closed");
