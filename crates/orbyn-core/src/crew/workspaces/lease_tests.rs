@@ -153,7 +153,8 @@ fn stale_generation_dispatch_fails_after_resume_or_reassignment() {
     .unwrap();
 
     // Release + reassignment must also bump generation past previous lease.
-    mgr.release(&lease.workspace_id, "reassign").unwrap();
+    mgr.release(&lease.workspace_id, "proj-1", "reassign")
+        .unwrap();
     let mut retry_req = browser_req("proj-1", "goal-1", "worker-a");
     retry_req.workspace_id = Some(lease.workspace_id.clone());
     retry_req.attempt_number = 2;
@@ -334,7 +335,7 @@ fn capacity_exhaustion_blocks_until_lease_is_released() {
     ));
 
     // Releasing one lease frees a slot.
-    mgr.release(&l1.workspace_id, "done").unwrap();
+    mgr.release(&l1.workspace_id, "proj-1", "done").unwrap();
     let l3 = mgr.acquire(browser_req("proj-1", "goal-1", "w3")).unwrap();
     assert_eq!(l3.state, WorkspaceLeaseState::Active);
 }
@@ -360,7 +361,9 @@ fn release_and_crash_reconcile_clean_ephemeral_profiles_and_preserve_worktrees()
     std::fs::write(downloads_a.join("report.pdf"), "ephemeral").unwrap();
 
     // Cancel / release cleans profile & downloads, revokes lease, leaves worktree intact.
-    let receipt = mgr.release(&lease_a.workspace_id, "cancelled").unwrap();
+    let receipt = mgr
+        .release(&lease_a.workspace_id, "proj-1", "cancelled")
+        .unwrap();
     assert_eq!(receipt.workspace_id, lease_a.workspace_id);
     assert_eq!(receipt.generation, lease_a.generation);
     assert!(receipt.cleaned_profile);
@@ -392,7 +395,7 @@ fn release_and_crash_reconcile_clean_ephemeral_profiles_and_preserve_worktrees()
     let profile_b = lease_b.profile_dir.clone().unwrap();
     assert!(profile_b.exists());
 
-    let receipts = mgr.crash_reconcile("worker-crash");
+    let receipts = mgr.crash_reconcile("proj-1", "worker-crash");
     assert_eq!(receipts.len(), 1);
     assert_eq!(receipts[0].workspace_id, lease_b.workspace_id);
     assert!(receipts[0].cleaned_profile);
@@ -448,7 +451,10 @@ fn path_traversal_and_expired_leases_are_rejected() {
         )
         .unwrap_err();
     assert!(matches!(err, WorkspaceLeaseError::LeaseExpired { .. }));
-    assert!(mgr.active_for_worker("proj-1", "worker-exp").is_none());
+    assert!(
+        mgr.active_for_worker("proj-1", "goal-1", None, "worker-exp")
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -580,7 +586,7 @@ async fn session_view_projects_active_browser_lease_from_workspace_leases() {
     let _ = core
         .crew
         .workspace_leases
-        .release(&lease.workspace_id, "done")
+        .release(&lease.workspace_id, &project.id, "done")
         .unwrap();
     let view_after = core.crew_thread_session(&lead.id).await.unwrap();
     let worker_after = view_after

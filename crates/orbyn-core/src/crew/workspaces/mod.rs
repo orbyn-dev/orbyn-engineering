@@ -15,6 +15,8 @@ pub(crate) use runtime::WorkspacePermit;
 pub mod takeover;
 
 #[cfg(test)]
+mod lease_regression_tests;
+#[cfg(test)]
 mod lease_tests;
 #[cfg(test)]
 mod tests;

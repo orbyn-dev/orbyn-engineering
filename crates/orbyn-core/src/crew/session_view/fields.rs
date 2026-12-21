@@ -177,11 +177,14 @@ pub(super) fn annotate_workers(
                 }
             }
         }
-        if let Some(active_lease) = core
-            .crew
-            .workspace_leases
-            .active_for_worker(project_id, &worker.bot_id)
-        {
+        if let Some(active_lease) = goal.and_then(|g| {
+            core.crew.workspace_leases.active_for_worker(
+                project_id,
+                &g.id,
+                worker.task_id.as_deref(),
+                &worker.bot_id,
+            )
+        }) {
             worker.workspace = Some(active_lease);
         } else if worker.workspace.is_none() {
             worker.workspace = worker_workspace_lease(core, worker, parent_cwd);
