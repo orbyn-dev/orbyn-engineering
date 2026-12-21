@@ -42,6 +42,7 @@ export interface PasteCommitPayload {
 }
 
 interface PendingPasteSession {
+  draftAtPaste: string | undefined;
   rawText: string;
   selectionStart: number;
   selectionEnd: number;
@@ -141,15 +142,20 @@ export function usePasteKeyGuard({
       setSession(null);
       setStoreSummary(null);
       setNotice(null);
+      // Only the original draft may have its selected text replaced.
+      const field = fieldRef.current;
+      const unchanged = field && field.value === next.draftAtPaste;
+      const caret = field?.selectionDirection === "backward" ? field.selectionStart : field?.selectionEnd;
+      const insertAt = caret ?? next.selectionStart;
       onCommitRef.current({
         text: resolvedText,
-        selectionStart: next.selectionStart,
-        selectionEnd: next.selectionEnd,
+        selectionStart: unchanged ? next.selectionStart : insertAt,
+        selectionEnd: unchanged ? next.selectionEnd : insertAt,
         asAttachment: next.asAttachment,
       });
       restoreFocus();
     },
-    [restoreFocus],
+    [fieldRef, restoreFocus],
   );
 
   const refreshDestinations = useCallback((expectedEpoch: number) => {
@@ -212,6 +218,7 @@ export function usePasteKeyGuard({
       }));
 
       const nextSession: PendingPasteSession = {
+        draftAtPaste: fieldRef.current?.value,
         rawText: text,
         selectionStart: meta.selectionStart,
         selectionEnd: meta.selectionEnd,
@@ -225,7 +232,7 @@ export function usePasteKeyGuard({
       refreshDestinations(epoch);
       return true;
     },
-    [refreshDestinations],
+    [fieldRef, refreshDestinations],
   );
 
   const setDestination = useCallback((candidateId: string, destinationId: string) => {
