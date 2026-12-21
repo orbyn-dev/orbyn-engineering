@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../../api/client";
 import type { EngineModels, EngineStatus, Thread } from "../../../../api/types";
+import { runHandlers } from "../../../../product/shell/shortcuts";
 import { useConnection } from "../../../../product/state/connection";
 import { useModelStore } from "../../../../product/state/modelStore";
 import { useUi } from "../../../../product/state/ui";
@@ -101,7 +102,7 @@ describe("composer + menu", () => {
     await waitFor(() => expect(plus).toHaveFocus());
   });
 
-  it("opens the model, effort and permissions pickers from their rows without closing the menu", async () => {
+  it.each(["pointer", "keyboard"])("opens effort and permissions from the correct row with %s", async (input) => {
     const user = userEvent.setup();
     render(<Composer thread={makeThread()} engine={makeEngine()} showContext />);
     await user.click(screen.getByRole("button", { name: "Composer actions" }));
@@ -112,18 +113,55 @@ describe("composer + menu", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose a model" })).toBeNull());
     expect(screen.getByRole("menuitem", { name: /^Model/ })).toHaveFocus();
 
-    await user.click(screen.getByRole("menuitem", { name: "Effort: Medium" }));
+    if (input === "pointer") await user.click(screen.getByRole("menuitem", { name: "Effort: Medium" }));
+    else await user.keyboard("{ArrowDown}{Enter}");
     expect(await screen.findByRole("menu", { name: "Composer options" })).toBeVisible();
+    expect(screen.getByRole("menuitemradio", { name: /Medium/ })).toHaveFocus();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu", { name: "Composer options" })).toBeNull());
     expect(screen.getByRole("menuitem", { name: "Effort: Medium" })).toHaveFocus();
 
-    await user.click(screen.getByRole("menuitem", { name: "Permissions: Supervised" }));
+    if (input === "pointer") await user.click(screen.getByRole("menuitem", { name: "Permissions: Supervised" }));
+    else await user.keyboard("{ArrowDown}{Enter}");
     expect(await screen.findByRole("menu", { name: "Composer options" })).toBeVisible();
-    expect(screen.getByRole("menuitemradio", { name: "Supervised" })).toHaveAttribute("aria-checked", "true");
+    const supervised = screen.getByRole("menuitemradio", { name: "Supervised" });
+    expect(supervised).toHaveAttribute("aria-checked", "true");
+    expect(supervised).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("menuitemradio", { name: "Auto-accept edits" })).toHaveFocus();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu", { name: "Composer options" })).toBeNull());
     expect(screen.getByRole("menuitem", { name: "Permissions: Supervised" })).toHaveFocus();
+  });
+
+  it.each(["locked", "missing lifecycle", "busy", "no effort", "empty effort"])("matches shortcut availability to the menu when %s", async (condition) => {
+    const user = userEvent.setup();
+    const engine = makeEngine();
+    const thread = makeThread();
+    if (condition === "locked") engine.capabilities.permission_modes = ["no_approvals"];
+    if (condition === "missing lifecycle") delete thread.lifecycle;
+    if (condition === "busy") thread.active_run = { id: "active", state: "running" } as Thread["active_run"];
+    const noEffort = condition === "no effort" || condition === "empty effort";
+    if (noEffort) {
+      const options = condition === "empty effort" ? [{ id: "effort", label: "Effort", values: [] }] : [];
+      const plain = { ...catalog, models: catalog.models.map((model) => ({ ...model, options })) };
+      useModelStore.setState({ byEngine: { claude: plain } });
+      vi.mocked(api.models).mockResolvedValue(plain);
+    }
+    render(<Composer thread={thread} engine={engine} showContext />);
+    const plus = screen.getByRole("button", { name: "Composer actions" });
+    await user.click(plus);
+    if (!noEffort) expect(screen.getByRole("menuitem", { name: /^Permissions:/ })).toBeDisabled();
+    if (noEffort) expect(screen.queryByRole("menuitem", { name: /^Effort:/ })).toBeNull();
+    if (condition === "busy") expect(screen.getByRole("menuitem", { name: /^Effort:/ })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(plus).toHaveFocus());
+    act(() => {
+      if (!noEffort) expect(runHandlers("composer.mode")).toBe(false);
+      if (condition === "busy" || noEffort) expect(runHandlers("composer.effort")).toBe(false);
+    });
+    expect(screen.queryByRole("menu", { name: "Composer options" })).toBeNull();
+    expect(plus).toHaveFocus();
   });
 
   it("attaches files from its row, closes the menu and returns focus to +", async () => {
