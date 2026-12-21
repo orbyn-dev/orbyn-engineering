@@ -84,6 +84,11 @@ pub struct EngineConfig {
     /// Opt-in registration of the read-only Orbyn Harness beta engine (`orbyn-harness`).
     /// Disabled by default (`None`).
     pub harness_readonly_beta: Option<crate::agents::driver::harness::OrbynHarnessConfig>,
+    /// Explicit opt-in for governed coding mode (`ORBYN_HARNESS_CODING_MODE=1`). Default: false.
+    pub harness_coding_mode: bool,
+    /// Predeclared non-shell verification profiles for coding mode.
+    pub harness_verification_profiles:
+        Vec<crate::agents::driver::harness::ApprovedVerificationProfile>,
 }
 
 impl Default for EngineConfig {
@@ -105,6 +110,8 @@ impl Default for EngineConfig {
             harness_scripted_test: false,
             harness_beta: false,
             harness_readonly_beta: None,
+            harness_coding_mode: false,
+            harness_verification_profiles: Vec::new(),
         }
     }
 }
@@ -246,6 +253,14 @@ impl EngineManager {
                     Arc::clone(&store),
                 ) {
                     Ok(driver) => {
+                        let coding = config.harness_coding_mode || harness_cfg.coding_enabled;
+                        let mut profiles = harness_cfg.verification_profiles.clone();
+                        if profiles.is_empty() {
+                            profiles = config.harness_verification_profiles.clone();
+                        }
+                        let driver = driver
+                            .with_coding_enabled(coding)
+                            .with_verification_profiles(profiles);
                         drivers.push(DriverSlot {
                             current: Arc::new(driver),
                             legacy: None,

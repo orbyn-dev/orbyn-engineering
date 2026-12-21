@@ -35,6 +35,24 @@ impl EngineManager {
             credentials,
             self.config.harness_readonly_beta.clone(),
         ) {
+            let coding = self.config.harness_coding_mode
+                || self
+                    .config
+                    .harness_readonly_beta
+                    .as_ref()
+                    .is_some_and(|cfg| cfg.coding_enabled);
+            let mut profiles = self
+                .config
+                .harness_readonly_beta
+                .as_ref()
+                .map(|cfg| cfg.verification_profiles.clone())
+                .unwrap_or_default();
+            if profiles.is_empty() {
+                profiles = self.config.harness_verification_profiles.clone();
+            }
+            let driver = driver
+                .with_coding_enabled(coding)
+                .with_verification_profiles(profiles);
             let mut slots = lock(&self.drivers);
             slots.retain(|slot| slot.current.descriptor().id != id);
             slots.push(DriverSlot {

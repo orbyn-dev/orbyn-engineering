@@ -295,9 +295,25 @@ fn routing_session_binding_and_revocation_fail_closed() {
     mgr.set_scope_selection(EffectiveScope::Global, Some("p1".into()), None)
         .expect("global sel");
 
+    let ro_policy = super::coding::CodingModePolicy::evaluate(
+        false,
+        &test_run_spec("t-missing", None, None),
+        &[],
+        crate::agents::driver::harness::verify_cmd::HostConfinementCapability::Unsupported {
+            reason: "test".into(),
+        },
+    );
     let spec = test_run_spec("t-missing", None, None);
-    let admitted = resolve_admitted_route(&spec, &store, Some(&mgr), creds.clone(), None)
-        .expect("initial admission succeeds");
+    let admitted = resolve_admitted_route(
+        &spec,
+        &store,
+        Some(&mgr),
+        creds.clone(),
+        None,
+        &ro_policy,
+        &[],
+    )
+    .expect("initial admission succeeds");
     assert_eq!(
         (
             admitted.plan.profile_id.as_str(),
@@ -326,6 +342,8 @@ fn routing_session_binding_and_revocation_fail_closed() {
         Some(&mgr),
         creds.clone(),
         None,
+        &ro_policy,
+        &[],
     )
     .err()
     .expect("endpoint change must fail closed");
@@ -333,9 +351,17 @@ fn routing_session_binding_and_revocation_fail_closed() {
 
     // Revoking profile and malformed harness bindings MUST fail closed.
     mgr.revoke_profile_credential("p1").expect("revoke");
-    let rev_err = resolve_admitted_route(&spec, &store, Some(&mgr), creds.clone(), None)
-        .err()
-        .expect("revoked profile must fail closed");
+    let rev_err = resolve_admitted_route(
+        &spec,
+        &store,
+        Some(&mgr),
+        creds.clone(),
+        None,
+        &ro_policy,
+        &[],
+    )
+    .err()
+    .expect("revoked profile must fail closed");
     assert!(rev_err.to_string().contains("revoked"), "{rev_err}");
 
     let bad_bind = resolve_admitted_route(
@@ -344,6 +370,8 @@ fn routing_session_binding_and_revocation_fail_closed() {
         Some(&mgr),
         creds,
         None,
+        &ro_policy,
+        &[],
     )
     .err()
     .expect("malformed binding must fail closed");
@@ -412,7 +440,17 @@ fn routing_scope_precedence_global_project_crew_and_thread_override() {
         if let Some(p) = preset {
             s.options.insert("worker_preset".into(), p.into());
         }
-        let r = resolve_admitted_route(&s, &store, Some(&mgr), creds.clone(), None).unwrap();
+        let ro_policy = super::coding::CodingModePolicy::evaluate(
+            false,
+            &s,
+            &[],
+            crate::agents::driver::harness::verify_cmd::HostConfinementCapability::Unsupported {
+                reason: "test".into(),
+            },
+        );
+        let r =
+            resolve_admitted_route(&s, &store, Some(&mgr), creds.clone(), None, &ro_policy, &[])
+                .unwrap();
         (r.plan.profile_id, r.plan.requested_model)
     };
 

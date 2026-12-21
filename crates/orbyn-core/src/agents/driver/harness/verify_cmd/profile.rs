@@ -93,7 +93,7 @@ pub(crate) fn probe_verification_confinement_for_platform(
 }
 
 /// Predeclared verification command profile with an exact executable and argument vector.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ApprovedVerificationProfile {
     pub profile_id: String,
     pub executable: String,

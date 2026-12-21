@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use orbyn_core::CoreConfig;
-use orbyn_core::agents::driver::harness::OrbynHarnessConfig;
+use orbyn_core::agents::driver::harness::{ApprovedVerificationProfile, OrbynHarnessConfig};
 use orbyn_core::agents::engines::EngineConfig;
 
 #[cfg(any(test, debug_assertions))]
@@ -38,6 +38,12 @@ pub(crate) fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConf
         ));
     }
     let harness_beta = env_flag("ORBYN_HARNESS_BETA");
+    let harness_coding_mode = env_flag("ORBYN_HARNESS_CODING_MODE");
+    let harness_verification_profiles = parse_harness_verification_profiles(
+        std::env::var("ORBYN_HARNESS_VERIFY_PROFILES")
+            .ok()
+            .as_deref(),
+    )?;
     let harness_readonly_beta = parse_harness_readonly_beta(
         env_flag("ORBYN_HARNESS_READONLY_BETA"),
         std::env::var("ORBYN_HARNESS_LOCAL_ENDPOINT")
@@ -56,6 +62,8 @@ pub(crate) fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConf
         harness_scripted_test: env_flag("ORBYN_HARNESS_SCRIPTED_TEST"),
         harness_beta,
         harness_readonly_beta,
+        harness_coding_mode,
+        harness_verification_profiles,
         lookup_latest: !env_flag("ORBYN_OFFLINE"),
         update_timeout: defaults.update_timeout,
         known_engine_ids: known_engine_ids(std::env::var_os("ORBYN_KNOWN_ENGINE_IDS").as_deref())?,
@@ -269,4 +277,31 @@ pub(crate) fn parse_harness_readonly_beta(
         )
     })?;
     Ok(Some(cfg))
+}
+
+/// Parses predeclared non-shell verification profiles from `ORBYN_HARNESS_VERIFY_PROFILES` JSON.
+pub(crate) fn parse_harness_verification_profiles(
+    raw: Option<&str>,
+) -> Result<Vec<ApprovedVerificationProfile>, String> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let profiles: Vec<ApprovedVerificationProfile> = serde_json::from_str(raw)
+        .map_err(|err| format!("Invalid ORBYN_HARNESS_VERIFY_PROFILES JSON: {err}"))?;
+    let mut seen = std::collections::HashSet::with_capacity(profiles.len());
+    for profile in &profiles {
+        profile.validate().map_err(|err| {
+            format!(
+                "Invalid verification profile '{}' in ORBYN_HARNESS_VERIFY_PROFILES: {err}",
+                profile.profile_id
+            )
+        })?;
+        if !seen.insert(profile.profile_id.as_str()) {
+            return Err(format!(
+                "Duplicate verification profile_id '{}' in ORBYN_HARNESS_VERIFY_PROFILES",
+                profile.profile_id
+            ));
+        }
+    }
+    Ok(profiles)
 }

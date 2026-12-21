@@ -34,7 +34,8 @@ pub use edit_host::{
     EditGrantToken, revert_approved_edit, sha256_hex,
 };
 pub use native_driver::{
-    ORBYN_HARNESS_ENGINE_ID, OrbynHarnessConfig, OrbynHarnessDriver, read_file_tool_definition,
+    ORBYN_HARNESS_ENGINE_ID, OrbynHarnessConfig, OrbynHarnessDriver, edit_file_tool_definition,
+    read_file_tool_definition, run_verification_tool_definition,
 };
 pub use profiles::{ProfileError, ProviderProfileRegistry};
 pub use receipts::{StepReceiptCoordinator, canonical_request_digest, redact_and_bound_result};
