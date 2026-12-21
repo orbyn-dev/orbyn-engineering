@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { create } from "zustand";
 import type { ApiFailure } from "../../api/client";
 import { followThread, type StreamStatus } from "../../api/sse";
@@ -208,21 +208,32 @@ export function useThreadStream(threadId: string, activeRunId?: string | null): 
   useEffect(() => followLog(threadId), [threadId]);
   const stream = useThreadLogs((state) => state.streams[threadId]?.status);
   const runs = useThreadLogs((state) => state.logs[threadId]?.runs);
-  const nudged = useRef<string | null>(null);
+  const openRuns = useMemo(() => {
+    if (activeRunId !== null || stream !== "live" || !runs) return null;
+    const ids = Object.entries(runs).filter(([, span]) => span.endedAt === null).map(([id]) => id);
+    return ids.length ? JSON.stringify(ids.sort()) : "";
+  }, [activeRunId, stream, runs]);
+  const nudged = useRef<{ threadId: string; key: string } | null>(null);
   useEffect(() => {
-    // A failed subscribe or dropped connection starts a new replay window once live again.
-    if (activeRunId !== null || stream !== "live" || !runs) { nudged.current = null; return; }
-    const openRuns = Object.entries(runs)
-      .filter(([, span]) => span.endedAt === null)
-      .map(([runId]) => runId)
-      .sort();
-    if (openRuns.length === 0) { nudged.current = null; return; }
-    // A chunk advances lastSeq but does not start another catch-up for the same open runs.
-    const key = JSON.stringify([threadId, openRuns]);
-    if (nudged.current === key) return;
-    nudged.current = key;
-    resubscribeTopic(`thread:${threadId}`);
-  }, [threadId, activeRunId, stream, runs]);
+    if (openRuns === null || nudged.current?.threadId !== threadId) nudged.current = null;
+    if (!openRuns) {
+      if (nudged.current) nudged.current.key = "";
+      return;
+    }
+    if (nudged.current?.key === openRuns) return;
+    const replay = () => {
+      nudged.current = { threadId, key: openRuns };
+      resubscribeTopic(`thread:${threadId}`);
+    };
+    if (!nudged.current) {
+      replay();
+      return;
+    }
+    // Each subscribe restarts delivery. A historical run can open and close across
+    // adjacent chunks. Only retry if the new set of unfinished runs persists.
+    const timer = setTimeout(replay, 200);
+    return () => clearTimeout(timer);
+  }, [threadId, openRuns]);
 }
 
 /** How long a read started ahead of a click waits for the thread to open before it lets go. */
