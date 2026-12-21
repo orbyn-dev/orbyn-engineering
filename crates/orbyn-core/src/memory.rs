@@ -10,7 +10,7 @@ use crate::error::{CoreError, Result};
 use crate::profiles::clean;
 use crate::redaction::Redactor;
 pub use crate::store::MemoryFilter;
-use crate::store::NewMemory;
+use crate::store::{NewMemory, RULE_PROPOSAL_SAVED_BY};
 
 pub const TITLE_MAX: usize = 200;
 pub const LESSON_MAX: usize = 2000;
@@ -56,6 +56,11 @@ fn clean_saved_by(saved_by: Option<&str>) -> Result<(String, MemoryStatus)> {
     };
     let cleaned = clean("saved_by", raw, SAVED_BY_MAX, 1, false)?;
     refuse_if_secret(&cleaned)?;
+    if cleaned.eq_ignore_ascii_case(RULE_PROPOSAL_SAVED_BY) {
+        return Err(CoreError::Invalid(format!(
+            "saved_by: `{RULE_PROPOSAL_SAVED_BY}` is reserved."
+        )));
+    }
     let status = if cleaned.eq_ignore_ascii_case("user") || cleaned.eq_ignore_ascii_case("you") {
         MemoryStatus::Approved
     } else {

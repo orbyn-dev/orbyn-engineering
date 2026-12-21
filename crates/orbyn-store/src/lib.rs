@@ -95,11 +95,12 @@ pub use projects::library::{
     EnvSetFields, EnvSetRow, MAX_ENV_SETS, MAX_PROMPTS, MAX_WORKFLOWS, PromptFields, PromptRow,
     WorkflowFields, WorkflowRow, name_key as library_name_key,
 };
-pub use projects::memory::{MEMORY_UNDO_SECS, MemoryFilter, NewMemory};
+pub use projects::memory::{MEMORY_UNDO_SECS, MemoryFilter, NewMemory, RULE_PROPOSAL_SAVED_BY};
 pub use projects::profiles::{
     CrewApply, EngineSwitch, PROFILE_LIMIT, ProfileRow, ProfileSettings, ThreadApply,
 };
 pub use projects::repos as project_repos;
+pub use projects::rule_proposals::RuleConflictDbUpdate;
 pub use projects::setup::{NewSetup, SetupState};
 pub use pulls::issue_watches::{IssueWatchRow, IssueWatchUpdate};
 pub use pulls::issues::{TrackerConnection, tracker_of, tracker_text as tracker_name};
