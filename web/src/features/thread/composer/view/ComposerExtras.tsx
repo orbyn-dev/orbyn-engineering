@@ -48,16 +48,14 @@ const isFiniteNumber = (value: unknown): value is number => typeof value === "nu
 
 function sessionUsageText(row: UsageSessionRow | null, loading: boolean): string {
   if (!row) return loading ? "Reading session usage…" : "Not recorded yet";
-  if (row.unknown) return "Unknown — provider reported no usage";
   if (row.measured_zero) return "0 tokens · not started";
-  const parts: string[] = [
-    isFiniteNumber(row.cumulative_tokens) ? `${count(row.cumulative_tokens)} tokens` : "Unknown tokens",
-  ];
+  const parts: string[] = [];
+  if (isFiniteNumber(row.cumulative_tokens)) parts.push(`${count(row.cumulative_tokens)} tokens`);
   if (isFiniteNumber(row.cache_hit)) parts.push(`${cacheHitText(row.cache_hit)} cache hit`);
   if (isFiniteNumber(row.speed_tokens_per_second)) parts.push(`~${Math.round(row.speed_tokens_per_second)} tok/s`);
   if (isFiniteNumber(row.turns)) parts.push(`${row.turns} turn${row.turns === 1 ? "" : "s"}`);
   if (isFiniteNumber(row.steps)) parts.push(`${row.steps} step${row.steps === 1 ? "" : "s"}`);
-  return parts.join(" · ");
+  return parts.join(" · ") || "Unknown — provider reported no usage";
 }
 
 /** How full the context window is, as the engine last reported it. */
@@ -157,7 +155,7 @@ export function ContextMeter({ threadId, disabled }: { threadId: string; disable
   };
   // A wrong-shaped answer stays an honest empty reading rather than throwing in the popover.
   const sessions = session.data && Array.isArray(session.data.sessions) ? session.data.sessions : [];
-  const row = sessions.find((entry) => entry && typeof entry === "object" && typeof entry.thread_id === "string") ?? null;
+  const row = sessions.find((entry) => entry?.thread_id === threadId) ?? null;
   const sessionLoading = session.status === "loading";
   const sessionText = sessionUsageText(row, sessionLoading);
   return (

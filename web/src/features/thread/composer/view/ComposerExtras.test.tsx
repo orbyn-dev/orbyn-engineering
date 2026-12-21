@@ -231,13 +231,24 @@ describe("ContextMeter", () => {
     expect(screen.queryByText(/cache hit|tok\/s|step/)).toBeNull();
     viewPartial.unmount();
 
-    // 5b. Partial with null cumulative_tokens (stays Unknown tokens, never 0)
+    // 5b. Partial with null cumulative_tokens (show only measured fields, never 0)
     vi.mocked(api.usageSessions).mockResolvedValueOnce(
       sessionPage({ turns: 2, steps: null, cumulative_tokens: null, cache_hit: null, speed_tokens_per_second: null, measured_zero: false, unknown: false }),
     );
     render(<ContextMeter threadId="t" disabled={false} />);
     await user.click(await screen.findByRole("button", { name: /Context 34% used/ }));
-    expect(await screen.findByText("Unknown tokens · 2 turns")).toBeVisible();
+    expect(await screen.findByText("2 turns")).toBeVisible();
+  });
+
+  it.each([false, true])("keeps this thread’s readings when total usage is unknown (other row first: %s)", async (mixed) => {
+    setUsage({ total_tokens: 43_520, context_window: 128_000 });
+    const page = sessionPage({ cumulative_tokens: null, unknown: true, turns: 2, steps: 7, cache_hit: 0, speed_tokens_per_second: 65 });
+    if (mixed) page.sessions.unshift(sessionRow({ thread_id: "other", cumulative_tokens: 999 }));
+    vi.mocked(api.usageSessions).mockResolvedValueOnce(page);
+    render(<ContextMeter threadId="t" disabled={false} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Context 34% used/ }));
+    expect(await screen.findByText("0% cache hit · ~65 tok/s · 2 turns · 7 steps")).toBeVisible();
+    expect(screen.queryByText(/999 tokens/)).toBeNull();
   });
 
   it("closes popover and calls openUsageSession on Open Usage click", async () => {

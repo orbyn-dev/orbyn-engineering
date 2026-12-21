@@ -146,22 +146,27 @@ export function sessionSpeedLabel(value: number | null): string {
   return "~" + shown + " tok/s";
 }
 
+/** Core can lack a cumulative token total while still recording individual counts and rates. */
+export function sessionStatsStateOf(stats: SessionStatsView | null) {
+  if (!stats) return "absent";
+  if (stats.unknown && stats.steps_completed == null && stats.cache_hit_percent == null && stats.tokens_per_second == null) return "unknown";
+  return stats.measured_zero ? "measured_zero" : "recorded";
+}
+
 /**
  * The S4 rows shared by the worker detail and the selected-thread Session stats section.
  * W10 exposes `turns` too, but the S10/S4 layout (W6/W9/QA) keeps these five bars; no step total exists
  * in the read model, so `Completed steps` shows the completed count only (never "N of M").
  */
 export function sessionStatsRows(stats: SessionStatsView | null): SessionStatRow[] {
-  const unknownAll = !stats || stats.unknown;
   const zero = stats?.measured_zero === true && !stats.unknown;
   const count = (value: number | null): string => {
-    if (unknownAll) return "Unknown";
     if (zero) return value !== null ? String(value) : "0";
     return value !== null ? value.toLocaleString("en-US") : "Unknown";
   };
   const steps = count(stats?.steps_completed ?? null);
-  const cache = unknownAll ? "Unknown" : sessionCacheHitLabel(stats?.cache_hit_percent ?? null);
-  const speed = unknownAll ? "Unknown" : sessionSpeedLabel(stats?.tokens_per_second ?? null);
+  const cache = sessionCacheHitLabel(stats?.cache_hit_percent ?? null);
+  const speed = sessionSpeedLabel(stats?.tokens_per_second ?? null);
   const model = stats?.effective_model ?? null;
   const effort = stats?.effective_effort ?? null;
   const attemptDetail = "not reported for this attempt";
