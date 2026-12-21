@@ -62,7 +62,9 @@ function RunRow({ run, now, projects }: { run: TaskRun; now: number; projects: r
   const started = new Date(run.started_at).getTime();
   const end = run.ended_at ? new Date(run.ended_at).getTime() : run.outcome === "running" ? now : null;
   const reason = check?.reason ?? (run.outcome === "refused" ? run.error : null);
-  const neverStarted = !run.destination && !run.thread_id && (run.outcome === "skipped_prerequisite" || run.outcome === "prerequisite_error");
+  const neverStarted = !run.destination && !run.thread_id && (
+    run.outcome === "skipped_prerequisite" || run.outcome === "prerequisite_error" || run.outcome === "cancelled"
+  );
   const destProject = run.destination
     ? projects?.find((entry) => entry.id === run.destination?.project_id)?.name
     : undefined;
