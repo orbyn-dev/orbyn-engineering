@@ -10,5 +10,8 @@ pub(in crate::crew) mod lessons_person;
 pub mod lessons_view;
 pub(in crate::crew) mod needs_you;
 pub mod proposals;
+pub mod rollback_rehearsal;
+#[cfg(test)]
+mod rollback_rehearsal_tests;
 pub(in crate::crew) mod task_ledger;
 pub(in crate::crew) mod tool;

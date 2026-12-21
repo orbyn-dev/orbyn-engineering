@@ -69,7 +69,7 @@ pub(in crate::crew) use ops::{
 };
 #[cfg(debug_assertions)]
 pub use ops::{dev_seed, dev_seed_merges};
-pub use ops::{lessons, lessons_view, proposals};
+pub use ops::{lessons, lessons_view, proposals, rollback_rehearsal};
 pub(crate) use routing::worker_process;
 #[allow(unused_imports)]
 pub(in crate::crew) use routing::{

@@ -244,6 +244,7 @@ impl Core {
         project_id: &str,
         binding: &CrewWorkflowBinding,
     ) -> Result<CrewWorkflowDryRunPreview> {
+        self.crew_preview_only()?;
         let preview = self.evaluate_crew_workflow_binding(project_id, binding)?;
         if !preview.valid {
             return Err(CoreError::Invalid(preview.errors.join(" ")));
