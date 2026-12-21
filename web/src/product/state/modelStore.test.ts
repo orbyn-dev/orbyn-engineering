@@ -42,6 +42,15 @@ describe("model lists", () => {
     expect(effortValue(model("x"), "low")).toBeNull();
   });
 
+  it("never borrows default or catalog effort for a saved ID missing from the list", () => {
+    const listed = { favorites: [], engine: "e", source: "engine", error: null, fallback: false, checked_at: "",
+      models: [model("sonnet", { is_default: true, options: [effort] })], options: [effort] };
+    const saved = resolveModel(listed, "claude-opus-5-5");
+    expect(saved).toBeNull();
+    expect(effortSelectedValue(saved, "low")).toBeNull();
+    expect(resolveModel(listed, null)?.id).toBe("sonnet");
+  });
+
   it("reads config:reasoning_effort as the effort option and prefers effort when both exist", () => {
     const reasoningEffort = {
       id: "config:reasoning_effort",

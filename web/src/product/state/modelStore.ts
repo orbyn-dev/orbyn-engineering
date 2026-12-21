@@ -135,7 +135,8 @@ export function defaultModel(models: readonly ModelInfo[]): ModelInfo | null {
 
 export function resolveModel(models: EngineModels | null, id: string | null): ModelInfo | null {
   if (!models) return null;
-  const found = models.models.find((model) => model.id === id) ?? defaultModel(models.models);
+  // An incomplete catalog cannot tell us the label or capabilities of an unlisted saved model.
+  const found = id === null ? defaultModel(models.models) : models.models.find((model) => model.id === id) ?? null;
   if (!found || !models.options?.length) return found;
   const seen = new Set(found.options.map((option) => option.id));
   const inherited = models.options.filter((option) => !seen.has(option.id));

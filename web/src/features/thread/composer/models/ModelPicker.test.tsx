@@ -58,6 +58,17 @@ it("draws the designs' down chevron on the model chip, so the chip says it opens
   expect(trigger.querySelector("svg.lucide-chevron-down")).not.toBeNull();
 });
 
+it("keeps an unlisted saved model visible without checking the default", async () => {
+  const user = userEvent.setup();
+  const onPick = vi.fn();
+  render(<ModelPickerTrigger engines={engines} selected={{ engine: "codex", model: "saved-model" }} onPick={onPick} />);
+  await user.click(screen.getByRole("button", { name: "saved-model" }));
+  const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+  expect(within(picker).getByRole("option", { name: /Small model/ })).toHaveAttribute("aria-selected", "false");
+  expect(within(picker).queryByRole("option", { selected: true })).toBeNull();
+  expect(onPick).not.toHaveBeenCalled();
+});
+
 it("shows the supplied Mixed or Automatic label without changing the underlying selection", async () => {
   const props = { engines, selected: { engine: "codex", model: "small" }, onPick: vi.fn() };
   const { rerender } = render(<ModelPickerTrigger {...props} triggerLabel="Mixed" />);
