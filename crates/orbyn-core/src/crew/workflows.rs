@@ -17,6 +17,15 @@ use crate::util::{new_id, now};
 #[path = "workflows/binding.rs"]
 mod binding;
 
+#[path = "workflows/change_proposals.rs"]
+pub mod change_proposals;
+
+#[path = "workflows/change_proposals_guard.rs"]
+mod change_proposals_guard;
+
+#[path = "workflows/change_proposals_types.rs"]
+mod change_proposals_types;
+
 /// One workflow name, label, prompt, check command and step count are bounded; the name is unique
 /// per project (case-insensitive) and every field is secret-scanned before it is stored.
 const MAX_NAME_CHARS: usize = 80;
@@ -515,3 +524,11 @@ mod tests;
 #[cfg(test)]
 #[path = "workflows/binding_tests.rs"]
 mod binding_tests;
+
+#[cfg(test)]
+#[path = "workflows/change_proposals_tests.rs"]
+mod change_proposals_tests;
+
+#[cfg(test)]
+#[path = "workflows/change_proposals_guard_tests.rs"]
+mod change_proposals_guard_tests;

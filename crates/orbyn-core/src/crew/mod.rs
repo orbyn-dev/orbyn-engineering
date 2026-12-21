@@ -153,6 +153,13 @@ pub use tool::{
 pub(crate) use tool::{delegate_tool_spec, tool_specs_for_thread};
 pub use verify::Judgement;
 pub use view::EngineView;
+pub use workflows::change_proposals::{
+    AppliedChangeReceipt, ChangeProposalState, DEFAULT_POLICY_HARD_MAX_COMPUTERS,
+    DEFAULT_POLICY_HARD_MAX_COST_MICROS, DEFAULT_POLICY_HARD_MAX_WORKERS, ProposalSourceOrigin,
+    UndoneChangeReceipt, WorkflowChangeConfigSnapshot, WorkflowChangeError,
+    WorkflowChangeFieldDiff, WorkflowChangePatch, WorkflowChangePolicy, WorkflowChangeProposal,
+    WorkflowChangeProposalRequest, parse_conversational_workflow_request,
+};
 
 /// The wire spelling of an enum, such as `code_review`.
 pub(crate) fn wire_name<T: serde::Serialize>(value: &T) -> String {
