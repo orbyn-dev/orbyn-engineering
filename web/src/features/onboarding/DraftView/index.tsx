@@ -27,7 +27,7 @@ import { pasteFiles, UNREADABLE_IMAGE } from "../../../product/composer/clipboar
 import { canDrawImageThumbnail } from "../../../product/composer/attachments/imagePreview";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
-import { ModelPickerTrigger, sizeComposerField } from "../../thread";
+import { ModelPickerTrigger, PasteKeyReview, sizeComposerField, usePasteKeyGuard } from "../../thread";
 import { DraftProjectPicker } from "../DraftProjectPicker";
 import { DRAFT_KEY, hasNewDraft, SCRATCH, useDraftStore } from "../../../product/state/draftStore";
 import { MissingDraftProject, ReviewLaunch } from "./DraftRecovery";
@@ -40,7 +40,7 @@ import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, useSnapshot
 import { RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
 import { useDraftCrewControls } from "./DraftCrewControls";
-import { branchNameSeed, recentWorktreePurposes, uniquePurpose, uploadDraftAttachments, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
+import { branchNameSeed, checkoutMenuItems, recentWorktreePurposes, spliceTextAt, uniquePurpose, uploadDraftAttachments, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 
 export { SCRATCH } from "../../../product/state/draftStore";
 
@@ -148,6 +148,15 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const [baseBranch, setBaseBranch] = useState("");
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const pasteGuard = usePasteKeyGuard({
+    scopeKey: DRAFT_KEY,
+    fieldRef: field,
+    onCommit: ({ text, selectionStart, selectionEnd }) => {
+      if (!text) return;
+      const current = useUi.getState().drafts[DRAFT_KEY] ?? "";
+      setDraft(DRAFT_KEY, spliceTextAt(current, text, selectionStart, selectionEnd));
+    },
+  });
   const naming = useNamingWait(project?.id ?? null, busy && worktree !== null && worktree !== reused);
   const unmanaged = isUnmanaged(engine);
   useEffect(() => {
@@ -280,7 +289,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   /** Starts a thread in the foreground or background; background sends keep the draft open and use unique worktrees. */
   const submitDraft = async (background: boolean) => {
     const text = prompt.trim();
-    if (pending || missingAttachments || useDraftStore.getState().launch || !text || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine || untrusted()) return;
+    if (pasteGuard.hasPending || pending || missingAttachments || useDraftStore.getState().launch || !text || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine || untrusted()) return;
     const hasAttachments = files.length > 0 || snapShots.length > 0;
     const preBlock = draftCrew.preLaunchBlockReason(text, hasAttachments);
     if (preBlock) {
@@ -342,7 +351,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   };
 
   sendBackground.current = () => {
-    if (pending || missingAttachments || launchState || !prompt.trim() || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine) return false;
+    if (pasteGuard.hasPending || pending || missingAttachments || launchState || !prompt.trim() || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine) return false;
     void submitDraft(true);
     return true;
   };
@@ -407,6 +416,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                     onDismiss={() => setDismissedFallback(fallbackKey)}
                   />
                 ) : null}
+                {pasteGuard.hasPending ? <PasteKeyReview guard={pasteGuard} /> : null}
                 <div className="composer-box">
                   {snapshot.capturing ? <SnapshotCapturingChip onCancel={snapshot.cancel} /> : null}
                   {snapShots.map((shot) => (
@@ -445,7 +455,13 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                     aria-label="Message"
                     placeholder="Ask Orbyn…"
                     onChange={(event) => setPrompt(event.target.value)}
-                    onPaste={(event) => pasteFiles(event, appendFiles, setError)}
+                    onPaste={(event) => {
+                      if (pasteFiles(event, appendFiles, setError)) return;
+                      const text = event.clipboardData?.getData?.("text/plain") ?? "";
+                      if (text && pasteGuard.inspectPaste(text, { selectionStart: event.currentTarget.selectionStart ?? prompt.length, selectionEnd: event.currentTarget.selectionEnd ?? prompt.length, asAttachment: false })) {
+                        event.preventDefault();
+                      }
+                    }}
                     onKeyDown={(event) => {
                       if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
                       const enterSends = sendShortcut === "enter" || (sendShortcut === "mod-enter-multiline" && !prompt.includes("\n"));
@@ -454,7 +470,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       if (enterSends ? mod : !mod) return;
                       event.preventDefault();
                       event.stopPropagation();
-                      void submitDraft(false);
+                      if (!pasteGuard.hasPending) void submitDraft(false);
                     }}
                   />
                   <div className="composer-bar">
@@ -507,7 +523,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                         No engine
                       </span>
                     )}
-                    <button type="submit" className="send-btn" aria-label="Send" disabled={pending || missingAttachments || !!launchState || !prompt.trim() || busy || checkoutLoading || !!checkoutError || modelDefaults.loading || !!modelDefaults.error || !engine || draftCrew.isBlockedFor(prompt.trim())}>
+                    <button type="submit" className="send-btn" aria-label={pasteGuard.hasPending ? "Send blocked until keys reviewed" : "Send"} title={pasteGuard.hasPending ? "Review keys before sending" : undefined} disabled={pasteGuard.hasPending || pending || missingAttachments || !!launchState || !prompt.trim() || busy || checkoutLoading || !!checkoutError || modelDefaults.loading || !!modelDefaults.error || !engine || draftCrew.isBlockedFor(prompt.trim())}>
                       <ArrowUp size={16} aria-hidden />
                     </button>
                   </div>
@@ -550,28 +566,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
           y={menu.y}
           label={menu.kind}
           onClose={() => setMenu(null)}
-          items={[
-            {
-              label: "Current checkout",
-              selected: worktree === null,
-              onSelect: () => {
-                setWorktree(null);
-                setReused(null);
-              },
-            },
-            ...(reused ? [{ label: "This worktree", selected: worktree === reused, onSelect: () => setWorktree(reused) }] : []),
-            {
-              label: "New worktree",
-              selected: worktree !== null && worktree !== reused,
-              onSelect: () => setWorktree(""),
-            },
-            ...earlier.map((purpose, at) => ({
-              label: purpose,
-              separatorBefore: at === 0,
-              selected: worktree === purpose && purpose === reused,
-              onSelect: () => setReused(purpose),
-            })),
-          ]}
+          items={checkoutMenuItems({ worktree, reused, earlier, setWorktree, setReused })}
         />
       ) : null}</Presence>
       {picker && !busy && !launchState ? (

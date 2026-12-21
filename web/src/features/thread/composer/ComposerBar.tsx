@@ -33,6 +33,7 @@ export function ComposerBar({
   stopping,
   sending,
   canSend,
+  pasteReviewBlocked = false,
   serviceDown,
   effortShown,
   effortLevel,
@@ -61,6 +62,7 @@ export function ComposerBar({
   stopping: boolean;
   sending: boolean;
   canSend: boolean;
+  pasteReviewBlocked?: boolean;
   serviceDown: boolean;
   effortShown: boolean;
   effortLevel: { label: string } | null;
@@ -139,14 +141,22 @@ export function ComposerBar({
               <Square size={12} fill="currentColor" aria-hidden />
             </button>
           ) : null}
-          {!busy || draft.trim() || canSend ? (
+          {!busy || draft.trim() || canSend || pasteReviewBlocked ? (
             <button
               type="submit"
               className={busy ? "send-btn queue-btn" : "send-btn"}
-              title={busy ? followUp : "Send"}
-              aria-label={serviceDown ? "Send, unavailable" : busy ? followUp : "Send"}
+              title={pasteReviewBlocked ? "Review keys before sending" : busy ? followUp : "Send"}
+              aria-label={
+                pasteReviewBlocked
+                  ? "Send blocked until keys reviewed"
+                  : serviceDown
+                    ? "Send, unavailable"
+                    : busy
+                      ? followUp
+                      : "Send"
+              }
               aria-busy={sending || undefined}
-              disabled={!canSend}
+              disabled={!canSend || pasteReviewBlocked}
             >
               {busy && followUp === "Queue" ? <ListPlus size={17} aria-hidden /> : <ArrowUp size={16} aria-hidden />}
             </button>
