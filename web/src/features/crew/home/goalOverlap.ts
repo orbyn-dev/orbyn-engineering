@@ -7,6 +7,7 @@ import {
   PARALLEL_UNIT_LABELS,
   buildDependencyChains,
   classifyParallelState,
+  goalAttemptForDisplay,
   goalRecovery,
   hasRecordedEvidence,
   type ChainInput,
@@ -142,6 +143,8 @@ function attemptStatusLabel(state: string, superseded: boolean): string {
       return "Interrupted";
     case "queued":
       return "Queued";
+    case "unknown":
+      return "Unknown";
     case "cancelled":
       return "Cancelled";
     default:
@@ -165,8 +168,8 @@ export function formatOverlapDuration(overlapMs: number): string {
   return `${mins}m ${secs}s`;
 }
 
-function sweepWriterOverlap(intervals: WriterInterval[]): { overlapMs: number; window: OverlapWindow | null } {
-  if (intervals.length < 2) return { overlapMs: 0, window: null };
+function sweepWriterOverlap(intervals: WriterInterval[]): { overlapMs: number; peakWriters: number; window: OverlapWindow | null } {
+  if (intervals.length < 2) return { overlapMs: 0, peakWriters: 0, window: null };
   const events: Array<{ t: number; delta: 1 | -1; botId: string }> = [];
   for (const { startMs, endMs, botId } of intervals) {
     events.push({ t: startMs, delta: 1, botId });
@@ -177,6 +180,7 @@ function sweepWriterOverlap(intervals: WriterInterval[]): { overlapMs: number; w
 
   const activeByBot = new Map<string, number>();
   let distinctActive = 0;
+  let peakWriters = 0;
   let prevT: number | null = null;
   let overlapMs = 0;
   let firstOverlapStart: number | null = null;
@@ -186,6 +190,7 @@ function sweepWriterOverlap(intervals: WriterInterval[]): { overlapMs: number; w
   for (const event of events) {
     if (prevT !== null && distinctActive >= 2 && event.t > prevT) {
       if (lastOverlapEnd === null || prevT > lastOverlapEnd) windowCount += 1;
+      peakWriters = Math.max(peakWriters, distinctActive);
       overlapMs += event.t - prevT;
       if (firstOverlapStart === null) firstOverlapStart = prevT;
       lastOverlapEnd = event.t;
@@ -201,7 +206,7 @@ function sweepWriterOverlap(intervals: WriterInterval[]): { overlapMs: number; w
     overlapMs > 0 && firstOverlapStart !== null && lastOverlapEnd !== null
       ? { startIso: new Date(firstOverlapStart).toISOString(), endIso: new Date(lastOverlapEnd).toISOString(), windowCount }
       : null;
-  return { overlapMs, window };
+  return { overlapMs, peakWriters, window };
 }
 
 function toAttemptEntry(attempt: CrewGoalAttempt, attemptNumber: number, stepTitle: string): AttemptEntry {
@@ -228,7 +233,7 @@ function toAttemptEntry(attempt: CrewGoalAttempt, attemptNumber: number, stepTit
   };
 }
 
-export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalParallelismSummary {
+export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number, stale = false): GoalParallelismSummary {
   const stepsById = new Map<string, CrewGoalStep>();
   const stepOrder = new Map<string, number>();
   goal.plan.steps.forEach((step, index) => {
@@ -236,6 +241,8 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
     stepOrder.set(step.id, index);
   });
 
+  const latestByStep = new Map(goal.attempts.map((a) => [a.step_id, a]));
+  const display = (a: CrewGoalAttempt) => goalAttemptForDisplay(goal, a, stale || latestByStep.get(a.step_id) !== a);
   const writerAttempts: CrewGoalAttempt[] = [];
   const reviewAttempts: CrewGoalAttempt[] = [];
   const qaAttempts: CrewGoalAttempt[] = [];
@@ -247,23 +254,20 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
     else if (kind === "check") qaAttempts.push(attempt);
   }
 
-  const reviewerCount = new Set(reviewAttempts.map((a) => a.bot_id).filter(Boolean)).size;
-  const qaCount = new Set(qaAttempts.map((a) => a.bot_id).filter(Boolean)).size;
-
-  // A failed or interrupted claim may never launch. Keep it in the history below,
-  // but count the same writers for the headline and the overlap sweep. Running and
-  // succeeded attempts prove execution even when their timing is incomplete.
-  const executedWriters = writerAttempts.filter(
-    (a) => a.started_at != null || a.state === "running" || a.state === "succeeded",
-  );
-  const distinctWriters = new Set(executedWriters.map((a) => a.bot_id).filter(Boolean)).size;
+  // A claim can fail before launch. Keep it in history without counting participation.
+  const executed = (a: CrewGoalAttempt) =>
+    parseTimestamp(a.started_at) !== null || a.state === "running" || a.state === "succeeded";
+  const participants = (attempts: CrewGoalAttempt[]) =>
+    new Set(attempts.map((a) => a.bot_id).filter(Boolean)).size;
+  const reviewerCount = participants(reviewAttempts.filter(executed));
+  const qaCount = participants(qaAttempts.filter(executed));
+  const executedWriters = writerAttempts.filter(executed);
+  const distinctWriters = participants(executedWriters);
 
   let incompleteTiming = false;
   const intervals: WriterInterval[] = [];
-  const liveNow =
-    (goal.state === "active" || goal.state === "paused") && nowMs !== undefined && Number.isFinite(nowMs)
-      ? nowMs
-      : null;
+  const liveGoal = !stale && (goal.state === "active" || goal.state === "paused");
+  const liveNow = liveGoal && nowMs !== undefined && Number.isFinite(nowMs) ? nowMs : null;
 
   for (const attempt of executedWriters) {
     const startMs = parseTimestamp(attempt.started_at);
@@ -272,7 +276,7 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
       continue;
     }
     let endMs = parseTimestamp(attempt.ended_at);
-    if (endMs === null && liveNow !== null && attempt.state === "running") {
+    if (endMs === null && liveNow !== null && display(attempt).state === "running") {
       endMs = liveNow;
     }
     if (endMs === null || endMs < startMs) {
@@ -287,14 +291,12 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
     }
   }
 
-  const swept = incompleteTiming ? { overlapMs: null, window: null } : sweepWriterOverlap(intervals);
+  const swept = incompleteTiming ? { overlapMs: null, peakWriters: 0, window: null } : sweepWriterOverlap(intervals);
   const rawOverlapMs = swept.overlapMs;
 
-  const latestByStep = new Map<string, CrewGoalAttempt>();
   const latestNonSupersededByStep = new Map<string, CrewGoalAttempt>();
   const attemptsByStep = new Map<string, CrewGoalAttempt[]>();
   for (const attempt of goal.attempts) {
-    latestByStep.set(attempt.step_id, attempt);
     if (!attempt.superseded_at) {
       latestNonSupersededByStep.set(attempt.step_id, attempt);
     }
@@ -325,25 +327,22 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
     overlapMs = null;
   } else if (distinctWriters === 0) {
     mode = "empty";
-    headline = "No active writers";
+    headline = "No Builders";
     overlapMs = null;
   } else if (distinctWriters === 1) {
     mode = "single";
     headline = "1 Builder";
-    badge = "1 active writer";
-    badgeTone = "neutral";
-    detail = "Ran with one writer.";
     overlapMs = 0;
   } else if (incompleteTiming) {
     mode = "timing_omitted";
     headline = `${distinctWriters} Builders`;
     badge = "Timing omitted";
     badgeTone = "neutral";
-    detail = "Timing omitted because run timestamps are incomplete.";
+    detail = "Run timestamps are incomplete.";
     overlapMs = null;
   } else if (rawOverlapMs !== null && rawOverlapMs > 0) {
     mode = "parallel";
-    headline = `${distinctWriters} Builders · ${formatOverlapDuration(rawOverlapMs)} working together`;
+    headline = `Up to ${swept.peakWriters} writers at once`;
     overlapMs = rawOverlapMs;
     overlapWindow = swept.window;
   } else {
@@ -351,7 +350,6 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
     headline = `${distinctWriters} Builders · Serial`;
     badge = "No overlap";
     badgeTone = "neutral";
-    detail = "Writers ran one after another; no parallel overlap.";
     overlapMs = 0;
   }
 
@@ -372,13 +370,13 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
     });
     const parallelState = classifyParallelState({
       kind: step.kind,
-      state: latest?.state ?? (unmetDeps.length > 0 ? "waiting" : "queued"),
+      state: latest ? display(latest).state : unmetDeps.length > 0 ? "waiting" : "queued",
       waitingOnCount: unmetDeps.length,
       evidence: latest?.evidence,
       superseded: Boolean(latest?.superseded_at),
     });
     stateCounts[parallelState] += 1;
-    if (latest && !latest.superseded_at && !latest.ended_at && latest.state === "running" && latest.started_at && latest.bot_id) {
+    if (parallelState === "executing" && latest?.bot_id) {
       activeExecutingBots.add(latest.bot_id);
     }
     if (latest && !latest.superseded_at && latest.state === "interrupted") interruptedCount += 1;
@@ -404,7 +402,7 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
     .sort(([a], [b]) => (stepOrder.get(a) ?? Number.MAX_SAFE_INTEGER) - (stepOrder.get(b) ?? Number.MAX_SAFE_INTEGER))
     .map(([stepId, list]) => {
       const stepTitle = stepsById.get(stepId)?.title ?? stepId;
-      const entries = list.map((attempt, index) => toAttemptEntry(attempt, index + 1, stepTitle));
+      const entries = list.map((attempt, index) => toAttemptEntry(display(attempt), index + 1, stepTitle));
       const latestCurrent = [...entries].reverse().find((entry) => !entry.superseded);
       const primary = latestCurrent ?? entries[entries.length - 1]!;
       const prior = entries.filter((entry) => entry !== primary);
@@ -422,7 +420,7 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
     .sort(([a], [b]) => (stepOrder.get(a) ?? Number.MAX_SAFE_INTEGER) - (stepOrder.get(b) ?? Number.MAX_SAFE_INTEGER))
     .map(([stepId, list]) => {
       const step = stepsById.get(stepId);
-      const latest = list[list.length - 1]!;
+      const latest = display(list[list.length - 1]!);
       const superseded = Boolean(latest.superseded_at);
       const parallelState = classifyParallelState({
         kind: step?.kind,
@@ -495,6 +493,7 @@ export function summarizeSessionParallelism(input: {
     }
   }
 
+  const latestAttempts = new Set(tasks.map((task) => task.attempts.at(-1)));
   const allTaskAttempts = tasks.flatMap((task) => task.attempts);
   const executedAttempts = allTaskAttempts.filter((attempt) => attempt.started_at != null || attempt.state === "running" || attempt.state === "succeeded");
   const distinctTaskBots = new Set(executedAttempts.map((a) => a.bot_id).filter(Boolean)).size;
@@ -508,7 +507,8 @@ export function summarizeSessionParallelism(input: {
       continue;
     }
     let endMs = parseTimestamp(attempt.ended_at);
-    if (endMs === null && attempt.state === "running" && liveNow !== null) {
+    if (!attempt.ended_at && attempt.state === "running" && liveNow !== null &&
+        latestAttempts.has(attempt) && !attempt.superseded && executingBots.has(attempt.bot_id)) {
       endMs = liveNow;
     }
     if (endMs === null || endMs < startMs) {

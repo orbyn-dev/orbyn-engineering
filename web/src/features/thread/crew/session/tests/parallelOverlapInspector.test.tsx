@@ -284,6 +284,18 @@ describe("SessionPanel parallel overlap & blocker inspector (#4286)", () => {
     expect(summarizeSessionParallelism({ workers: view.workers, tasks: view.shared_tasks, goal: null }).stateCounts.verified).toBe(0);
   });
 
+  it.each(["superseded", "replaced"])("does not extrapolate a %s task while another worker runs", (kind) => {
+    const view = parallelSessionView();
+    const attempts = view.shared_tasks[0]!.attempts;
+    const old = attempts[0]!;
+    if (kind === "superseded") old.superseded = true;
+    else attempts.push({ ...old, task_id: "retry", state: "queued", started_at: null });
+    const summary = summarizeSessionParallelism({
+      workers: view.workers, tasks: view.shared_tasks, goal: null, nowMs: baseTime,
+    });
+    expect(summary).toMatchObject({ mode: "timing_omitted", overlapMs: null, overlapWindow: null });
+  });
+
   it("computes real overlap excluding queued-only time and derives dependency chains", () => {
     const view = parallelSessionView();
     const summary = summarizeSessionParallelism({

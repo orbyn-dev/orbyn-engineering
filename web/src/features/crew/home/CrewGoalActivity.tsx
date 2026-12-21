@@ -202,8 +202,8 @@ function GoalPanel({ goal, threadId, update, refresh, stale }: {
       {retryable && thread?.active_run && <p role="status">Wait for the current turn to finish before trying again.</p>}
       {paused && <p role="status">New assignments are paused. Already assigned work can finish.</p>}
       {error && <p className="field-error" role="alert">{error}</p>}
-      {(goal.plan.steps.length > 0 || goal.attempts.length > 0) && <CrewGoalSummary goal={goal} />}
-      {goal.plan.steps.length > 0 && <CrewGoalRows goal={goal} />}
+      {(goal.plan.steps.length > 0 || goal.attempts.length > 0) && <CrewGoalSummary goal={goal} stale={stale} />}
+      {goal.plan.steps.length > 0 && <CrewGoalRows goal={goal} stale={stale} />}
       {confirming && canStop && (
         <ConfirmDialog
           title="Stop this goal?"

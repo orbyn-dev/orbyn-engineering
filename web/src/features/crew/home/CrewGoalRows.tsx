@@ -38,7 +38,7 @@ function GoalDetails({ row, stepTitles }: { row: GoalRow; stepTitles: ReadonlyMa
   return (
     <>
       <div className="cg-detail-head">
-        <strong>{row.step.title} · {goalLabels[row.state] ?? row.state}</strong>
+        <strong>{row.step.title}{row.state !== "unknown" && ` · ${goalLabels[row.state] ?? row.state}`}</strong>
         <span className="cg-state-pill" data-parallel-state={unitState}>{unitLabel}</span>
       </div>
       {dependsTitles.length > 0 && (
@@ -71,7 +71,7 @@ function GoalDetails({ row, stepTitles }: { row: GoalRow; stepTitles: ReadonlyMa
         return (
           <div className="cg-attempt" key={attempt.task_id}>
             <div className="cg-attempt-head">
-              <b>Attempt {index + 1} · {attempt.bot_name} · {goalLabels[attempt.state] ?? attempt.state}</b>
+              <b>Attempt {index + 1} · {attempt.bot_name}{attempt.state !== "unknown" && ` · ${goalLabels[attempt.state] ?? attempt.state}`}</b>
               <span className="cg-state-pill" data-parallel-state={attemptParallel}>
                 {PARALLEL_UNIT_LABELS[attemptParallel]}
               </span>
@@ -106,18 +106,19 @@ function GoalDetails({ row, stepTitles }: { row: GoalRow; stepTitles: ReadonlyMa
   );
 }
 
-export function CrewGoalRows({ goal }: { goal: CrewGoal }) {
+export function CrewGoalRows({ goal, stale = false }: { goal: CrewGoal; stale?: boolean }) {
   const [view, setView] = useState<"stages" | "timeline">("stages");
   const [selected, setSelected] = useState<string>();
   const [now, setNow] = useState(Date.now);
   const list = useRef<HTMLDivElement>(null);
   const detail = useRef<HTMLDivElement>(null);
   const id = useId();
-  const rows = goalRows(goal);
+  const rows = goalRows(goal, stale);
   const stepTitles = new Map(goal.plan.steps.map((step) => [step.id, step.title]));
   const active = rows.find((row) => row.step.id === selected) ?? rows[0];
   const timeline = view === "timeline";
-  const live = goal.attempts.some((attempt) => ["queued", "running"].includes(attempt.state));
+  const live = !stale && (goal.state === "active" || goal.state === "paused") &&
+    rows.some((row) => ["queued", "running", "recovering"].includes(row.state));
   useEffect(() => {
     if (!timeline || !live) return;
     setNow(Date.now());
@@ -128,7 +129,7 @@ export function CrewGoalRows({ goal }: { goal: CrewGoal }) {
     return () => window.clearInterval(tick);
   }, [live, timeline]);
   if (!active) return <p>Waiting for the lead’s plan.</p>;
-  const range = goalWindow(goal, now);
+  const range = goalWindow(goal, live ? now : Date.parse(goal.updated_at));
   const focusRow = () => list.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
   return (
     <>
