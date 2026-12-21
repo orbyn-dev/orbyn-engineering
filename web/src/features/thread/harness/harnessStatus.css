@@ -1,0 +1,124 @@
+/* Compact Orbyn Harness status strip above the chat composer.
+   Uses only Orbyn theme CSS custom properties so Light, Dark, and Dim match. */
+
+.harness-chat-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 11px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--text-meta);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.harness-chat-strip[data-harness-tone="limited"] {
+  border-color: var(--color-warnBorder);
+  background: var(--color-warnSoft);
+}
+
+.harness-chat-strip[data-harness-tone="restricted"],
+.harness-chat-strip[data-harness-tone="disabled"] {
+  border-color: var(--color-dangerBorder);
+  background: var(--color-dangerSoft);
+}
+
+.harness-chat-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.harness-chat-strip-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.harness-chat-strip-name {
+  font-weight: 600;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.harness-chat-strip-model {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--color-text);
+  background: var(--color-sunken);
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.harness-chat-strip-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background: var(--color-chip);
+  color: var(--color-chipText);
+  font-size: var(--text-caption);
+  line-height: 1.4;
+}
+
+.harness-chat-strip-loading {
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+.harness-chat-strip-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--color-textSoft);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+  border-radius: var(--radius-xs);
+}
+
+.harness-chat-strip-link:hover {
+  color: var(--color-text);
+}
+
+.harness-chat-strip-link:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.harness-chat-strip-notice {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--color-textSoft);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.harness-chat-strip-icon {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--color-danger);
+}
+
+.harness-chat-strip-cap {
+  font-weight: 600;
+  color: var(--color-text);
+}

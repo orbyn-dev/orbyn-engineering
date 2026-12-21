@@ -26,6 +26,7 @@ export function ComposerBannersStack({
   limitsOpen,
   hostLine,
   gateCards,
+  harnessBanner,
   crewSetupBanner,
   crewReplyBanner,
   onReloadQueue,
@@ -54,6 +55,7 @@ export function ComposerBannersStack({
   limitsOpen: boolean;
   hostLine: HostLine | null;
   gateCards: ReactNode;
+  harnessBanner?: ReactNode;
   crewSetupBanner: ReactNode;
   crewReplyBanner: ReactNode;
   onReloadQueue: () => void;
@@ -103,6 +105,7 @@ export function ComposerBannersStack({
       <QuestionCard threadId={thread.id} waiting={thread.active_run?.state === "awaiting_approval"} />
       {gateCards}
       {hostLine ? <ComposerHostLine line={hostLine} /> : null}
+      {harnessBanner}
       <ComposerBanners engine={engine} />
       <CompactOffer threadId={thread.id} engine={thread.engine} active={busy} items={log?.items ?? []} />
       {runId !== null && runId === stoppedRun ? <StopNotice threadId={thread.id} runId={runId} /> : null}

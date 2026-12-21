@@ -42,7 +42,7 @@ const IMAGE = /^image_view/i;
 const MCP = /^mcp[_.:]/i;
 const SUBAGENT = /^(task|agent|subagent|spawn_agent|invoke_subagent|delegate_task|run_?subagent)$/i;
 const LIST = /^(ls|list_?dir|list_?files?)$/i;
-const SEARCH = /^(grep|glob|find|search_files)/i;
+const SEARCH = /^(grep|glob|find|search_files|search$)/i;
 const FETCH = /^web_?fetch/i;
 const WRITE = /^write$/i;
 
