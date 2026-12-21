@@ -15,8 +15,19 @@ use crate::error::{CoreError, Result};
 use crate::util::now;
 
 pub(crate) mod kernel;
+pub mod outcome_digest;
+mod outcome_digest_store;
 pub(crate) mod read;
 
+pub use outcome_digest::{
+    CandidateOutcomeEvidence, CandidateOutcomeInput, CandidateOutcomeState, OutcomeDigestReport,
+    aggregate_outcome_digest,
+};
+
+#[cfg(test)]
+mod outcome_digest_store_tests;
+#[cfg(test)]
+mod outcome_digest_tests;
 #[cfg(test)]
 mod tests;
 
