@@ -55,6 +55,8 @@ pub(super) struct ThreadChannelRecord {
     /// Snapshot the child for each task at report time. A later turn may move a bot.
     pub(super) builder_reports: BTreeMap<String, BuilderReport>,
     pub(super) builder_starts: HashMap<String, BuilderStart>,
+    /// High-water workspace lease generation per bot so non-isolated turns never reset generation.
+    pub(super) workspace_generations: HashMap<String, u64>,
 }
 
 impl ThreadChannelRecord {
@@ -98,6 +100,15 @@ impl ThreadChannelRecord {
         self.known_roles.clear();
         for bot in profile.roster.iter().filter(|bot| bot.enabled) {
             self.known_roles.insert(bot.id.clone(), bot.role);
+        }
+    }
+
+    pub(super) fn record_workspace_generation(&mut self, bot_id: &str, generation: u64) {
+        if generation > 0 {
+            self.workspace_generations
+                .entry(bot_id.to_owned())
+                .and_modify(|g| *g = (*g).max(generation))
+                .or_insert(generation);
         }
     }
 }
@@ -178,10 +189,15 @@ pub(super) fn summary_from_config(
 pub(super) fn code_workspace_lease(
     bot_id: &str,
     checkout: &str,
+    parent_cwd: Option<&str>,
     generation: u64,
 ) -> Option<SessionWorkspaceLease> {
     let trimmed = checkout.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty()
+        || parent_cwd
+            .map(str::trim)
+            .is_some_and(|root| !root.is_empty() && trimmed == root)
+    {
         return None;
     }
     Some(SessionWorkspaceLease {

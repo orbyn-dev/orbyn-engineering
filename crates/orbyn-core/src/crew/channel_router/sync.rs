@@ -134,7 +134,21 @@ impl ThreadChannelService {
         owned_paths: Vec<String>,
         subagents: Option<FlowSubagents>,
     ) {
-        self.update_bot_and_emit(thread_id, bot_id, |bot| {
+        let parent_cwd = self
+            .store
+            .as_deref()
+            .and_then(|store| store.thread(thread_id).ok())
+            .map(|thread| thread.cwd.trim().to_owned())
+            .filter(|cwd| !cwd.is_empty());
+        let payload = {
+            let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+            let Some(rec) = threads.get_mut(thread_id) else {
+                return;
+            };
+            let prev_gen = rec.workspace_generations.get(bot_id).copied();
+            let Some(bot) = rec.bots.get_mut(bot_id) else {
+                return;
+            };
             bot.state = snap.state;
             bot.status_label = "Working".to_owned();
             bot.active_task_id = snap.active_task_id.clone();
@@ -143,24 +157,36 @@ impl ThreadChannelService {
             bot.ended_at = None;
             bot.queue_depth = snap.queue_depth;
             bot.worker_thread_id = Some(worker_thread_id.to_owned());
-            let next_generation = bot.workspace.as_ref().map_or(1, |w| {
-                if w.checkout.as_deref() == worktree.as_deref() {
-                    w.generation
-                } else {
-                    w.generation.saturating_add(1)
-                }
+            let isolated_checkout = worktree.as_deref().map(str::trim).filter(|wt| {
+                !wt.is_empty() && parent_cwd.as_deref().is_none_or(|root| *wt != root)
             });
-            bot.workspace = worktree
-                .as_deref()
-                .and_then(|wt| code_workspace_lease(&bot.bot_id, wt, next_generation));
+            let high_water = prev_gen
+                .or_else(|| bot.workspace.as_ref().map(|w| w.generation))
+                .unwrap_or(0);
+            let next_generation = match (bot.workspace.as_ref(), isolated_checkout) {
+                (Some(existing), Some(wt)) if existing.checkout.as_deref() == Some(wt) => {
+                    existing.generation.max(high_water).max(1)
+                }
+                (_, Some(_)) => high_water.saturating_add(1),
+                (_, None) => high_water,
+            };
+            bot.workspace = isolated_checkout.and_then(|wt| {
+                code_workspace_lease(&bot.bot_id, wt, parent_cwd.as_deref(), next_generation)
+            });
+            let recorded_gen = bot
+                .workspace
+                .as_ref()
+                .map_or(high_water, |lease| lease.generation);
             bot.worktree = worktree;
             bot.owned_paths = owned_paths;
             bot.last_error = None;
             bot.active_tool_calls.clear();
             bot.subagents = subagents;
             bot.helpers.clear();
-            true
-        });
+            rec.record_workspace_generation(bot_id, recorded_gen);
+            (rec.state, rec.sorted_bots())
+        };
+        self.emit(thread_id, payload.0, payload.1);
     }
 
     /// Syncs a bot summary entering or leaving `Compacting` state and emits SSE.

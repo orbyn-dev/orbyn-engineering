@@ -371,6 +371,9 @@ impl ThreadChannelService {
                 bot.owned_paths = snap.owned_paths.clone();
                 bot.status_label = status_label;
                 bot.active_tool_calls.clear();
+                if bot.started_at.is_some() {
+                    bot.ended_at.get_or_insert_with(crate::util::now);
+                }
                 if last_summary.is_some() {
                     bot.last_summary = last_summary;
                 }
