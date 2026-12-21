@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ExplorerWorktree } from "../../../../generated/ExplorerWorktree";
 import type { ThreadRestorePreview } from "../../../../generated/ThreadRestorePreview";
 import { api } from "../../../../api/client";
 import { fileTabId, useUi } from "../../../../product/state/ui";
@@ -60,38 +61,17 @@ function seedManagedThread() {
   });
 }
 
-function seedMissingExplorerWorktree() {
+const MISSING: ExplorerWorktree = { ...RESTORED_WORKTREE, read_only: true, read_only_reason: "missing" };
+
+function seedMissingExplorerWorktree(worktrees: ExplorerWorktree[] = [MISSING]) {
   useExplorer.setState({
     worktrees: {
-      "p-1": {
-        data: {
-          project_id: "p-1",
-          git: true,
-          worktrees: [
-            {
-              id: "wt-1",
-              path: PREVIEW.path,
-              name: "notifications",
-              branch: PREVIEW.branch,
-              detached: false,
-              head: "a41c9e2",
-              is_main: false,
-              is_subfolder: false,
-              read_only: true,
-              read_only_reason: "missing",
-              dirty: null,
-              threads: [{ id: "t-1", title: "Notifications", running: false }],
-            },
-          ],
-        },
-        loading: false,
-        error: null,
-      },
+      "p-1": { data: { project_id: "p-1", git: true, worktrees }, loading: false, error: null },
     },
     levels: {},
     repoLevels: {},
     shown: {},
-  } as never);
+  });
 }
 
 beforeEach(() => {
@@ -182,6 +162,88 @@ describe("MissingWorktreeRestore", () => {
     expect(postBody).toEqual(PREVIEW);
     expect(worktreeRefreshCount).toBe(1);
     expect(useExplorer.getState().worktrees["p-1"]?.data?.worktrees[0]?.read_only_reason).toBeNull();
+  });
+
+  it("retires the old preview during Refresh and confirms only the new tip", async () => {
+    seedManagedThread();
+    seedMissingExplorerWorktree();
+    const next = { ...PREVIEW, revision: "b".repeat(40) };
+    const writes: ThreadRestorePreview[] = [];
+    let release!: (response: Response) => void;
+    let reads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/worktrees")) {
+        if (writes.length) return new Response(RESTORED_WORKTREES_JSON);
+        return new Promise<Response>((resolve) => { release = resolve; });
+      }
+      if (init?.method === "POST") {
+        writes.push(JSON.parse(String(init.body)));
+        return Response.json(next);
+      }
+      return Response.json(reads++ ? next : PREVIEW);
+    }));
+    const user = userEvent.setup();
+    render(<FileTab id={WORKTREE_TAB} threadId="t-1" />);
+    await user.click(await screen.findByRole("button", { name: "Refresh" }));
+    expect(screen.queryByRole("button", { name: "Restore worktree" })).toBeNull();
+    expect(reads).toBe(1);
+    release(Response.json({ project_id: "p-1", git: true, worktrees: [{ ...MISSING, head: "bbbbbbb" }] }));
+    expect(await screen.findByTitle(next.revision)).toBeVisible();
+    expect(writes).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Restore worktree" }));
+    expect(await screen.findByText("Worktree restored")).toBeVisible();
+    expect(writes).toEqual([next]);
+  });
+
+  it("keeps typing focus on late failure and retries a failed list refresh without a write", async () => {
+    seedManagedThread();
+    seedMissingExplorerWorktree();
+    let release!: (response: Response) => void;
+    let lists = 0;
+    let previews = 0;
+    const fetch = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.includes("/worktrees")) {
+        if (++lists === 1) return Response.json({ code: "git_error", message: "Explorer unavailable" }, { status: 503 });
+        return Response.json({ project_id: "p-1", git: true, worktrees: [MISSING] });
+      }
+      if (++previews === 1) return new Promise<Response>((resolve) => { release = resolve; });
+      return Response.json(PREVIEW);
+    });
+    vi.stubGlobal("fetch", fetch);
+    const user = userEvent.setup();
+    render(<><textarea aria-label="Message" /><FileTab id={WORKTREE_TAB} threadId="t-1" /></>);
+    const composer = screen.getByRole("textbox");
+    composer.focus();
+    await waitFor(() => expect(previews).toBe(1));
+    release(Response.json({ code: "git_error", message: "Preview unavailable" }, { status: 400 }));
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(composer).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("Explorer unavailable")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Restore worktree" })).toBeNull();
+    expect(previews).toBe(1);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Restore worktree" })).toBeEnabled();
+    expect(lists).toBe(2);
+    expect(previews).toBe(2);
+    expect(fetch.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+  });
+
+  it("stops at the Explorer refresh if the folder has returned", async () => {
+    seedManagedThread();
+    seedMissingExplorerWorktree();
+    const request = vi.fn(async (url: string) => url.includes("/worktrees")
+      ? new Response(RESTORED_WORKTREES_JSON) : Response.json(PREVIEW));
+    vi.stubGlobal("fetch", request);
+    const user = userEvent.setup();
+    render(<FileTab id={WORKTREE_TAB} threadId="t-1" />);
+    await user.click(await screen.findByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("Explorer ready")).toBeVisible();
+    expect(request).toHaveBeenCalledTimes(2);
+    act(() => seedMissingExplorerWorktree());
+    expect(await screen.findByRole("button", { name: "Restore worktree" })).toBeEnabled();
+    expect(request).toHaveBeenCalledTimes(3);
   });
 
   it("handles occupied-path restore refusal and recovers after Retry", async () => {
@@ -298,37 +360,10 @@ describe("MissingWorktreeRestore", () => {
 
   it("falls back to plain refresh without fetching preview for an unowned missing worktree", async () => {
     seedManagedThread();
-    useExplorer.setState({
-      worktrees: {
-        "p-1": {
-          data: {
-            project_id: "p-1",
-            git: true,
-            worktrees: [
-              {
-                id: "wt-1",
-                path: "/workspace/Atlas-wt/other-branch",
-                name: "other-branch",
-                branch: "feat/other",
-                detached: false,
-                head: "deadbee",
-                is_main: false,
-                is_subfolder: false,
-                read_only: true,
-                read_only_reason: "missing",
-                dirty: null,
-                threads: [],
-              },
-            ],
-          },
-          loading: false,
-          error: null,
-        },
-      },
-      levels: {},
-      repoLevels: {},
-      shown: {},
-    } as never);
+    seedMissingExplorerWorktree([{
+      ...MISSING, path: "/workspace/Atlas-wt/other-branch", name: "other-branch",
+      branch: "feat/other", head: "deadbee", threads: [],
+    }]);
     const fetchSpy = vi.fn(async () => new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetchSpy);
 
@@ -410,34 +445,10 @@ describe("MissingWorktreeRestore", () => {
       threads: { "t-1": thread as never },
       projects: { data: [{ id: "p-1", name: "Atlas", is_git: true, trusted: true } as never], loading: false, error: null },
     });
-    useExplorer.setState({
-      worktrees: {
-        "p-1": {
-          data: {
-            project_id: "p-1",
-            git: true,
-            worktrees: [
-              { ...RESTORED_WORKTREE, read_only: true, read_only_reason: "missing" },
-              {
-                ...RESTORED_WORKTREE,
-                id: "wt-other",
-                path: "/workspace/Atlas-wt/unrelated",
-                name: "unrelated",
-                branch: "feat/unrelated",
-                read_only: true,
-                read_only_reason: "missing",
-                threads: [],
-              },
-            ],
-          },
-          loading: false,
-          error: null,
-        },
-      },
-      levels: {},
-      repoLevels: {},
-      shown: {},
-    } as never);
+    seedMissingExplorerWorktree([MISSING, {
+      ...MISSING, id: "wt-other", path: "/workspace/Atlas-wt/unrelated",
+      name: "unrelated", branch: "feat/unrelated", threads: [],
+    }]);
 
     vi.spyOn(api, "diff").mockResolvedValue([]);
     vi.spyOn(api, "keybindings").mockResolvedValue({ rules: [], issues: [] } as never);
