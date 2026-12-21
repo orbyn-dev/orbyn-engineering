@@ -14,7 +14,7 @@ export interface ToolTrace {
 
 const READ = /^(read|view|cat|open|image_view|notebookread)/i;
 const EDIT = /^(edit|multiedit|write|notebookedit|apply_patch|file_change)/i;
-const CODE_SEARCH = /^(grep|glob|ls|find|search_files)/i;
+const CODE_SEARCH = /^(grep|glob|ls|find|search_files|search$)/i;
 const WEB = /^(web_?search|web_?fetch)/i;
 const BROWSER = /(^|[._])(browser|preview)/i;
 const COMMAND = /^(command|bash|shell|exec|powershell)/i;

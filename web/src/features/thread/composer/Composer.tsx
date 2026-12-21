@@ -26,6 +26,8 @@ import { useCompacting } from "../ThreadStates";
 import { api } from "../api";
 import { useComposerCrew } from "../crew/useComposerCrew";
 import { useCrewGoalEntry } from "../crew/useCrewGoalEntry";
+import { HarnessStatusStrip } from "../harness/HarnessStatusStrip";
+import { useHarnessChatStatus } from "../harness/harnessStatus";
 import { ComposerBar } from "./ComposerBar";
 import { ComposerContext } from "./ComposerContext";
 import { ComposerField } from "./ComposerField";
@@ -133,7 +135,9 @@ export function Composer({
   const compacting = useCompacting(thread);
   const ready = outbound !== "" && !sending && !uploading && !transcripts.reading && overBy === 0 && !serviceDown && !compacting;
   const hostLine = useHostLine(thread.engine, engine?.name ?? thread.engine, engine?.instance_of);
-  const canSend = ready && !gate.noticeOpen && !gate.refused && !hostLine.sendBlocked;
+  const harness = useHarnessChatStatus(thread, engine);
+  const harnessDisabled = harness?.status.disabled === true;
+  const canSend = ready && !gate.noticeOpen && !gate.refused && !hostLine.sendBlocked && !harnessDisabled;
   const queue = useAsync(`queue:${thread.id}`, (signal) => api.queue(thread.id, signal));
   const reloadQueue = queue.reload;
   const runId = thread.active_run?.id ?? null;
@@ -148,11 +152,11 @@ export function Composer({
     thread, draft, teamReady: crew.teamReady, bots: crew.mentionBots, sending, setSending, beforeSend, onSendFailed, setError,
     waiting: busy || pendingHere.length > 0 || compacting,
     hasContext: Boolean(chips.length || attachments.length || transcripts.ids.length || uploading || transcripts.reading),
-    offline: Boolean(serviceDown || hostLine.sendBlocked || gate.noticeOpen || gate.refused),
+    offline: Boolean(serviceDown || hostLine.sendBlocked || gate.noticeOpen || gate.refused || harnessDisabled),
   });
 
   const { runLocal, send } = useComposerSend({
-    thread, engine, side, draft, chips, busy, canSteer, ready, canSend, hostSendBlocked: hostLine.sendBlocked,
+    thread, engine, side, draft, chips, busy, canSteer, ready, canSend, hostSendBlocked: hostLine.sendBlocked || harnessDisabled,
     pendingHere, attachments, setAttachments, transcripts, routeChannelPost: crew.routeChannelPost, gate,
     openGoal: goal.open, beforeSend, onSendFailed, reloadQueue, setSending, setError, setRecall, setLimitsOpen,
   });
@@ -321,6 +325,7 @@ export function Composer({
             limitsOpen={limitsOpen}
             hostLine={hostLine.line}
             gateCards={gate.cards(() => void send("default", true), () => send("default", true, true))}
+            harnessBanner={harness ? <HarnessStatusStrip status={harness.status} loading={harness.loading} /> : null}
             crewSetupBanner={crew.setupBanner}
             crewReplyBanner={crew.replyBanner}
             onReloadQueue={reloadQueue}
