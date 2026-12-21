@@ -5,6 +5,7 @@ import { createReposMock } from "../../../../mock/repos";
 import { api, ApiFailure } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
 import type { FileDiff } from "../../../api/types";
+import type { ResolvedForgeIdentity } from "../../../generated/ResolvedForgeIdentity";
 import { chipLabel, chipPrompt } from "../../../product/composer/composerContext";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useThreadLogs } from "../../../product/state/threadLogs";
@@ -27,6 +28,13 @@ const row = (id: string, over: Partial<RepoRow> = {}): RepoRow => ({ id, name: i
   branch: "main", branches: ["main"], has_remote: false, primary: id === "p", clone: null, ...over });
 const commit = (sha: string) => ({ sha, subject: `subject ${sha.slice(0, 3)}`, author: "Anh Dang", date: "2026-11-20T10:00:00Z" });
 
+const READY_IDENTITY: ResolvedForgeIdentity = { provider: "github", host: "github.com", repository: "team/a", account: "red",
+  rule_scope: "repository", rule_target: "team/a", rule_label: "repository rule", status: "ready", available_accounts: ["red"], problem: null, origin_id: "origin-1" };
+const clickCreatePr = async (user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) => {
+  const submit = within(dialog).getByRole("button", { name: "Create pull request" });
+  await waitFor(() => expect(submit).toBeEnabled()); await user.click(submit);
+};
+
 /** `only` is the repository whose read answers the files; every other repository's read is empty. */
 function setup(files: FileDiff[] = [FILE], only?: string) {
   const diff = vi.spyOn(api, "diff").mockImplementation(async (_t, _s, _scope, repoId) => (only === undefined || repoId === only ? files : []));
@@ -35,6 +43,7 @@ function setup(files: FileDiff[] = [FILE], only?: string) {
   const commits = vi.spyOn(api, "commits").mockImplementation(async (_t, _s, repoId) => (repoId === "planner" ? [commit("bbb2222")] : [commit("aaa1111")]));
   vi.spyOn(api, "jjStatus").mockResolvedValue(null);
   const branches = vi.spyOn(api, "branches").mockImplementation(async (_t, _s, repoId) => [{ name: repoId === "planner" ? "fix/plan" : "fix/login", current: true, remote: false }, { name: repoId === "planner" ? "develop" : "main", current: false, remote: false }] as never);
+  vi.spyOn(api, "projectForgeIdentity").mockResolvedValue(READY_IDENTITY);
   vi.spyOn(pullsApi, "linked").mockResolvedValue([]);
   vi.spyOn(api, "resolveThreadPath").mockResolvedValue({ cwd: "/repo", checkout_path: "auth/redirect.ts", repository_path: "auth/redirect.ts" });
   const read = vi.spyOn(panelsApi, "readThreadFile").mockResolvedValue({ path: "auth/redirect.ts", content: DISK, revision: "r1", size: DISK.length, binary: false, truncated: false, max_bytes: 1048576, read_only: false });
@@ -451,7 +460,7 @@ it("creates the pull request in the chosen repository, whose links and branches 
   const dialog = await screen.findByRole("dialog", { name: "Create pull request", hidden: true });
   expect(within(dialog).getByText("Acts on orbyn-planner only.")).toBeVisible();
   await waitFor(() => expect(branches.mock.calls.some((call) => call[2] === "planner")).toBe(true));
-  await user.click(within(dialog).getByRole("button", { name: "Create pull request" }));
+  await clickCreatePr(user, dialog);
   await waitFor(() => expect(action).toHaveBeenCalledWith("t", expect.objectContaining({ push: true, pull_request: expect.any(Object), repo_id: "planner" })));
   // The branch-ahead check, which decides whether there is anything to carry, is that repository's read too, against
   // the base that repository's worktree was cut from.
@@ -540,7 +549,7 @@ it("an ordinary thread's Create pull request reads and sends no repository", asy
   render(<DiffPanel threadId="t" />);
   await user.click(await screen.findByRole("button", { name: "Create pull request" }));
   const dialog = await screen.findByRole("dialog", { name: "Create pull request", hidden: true });
-  await user.click(within(dialog).getByRole("button", { name: "Create pull request" }));
+  await clickCreatePr(user, dialog);
   await waitFor(() => expect(action).toHaveBeenCalledWith("t", expect.objectContaining({ push: true, pull_request: expect.any(Object) })));
   expect(action.mock.calls[0]![1]).not.toHaveProperty("repo_id");
   expect(vi.mocked(pullsApi.linked).mock.calls.every((call) => call.length === 2)).toBe(true);
@@ -584,6 +593,6 @@ it("keeps the pull request dialog on the repository it opened for when the repos
   });
   const kept = await screen.findByRole("dialog", { name: "Create pull request", hidden: true });
   expect(within(kept).getByText("Acts on orbyn-planner only.")).toBeVisible();
-  await user.click(within(kept).getByRole("button", { name: "Create pull request" }));
+  await clickCreatePr(user, kept);
   await waitFor(() => expect(action).toHaveBeenCalledWith("t", expect.objectContaining({ repo_id: "planner" })));
 });
