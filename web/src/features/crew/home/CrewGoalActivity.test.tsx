@@ -116,6 +116,33 @@ describe("Crew goal history", () => {
     expect(stop).toHaveBeenCalledOnce();
   });
 
+  it.each(["remote access", "a stopped goal"])("requires fresh Stop confirmation after %s", async (reason) => {
+    const user = userEvent.setup();
+    const control = vi.spyOn(channel, "controlCrewGoal").mockResolvedValue({ ...goal, state: "stopped" });
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    await user.click(await screen.findByRole("button", { name: "Stop" }));
+    await screen.findByRole("dialog");
+    const setEligible = (eligible: boolean) => {
+      if (reason === "remote access") {
+        act(() => useConnection.setState({ remote: !eligible }));
+      } else {
+        vi.mocked(channel.getThreadBots).mockResolvedValue(eligible ? snapshot : { ...snapshot, goal: { ...goal, state: "stopped" } });
+        const handlers = vi.mocked(channel.subscribeThreadChannel).mock.calls[0]![1];
+        act(() => handlers.onEvent?.({ ...snapshot, timestamp: goal.updated_at }, "update"));
+      }
+    };
+    setEligible(false);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    setEligible(true);
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(control).not.toHaveBeenCalled();
+    await user.click(stop);
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop goal" }));
+    expect(control).toHaveBeenCalledExactlyOnceWith(thread.id, goal.id, "stop");
+  });
+
   it("controls only the bound goal, and stopping requires confirmation", async () => {
     const user = userEvent.setup();
     const control = vi.spyOn(channel, "controlCrewGoal").mockResolvedValue({ ...goal, state: "paused" });

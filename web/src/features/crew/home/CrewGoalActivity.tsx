@@ -124,6 +124,10 @@ function GoalPanel({ goal, threadId, update, refresh, stale }: {
   const retryable = goal.state === "plan_failed" || goal.state === "exhausted";
   const paused = goal.state === "paused";
   const open = paused || goal.state === "active";
+  const canStop = (open || planning) && !remote;
+  useEffect(() => {
+    if (!canStop) setConfirming(false);
+  }, [canStop]);
   const delivery = goal.plan.delivery === "merge" ? "Verified merge" : goal.plan.delivery === "pr" ? "Pull request" : "Patch";
   const restart = async () => {
     if (saving || remote || stale || !retryable || !thread || thread.active_run) return;
@@ -170,7 +174,7 @@ function GoalPanel({ goal, threadId, update, refresh, stale }: {
           {open && !remote && (
             <Button small busy={saving} disabled={stale} onClick={() => void toggle()}>{paused ? "Resume" : "Pause"}</Button>
           )}
-          {(open || planning) && !remote && (
+          {canStop && (
             <Button
               small
               disabled={saving}
@@ -200,7 +204,7 @@ function GoalPanel({ goal, threadId, update, refresh, stale }: {
       {error && <p className="field-error" role="alert">{error}</p>}
       {(goal.plan.steps.length > 0 || goal.attempts.length > 0) && <CrewGoalSummary goal={goal} />}
       {goal.plan.steps.length > 0 && <CrewGoalRows goal={goal} />}
-      {confirming && (open || planning) && !remote && (
+      {confirming && canStop && (
         <ConfirmDialog
           title="Stop this goal?"
           tone="danger"
