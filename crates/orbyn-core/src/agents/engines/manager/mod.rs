@@ -6,3 +6,43 @@ pub(super) mod latest_versions;
 pub(super) mod models;
 pub(super) mod status;
 pub(super) mod updates;
+
+use std::sync::Arc;
+
+use super::{DriverSlot, EngineManager, lock};
+
+impl EngineManager {
+    /// Wires persistent harness profiles and credentials into `orbyn-harness` when opted in.
+    pub(crate) fn with_harness_connections(
+        self,
+        connections: Arc<crate::agents::driver::harness::HarnessConnectionsManager>,
+        credentials: Arc<dyn crate::agents::driver::harness::HarnessCredentialResolver>,
+    ) -> Self {
+        if !self.config.harness_beta && self.config.harness_readonly_beta.is_none() {
+            return self;
+        }
+        let id = crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID;
+        let custom_collides = self
+            .store
+            .list_custom_engines()
+            .map_or(true, |rows| rows.iter().any(|row| row.id == id));
+        if custom_collides {
+            return self;
+        }
+        if let Ok(driver) = crate::agents::driver::harness::OrbynHarnessDriver::with_connections(
+            Arc::clone(&self.store),
+            connections,
+            credentials,
+            self.config.harness_readonly_beta.clone(),
+        ) {
+            let mut slots = lock(&self.drivers);
+            slots.retain(|slot| slot.current.descriptor().id != id);
+            slots.push(DriverSlot {
+                current: Arc::new(driver),
+                legacy: None,
+                registered: true,
+            });
+        }
+        self
+    }
+}

@@ -1,11 +1,13 @@
 //! Opt-in built-in read-only `EngineDriver` backed by `orbyn-harness` and
-//! `OpenAiChatTransport` over a trusted local loopback endpoint.
+//! single-admission native provider routing.
+
+mod routing;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use orbyn_contracts::{AuthState, EngineCapabilities, EngineTier, ModelInfo};
+use orbyn_contracts::{AuthState, EngineCapabilities, EngineTier};
 use orbyn_harness::{
     AdmittedProviderPlan, AuthMode, CapabilitySnapshot, HarnessEvent, HostPort, ModelTransport,
     NoToolsHost, ProviderProfile, ProviderProtocol, ProviderValidationError, ToolDefinition,
@@ -16,15 +18,18 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::agents::driver::harness::credentials::MemoryHarnessCredentialResolver;
+use crate::agents::driver::harness::connections::HarnessConnectionsManager;
+use crate::agents::driver::harness::context_usage::to_thread_usage;
+use crate::agents::driver::harness::credentials::{
+    HarnessCredentialResolver, MemoryHarnessCredentialResolver,
+};
 use crate::agents::driver::harness::host_port::ReadOnlyHostPort;
-use crate::agents::driver::harness::transport::OpenAiChatTransport;
 use crate::agents::driver::harness::{map_harness_events, translate_run_spec};
 use crate::agents::driver::{
     EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, ModelCatalog,
     RunHandle, RunSpec,
 };
-use crate::error::{CoreError, Result};
+use crate::error::Result;
 use crate::store::Store;
 
 /// Engine identifier for the opt-in read-only Orbyn Harness beta driver.
@@ -142,25 +147,53 @@ pub fn read_file_tool_definition() -> ToolDefinition {
     }
 }
 
-/// Opt-in built-in read-only `EngineDriver` running `orbyn-harness` against a
-/// validated local loopback OpenAI Chat Completions endpoint.
+/// Opt-in built-in read-only `EngineDriver` running `orbyn-harness` over
+/// configured provider profiles (`HarnessConnectionsManager`) or a validated
+/// local loopback OpenAI Chat Completions fallback endpoint.
 pub struct OrbynHarnessDriver {
-    config: OrbynHarnessConfig,
-    profile: ProviderProfile,
+    local_fallback: Option<(OrbynHarnessConfig, ProviderProfile)>,
+    connections: Option<Arc<HarnessConnectionsManager>>,
+    credentials: Arc<dyn HarnessCredentialResolver>,
     store: Arc<Store>,
     limits: TurnLimits,
 }
 
 impl OrbynHarnessDriver {
-    /// Validates `config` and builds a read-only beta harness driver.
+    /// Validates `config` and builds a read-only beta harness driver backed by
+    /// a local loopback endpoint.
     pub fn new(
         config: OrbynHarnessConfig,
         store: Arc<Store>,
     ) -> std::result::Result<Self, ProviderValidationError> {
         let profile = config.validate()?;
         Ok(Self {
-            config,
-            profile,
+            local_fallback: Some((config, profile)),
+            connections: None,
+            credentials: Arc::new(MemoryHarnessCredentialResolver::new()),
+            store,
+            limits: TurnLimits::default(),
+        })
+    }
+
+    /// Builds a harness driver wired to persistent provider profiles in
+    /// `connections`, with an optional validated local loopback fallback.
+    pub fn with_connections(
+        store: Arc<Store>,
+        connections: Arc<HarnessConnectionsManager>,
+        credentials: Arc<dyn HarnessCredentialResolver>,
+        local_fallback: Option<OrbynHarnessConfig>,
+    ) -> std::result::Result<Self, ProviderValidationError> {
+        let validated_local = match local_fallback {
+            Some(cfg) => {
+                let profile = cfg.validate()?;
+                Some((cfg, profile))
+            }
+            None => None,
+        };
+        Ok(Self {
+            local_fallback: validated_local,
+            connections: Some(connections),
+            credentials,
             store,
             limits: TurnLimits::default(),
         })
@@ -172,14 +205,9 @@ impl OrbynHarnessDriver {
         self
     }
 
-    /// Returns the validated configuration for this driver.
-    pub fn config(&self) -> &OrbynHarnessConfig {
-        &self.config
-    }
-
-    fn scrub_internal_endpoint(&self, text: &str) -> String {
-        let scrubbed = text.replace(&self.profile.normalized_route, "[local-endpoint]");
-        scrubbed.replace(self.config.endpoint_url.trim(), "[local-endpoint]")
+    /// Returns the validated local fallback configuration, when set.
+    pub fn config(&self) -> Option<&OrbynHarnessConfig> {
+        self.local_fallback.as_ref().map(|(cfg, _)| cfg)
     }
 }
 
@@ -211,18 +239,10 @@ impl EngineDriver for OrbynHarnessDriver {
     }
 
     async fn models(&self) -> Result<Option<ModelCatalog>> {
-        Ok(Some(ModelCatalog::engine(vec![ModelInfo {
-            id: self.profile.model_id.clone(),
-            label: self.profile.model_id.clone(),
-            description: Some("Orbyn Harness read-only beta local model".into()),
-            is_default: true,
-            custom: false,
-            options: Vec::new(),
-            input_modalities: vec!["text".into()],
-            context_window: None,
-            supports_tools: Some(self.config.tools_verified),
-            upgrade: None,
-        }])))
+        Ok(Some(routing::catalog_from_connections(
+            self.connections.as_deref(),
+            self.local_fallback.as_ref(),
+        )))
     }
 
     async fn start_run(
@@ -230,28 +250,18 @@ impl EngineDriver for OrbynHarnessDriver {
         spec: RunSpec,
         events: mpsc::Sender<EngineEvent>,
     ) -> Result<RunHandle> {
-        let tools = if self.config.tools_verified {
-            vec![read_file_tool_definition()]
-        } else {
-            Vec::new()
-        };
-        let plan =
-            AdmittedProviderPlan::from_profile(&self.profile, &self.profile.model_id, tools.len())
-                .map_err(|err| {
-                    CoreError::Invalid(self.scrub_internal_endpoint(&err.to_string()))
-                })?;
-
-        let credentials = Arc::new(MemoryHarnessCredentialResolver::new());
-        let transport: Arc<dyn ModelTransport> = Arc::new(
-            OpenAiChatTransport::new(plan, credentials, tools).map_err(|err| {
-                CoreError::Invalid(self.scrub_internal_endpoint(&err.to_string()))
-            })?,
-        );
+        let admitted = routing::resolve_admitted_route(
+            &spec,
+            &self.store,
+            self.connections.as_deref(),
+            Arc::clone(&self.credentials),
+            self.local_fallback.as_ref(),
+        )?;
 
         let mut input = translate_run_spec(&spec, self.limits.clone());
-        input.model = Some(self.profile.model_id.clone());
+        input.model = Some(admitted.plan.requested_model.clone());
 
-        let host: Arc<dyn HostPort> = if !self.config.tools_verified {
+        let host: Arc<dyn HostPort> = if !admitted.plan.tools_permitted {
             Arc::new(NoToolsHost)
         } else {
             match self.store.thread(&spec.thread_id) {
@@ -269,16 +279,26 @@ impl EngineDriver for OrbynHarnessDriver {
         let cancel = CancellationToken::new();
         let task_cancel = cancel.clone();
         let run_id = spec.run_id.clone();
-        let normalized_route = self.profile.normalized_route.clone();
-        let endpoint_url = self.config.endpoint_url.trim().to_owned();
         let channel_cap = input.limits.stream_channel_capacity.max(1);
+        let session_binding = (admitted.source == routing::RouteSource::ManagedProfile)
+            .then(|| routing::encode_session_binding(&admitted.plan))
+            .flatten();
+        let max_context_tokens = admitted.plan.capabilities.max_context_tokens;
+        let routed_transport = Arc::clone(&admitted.transport);
+        let transport_dyn: Arc<dyn ModelTransport> = admitted.transport.clone();
 
         let task = tokio::spawn(async move {
+            if let Some(binding) = session_binding
+                && events.send(EngineEvent::Session(binding)).await.is_err()
+            {
+                return;
+            }
+
             let (harness_tx, mut harness_rx) = mpsc::channel::<HarnessEvent>(channel_cap);
             let loop_cancel = task_cancel.clone();
             let mut loop_task = tokio::spawn(run_turn_with_host(
                 input,
-                transport,
+                transport_dyn,
                 host,
                 harness_tx,
                 loop_cancel,
@@ -306,15 +326,24 @@ impl EngineDriver for OrbynHarnessDriver {
 
                 let event = match event {
                     HarnessEvent::Finished(TurnOutcome::Failed(message)) => {
-                        let cleaned = message
-                            .replace(&normalized_route, "[local-endpoint]")
-                            .replace(&endpoint_url, "[local-endpoint]");
-                        HarnessEvent::Finished(TurnOutcome::Failed(cleaned))
+                        HarnessEvent::Finished(TurnOutcome::Failed(admitted.scrub(&message)))
                     }
                     other => other,
                 };
 
+                let is_completed = matches!(event, HarnessEvent::Finished(TurnOutcome::Completed));
                 let is_terminal = matches!(event, HarnessEvent::Finished(_));
+
+                if is_completed && let Some(normalized) = routed_transport.take_usage() {
+                    let mut thread_usage = to_thread_usage(&normalized);
+                    thread_usage.context_window = max_context_tokens;
+                    if events.send(EngineEvent::Usage(thread_usage)).await.is_err() {
+                        task_cancel.cancel();
+                        loop_task.abort();
+                        return;
+                    }
+                }
+
                 for mapped in map_harness_events(&run_id, event) {
                     tokio::select! {
                         biased;

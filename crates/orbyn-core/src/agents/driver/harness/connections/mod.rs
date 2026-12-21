@@ -218,6 +218,21 @@ impl HarnessConnectionsManager {
         allow_metered_text_probe: bool,
         cancel: CancellationToken,
     ) -> Result<ProfileConnectionTestResult, HarnessConnectionError> {
+        let policy = ProbePolicy {
+            allow_metered_text_probe,
+            allow_metered_tool_probe: false,
+            timeout: None,
+        };
+        self.test_profile_connection_with_policy(profile_id, policy, cancel)
+            .await
+    }
+
+    pub async fn test_profile_connection_with_policy(
+        &self,
+        profile_id: &str,
+        policy: ProbePolicy,
+        cancel: CancellationToken,
+    ) -> Result<ProfileConnectionTestResult, HarnessConnectionError> {
         let profile = self.get_profile(profile_id)?;
         let start_rev = profile.revision;
         if profile.credential_revoked || profile.verification == VerificationState::Restricted {
@@ -236,10 +251,6 @@ impl HarnessConnectionsManager {
         }
 
         let spec = profile.to_custom_endpoint_spec();
-        let policy = ProbePolicy {
-            allow_metered_text_probe,
-            timeout: None,
-        };
         let outcome = probe_custom_endpoint_at_revision(
             &spec,
             start_rev,

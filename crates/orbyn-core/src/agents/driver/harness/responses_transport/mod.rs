@@ -199,10 +199,11 @@ impl ModelTransport for OpenAiResponsesTransport {
         }
 
         let opts = {
-            let g = self
+            let mut g = self
                 .state
                 .lock()
                 .map_err(|_| "responses transport state lock poisoned".to_owned())?;
+            g.last_usage = None;
             ResponsesRequestOptions {
                 instructions: self.instructions.clone(),
                 continuation: g.continuation.clone(),
