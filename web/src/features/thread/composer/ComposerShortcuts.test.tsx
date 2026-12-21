@@ -89,6 +89,7 @@ describe("composer menu shortcuts (K41)", () => {
 
   it("composer.effort opens the effort menu", async () => {
     const user = userEvent.setup();
+    mock.threads.find((thread) => thread.id === "t-done")!.model = "opus";
     await openThread("t-done");
     await chord(user, "e");
     const menu = await screen.findByRole("menu", { name: "Composer options" });
@@ -105,6 +106,7 @@ describe("composer menu shortcuts (K41)", () => {
 
   it("composer.increaseEffort and decreaseEffort step and wrap at both ends", async () => {
     const user = userEvent.setup();
+    mock.threads.find((thread) => thread.id === "t-done")!.model = "opus";
     await openThread("t-done");
     expect(effortLabel()).toContain("Effort: Medium");
     const press = async (key: string, shown: string) => {
