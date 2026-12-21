@@ -4,6 +4,7 @@
 //! or the basic `tea` commands. Bitbucket has no supported CLI.
 
 pub mod access;
+pub mod auth_context;
 mod azure;
 pub mod cache;
 mod create;
