@@ -5,7 +5,7 @@ import { routeHref } from "../../../product/state/route";
 import { LinkButton } from "../../../ui/controls";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { CrewPolicyRead } from "../../../generated/CrewPolicyRead";
-import { BotFace, DEFAULT_BOT_FACE_STYLE, useCrewFlag, useCrewProfiles } from "../../crew";
+import { BotFace, DEFAULT_BOT_FACE_STYLE, botAllStopKey, botStopKey, isPendingStop, useCrewFlag, useCrewProfiles, usePendingStop, usePendingStopsRevision } from "../../crew";
 import {
   botDotClassOf,
   botFaceRoleOf,
@@ -68,7 +68,10 @@ export function ThreadDelegationCard({
 }) {
   const id = useId();
   const [expanded, setExpanded] = useState(false);
-  const [stoppingAll, setStoppingAll] = useState(false);
+  usePendingStopsRevision();
+  const pendingStopAll = usePendingStop(threadId ? botAllStopKey(threadId) : null);
+  const [localStoppingAll, setLocalStoppingAll] = useState(false);
+  const stoppingAll = pendingStopAll || localStoppingAll;
   const [stopFailed, setStopFailed] = useState(false);
   const crewPreview = useCrewFlag();
   const profileMotion = useCrewProfiles((state) => state.global.botAnimations !== "off");
@@ -87,14 +90,14 @@ export function ThreadDelegationCard({
 
   const handleStopAll = async () => {
     if (!onStopAll || stoppingAll || offline) return;
-    setStoppingAll(true);
+    setLocalStoppingAll(true);
     setStopFailed(false);
     try {
       await onStopAll();
     } catch {
       setStopFailed(true);
     } finally {
-      setStoppingAll(false);
+      setLocalStoppingAll(false);
     }
   };
   const action = primary.active_tool_calls?.find((tool) => tool.running);
@@ -115,6 +118,9 @@ export function ThreadDelegationCard({
         && (!worker.worker_thread_id || bot.worker_thread_id === worker.worker_thread_id)
         && (!worker.task_id || bot.active_task_id === worker.task_id || (bot.state === "paused" && !bot.active_task_id))
       )}
+      stopPending={(worker) =>
+        Boolean(threadId && (isPendingStop(botAllStopKey(threadId)) || (worker.bot_id && isPendingStop(botStopKey(threadId, worker.bot_id)))))
+      }
       onStop={onStopBot ? async (worker) => {
         if (!worker.bot_id) return;
         try {

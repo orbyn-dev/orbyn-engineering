@@ -43,6 +43,17 @@ export { StartCrewDialog } from "./brief/StartCrewDialog";
 export { useCrewBrief, type CrewBrief } from "./brief/useCrewBrief";
 export { lineCountOf } from "./brief/model";
 export { startCrewFromBrief } from "./writes/api";
+export {
+  botAllStopKey,
+  botStopKey,
+  goalStopKey,
+  isPending as isPendingStop,
+  jobStopKey,
+  resetPendingStopsForTests,
+  runPendingStop,
+  usePendingStop,
+  usePendingStopsRevision,
+} from "./writes/pendingStops";
 export { RunTab } from "./runpage/RunTab";
 export { ProofFromCrewCard } from "./runpage/ProofFromCrewCard";
 export { runLinkClient, setRunLinkClient, type RunLink, type RunLinkClient } from "./runpage/link";
