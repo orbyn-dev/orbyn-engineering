@@ -118,6 +118,7 @@ export function BackgroundTasks({ threadId }: { threadId: string }) {
                     type="button"
                     className="bg-task-stop"
                     disabled={busy}
+                    aria-label={busy ? `Stopping ${title}` : `Stop ${title}`}
                     onClick={() => void handleStop(task.taskId)}
                   >
                     <Square size={10} aria-hidden />

@@ -10,7 +10,7 @@ const useAnnouncer = create<{ text: string }>(() => ({ text: "" }));
 export function BackgroundAnnouncer() {
   const text = useAnnouncer((state) => state.text);
   return (
-    <div className="sr-only" role="status" aria-label="Background threads">
+    <div className="sr-only" role="status" aria-atomic="true" aria-label="Background threads">
       {text}
     </div>
   );
