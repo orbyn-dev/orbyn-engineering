@@ -56,6 +56,8 @@ pub(crate) struct CrewRuntime {
     pub(crate) counterexamples: crate::crew::counterexamples::CounterexamplesRuntime,
     /// Monotonic per-thread `(canonical_fingerprint, revision)` cache for `ThreadSessionView`.
     pub(crate) session_view_revisions: Mutex<HashMap<String, (u64, u64)>>,
+    /// Operating-window worker, computer, token, and spend capacity reservation ledger.
+    pub(crate) window_capacity: Arc<orbyn_crew::capacity::OperatingWindowLedger>,
 }
 
 impl CrewRuntime {
@@ -138,6 +140,9 @@ impl CrewRuntime {
             wake_observation: Default::default(),
             counterexamples: Default::default(),
             session_view_revisions: Mutex::new(HashMap::new()),
+            window_capacity: Arc::new(
+                orbyn_crew::capacity::OperatingWindowLedger::with_default_budget(),
+            ),
         })
     }
 }

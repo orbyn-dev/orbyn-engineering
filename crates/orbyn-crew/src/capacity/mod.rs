@@ -2,6 +2,7 @@ pub mod backpressure;
 pub mod batch;
 pub mod coverage;
 pub mod sampling;
+pub mod window;
 
 pub use backpressure::{StartDecision, start_allowed, waiting_count};
 pub use batch::{BATCH_SIZE, close_batch, sample_after_merge};
@@ -10,6 +11,11 @@ pub use coverage::{
     EngineCoverage, MergeProvenance, area_coverage_files, coverage,
 };
 pub use sampling::{Seeded, choose, plan_size};
+pub use window::{
+    CapacityDecision, CapacityLedgerSnapshot, CapacityReservation, CapacityReservationRequest,
+    CapacityResource, CapacitySettlement, CapacitySettlementError, CapacitySettlementReceipt,
+    CommittedUsage, OperatingWindowBudget, OperatingWindowLedger, ReservedUsage, WindowOverride,
+};
 
 pub use orbyn_util::util::primitives::crew_types::{
     Author, AuthoredHunk, CapacitySettings, DEFAULT_LIMIT, Hunk, PausedKind, Priority, Sampling,
