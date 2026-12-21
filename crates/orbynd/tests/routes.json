@@ -409,6 +409,7 @@
     ["GET","/api/workspace","local"],
     ["GET","/ws/preview/{id}/{tab}","local"],
     ["GET","/ws/preview/{id}/{tab}/pointer","local"],
+    ["GET","/ws/preview/{id}/{tab}/worker","local"],
     ["GET","/ws/projects/{id}/worktrees/{worktree}/terminals/{terminal}","person"],
     ["GET","/ws/terminal/{thread_id}","person"],
     ["GET","/ws/terminal/{thread_id}/{terminal}","person"],

@@ -17,7 +17,7 @@ use crate::util::new_id;
 use orbyn_contracts::PreviewTab;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
@@ -171,6 +171,8 @@ impl Core {
             .and_then(|value| favicon_url(&value, &url));
         let asked = url.clone();
         let (frames, _) = broadcast::channel(8);
+        let (worker_frames, _) = broadcast::channel(16);
+        let (worker_pointers, _) = broadcast::channel(16);
         let (pointers, _) = broadcast::channel(16);
         let from_agent = actor.starts_with("engine:");
         let (agent_paused_tx, _) = watch::channel(AgentLeaseSignal::default());
@@ -209,6 +211,10 @@ impl Core {
             }),
             session: tokio::sync::Mutex::new(session),
             frames,
+            worker_frames,
+            worker_frame_sequence: AtomicU64::new(0),
+            worker_pointers,
+            worker_pointer_sequence: AtomicU64::new(0),
             initial_frame_pending: AtomicBool::new(false),
             pointers,
             trace: Mutex::new(crate::browser::preview_trace::Trace::default()),
@@ -227,6 +233,14 @@ impl Core {
             options,
             bridge: Mutex::new(Bridge::default()),
             files,
+            cadence_tracker: Mutex::new(super::worker_stream::PreviewCadenceTracker::default()),
+            viewport_epoch: AtomicU64::new(1),
+            in_flight_navigation: AtomicBool::new(false),
+            workspace_mode: how.workspace_mode,
+            workspace_id: how.workspace_id.unwrap_or_else(|| thread_id.to_owned()),
+            workspace_generation: how.workspace_generation,
+            worker_id: actor.to_owned(),
+            worker_name: actor.to_owned(),
         });
         // A load another navigation superseded is not a failure; `set` leaves it idle.
         if let Some(code) = &refused {

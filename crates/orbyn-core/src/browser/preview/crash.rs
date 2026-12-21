@@ -33,6 +33,7 @@ impl Crashes {
 
 /// Starts the browser again on the same profile and page.
 pub(super) async fn bring_back(tab: &Arc<Tab>, crashes: &mut Crashes) {
+    tab.bump_viewport_epoch();
     tab.clear_pointer();
     let recording = { lock(&tab.recording).clone() };
     if let Some(recording) = recording {
@@ -65,6 +66,7 @@ pub(super) fn watch_document(session: &mut BrowserSession, tab: &Arc<Tab>) {
     let tab = Arc::downgrade(tab);
     session.on_document_change(move || {
         if let Some(tab) = tab.upgrade() {
+            tab.bump_viewport_epoch();
             tab.clear_pointer();
         }
     });

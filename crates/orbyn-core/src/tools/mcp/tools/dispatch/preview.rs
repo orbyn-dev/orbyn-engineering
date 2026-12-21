@@ -96,7 +96,11 @@ impl Core {
                     crate::browser::preview::OpenHow {
                         private: permit.is_some(),
                         profile: None,
+                        workspace_mode: permit
+                            .as_ref()
+                            .map(|_| orbyn_contracts::SessionWorkspaceMode::Browser),
                         workspace_profile: permit.and_then(WorkspacePermit::browser_profile_dir),
+                        ..Default::default()
                     },
                 );
                 let opened = opened.await?;

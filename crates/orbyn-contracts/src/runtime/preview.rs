@@ -323,3 +323,85 @@ pub struct PreviewRecording {
     pub error: Option<String>,
 }
 }
+
+wire_enum! {
+/// Pointer provenance for verified worker pointer overlays.
+/// Shell/Code workers and Personal desktop sessions never produce a pointer kind.
+pub enum PointerKind {
+    ActionMarker,
+    GuestPointer,
+}
+}
+
+wire_enum! {
+/// Phase of a verified worker pointer cue.
+pub enum PointerPhase {
+    Move,
+    Click,
+    Clear,
+}
+}
+
+wire! {
+/// Verified metadata attached to each worker preview frame.
+pub struct WorkerPreviewFrameMeta {
+    pub workspace_id: String,
+    #[ts(type = "number")]
+    pub generation: u64,
+    pub surface_id: String,
+    #[ts(type = "number")]
+    pub viewport_epoch: u64,
+    #[ts(type = "number")]
+    pub sequence: u64,
+    #[ts(type = "number")]
+    pub captured_at_ms: u64,
+    pub width: u32,
+    pub height: u32,
+    pub scroll_x: f64,
+    pub scroll_y: f64,
+    pub scale: f64,
+    pub redacted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub redact_reason: Option<String>,
+}
+}
+
+wire! {
+/// Worker preview frame whose pixel payload is blanked before transmission when redacted.
+pub struct WorkerPreviewFrame {
+    pub meta: WorkerPreviewFrameMeta,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub jpeg_base64: Option<String>,
+}
+}
+
+wire! {
+/// Verified, acknowledged worker pointer event anchored to a workspace lease and viewport epoch.
+pub struct WorkerPointerEvent {
+    pub workspace_id: String,
+    #[ts(type = "number")]
+    pub generation: u64,
+    pub surface_id: String,
+    #[ts(type = "number")]
+    pub viewport_epoch: u64,
+    #[ts(type = "number")]
+    pub sequence: u64,
+    #[ts(type = "number")]
+    pub captured_at_ms: u64,
+    pub x: f64,
+    pub y: f64,
+    pub width: u32,
+    pub height: u32,
+    pub scale: f64,
+    pub worker_id: String,
+    pub worker_name: String,
+    pub kind: PointerKind,
+    pub phase: PointerPhase,
+    pub acknowledged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub action_label: Option<String>,
+}
+}

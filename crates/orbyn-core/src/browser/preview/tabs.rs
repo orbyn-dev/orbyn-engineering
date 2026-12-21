@@ -1,6 +1,7 @@
 //! Tab control: who holds it, where it goes, how it looks, input, recordings and closing.
 
 use super::load;
+use super::worker_stream::ensure_preview_input_allowed;
 use super::{
     AgentControl, AgentLeaseSignal, PreviewManager, RECORDING_SAFE_FOCUS, ZOOMS, check_size,
 };
@@ -20,6 +21,13 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 use tokio::sync::broadcast;
+
+struct NavGuard<'a>(&'a std::sync::atomic::AtomicBool);
+impl Drop for NavGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 
 /// Stops the pump, which holds the last handle and clears up after the browser.
 pub(super) fn forget(tab: &Tab) {
@@ -132,8 +140,14 @@ impl PreviewManager {
         let mut session = tab.session.lock().await;
         // A Stop that found nothing to stop left its signal behind; this navigation did not exist then.
         load::drain_stop(&tab.stop_load);
+        tab.in_flight_navigation.store(true, Ordering::Release);
+        let _nav_guard = NavGuard(&tab.in_flight_navigation);
         // Marked once the session is held, so a look the pump was making cannot overwrite it.
-        load::set(&mut lock(&tab.info), load::LOADING, None);
+        {
+            let mut info = lock(&tab.info);
+            load::set(&mut info, load::LOADING, None);
+            tab.bump_viewport_epoch();
+        }
         tab.clear_pointer();
         let outcome = tokio::select! {
             outcome = session.navigate_checked(&url) => Some(outcome),
@@ -202,6 +216,12 @@ impl PreviewManager {
     pub async fn step(&self, thread_id: &str, id: &str, back: bool) -> Result<PreviewTab> {
         let tab = self.tab(thread_id, id)?;
         let mut session = tab.session.lock().await;
+        tab.in_flight_navigation.store(true, Ordering::Release);
+        let _nav_guard = NavGuard(&tab.in_flight_navigation);
+        {
+            let _info = lock(&tab.info);
+            tab.bump_viewport_epoch();
+        }
         tab.clear_pointer();
         let history = session.step_history(back).await?;
         tab.note_history(&history);
@@ -217,18 +237,23 @@ impl PreviewManager {
     ) -> Result<PreviewTab> {
         check_size(width, height)?;
         let tab = self.tab(thread_id, id)?;
-        let (zoom, mobile) = {
-            let info = lock(&tab.info);
-            (info.zoom, info.mobile)
-        };
         let mut session = tab.session.lock().await;
-        session.set_view(width, height, zoom, mobile).await?;
-        tab.clear_pointer();
-        {
+        let (prev_width, prev_height, zoom, mobile) = {
             let mut info = lock(&tab.info);
+            let prev = (info.width, info.height, info.zoom, info.mobile);
             info.width = width;
             info.height = height;
+            tab.bump_viewport_epoch();
+            prev
+        };
+        if let Err(error) = session.set_view(width, height, zoom, mobile).await {
+            let mut info = lock(&tab.info);
+            info.width = prev_width;
+            info.height = prev_height;
+            tab.bump_viewport_epoch();
+            return Err(error);
         }
+        tab.clear_pointer();
         drop(session);
         Ok(tab.view())
     }
@@ -253,22 +278,48 @@ impl PreviewManager {
             return Err(CoreError::Invalid("Unknown appearance.".into()));
         }
         let tab = self.tab(thread_id, id)?;
-        let current = lock(&tab.info).clone();
-        let zoom = view.zoom.unwrap_or(current.zoom);
-        let mobile = view.mobile.unwrap_or(current.mobile);
-        let appearance = view.appearance.clone().unwrap_or(current.appearance);
         let mut session = tab.session.lock().await;
-        session
-            .set_view(current.width, current.height, zoom, mobile)
-            .await?;
-        session.set_appearance(&appearance).await?;
-        tab.clear_pointer();
-        {
+        let (prev_zoom, prev_mobile, prev_appearance, width, height, zoom, mobile, appearance) = {
             let mut info = lock(&tab.info);
+            let prev_zoom = info.zoom;
+            let prev_mobile = info.mobile;
+            let prev_appearance = info.appearance.clone();
+            let zoom = view.zoom.unwrap_or(prev_zoom);
+            let mobile = view.mobile.unwrap_or(prev_mobile);
+            let appearance = view
+                .appearance
+                .clone()
+                .unwrap_or_else(|| prev_appearance.clone());
             info.zoom = zoom;
             info.mobile = mobile;
-            info.appearance = appearance;
+            info.appearance.clone_from(&appearance);
+            tab.bump_viewport_epoch();
+            (
+                prev_zoom,
+                prev_mobile,
+                prev_appearance,
+                info.width,
+                info.height,
+                zoom,
+                mobile,
+                appearance,
+            )
+        };
+        if let Err(error) = session.set_view(width, height, zoom, mobile).await {
+            let mut info = lock(&tab.info);
+            info.zoom = prev_zoom;
+            info.mobile = prev_mobile;
+            info.appearance = prev_appearance;
+            tab.bump_viewport_epoch();
+            return Err(error);
         }
+        if let Err(error) = session.set_appearance(&appearance).await {
+            let mut info = lock(&tab.info);
+            info.appearance = prev_appearance;
+            tab.bump_viewport_epoch();
+            return Err(error);
+        }
+        tab.clear_pointer();
         drop(session);
         Ok(tab.view())
     }
@@ -289,6 +340,12 @@ impl PreviewManager {
     pub async fn reload(&self, thread_id: &str, id: &str, hard: bool) -> Result<PreviewTab> {
         let tab = self.tab(thread_id, id)?;
         let mut session = tab.session.lock().await;
+        tab.in_flight_navigation.store(true, Ordering::Release);
+        let _nav_guard = NavGuard(&tab.in_flight_navigation);
+        {
+            let _info = lock(&tab.info);
+            tab.bump_viewport_epoch();
+        }
         tab.clear_pointer();
         session.reload(hard).await?;
         Ok(tab.view())
@@ -304,6 +361,9 @@ impl PreviewManager {
     /// type into it by accident.
     pub async fn input(&self, thread_id: &str, id: &str, input: &PreviewInput) -> Result<()> {
         let tab = self.tab(thread_id, id)?;
+        if let Some(mode) = tab.workspace_mode {
+            ensure_preview_input_allowed(mode)?;
+        }
         if lock(&tab.info).control != "human" {
             return Err(CoreError::Invalid(
                 "Take control of this page first.".into(),

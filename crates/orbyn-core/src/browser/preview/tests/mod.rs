@@ -5,7 +5,7 @@ use crate::testing::TempDir;
 use orbyn_contracts::PreviewRecordingOptions;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, watch};
@@ -95,6 +95,8 @@ fn browser_profile_rename_persists_the_selected_id_after_reopening_core() {
 
 fn fixture_tab(session: BrowserSession, control: &str) -> Arc<Tab> {
     let (frames, _) = broadcast::channel(8);
+    let (worker_frames, _) = broadcast::channel(16);
+    let (worker_pointers, _) = broadcast::channel(16);
     let (pointers, _) = broadcast::channel(16);
     let (agent_paused_tx, _) = watch::channel(AgentLeaseSignal::default());
     Arc::new(Tab {
@@ -111,6 +113,10 @@ fn fixture_tab(session: BrowserSession, control: &str) -> Arc<Tab> {
         ),
         session: tokio::sync::Mutex::new(session),
         frames,
+        worker_frames,
+        worker_frame_sequence: AtomicU64::new(0),
+        worker_pointers,
+        worker_pointer_sequence: AtomicU64::new(0),
         initial_frame_pending: AtomicBool::new(false),
         pointers,
         trace: Mutex::new(crate::browser::preview_trace::Trace::default()),
@@ -126,6 +132,14 @@ fn fixture_tab(session: BrowserSession, control: &str) -> Arc<Tab> {
         options: LaunchOptions::default(),
         bridge: Mutex::new(Bridge::default()),
         files: PathBuf::new(),
+        cadence_tracker: Mutex::new(super::worker_stream::PreviewCadenceTracker::default()),
+        viewport_epoch: AtomicU64::new(1),
+        in_flight_navigation: AtomicBool::new(false),
+        workspace_mode: None,
+        workspace_id: "ws-fixture".into(),
+        workspace_generation: 1,
+        worker_id: "worker-fixture".into(),
+        worker_name: "Worker Fixture".into(),
     })
 }
 

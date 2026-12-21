@@ -70,6 +70,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/ws/preview/{id}/{tab}", get(stream))
         .route("/ws/preview/{id}/{tab}/pointer", get(pointers))
+        .route("/ws/preview/{id}/{tab}/worker", get(worker_stream))
         .route("/api/threads/{id}/servers", get(servers))
         .route("/api/threads/{id}/servers/{pid}/stop", post(stop_server))
 }
@@ -98,6 +99,7 @@ pub async fn open(
                 private: body.private,
                 profile: body.profile,
                 workspace_profile: None,
+                ..Default::default()
             },
         )
         .await?;
@@ -448,6 +450,88 @@ pub async fn pointers(
                         if socket.send(Message::Text(text.into())).await.is_err() { return; }
                     },
                     Err(RecvError::Lagged(_)) => {},
+                    Err(RecvError::Closed) => return,
+                },
+                message = socket.recv() => {
+                    if !matches!(message, Some(Ok(_))) { return; }
+                }
+            }
+        }
+    }))
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct WorkerStreamQuery {
+    #[serde(default)]
+    pub cadence: Option<String>,
+}
+
+struct CadenceGuard {
+    core: std::sync::Arc<orbyn_core::Core>,
+    thread_id: String,
+    tab_id: String,
+    cadence: orbyn_core::browser::preview::worker_stream::PreviewCadence,
+}
+
+impl Drop for CadenceGuard {
+    fn drop(&mut self) {
+        let _ = self.core.previews.unregister_cadence_viewer(
+            &self.thread_id,
+            &self.tab_id,
+            self.cadence,
+        );
+    }
+}
+
+/// Streams structured worker preview frames (including privacy shields) and verified pointers.
+pub async fn worker_stream(
+    State(state): State<AppState>,
+    Path((id, tab)): Path<(String, String)>,
+    Query(query): Query<WorkerStreamQuery>,
+    upgrade: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    use orbyn_core::browser::preview::worker_stream::PreviewCadence;
+    let cadence = match query.cadence.as_deref() {
+        Some("focused") => PreviewCadence::Focused,
+        Some("hidden") => PreviewCadence::Hidden,
+        _ => PreviewCadence::Thumbnail,
+    };
+    let mut frames = state.core.previews.subscribe_worker_frames(&id, &tab)?;
+    let mut pointer_events = state.core.previews.subscribe_worker_pointers(&id, &tab)?;
+    state
+        .core
+        .previews
+        .register_cadence_viewer(&id, &tab, cadence)?;
+    let guard = CadenceGuard {
+        core: state.core.clone(),
+        thread_id: id,
+        tab_id: tab,
+        cadence,
+    };
+    Ok(upgrade.on_upgrade(move |mut socket| async move {
+        let _cadence_guard = guard;
+        loop {
+            tokio::select! {
+                frame = frames.recv() => match frame {
+                    Ok(frame) => {
+                        let Ok(text) = serde_json::to_string(&serde_json::json!({
+                            "type": "frame",
+                            "frame": frame,
+                        })) else { return };
+                        if socket.send(Message::Text(text.into())).await.is_err() { return; }
+                    }
+                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => return,
+                },
+                pointer = pointer_events.recv() => match pointer {
+                    Ok(pointer) => {
+                        let Ok(text) = serde_json::to_string(&serde_json::json!({
+                            "type": "pointer",
+                            "pointer": pointer,
+                        })) else { return };
+                        if socket.send(Message::Text(text.into())).await.is_err() { return; }
+                    }
+                    Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return,
                 },
                 message = socket.recv() => {
