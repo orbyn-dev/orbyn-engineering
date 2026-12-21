@@ -106,8 +106,11 @@ pub struct ActiveProjectRule {
 }
 
 impl Core {
-    /// Proposes a reviewable project rule from a verified failure + human correction.
-    /// Starts strictly in `ProposedRuleState::PendingReview`.
+    /// Persists a reviewable project rule proposal in `ProposedRuleState::PendingReview`.
+    /// Validates project ownership, non-empty secret-free provenance fields, scope normalization,
+    /// expiry, and authority-escalation guards; callers wiring external routes/triggers are
+    /// responsible for resolving `source_failure_id` and `human_correction_id` against backing
+    /// task/lesson records before invoking this storage primitive.
     pub fn propose_project_rule_from_correction(
         &self,
         req: ProposeProjectRuleRequest,
