@@ -6,13 +6,13 @@ import { layoutForWidth } from "../../lib/useLayout";
 import { navigate, type Route } from "../../product/state/route";
 import { useIdeMode } from "../../features/ide";
 import { useUi, type ContextTab, type ThemeChoice } from "../../product/state/ui";
+import { beginStopRun } from "../../product/runs/stopRunRegistry";
 import { useWorkspace } from "../../product/state/workspace";
 import { canFocusChat, useFocusView } from "../../product/shell/focusView";
 import { toggleSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { acceptsCommand } from "./navigation/surface";
 
 const NEXT_THEME: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
-const stoppingRuns = new Set<string>();
 
 export const PANEL_KEYS: Record<string, ContextTab> = {
   Digit1: "diff",
@@ -169,14 +169,9 @@ export function runShellCommand(command: string, route: Route): boolean {
     case "thread.stop": {
       const runId = thread?.active_run?.id;
       if (!runId) return false;
-      if (!stoppingRuns.has(runId)) {
-        stoppingRuns.add(runId);
-        void api
-          .cancelRun(runId)
-          .catch(() => undefined)
-          .finally(() => {
-            stoppingRuns.delete(runId);
-          });
+      const ticket = beginStopRun(runId);
+      if (ticket) {
+        void api.cancelRun(runId).then(ticket.complete, ticket.fail);
       }
       return true;
     }

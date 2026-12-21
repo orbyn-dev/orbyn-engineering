@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Run, Thread } from "../../../../api/types";
+import { runShellCommand } from "../../../../app/shell/commands";
 import { runHandlers } from "../../../../product/shell/shortcuts";
 import { useComposerChips } from "../../../../product/state/composerChipStore";
 import { useModelStore } from "../../../../product/state/modelStore";
+import { parseRoute } from "../../../../product/state/route";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { Composer } from "../Composer";
@@ -111,6 +113,84 @@ describe("Composer stop run guard, keyboard routing and focus", () => {
     await act(async () => t1Cancel.resolveError("internal", "Old thread failed", 500));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+  });
+
+  it("keeps Stop disabled and enables Force stop when cancelRun resolves after an A->B->A thread switch", async () => {
+    vi.useFakeTimers();
+    const t1Cancel = transport.defer("POST", "/api/runs/r1/cancel");
+    const t1 = makeThread("t1", makeRun("r1", "t1"));
+    const t2 = makeThread("t2", makeRun("r2", "t2"));
+    const { rerender } = render(<Composer thread={t1} engine={null} showContext />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      await Promise.resolve();
+    });
+    expect(transport.requestsFor("POST", "/api/runs/r1/cancel")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+
+    // Switch A -> B -> A while cancelRun("r1") is still in flight.
+    rerender(<Composer thread={t2} engine={null} showContext />);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+    rerender(<Composer thread={t1} engine={null} showContext />);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+
+    // cancelRun("r1") resolves after returning to A: stays stopped and starts Force stop timer.
+    await act(async () => {
+      t1Cancel.resolveEmpty(204);
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      expect(runHandlers("thread.stop")).toBe(true);
+    });
+    expect(transport.requestsFor("POST", "/api/runs/r1/cancel")).toHaveLength(1);
+
+    act(() => {
+      vi.advanceTimersByTime(FORCE_STOP_AFTER_MS);
+    });
+    expect(screen.getByRole("button", { name: "Force stop" })).toBeInTheDocument();
+  });
+
+  it("preserves the in-flight stop guard across Composer unmount/remount and shell thread.stop", async () => {
+    vi.useFakeTimers();
+    const cancel = transport.defer("POST", "/api/runs/r1/cancel");
+    const t1 = makeThread("t1", makeRun("r1", "t1"));
+    useWorkspace.setState({ threads: { t1 } });
+    const first = render(<Composer thread={t1} engine={null} showContext />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      await Promise.resolve();
+    });
+    expect(transport.requestsFor("POST", "/api/runs/r1/cancel")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+
+    // Unmount Composer while cancelRun("r1") is still in flight: fallback shell command deduplicates too.
+    first.unmount();
+    expect(runShellCommand("thread.stop", parseRoute("#/threads/t1"))).toBe(true);
+    expect(transport.requestsFor("POST", "/api/runs/r1/cancel")).toHaveLength(1);
+
+    // Remount Composer while cancelRun("r1") is still in flight: Stop stays disabled and deduplicated.
+    render(<Composer thread={t1} engine={null} showContext />);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      expect(runHandlers("thread.stop")).toBe(true);
+    });
+    expect(transport.requestsFor("POST", "/api/runs/r1/cancel")).toHaveLength(1);
+
+    // Once cancel resolves, remounted Composer records stopped state and offers Force stop.
+    await act(async () => {
+      cancel.resolveEmpty(204);
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+    act(() => {
+      vi.advanceTimersByTime(FORCE_STOP_AFTER_MS);
+    });
+    expect(screen.getByRole("button", { name: "Force stop" })).toBeInTheDocument();
   });
 
   it("routes keyboard thread.stop through useStopRun without duplicates and shows Force stop", async () => {
