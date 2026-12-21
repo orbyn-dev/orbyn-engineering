@@ -3,9 +3,12 @@
 
 pub mod advance;
 pub mod plan;
+pub mod policy;
 pub mod store_ext;
 
 pub use store_ext::CrewGoalStore;
+
+use std::collections::BTreeSet;
 
 use orbyn_contracts::{CrewBotConfig, CrewGoal, CrewGoalAttempt, CrewGoalPlan, ModelSelection};
 use orbyn_util::error::{CoreError, Result};
@@ -13,6 +16,8 @@ use orbyn_util::util::{new_id, now, primitives::is_commit};
 use serde::Serialize;
 
 const MAX_UNSUCCESSFUL: usize = 3;
+/// Default maximum number of repair reopens (fix attempts) allowed per `"work"` step.
+pub const MAX_REPAIR_ATTEMPTS: usize = 3;
 // Rechecking a new revision is not a failed retry. Bound the entire persisted history
 // separately, allowing five records per step even for a maximum-size plan.
 pub const MAX_HISTORY: usize = 120;
@@ -95,7 +100,58 @@ fn passed(goal: &CrewGoal, id: &str) -> bool {
         .any(|a| a.step_id == id && a.state == "succeeded" && a.superseded_at.is_none())
 }
 
+/// Count how many times a `"work"` step has been reopened for repair (superseded `"succeeded"`
+/// attempts on that step).
+pub fn repair_attempts(goal: &CrewGoal, step_id: &str) -> usize {
+    goal.attempts
+        .iter()
+        .filter(|a| a.step_id == step_id && a.state == "succeeded" && a.superseded_at.is_some())
+        .count()
+}
+
+/// True when a downstream `"check"` or `"review"` step currently has a non-superseded `"failed"`
+/// latest attempt, justifying reopening an upstream `"work"` step for repair.
+pub(crate) fn needs_repair(goal: &CrewGoal, step_id: &str) -> bool {
+    let affected = plan::affected(&goal.plan, step_id);
+    goal.plan.steps.iter().any(|s| {
+        matches!(s.kind.as_str(), "check" | "review")
+            && affected.contains(s.id.as_str())
+            && goal
+                .attempts
+                .iter()
+                .rev()
+                .find(|a| a.step_id == s.id)
+                .is_some_and(|a| a.state == "failed" && a.superseded_at.is_none())
+    })
+}
+
+/// Collect `bot_id`s of every bot that authored a `"succeeded"` attempt on an upstream `"work"` step.
+pub fn upstream_work_authors<'a>(goal: &'a CrewGoal, step_id: &str) -> BTreeSet<&'a str> {
+    let upstream = plan::upstream(&goal.plan, step_id);
+    let work_steps: BTreeSet<&str> = goal
+        .plan
+        .steps
+        .iter()
+        .filter(|s| s.kind == "work" && upstream.contains(s.id.as_str()))
+        .map(|s| s.id.as_str())
+        .collect();
+    goal.attempts
+        .iter()
+        .filter(|a| a.state == "succeeded" && work_steps.contains(a.step_id.as_str()))
+        .map(|a| a.bot_id.as_str())
+        .collect()
+}
+
 fn spent_budget(goal: &CrewGoal) -> Option<String> {
+    spent_budget_with(goal, MAX_REPAIR_ATTEMPTS)
+}
+
+pub fn spent_budget_with(goal: &CrewGoal, max_repair_attempts: usize) -> Option<String> {
+    let repair_cap = if max_repair_attempts == 0 {
+        MAX_REPAIR_ATTEMPTS
+    } else {
+        max_repair_attempts
+    };
     for step in &goal.plan.steps {
         let unsuccessful = goal
             .attempts
@@ -109,6 +165,16 @@ fn spent_budget(goal: &CrewGoal) -> Option<String> {
         if unsuccessful == MAX_UNSUCCESSFUL {
             return Some(format!(
                 "Step {} had three unsuccessful attempts. Review the evidence before starting a new goal.",
+                step.id
+            ));
+        }
+        if step.kind == "work"
+            && passed(goal, &step.id)
+            && needs_repair(goal, &step.id)
+            && repair_attempts(goal, &step.id) >= repair_cap
+        {
+            return Some(format!(
+                "Step {} exhausted its limit of {repair_cap} repair attempts. Review the evidence before starting a new goal.",
                 step.id
             ));
         }
@@ -141,6 +207,14 @@ pub struct Claim<'a> {
 }
 
 pub fn claim(goal: &mut CrewGoal, claim: Claim<'_>) -> Result<()> {
+    claim_with_repair_limit(goal, claim, MAX_REPAIR_ATTEMPTS)
+}
+
+pub fn claim_with_repair_limit(
+    goal: &mut CrewGoal,
+    claim: Claim<'_>,
+    max_repair_attempts: usize,
+) -> Result<()> {
     if goal.state != "active" {
         return Err(busy(
             "The goal is no longer active. Read its current state.",
@@ -160,13 +234,23 @@ pub fn claim(goal: &mut CrewGoal, claim: Claim<'_>) -> Result<()> {
     if goal.attempts.iter().any(|a| a.task_id == claim.task_id) {
         return Err(busy("This task ID already belongs to an attempt."));
     }
+    if step.kind == "review" && upstream_work_authors(goal, &step.id).contains(claim.bot_id) {
+        return Err(invalid(
+            "The reviewer must be independent from the upstream work author.",
+        ));
+    }
     if let Some(dep) = step.depends_on.iter().find(|dep| !passed(goal, dep)) {
         return Err(busy(format!(
             "Finish prerequisite {dep} before starting {}.",
             step.id
         )));
     }
-    if let Some(reason) = spent_budget(goal) {
+    let repair_cap = if max_repair_attempts == 0 {
+        MAX_REPAIR_ATTEMPTS
+    } else {
+        max_repair_attempts
+    };
+    if let Some(reason) = spent_budget_with(goal, repair_cap) {
         return Err(busy(reason));
     }
     let affected = plan::affected(&goal.plan, &step.id);
@@ -182,20 +266,16 @@ pub fn claim(goal: &mut CrewGoal, claim: Claim<'_>) -> Result<()> {
     let stamp = now();
     if passed(goal, &step.id) {
         // Only a currently failed check or review can reopen its own upstream work.
-        let needs_repair = goal.plan.steps.iter().any(|s| {
-            matches!(s.kind.as_str(), "check" | "review")
-                && affected.contains(s.id.as_str())
-                && goal
-                    .attempts
-                    .iter()
-                    .rev()
-                    .find(|a| a.step_id == s.id)
-                    .is_some_and(|a| a.state == "failed" && a.superseded_at.is_none())
-        });
-        if step.kind != "work" || !needs_repair {
+        if step.kind != "work" || !needs_repair(goal, &step.id) {
             return Err(busy(
                 "This step already passed. Continue with the next ready step.",
             ));
+        }
+        if repair_attempts(goal, &step.id) >= repair_cap {
+            return Err(busy(format!(
+                "Step {} exhausted its limit of {repair_cap} repair attempts. Review the evidence before starting a new goal.",
+                step.id
+            )));
         }
         for attempt in &mut goal.attempts {
             if affected.contains(attempt.step_id.as_str()) && attempt.superseded_at.is_none() {
@@ -386,6 +466,81 @@ pub fn invalidate_revision(goal: &mut CrewGoal, head: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// When a `"work"` step produces a new candidate revision after a `"review"` (or `"check"`)
+/// already passed, supersede downstream review/check/delivery gates that verified an older
+/// candidate so the new candidate must be re-reviewed before delivery.
+pub fn invalidate_candidate_revision(
+    goal: &mut CrewGoal,
+    work_step_id: &str,
+    candidate_rev: &str,
+) -> Result<bool> {
+    if goal.state != "active" {
+        return Err(busy("The goal is no longer active."));
+    }
+    if !goal
+        .plan
+        .steps
+        .iter()
+        .any(|s| s.id == work_step_id && s.kind == "work")
+    {
+        return Err(invalid("Choose a work step from the current goal."));
+    }
+    if !is_commit(candidate_rev) {
+        return Err(invalid(
+            "Use the full commit ID for the candidate revision.",
+        ));
+    }
+    let expected = format!("Verified HEAD {candidate_rev}");
+    let downstream = plan::affected(&goal.plan, work_step_id);
+    let mut affected = BTreeSet::new();
+    for step in &goal.plan.steps {
+        if step.id != work_step_id
+            && step.kind != "work"
+            && downstream.contains(step.id.as_str())
+            && goal.attempts.iter().any(|a| {
+                a.step_id == step.id
+                    && a.state == "succeeded"
+                    && a.superseded_at.is_none()
+                    && a.evidence.as_deref().and_then(|text| text.lines().next())
+                        != Some(expected.as_str())
+            })
+        {
+            affected.extend(plan::affected(&goal.plan, &step.id));
+        }
+    }
+    let stamp = now();
+    let mut changed = false;
+    for attempt in &mut goal.attempts {
+        if affected.contains(attempt.step_id.as_str()) && attempt.superseded_at.is_none() {
+            attempt.superseded_at = Some(stamp.clone());
+            changed = true;
+        }
+        if attempt.superseded_at.is_some()
+            && attempt.state == "running"
+            && attempt.bot_id == "chief"
+            && attempt
+                .evidence
+                .as_deref()
+                .is_some_and(|s| s.starts_with("Waiting for CI "))
+            && goal
+                .plan
+                .steps
+                .iter()
+                .any(|s| s.id == attempt.step_id && s.kind == "delivery")
+        {
+            attempt.state = "interrupted".into();
+            attempt.ended_at = Some(stamp.clone());
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(false);
+    }
+    goal.updated_at = stamp;
+    settle_budget(goal);
+    Ok(true)
+}
+
 /// Bind the immutable history to the engine selection used by the channel at launch.
 /// These names are snapshots. Later edits to a roster cannot rewrite them.
 pub fn start_bot(
@@ -413,3 +568,6 @@ pub fn start_bot(
     attempt.effort = selection.effort.as_deref().map(crate::redact);
     Ok(())
 }
+
+#[cfg(test)]
+mod policy_tests;

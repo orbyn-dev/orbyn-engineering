@@ -2,7 +2,9 @@
 
 use orbyn_contracts::{CrewBotConfig, CrewGoal, CrewGoalPlan, ModelSelection};
 
-use super::{Claim, claim, control, invalidate_revision, mark, new, start_bot};
+use super::{
+    Claim, claim, control, invalidate_candidate_revision, invalidate_revision, mark, new, start_bot,
+};
 use orbyn_store::Store;
 use orbyn_util::error::{CoreError, Result};
 
@@ -196,6 +198,16 @@ impl CrewGoalStore for Store {
                 .find(|a| a.task_id == task_id && a.superseded_at.is_none())
                 .ok_or_else(|| CoreError::CrewTaskBusy("The writer attempt is outdated.".into()))?;
             attempt.writer_head = Some(tip.to_owned());
+            let step_id = attempt.step_id.clone();
+            if goal.state == "active"
+                && goal
+                    .plan
+                    .steps
+                    .iter()
+                    .any(|s| s.id == step_id && s.kind == "work")
+            {
+                let _ = invalidate_candidate_revision(goal, &step_id, tip)?;
+            }
             Ok(true)
         })
     }

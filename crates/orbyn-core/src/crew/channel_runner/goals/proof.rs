@@ -7,6 +7,10 @@ use std::path::Path;
 use orbyn_contracts::{AgUiEvent, CrewGoal, ProjectCrewProfile, Thread};
 use serde_json::Value;
 
+use super::policy_gate::{
+    is_disallowed_tester_tool, matches_check, verify_review_independence,
+    verify_review_task_independence,
+};
 use crate::app::Core;
 use crate::crew::{channel_runner::ActiveChannelBotRun, goal::CrewGoalStore, tool::invalid};
 use crate::error::{CoreError, Result};
@@ -49,6 +53,10 @@ impl GoalProof {
                     return;
                 }
                 let name = tool_call_name.to_ascii_lowercase();
+                if self.kind == "check" && is_disallowed_tester_tool(&name) {
+                    self.failed = true;
+                    return;
+                }
                 let call = self.calls.entry(tool_call_id.clone()).or_default();
                 call.shell = matches!(
                     name.as_str(),
@@ -162,6 +170,15 @@ impl GoalProof {
             if verdict != "VERDICT: PASS" {
                 return Err("The Tester did not report a passing result.");
             }
+            if self.calls.values().any(|call| {
+                call.shell
+                    && !self
+                        .checks
+                        .iter()
+                        .any(|check| matches_check(&call.args, check, &self.cwd))
+            }) {
+                return Err("Read-only Tester may execute only configured project check commands.");
+            }
             if self.checks.is_empty()
                 || !self.checks.iter().all(|check| {
                     self.calls.values().any(|call| {
@@ -238,45 +255,6 @@ fn inspection_command(command: &str) -> Option<&str> {
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b" ._/-:^~".contains(&b))
         .then_some(inner)
-}
-
-fn matches_check(args: &str, check: &str, cwd: &str) -> bool {
-    let Ok(data) = serde_json::from_str::<Value>(args) else {
-        return false;
-    };
-    if !in_checkout(&data, cwd) {
-        return false;
-    }
-    let Some(command) = data
-        .get("command")
-        .or_else(|| data.get("cmd"))
-        .and_then(Value::as_str)
-    else {
-        return false;
-    };
-    let check = check.trim();
-    if check.is_empty() {
-        return false;
-    }
-    if command.trim() == check {
-        return true;
-    }
-    // Codex records the shell invocation rather than the inner command.
-    let Some((shell, args)) = command.trim().split_once(' ') else {
-        return false;
-    };
-    let name = shell.rsplit(['/', '\\']).next().unwrap_or_default();
-    if !matches!(
-        name,
-        "sh" | "bash" | "zsh" | "pwsh" | "powershell" | "powershell.exe" | "pwsh.exe"
-    ) {
-        return false;
-    }
-    let Some((flag, inner)) = args.split_once(' ') else {
-        return false;
-    };
-    matches!(flag, "-lc" | "-c" | "-Command")
-        && (inner == format!("'{check}'") || inner == format!("\"{check}\""))
 }
 
 pub(super) async fn require_visible_index(root: &Path) -> Result<()> {
@@ -574,6 +552,8 @@ pub(super) fn require_verified(
                 && a.state == "succeeded"
                 && a.superseded_at.is_none()
                 && a.evidence.as_deref().and_then(|s| s.lines().next()) == Some(marker.as_str())
+                && (step.kind != "review"
+                    || verify_review_independence(goal, &step.id, &a.bot_id).is_ok())
         });
         if !verified {
             return Err(invalid(format!(
@@ -746,6 +726,10 @@ impl Core {
                 ));
             }
             require_writer_history(&parent.cwd, &goal, head).await?;
+            if proof.kind == "review" {
+                verify_review_task_independence(&goal, &active.task_id, &active.bot_id)
+                    .map_err(|s| CoreError::Invalid(s.into()))?;
+            }
             format!("Verified HEAD {head}\n{summary}")
         } else if let Some(base) = &proof.writer_base {
             if handoff::eligible(active, &proof.cwd) {

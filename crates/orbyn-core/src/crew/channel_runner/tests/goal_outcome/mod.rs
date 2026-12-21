@@ -239,6 +239,11 @@ fn cap(w: &World) -> u32 {
 }
 
 fn claim(w: &World, goal_id: &str, step: &str, task: &str) {
+    let (bot_id, bot_name) = if step == "review" {
+        ("reviewer", "Reviewer")
+    } else {
+        ("builder", "Builder")
+    };
     w.core
         .store
         .claim_crew_goal_step(
@@ -246,8 +251,8 @@ fn claim(w: &World, goal_id: &str, step: &str, task: &str) {
             goal_id,
             step,
             task,
-            "builder",
-            "Builder",
+            bot_id,
+            bot_name,
             "This worker owns the step.",
         )
         .unwrap();
