@@ -56,6 +56,33 @@ impl Core {
         }
         let _ = apply_secret_probes(&self.crew.takeovers, &workspace, probes);
     }
+    fn open_how_for_preview(
+        &self,
+        project_id: &str,
+        permit: Option<&WorkspacePermit>,
+    ) -> crate::browser::preview::OpenHow {
+        let lease = permit.and_then(|p| {
+            self.crew
+                .workspace_leases
+                .active_lease(p.workspace_id(), project_id)
+        });
+        crate::browser::preview::OpenHow {
+            private: permit.is_some(),
+            profile: None,
+            workspace_mode: lease
+                .as_ref()
+                .map(|l| l.mode)
+                .or_else(|| permit.map(|_| orbyn_contracts::SessionWorkspaceMode::Browser)),
+            workspace_profile: permit
+                .and_then(WorkspacePermit::browser_profile_dir)
+                .or_else(|| lease.as_ref().and_then(|l| l.profile_dir.clone())),
+            workspace_id: lease
+                .as_ref()
+                .map(|l| l.workspace_id.clone())
+                .or_else(|| permit.map(|p| p.workspace_id().to_owned())),
+            workspace_generation: lease.as_ref().map_or(0, |l| l.generation),
+        }
+    }
     pub(super) async fn run_preview_tool(
         &self,
         own: &Thread,
@@ -93,15 +120,7 @@ impl Core {
                     url,
                     (size("width"), size("height")),
                     actor,
-                    crate::browser::preview::OpenHow {
-                        private: permit.is_some(),
-                        profile: None,
-                        workspace_mode: permit
-                            .as_ref()
-                            .map(|_| orbyn_contracts::SessionWorkspaceMode::Browser),
-                        workspace_profile: permit.and_then(WorkspacePermit::browser_profile_dir),
-                        ..Default::default()
-                    },
+                    self.open_how_for_preview(&own.project_id, permit),
                 );
                 let opened = opened.await?;
                 // The agent asked for a page, not for a tab to retry in: a refused address is an error,
@@ -300,5 +319,84 @@ mod tests {
             probes(vec![("login", Err(CoreError::Internal("probe".into())))])
         ));
         assert!(c.status("ws", 0).secret_in_dom);
+    }
+
+    #[test]
+    fn open_how_for_preview_forwards_active_workspace_lease_id_and_generation() {
+        use crate::CoreConfig;
+        use crate::crew::workspaces::AcquireWorkspaceLease;
+        use orbyn_contracts::SessionWorkspaceMode;
+
+        let dir = crate::testing::TempDir::new();
+        let cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        let core = Core::open(cfg).unwrap();
+        let project_id = "proj-preview-lease";
+        let expires_at = (crate::util::unix_now() + 3600).to_string();
+
+        let lease = core
+            .crew
+            .workspace_leases
+            .acquire(AcquireWorkspaceLease {
+                workspace_id: Some("ws-browser-preview-1".into()),
+                project_id: project_id.into(),
+                goal_id: "goal-preview-1".into(),
+                task_id: "task-preview-1".into(),
+                attempt_number: 1,
+                worker_id: "qa-browser".into(),
+                mode: SessionWorkspaceMode::Browser,
+                parent_cwd: None,
+                checkout: None,
+                preview_tab_id: None,
+                expires_at,
+                policy_revision: "pol-v1".into(),
+            })
+            .unwrap();
+        assert_eq!(lease.generation, 1);
+
+        let permit = WorkspacePermit::for_test(&lease.workspace_id, project_id, None);
+        let how = core.open_how_for_preview(project_id, Some(&permit));
+        assert!(how.private);
+        assert_eq!(how.workspace_mode, Some(SessionWorkspaceMode::Browser));
+        assert_eq!(how.workspace_id.as_deref(), Some("ws-browser-preview-1"));
+        assert_eq!(how.workspace_generation, 1);
+        assert_eq!(how.workspace_profile, lease.profile_dir);
+
+        // Pausing + resuming bumps generation; OpenHow forwards the bumped generation.
+        core.crew
+            .workspace_leases
+            .pause_worker(&lease.workspace_id, project_id)
+            .unwrap();
+        let resumed = core
+            .crew
+            .workspace_leases
+            .resume_worker(&lease.workspace_id, project_id, "pol-v2")
+            .unwrap();
+        assert!(resumed.generation > lease.generation);
+
+        let how_resumed = core.open_how_for_preview(project_id, Some(&permit));
+        assert_eq!(
+            how_resumed.workspace_id.as_deref(),
+            Some("ws-browser-preview-1")
+        );
+        assert_eq!(how_resumed.workspace_generation, resumed.generation);
+
+        // After lease release, OpenHow does not leak the released lease's generation.
+        core.crew
+            .workspace_leases
+            .release(&lease.workspace_id, project_id, "done")
+            .unwrap();
+        let how_released = core.open_how_for_preview(project_id, Some(&permit));
+        assert_eq!(
+            how_released.workspace_id.as_deref(),
+            Some("ws-browser-preview-1")
+        );
+        assert_eq!(how_released.workspace_generation, 0);
+
+        // Without a permit, workspace isolation fields remain unset.
+        let how_none = core.open_how_for_preview(project_id, None);
+        assert!(!how_none.private);
+        assert_eq!(how_none.workspace_mode, None);
+        assert_eq!(how_none.workspace_id, None);
+        assert_eq!(how_none.workspace_generation, 0);
     }
 }

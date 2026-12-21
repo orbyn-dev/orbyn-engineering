@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  PENDING_STOPS_CHANNEL,
   botAllStopKey,
   botStopKey,
   goalStopKey,
@@ -58,6 +59,75 @@ describe("pendingStops store", () => {
       expect(isPending(key)).toBe(false);
     } finally {
       unsub();
+    }
+  });
+
+  it("propagates pending stops across sibling windows via BroadcastChannel without duplicate requests", async () => {
+    const origBC = globalThis.BroadcastChannel;
+    const channels: FakeBroadcastChannel[] = [];
+    class FakeBroadcastChannel {
+      readonly name: string;
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      closed = false;
+      constructor(name: string) {
+        this.name = name;
+        channels.push(this);
+      }
+      postMessage(data: unknown) {
+        if (this.closed) return;
+        for (const peer of channels) {
+          if (peer !== this && !peer.closed && peer.name === this.name) {
+            peer.onmessage?.({ data } as MessageEvent);
+          }
+        }
+      }
+      close() {
+        this.closed = true;
+      }
+    }
+    globalThis.BroadcastChannel = FakeBroadcastChannel as unknown as typeof BroadcastChannel;
+
+    try {
+      const sibling = new FakeBroadcastChannel(PENDING_STOPS_CHANNEL);
+      const received: unknown[] = [];
+      sibling.onmessage = (event) => received.push(event.data);
+
+      const key = botStopKey("t-sync", "bot-1");
+      const { result } = renderHook(() => usePendingStop(key));
+      expect(result.current).toBe(false);
+
+      // Sibling window initiates a stop -> local window immediately marks pending and blocks duplicates.
+      act(() => sibling.postMessage({ type: "start", key }));
+      expect(isPending(key)).toBe(true);
+      expect(result.current).toBe(true);
+      const duplicateFn = vi.fn(() => Promise.resolve());
+      expect(runPendingStop(key, duplicateFn)).toBe(false);
+      expect(duplicateFn).not.toHaveBeenCalled();
+
+      // Sibling window finishes -> local window clears pending state.
+      act(() => sibling.postMessage({ type: "end", key }));
+      expect(isPending(key)).toBe(false);
+      expect(result.current).toBe(false);
+
+      // Local window runs a stop -> broadcasts start and end to sibling window.
+      let resolveLocal!: () => void;
+      let run!: Promise<void> | false;
+      act(() => {
+        run = runPendingStop(key, () => new Promise<void>((res) => { resolveLocal = res; }));
+      });
+      expect(received).toEqual([{ type: "start", key }]);
+      await act(async () => {
+        resolveLocal();
+        await run;
+      });
+      expect(received).toEqual([
+        { type: "start", key },
+        { type: "end", key },
+      ]);
+    } finally {
+      resetPendingStopsForTests();
+      if (origBC) globalThis.BroadcastChannel = origBC;
+      else delete (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel;
     }
   });
 });

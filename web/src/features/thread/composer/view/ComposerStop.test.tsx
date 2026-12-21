@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Run, Thread } from "../../../../api/types";
 import { runShellCommand } from "../../../../app/shell/commands";
+import { resetStopRunRegistry, STOP_RUNS_CHANNEL } from "../../../../product/runs/stopRunRegistry";
 import { runHandlers } from "../../../../product/shell/shortcuts";
 import { useComposerChips } from "../../../../product/state/composerChipStore";
 import { useModelStore } from "../../../../product/state/modelStore";
@@ -245,5 +246,72 @@ describe("Composer stop run guard, keyboard routing and focus", () => {
     rerender(<Composer thread={makeThread("t1", null)} engine={null} showContext />);
     expect(textarea).toHaveFocus();
     expect(textarea).toHaveValue("unsaved follow-up draft");
+  });
+
+  it("syncs Stop state across sibling windows via BroadcastChannel without duplicate cancel requests", async () => {
+    const origBC = globalThis.BroadcastChannel;
+    const channels: FakeBroadcastChannel[] = [];
+    class FakeBroadcastChannel {
+      readonly name: string;
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      closed = false;
+      constructor(name: string) {
+        this.name = name;
+        channels.push(this);
+      }
+      postMessage(data: unknown) {
+        if (this.closed) return;
+        for (const peer of channels) {
+          if (peer !== this && !peer.closed && peer.name === this.name) {
+            peer.onmessage?.({ data } as MessageEvent);
+          }
+        }
+      }
+      close() {
+        this.closed = true;
+      }
+    }
+    globalThis.BroadcastChannel = FakeBroadcastChannel as unknown as typeof BroadcastChannel;
+    resetStopRunRegistry();
+
+    try {
+      const sibling = new FakeBroadcastChannel(STOP_RUNS_CHANNEL);
+      const received: unknown[] = [];
+      sibling.onmessage = (event) => received.push(event.data);
+
+      const t1 = makeThread("t1", makeRun("r1", "t1"));
+      render(<Composer thread={t1} engine={null} showContext />);
+      expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+
+      // Sibling window initiates Stop for r1 -> local Stop immediately disables and ignores clicks.
+      act(() => sibling.postMessage({ type: "begin", runId: "r1" }));
+      expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+      act(() => {
+        fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+        expect(runHandlers("thread.stop")).toBe(true);
+      });
+      expect(transport.requestsFor("POST", "/api/runs/r1/cancel")).toHaveLength(0);
+
+      // Sibling window's cancel fails -> local Stop re-enables for retry.
+      act(() => sibling.postMessage({ type: "fail", runId: "r1" }));
+      expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+
+      // Local window clicks Stop -> broadcasts begin and complete to sibling window.
+      const cancel = transport.defer("POST", "/api/runs/r1/cancel");
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      await waitFor(() => expect(transport.requestsFor("POST", "/api/runs/r1/cancel")).toHaveLength(1));
+      expect(received).toEqual([{ type: "begin", runId: "r1" }]);
+
+      await act(async () => cancel.resolveEmpty(204));
+      expect(received).toEqual([
+        { type: "begin", runId: "r1" },
+        { type: "complete", runId: "r1" },
+      ]);
+      expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+    } finally {
+      resetStopRunRegistry();
+      if (origBC) globalThis.BroadcastChannel = origBC;
+      else delete (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel;
+    }
   });
 });
