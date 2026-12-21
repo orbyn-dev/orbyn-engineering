@@ -12,7 +12,18 @@ use crate::util::now;
 use crate::{Appended, AuditRecord, Store, insert_audit, insert_event, run_row, wire_name};
 
 fn clear_handoff_for_run(tx: &Transaction<'_>, thread_id: &str, run: &str) -> Result<()> {
-    tx.execute("UPDATE threads SET handoff = NULL WHERE id = ?1 AND engine = (SELECT engine FROM runs WHERE id = ?2)", params![thread_id, run])?;
+    let cleared = tx.execute(
+        "UPDATE threads SET handoff = NULL WHERE id = ?1 AND engine = (SELECT engine FROM runs WHERE id = ?2)",
+        params![thread_id, run],
+    )?;
+    if cleared > 0 {
+        tx.execute(
+            "UPDATE context_handoffs
+             SET status = 'consumed', consumed_at = ?3, consumed_by_run_id = ?2
+             WHERE thread_id = ?1 AND status = 'ready'",
+            params![thread_id, run, now()],
+        )?;
+    }
     tx.execute(
         "UPDATE runs SET preparation_handoff = NULL WHERE id = ?1",
         [run],
