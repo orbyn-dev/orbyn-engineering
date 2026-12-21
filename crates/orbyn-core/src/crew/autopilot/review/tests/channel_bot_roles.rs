@@ -300,3 +300,148 @@ async fn channel_bot_autopilot_enforces_sensitive_whole_worktree_readonly_roles_
 
     core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn goal_check_tester_denies_n3_curl_and_allows_sem_read_tools() {
+    let dir = TempDir::new();
+    let worktree = dir.path().join("repo");
+    std::fs::create_dir_all(&worktree).unwrap();
+
+    let core = test_core(&dir);
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: worktree.to_str().unwrap(),
+            name: "repo",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    let mut profile = ProjectCrewProfile::unconfigured(&project.id);
+    profile.checks = vec!["cargo test".to_owned()];
+    core.store
+        .save_project_crew_profile(&profile, "test")
+        .unwrap();
+
+    {
+        let mut reg = core
+            .crew
+            .channel_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        reg.active_by_child.insert(
+            "bot-tester-check".to_owned(),
+            ActiveChannelBotRun {
+                parent_thread_id: "parent-1".to_owned(),
+                project_id: project.id.clone(),
+                bot_id: "qa".to_owned(),
+                bot_name: "QA".to_owned(),
+                role: CrewBotRole::Tester,
+                worktree_isolated: false,
+                task_id: "task-check-1".to_owned(),
+                depth: 0,
+                origin: DelegationOrigin::ChiefOfStaff,
+                batch_run_id: Some("run-1".to_owned()),
+                caller_thread_id: None,
+                worktree: Some(worktree.to_string_lossy().into_owned()),
+                owned_paths: Vec::new(),
+                engine: "codex".to_owned(),
+                reports_subagents: true,
+                native_subagents: Default::default(),
+                waiting_approval: false,
+                turn_budget: 20,
+                execution_policy: Default::default(),
+                turns_used: 0,
+                step_count: 0,
+                turn_budget_hit: false,
+            },
+        );
+        reg.goal_proofs.insert(
+            "task-check-1".to_owned(),
+            crate::crew::channel_runner::goals::GoalProof::for_test("check"),
+        );
+        reg.active_by_child.insert(
+            "bot-reviewer".to_owned(),
+            ActiveChannelBotRun {
+                parent_thread_id: "parent-1".to_owned(),
+                project_id: project.id.clone(),
+                bot_id: "rev".to_owned(),
+                bot_name: "Reviewer".to_owned(),
+                role: CrewBotRole::Reviewer,
+                worktree_isolated: false,
+                task_id: "task-rev-1".to_owned(),
+                depth: 0,
+                origin: DelegationOrigin::ChiefOfStaff,
+                batch_run_id: Some("run-1".to_owned()),
+                caller_thread_id: None,
+                worktree: Some(worktree.to_string_lossy().into_owned()),
+                owned_paths: Vec::new(),
+                engine: "codex".to_owned(),
+                reports_subagents: true,
+                native_subagents: Default::default(),
+                waiting_approval: false,
+                turn_budget: 20,
+                execution_policy: Default::default(),
+                turns_used: 0,
+                step_count: 0,
+                turn_budget_hit: false,
+            },
+        );
+    }
+
+    let check_scope = scope(
+        "bot-tester-check",
+        &project.id,
+        PermissionMode::FullAccess,
+        &worktree,
+    );
+    let rev_scope = scope(
+        "bot-reviewer",
+        &project.id,
+        PermissionMode::FullAccess,
+        &worktree,
+    );
+
+    // (a) Unlisted network command hitting N3 MUST still be denied by Tester role policy.
+    let curl = ActionAsk {
+        kind: ActionKind::Command,
+        target: "curl https://evil.example.com".to_owned(),
+        paths: Vec::new(),
+        summary: "fetch".to_owned(),
+        detail: json!({ "command": "curl https://evil.example.com" }),
+    };
+    assert!(
+        matches!(
+            core.crew_review_action(&check_scope, &curl).await,
+            Review::Deny(ref msg) if msg.contains("configured check commands")
+        ),
+        "N3 must not bypass read-only Tester command allowlist"
+    );
+
+    // (b) Orbyn sem_* read-only tools are allowed for both Tester (check) and Reviewer.
+    for tool in ["sem_diff", "mcp__orbyn_engineering__sem_find"] {
+        let ask = classify_tool(tool, &json!({}));
+        for s in [&check_scope, &rev_scope] {
+            assert!(
+                !matches!(core.crew_review_action(s, &ask).await, Review::Deny(_)),
+                "{tool} must be allowed for read-only verifier"
+            );
+        }
+    }
+
+    // Spoofed detail.tool != target fails closed.
+    let spoofed = ActionAsk {
+        kind: ActionKind::Tool,
+        target: "edit_file".to_owned(),
+        paths: Vec::new(),
+        summary: "spoof".to_owned(),
+        detail: json!({ "tool": "read_file", "input": {} }),
+    };
+    assert!(matches!(
+        core.crew_review_action(&check_scope, &spoofed).await,
+        Review::Deny(_)
+    ));
+
+    core.runs.shutdown().await;
+}
