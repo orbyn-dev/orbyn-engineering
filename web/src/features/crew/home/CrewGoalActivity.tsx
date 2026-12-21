@@ -10,6 +10,7 @@ import { Button, LinkButton } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { NativeSelect } from "../../../ui/native";
 import { controlCrewGoal, getThreadBots, startCrewGoal, subscribeThreadChannel } from "./crewChannelApi";
+import { goalStopKey, runPendingStop, usePendingStop } from "../writes/pendingStops";
 import { CrewGoalRows } from "./CrewGoalRows";
 import { CrewGoalSummary } from "./CrewGoalSummary";
 import { goalActivitySummary, goalLabels } from "./goalRows";
@@ -117,6 +118,7 @@ function GoalPanel({ goal, threadId, update, refresh, stale }: {
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const stopping = usePendingStop(goalStopKey(goal.id));
   const remote = useConnection((state) => state.remote);
   const thread = useWorkspace((state) => state.threads[threadId]);
   const activity = stale ? "" : goalActivitySummary(goal);
@@ -172,18 +174,19 @@ function GoalPanel({ goal, threadId, update, refresh, stale }: {
         <div className="cg-actions">
           <LinkButton small href={routeHref({ name: "thread", id: threadId })}>{open ? "Steer in chat" : "Open thread"}</LinkButton>
           {open && !remote && (
-            <Button small busy={saving} disabled={stale} onClick={() => void toggle()}>{paused ? "Resume" : "Pause"}</Button>
+            <Button small busy={saving} disabled={stale || stopping} onClick={() => void toggle()}>{paused ? "Resume" : "Pause"}</Button>
           )}
           {canStop && (
             <Button
               small
+              busy={stopping}
               disabled={saving}
               title="Stop entire parallel run"
               aria-description="Stops all active workers and cancels queued tasks for this parallel run. Existing changes and receipts are kept."
               data-stop-scope="parallel-run"
               onClick={() => setConfirming(true)}
             >
-              Stop
+              {stopping ? "Stopping…" : "Stop"}
             </Button>
           )}
           {retryable && !remote && (
@@ -210,8 +213,14 @@ function GoalPanel({ goal, threadId, update, refresh, stale }: {
           tone="danger"
           cancelFocus
           confirmLabel="Stop goal"
+          confirmDisabled={stopping}
           onClose={() => setConfirming(false)}
-          onConfirm={async () => update(await controlCrewGoal(threadId, goal.id, "stop"))}
+          onConfirm={async () => {
+            const pending = runPendingStop(goalStopKey(goal.id), async () => {
+              update(await controlCrewGoal(threadId, goal.id, "stop"));
+            });
+            if (pending !== false) await pending;
+          }}
         >
           <p data-stop-scope="parallel-run">
             <strong>Stop scope: entire parallel run.</strong> Stop work on “{goal.plan.objective}” and cancel its queued assignments. To stop one worker only, open that worker’s conversation in the thread. Existing changes, checks and receipts are kept.

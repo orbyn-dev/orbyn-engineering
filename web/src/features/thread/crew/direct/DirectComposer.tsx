@@ -7,6 +7,7 @@ import type { DirectBotMessageRequest } from "../../../../generated/DirectBotMes
 import { panelOverlays, useLayoutWidth } from "../../../../lib/useLayout";
 import { useConnectionKind } from "../../../../product/state/connection";
 import { Button } from "../../../../ui/controls";
+import { botAllStopKey, botStopKey, usePendingStop } from "../../../crew";
 import { AttachFilesButton } from "../../composer/attachments/AttachFilesButton";
 import { editDirectBotMessage, postDirectBotMessage, removeDirectBotMessage } from "../session/sessionViewApi";
 import { addToChiefDraft } from "./chiefDraft";
@@ -98,6 +99,9 @@ export function DirectComposer({
   const layout = useLayoutWidth();
   const closeOnAsk = layout === "phone" || panelOverlays(layout);
   const connection = useConnectionKind();
+  const botStopPending = usePendingStop(threadId ? botStopKey(threadId, botId) : null);
+  const allStopPending = usePendingStop(threadId ? botAllStopKey(threadId) : null);
+  const stopPending = botStopPending || allStopPending;
   const offline = connection !== null;
   const model = useMemo(() => botDirectModel(botName, botState, hasSession), [botName, botState, hasSession]);
   const scope = { projectId, parentThreadId: threadId, botId, workerThreadId, attemptId };
@@ -480,8 +484,8 @@ export function DirectComposer({
               {!chief && <span className="crew-direct-hint">{model.statusLine}</span>}
               <span className="grow" />
               {!chief && model.canStop && onStop ? (
-                <button type="button" className="crew-direct-stop" disabled={offline} onClick={() => onStop(botId)}>
-                  Stop {botName}
+                <button type="button" className="crew-direct-stop" disabled={offline || stopPending} onClick={() => onStop(botId)}>
+                  {stopPending ? "Stopping…" : `Stop ${botName}`}
                 </button>
               ) : null}
               {!chief && model.secondary && model.secondaryLabel ? (
