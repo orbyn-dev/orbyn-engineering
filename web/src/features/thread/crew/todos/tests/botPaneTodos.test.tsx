@@ -51,7 +51,7 @@ const sessionView = {
   workers: [{
     bot_id: "builder", bot_name: "U2", role: "builder", group: "running", status_label: "Working",
     queue_depth: 0, context_percent: 51, cumulative_tokens: 5_800_000,
-    source: "goal", worker_thread_id: "worker-t-1", task_id: "T1",
+    source: "goal", worker_thread_id: "worker-t-1", task_id: "task-build-1",
   }],
   shared_tasks: [],
   background_jobs: [],
@@ -130,11 +130,13 @@ describe("BotSessionPanel execution view", () => {
     expect(within(list).getAllByRole("listitem")[0]).toHaveTextContent("Read the dialog code and keyboard fixture");
 
     // Worker-session statistics live in Details, not in a second footer block.
-    expect(screen.queryByText("Context occupancy 51%")).toBeNull();
+    expect(await screen.findByText("Context 51%")).toBeVisible();
     await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
-    await waitFor(() => expect(screen.getByText("Context occupancy 51%")).toBeInTheDocument());
+    expect(screen.getByRole("progressbar", { name: "Context usage" })).toHaveAttribute("aria-valuenow", "51");
+    expect(screen.queryByText("Context 51%")).toBeNull();
+    expect(screen.queryByText(/Context occupancy|Not reported yet/)).toBeNull();
     expect(screen.getByText("Cumulative 5,800,000 tokens")).toBeInTheDocument();
-    expect(screen.getByText(/Steps, cache hit, tok\/s: Unknown/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Builder session statistics")).not.toHaveTextContent(/Steps|cache hit|tok\/s/);
     expect(screen.getByRole("link", { name: "Usage" })).toHaveAttribute("href", "#/usage");
 
     // Explain execution reads the loaded transcript and the context-injection event.
@@ -166,7 +168,8 @@ describe("BotSessionPanel execution view", () => {
       ],
       workers: [{
         ...sessionView.workers[0],
-        attempt_id: "a2",
+        attempt_id: "task-build-1",
+        stats: { turns: 6, steps_completed: 4, cache_hit_percent: 85.87, tokens_per_second: 65, unknown: false, measured_zero: false },
         attempt_number: 2,
         elapsed_secs: 720,
         plan: [
@@ -216,7 +219,12 @@ describe("BotSessionPanel execution view", () => {
     await user.click(screen.getByRole("button", { name: "Toggle session details" }));
     await waitFor(() => expect(screen.getByText("Attempt")).toBeInTheDocument());
     expect(screen.getByText("Verified for e421c7a")).toBeInTheDocument();
-    expect(screen.getByText(/Elapsed 12 min · Steps, cache hit, tok\/s: Unknown/)).toBeInTheDocument();
+    const readings = screen.getByLabelText("Builder session statistics");
+    expect(readings).toHaveTextContent("Elapsed 12 min");
+    expect(readings).toHaveTextContent("6 turns");
+    expect(readings).toHaveTextContent("4 steps");
+    expect(readings).toHaveTextContent("85.87% cache hit");
+    expect(readings).toHaveTextContent("~65 tok/s");
     // The selected worker's session-view context record feeds the Explain Context tab (no raw event here).
     const explain = screen.getByRole("button", { name: /Explain execution/ });
     expect(explain).toHaveTextContent("Context · 2 sources");
@@ -239,6 +247,33 @@ describe("BotSessionPanel execution view", () => {
     expect(within(questionsPanel).queryByText("Include the migration note?")).toBeNull();
     expect(within(questionsPanel).getByText("Worker thread worker-t-1")).toBeInTheDocument();
     expect(within(questionsPanel).getByText("Task task-build-1")).toBeInTheDocument();
+  });
+
+  it("ignores other recipients, threads and attempts when reading worker usage", async () => {
+    const current = sessionView.workers[0]!;
+    const stale = { ...current, context_percent: 99, cumulative_tokens: 999 };
+    const view = {
+      ...sessionView,
+      stats: { turns: 42, steps_completed: 75 },
+      workers: [
+        { ...stale, bot_id: "other" },
+        { ...stale, worker_thread_id: "old-worker" },
+        { ...stale, task_id: "old-attempt", attempt_id: "old-attempt" },
+        { ...current, stats: { turns: 0, steps_completed: 0, measured_zero: true, unknown: false } },
+      ],
+    };
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      input === "/api/crew/threads/thread-main/session" ? Response.json(view) : base(input, init)));
+    vi.spyOn(sse, "followThread").mockReturnValue(() => undefined);
+    render(<BotSessionPanel bot={bot} threadId="thread-main" projectId="proj-1" />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Toggle session details" }));
+    const readings = screen.getByLabelText("Builder session statistics");
+    await waitFor(() => expect(readings).toHaveTextContent("Cumulative 5,800,000 tokens"));
+    expect(readings).toHaveTextContent("0 turns");
+    expect(readings).toHaveTextContent("0 steps");
+    expect(readings).not.toHaveTextContent(/cache hit|tok\/s|42 turns|75 steps/);
+    expect(screen.getByRole("progressbar", { name: "Context usage" })).toHaveAttribute("aria-valuenow", "51");
   });
 
   it("moves run status out of the pill and switches it expanded from the Bot pill", async () => {
