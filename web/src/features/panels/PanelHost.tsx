@@ -83,28 +83,33 @@ export function PanelHost({
   const phone = useLayoutWidth() === "phone";
   const crewPreview = useCrewFlag();
   const devicesShown = devices.state === "ready" && devices.enabled, waiting = useAgentWaiting(devicesShown);
-  const explorerTab = order.some((id) => {
+  const checkoutTab = order.some((id) => {
     const file = isFileTab(id) ? parseFileTab(id) : null;
-    return file?.kind === "explorer" && file.projectId === thread.project_id;
+    return (file?.kind === "explorer" || file?.kind === "worktree") && file.projectId === thread.project_id;
   });
-  const checkout = useExplorer((state) => explorerTab ? state.worktrees[thread.project_id] : undefined);
+  const checkout = useExplorer((state) => checkoutTab ? state.worktrees[thread.project_id] : undefined);
   useLayoutEffect(() => {
-    if (explorerTab && !checkout) void useExplorer.getState().loadWorktrees(thread.project_id, { thread: thread.id });
-  }, [explorerTab, checkout, thread.id, thread.project_id]);
+    if (checkoutTab && !checkout) void useExplorer.getState().loadWorktrees(thread.project_id, { thread: thread.id });
+  }, [checkoutTab, checkout, thread.id, thread.project_id]);
   const rowIds = useMemo(
     () => order.filter((id) => {
       const file = isFileTab(id) ? parseFileTab(id) : null;
-      if (file?.kind === "worktree") return false;
-      if (file?.kind === "explorer") {
-        if (file.projectId !== thread.project_id || file.repoId || !checkout?.data || checkout.loading
-          || checkout.error || checkout.data.project_id !== thread.project_id) return false;
+      if (file?.kind === "worktree" || file?.kind === "explorer") {
+        if (file.projectId !== thread.project_id || (file.kind === "explorer" && file.repoId) || !checkout?.data
+          || checkout.data.project_id !== thread.project_id) return false;
         const row = checkout.data.worktrees.find((entry) => entry.id === file.worktreeId);
-        return !!row && row.read_only_reason !== "missing" && threadPathOf(row.path, thread.cwd, file.path) !== null;
+        if (!row) return false;
+        const ownManaged = thread.worktree != null && (
+          row.threads.some((entry) => entry.id === thread.id) || thread.worktree.path === row.path
+        );
+        if (file.kind === "worktree") return ownManaged;
+        if (threadPathOf(row.path, thread.cwd, file.path) === null) return false;
+        return row.read_only_reason !== "missing" || ownManaged;
       }
       if (isDynamicTab(id)) return !isSessionTab(id) || crewPreview;
       return !closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "crew" || crewPreview);
     }),
-    [order, closedTabs, devicesShown, crewPreview, checkout, thread.project_id, thread.cwd],
+    [order, closedTabs, devicesShown, crewPreview, checkout, thread.id, thread.project_id, thread.cwd, thread.worktree],
   );
   // With no surface chosen yet, or the chosen one closed, the panel shows the first in the row; with none open, it is empty.
   const chosen = useUi((state) => state.panelTab);

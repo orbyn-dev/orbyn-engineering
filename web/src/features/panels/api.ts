@@ -12,6 +12,7 @@ import type {
   TerminalInfo,
 } from "../../api/types";
 import type { PreviewCopy } from "../../generated/PreviewCopy";
+import type { ThreadRestorePreview } from "../../generated/ThreadRestorePreview";
 
 const q = encodeURIComponent;
 const thread = (threadId: string) => `/api/threads/${q(threadId)}`;
@@ -153,10 +154,21 @@ export function listThreadScripts(threadId: string, signal?: AbortSignal) {
   return request<ProjectFileView>("GET", `${thread(threadId)}/scripts`, undefined, signal);
 }
 
+/** Read-only preview of recreating the thread's missing managed Git worktree at its recorded branch tip. */
+export function previewThreadWorktreeRestore(threadId: string, signal?: AbortSignal) {
+  return request<ThreadRestorePreview>("GET", `${thread(threadId)}/worktree/restore`, undefined, signal);
+}
+
+/** Recreates the thread's missing managed Git worktree after explicit user confirmation of the preview. */
+export function restoreThreadWorktree(threadId: string, preview: ThreadRestorePreview) {
+  return request<ThreadRestorePreview>("POST", `${thread(threadId)}/worktree/restore`, preview);
+}
+
 export { ApiFailure, api, authHeaders } from "../../api/client";
 export { serviceSocketUrl, serviceUrl } from "../../api/origin";
 export { pullsApi } from "../../api/pulls";
-export { forgetPersonKey, personKeyProtocols } from "../../api/personKey";
+export { canSendPersonKey, forgetPersonKey, personKeyProtocols } from "../../api/personKey";
+export type { ThreadRestorePreview };
 export { inDesktopApp } from "../../api/shell";
 export { readToken } from "../../api/token";
 export { semDiff, semImpact } from "../../api/sem";

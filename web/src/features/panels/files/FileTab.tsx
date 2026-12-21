@@ -18,17 +18,23 @@ import { useEditorSessions } from "../editor/editorSessions";
 import { Viewer } from "./FileViewer";
 import { AttachmentViewer } from "./attachment/AttachmentViewer";
 import { OutsideFileViewer, fullPathOf, isFullPath } from "./OutsideFileViewer";
+import { MissingWorktree } from "./restore/MissingWorktreeRestore";
 
 type ExplorerTarget = Extract<FileTarget, { kind: "explorer" }>;
 
-/** Whether the worktree the thread runs in is one Orbyn must not write to (locked), for a file named by a link or tab of the thread. */
-function useOwnWorktreeLocked(threadId: string): boolean {
-  const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? "");
+/** The worktree the thread runs in, if known by the explorer, for read-only/missing checks on a thread file tab. */
+function useOwnWorktree(threadId: string): ExplorerWorktree | undefined {
+  const thread = useWorkspace((state) => state.threads[threadId]);
+  const projectId = thread?.project_id ?? "";
   const kept = useExplorer((state) => state.worktrees[projectId]);
   useEffect(() => {
     if (projectId && !kept) void useExplorer.getState().loadWorktrees(projectId, { thread: threadId });
   }, [projectId, kept, threadId]);
-  return !!(kept?.data?.worktrees ?? []).some((one) => one.read_only && (one.threads ?? []).some((thread) => thread.id === threadId));
+  return (kept?.data?.worktrees ?? []).find(
+    (one) =>
+      (one.threads ?? []).some((entry) => entry.id === threadId) ||
+      (thread?.worktree != null && thread.worktree.path === one.path),
+  );
 }
 
 /**
@@ -41,7 +47,9 @@ function useOwnWorktreeLocked(threadId: string): boolean {
 function ThreadFile({ threadId, tabId, path, locked, repoName, primaryRepo, previewRepoId }: { threadId: string; tabId: FileTabId; path: string; locked?: boolean; repoName?: string; primaryRepo?: boolean; previewRepoId?: string }) {
   const cwd = useWorkspace((state) => state.threads[threadId]?.cwd);
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? "");
-  const own = useOwnWorktreeLocked(threadId);
+  const ownWorktree = useOwnWorktree(threadId);
+  const own = !!ownWorktree?.read_only;
+  const missing = ownWorktree?.read_only_reason === "missing" && !!projectId;
   const reveal = useUi((state) => state.fileReveal);
   const consume = useUi((state) => state.consumeFileReveal);
   const revealFile = useUi((state) => state.revealFile);
@@ -54,7 +62,7 @@ function ThreadFile({ threadId, tabId, path, locked, repoName, primaryRepo, prev
     setLine(reveal.line);
     consume(reveal.nonce);
   }, [reveal, threadId, path, consume]);
-  const resolved = useResolvedThreadPath(threadId, cwd ? { threadId, cwd, path, basis: "thread", nonce: 0 } : null);
+  const resolved = useResolvedThreadPath(threadId, cwd && !missing ? { threadId, cwd, path, basis: "thread", nonce: 0 } : null);
   const full = fullPathOf(path);
   // A task-folder reference can name another repository of a multi-repository thread. Then its coordinates are that
   // repository's, and the file is that repository's tab, whose read carries the `repo_id` (the primary repository's
@@ -68,6 +76,9 @@ function ThreadFile({ threadId, tabId, path, locked, repoName, primaryRepo, prev
     revealFile(owned, line, { threadId, cwd: cwd ?? "" }, owner);
     closeTab(tabId);
   }, [elsewhere, owner, owned, line, threadId, cwd, revealFile, closeTab, tabId]);
+  if (missing && ownWorktree) {
+    return <MissingWorktree target={{ kind: "worktree", projectId, worktreeId: ownWorktree.id }} threadId={threadId} />;
+  }
   if (elsewhere) return <Loading label="Opening file" rows={6} />;
   if (resolved.value?.checkout_path) {
     return <Viewer threadId={threadId} tabId={tabId} path={resolved.value.checkout_path} line={line} locked={locked ?? own} {...(repoName === undefined ? {} : { repoName })} {...(primaryRepo === true ? { primaryRepo: true } : {})} {...(previewRepoId === undefined ? {} : { previewRepoId })} />;
@@ -185,29 +196,14 @@ function ExplorerFile({ threadId, tabId, target }: { threadId: string | null; ta
   if (target.repoId !== undefined) return <ReadOnlyFile threadId={threadId} tabId={tabId} target={target} worktree={undefined} />;
   const worktree = kept?.data?.worktrees.find((one) => one.id === target.worktreeId);
   if (!kept || (kept.loading && !kept.data)) return <Loading label="Loading file" rows={6} />;
+  if (worktree?.read_only_reason === "missing") {
+    return <MissingWorktree target={{ kind: "worktree", projectId: target.projectId, worktreeId: target.worktreeId }} threadId={threadId} />;
+  }
   // The thread's folder may be a subfolder of the worktree (the service roots a worktree at the Git root): the thread names
   // a file relative to its own folder, and reads only what is inside it.
   const own = threadId && worktree && cwd ? threadPathOf(worktree.path, cwd, target.path) : null;
   if (threadId && own !== null) return <ThreadFile threadId={threadId} tabId={tabId} path={own} locked={!!worktree?.read_only} />;
   return <ReadOnlyFile threadId={threadId} tabId={tabId} target={target} worktree={worktree} />;
-}
-
-/** A worktree whose folder is gone: nothing to browse, and a way to read the list again. */
-function MissingWorktree({ target, threadId }: { target: Extract<FileTarget, { kind: "worktree" }>; threadId: string | null }) {
-  return (
-    <div className="explorer-file">
-      <div className="x2banner" role="status">
-        <Lock size={14} aria-hidden />
-        <span>This worktree is missing from disk.</span>
-      </div>
-      <Empty title="Nothing to browse">
-        <p className="t3">Its folder was moved or deleted. Restore the folder and refresh, or remove the worktree from the list.</p>
-        <Button small tone="quiet" onClick={() => void useExplorer.getState().loadWorktrees(target.projectId, { thread: threadId, refresh: true })}>
-          Refresh
-        </Button>
-      </Empty>
-    </div>
-  );
 }
 
 /** What a file tab shows. With no thread open only the explorer's own tabs can show: a thread file has no thread to name it. */
