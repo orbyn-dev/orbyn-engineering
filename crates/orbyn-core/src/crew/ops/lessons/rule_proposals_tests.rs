@@ -1,13 +1,15 @@
 //! Deterministic tests for reviewable project-scoped rule proposals (#4448). Zero sleeps.
 
+use orbyn_contracts::{CreateMemoryInput, MemoryScope, MemoryStatus, UpdateMemoryInput};
+
 use super::rule_proposals::{
     AUTHORITY_ESCALATION_CODE, ProposeProjectRuleRequest, ProposedRuleState, RULE_CONFLICT_CODE,
-    RULE_EXPIRED_CODE, RULE_STALE_CODE, ResolveRuleConflictRequest, RuleConflictResolution,
-    format_active_project_rules_block,
+    RULE_EXPIRED_CODE, RULE_PROPOSAL_SAVED_BY, RULE_STALE_CODE, ResolveRuleConflictRequest,
+    RuleConflictResolution, format_active_project_rules_block,
 };
 use crate::app::{Core, CoreConfig};
 use crate::error::CoreError;
-use crate::store::NewProject;
+use crate::store::{MemoryFilter, NewProject};
 use crate::testing::TempDir;
 
 const T0_MS: i64 = 1_700_000_000_000;
@@ -63,17 +65,42 @@ fn req(project_id: &str, scope: &str, text: &str) -> ProposeProjectRuleRequest {
     }
 }
 
+impl Fixture {
+    fn propose(
+        &self,
+        project: &str,
+        scope: &str,
+        text: &str,
+    ) -> super::rule_proposals::ProjectRuleProposal {
+        self.core
+            .propose_project_rule_from_correction(req(project, scope, text))
+            .unwrap()
+    }
+
+    fn active(
+        &self,
+        project: &str,
+        paths: &[&str],
+        now_ms: i64,
+    ) -> Vec<super::rule_proposals::ActiveProjectRule> {
+        self.core
+            .active_project_rules_for_run(project, paths, now_ms)
+            .unwrap()
+    }
+
+    fn db_status(&self, id: &str) -> MemoryStatus {
+        self.core.store.get_rule_proposal_memory(id).unwrap().status
+    }
+}
+
 #[test]
 fn proposed_rule_starts_pending_and_is_not_active_until_approved() {
     let f = fixture();
-    let proposed = f
-        .core
-        .propose_project_rule_from_correction(req(
-            &f.project_a,
-            "crates/orbyn-core/src/crew/**",
-            "Always run clippy with --all-targets before finishing crew edits.",
-        ))
-        .unwrap();
+    let proposed = f.propose(
+        &f.project_a,
+        "crates/orbyn-core/src/crew/**",
+        "Always run clippy with --all-targets before finishing crew edits.",
+    );
 
     assert_eq!(proposed.state, ProposedRuleState::PendingReview);
     assert_eq!(proposed.rev, 1);
@@ -82,14 +109,11 @@ fn proposed_rule_starts_pending_and_is_not_active_until_approved() {
     assert_eq!(proposed.source_evidence_ref, "run:42/check:clippy");
     assert_eq!(proposed.human_correction_id, "corr-202");
 
-    let active = f
-        .core
-        .active_project_rules_for_run(
-            &f.project_a,
-            &["crates/orbyn-core/src/crew/ops/mod.rs"],
-            T0_MS + 1_000,
-        )
-        .unwrap();
+    let active = f.active(
+        &f.project_a,
+        &["crates/orbyn-core/src/crew/ops/mod.rs"],
+        T0_MS + 1_000,
+    );
     assert!(active.is_empty(), "pending proposal must never be active");
 }
 
@@ -120,14 +144,25 @@ fn rejects_missing_evidence_expiry_secrets_and_authority_escalation() {
         ));
     }
 
-    assert!(matches!(
-        f.core.propose_project_rule_from_correction(req(
-            &f.project_a,
-            "../other-repo/src",
-            "Keep diffs minimal.",
-        )),
-        Err(CoreError::Invalid(_))
-    ));
+    for bad_scope in [
+        "../other-repo/src",
+        ".//etc/passwd",
+        "C:/Windows/System32",
+        "././src/lib.rs",
+        "src//lib.rs",
+    ] {
+        assert!(
+            matches!(
+                f.core.propose_project_rule_from_correction(req(
+                    &f.project_a,
+                    bad_scope,
+                    "Keep diffs minimal.",
+                )),
+                Err(CoreError::Invalid(_))
+            ),
+            "expected Invalid for scope `{bad_scope}`"
+        );
+    }
 
     let secret = format!("{}_{}", "ghp", "1234567890abcdef1234567890abcdef1234");
     assert!(matches!(
@@ -171,14 +206,11 @@ fn rejects_missing_evidence_expiry_secrets_and_authority_escalation() {
 #[test]
 fn approved_rule_is_active_with_attribution_and_strictly_project_scoped() {
     let f = fixture();
-    let proposed = f
-        .core
-        .propose_project_rule_from_correction(req(
-            &f.project_a,
-            "crates/orbyn-core/src/crew/**",
-            "Keep crew lesson writes free of new SQLite migrations.",
-        ))
-        .unwrap();
+    let proposed = f.propose(
+        &f.project_a,
+        "crates/orbyn-core/src/crew/**",
+        "Keep crew lesson writes free of new SQLite migrations.",
+    );
 
     assert!(matches!(
         f.core
@@ -197,14 +229,11 @@ fn approved_rule_is_active_with_attribution_and_strictly_project_scoped() {
     assert_eq!(approved.state, ProposedRuleState::Approved);
     assert_eq!(approved.rev, 2);
 
-    let active_a = f
-        .core
-        .active_project_rules_for_run(
-            &f.project_a,
-            &["crates/orbyn-core/src/crew/ops/lessons/mod.rs"],
-            T0_MS + 2_000,
-        )
-        .unwrap();
+    let active_a = f.active(
+        &f.project_a,
+        &["crates/orbyn-core/src/crew/ops/lessons/mod.rs"],
+        T0_MS + 2_000,
+    );
     assert_eq!(active_a.len(), 1);
     assert_eq!(active_a[0].rule_id, approved.id);
     assert_eq!(active_a[0].source_failure_id, "fail-101");
@@ -217,24 +246,20 @@ fn approved_rule_is_active_with_attribution_and_strictly_project_scoped() {
     assert!(block.contains("corr-202"));
 
     assert!(
-        f.core
-            .active_project_rules_for_run(
-                &f.project_a,
-                &["crates/orbyn-core/src/memory.rs"],
-                T0_MS + 2_000,
-            )
-            .unwrap()
-            .is_empty()
+        f.active(
+            &f.project_a,
+            &["crates/orbyn-core/src/memory.rs"],
+            T0_MS + 2_000
+        )
+        .is_empty()
     );
     assert!(
-        f.core
-            .active_project_rules_for_run(
-                &f.project_b,
-                &["crates/orbyn-core/src/crew/ops/lessons/mod.rs"],
-                T0_MS + 2_000,
-            )
-            .unwrap()
-            .is_empty(),
+        f.active(
+            &f.project_b,
+            &["crates/orbyn-core/src/crew/ops/lessons/mod.rs"],
+            T0_MS + 2_000,
+        )
+        .is_empty(),
         "project_a rules must never leak into project_b"
     );
 }
@@ -242,38 +267,27 @@ fn approved_rule_is_active_with_attribution_and_strictly_project_scoped() {
 #[test]
 fn expired_rejected_and_retired_rules_are_excluded_from_active_runs() {
     let f = fixture();
-    let p1 = f
-        .core
-        .propose_project_rule_from_correction(req(
-            &f.project_a,
-            "src/api/**",
-            "Validate pagination limits before querying.",
-        ))
-        .unwrap();
+    let p1 = f.propose(
+        &f.project_a,
+        "src/api/**",
+        "Validate pagination limits before querying.",
+    );
     let approved = f
         .core
         .approve_proposed_rule(&p1.id, "alice", p1.rev, T0_MS + 1_000)
         .unwrap();
 
     assert_eq!(
-        f.core
-            .active_project_rules_for_run(
-                &f.project_a,
-                &["src/api/routes.rs"],
-                approved.expires_at_ms - 1,
-            )
-            .unwrap()
-            .len(),
+        f.active(
+            &f.project_a,
+            &["src/api/routes.rs"],
+            approved.expires_at_ms - 1
+        )
+        .len(),
         1
     );
     assert!(
-        f.core
-            .active_project_rules_for_run(
-                &f.project_a,
-                &["src/api/routes.rs"],
-                approved.expires_at_ms,
-            )
-            .unwrap()
+        f.active(&f.project_a, &["src/api/routes.rs"], approved.expires_at_ms)
             .is_empty()
     );
 
@@ -289,40 +303,26 @@ fn expired_rejected_and_retired_rules_are_excluded_from_active_runs() {
         .unwrap();
     assert_eq!(retired.state, ProposedRuleState::Retired);
     assert!(
-        f.core
-            .active_project_rules_for_run(&f.project_a, &["src/api/routes.rs"], T0_MS + 6_000)
-            .unwrap()
+        f.active(&f.project_a, &["src/api/routes.rs"], T0_MS + 6_000)
             .is_empty()
     );
 
-    let p2 = f
-        .core
-        .propose_project_rule_from_correction(req(
-            &f.project_a,
-            "src/ui/**",
-            "Avoid inline styles in toolbar buttons.",
-        ))
-        .unwrap();
+    let p2 = f.propose(
+        &f.project_a,
+        "src/ui/**",
+        "Avoid inline styles in toolbar buttons.",
+    );
     let rejected = f
         .core
         .reject_proposed_rule(&p2.id, "bob", Some("Too narrow"), p2.rev, T0_MS + 2_000)
         .unwrap();
     assert_eq!(rejected.state, ProposedRuleState::Rejected);
     assert!(
-        f.core
-            .active_project_rules_for_run(&f.project_a, &["src/ui/bar.tsx"], T0_MS + 3_000)
-            .unwrap()
+        f.active(&f.project_a, &["src/ui/bar.tsx"], T0_MS + 3_000)
             .is_empty()
     );
 
-    let p3 = f
-        .core
-        .propose_project_rule_from_correction(req(
-            &f.project_a,
-            "src/db/**",
-            "Use parameterized queries.",
-        ))
-        .unwrap();
+    let p3 = f.propose(&f.project_a, "src/db/**", "Use parameterized queries.");
     assert!(matches!(
         f.core
             .approve_proposed_rule(&p3.id, "alice", p3.rev, p3.expires_at_ms),
@@ -438,4 +438,146 @@ fn overlapping_rule_conflict_requires_explicit_resolution_and_checks_rev() {
         .unwrap();
     assert_eq!(keep.existing.state, ProposedRuleState::Approved);
     assert_eq!(keep.proposed.state, ProposedRuleState::Rejected);
+    assert_eq!(f.db_status(&keep.proposed.id), MemoryStatus::Stale);
+    assert_eq!(f.db_status(&outcome.existing.id), MemoryStatus::Stale);
+}
+
+#[test]
+fn memory_api_cannot_see_spoof_or_tamper_with_rule_proposals() {
+    let f = fixture();
+    let prop = f
+        .core
+        .propose_project_rule_from_correction(req(
+            &f.project_a,
+            "src/*.rs",
+            "Document public functions in src root.",
+        ))
+        .unwrap();
+
+    // Ordinary list_memories & counts exclude rule proposals
+    let listed = f.core.list_memories(MemoryFilter::default()).unwrap();
+    assert_eq!(listed.total_count, 0);
+    assert_eq!(listed.pending_count, 0);
+    assert!(listed.entries.is_empty());
+
+    // Spoofing reserved saved_by (case-insensitively) via create_memory is rejected
+    for spoofed in [RULE_PROPOSAL_SAVED_BY, "CREW-RULE-PROPOSAL"] {
+        assert!(matches!(
+            f.core.create_memory(&CreateMemoryInput {
+                title: "Spoof".into(),
+                lesson: "Spoofed rule".into(),
+                why: None,
+                scope: MemoryScope::Project,
+                project_id: Some(f.project_a.clone()),
+                saved_by: Some(spoofed.into()),
+            }),
+            Err(CoreError::Invalid(_))
+        ));
+    }
+
+    // Ordinary memory endpoints cannot read, update, approve, forget, or discard a rule proposal
+    assert!(matches!(
+        f.core.get_memory(&prop.id),
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(matches!(
+        f.core.update_memory(
+            &prop.id,
+            &UpdateMemoryInput {
+                title: None,
+                lesson: Some("Tampered".into()),
+                why: None,
+            }
+        ),
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(matches!(
+        f.core.approve_memory(&prop.id),
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(matches!(
+        f.core.forget_memory(&prop.id),
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(matches!(
+        f.core.discard_memory(&prop.id),
+        Err(CoreError::NotFound(_))
+    ));
+}
+
+#[test]
+fn glob_scope_matching_and_stale_rev_on_reject_retire_and_conflict() {
+    let f = fixture();
+    let rs = f.propose(
+        &f.project_a,
+        "src/*.rs",
+        "Keep top-level Rust files concise.",
+    );
+    let ts = f.propose(&f.project_a, "src/*.ts", "Keep top-level TS files concise.");
+
+    let rs_active = f
+        .core
+        .approve_proposed_rule(&rs.id, "alice", rs.rev, T0_MS + 1_000)
+        .unwrap();
+    let _ts_active = f
+        .core
+        .approve_proposed_rule(&ts.id, "alice", ts.rev, T0_MS + 1_000)
+        .unwrap();
+
+    let hit = f.active(&f.project_a, &["src/lib.rs"], T0_MS + 2_000);
+    assert_eq!(hit.len(), 1);
+    assert_eq!(hit[0].rule_id, rs_active.id);
+    assert!(
+        f.active(&f.project_a, &["src/sub/lib.rs"], T0_MS + 2_000)
+            .is_empty()
+    );
+
+    assert!(matches!(
+        f.core
+            .retire_proposed_rule(&rs_active.id, "bob", None, rs_active.rev - 1, T0_MS + 3_000),
+        Err(CoreError::Refused {
+            code: RULE_STALE_CODE,
+            ..
+        })
+    ));
+    let pending = f.propose(
+        &f.project_a,
+        "src/lib.rs",
+        "Overlapping rule for src/lib.rs.",
+    );
+    assert!(matches!(
+        f.core
+            .reject_proposed_rule(&pending.id, "bob", None, pending.rev + 1, T0_MS + 3_000),
+        Err(CoreError::Refused {
+            code: RULE_STALE_CODE,
+            ..
+        })
+    ));
+    assert!(matches!(
+        f.core.resolve_rule_conflict(ResolveRuleConflictRequest {
+            proposed_rule_id: pending.id.clone(),
+            proposed_seen_rev: pending.rev + 1,
+            existing_rule_id: rs_active.id.clone(),
+            existing_seen_rev: rs_active.rev,
+            decision: RuleConflictResolution::KeepExisting,
+            reviewer: "bob".into(),
+            now_ms: T0_MS + 3_000,
+        }),
+        Err(CoreError::Refused {
+            code: RULE_STALE_CODE,
+            ..
+        })
+    ));
+
+    // Reject & retire both set SQLite memories.status = Stale
+    let rej = f
+        .core
+        .reject_proposed_rule(&pending.id, "bob", None, pending.rev, T0_MS + 3_000)
+        .unwrap();
+    let ret = f
+        .core
+        .retire_proposed_rule(&rs_active.id, "bob", None, rs_active.rev, T0_MS + 3_000)
+        .unwrap();
+    assert_eq!(f.db_status(&rej.id), MemoryStatus::Stale);
+    assert_eq!(f.db_status(&ret.id), MemoryStatus::Stale);
 }

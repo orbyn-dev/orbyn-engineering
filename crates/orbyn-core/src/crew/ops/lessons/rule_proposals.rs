@@ -1,12 +1,10 @@
 //! Reviewable project-scoped rule proposals from verified failures and human corrections (#4448).
 //!
-//! Persists in the existing project-scoped `memories` table (zero new SQLite migrations). Rules
-//! are strictly project-scoped, never global, never grant tool authority, never bypass approvals
-//! or hard protections, and never touch the shared skills library. Proposals start in
-//! `ProposedRuleState::PendingReview` and only become active after explicit human approval (with
-//! optimistic `rev` checking and explicit conflict resolution) and before `expires_at_ms`.
+//! Persists in the existing project-scoped `memories` table (zero new SQLite migrations) under
+//! the reserved `RULE_PROPOSAL_SAVED_BY` marker, isolated from ordinary Memory routes and counts.
+//! Every transition and conflict resolution executes atomically in one immediate SQLite transaction.
 
-use orbyn_contracts::{MemoryEntry, MemoryScope, MemoryStatus};
+use orbyn_contracts::MemoryStatus;
 use serde::{Deserialize, Serialize};
 
 pub use super::rule_proposals_guard::{
@@ -15,17 +13,17 @@ pub use super::rule_proposals_guard::{
     SCOPE_PATTERN_MAX, check_authority_escalation, format_active_project_rules_block,
 };
 use super::rule_proposals_guard::{
-    clean_required, clean_rule_text, conflict_error, ensure_rev, normalize_scope_pattern,
+    ID_FIELD_MAX, RuleProposalMeta, clean_required, clean_rule_text, conflict_error, decode_meta,
+    decode_proposal, encode_meta, ensure_rev, normalize_scope_pattern, overlapping_active_ids,
     refuse_secret_rule_text, refused, rule_fingerprint, rule_title, scope_matches_any,
-    scopes_overlap,
+    scopes_overlap, validate_proposal_invariants,
 };
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::store::{MemoryFilter, NewMemory};
+pub use crate::store::RULE_PROPOSAL_SAVED_BY;
+use crate::store::RuleConflictDbUpdate;
 use crate::util::unix_now;
 
-pub const RULE_PROPOSAL_SAVED_BY: &str = "crew-rule-proposal";
-const ID_FIELD_MAX: usize = 160;
 const NOTE_MAX: usize = 240;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,40 +105,6 @@ pub struct ActiveProjectRule {
     pub rev: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct RuleProposalMeta {
-    schema_version: u8,
-    rev: u32,
-    state: ProposedRuleState,
-    scope_pattern: String,
-    fingerprint: String,
-    source_failure_id: String,
-    source_evidence_ref: String,
-    human_correction_id: String,
-    created_at_ms: i64,
-    expires_at_ms: i64,
-    reviewed_by: Option<String>,
-    reviewed_at_ms: Option<i64>,
-    superseded_by: Option<String>,
-    resolution_note: Option<String>,
-}
-
-impl RuleProposalMeta {
-    fn apply_review(
-        &mut self,
-        next: ProposedRuleState,
-        reviewer: String,
-        now_ms: i64,
-        note: Option<String>,
-    ) {
-        self.rev = self.rev.saturating_add(1);
-        self.state = next;
-        self.reviewed_by = Some(reviewer);
-        self.reviewed_at_ms = Some(now_ms);
-        self.resolution_note = note;
-    }
-}
-
 impl Core {
     /// Proposes a reviewable project rule from a verified failure + human correction.
     /// Starts strictly in `ProposedRuleState::PendingReview`.
@@ -175,17 +139,6 @@ impl Core {
                 "expires_at_ms must be a future timestamp in epoch milliseconds.".into(),
             ));
         }
-        for s in [
-            &source_failure_id,
-            &source_evidence_ref,
-            &human_correction_id,
-            &scope_pattern,
-            &rule_text,
-        ] {
-            refuse_secret_rule_text(s)?;
-        }
-        check_authority_escalation(&scope_pattern)?;
-        check_authority_escalation(&rule_text)?;
 
         let meta = RuleProposalMeta {
             schema_version: 1,
@@ -203,21 +156,20 @@ impl Core {
             superseded_by: None,
             resolution_note: None,
         };
-        let entry = self.store.create_memory(NewMemory {
-            title: rule_title(&scope_pattern),
-            lesson: rule_text,
-            why: encode_meta(&meta)?,
-            scope: MemoryScope::Project,
-            project_id: Some(project_id),
-            saved_by: RULE_PROPOSAL_SAVED_BY.to_owned(),
-            status: MemoryStatus::Pending,
-        })?;
+        validate_proposal_invariants(&project_id, &rule_text, &meta)?;
+
+        let entry = self.store.create_rule_proposal_memory(
+            &project_id,
+            &rule_title(&scope_pattern),
+            &rule_text,
+            &encode_meta(&meta)?,
+        )?;
         decode_proposal(&entry)
     }
 
     pub fn project_rule_proposal(&self, rule_id: &str) -> Result<ProjectRuleProposal> {
         self.crew_preview_only()?;
-        decode_proposal(&self.store.get_memory(rule_id)?)
+        decode_proposal(&self.store.get_rule_proposal_memory(rule_id)?)
     }
 
     pub fn list_project_rule_proposals(
@@ -227,9 +179,15 @@ impl Core {
         self.crew_preview_only()?;
         let project_id = clean_required("project_id", project_id, ID_FIELD_MAX)?;
         self.store.project(&project_id)?;
-        self.project_rule_proposals_raw(&project_id)
+        Ok(self
+            .store
+            .list_rule_proposal_memories(&project_id)?
+            .into_iter()
+            .filter_map(|e| decode_proposal(&e).ok())
+            .collect())
     }
 
+    /// Atomically approves a pending rule proposal in one immediate SQLite transaction.
     pub fn approve_proposed_rule(
         &self,
         rule_id: &str,
@@ -241,35 +199,42 @@ impl Core {
         let reviewer = clean_required("reviewer", reviewer, NOTE_MAX)?;
         refuse_secret_rule_text(&reviewer)?;
 
-        let entry = self.store.get_memory(rule_id)?;
-        let (mut meta, project_id) = decode_meta(&entry)?;
-        ensure_rev(meta.rev, seen_rev)?;
-        if meta.state != ProposedRuleState::PendingReview {
-            return Err(refused(
-                RULE_NOT_PENDING_CODE,
-                "Only a pending rule proposal can be approved.",
-            ));
-        }
-        if now_ms >= meta.expires_at_ms {
-            return Err(refused(
-                RULE_EXPIRED_CODE,
-                "Cannot approve an expired rule proposal.",
-            ));
-        }
-        refuse_secret_rule_text(&entry.lesson)?;
-        check_authority_escalation(&entry.lesson)?;
+        let updated = self.store.transition_rule_proposal_memory(
+            rule_id,
+            "crew.rule_proposal.approved",
+            MemoryStatus::Approved,
+            |entry, project_rows| {
+                let (mut meta, project_id) = decode_meta(entry)?;
+                ensure_rev(meta.rev, seen_rev)?;
+                if meta.state != ProposedRuleState::PendingReview
+                    || entry.status != MemoryStatus::Pending
+                {
+                    return Err(refused(
+                        RULE_NOT_PENDING_CODE,
+                        "Only a pending rule proposal can be approved.",
+                    ));
+                }
+                if now_ms >= meta.expires_at_ms {
+                    return Err(refused(
+                        RULE_EXPIRED_CODE,
+                        "Cannot approve an expired rule proposal.",
+                    ));
+                }
+                validate_proposal_invariants(&project_id, &entry.lesson, &meta)?;
 
-        let conflicts =
-            self.overlapping_active_rule_ids(&project_id, &meta, now_ms, Some(rule_id))?;
-        if !conflicts.is_empty() {
-            return Err(conflict_error(&conflicts));
-        }
+                let conflicts = overlapping_active_ids(project_rows, &meta, now_ms, Some(rule_id));
+                if !conflicts.is_empty() {
+                    return Err(conflict_error(&conflicts));
+                }
 
-        meta.apply_review(ProposedRuleState::Approved, reviewer, now_ms, None);
-        self.persist_meta(rule_id, &meta)?;
-        decode_proposal(&self.store.approve_memory(rule_id)?)
+                meta.apply_review(ProposedRuleState::Approved, reviewer, now_ms, None);
+                encode_meta(&meta)
+            },
+        )?;
+        decode_proposal(&updated)
     }
 
+    /// Atomically rejects a pending rule proposal (`status = 'stale'`).
     pub fn reject_proposed_rule(
         &self,
         rule_id: &str,
@@ -278,19 +243,22 @@ impl Core {
         seen_rev: u32,
         now_ms: i64,
     ) -> Result<ProjectRuleProposal> {
-        self.transition_rule_state(
+        self.transition_to_stale(
             rule_id,
             reviewer,
             reason,
             seen_rev,
             now_ms,
             ProposedRuleState::PendingReview,
+            MemoryStatus::Pending,
             ProposedRuleState::Rejected,
+            "crew.rule_proposal.rejected",
             RULE_NOT_PENDING_CODE,
             "Only a pending rule proposal can be rejected.",
         )
     }
 
+    /// Atomically retires an approved project rule (`status = 'stale'`).
     pub fn retire_proposed_rule(
         &self,
         rule_id: &str,
@@ -299,19 +267,23 @@ impl Core {
         seen_rev: u32,
         now_ms: i64,
     ) -> Result<ProjectRuleProposal> {
-        self.transition_rule_state(
+        self.transition_to_stale(
             rule_id,
             reviewer,
             reason,
             seen_rev,
             now_ms,
             ProposedRuleState::Approved,
+            MemoryStatus::Approved,
             ProposedRuleState::Retired,
+            "crew.rule_proposal.retired",
             RULE_NOT_APPROVED_CODE,
             "Only an approved project rule can be retired.",
         )
     }
 
+    /// Atomically resolves a conflict between an overlapping pending proposal and an active rule
+    /// inside a single immediate SQLite transaction.
     pub fn resolve_rule_conflict(
         &self,
         req: ResolveRuleConflictRequest,
@@ -320,109 +292,123 @@ impl Core {
         let reviewer = clean_required("reviewer", &req.reviewer, NOTE_MAX)?;
         refuse_secret_rule_text(&reviewer)?;
 
-        let existing_entry = self.store.get_memory(&req.existing_rule_id)?;
-        let proposed_entry = self.store.get_memory(&req.proposed_rule_id)?;
-        let (mut existing_meta, existing_project) = decode_meta(&existing_entry)?;
-        let (mut proposed_meta, proposed_project) = decode_meta(&proposed_entry)?;
+        let (existing_updated, proposed_updated) =
+            self.store.resolve_rule_proposal_conflict_memory(
+                &req.existing_rule_id,
+                &req.proposed_rule_id,
+                |existing_entry, proposed_entry, project_rows| {
+                    let (mut existing_meta, _) = decode_meta(existing_entry)?;
+                    let (mut proposed_meta, proposed_project) = decode_meta(proposed_entry)?;
 
-        if existing_project != proposed_project {
-            return Err(CoreError::Invalid(
-                "Cannot resolve a conflict across different projects.".into(),
-            ));
-        }
-        ensure_rev(existing_meta.rev, req.existing_seen_rev)?;
-        ensure_rev(proposed_meta.rev, req.proposed_seen_rev)?;
-        if existing_meta.state != ProposedRuleState::Approved
-            || req.now_ms >= existing_meta.expires_at_ms
-        {
-            return Err(refused(
-                RULE_NOT_APPROVED_CODE,
-                "Existing rule is not currently active.",
-            ));
-        }
-        if proposed_meta.state != ProposedRuleState::PendingReview {
-            return Err(refused(
-                RULE_NOT_PENDING_CODE,
-                "Proposed rule is not pending review.",
-            ));
-        }
-        if req.now_ms >= proposed_meta.expires_at_ms {
-            return Err(refused(
-                RULE_EXPIRED_CODE,
-                "Cannot resolve conflict for an expired rule proposal.",
-            ));
-        }
-        if existing_meta.fingerprint != proposed_meta.fingerprint
-            && !scopes_overlap(&existing_meta.scope_pattern, &proposed_meta.scope_pattern)
-        {
-            return Err(CoreError::Invalid(
-                "Rules do not overlap in scope or fingerprint.".into(),
-            ));
-        }
+                    ensure_rev(existing_meta.rev, req.existing_seen_rev)?;
+                    ensure_rev(proposed_meta.rev, req.proposed_seen_rev)?;
+                    if existing_meta.state != ProposedRuleState::Approved
+                        || existing_entry.status != MemoryStatus::Approved
+                        || req.now_ms >= existing_meta.expires_at_ms
+                    {
+                        return Err(refused(
+                            RULE_NOT_APPROVED_CODE,
+                            "Existing rule is not currently active.",
+                        ));
+                    }
+                    if proposed_meta.state != ProposedRuleState::PendingReview
+                        || proposed_entry.status != MemoryStatus::Pending
+                    {
+                        return Err(refused(
+                            RULE_NOT_PENDING_CODE,
+                            "Proposed rule is not pending review.",
+                        ));
+                    }
+                    if req.now_ms >= proposed_meta.expires_at_ms {
+                        return Err(refused(
+                            RULE_EXPIRED_CODE,
+                            "Cannot resolve conflict for an expired rule proposal.",
+                        ));
+                    }
+                    if existing_meta.fingerprint != proposed_meta.fingerprint
+                        && !scopes_overlap(
+                            &existing_meta.scope_pattern,
+                            &proposed_meta.scope_pattern,
+                        )
+                    {
+                        return Err(CoreError::Invalid(
+                            "Rules do not overlap in scope or fingerprint.".into(),
+                        ));
+                    }
 
-        match req.decision {
-            RuleConflictResolution::SupersedeExisting => {
-                refuse_secret_rule_text(&proposed_entry.lesson)?;
-                check_authority_escalation(&proposed_entry.lesson)?;
-                let remaining: Vec<String> = self
-                    .overlapping_active_rule_ids(
-                        &proposed_project,
-                        &proposed_meta,
-                        req.now_ms,
-                        Some(&req.proposed_rule_id),
-                    )?
-                    .into_iter()
-                    .filter(|id| id != &req.existing_rule_id)
-                    .collect();
-                if !remaining.is_empty() {
-                    return Err(conflict_error(&remaining));
-                }
+                    match req.decision {
+                        RuleConflictResolution::SupersedeExisting => {
+                            validate_proposal_invariants(
+                                &proposed_project,
+                                &proposed_entry.lesson,
+                                &proposed_meta,
+                            )?;
+                            let remaining: Vec<String> = overlapping_active_ids(
+                                project_rows,
+                                &proposed_meta,
+                                req.now_ms,
+                                Some(&req.proposed_rule_id),
+                            )
+                            .into_iter()
+                            .filter(|id| id != &req.existing_rule_id)
+                            .collect();
+                            if !remaining.is_empty() {
+                                return Err(conflict_error(&remaining));
+                            }
 
-                existing_meta.apply_review(
-                    ProposedRuleState::Retired,
-                    reviewer.clone(),
-                    req.now_ms,
-                    Some(format!("Superseded by {}", req.proposed_rule_id)),
-                );
-                existing_meta.superseded_by = Some(req.proposed_rule_id.clone());
-                let existing_updated = self.persist_meta(&req.existing_rule_id, &existing_meta)?;
+                            existing_meta.apply_review(
+                                ProposedRuleState::Retired,
+                                reviewer.clone(),
+                                req.now_ms,
+                                Some(format!("Superseded by {}", req.proposed_rule_id)),
+                            );
+                            existing_meta.superseded_by = Some(req.proposed_rule_id.clone());
 
-                proposed_meta.apply_review(
-                    ProposedRuleState::Approved,
-                    reviewer,
-                    req.now_ms,
-                    Some(format!("Superseded {}", req.existing_rule_id)),
-                );
-                self.persist_meta(&req.proposed_rule_id, &proposed_meta)?;
-                let proposed_approved = self.store.approve_memory(&req.proposed_rule_id)?;
-                Ok(RuleConflictOutcome {
-                    existing: decode_proposal(&existing_updated)?,
-                    proposed: decode_proposal(&proposed_approved)?,
-                })
-            }
-            RuleConflictResolution::KeepExisting | RuleConflictResolution::RejectNew => {
-                let verb = if req.decision == RuleConflictResolution::KeepExisting {
-                    "Kept existing rule"
-                } else {
-                    "Rejected conflicting rule in favor of"
-                };
-                proposed_meta.apply_review(
-                    ProposedRuleState::Rejected,
-                    reviewer,
-                    req.now_ms,
-                    Some(format!("{verb} {}", req.existing_rule_id)),
-                );
-                let proposed_updated = self.persist_meta(&req.proposed_rule_id, &proposed_meta)?;
-                Ok(RuleConflictOutcome {
-                    existing: decode_proposal(&existing_entry)?,
-                    proposed: decode_proposal(&proposed_updated)?,
-                })
-            }
-        }
+                            proposed_meta.apply_review(
+                                ProposedRuleState::Approved,
+                                reviewer,
+                                req.now_ms,
+                                Some(format!("Superseded {}", req.existing_rule_id)),
+                            );
+                            Ok(RuleConflictDbUpdate {
+                                existing_update: Some((
+                                    encode_meta(&existing_meta)?,
+                                    MemoryStatus::Stale,
+                                )),
+                                proposed_why: encode_meta(&proposed_meta)?,
+                                proposed_status: MemoryStatus::Approved,
+                            })
+                        }
+                        RuleConflictResolution::KeepExisting
+                        | RuleConflictResolution::RejectNew => {
+                            let verb = if req.decision == RuleConflictResolution::KeepExisting {
+                                "Kept existing rule"
+                            } else {
+                                "Rejected conflicting rule in favor of"
+                            };
+                            proposed_meta.apply_review(
+                                ProposedRuleState::Rejected,
+                                reviewer,
+                                req.now_ms,
+                                Some(format!("{verb} {}", req.existing_rule_id)),
+                            );
+                            Ok(RuleConflictDbUpdate {
+                                existing_update: None,
+                                proposed_why: encode_meta(&proposed_meta)?,
+                                proposed_status: MemoryStatus::Stale,
+                            })
+                        }
+                    }
+                },
+            )?;
+        Ok(RuleConflictOutcome {
+            existing: decode_proposal(&existing_updated)?,
+            proposed: decode_proposal(&proposed_updated)?,
+        })
     }
 
     /// Returns ONLY approved, non-expired rules belonging strictly to `project_id` matching
-    /// `scope_paths`, with provenance attribution (`rule_id`, `source_failure_id`, `human_correction_id`).
+    /// `scope_paths`, with full-field re-validation and provenance attribution.
     pub fn active_project_rules_for_run(
         &self,
         project_id: &str,
@@ -433,48 +419,49 @@ impl Core {
         let project_id = clean_required("project_id", project_id, ID_FIELD_MAX)?;
         self.store.project(&project_id)?;
 
-        let entries = self.rule_entries(&project_id)?;
         let mut active = Vec::new();
-        for entry in entries {
+        for entry in self.store.list_rule_proposal_memories(&project_id)? {
             if entry.status != MemoryStatus::Approved {
                 continue;
             }
-            let Ok(p) = decode_proposal(&entry) else {
+            let Ok((meta, entry_project)) = decode_meta(&entry) else {
                 continue;
             };
-            if p.state != ProposedRuleState::Approved
-                || now_ms >= p.expires_at_ms
-                || refuse_secret_rule_text(&p.rule_text).is_err()
-                || check_authority_escalation(&p.rule_text).is_err()
-                || !scope_matches_any(&p.scope_pattern, scope_paths)
+            if entry_project != project_id
+                || meta.state != ProposedRuleState::Approved
+                || now_ms >= meta.expires_at_ms
+                || validate_proposal_invariants(&entry_project, &entry.lesson, &meta).is_err()
+                || !scope_matches_any(&meta.scope_pattern, scope_paths)
             {
                 continue;
             }
             active.push(ActiveProjectRule {
-                rule_id: p.id,
-                project_id: p.project_id,
-                scope_pattern: p.scope_pattern,
-                rule_text: p.rule_text,
-                source_failure_id: p.source_failure_id,
-                source_evidence_ref: p.source_evidence_ref,
-                human_correction_id: p.human_correction_id,
-                expires_at_ms: p.expires_at_ms,
-                rev: p.rev,
+                rule_id: entry.id,
+                project_id: entry_project,
+                scope_pattern: meta.scope_pattern,
+                rule_text: entry.lesson,
+                source_failure_id: meta.source_failure_id,
+                source_evidence_ref: meta.source_evidence_ref,
+                human_correction_id: meta.human_correction_id,
+                expires_at_ms: meta.expires_at_ms,
+                rev: meta.rev,
             });
         }
         Ok(active)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn transition_rule_state(
+    fn transition_to_stale(
         &self,
         rule_id: &str,
         reviewer: &str,
         reason: Option<&str>,
         seen_rev: u32,
         now_ms: i64,
-        expected: ProposedRuleState,
-        next: ProposedRuleState,
+        expected_state: ProposedRuleState,
+        expected_status: MemoryStatus,
+        next_state: ProposedRuleState,
+        audit_action: &str,
         wrong_state_code: &'static str,
         wrong_state_msg: &str,
     ) -> Result<ProjectRuleProposal> {
@@ -490,102 +477,20 @@ impl Core {
             refuse_secret_rule_text(text)?;
         }
 
-        let entry = self.store.get_memory(rule_id)?;
-        let (mut meta, _) = decode_meta(&entry)?;
-        ensure_rev(meta.rev, seen_rev)?;
-        if meta.state != expected {
-            return Err(refused(wrong_state_code, wrong_state_msg));
-        }
-        meta.apply_review(next, reviewer, now_ms, note);
-        decode_proposal(&self.persist_meta(rule_id, &meta)?)
+        let updated = self.store.transition_rule_proposal_memory(
+            rule_id,
+            audit_action,
+            MemoryStatus::Stale,
+            |entry, _| {
+                let (mut meta, _) = decode_meta(entry)?;
+                ensure_rev(meta.rev, seen_rev)?;
+                if meta.state != expected_state || entry.status != expected_status {
+                    return Err(refused(wrong_state_code, wrong_state_msg));
+                }
+                meta.apply_review(next_state, reviewer, now_ms, note);
+                encode_meta(&meta)
+            },
+        )?;
+        decode_proposal(&updated)
     }
-
-    fn persist_meta(&self, rule_id: &str, meta: &RuleProposalMeta) -> Result<MemoryEntry> {
-        self.store
-            .update_memory(rule_id, None, None, Some(&encode_meta(meta)?))
-    }
-
-    fn rule_entries(&self, project_id: &str) -> Result<Vec<MemoryEntry>> {
-        let (entries, _, _) = self.store.list_memories(&MemoryFilter {
-            scope: Some(MemoryScope::Project),
-            project_id: Some(project_id.to_owned()),
-            saved_by: Some(RULE_PROPOSAL_SAVED_BY.to_owned()),
-            q: None,
-        })?;
-        Ok(entries
-            .into_iter()
-            .filter(|e| {
-                e.scope == MemoryScope::Project && e.project_id.as_deref() == Some(project_id)
-            })
-            .collect())
-    }
-
-    fn project_rule_proposals_raw(&self, project_id: &str) -> Result<Vec<ProjectRuleProposal>> {
-        self.rule_entries(project_id)?
-            .into_iter()
-            .map(|e| decode_proposal(&e))
-            .collect()
-    }
-
-    fn overlapping_active_rule_ids(
-        &self,
-        project_id: &str,
-        meta: &RuleProposalMeta,
-        now_ms: i64,
-        exclude_id: Option<&str>,
-    ) -> Result<Vec<String>> {
-        let mut conflicts: Vec<String> = self
-            .project_rule_proposals_raw(project_id)?
-            .into_iter()
-            .filter(|r| Some(r.id.as_str()) != exclude_id)
-            .filter(|r| r.state == ProposedRuleState::Approved && now_ms < r.expires_at_ms)
-            .filter(|r| {
-                r.fingerprint == meta.fingerprint
-                    || scopes_overlap(&r.scope_pattern, &meta.scope_pattern)
-            })
-            .map(|r| r.id)
-            .collect();
-        conflicts.sort();
-        Ok(conflicts)
-    }
-}
-
-fn encode_meta(meta: &RuleProposalMeta) -> Result<String> {
-    serde_json::to_string(meta)
-        .map_err(|err| CoreError::Internal(format!("encode rule proposal metadata: {err}")))
-}
-
-fn decode_meta(entry: &MemoryEntry) -> Result<(RuleProposalMeta, String)> {
-    if entry.saved_by != RULE_PROPOSAL_SAVED_BY || entry.scope != MemoryScope::Project {
-        return Err(CoreError::NotFound("project rule proposal".into()));
-    }
-    let project_id = entry
-        .project_id
-        .clone()
-        .ok_or_else(|| CoreError::Internal("project rule proposal missing project_id".into()))?;
-    let meta: RuleProposalMeta = serde_json::from_str(&entry.why)
-        .map_err(|err| CoreError::Internal(format!("corrupt rule proposal metadata: {err}")))?;
-    Ok((meta, project_id))
-}
-
-fn decode_proposal(entry: &MemoryEntry) -> Result<ProjectRuleProposal> {
-    let (meta, project_id) = decode_meta(entry)?;
-    Ok(ProjectRuleProposal {
-        id: entry.id.clone(),
-        project_id,
-        state: meta.state,
-        rev: meta.rev,
-        scope_pattern: meta.scope_pattern,
-        fingerprint: meta.fingerprint,
-        rule_text: entry.lesson.clone(),
-        source_failure_id: meta.source_failure_id,
-        source_evidence_ref: meta.source_evidence_ref,
-        human_correction_id: meta.human_correction_id,
-        created_at_ms: meta.created_at_ms,
-        expires_at_ms: meta.expires_at_ms,
-        reviewed_by: meta.reviewed_by,
-        reviewed_at_ms: meta.reviewed_at_ms,
-        superseded_by: meta.superseded_by,
-        resolution_note: meta.resolution_note,
-    })
 }
