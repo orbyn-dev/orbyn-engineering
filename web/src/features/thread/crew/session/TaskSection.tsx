@@ -1,6 +1,8 @@
+import { useRef } from "react";
 import type { CrewGoal } from "../../../../generated/CrewGoal";
 import type { SessionDeliverable } from "../../../../generated/SessionDeliverable";
 import type { SessionTask } from "../../../../generated/SessionTask";
+import { PARALLEL_UNIT_LABELS, classifyParallelState } from "../../../crew";
 import { TaskDeliverables } from "../deliverables/TaskDeliverables";
 import { taskDetailModel } from "./sessionNotices";
 import { durableProgressCopy, sessionDurableProgressOf } from "./progress/sessionProgress";
@@ -13,6 +15,17 @@ const TONE_DOT: Record<string, string> = {
   bad: "bad",
   muted: "muted",
 };
+
+function taskParallelState(task: SessionTask) {
+  const latest = [...task.attempts].reverse().find((a) => !a.superseded) ?? task.attempts[task.attempts.length - 1];
+  return classifyParallelState({
+    state: task.state,
+    waitingOnCount: task.blocked_by.length,
+    evidence: latest?.evidence,
+    superseded: Boolean(latest?.superseded),
+    verification: task.verification,
+  });
+}
 
 /** Shared-task rows in source order; expanding one shows its brief, ownership, attempts and verification reading. */
 export function TaskSection({
@@ -38,18 +51,39 @@ export function TaskSection({
   deliverables?: readonly SessionDeliverable[] | null;
   onRefresh: () => void;
 }) {
+  const listRef = useRef<HTMLDivElement>(null);
   return (
-    <div className="crew-sp-rows" role="list" aria-label="Shared tasks">
-      {rows.map((row) => {
+    <div ref={listRef} className="crew-sp-rows" role="list" aria-label="Shared tasks">
+      {rows.map((row, index) => {
         const open = expandedTaskId === row.task.id;
+        const unitState = taskParallelState(row.task);
         return (
-          <div key={row.task.id} role="listitem" className="crew-sp-task" data-task-id={row.task.id}>
+          <div key={row.task.id} role="listitem" className="crew-sp-task" data-task-id={row.task.id} data-worker-state={unitState}>
             <button
               type="button"
               className={"crew-sp-row" + (open ? " focus" : "")}
               aria-expanded={open}
               aria-label={row.title + " · " + row.detail + " · " + row.meta}
               onClick={() => onToggleTask(open ? null : row.task.id)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && open) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onToggleTask(null);
+                  return;
+                }
+                if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
+                const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>("button.crew-sp-row");
+                if (!buttons || buttons.length === 0) return;
+                event.preventDefault();
+                const next =
+                  event.key === "Home"
+                    ? 0
+                    : event.key === "End"
+                      ? buttons.length - 1
+                      : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+                buttons[next]?.focus();
+              }}
             >
               <span className={"crew-sp-dot " + (TONE_DOT[row.tone] ?? "muted")} aria-hidden="true" />
               <span className="crew-sp-main">
@@ -57,7 +91,7 @@ export function TaskSection({
                 <small>{row.detail}</small>
               </span>
               <span className="crew-sp-meta">
-                <span className={"crew-sp-pill " + (TONE_DOT[row.tone] ?? "muted")}>{row.meta}</span>
+                <span className={"crew-sp-pill " + (TONE_DOT[row.tone] ?? "muted")} data-parallel-state={unitState}>{row.meta}</span>
               </span>
             </button>
             {open ? (
@@ -70,6 +104,10 @@ export function TaskSection({
                 threadId={threadId}
                 deliverables={deliverables}
                 onRefresh={onRefresh}
+                onCollapse={() => {
+                  onToggleTask(null);
+                  listRef.current?.querySelectorAll<HTMLButtonElement>("button.crew-sp-row")[index]?.focus();
+                }}
               />
             ) : null}
           </div>
@@ -88,6 +126,7 @@ function TaskDetail({
   threadId,
   deliverables,
   onRefresh,
+  onCollapse,
 }: {
   task: SessionTask;
   tasks: readonly SessionTask[];
@@ -97,19 +136,39 @@ function TaskDetail({
   threadId: string;
   deliverables?: readonly SessionDeliverable[] | null;
   onRefresh: () => void;
+  onCollapse: () => void;
 }) {
   const detail = taskDetailModel(task, tasks, goal, goalAcceptance);
   const reading = detail.verification;
+  const unitState = taskParallelState(task);
+  const missingVerifiedEvidence = task.verification === "verified" && unitState !== "verified";
   const progress = sessionDurableProgressOf(task.progress);
   const progressCopy = progress ? durableProgressCopy(progress) : null;
   return (
-    <div className="crew-sp-task-detail" aria-label={"Shared task " + detail.title}>
+    <div
+      className="crew-sp-task-detail"
+      aria-label={"Shared task " + detail.title}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          onCollapse();
+        }
+      }}
+    >
       <div className="crew-sp-task-meta">
         <span className={"crew-sp-pill " + TONE_DOT[detail.stateTone]}>{detail.stateLabel}</span>
-        <span className={"crew-sp-pill " + TONE_DOT[reading.tone]}>{reading.label}</span>
+        <span className="crew-sp-pstate" data-parallel-state={unitState}>
+          {PARALLEL_UNIT_LABELS[unitState]}
+        </span>
+        {!missingVerifiedEvidence ? (
+          <span className={"crew-sp-pill " + TONE_DOT[reading.tone]}>{reading.label}</span>
+        ) : null}
         {detail.gitCandidate ? <span className="crew-sp-chip">Git candidate {detail.gitCandidate}</span> : null}
       </div>
-      {task.verification !== "verified" && task.verification !== "not_required" ? (
+      {missingVerifiedEvidence ? (
+        <p className="crew-sp-note" role="note">The task is complete, with no recorded evidence for the current candidate.</p>
+      ) : task.verification !== "verified" && task.verification !== "not_required" ? (
         <p className="crew-sp-note" role="note">{reading.detail}</p>
       ) : null}
       {progressCopy ? (

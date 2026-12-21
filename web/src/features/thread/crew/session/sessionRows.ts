@@ -4,6 +4,7 @@ import type { SessionPlanItem } from "../../../../generated/SessionPlanItem";
 import type { SessionTask } from "../../../../generated/SessionTask";
 import type { SessionWorker } from "../../../../generated/SessionWorker";
 import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
+import { hasRecordedEvidence } from "../../../crew";
 import { sessionDurableProgressOf, sessionStatsOf } from "./progress/sessionProgress";
 import type { SessionDurableProgress, SessionStatsView } from "./progress/sessionProgressTypes";
 import {
@@ -191,23 +192,29 @@ export function buildTaskRows(tasks: readonly SessionTask[]): TaskRow[] {
     const verification = verificationCopyOf(task.verification);
     switch (task.state) {
       case "completed": {
-        const meta = task.verification === "verified"
+        const verifiedWithEvidence =
+          task.verification === "verified" &&
+          Boolean(latestAttempt && !latestAttempt.superseded && hasRecordedEvidence(latestAttempt.evidence));
+        const meta = verifiedWithEvidence
           ? "Verified"
-          : task.verification === "not_required"
-            ? "Complete"
-            : task.verification === "unknown"
-              ? "Verification unknown"
-              : task.verification === "failed"
-                ? "Verification failed"
-                : task.verification === "stale"
-                  ? "Verification stale"
-                  : "Verification pending";
+          : task.verification === "verified"
+            ? "Unknown evidence"
+            : task.verification === "not_required"
+              ? "Complete"
+              : task.verification === "unknown"
+                ? "Verification unknown"
+                : task.verification === "failed"
+                  ? "Verification failed"
+                  : task.verification === "stale"
+                    ? "Verification stale"
+                    : "Verification pending";
+        const tone = task.verification === "verified" && !verifiedWithEvidence ? "muted" : verification.tone;
         const ended = shortClock(latestAttempt?.ended_at);
         return {
           task,
           title: task.title,
           meta,
-          tone: verification.tone,
+          tone,
           detail: `Complete${owner ? ` · ${owner}` : ""}${ended ? ` · ${ended}` : ""}`,
           blockedBy,
           completed: true,

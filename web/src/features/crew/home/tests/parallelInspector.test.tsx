@@ -1,0 +1,356 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Thread } from "../../../../api/types";
+import type { CrewGoal } from "../../../../generated/CrewGoal";
+import { useConnection } from "../../../../product/state/connection";
+import { useWorkspace } from "../../../../product/state/workspace";
+import * as channel from "../crewChannelApi";
+import { CrewGoalActivity } from "../CrewGoalActivity";
+import {
+  PARALLEL_UNIT_LABELS,
+  classifyParallelState,
+  hasRecordedEvidence,
+  summarizeGoalParallelism,
+} from "../goalOverlap";
+
+const thread: Thread = {
+  id: "t-parallel",
+  project_id: "p-app",
+  title: "Parallel inspector",
+  engine: "claude",
+  model: "opus",
+  cwd: "/r",
+  worktree: null,
+  skill_profile: null,
+  scratch: false,
+  active_run: null,
+  last_run_state: null,
+  created_at: "2026-12-13T10:39:00.000Z",
+  updated_at: "2026-12-13T10:42:00.000Z",
+  lifecycle: {
+    pinned_at: null,
+    archived_at: null,
+    settled_at: null,
+    snoozed_until: null,
+    unread: false,
+    auto_settle: null,
+    position: 0,
+    parent_thread_id: null,
+    relation: null,
+    permission_mode: "supervised",
+  },
+};
+
+function sixStateGoal(): CrewGoal {
+  return {
+    id: "goal-4286",
+    baseline_head: "a41c9e2".padEnd(40, "0"),
+    checks: ["vitest"],
+    state: "active",
+    created_at: "2026-12-13T10:39:00.000Z",
+    updated_at: "2026-12-13T10:42:00.000Z",
+    summary: "Parallel run active with 2 executing workers and a blocked reviewer.",
+    plan: {
+      objective: "Update notification preferences in parallel",
+      acceptance: "All checks pass with recorded evidence",
+      delivery: "pr",
+      steps: [
+        { id: "u2", kind: "work", title: "Edit settings", depends_on: [] },
+        { id: "u4", kind: "work", title: "Scan migration fixtures", depends_on: [] },
+        { id: "u5", kind: "review", title: "Review settings diff", depends_on: ["u2"] },
+        { id: "u6", kind: "work", title: "Update docs", depends_on: ["u5"] },
+        { id: "u7", kind: "check", title: "Run lint fixture", depends_on: [] },
+        { id: "u3", kind: "check", title: "Run QA suite", depends_on: [] },
+        { id: "u8", kind: "check", title: "Run perf probe", depends_on: [] },
+        { id: "u9", kind: "work", title: "Queued cleanup", depends_on: [] },
+      ],
+    },
+    attempts: [
+      {
+        task_id: "att-u2-1",
+        step_id: "u2",
+        bot_id: "builder-1",
+        bot_name: "Builder",
+        state: "interrupted",
+        queued_at: "2026-12-13T10:39:05.000Z",
+        started_at: "2026-12-13T10:39:10.000Z",
+        ended_at: "2026-12-13T10:39:30.000Z",
+        reason: "Interrupted by host restart.",
+      },
+      {
+        task_id: "att-u2-2",
+        step_id: "u2",
+        bot_id: "builder-1",
+        bot_name: "Builder",
+        state: "running",
+        queued_at: "2026-12-13T10:39:40.000Z",
+        started_at: "2026-12-13T10:39:46.000Z",
+        ended_at: null,
+        reason: "Editing src/settings.ts after restart recovery.",
+      },
+      {
+        task_id: "att-u4-1",
+        step_id: "u4",
+        bot_id: "researcher-1",
+        bot_name: "Researcher",
+        state: "running",
+        queued_at: "2026-12-13T10:40:00.000Z",
+        started_at: "2026-12-13T10:40:18.000Z",
+        ended_at: null,
+        reason: "Scanning migration fixtures.",
+      },
+      {
+        task_id: "att-u7-1",
+        step_id: "u7",
+        bot_id: "lint-1",
+        bot_name: "Lint",
+        state: "failed",
+        queued_at: "2026-12-13T10:39:10.000Z",
+        started_at: "2026-12-13T10:39:12.000Z",
+        ended_at: "2026-12-13T10:39:25.000Z",
+        reason: "Exit 1 · fixture schema mismatch.",
+      },
+      {
+        task_id: "att-u3-1",
+        step_id: "u3",
+        bot_id: "qa-1",
+        bot_name: "QA",
+        state: "succeeded",
+        queued_at: "2026-12-13T10:39:10.000Z",
+        started_at: "2026-12-13T10:39:15.000Z",
+        ended_at: "2026-12-13T10:39:45.000Z",
+        reason: "3 checks passed.",
+        evidence: "vitest: 3 passed, 0 failed @ a41c9e2",
+      },
+      {
+        task_id: "att-u8-1",
+        step_id: "u8",
+        bot_id: "perf-1",
+        bot_name: "Perf",
+        state: "succeeded",
+        queued_at: "2026-12-13T10:39:10.000Z",
+        started_at: "2026-12-13T10:39:15.000Z",
+        ended_at: "2026-12-13T10:39:40.000Z",
+        reason: "Telemetry stream interrupted.",
+        evidence: "",
+      },
+      {
+        task_id: "att-u9-1",
+        step_id: "u9",
+        bot_id: "docs-1",
+        bot_name: "Docs",
+        state: "queued",
+        queued_at: "2026-12-13T10:40:00.000Z",
+        started_at: null,
+        ended_at: null,
+        reason: "Queued for worker slot.",
+      },
+    ],
+  };
+}
+
+beforeEach(() => {
+  useWorkspace.setState({ threads: { [thread.id]: thread } });
+  useConnection.setState({ remote: false });
+  vi.spyOn(channel, "subscribeThreadChannel").mockReturnValue(() => {});
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe("Parallel run inspector (#4286)", () => {
+  it("strictly separates all 6 states and never returns Verified when evidence is missing, empty, or unknown", () => {
+    expect(hasRecordedEvidence(undefined)).toBe(false);
+    expect(hasRecordedEvidence(null)).toBe(false);
+    expect(hasRecordedEvidence("   ")).toBe(false);
+    expect(hasRecordedEvidence("unknown")).toBe(false);
+    expect(hasRecordedEvidence("none")).toBe(false);
+    expect(hasRecordedEvidence("3 checks passed")).toBe(true);
+
+    expect(classifyParallelState({ state: "queued", waitingOnCount: 0 })).toBe("queued");
+    expect(classifyParallelState({ state: "running" })).toBe("executing");
+    expect(classifyParallelState({ state: "queued", waitingOnCount: 1 })).toBe("waiting");
+    expect(classifyParallelState({ state: "failed" })).toBe("failed");
+    expect(classifyParallelState({ state: "succeeded", evidence: "3 checks passed" })).toBe("verified");
+    expect(classifyParallelState({ state: "succeeded", evidence: null })).toBe("unknown");
+    expect(classifyParallelState({ state: "succeeded", evidence: "" })).toBe("unknown");
+    expect(classifyParallelState({ state: "succeeded", evidence: "Unknown" })).toBe("unknown");
+    expect(classifyParallelState({ state: "succeeded", evidence: "ok", superseded: true })).toBe("unknown");
+
+    expect(PARALLEL_UNIT_LABELS).toEqual({
+      queued: "Queued",
+      executing: "Executing",
+      waiting: "Waiting",
+      failed: "Failed",
+      verified: "Verified",
+      unknown: "Unknown evidence",
+    });
+  });
+
+  it("computes actual overlap window timestamps, dependency chain, and recovery count while excluding queued time", () => {
+    const goal = sixStateGoal();
+    const nowMs = Date.parse("2026-12-13T10:42:00.000Z");
+    const summary = summarizeGoalParallelism(goal, nowMs);
+
+    expect(summary.mode).toBe("parallel");
+    // Builder resumed at 10:39:46, Researcher started at 10:40:18 -> overlap is 10:40:18 to 10:42:00 = 102s (1m 42s).
+    expect(summary.overlapMs).toBe(102_000);
+    expect(summary.overlapWindow).toEqual({
+      startIso: "2026-12-13T10:40:18.000Z",
+      endIso: "2026-12-13T10:42:00.000Z",
+      windowCount: 1,
+    });
+    expect(summary.activeExecutingCount).toBe(2);
+    expect(summary.waitingCount).toBe(2);
+    expect(summary.queuedCount).toBe(1);
+    expect(summary.recoveredCount).toBe(1);
+    expect(summary.stateCounts).toEqual({
+      executing: 2,
+      waiting: 2,
+      queued: 1,
+      failed: 1,
+      verified: 1,
+      unknown: 1,
+    });
+    expect(summary.dependencyChains).toEqual([
+      [
+        expect.objectContaining({ id: "u2", title: "Edit settings", state: "executing" }),
+        expect.objectContaining({ id: "u5", title: "Review settings diff", state: "waiting" }),
+        expect.objectContaining({ id: "u6", title: "Update docs", state: "waiting" }),
+      ],
+    ]);
+  });
+
+  it("renders all 6 states, overlap summary strip, dependency chain, stop scope, recovery details, and keyboard navigation", async () => {
+    const goal = sixStateGoal();
+    vi.spyOn(channel, "getThreadBots").mockResolvedValue({
+      thread_id: thread.id,
+      state: "dispatched",
+      bots: [],
+      goal,
+    });
+    const user = userEvent.setup();
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+
+    const strip = await screen.findByRole("status", { name: "Parallel run overlap and blocker summary" });
+    expect(strip).toHaveTextContent("2 executing in parallel");
+    expect(strip).toHaveTextContent("2 waiting");
+    expect(strip).toHaveTextContent("1 queued");
+    expect(strip).toHaveTextContent(/Overlap/);
+
+    // All 6 states rendered distinctly in the state breakdown strip.
+    const stateStrip = screen.getByRole("group", { name: "Parallel run unit states" });
+    for (const label of ["Queued", "Executing", "Waiting", "Failed", "Verified", "Unknown evidence"]) {
+      expect(stateStrip).toHaveTextContent(label);
+    }
+
+    // Dependency chain card shows u2 -> u5 -> u6.
+    const depChain = screen.getByLabelText("Dependency chain");
+    expect(depChain).toHaveTextContent("Edit settings");
+    expect(depChain).toHaveTextContent("Review settings diff");
+    expect(depChain).toHaveTextContent("Update docs");
+
+    // Task rows expose each of the 6 states distinctly and never mark empty-evidence Perf as Verified.
+    const perfRow = screen.getByRole("button", { name: /Run perf probe/ });
+    expect(perfRow).toHaveAttribute("data-worker-state", "unknown");
+    expect(perfRow).toHaveTextContent("Unknown evidence");
+    expect(perfRow).not.toHaveTextContent("Verified");
+
+    const qaRow = screen.getByRole("button", { name: /Run QA suite/ });
+    expect(qaRow).toHaveAttribute("data-worker-state", "verified");
+    expect(qaRow).toHaveTextContent("Verified");
+
+    // Restart recovery & interruption details preserved on u2.
+    const editRow = screen.getByRole("button", { name: /^Edit settings/ });
+    await user.click(editRow);
+    const details = screen.getByRole("region", { name: "Task evidence" });
+    expect(details).toHaveFocus();
+    expect(details).toHaveTextContent(/Restart recovery/);
+    expect(details).toHaveTextContent(/Interrupted · recorded changes and receipts are preserved/);
+
+    // Keyboard navigation: Escape back to row, End to last row, Home to first row, ArrowDown to second.
+    await user.keyboard("{Escape}");
+    expect(editRow).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(screen.getByRole("button", { name: /Queued cleanup/ })).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(editRow).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("button", { name: /Scan migration fixtures/ })).toHaveFocus();
+
+    // Explicit stop scope in confirmation dialog.
+    const stopBtn = screen.getByRole("button", { name: "Stop" });
+    expect(stopBtn).toHaveAttribute("data-stop-scope", "parallel-run");
+    await user.click(stopBtn);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/Stop scope: entire parallel run/)).toBeInTheDocument();
+  });
+
+  it("handles dependency cycles, missing depends_on IDs consistently, disjoint overlap windows, and retry vs restart copy", async () => {
+    const disjointAndCyclic: CrewGoal = {
+      ...sixStateGoal(),
+      state: "completed",
+      plan: {
+        objective: "Disjoint windows & cycle resilience",
+        acceptance: "Checks pass",
+        delivery: "patch",
+        steps: [
+          { id: "a", kind: "work", title: "Step A", depends_on: ["b", "missing-id"] },
+          { id: "b", kind: "work", title: "Step B", depends_on: ["a"] },
+          { id: "c", kind: "work", title: "Step C", depends_on: ["missing-only"] },
+        ],
+      },
+      attempts: [
+        // Window 1: 10:00:00–10:01:00
+        {
+          task_id: "w1-1", step_id: "a", bot_id: "b1", bot_name: "Builder 1", state: "failed",
+          queued_at: "2026-12-13T09:59:50.000Z", started_at: "2026-12-13T10:00:00.000Z", ended_at: "2026-12-13T10:01:00.000Z",
+          reason: "First attempt failed.",
+        },
+        {
+          task_id: "w2-1", step_id: "b", bot_id: "b2", bot_name: "Builder 2", state: "succeeded",
+          queued_at: "2026-12-13T09:59:50.000Z", started_at: "2026-12-13T10:00:00.000Z", ended_at: "2026-12-13T10:01:00.000Z",
+          reason: "Window 1 overlap.", evidence: "ok",
+        },
+        // Window 2: 10:05:00–10:06:00 (disjoint from window 1)
+        {
+          task_id: "w1-2", step_id: "a", bot_id: "b1", bot_name: "Builder 1", state: "succeeded",
+          queued_at: "2026-12-13T10:04:50.000Z", started_at: "2026-12-13T10:05:00.000Z", ended_at: "2026-12-13T10:06:00.000Z",
+          reason: "Retried and succeeded.", evidence: "ok",
+        },
+        {
+          task_id: "w2-2", step_id: "c", bot_id: "b2", bot_name: "Builder 2", state: "succeeded",
+          queued_at: "2026-12-13T10:04:50.000Z", started_at: "2026-12-13T10:05:00.000Z", ended_at: "2026-12-13T10:06:00.000Z",
+          reason: "Window 2 overlap.", evidence: "ok",
+        },
+      ],
+    };
+
+    const summary = summarizeGoalParallelism(disjointAndCyclic);
+    expect(summary.overlapMs).toBe(120_000);
+    expect(summary.overlapWindow).toEqual({
+      startIso: "2026-12-13T10:00:00.000Z",
+      endIso: "2026-12-13T10:06:00.000Z",
+      windowCount: 2,
+    });
+    // Pure cycle a <-> b is surfaced with a cycle node rather than silently dropped.
+    expect(summary.dependencyChains.some((chain) => chain.some((node) => node.cycle))).toBe(true);
+    // Missing depends_on ID on step C does not mark it waiting.
+    expect(summary.waitingCount).toBe(0);
+
+    vi.spyOn(channel, "getThreadBots").mockResolvedValue({
+      thread_id: thread.id,
+      state: "dispatched",
+      bots: [],
+      goal: disjointAndCyclic,
+    });
+    const user = userEvent.setup();
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    const strip = await screen.findByRole("status", { name: "Parallel run overlap and blocker summary" });
+    expect(strip).toHaveTextContent(/2 windows within/);
+    // Step A had a failed (not interrupted) prior attempt -> "Recovered after retry", not "Restart recovery".
+    await user.click(screen.getByRole("button", { name: /^Step A/ }));
+    const details = screen.getByRole("region", { name: "Task evidence" });
+    expect(details).toHaveTextContent("Recovered after retry");
+    expect(details).not.toHaveTextContent("Restart recovery");
+  });
+});

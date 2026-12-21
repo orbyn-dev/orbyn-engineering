@@ -171,7 +171,16 @@ function GoalPanel({ goal, threadId, update, refresh, stale }: {
             <Button small busy={saving} disabled={stale} onClick={() => void toggle()}>{paused ? "Resume" : "Pause"}</Button>
           )}
           {(open || planning) && !remote && (
-            <Button small disabled={saving} onClick={() => setConfirming(true)}>Stop</Button>
+            <Button
+              small
+              disabled={saving}
+              title="Stop entire parallel run"
+              aria-description="Stops all active workers and cancels queued tasks for this parallel run. Existing changes and receipts are kept."
+              data-stop-scope="parallel-run"
+              onClick={() => setConfirming(true)}
+            >
+              Stop
+            </Button>
           )}
           {retryable && !remote && (
             <Button small busy={saving} disabled={stale || !thread || Boolean(thread.active_run)} onClick={() => void restart()}>
@@ -200,7 +209,9 @@ function GoalPanel({ goal, threadId, update, refresh, stale }: {
           onClose={() => setConfirming(false)}
           onConfirm={async () => update(await controlCrewGoal(threadId, goal.id, "stop"))}
         >
-          <p>Stop work on “{goal.plan.objective}” and cancel its queued assignments. Existing changes are kept.</p>
+          <p data-stop-scope="parallel-run">
+            <strong>Stop scope: entire parallel run.</strong> Stop work on “{goal.plan.objective}” and cancel its queued assignments. To stop one worker only, open that worker’s conversation in the thread. Existing changes, checks and receipts are kept.
+          </p>
         </ConfirmDialog>
       )}
     </>
