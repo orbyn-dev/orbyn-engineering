@@ -178,6 +178,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (155, sql!("automations/scheduled_task_checkout.sql")),
     (156, sql!("automations/task_run_destination.sql")),
     (157, sql!("automations/scheduled_task_prerequisites.sql")),
+    (158, sql!("scm/forge_identity_rules.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -726,6 +727,5 @@ CREATE TABLE settings (
     value TEXT NOT NULL
 );
 "#;
-
 // Which account the zone's local record belongs to, isolating accounts on the same data folder.
 const ACCOUNT_OWNER: &str = "ALTER TABLE account_sync ADD COLUMN account TEXT;";

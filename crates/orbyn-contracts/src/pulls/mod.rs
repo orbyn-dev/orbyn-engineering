@@ -350,7 +350,9 @@ pub struct PullCandidate {
 }
 
 mod actions;
+mod forge_identity;
 mod guide;
 
 pub use actions::*;
+pub use forge_identity::*;
 pub use guide::*;

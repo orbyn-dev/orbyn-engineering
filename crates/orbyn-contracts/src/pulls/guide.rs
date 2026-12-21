@@ -117,6 +117,10 @@ pub struct ForgeStatus {
     pub signed_in: bool,
     pub enabled: bool,
     pub accounts: Vec<String>,
+    /// Signed-in accounts grouped with their host and active flag.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<super::ForgeHostAccount>>")]
+    pub host_accounts: Vec<super::ForgeHostAccount>,
     /// The login the CLI is signed in as; `None` when signed out or the forge has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
