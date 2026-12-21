@@ -68,27 +68,35 @@ function LiveGoal({ threadId }: { threadId: string }) {
     if (channel.thread_id !== threadId) throw new ApiFailure("channel_mismatch", "Couldn’t verify this goal’s thread.", 0);
     return { goal: channel.goal ?? null, bots: channel.bots };
   });
-  const { reload } = read;
+  const { reload, reloadNow } = read;
   const [disconnected, setDisconnected] = useState(false);
   const [liveBots, setLiveBots] = useState<readonly DelegatedBotSummary[] | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const lastSeqRef = useRef<number | null>(null);
+  const sseEpochRef = useRef(0);
   useEffect(() => {
     setLiveBots(null);
     setLastUpdatedAt(null);
     lastSeqRef.current = null;
+    sseEpochRef.current += 1;
   }, [threadId]);
+  useEffect(() => {
+    // Authoritative snapshot refresh supersedes transient SSE bot list.
+    if (read.data) setLiveBots(null);
+  }, [read.data]);
   useEffect(() => {
     // SSE carries the compact bot list. Coalesce updates and read the authoritative goal with its attempts.
     let refresh: number | undefined;
     const stop = subscribeThreadChannel(threadId, {
       onEvent: (event, _kind, seq) => {
+        if (event.thread_id !== threadId) return;
         const guarded = applyLiveChannelEvent(lastSeqRef.current, {
           ...event,
           seq: event.seq ?? seq,
         });
         if (!guarded.accepted || !guarded.event) return;
         lastSeqRef.current = guarded.nextSeq;
+        sseEpochRef.current += 1;
         setLiveBots(guarded.event.bots);
         setLastUpdatedAt(guarded.event.timestamp);
         setDisconnected(false);
@@ -98,13 +106,18 @@ function LiveGoal({ threadId }: { threadId: string }) {
           void reload();
         }, 250);
       },
+      onReset: () => {
+        setDisconnected(true);
+        lastSeqRef.current = null;
+        void reloadNow();
+      },
       onError: () => setDisconnected(true),
     });
     return () => {
       window.clearTimeout(refresh);
       stop();
     };
-  }, [threadId, reload]);
+  }, [threadId, reload, reloadNow]);
   const goal = read.data?.goal ?? null;
   const bots = liveBots ?? read.data?.bots ?? [];
   const stale = read.status === "error" || disconnected;
@@ -125,8 +138,11 @@ function LiveGoal({ threadId }: { threadId: string }) {
           bots={bots}
           lastUpdatedAt={lastUpdatedAt}
           threadId={threadId}
+          getSseEpoch={() => sseEpochRef.current}
           update={(next) => read.setData({ goal: next, bots: [...bots] })}
-          updateBots={(nextBots) => setLiveBots(nextBots)}
+          updateBots={(nextBots, expectedEpoch) => {
+            if (sseEpochRef.current === expectedEpoch) setLiveBots(nextBots);
+          }}
           refresh={read.reloadNow}
           stale={stale}
         />
@@ -142,13 +158,14 @@ function formatAcceptance(acceptance: string | readonly string[]): string {
 
 type GoalViewMode = "board" | "stages" | "timeline";
 
-function GoalPanel({ goal, bots, lastUpdatedAt, threadId, update, updateBots, refresh, stale }: {
+function GoalPanel({ goal, bots, lastUpdatedAt, threadId, getSseEpoch, update, updateBots, refresh, stale }: {
   goal: CrewGoal;
   bots: readonly DelegatedBotSummary[];
   lastUpdatedAt: string | null;
   threadId: string;
+  getSseEpoch: () => number;
   update: (next: CrewGoal) => void;
-  updateBots: (next: readonly DelegatedBotSummary[]) => void;
+  updateBots: (next: readonly DelegatedBotSummary[], expectedEpoch: number) => void;
   refresh: () => Promise<unknown>;
   stale: boolean;
 }) {
@@ -206,11 +223,13 @@ function GoalPanel({ goal, bots, lastUpdatedAt, threadId, update, updateBots, re
     }
   };
   const pauseWorker = async (botId: string) => {
+    if (saving || remote || stale) return;
+    const epoch = getSseEpoch();
     setSaving(true);
     setError(undefined);
     try {
       const next = await stopThreadBot(threadId, botId);
-      updateBots(next.bots);
+      updateBots(next.bots, epoch);
       if (next.goal) update(next.goal);
     } catch (failure) {
       setError(toFailure(failure).message);
@@ -227,10 +246,10 @@ function GoalPanel({ goal, bots, lastUpdatedAt, threadId, update, updateBots, re
         </div>
         <div className="cg-actions">
           <LinkButton small href={routeHref({ name: "thread", id: threadId })}>{open ? "Steer in chat" : "Open thread"}</LinkButton>
-          {open && !remote && (
+          {view !== "board" && open && !remote && (
             <Button small busy={saving} disabled={stale} onClick={() => void toggle()}>{paused ? "Resume" : "Pause"}</Button>
           )}
-          {canStop && (
+          {view !== "board" && canStop && (
             <Button
               small
               disabled={saving}

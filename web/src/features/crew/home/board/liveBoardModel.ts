@@ -217,14 +217,15 @@ function isSafeHttpUrl(raw: string): boolean {
 
 const URL_PATTERN = /https?:\/\/[^\s<>)"'`]+/g;
 
-export function extractDeepLinks(goal: CrewGoal, row: GoalRow): BoardDeepLink[] {
+export function extractDeepLinks(_goal: CrewGoal, row: GoalRow): BoardDeepLink[] {
   const seen = new Set<string>();
   const links: BoardDeepLink[] = [];
   const sources = [
+    row.step.title,
     row.latest?.evidence ?? "",
     row.latest?.reason ?? "",
     row.latest?.wait_reason ?? "",
-    goal.summary ?? "",
+    row.step.check?.commands.join(" ") ?? "",
   ];
 
   const pushLink = (kind: BoardDeepLink["kind"], label: string, href: string) => {
@@ -422,9 +423,29 @@ function formatOverlapWindow(startedAt?: string | null, endedAt?: string | null)
     d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   if (endedAt) {
     const end = new Date(endedAt);
-    if (Number.isFinite(end.getTime())) return `${fmt(start)}–${fmt(end)}`;
+    if (!Number.isFinite(end.getTime()) || end.getTime() < start.getTime()) return null;
+    return `${fmt(start)}–${fmt(end)}`;
   }
   return `Since ${fmt(start)}`;
+}
+
+function matchRowForBot(bot: DelegatedBotSummary, rows: readonly GoalRow[]): GoalRow | undefined {
+  const targetTaskIds = new Set(
+    [bot.active_task_id, bot.attempt_id].filter((id): id is string => Boolean(id)),
+  );
+  if (targetTaskIds.size > 0) {
+    const byTask = rows.find(
+      (row) =>
+        (row.latest && targetTaskIds.has(row.latest.task_id)) ||
+        row.attempts.some((attempt) => targetTaskIds.has(attempt.task_id)),
+    );
+    if (byTask) return byTask;
+  }
+  const botRows = rows.filter((row) => row.latest?.bot_id === bot.bot_id);
+  const runningRow = botRows.find(
+    (row) => row.latest?.state === "running" && !row.latest.superseded_at && !row.latest.ended_at,
+  );
+  return runningRow ?? botRows.at(-1);
 }
 
 export function projectWorkerStrip(
@@ -434,22 +455,20 @@ export function projectWorkerStrip(
   options: { stale?: boolean } = {},
 ): WorkerStripCard[] {
   const stale = options.stale ?? false;
-  const rowByBotId = new Map<string, GoalRow>();
-  for (const row of rows) {
-    if (row.latest?.bot_id) rowByBotId.set(row.latest.bot_id, row);
-  }
-
   const cards: WorkerStripCard[] = [];
   const seen = new Set<string>();
 
   for (const bot of bots) {
     if (seen.has(bot.bot_id)) continue;
     seen.add(bot.bot_id);
-    const matchedRow = rowByBotId.get(bot.bot_id);
+    const matchedRow = matchRowForBot(bot, rows);
     const attempt = matchedRow?.latest;
     const state = classifyBotSessionState(bot, matchedRow, stale);
     const role = toBoardBotRole(bot.role as CrewBotRole, matchedRow?.step.kind);
     const mode = toWorkerMode(bot.workspace);
+    const overlapWindow = bot.started_at
+      ? formatOverlapWindow(bot.started_at, bot.ended_at ?? null)
+      : formatOverlapWindow(attempt?.started_at, attempt?.ended_at ?? null);
 
     cards.push({
       botId: bot.bot_id,
@@ -469,7 +488,7 @@ export function projectWorkerStrip(
       terminalSnippet: mode === "code" ? buildTerminalSnippet(bot, attempt) : null,
       previewTabId: bot.workspace?.preview_tab_id ?? null,
       stepId: matchedRow?.step.id ?? null,
-      overlapWindow: formatOverlapWindow(bot.started_at ?? attempt?.started_at, bot.ended_at ?? attempt?.ended_at),
+      overlapWindow,
     });
   }
 

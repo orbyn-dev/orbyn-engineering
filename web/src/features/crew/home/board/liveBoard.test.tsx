@@ -211,7 +211,7 @@ describe("liveBoardModel", () => {
       dependencyChip: "Blocked by Review settings diff",
     });
 
-    // Deep links extracted from real URLs
+    // Deep links extracted from real URLs (and goal.summary never leaks onto unrelated cards)
     expect(byId.get("u1")?.deepLinks).toEqual([
       { kind: "pr", label: "PR #4490", href: "https://github.com/orbyn/app/pull/4490" },
       { kind: "issue", label: "Issue #4435", href: "https://github.com/orbyn/app/issues/4435" },
@@ -219,6 +219,28 @@ describe("liveBoardModel", () => {
     expect(byId.get("u7")?.deepLinks).toEqual([
       { kind: "check", label: "Failed check", href: "https://github.com/orbyn/app/actions/runs/998877" },
     ]);
+    const goalWithSummaryLink = makeGoal({ summary: "See https://github.com/orbyn/app/issues/9999" });
+    const colsWithSummary = projectGoalToBoardColumns(goalWithSummaryLink, goalRows(goalWithSummaryLink, false), makeBots());
+    const u2Card = colsWithSummary.flatMap((c) => c.cards).find((c) => c.stepId === "u2");
+    expect(u2Card?.deepLinks).toEqual([]);
+  });
+
+  it("matches multi-step workers to their active task and never produces an inverted overlapWindow", () => {
+    const goal = makeGoal();
+    const bots = makeBots();
+    // Builder owns both u2 (running, started 03:02:00) and u4 (succeeded, ended 03:01:00).
+    // Even without active_task_id, matching must pick running u2 and never mix u2 start with u4 end.
+    const workers = projectWorkerStrip(goal, goalRows(goal, false), bots);
+    const builder = workers.find((w) => w.botId === "bot-builder");
+    expect(builder?.stepId).toBe("u2");
+    expect(builder?.overlapWindow).toMatch(/^Since /);
+
+    // Inverted bot timestamps must return null instead of an inverted range
+    const invertedBots: DelegatedBotSummary[] = [
+      { ...bots[0]!, started_at: "2026-12-21T03:05:00Z", ended_at: "2026-12-21T03:01:00Z" },
+    ];
+    const invertedWorkers = projectWorkerStrip(goal, goalRows(goal, false), invertedBots);
+    expect(invertedWorkers[0]?.overlapWindow).toBeNull();
   });
 
   it("derives worker strip strictly from real bot/lease/attempt fields without fabricating cursors or previews", () => {
@@ -372,18 +394,51 @@ describe("LiveCrewBoard & WorkerStrip UI", () => {
     const pauseBtn = screen.getByRole("button", { name: "Pause" });
     await user.click(pauseBtn);
     const menu = screen.getByRole("menu", { name: "Pause crew run" });
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(3);
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items).toHaveLength(3);
+    // Opening focuses first enabled item; ArrowDown/ArrowUp/Home/End rove; Escape returns focus to trigger
+    expect(items[0]).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(items[1]).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(items[2]).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(items[0]).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu", { name: "Pause crew run" })).toBeNull();
+    expect(pauseBtn).toHaveFocus();
 
-    await user.click(within(menu).getByRole("menuitem", { name: /Stop new work/i }));
+    await user.click(pauseBtn);
+    await user.click(screen.getByRole("menuitem", { name: /Stop new work/i }));
     expect(onStopNewWork).toHaveBeenCalledOnce();
 
     await user.click(pauseBtn);
-    await user.click(screen.getByRole("menuitem", { name: /Pause worker input/i }));
+    await user.click(screen.getByRole("menuitem", { name: /Stop worker \(pauses goal\)/i }));
     expect(onPauseWorkerInput).toHaveBeenCalledOnce();
 
     await user.click(pauseBtn);
     await user.click(screen.getByRole("menuitem", { name: /Cancel run/i }));
     expect(onCancelRun).toHaveBeenCalledOnce();
+  });
+
+  it("restricts keyboard navigation to visible columns when narrow stage filter is active", async () => {
+    const user = userEvent.setup();
+    render(<LiveCrewBoard goal={makeGoal()} threadId="t-1" bots={makeBots()} />);
+
+    const workingFilter = screen.getByRole("button", { name: /^Working 2$/ });
+    await user.click(workingFilter);
+
+    const u2 = document.querySelector<HTMLElement>('[data-task-id="u2"]')!;
+    const u3 = document.querySelector<HTMLElement>('[data-task-id="u3"]')!;
+    expect(document.querySelector('[data-task-id="u6"]')).toBeNull();
+
+    u2.focus();
+    await user.keyboard("{End}");
+    expect(u3).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(u2).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(u2).toHaveFocus();
   });
 
   it("renders WorkerStrip with Code vs Browser modes, zero cursor on Code worker, and 2-worker comparison with individual pause", async () => {
@@ -428,8 +483,14 @@ describe("LiveCrewBoard & WorkerStrip UI", () => {
     expect(within(comparison).getByText("src/settings.ts, src/settings.test.ts")).toBeInTheDocument();
     expect(within(comparison).getByText("tests/e2e/settings.spec.ts")).toBeInTheDocument();
 
-    await user.click(within(comparison).getByRole("button", { name: "Pause Builder" }));
+    await user.click(within(comparison).getByRole("button", { name: "Stop Builder" }));
     expect(onPauseWorkerInput).toHaveBeenCalledExactlyOnceWith("bot-builder");
+
+    // Unpinning one of the two default workers removes it cleanly without re-pinning
+    const unpinBuilder = within(codeCard).getByRole("button", { name: "Pinned for comparison" });
+    await user.click(unpinBuilder);
+    expect(within(codeCard).getByRole("button", { name: "Pin to compare" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText(/1\/2 pinned/)).toBeInTheDocument();
   });
 
   it("renders stale/disconnected, paused, empty states and freezes faces when stale", () => {
@@ -446,6 +507,7 @@ describe("LiveCrewBoard & WorkerStrip UI", () => {
     expect(document.querySelector('[data-stale-indicator="static"]')).not.toBeNull();
     expect(document.querySelector('[data-stale-banner="true"]')).not.toBeNull();
     expect(document.querySelector('[data-paused-banner="true"]')).not.toBeNull();
+    expect(screen.getByText("Preview paused while disconnected.")).toBeInTheDocument();
     // Every BotFace must be frozen (animated=false) when disconnected/stale
     const faces = Array.from(document.querySelectorAll(".bf-root"));
     expect(faces.length).toBeGreaterThan(0);

@@ -1,13 +1,6 @@
 import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
+  useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
+  type KeyboardEvent, type ReactNode,
 } from "react";
 import type { CrewGoal } from "../../../../generated/CrewGoal";
 import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
@@ -15,12 +8,8 @@ import { routeHref } from "../../../../product/state/route";
 import { BotFace } from "../../bot-faces";
 import { goalRows, goalTime } from "../goalRows";
 import {
-  projectGoalToBoardColumns,
-  projectWorkerStrip,
-  type BoardColumn,
-  type BoardStage,
-  type BoardTaskCard,
-  type WorkerStripCard,
+  projectGoalToBoardColumns, projectWorkerStrip,
+  type BoardColumn, type BoardStage, type BoardTaskCard, type WorkerStripCard,
 } from "./liveBoardModel";
 import { WorkerStrip } from "./WorkerStrip";
 import "./liveBoard.css";
@@ -65,27 +54,15 @@ function initialLeadDrawerOpen(override?: boolean): boolean {
 }
 
 export function LiveCrewBoard({
-  goal,
-  threadId,
-  bots = [],
-  stale = false,
-  lastUpdatedAt,
-  remote = false,
-  saving = false,
-  selectedStepId,
-  onSelectStep,
-  onSelectWorker,
-  onStopNewWork,
-  onPauseWorkerInput,
-  onCancelRun,
-  leadMessages = [],
-  inspectorContent,
-  defaultLeadOpen,
+  goal, threadId, bots = [], stale = false, lastUpdatedAt, remote = false, saving = false,
+  selectedStepId, onSelectStep, onSelectWorker, onStopNewWork, onPauseWorkerInput, onCancelRun,
+  leadMessages = [], inspectorContent, defaultLeadOpen,
 }: LiveCrewBoardProps) {
   const [leadOpen, setLeadOpen] = useState<boolean>(() => initialLeadDrawerOpen(defaultLeadOpen));
   const [pauseMenuOpen, setPauseMenuOpen] = useState(false);
   const [narrowStageFilter, setNarrowStageFilter] = useState<BoardStage | "all">("all");
   const [detailSheetOpen, setDetailSheetOpen] = useState(false);
+  const [inspectorFocusSeq, setInspectorFocusSeq] = useState(0);
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
   const [pausingBotId, setPausingBotId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -93,6 +70,8 @@ export function LiveCrewBoard({
   const leadDrawerId = useId();
   const inspectorId = useId();
   const pauseMenuRef = useRef<HTMLDivElement>(null);
+  const pauseTriggerRef = useRef<HTMLButtonElement>(null);
+  const pauseMenuListRef = useRef<HTMLDivElement>(null);
   const boardScrollRef = useRef<HTMLDivElement>(null);
   const scrollPosRef = useRef<{ top: number; left: number }>({ top: 0, left: 0 });
   const inspectorRef = useRef<HTMLElement>(null);
@@ -131,27 +110,40 @@ export function LiveCrewBoard({
     [allCards, selectedStepId],
   );
 
+  const visibleColumns = useMemo(
+    () => (narrowStageFilter === "all" ? columns : columns.filter((col) => col.stage === narrowStageFilter)),
+    [columns, narrowStageFilter],
+  );
+  const visibleCards = useMemo(() => visibleColumns.flatMap((col) => col.cards), [visibleColumns]);
+
   // Preserve board scroll position across live updates so events never jump the viewport.
   useLayoutEffect(() => {
     const el = boardScrollRef.current;
     if (!el) return;
-    if (el.scrollTop !== scrollPosRef.current.top) {
-      el.scrollTop = scrollPosRef.current.top;
-    }
-    if (el.scrollLeft !== scrollPosRef.current.left) {
-      el.scrollLeft = scrollPosRef.current.left;
-    }
+    if (el.scrollTop !== scrollPosRef.current.top) el.scrollTop = scrollPosRef.current.top;
+    if (el.scrollLeft !== scrollPosRef.current.left) el.scrollLeft = scrollPosRef.current.left;
   }, [goal, bots]);
 
   useEffect(() => {
+    if (!detailSheetOpen || inspectorFocusSeq === 0) return;
+    inspectorRef.current?.focus();
+  }, [detailSheetOpen, inspectorFocusSeq]);
+
+  useEffect(() => {
     if (!pauseMenuOpen) return;
+    const firstEnabled = pauseMenuListRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+    firstEnabled?.focus();
     const onPointerDown = (event: MouseEvent) => {
       if (pauseMenuRef.current && !pauseMenuRef.current.contains(event.target as Node)) {
         setPauseMenuOpen(false);
       }
     };
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") setPauseMenuOpen(false);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setPauseMenuOpen(false);
+        pauseTriggerRef.current?.focus();
+      }
     };
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -160,6 +152,26 @@ export function LiveCrewBoard({
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [pauseMenuOpen]);
+
+  const handlePauseMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(
+      pauseMenuListRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [],
+    );
+    if (items.length === 0) return;
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      const next = current < 0 ? 0 : (current + delta + items.length) % items.length;
+      items[next]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items.at(-1)?.focus();
+    }
+  };
 
   const focusCard = useCallback((stepId: string | null) => {
     if (!stepId) return;
@@ -172,7 +184,7 @@ export function LiveCrewBoard({
       onSelectStep?.(card.stepId);
       if (card.workerId) setSelectedBotId(card.workerId);
       setDetailSheetOpen(true);
-      queueMicrotask(() => inspectorRef.current?.focus());
+      setInspectorFocusSeq((n) => n + 1);
     },
     [onSelectStep],
   );
@@ -185,7 +197,7 @@ export function LiveCrewBoard({
 
   const handleCardKeyDown = (
     event: KeyboardEvent<HTMLElement>,
-    colIndex: number,
+    visibleColIndex: number,
     cardIndex: number,
     card: BoardTaskCard,
   ) => {
@@ -196,41 +208,32 @@ export function LiveCrewBoard({
     }
     if (event.key === "Home") {
       event.preventDefault();
-      const first = allCards[0];
-      if (first) {
-        onSelectStep?.(first.stepId);
-        focusCard(first.stepId);
-      }
+      const first = visibleCards[0];
+      if (first) { onSelectStep?.(first.stepId); focusCard(first.stepId); }
       return;
     }
     if (event.key === "End") {
       event.preventDefault();
-      const last = allCards.at(-1);
-      if (last) {
-        onSelectStep?.(last.stepId);
-        focusCard(last.stepId);
-      }
+      const last = visibleCards.at(-1);
+      if (last) { onSelectStep?.(last.stepId); focusCard(last.stepId); }
       return;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      const colCards = columns[colIndex]?.cards ?? [];
+      const colCards = visibleColumns[visibleColIndex]?.cards ?? [];
       if (colCards.length === 0) return;
       const delta = event.key === "ArrowDown" ? 1 : -1;
       const next = colCards[(cardIndex + delta + colCards.length) % colCards.length];
-      if (next) {
-        onSelectStep?.(next.stepId);
-        focusCard(next.stepId);
-      }
+      if (next) { onSelectStep?.(next.stepId); focusCard(next.stepId); }
       return;
     }
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
-      const nonEmpty = columns
+      const nonEmpty = visibleColumns
         .map((col, idx) => ({ col, idx }))
         .filter(({ col }) => col.cards.length > 0);
       if (nonEmpty.length === 0) return;
-      const pos = nonEmpty.findIndex(({ idx }) => idx === colIndex);
+      const pos = nonEmpty.findIndex(({ idx }) => idx === visibleColIndex);
       const delta = event.key === "ArrowRight" ? 1 : -1;
       const targetCol = nonEmpty[(pos + delta + nonEmpty.length) % nonEmpty.length]!.col;
       const next = targetCol.cards[Math.min(cardIndex, targetCol.cards.length - 1)]!;
@@ -248,7 +251,7 @@ export function LiveCrewBoard({
       }
       onSelectWorker?.(worker);
       setDetailSheetOpen(true);
-      queueMicrotask(() => inspectorRef.current?.focus());
+      setInspectorFocusSeq((n) => n + 1);
     },
     [onSelectStep, onSelectWorker],
   );
@@ -272,25 +275,25 @@ export function LiveCrewBoard({
   const paused = goal.state === "paused";
   const open = goal.state === "active" || paused;
   const canCancel = (open || goal.state === "planning") && !remote;
+  const runningBotIds = useMemo(
+    () =>
+      new Set(
+        bots
+          .filter((b) => b.state === "executing" || b.state === "acquiring" || b.state === "compacting")
+          .map((b) => b.bot_id),
+      ),
+    [bots],
+  );
   const targetWorkerId =
-    selectedBotId ??
-    activeCard?.workerId ??
-    workers.find((w) => w.state === "executing" && !w.paused)?.botId ??
-    workers[0]?.botId ??
+    (selectedBotId && runningBotIds.has(selectedBotId) ? selectedBotId : null) ??
+    (activeCard?.workerId && runningBotIds.has(activeCard.workerId) ? activeCard.workerId : null) ??
+    bots.find((b) => runningBotIds.has(b.bot_id))?.bot_id ??
     null;
   const targetWorker = workers.find((w) => w.botId === targetWorkerId) ?? null;
   const canPauseWorker =
-    !remote &&
-    !stale &&
-    Boolean(targetWorkerId) &&
-    Boolean(onPauseWorkerInput) &&
-    !targetWorker?.paused;
+    !remote && !stale && !saving && Boolean(targetWorkerId) && Boolean(onPauseWorkerInput) && !targetWorker?.paused;
 
   const staleStamp = lastUpdatedAt ?? goal.updated_at;
-  const visibleColumns =
-    narrowStageFilter === "all"
-      ? columns
-      : columns.filter((col) => col.stage === narrowStageFilter);
 
   return (
     <div
@@ -331,6 +334,7 @@ export function LiveCrewBoard({
           {!remote && (open || canCancel) && (
             <div className="lcb-pause-menu" ref={pauseMenuRef} data-pause-menu="single">
               <button
+                ref={pauseTriggerRef}
                 type="button"
                 className="lcb-btn"
                 aria-haspopup="menu"
@@ -341,7 +345,13 @@ export function LiveCrewBoard({
                 Pause
               </button>
               {pauseMenuOpen && (
-                <div className="lcb-pause-popover" role="menu" aria-label="Pause crew run">
+                <div
+                  ref={pauseMenuListRef}
+                  className="lcb-pause-popover"
+                  role="menu"
+                  aria-label="Pause crew run"
+                  onKeyDown={handlePauseMenuKeyDown}
+                >
                   <button
                     type="button"
                     className="lcb-pause-item"
@@ -357,12 +367,16 @@ export function LiveCrewBoard({
                     type="button"
                     className="lcb-pause-item"
                     role="menuitem"
-                    data-pause-action="pause-worker-input"
+                    data-pause-action="stop-worker"
                     disabled={!canPauseWorker}
                     onClick={() => { setPauseMenuOpen(false); if (targetWorkerId) void handlePauseWorker(targetWorkerId); }}
                   >
-                    <b>Pause worker input</b>
-                    <small>{targetWorker ? `Hold ${targetWorker.botName} without stopping other workers` : "Select an active worker to pause"}</small>
+                    <b>Stop worker (pauses goal)</b>
+                    <small>
+                      {targetWorker
+                        ? `Stops ${targetWorker.botName} and pauses new goal work for review`
+                        : "Select an active worker to stop"}
+                    </small>
                   </button>
                   <button
                     type="button"
@@ -450,9 +464,7 @@ export function LiveCrewBoard({
               }}
             >
               <div className="lcb-board" role="region" aria-label="Live Crew board columns">
-                {visibleColumns.map((col) => {
-                  const fullColIndex = columns.findIndex((c) => c.stage === col.stage);
-                  return (
+                {visibleColumns.map((col, visibleColIndex) => (
                     <section key={col.stage} className="lcb-col" aria-label={`${col.label} stage`} data-stage={col.stage}>
                       <header className="lcb-col-head">
                         <span>{col.label}</span>
@@ -479,7 +491,7 @@ export function LiveCrewBoard({
                                 data-task-id={card.stepId}
                                 data-evidence-state={card.evidenceState}
                                 onClick={() => openInspectorForCard(card)}
-                                onKeyDown={(event) => handleCardKeyDown(event, fullColIndex, cardIndex, card)}
+                                onKeyDown={(event) => handleCardKeyDown(event, visibleColIndex, cardIndex, card)}
                               >
                                 <div className="lcb-head">
                                   <span className="lcb-task-title">{card.title}</span>
@@ -521,8 +533,7 @@ export function LiveCrewBoard({
                         </div>
                       )}
                     </section>
-                  );
-                })}
+                ))}
               </div>
             </div>
           )}
@@ -532,6 +543,7 @@ export function LiveCrewBoard({
             selectedBotId={selectedBotId}
             stale={stale}
             remote={remote}
+            saving={saving}
             pausingBotId={pausingBotId}
             onSelectWorker={handleSelectWorker}
             onPauseWorker={onPauseWorkerInput ? handlePauseWorker : undefined}
@@ -548,22 +560,12 @@ export function LiveCrewBoard({
             aria-label="Task evidence"
             data-inspector-pane="4412"
             onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                event.stopPropagation();
-                closeDetailAndReturnFocus();
-              }
+              if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeDetailAndReturnFocus(); }
             }}
           >
             <div className="lcb-inspector-head">
               <strong>Inspector</strong>
-              <button
-                type="button"
-                className="lcb-btn-subtle"
-                onClick={closeDetailAndReturnFocus}
-              >
-                Back to board
-              </button>
+              <button type="button" className="lcb-btn-subtle" onClick={closeDetailAndReturnFocus}>Back to board</button>
             </div>
             <div className="lcb-inspector-body">{inspectorContent}</div>
           </aside>
