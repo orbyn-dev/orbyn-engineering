@@ -409,7 +409,7 @@ export function SemDiffView({
                           <>
                             <div className="sem-cprev-hd">
                               <span>Affected callers ({impact.callers.length})</span>
-                              <span>Click to jump</span>
+                              <span>Jump to caller</span>
                             </div>
                             {impact.callers.map((caller, idx) => (
                               <button

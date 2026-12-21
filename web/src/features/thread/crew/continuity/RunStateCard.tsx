@@ -164,7 +164,7 @@ export function RunStateCard({
             <div><dt>Context</dt><dd>{runningWorker ? contextOf(runningWorker) : "Unknown"}</dd></div>
             <div><dt>Last activity</dt><dd>{runningWorker ? activityOf(runningWorker) : "Unknown"}</dd></div>
           </dl>
-          <p className="cng-note">No stop reason is recorded while running. Stop ends the active run; recorded changes, checks and receipts are kept.</p>
+          <p className="cng-note">Running. Stop ends the active run and keeps recorded changes, checks and receipts.</p>
           <div className="cng-actions">
             {stop && runningWorker ? (
               <Button small tone="secondary" busy={Boolean(stopPending?.(runningWorker))} disabled={Boolean(stopPending?.(runningWorker))} onClick={() => stop(runningWorker)}>

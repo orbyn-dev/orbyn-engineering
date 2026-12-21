@@ -183,7 +183,7 @@ export function SessionSummary({
       <Disclosure
         title="Bots"
         count={threadBots.length}
-        meta={workingBots > 0 ? `${workingBots} working` : "Click row to open tab"}
+        meta={workingBots > 0 ? `${workingBots} working` : "Select a row to open its tab"}
         defaultOpen
       >
         <ul className="sp-bot-list">
