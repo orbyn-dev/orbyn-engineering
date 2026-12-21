@@ -5,6 +5,7 @@ import { useNow } from "../../../lib/useNow";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { backgroundTaskTitle } from "../../../product/timeline/backgroundTasks";
 import type { BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStatus, ThreadLog } from "../../../product/timeline/types";
+import { isPendingStop, jobStopKey, runPendingStop, usePendingStopsRevision } from "../../crew";
 import { stopBackgroundTask } from "../api";
 
 const NO_TASKS: ThreadLog["backgroundTasks"] = {};
@@ -63,26 +64,27 @@ export function BackgroundTasks({ threadId }: { threadId: string }) {
   const tasks = useMemo(() => sortTasks(Object.values(byId)), [byId]);
   const runningCount = useMemo(() => tasks.filter((task) => task.state === "running").length, [tasks]);
   const now = useNow(runningCount > 0);
-  const [stopping, setStopping] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  usePendingStopsRevision();
 
   if (tasks.length === 0) return null;
 
   const handleStop = async (taskId: string) => {
-    setStopping((prev) => ({ ...prev, [taskId]: true }));
+    const key = jobStopKey(threadId, taskId);
+    if (isPendingStop(key)) return;
     setErrors((prev) => {
       if (!(taskId in prev)) return prev;
       const next = { ...prev };
       delete next[taskId];
       return next;
     });
+    const pending = runPendingStop(key, () => stopBackgroundTask(threadId, taskId));
+    if (pending === false) return;
     try {
-      await stopBackgroundTask(threadId, taskId);
+      await pending;
     } catch (error) {
       const message = error instanceof Error && error.message ? error.message : "Could not stop background task.";
       setErrors((prev) => ({ ...prev, [taskId]: message }));
-    } finally {
-      setStopping((prev) => ({ ...prev, [taskId]: false }));
     }
   };
 
@@ -98,7 +100,7 @@ export function BackgroundTasks({ threadId }: { threadId: string }) {
           const title = backgroundTaskTitle(task);
           const dur = durationOf(task, now);
           const canStop = task.stoppable && task.state === "running";
-          const busy = Boolean(stopping[task.taskId]);
+          const busy = isPendingStop(jobStopKey(threadId, task.taskId));
           const err = errors[task.taskId];
           return (
             <li key={task.taskId} className="bg-task-row" data-state={task.state}>
