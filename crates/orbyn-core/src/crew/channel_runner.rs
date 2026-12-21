@@ -14,7 +14,7 @@ pub(crate) mod context_restore;
 mod delegate;
 pub(crate) use delegate::CrewDelegateOptions;
 mod drain;
-mod goals;
+pub(in crate::crew) mod goals;
 mod observe;
 pub(super) mod parallel;
 mod planning;
@@ -160,7 +160,7 @@ pub(crate) struct ChannelRunRegistry {
     /// Bounded last-launch snapshots keyed by task id; cleared on the next launch, persisted.
     pub(crate) last_launch_turns: HashMap<String, LastLaunchTurns>,
     /// Verification signals for the current attempt only, keyed by its unique task ID.
-    goal_proofs: HashMap<String, goals::GoalProof>,
+    pub(in crate::crew) goal_proofs: HashMap<String, goals::GoalProof>,
     /// At most one corrective idle reminder per (goal ID, progress key), subject to the wake ceiling.
     goal_idle_rounds: HashMap<String, (String, String)>,
     goal_ci_rechecks: HashMap<String, (String, usize)>,
@@ -243,11 +243,6 @@ impl ChannelRunRegistry {
     /// Drops a goal attempt's verification proof when a stall pause settles it without run end.
     pub(crate) fn clear_goal_proof(&mut self, task: &str) {
         self.goal_proofs.remove(task);
-    }
-
-    /// Returns the active goal step kind (`"work"`, `"check"`, `"review"`) for `task`, if any.
-    pub(in crate::crew) fn goal_step_kind(&self, task: &str) -> Option<&str> {
-        self.goal_proofs.get(task).map(|p| p.kind())
     }
 
     pub(crate) fn load(store: &Arc<Store>) -> Self {

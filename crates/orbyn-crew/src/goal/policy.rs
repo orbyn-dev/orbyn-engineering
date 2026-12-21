@@ -335,6 +335,14 @@ pub fn is_allowed_read_only_tool(tool_name: &str) -> bool {
             | "head"
             | "tail"
             | "stat"
+            | "sem_find"
+            | "sem_diff"
+            | "sem_impact"
+            | "sem_certify"
+            | "mcp__orbyn_engineering__sem_find"
+            | "mcp__orbyn_engineering__sem_diff"
+            | "mcp__orbyn_engineering__sem_impact"
+            | "mcp__orbyn_engineering__sem_certify"
     )
 }
 
@@ -376,23 +384,17 @@ pub fn matches_allowed_check_command(command: &str, allowed_checks: &[String]) -
     })
 }
 
-/// Evaluate a tool or shell command execution under both hard protections and role policy.
-///
-/// Hard protections (`autopilot::hard/*`) are ALWAYS evaluated first and can never be
-/// weakened or bypassed by any role or workflow policy.
-pub fn evaluate_role_tool_action(
+/// Evaluate only the role-specific tool/command policy (after hard protections have already
+/// been checked). Callers that have not yet run hard protections should use
+/// [`evaluate_role_tool_action`].
+pub fn evaluate_role_policy_only(
     step_kind: &str,
     role_policy: &RoleToolPolicy,
     kind: ActionKind,
     target: &str,
     paths: &[String],
     scene: &Scene<'_>,
-    account_refused: fn(ActionKind, &str, &[String]) -> bool,
 ) -> ToolPolicyDecision {
-    if let Some(refusal) = hard::refuse_with(kind, target, paths, scene, account_refused) {
-        return ToolPolicyDecision::DenyHard(refusal);
-    }
-
     let read_only = role_policy.read_only || matches!(step_kind, "check" | "review");
     if !read_only {
         return ToolPolicyDecision::Allow;
@@ -454,4 +456,23 @@ pub fn evaluate_role_tool_action(
             ToolPolicyDecision::Allow
         }
     }
+}
+
+/// Evaluate a tool or shell command execution under both hard protections and role policy.
+///
+/// Hard protections (`autopilot::hard/*`) are ALWAYS evaluated first and can never be
+/// weakened or bypassed by any role or workflow policy.
+pub fn evaluate_role_tool_action(
+    step_kind: &str,
+    role_policy: &RoleToolPolicy,
+    kind: ActionKind,
+    target: &str,
+    paths: &[String],
+    scene: &Scene<'_>,
+    account_refused: fn(ActionKind, &str, &[String]) -> bool,
+) -> ToolPolicyDecision {
+    if let Some(refusal) = hard::refuse_with(kind, target, paths, scene, account_refused) {
+        return ToolPolicyDecision::DenyHard(refusal);
+    }
+    evaluate_role_policy_only(step_kind, role_policy, kind, target, paths, scene)
 }

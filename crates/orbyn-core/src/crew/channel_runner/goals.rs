@@ -24,7 +24,7 @@ use crate::error::{CoreError, Result as CoreResult};
 use crate::tools::mcp::McpBinding;
 use crate::util::new_id;
 
-pub(super) use proof::GoalProof;
+pub(in crate::crew) use proof::GoalProof;
 
 type Result<T> = std::result::Result<T, CrewError>;
 

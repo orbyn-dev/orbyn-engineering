@@ -8,7 +8,7 @@ use orbyn_contracts::{AgUiEvent, CrewGoal, ProjectCrewProfile, Thread};
 use serde_json::Value;
 
 use super::policy_gate::{
-    in_checkout, is_disallowed_verifier_tool, is_shell_tool, matches_check,
+    in_checkout, is_disallowed_verifier_tool, is_shell_tool, matches_check, requests_changes,
     verify_review_independence, verify_review_task_independence,
 };
 use crate::app::Core;
@@ -30,7 +30,8 @@ struct ObservedCall {
     shell: bool,
 }
 
-pub(in crate::crew::channel_runner) struct GoalProof {
+#[derive(Default)]
+pub(in crate::crew) struct GoalProof {
     kind: String,
     head: Option<String>,
     writer_base: Option<String>,
@@ -45,6 +46,14 @@ pub(in crate::crew::channel_runner) struct GoalProof {
 impl GoalProof {
     pub(in crate::crew) fn kind(&self) -> &str {
         &self.kind
+    }
+
+    #[cfg(test)]
+    pub(in crate::crew) fn for_test(kind: &str) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            ..Self::default()
+        }
     }
 
     pub(in crate::crew::channel_runner) fn observe(&mut self, event: &AgUiEvent) {
@@ -202,26 +211,6 @@ impl GoalProof {
         }
         Ok(())
     }
-}
-
-// Goal reviews require an explicit verdict and observed inspection. Also
-// reject a contradictory request for changes elsewhere in the response.
-fn requests_changes(summary: &str) -> bool {
-    summary.lines().any(|line| {
-        let upper = line.trim().to_ascii_uppercase();
-        if upper.contains("NO CHANGES REQUESTED")
-            || upper.contains("NO REQUEST_CHANGES")
-            || upper.contains("0 CHANGES REQUESTED")
-            || upper.contains("WITHOUT REQUEST_CHANGES")
-        {
-            return false;
-        }
-        upper.contains("REQUEST_CHANGES")
-            || upper.contains("CHANGES_REQUESTED")
-            || upper.contains("VERDICT: REQUEST CHANGES")
-            || upper.contains("VERDICT: CHANGES REQUESTED")
-            || upper.contains("VERDICT: REJECT")
-    })
 }
 
 fn inspection_command(command: &str) -> Option<&str> {

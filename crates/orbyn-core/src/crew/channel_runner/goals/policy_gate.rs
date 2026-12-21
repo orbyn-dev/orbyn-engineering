@@ -93,6 +93,24 @@ pub(super) fn verify_review_task_independence(
     verify_independent_review(goal, &attempt.step_id, reviewer_bot_id)
 }
 
+pub(super) fn requests_changes(summary: &str) -> bool {
+    summary.lines().any(|line| {
+        let upper = line.trim().to_ascii_uppercase();
+        if upper.contains("NO CHANGES REQUESTED")
+            || upper.contains("NO REQUEST_CHANGES")
+            || upper.contains("0 CHANGES REQUESTED")
+            || upper.contains("WITHOUT REQUEST_CHANGES")
+        {
+            return false;
+        }
+        upper.contains("REQUEST_CHANGES")
+            || upper.contains("CHANGES_REQUESTED")
+            || upper.contains("VERDICT: REQUEST CHANGES")
+            || upper.contains("VERDICT: CHANGES REQUESTED")
+            || upper.contains("VERDICT: REJECT")
+    })
+}
+
 pub(super) fn in_checkout(data: &Value, cwd: &str) -> bool {
     let mut matched = false;
     for key in ["cwd", "workdir", "working_directory"] {

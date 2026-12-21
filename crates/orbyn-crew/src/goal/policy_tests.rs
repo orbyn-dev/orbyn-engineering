@@ -370,6 +370,9 @@ fn read_only_tester_tool_policy_model_allowlist_and_hard_protection_precedence()
         eval(ActionKind::Tool, "read_file"),
         ToolPolicyDecision::Allow
     );
+    for sem_tool in ["sem_diff", "mcp__orbyn_engineering__sem_find"] {
+        assert_eq!(eval(ActionKind::Tool, sem_tool), ToolPolicyDecision::Allow);
+    }
     for tool in [
         "write_file",
         "edit_file",

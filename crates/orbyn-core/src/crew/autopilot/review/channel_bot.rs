@@ -1,6 +1,7 @@
 use orbyn_contracts::{ActionKind, CrewBotRole};
 use orbyn_crew::goal::policy::{
-    RoleToolPolicy, ToolPolicyDecision, evaluate_role_tool_action, is_allowed_read_only_tool,
+    RoleToolPolicy, ToolPolicyDecision, evaluate_role_policy_only, is_allowed_read_only_tool,
+    matches_allowed_check_command,
 };
 use serde_json::Value;
 
@@ -17,6 +18,18 @@ use crate::crew::autopilot::hard::{self, context, refuse_in};
 use crate::crew::autopilot::tier::{self, Grants, Need, tier};
 use crate::crew::autopilot::tripwire::{injection_in, injection_in_value};
 use crate::governance::approvals::{ActionAsk, Review, RunScope};
+
+/// Fail-closed extraction of a tool name for read-only role enforcement:
+/// if `ask.detail["tool"]` is present, it must match `ask.target` (preventing spoofed names).
+fn verified_tool_name(ask: &ActionAsk) -> Option<&str> {
+    let target = ask.target.trim();
+    if let Some(detail_tool) = ask.detail.get("tool") {
+        let name = detail_tool.as_str()?.trim();
+        (name == target && !name.is_empty()).then_some(name)
+    } else {
+        (!target.is_empty()).then_some(target)
+    }
+}
 
 impl Core {
     pub(super) async fn review_channel_bot(&self, scope: &RunScope, ask: &ActionAsk) -> Review {
@@ -67,7 +80,10 @@ impl Core {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(active) = reg.active_by_child.get(&scope.thread_id) {
-                let goal_step_kind = reg.goal_step_kind(&active.task_id).map(str::to_owned);
+                let goal_step_kind = reg
+                    .goal_proofs
+                    .get(&active.task_id)
+                    .map(|p| p.kind().to_owned());
                 (
                     Some(active.role),
                     active.owned_paths.clone(),
@@ -100,39 +116,71 @@ impl Core {
                 .find(|b| b.id == bot_id)
                 .map(|b| b.role)
         });
+        // Only enforce strict read-only Tester mode on active goal `"check"` steps so non-goal
+        // Tester delegations can still write/run tests. Reviewers are always read-only.
         let read_only_step_kind = match active_goal_step_kind.as_deref() {
             Some("check") => Some("check"),
             Some("review") => Some("review"),
             _ => match resolved_role {
-                Some(CrewBotRole::Tester) => Some("check"),
                 Some(CrewBotRole::Reviewer) => Some("review"),
                 _ => None,
             },
         };
-        // Read-only bot roles (`Reviewer`, `Researcher`, `Tester`) must never modify files
-        // or invoke non-allowlisted tools, even under `AutoEdits`/`FullAccess` or Autopilot `Off`.
-        if read_only_step_kind.is_some()
-            || resolved_role.is_some_and(crate::crew::channel_runner::is_read_only_bot_role)
-        {
-            if ask.kind == ActionKind::FileChange {
-                return Review::Deny(format!(
-                    "Read-only Crew bot ({:?}) cannot modify files.",
-                    resolved_role
-                ));
-            }
-            if ask.kind == ActionKind::Tool {
-                let tool_name = ask
-                    .detail
-                    .get("tool")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&ask.target)
-                    .trim();
-                if !is_allowed_read_only_tool(tool_name) {
+        let check_commands: Vec<String> = profile.map(|p| p.checks).unwrap_or_default();
+        // Read-only bot roles (`Reviewer`, `Researcher`, and `Tester` on goal `"check"` steps)
+        // must never modify files or invoke non-allowlisted tools/actions, even without a
+        // `write_scope` or under `AutoEdits`/`FullAccess` or Autopilot `Off`.
+        if let Some(step_kind) = read_only_step_kind {
+            match ask.kind {
+                ActionKind::FileChange
+                | ActionKind::Computer
+                | ActionKind::Browser
+                | ActionKind::Network
+                | ActionKind::Device => {
                     return Review::Deny(format!(
-                        "Read-only Crew bot cannot invoke tool '{tool_name}'."
+                        "Read-only {step_kind} role cannot perform {:?} actions.",
+                        ask.kind
                     ));
                 }
+                ActionKind::Tool => {
+                    let Some(tool_name) = verified_tool_name(ask) else {
+                        return Review::Deny(
+                            "Read-only Crew bot tool name could not be verified.".into(),
+                        );
+                    };
+                    if !is_allowed_read_only_tool(tool_name) {
+                        return Review::Deny(format!(
+                            "Read-only Crew bot cannot invoke tool '{tool_name}'."
+                        ));
+                    }
+                }
+                ActionKind::Command if scope.write_scope.is_none() => {
+                    if step_kind == "check" {
+                        if !matches_allowed_check_command(&ask.target, &check_commands) {
+                            return Review::Deny(format!(
+                                "Read-only Tester may execute only configured check commands; rejected '{}'.",
+                                ask.target
+                            ));
+                        }
+                    } else if orbyn_crew::autopilot::shell::simple_commands(&ask.target)
+                        .iter()
+                        .any(|cmd| !hard::writes(cmd).is_empty())
+                    {
+                        return Review::Deny(format!(
+                            "Read-only {step_kind} role cannot run write command '{}'.",
+                            ask.target
+                        ));
+                    }
+                }
+                ActionKind::Command => {}
             }
+        } else if ask.kind == ActionKind::FileChange
+            && resolved_role.is_some_and(crate::crew::channel_runner::is_read_only_bot_role)
+        {
+            return Review::Deny(format!(
+                "Read-only Crew bot ({:?}) cannot modify files.",
+                resolved_role
+            ));
         }
 
         let Some(worktree) = scope.write_scope.as_ref().map(|w| w.checkout.clone()) else {
@@ -143,7 +191,6 @@ impl Core {
             .as_ref()
             .map_or_else(|| worktree.clone(), |w| w.engine_cwd.clone());
         let write_lease = parse_channel_write_lease(&active_owned_paths);
-        let check_commands: Vec<String> = profile.map(|p| p.checks).unwrap_or_default();
 
         let ground = Ground::read(self, &worktree, None).await;
         let scene = ground.scene(&[]);
@@ -158,21 +205,23 @@ impl Core {
 
         // Hard rules (N1, N2, N4-N10: account files, secrets, force-push main, `.orbyn/crew.json`,
         // deploys, etc.) hold fail-closed across all action kinds and permission modes. N3
-        // (un-allowlisted network hosts) stays `Review::Pass` on channel bots so `Supervised` asks
-        // the person and `FullAccess` can still run `gh`/`npm`/`curl`.
+        // (un-allowlisted network hosts) must NOT bypass read-only role policy below; only
+        // return `Review::Pass` for N3 if role policy allows the action.
+        let mut n3_refusal = false;
         if let Some(refusal) = refuse_in(&ctx) {
             if refusal.id == "N3" {
-                return Review::Pass;
+                n3_refusal = true;
+            } else {
+                return Review::Deny(denied_words(
+                    refusal.id,
+                    refusal.rule,
+                    refusal.detail.as_deref(),
+                ));
             }
-            return Review::Deny(denied_words(
-                refusal.id,
-                refusal.rule,
-                refusal.detail.as_deref(),
-            ));
         }
 
-        // Runtime enforcement of read-only Tester (configured checks only) and Reviewer policies
-        // BEFORE tool/command execution. Hard protections above always win.
+        // Runtime enforcement of read-only Tester (goal `"check"` step: configured checks only)
+        // and Reviewer policies BEFORE tool/command execution. Hard protections above always win.
         if let Some(step_kind) = read_only_step_kind {
             let role_policy = if step_kind == "check" {
                 RoleToolPolicy::read_only_tester(check_commands.clone())
@@ -180,33 +229,29 @@ impl Core {
                 RoleToolPolicy::read_only_reviewer()
             };
             let policy_target = if ask.kind == ActionKind::Tool {
-                ask.detail
-                    .get("tool")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&ask.target)
+                let Some(name) = verified_tool_name(ask) else {
+                    return Review::Deny(
+                        "Read-only Crew bot tool name could not be verified.".into(),
+                    );
+                };
+                name
             } else {
                 &ask.target
             };
-            match evaluate_role_tool_action(
+            if let ToolPolicyDecision::DenyRole { reason, .. } = evaluate_role_policy_only(
                 step_kind,
                 &role_policy,
                 ask.kind,
                 policy_target,
                 &merged_paths,
                 &scene,
-                hard::account_refused,
             ) {
-                ToolPolicyDecision::Allow => {}
-                ToolPolicyDecision::DenyHard(refusal) if refusal.id != "N3" => {
-                    return Review::Deny(denied_words(
-                        refusal.id,
-                        refusal.rule,
-                        refusal.detail.as_deref(),
-                    ));
-                }
-                ToolPolicyDecision::DenyHard(_) => {}
-                ToolPolicyDecision::DenyRole { reason, .. } => return Review::Deny(reason),
+                return Review::Deny(reason);
             }
+        }
+
+        if n3_refusal {
+            return Review::Pass;
         }
 
         if ask.kind == ActionKind::FileChange {
