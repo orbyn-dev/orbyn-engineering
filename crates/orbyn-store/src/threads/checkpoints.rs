@@ -1,10 +1,14 @@
 //! Checkpoints and the conversation handoff that carries a thread across engine
 //! sessions: rewinds, forks and engine switches all use it.
 
+/// Token-aware handoff budget calculation.
 pub(crate) mod budget;
-pub(crate) mod extract;
+/// Typed AG-UI event extraction into normalized historical items.
+mod extract;
 mod handoff;
 mod ledger;
+/// Priority-tiered history selection and rendering.
+pub(crate) mod selector;
 
 use orbyn_contracts::{AgUiEvent, Checkpoint, ModelSelection, Thread};
 use rusqlite::{OptionalExtension, Row, params};
@@ -655,27 +659,22 @@ mod tests {
             .unwrap();
         f.store.mark_starting(&r1.id).unwrap();
         f.store.mark_running(&r1.id).unwrap();
-        f.store
-            .append_run_event(
-                &r1.id,
-                &AgUiEvent::TextMessageStart {
-                    message_id: "m-t1".into(),
-                    role: "assistant".into(),
-                },
-            )
-            .unwrap();
-        f.store
-            .append_run_event(
-                &r1.id,
-                &AgUiEvent::TextMessageContent {
-                    message_id: "m-t1".into(),
-                    delta: "Task 1 review: found issue A.".into(),
-                },
-            )
-            .unwrap();
+        for ev in [
+            AgUiEvent::TextMessageStart {
+                message_id: "m-t1".into(),
+                role: "assistant".into(),
+            },
+            AgUiEvent::TextMessageContent {
+                message_id: "m-t1".into(),
+                delta: "Task 1 review: found issue A.".into(),
+            },
+        ] {
+            f.store.append_run_event(&r1.id, &ev).unwrap();
+        }
         f.store
             .finish_run(&r1.id, RunState::Completed, None)
             .unwrap();
+
         assert_eq!(
             f.store
                 .run_assistant_reply(&f.thread, &r1.id)
@@ -683,6 +682,7 @@ mod tests {
                 .as_deref(),
             Some("Task 1 review: found issue A.")
         );
+
         // Turn 2 on the same persistent thread: narration -> tool call -> final reply.
         let r2 = f
             .store

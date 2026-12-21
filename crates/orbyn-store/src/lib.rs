@@ -120,7 +120,10 @@ pub use threads::checkpoints::budget::{
     MAX_HANDOFF_TOKEN_CAP, MIN_HANDOFF_TOKEN_CAP, MIN_WORK_RESERVE_TOKENS, estimate_tokens,
     handoff_budget, resolve_handoff_token_cap,
 };
-pub use threads::checkpoints::extract::{COMMAND_OUTPUT_TAIL_CHARS, extract_historical_items};
+pub use threads::checkpoints::selector::{
+    COMMAND_OUTPUT_TAIL_CHARS, MAX_OMITTED_ITEM_IDS, SelectedHistory, extract_historical_items,
+    select_history,
+};
 pub use threads::core::delete_thread_in;
 pub use threads::lifecycle::{LifecycleRules, LimitStop, TickReport, default_settings};
 pub use threads::repos as thread_repos;

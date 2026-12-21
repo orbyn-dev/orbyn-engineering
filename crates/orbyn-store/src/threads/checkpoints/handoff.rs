@@ -2,10 +2,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use orbyn_contracts::{AgUiEvent, ThreadEvent};
+use orbyn_contracts::{AgUiEvent, HistoricalItem, HistoricalItemKind, ThreadEvent};
 use rusqlite::{OptionalExtension, params};
 
 use super::HANDOFF_BUDGET_CHARS;
+use super::budget::HandoffBudget;
+use super::selector::{SelectedHistory, extract_historical_items, select_history};
 use crate::error::Result;
 use crate::{Store, event_row};
 
@@ -132,5 +134,45 @@ impl Store {
     /// Everything logged so far, up to the handoff budget.
     pub fn recovery_handoff(&self, thread_id: &str) -> Result<String> {
         self.handoff_text(thread_id, self.latest_seq(thread_id)?)
+    }
+
+    /// Extracts typed historical items up to `through`, respecting `/clear`,
+    /// rewinds, cancelled runs, and `excluded_runs`.
+    pub fn extract_thread_historical_items(
+        &self,
+        thread_id: &str,
+        through: i64,
+        excluded_runs: &[String],
+    ) -> Result<Vec<HistoricalItem>> {
+        let events = self.effective_handoff_events(thread_id, through, excluded_runs)?;
+        Ok(extract_historical_items(thread_id, &events))
+    }
+
+    /// Builds a priority-selected, budget-bounded structured handoff up to `through`.
+    pub fn build_selected_handoff(
+        &self,
+        thread_id: &str,
+        through: i64,
+        excluded_runs: &[String],
+        budget: &HandoffBudget,
+    ) -> Result<SelectedHistory> {
+        let items = self.extract_thread_historical_items(thread_id, through, excluded_runs)?;
+        let mut pinned_constraints = Vec::new();
+        let mut active_plan: Option<HistoricalItem> = None;
+        let mut candidates = Vec::with_capacity(items.len());
+        for item in items {
+            match item.kind {
+                HistoricalItemKind::PinnedConstraint => pinned_constraints.push(item),
+                HistoricalItemKind::ActivePlan => active_plan = Some(item),
+                _ => candidates.push(item),
+            }
+        }
+        Ok(select_history(
+            thread_id,
+            &candidates,
+            &pinned_constraints,
+            active_plan.as_ref(),
+            budget,
+        ))
     }
 }
