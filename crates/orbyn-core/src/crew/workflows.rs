@@ -532,3 +532,7 @@ mod change_proposals_tests;
 #[cfg(test)]
 #[path = "workflows/change_proposals_guard_tests.rs"]
 mod change_proposals_guard_tests;
+
+#[cfg(test)]
+#[path = "workflows/supervised_bugfix_e2e_tests.rs"]
+mod supervised_bugfix_e2e_tests;
