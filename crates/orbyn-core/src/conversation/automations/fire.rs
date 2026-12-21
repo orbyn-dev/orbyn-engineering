@@ -244,6 +244,9 @@ impl Core {
                     if let Some(reason) = self.check_task_still_eligible(task, source)? {
                         return Ok(FireOutcome::Cancelled { reason });
                     }
+                    if let Some(binding) = task.crew_workflow.as_ref() {
+                        self.verify_crew_workflow_binding(&task.project_id, binding)?;
+                    }
                     next_state
                 }
                 PrerequisiteOutcome::Unmet { reason } => {

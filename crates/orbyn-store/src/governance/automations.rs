@@ -113,24 +113,12 @@ impl Store {
         next_run: Option<i64>,
         secret: Option<&str>,
     ) -> Result<()> {
-        let crew_workflow_json = task
-            .crew_workflow
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
         self.commit(|tx, _| {
             tx.execute(
-                "INSERT INTO scheduled_tasks (id, task, next_run_at, secret, crew_workflow_json) VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO scheduled_tasks (id, task, next_run_at, secret) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT (id) DO UPDATE SET task = excluded.task, next_run_at = excluded.next_run_at,
-                    secret = COALESCE(excluded.secret, secret),
-                    crew_workflow_json = excluded.crew_workflow_json",
-                params![
-                    task.id,
-                    serde_json::to_string(task)?,
-                    next_run,
-                    secret,
-                    crew_workflow_json
-                ],
+                    secret = COALESCE(excluded.secret, secret)",
+                params![task.id, serde_json::to_string(task)?, next_run, secret],
             )?;
             Ok(())
         })
@@ -195,29 +183,15 @@ impl Store {
                 old.prerequisite != task.prerequisite || old.thread_id != task.thread_id
             });
             let checkout = bound.map(|thread| checkout(thread).to_string());
-            let crew_workflow_json = task
-                .crew_workflow
-                .as_ref()
-                .map(serde_json::to_string)
-                .transpose()?;
             tx.execute(
-                "INSERT INTO scheduled_tasks (id, task, next_run_at, secret, target_checkout, crew_workflow_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                "INSERT INTO scheduled_tasks (id, task, next_run_at, secret, target_checkout)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT (id) DO UPDATE SET task = excluded.task,
                     next_run_at = excluded.next_run_at,
                     secret = COALESCE(excluded.secret, secret),
                     target_checkout = excluded.target_checkout,
-                    crew_workflow_json = excluded.crew_workflow_json,
-                    prerequisite_state = CASE WHEN ?7 THEN NULL ELSE prerequisite_state END",
-                params![
-                    task.id,
-                    text,
-                    next_run,
-                    secret,
-                    checkout,
-                    crew_workflow_json,
-                    reset_prereq
-                ],
+                    prerequisite_state = CASE WHEN ?6 THEN NULL ELSE prerequisite_state END",
+                params![task.id, text, next_run, secret, checkout, reset_prereq],
             )?;
             audit_actor.map_or(Ok(()), |a| audit_task_row(tx, a, "task.save", &task.id))
         })

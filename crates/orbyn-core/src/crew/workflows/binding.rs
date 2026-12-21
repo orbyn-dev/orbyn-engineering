@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use orbyn_contracts::{
     CrewGoalPlan, CrewWorkflowBinding, CrewWorkflowDryRunPreview, CrewWorkflowRole,
-    CrewWorkflowStep, CrewWorkflowStepKind,
+    CrewWorkflowStep, CrewWorkflowStepKind, ProjectCrewProfileState,
 };
 use serde_json::json;
 
@@ -122,18 +122,12 @@ impl Core {
                     workflow_revision: binding.workflow_revision.clone(),
                     project_id: project_id.to_owned(),
                     valid: false,
-                    errors: vec![format!(
-                        "Workflow \"{}\" was not found in project \"{}\".",
-                        binding.workflow_id, project_id
-                    )],
+                    errors: vec!["Workflow was not found in this project.".into()],
                     step_count: 0,
                     dependencies: Vec::new(),
                     roles: Vec::new(),
                     checks: Vec::new(),
-                    scope_summary: format!(
-                        "Project {project_id}: workflow \"{}\" not found",
-                        binding.workflow_id
-                    ),
+                    scope_summary: format!("Project {project_id}: workflow not found"),
                 });
             }
             Err(other) => return Err(other),
@@ -152,22 +146,23 @@ impl Core {
             || binding.workflow_revision != workflow.revision
             || binding.workflow_revision != computed_revision
         {
-            errors.push(format!(
-                "Workflow revision mismatch: binding pins {}, but saved workflow is {}.",
-                binding.workflow_revision, computed_revision
-            ));
+            errors.push(
+                "Workflow revision mismatch: binding revision does not match the saved workflow."
+                    .into(),
+            );
         }
 
-        let objective_for_validation = match binding.objective_template.as_deref() {
-            Some(raw) => match validate_objective_template(raw) {
-                Ok(clean) => clean,
-                Err(error) => {
-                    errors.push(error.public_message());
-                    "Workflow dry-run objective".to_owned()
-                }
-            },
-            None => "Workflow dry-run objective".to_owned(),
-        };
+        let (validated_objective, objective_for_validation) =
+            match binding.objective_template.as_deref() {
+                Some(raw) => match validate_objective_template(raw) {
+                    Ok(clean) => (Some(clean.clone()), clean),
+                    Err(error) => {
+                        errors.push(error.public_message());
+                        (None, "Workflow dry-run objective".to_owned())
+                    }
+                },
+                None => (None, "Workflow dry-run objective".to_owned()),
+            };
 
         let base = CrewGoalPlan {
             objective: objective_for_validation,
@@ -180,8 +175,23 @@ impl Core {
         }
 
         let profile = self.store.project_crew_profile(project_id)?;
+        let requires_roster_roles = workflow
+            .steps
+            .iter()
+            .any(|step| step.role != CrewWorkflowRole::Lead);
+        if requires_roster_roles
+            && profile
+                .as_ref()
+                .is_some_and(|profile| profile.state != ProjectCrewProfileState::Ready)
+        {
+            errors.push(
+                "Project Crew profile is not ready (configure or refresh the Crew profile before binding workflows)."
+                    .into(),
+            );
+        }
         let enabled_roles: BTreeSet<&'static str> = profile
             .as_ref()
+            .filter(|profile| profile.state == ProjectCrewProfileState::Ready)
             .map(|profile| {
                 profile
                     .roster
@@ -210,7 +220,7 @@ impl Core {
             &workflow.name,
             workflow.version,
             &workflow.steps,
-            binding.objective_template.as_deref(),
+            validated_objective.as_deref(),
         );
 
         Ok(CrewWorkflowDryRunPreview {
@@ -220,7 +230,7 @@ impl Core {
             project_id: project_id.to_owned(),
             valid: errors.is_empty(),
             errors,
-            step_count: workflow.steps.len(),
+            step_count: u32::try_from(workflow.steps.len()).unwrap_or(u32::MAX),
             dependencies,
             roles,
             checks,
@@ -239,6 +249,21 @@ impl Core {
             return Err(CoreError::Invalid(preview.errors.join(" ")));
         }
         Ok(preview)
+    }
+
+    /// Validates and normalizes an optional workflow binding before persisting a scheduled task.
+    pub(crate) fn prepare_crew_workflow_binding(
+        &self,
+        project_id: &str,
+        binding: &mut Option<CrewWorkflowBinding>,
+    ) -> Result<()> {
+        if let Some(binding) = binding.as_mut() {
+            self.verify_crew_workflow_binding(project_id, binding)?;
+            if let Some(objective) = &mut binding.objective_template {
+                *objective = objective.trim().to_owned();
+            }
+        }
+        Ok(())
     }
 
     /// `POST /api/crew/projects/{id}/workflows/dry-run`: zero-side-effect preview of a versioned

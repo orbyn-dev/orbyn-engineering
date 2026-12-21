@@ -376,7 +376,7 @@ async fn changed_project_version_revision_drift_and_missing_roles_fail_safely() 
         wrong_proj
             .errors
             .iter()
-            .any(|msg| msg.contains("was not found in project"))
+            .any(|msg| msg.contains("was not found in this project"))
     );
     assert!(matches!(
         core.save_task(task_with_binding(&project_b, good_binding.clone()), "user"),
@@ -474,4 +474,99 @@ async fn changed_project_version_revision_drift_and_missing_roles_fail_safely() 
         Err(CoreError::Invalid(_))
     ));
     assert_eq!(count_rows(&core, "threads"), 0);
+}
+
+#[test]
+fn rejected_secret_objective_is_never_echoed_and_trimmed_objective_persists() {
+    let dir = TempDir::new();
+    let core = test_core(&dir);
+    let project_id = add_trusted_project(&core, &dir, "secret-proj");
+    full_roster(&core, &project_id);
+    let wf = insert_valid_workflow(&core, &project_id, "wf-sec", "Secret Check");
+
+    let secret = "ghp_123456789012345678901234567890123456";
+    let secret_binding = CrewWorkflowBinding {
+        workflow_id: wf.id.clone(),
+        workflow_version: wf.version,
+        workflow_revision: wf.revision.clone(),
+        objective_template: Some(format!("Deploy using {secret}")),
+    };
+    let preview = core
+        .crew_workflow_dry_run(&project_id, &secret_binding)
+        .unwrap();
+    assert!(!preview.valid);
+    assert!(!preview.scope_summary.contains(secret));
+    assert!(preview.errors.iter().all(|msg| !msg.contains(secret)));
+
+    // Untrimmed valid objective is trimmed on save.
+    let padded_binding = CrewWorkflowBinding {
+        objective_template: Some("  Stabilize build  ".into()),
+        ..secret_binding
+    };
+    let saved = core
+        .save_task(task_with_binding(&project_id, padded_binding), "user")
+        .unwrap();
+    assert_eq!(
+        saved
+            .crew_workflow
+            .as_ref()
+            .and_then(|b| b.objective_template.as_deref()),
+        Some("Stabilize build")
+    );
+}
+
+#[tokio::test]
+async fn non_ready_crew_profile_fails_dry_run_save_and_fire_even_with_enabled_bots() {
+    let dir = TempDir::new();
+    let core = test_core(&dir);
+    let project_id = add_trusted_project(&core, &dir, "stale-proj");
+    full_roster(&core, &project_id);
+    let wf = insert_valid_workflow(&core, &project_id, "wf-stale", "Stale Flow");
+    let binding = CrewWorkflowBinding {
+        workflow_id: wf.id.clone(),
+        workflow_version: wf.version,
+        workflow_revision: wf.revision.clone(),
+        objective_template: None,
+    };
+
+    // Save while Ready, then mark profile Stale while keeping all bots enabled.
+    let saved = core
+        .save_task(task_with_binding(&project_id, binding.clone()), "user")
+        .unwrap();
+    for state in [
+        ProjectCrewProfileState::Stale,
+        ProjectCrewProfileState::Proposed,
+    ] {
+        let mut profile = ProjectCrewProfile::unconfigured(&project_id);
+        profile.state = state;
+        profile.roster = vec![
+            bot("builder-1", CrewBotRole::Builder, true),
+            bot("tester-1", CrewBotRole::Tester, true),
+            bot("reviewer-1", CrewBotRole::Reviewer, true),
+        ];
+        core.store
+            .save_project_crew_profile(&profile, "test")
+            .unwrap();
+
+        let preview = core.crew_workflow_dry_run(&project_id, &binding).unwrap();
+        assert!(!preview.valid);
+        assert!(
+            preview
+                .errors
+                .iter()
+                .any(|msg| msg.contains("Crew profile is not ready")),
+            "errors: {:?}",
+            preview.errors
+        );
+        assert!(matches!(
+            core.save_task(task_with_binding(&project_id, binding.clone()), "user"),
+            Err(CoreError::Invalid(_))
+        ));
+        assert!(matches!(
+            core.run_task(&saved.id).await,
+            Err(CoreError::Invalid(_))
+        ));
+        assert_eq!(count_rows(&core, "threads"), 0);
+        assert_eq!(count_rows(&core, "runs"), 0);
+    }
 }

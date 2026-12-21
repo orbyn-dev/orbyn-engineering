@@ -423,11 +423,6 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
                     159 => {
                         migration_checksum::has_column(&tx, "crew_workflows", "version")?
                             && migration_checksum::has_column(&tx, "crew_workflows", "revision")?
-                            && migration_checksum::has_column(
-                                &tx,
-                                "scheduled_tasks",
-                                "crew_workflow_json",
-                            )?
                     }
                     _ => false,
                 };

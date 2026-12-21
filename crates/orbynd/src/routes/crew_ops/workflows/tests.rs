@@ -331,4 +331,15 @@ async fn dry_run_route_previews_valid_and_invalid_bindings_with_zero_side_effect
             .iter()
             .any(|msg| msg.contains("revision mismatch"))
     );
+
+    // Dry-run created zero threads, runs, or scheduled tasks.
+    let conn = app.core.store.writer_for_test();
+    for table in ["threads", "runs", "scheduled_tasks"] {
+        let count: i64 = conn
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 0, "dry-run must not write to {table}");
+    }
 }

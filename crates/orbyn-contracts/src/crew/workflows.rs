@@ -142,7 +142,7 @@ pub struct CrewWorkflowDryRunPreview {
     pub project_id: String,
     pub valid: bool,
     pub errors: Vec<String>,
-    pub step_count: usize,
+    pub step_count: u32,
     pub dependencies: Vec<String>,
     pub roles: Vec<String>,
     pub checks: Vec<String>,

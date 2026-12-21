@@ -246,7 +246,7 @@ impl Core {
     }
 
     /// Creates or changes a task. Trust is checked here and again at each firing.
-    pub fn save_task(&self, request: UpsertTask, actor: &str) -> Result<ScheduledTask> {
+    pub fn save_task(&self, mut request: UpsertTask, actor: &str) -> Result<ScheduledTask> {
         let existing = request
             .id
             .as_deref()
@@ -280,9 +280,9 @@ impl Core {
         self.store.project(&request.project_id)?;
         self.engines.driver(&request.engine)?;
         prerequisites::validate_prerequisite(request.prerequisite.as_ref())?;
-        if let Some(binding) = request.crew_workflow.as_ref() {
-            self.verify_crew_workflow_binding(&request.project_id, binding)?;
-        }
+        // Verify pinned Crew workflow version, revision, graph, and roster readiness before saving,
+        // and normalize any optional objective template in place.
+        self.prepare_crew_workflow_binding(&request.project_id, &mut request.crew_workflow)?;
         let bound = request
             .thread_id
             .as_deref()
