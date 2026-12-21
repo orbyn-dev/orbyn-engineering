@@ -73,9 +73,10 @@ impl Core {
                 .as_ref()
                 .map(|l| l.mode)
                 .or_else(|| permit.map(|_| orbyn_contracts::SessionWorkspaceMode::Browser)),
-            workspace_profile: permit
-                .and_then(WorkspacePermit::browser_profile_dir)
-                .or_else(|| lease.as_ref().and_then(|l| l.profile_dir.clone())),
+            workspace_profile: lease
+                .as_ref()
+                .and_then(|l| l.profile_dir.clone())
+                .or_else(|| permit.and_then(WorkspacePermit::browser_profile_dir)),
             workspace_id: lease
                 .as_ref()
                 .map(|l| l.workspace_id.clone())
@@ -353,13 +354,59 @@ mod tests {
             .unwrap();
         assert_eq!(lease.generation, 1);
 
-        let permit = WorkspacePermit::for_test(&lease.workspace_id, project_id, None);
+        let permit_profile = dir.path().join("permit-fallback-profile");
+        let permit = WorkspacePermit::for_test(
+            &lease.workspace_id,
+            project_id,
+            Some(permit_profile.clone()),
+        );
         let how = core.open_how_for_preview(project_id, Some(&permit));
         assert!(how.private);
         assert_eq!(how.workspace_mode, Some(SessionWorkspaceMode::Browser));
         assert_eq!(how.workspace_id.as_deref(), Some("ws-browser-preview-1"));
         assert_eq!(how.workspace_generation, 1);
+        // Active lease profile takes precedence over permit fallback profile.
         assert_eq!(how.workspace_profile, lease.profile_dir);
+
+        // Cross-project lookup must fail closed and not leak the active lease's generation or profile.
+        let how_other_project = core.open_how_for_preview("other-project", Some(&permit));
+        assert_eq!(
+            how_other_project.workspace_id.as_deref(),
+            Some("ws-browser-preview-1")
+        );
+        assert_eq!(how_other_project.workspace_generation, 0);
+        assert_eq!(
+            how_other_project.workspace_profile,
+            Some(permit_profile.clone())
+        );
+
+        // Expired lease must fail closed and not forward its generation.
+        let expired_lease = core
+            .crew
+            .workspace_leases
+            .acquire(AcquireWorkspaceLease {
+                workspace_id: Some("ws-browser-expired-1".into()),
+                project_id: project_id.into(),
+                goal_id: "goal-preview-1".into(),
+                task_id: "task-preview-expired".into(),
+                attempt_number: 1,
+                worker_id: "qa-expired".into(),
+                mode: SessionWorkspaceMode::Browser,
+                parent_cwd: None,
+                checkout: None,
+                preview_tab_id: None,
+                expires_at: (crate::util::unix_now() - 60).to_string(),
+                policy_revision: "pol-v1".into(),
+            })
+            .unwrap();
+        let expired_permit =
+            WorkspacePermit::for_test(&expired_lease.workspace_id, project_id, None);
+        let how_expired = core.open_how_for_preview(project_id, Some(&expired_permit));
+        assert_eq!(
+            how_expired.workspace_id.as_deref(),
+            Some("ws-browser-expired-1")
+        );
+        assert_eq!(how_expired.workspace_generation, 0);
 
         // Pausing + resuming bumps generation; OpenHow forwards the bumped generation.
         core.crew

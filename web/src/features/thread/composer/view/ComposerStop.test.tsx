@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Run, Thread } from "../../../../api/types";
 import { runShellCommand } from "../../../../app/shell/commands";
-import { resetStopRunRegistry, STOP_RUNS_CHANNEL } from "../../../../product/runs/stopRunRegistry";
+import { REMOTE_STOP_TTL_MS, resetStopRunRegistry, STOP_RUNS_CHANNEL } from "../../../../product/runs/stopRunRegistry";
 import { runHandlers } from "../../../../product/shell/shortcuts";
 import { useComposerChips } from "../../../../product/state/composerChipStore";
 import { useModelStore } from "../../../../product/state/modelStore";
@@ -307,6 +307,71 @@ describe("Composer stop run guard, keyboard routing and focus", () => {
         { type: "begin", runId: "r1" },
         { type: "complete", runId: "r1" },
       ]);
+      expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+    } finally {
+      resetStopRunRegistry();
+      if (origBC) globalThis.BroadcastChannel = origBC;
+      else delete (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel;
+    }
+  });
+
+  it("auto-expires remote Stop locks after REMOTE_STOP_TTL_MS and ignores remote fail for an active local Stop", async () => {
+    vi.useFakeTimers();
+    const origBC = globalThis.BroadcastChannel;
+    const channels: FakeBroadcastChannel[] = [];
+    class FakeBroadcastChannel {
+      readonly name: string;
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      closed = false;
+      constructor(name: string) {
+        this.name = name;
+        channels.push(this);
+      }
+      postMessage(data: unknown) {
+        if (this.closed) return;
+        for (const peer of channels) {
+          if (peer !== this && !peer.closed && peer.name === this.name) {
+            peer.onmessage?.({ data } as MessageEvent);
+          }
+        }
+      }
+      close() {
+        this.closed = true;
+      }
+    }
+    globalThis.BroadcastChannel = FakeBroadcastChannel as unknown as typeof BroadcastChannel;
+    resetStopRunRegistry();
+
+    try {
+      const sibling = new FakeBroadcastChannel(STOP_RUNS_CHANNEL);
+      const t1 = makeThread("t1", makeRun("r1", "t1"));
+      render(<Composer thread={t1} engine={null} showContext />);
+
+      // Remote begin disables Stop, then auto-expires after REMOTE_STOP_TTL_MS if sibling crashes.
+      act(() => sibling.postMessage({ type: "begin", runId: "r1" }));
+      expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+
+      act(() => vi.advanceTimersByTime(REMOTE_STOP_TTL_MS - 1));
+      expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+
+      // Local Stop is in flight: a remote fail must NOT clear the local Stop lock.
+      const cancel = transport.defer("POST", "/api/runs/r1/cancel");
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+        await Promise.resolve();
+      });
+      expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+
+      act(() => sibling.postMessage({ type: "fail", runId: "r1" }));
+      expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+
+      await act(async () => {
+        cancel.resolveEmpty(204);
+        await Promise.resolve();
+      });
       expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
     } finally {
       resetStopRunRegistry();

@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   PENDING_STOPS_CHANNEL,
+  REMOTE_STOP_TTL_MS,
   botAllStopKey,
   botStopKey,
   goalStopKey,
@@ -126,6 +127,77 @@ describe("pendingStops store", () => {
       ]);
     } finally {
       resetPendingStopsForTests();
+      if (origBC) globalThis.BroadcastChannel = origBC;
+      else delete (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel;
+    }
+  });
+
+  it("auto-expires remote locks after REMOTE_STOP_TTL_MS, never clears active local stops on remote end, and broadcasts end on pagehide", async () => {
+    vi.useFakeTimers();
+    const origBC = globalThis.BroadcastChannel;
+    const channels: FakeBroadcastChannel[] = [];
+    class FakeBroadcastChannel {
+      readonly name: string;
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      closed = false;
+      constructor(name: string) {
+        this.name = name;
+        channels.push(this);
+      }
+      postMessage(data: unknown) {
+        if (this.closed) return;
+        for (const peer of channels) {
+          if (peer !== this && !peer.closed && peer.name === this.name) {
+            peer.onmessage?.({ data } as MessageEvent);
+          }
+        }
+      }
+      close() {
+        this.closed = true;
+      }
+    }
+    globalThis.BroadcastChannel = FakeBroadcastChannel as unknown as typeof BroadcastChannel;
+
+    try {
+      const sibling = new FakeBroadcastChannel(PENDING_STOPS_CHANNEL);
+      const received: unknown[] = [];
+      sibling.onmessage = (event) => received.push(event.data);
+
+      const remoteKey = botStopKey("t-ttl", "bot-remote");
+      const { result } = renderHook(() => usePendingStop(remoteKey));
+      act(() => sibling.postMessage({ type: "start", key: remoteKey }));
+      expect(result.current).toBe(true);
+
+      act(() => vi.advanceTimersByTime(REMOTE_STOP_TTL_MS - 1));
+      expect(result.current).toBe(true);
+
+      act(() => vi.advanceTimersByTime(1));
+      expect(result.current).toBe(false);
+      expect(isPending(remoteKey)).toBe(false);
+
+      // Remote "end" must never clear an active local stop.
+      const localKey = botStopKey("t-ttl", "bot-local");
+      let resolveLocal!: () => void;
+      let run!: Promise<void> | false;
+      act(() => {
+        run = runPendingStop(localKey, () => new Promise<void>((res) => { resolveLocal = res; }));
+      });
+      expect(isPending(localKey)).toBe(true);
+      act(() => sibling.postMessage({ type: "end", key: localKey }));
+      expect(isPending(localKey)).toBe(true);
+
+      // Window pagehide broadcasts "end" for active local stops.
+      window.dispatchEvent(new Event("pagehide"));
+      expect(received).toContainEqual({ type: "end", key: localKey });
+
+      await act(async () => {
+        resolveLocal();
+        await run;
+      });
+      expect(isPending(localKey)).toBe(false);
+    } finally {
+      resetPendingStopsForTests();
+      vi.useRealTimers();
       if (origBC) globalThis.BroadcastChannel = origBC;
       else delete (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel;
     }
