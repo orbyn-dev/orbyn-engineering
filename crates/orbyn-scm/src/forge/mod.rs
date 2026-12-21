@@ -11,6 +11,7 @@ pub mod crew;
 pub use crew::review as crew_review;
 mod details;
 mod forgejo;
+pub mod identity;
 mod lifecycle;
 mod merge;
 mod parse;

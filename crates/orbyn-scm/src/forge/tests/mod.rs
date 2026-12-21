@@ -62,6 +62,7 @@ fn details_response() -> Value {
 mod core_ops;
 mod details;
 mod details_pages;
+mod identity;
 mod parse_review;
 mod revision;
 mod routing;
