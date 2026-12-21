@@ -6,6 +6,7 @@ import type { CrewGoal } from "../../../../generated/CrewGoal";
 import { useConnection } from "../../../../product/state/connection";
 import { useWorkspace } from "../../../../product/state/workspace";
 import * as channel from "../crewChannelApi";
+import { CrewGoalRows } from "../CrewGoalRows";
 import { CrewGoalActivity } from "../CrewGoalActivity";
 import {
   PARALLEL_UNIT_LABELS,
@@ -220,7 +221,7 @@ describe("Parallel run inspector (#4286)", () => {
     expect(summary.activeExecutingCount).toBe(2);
     expect(summary.waitingCount).toBe(2);
     expect(summary.queuedCount).toBe(1);
-    expect(summary.recoveredCount).toBe(1);
+    expect(summary.recoveredCount).toBe(0);
     expect(summary.stateCounts).toEqual({
       executing: 2,
       waiting: 2,
@@ -278,12 +279,13 @@ describe("Parallel run inspector (#4286)", () => {
     expect(qaRow).toHaveAttribute("data-worker-state", "verified");
     expect(qaRow).toHaveTextContent("Verified");
 
-    // Restart recovery & interruption details preserved on u2.
+    // The recovery is still running. Preserve the earlier interruption.
     const editRow = screen.getByRole("button", { name: /^Edit settings/ });
     await user.click(editRow);
     const details = screen.getByRole("region", { name: "Task evidence" });
     expect(details).toHaveFocus();
-    expect(details).toHaveTextContent(/Restart recovery/);
+    expect(details).not.toHaveTextContent(/Restart recovery/);
+    expect(details).toHaveTextContent("Recovering");
     expect(details).toHaveTextContent(/Interrupted · recorded changes and receipts are preserved/);
 
     // Keyboard navigation: Escape back to row, End to last row, Home to first row, ArrowDown to second.
@@ -303,6 +305,51 @@ describe("Parallel run inspector (#4286)", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/Stop scope: entire parallel run/)).toBeInTheDocument();
   });
+
+  it("keeps outdated evidence without asking for another result after a successful retry", () => {
+    const goal = sixStateGoal();
+    const [first, retry] = goal.attempts;
+    const outdated = { ...first!, state: "succeeded", evidence: "Old receipt", superseded_at: retry!.queued_at };
+    const current = { ...retry!, state: "succeeded", ended_at: goal.updated_at, evidence: "New receipt" };
+    const { rerender } = render(<CrewGoalRows goal={{ ...goal, attempts: [outdated] }} />);
+    const details = screen.getByRole("region", { name: "Task evidence" });
+    expect(details).toHaveTextContent("A fresh result is needed.");
+    rerender(<CrewGoalRows goal={{ ...goal, attempts: [outdated, current] }} />);
+    expect(details).toHaveTextContent("Outdated after a later change.");
+    expect(details).toHaveTextContent("Old receipt");
+    expect(details).toHaveTextContent("New receipt");
+    expect(details).toHaveTextContent("Recovered after retry");
+    expect(details).not.toHaveTextContent("A fresh result is needed.");
+  });
+
+  it.each(["queued", "running", "failed", "interrupted", "cancelled", "superseded", "succeeded"])(
+    "only reports recovery for a current successful retry (%s)",
+    (outcome) => {
+      const goal = sixStateGoal();
+      const [first, retry] = goal.attempts;
+      const superseded = outcome === "superseded";
+      goal.attempts = [first!, {
+        ...retry!,
+        state: superseded ? "succeeded" : outcome,
+        started_at: outcome === "queued" ? null : retry!.started_at,
+        ended_at: ["queued", "running"].includes(outcome) ? null : goal.updated_at,
+        superseded_at: superseded ? goal.updated_at : null,
+        reason: "Second attempt",
+      }];
+      const summary = summarizeGoalParallelism(goal);
+      expect(summary.totalWriterAttempts).toBe(2);
+      expect(summary.recoveredCount).toBe(outcome === "succeeded" ? 1 : 0);
+      const { rerender } = render(<CrewGoalRows goal={goal} />);
+      const details = screen.getByRole("region", { name: "Task evidence" });
+      expect(details).toHaveTextContent("Attempt 1");
+      expect(details).toHaveTextContent("Second attempt");
+      expect(details.textContent?.includes("Restart recovery")).toBe(outcome === "succeeded");
+      const retried = { ...goal, attempts: [{ ...first!, state: "failed" }, goal.attempts[1]!] };
+      expect(summarizeGoalParallelism(retried).recoveredCount).toBe(summary.recoveredCount);
+      rerender(<CrewGoalRows goal={retried} />);
+      expect(details.textContent?.includes("Recovered after retry")).toBe(outcome === "succeeded");
+    },
+  );
 
   it("handles dependency cycles, missing depends_on IDs consistently, disjoint overlap windows, and retry vs restart copy", async () => {
     const disjointAndCyclic: CrewGoal = {
