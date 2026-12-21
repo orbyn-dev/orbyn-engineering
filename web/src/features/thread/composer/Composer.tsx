@@ -308,6 +308,7 @@ export function Composer({
     thread,
     engine,
     busy,
+    serviceDown,
     canSteer,
     canSend,
     gateRefused: gate.refused,
@@ -321,6 +322,7 @@ export function Composer({
     queued: queue.data,
     stash,
     send,
+    stop,
     reloadQueue,
     setError,
   });
@@ -441,6 +443,7 @@ export function Composer({
                   onPaste={onPaste}
                 />
               }
+              fieldRef={field}
               filePicker={filePicker}
               thread={thread}
               engine={engine}

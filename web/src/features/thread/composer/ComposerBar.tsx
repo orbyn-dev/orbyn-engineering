@@ -1,5 +1,5 @@
 import { ArrowUp, ListPlus, Plus, Square } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { EngineStatus, ModelInfo, Thread } from "../../../api/types";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
@@ -18,6 +18,7 @@ import "./composerBar.css";
 export function ComposerBar({
   followUp,
   field,
+  fieldRef,
   filePicker,
   thread,
   engine,
@@ -47,6 +48,7 @@ export function ComposerBar({
 }: {
   followUp: "Decline and reply" | "Steer" | "Queue";
   field: ReactNode;
+  fieldRef: RefObject<HTMLTextAreaElement | null>;
   filePicker: RefObject<HTMLInputElement | null>;
   thread: Thread;
   engine: EngineStatus | null;
@@ -77,16 +79,29 @@ export function ComposerBar({
 }) {
   const menuId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
+  const stopButtonRef = useRef<HTMLButtonElement>(null);
+  const stopFocusedRef = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [modelPicker, setModelPicker] = useState<{ anchor: DOMRect; trigger: HTMLElement } | null>(null);
   const unmanaged = isUnmanaged(engine);
   const raw = model?.label ?? thread.model;
   const modelValue = toolbarModel(raw ? shortModelName(raw) : engineName);
+  const stopDisabled = stopping || serviceDown;
 
   useEffect(() => {
     setMenuOpen(false);
     setModelPicker(null);
   }, [thread.id]);
+
+  useLayoutEffect(() => {
+    if (busy && !stopDisabled) return;
+    if (!stopFocusedRef.current) return;
+    stopFocusedRef.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === stopButtonRef.current) {
+      fieldRef.current?.focus({ preventScroll: true });
+    }
+  }, [busy, stopDisabled, fieldRef]);
 
   useCommand("modelPicker.toggle", () => {
     const anchor = plus.current;
@@ -130,13 +145,33 @@ export function ComposerBar({
           {contextMeter ? <ContextMeter threadId={thread.id} disabled={busy} /> : null}
           {busy ? (
             <button
+              ref={stopButtonRef}
               type="button"
               className="send-btn stop-btn"
               aria-label="Stop"
               title={stopping ? "Stopping run…" : "Stop this run"}
               aria-busy={stopping || undefined}
-              disabled={stopping || serviceDown}
-              onClick={() => void stop()}
+              disabled={stopDisabled}
+              onFocus={() => {
+                stopFocusedRef.current = true;
+              }}
+              onBlur={(event) => {
+                if (event.relatedTarget !== null) {
+                  stopFocusedRef.current = false;
+                  return;
+                }
+                queueMicrotask(() => {
+                  const button = stopButtonRef.current;
+                  if (button && !button.disabled && document.activeElement !== button) {
+                    stopFocusedRef.current = false;
+                  }
+                });
+              }}
+              onClick={() => {
+                stopFocusedRef.current = false;
+                fieldRef.current?.focus({ preventScroll: true });
+                void stop();
+              }}
             >
               <Square size={12} fill="currentColor" aria-hidden />
             </button>

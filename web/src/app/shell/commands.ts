@@ -6,6 +6,7 @@ import { layoutForWidth } from "../../lib/useLayout";
 import { navigate, type Route } from "../../product/state/route";
 import { useIdeMode } from "../../features/ide";
 import { useUi, type ContextTab, type ThemeChoice } from "../../product/state/ui";
+import { beginStopRun } from "../../product/runs/stopRunRegistry";
 import { useWorkspace } from "../../product/state/workspace";
 import { canFocusChat, useFocusView } from "../../product/shell/focusView";
 import { toggleSidebarDrawer } from "../../product/shell/sidebarDrawer";
@@ -165,10 +166,15 @@ export function runShellCommand(command: string, route: Route): boolean {
     case "threadPanel.toggle":
       ui.setPanelOpen(ui.panelOpen !== true);
       return true;
-    case "thread.stop":
-      if (!thread?.active_run) return false;
-      void api.cancelRun(thread.active_run.id);
+    case "thread.stop": {
+      const runId = thread?.active_run?.id;
+      if (!runId) return false;
+      const ticket = beginStopRun(runId);
+      if (ticket) {
+        void api.cancelRun(runId).then(ticket.complete, ticket.fail);
+      }
       return true;
+    }
     case "thread.settle":
       if (!thread) return false;
       void (thread.lifecycle?.settled_at ? unsettleThreads([thread]) : settleThreads([thread]));
