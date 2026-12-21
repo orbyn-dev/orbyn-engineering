@@ -73,6 +73,7 @@ impl NeedsYouReader<'_> {
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
+                version: None,
             });
         }
 
@@ -127,6 +128,7 @@ impl NeedsYouReader<'_> {
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
+                version: None,
             });
         }
 
@@ -201,6 +203,7 @@ impl NeedsYouReader<'_> {
                     code: None,
                     free_bytes: None,
                     floor_gb: None,
+                    version: None,
                 });
             }
         }
@@ -242,6 +245,7 @@ impl NeedsYouReader<'_> {
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
+                version: None,
             });
         }
 
@@ -281,6 +285,7 @@ impl NeedsYouReader<'_> {
                     code: None,
                     free_bytes: None,
                     floor_gb: None,
+                    version: None,
                 });
             }
         }

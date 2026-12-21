@@ -240,8 +240,8 @@ describe("the routes", () => {
     // `candidates`: Linear's candidate `login` is the display name). No id here can say which of them was picked.
     const sam = { login: "sam", id: "6f1d2c3a-0b1e-4b8f-9a55-0c2d3e4f5a6b" };
     const other = { login: "sam", id: "9c8b7a65-4d3e-42f1-8a09-7b6c5d4e3f2a" };
-    await expect(api.update(linear, { assignees: [sam.id] }, [sam, other])).rejects.toThrow(/more than one sam/i);
-    await expect(api.create({ tracker: "linear", scope: "Orbyn team", title: "T", assignees: [other.id] }, [sam, other])).rejects.toThrow(/more than one sam/i);
+    await expect(api.update(linear, { assignees: [sam.id] }, [sam, other])).rejects.toThrow(/multiple tracker users match sam/i);
+    await expect(api.create({ tracker: "linear", scope: "Orbyn team", title: "T", assignees: [other.id] }, [sam, other])).rejects.toThrow(/multiple tracker users match sam/i);
     expect(calls).toEqual([]);
     // One member carries the name: the id goes out.
     await api.update(linear, { assignees: [sam.id] }, [sam]);

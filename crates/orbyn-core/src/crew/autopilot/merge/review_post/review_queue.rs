@@ -228,6 +228,7 @@ impl Core {
         match answer {
             ReviewAnswer::LooksGood => {
                 self.store.set_merge_review(task_id, "looks_good", None)?;
+                self.notify_needs_you_changed();
                 Ok(None)
             }
             ReviewAnswer::Comment(text) => {
@@ -276,6 +277,7 @@ impl Core {
                     };
                     self.store.set_merge_needs_person(task_id, Some(why))?;
                 }
+                self.notify_needs_you_changed();
                 Ok(None)
             }
             ReviewAnswer::Revert(reason) if self.store.crew_forge_merge(task_id)?.is_some() => {
@@ -284,11 +286,15 @@ impl Core {
                 // Only a correction queued for this request owns its reason; a failed request leaves the stored one alone.
                 self.store
                     .set_merge_revert_reason(task_id, reason.as_deref())?;
+                self.notify_needs_you_changed();
                 Ok(None)
             }
             ReviewAnswer::Revert(reason) => {
                 match revert_merge(self, &record, target, reason.as_deref(), now).await? {
-                    Ok(commit) => Ok(Some(commit)),
+                    Ok(commit) => {
+                        self.notify_needs_you_changed();
+                        Ok(Some(commit))
+                    }
                     Err(why) => Err(CoreError::Invalid(why)),
                 }
             }

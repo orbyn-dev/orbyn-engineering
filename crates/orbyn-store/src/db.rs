@@ -59,7 +59,7 @@ impl Store {
             // Release all OS file handles before unlinking (required on Windows).
             drop(old);
             let reopened = (|| -> Result<(Connection, Vec<Connection>)> {
-                for suffix in ["", "-wal", "-shm"] {
+                for suffix in ["", "-wal", "-shm", "-journal"] {
                     let mut os = db_path.as_os_str().to_owned();
                     os.push(suffix);
                     let target = std::path::PathBuf::from(os);

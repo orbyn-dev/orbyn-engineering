@@ -74,6 +74,7 @@ export function couldNotStartItems(cards: CouldNotStartCard[]): NeedsItem[] {
         // The field's own item for this task has the task's id; its Dismiss asks the service.
         serviceKind: "could_not_start" as const,
         serviceId: card.id,
+        ...(card.updated_at ? { serviceSince: card.updated_at } : {}),
         dismissible: true,
       };
     });
@@ -100,6 +101,8 @@ export function lowDiskNeedsItems(read: { items: NeedsYouItem[] }): NeedsItem[] 
       since: time(item.since),
       serviceKind: item.kind,
       serviceId: item.id,
+      serviceSince: item.since,
+      ...(item.version ? { serviceVersion: item.version } : {}),
       dismissible: item.dismissible,
       ref: item.id,
       ...(item.project_id ? { project: item.project_id } : {}),

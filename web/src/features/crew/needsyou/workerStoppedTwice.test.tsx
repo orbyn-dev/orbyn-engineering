@@ -76,7 +76,9 @@ describe("a task whose worker stopped twice after its one resume (kc8-resumed-in
     await waitFor(() => expect(screen.queryByText(TITLE)).toBeNull());
     expect(posts()).toHaveLength(1);
     expect(String(posts()[0]![0])).toBe("/api/crew/needs-you/dismiss");
-    expect(JSON.parse(String(posts()[0]![1]!.body))).toEqual({ kind: "worker_stopped_twice", id: "7a3e91c" });
+    expect(JSON.parse(String(posts()[0]![1]!.body))).toEqual(
+      expect.objectContaining({ kind: "worker_stopped_twice", id: "7a3e91c", expected_since: expect.any(String) }),
+    );
     expect(window.localStorage.getItem(KEY)).toBeNull();
     view.unmount();
     render(<NeedsYouInbox />);

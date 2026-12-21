@@ -456,7 +456,7 @@ it("on GitLab refuses an apply that would have to send a login as an id, instead
   await user.click(await within(picker).findByRole("checkbox", { name: /^sam/ }));
   await user.click(within(picker).getByRole("button", { name: "Apply" }));
   // Nothing is sent: the whole set would go out as ["riley", "42"], and GitLab would refuse it or address the wrong member.
-  expect(await within(picker).findByRole("alert")).toHaveTextContent(/no id for riley/i);
+  expect(await within(picker).findByRole("alert")).toHaveTextContent(/no tracker id found for riley/i);
   expect(sent).toEqual([]);
   expect(screen.getByRole("group", { name: "Change assignees" })).toBeVisible();
   // Unchecking her is the person saying to remove her, and that is a write the tracker can take.
@@ -500,7 +500,7 @@ it("on Linear refuses an apply for a display name two members carry, instead of 
   await user.click(within(picker).getByRole("button", { name: "Apply" }));
   // Nothing is sent: one of those two ids is a different member, and the whole set the write replaces would assign them.
   expect(sent).toEqual([]);
-  expect(await within(picker).findByRole("alert")).toHaveTextContent(/more than one sam/i);
+  expect(await within(picker).findByRole("alert")).toHaveTextContent(/multiple tracker users match sam/i);
   expect(screen.getByRole("group", { name: "Assign one person" })).toBeVisible();
 });
 

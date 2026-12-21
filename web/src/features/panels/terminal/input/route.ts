@@ -32,19 +32,19 @@ const unavailable = (engine: EngineTarget): Route => ({
  * `keepInShell` is the person pressing Esc on a suggestion.
  */
 export function routeLine(mode: Mode, line: string, engine: EngineTarget, keepInShell = false): Route {
-  if (line.trim() === "") return { target: "shell", note: "Runs in the shell as typed. Nothing is sent to the engine." };
+  if (line.trim() === "") return { target: "shell", note: "Runs in the shell only — not sent to an engine." };
   if (looksSecret(line)) {
     return mode === "engine"
       ? { target: "blocked", why: "secret", canRunInShell: true, note: `Looks like a secret, so it is not sent to ${engine.name}. Switch to Shell to run it.` }
       : { target: "shell", note: `Looks like a secret. It runs in the shell only and is never sent to ${engine.name}.` };
   }
   const effective: Mode = keepInShell ? "shell" : mode;
-  if (effective === "shell") return { target: "shell", note: `Runs in the shell as typed. Nothing is sent to ${engine.name}.` };
+  if (effective === "shell") return { target: "shell", note: `Runs in the shell only — not sent to ${engine.name}.` };
   const { verdict, reason } = classifyLine(line);
   if (effective === "engine") {
     if (engine.availability !== "ready") return unavailable(engine);
     return verdict === "shell"
-      ? { target: "engine", confirm: true, note: `Looks like a command (${reason.toLowerCase()}). Press Enter again to send it to ${where(engine)} as a prompt, or switch to Shell.` }
+      ? { target: "engine", confirm: true, note: `Looks like a command (${reason.toLowerCase()}). Press Enter again to send to ${where(engine)} as a prompt, or switch to Shell.` }
       : { target: "engine", confirm: false, note: `Sending as a prompt to ${where(engine)}. No command runs in the shell.` };
   }
   if (verdict === "prompt") {
@@ -56,6 +56,6 @@ export function routeLine(mode: Mode, line: string, engine: EngineTarget, keepIn
     note:
       verdict === "ambiguous"
         ? `${reason}, so it runs in the shell. Nothing is sent to ${engine.name}. Switch to Engine to send it.`
-        : `Runs in the shell as typed. Nothing is sent to ${engine.name}.`,
+        : `Runs in the shell only — not sent to ${engine.name}.`,
   };
 }

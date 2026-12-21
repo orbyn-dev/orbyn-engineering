@@ -92,8 +92,12 @@ impl Core {
     }
 
     fn held_ended(&self, ended: Vec<Held>) {
+        let changed = !ended.is_empty();
         for held in ended {
             self.held_row(&held, "hold_ended", &json!({ "why": "expired" }));
+        }
+        if changed {
+            self.notify_needs_you_changed();
         }
     }
 
@@ -176,6 +180,7 @@ impl Core {
                     "held",
                     &json!({ "reason": held.reason, "readable": held.readable, "expires_in_secs": HELD_LIFETIME_SECS }),
                 );
+                self.notify_needs_you_changed();
                 Some(id)
             }
             Added::Existing(id) => Some(id),
@@ -300,6 +305,7 @@ impl Core {
             item.clone()
         };
         self.held_row(&closed, "hold_ended", &json!({ "why": "task_ended" }));
+        self.notify_needs_you_changed();
     }
 
     /// The task and run of a worker thread that is still running a task.
@@ -384,6 +390,7 @@ impl Core {
                     body["detail"] = json!(detail);
                 }
                 self.held_row(&closed, "denied_by_person", &body);
+                self.notify_needs_you_changed();
             }
             return Err(CoreError::PolicyDenied(super::super::review::denied_words(
                 refusal.id,
@@ -408,6 +415,7 @@ impl Core {
             "approved_once",
             &json!({ "via": "desktop_presence", "expires_in_secs": APPROVAL_LIFETIME_SECS }),
         );
+        self.notify_needs_you_changed();
         Ok(HeldBook::view(&held, now))
     }
 
@@ -489,6 +497,7 @@ impl Core {
             .decide(id, now, stage)
             .map_err(Self::held_failure)?;
         self.held_row(&held, kind, &json!({ "via": "local_session" }));
+        self.notify_needs_you_changed();
         Ok(HeldBook::view(&held, now))
     }
 }

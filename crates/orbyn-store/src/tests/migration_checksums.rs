@@ -108,3 +108,27 @@ fn checksum_normalizes_windows_line_endings() {
     let sql = "CREATE TABLE t (id INTEGER);\nCREATE INDEX t_by_id ON t(id);\n";
     assert_eq!(checksum(sql), checksum(&sql.replace('\n', "\r\n")));
 }
+
+#[test]
+fn unknown_checksummed_migration_version_fails_fast() {
+    let dir = TempDir::new();
+    let path = dir.path().join("unknown-version.sqlite3");
+    let store = Store::open(&path, "epoch").unwrap();
+    store
+        .writer()
+        .execute(
+            "INSERT INTO schema_migrations (version, applied_at, checksum) VALUES (0, 'now', 'deadbeef')",
+            [],
+        )
+        .unwrap();
+    drop(store);
+    let error = Store::open(&path, "epoch-2")
+        .err()
+        .expect("unknown checksummed version is refused");
+    let message = error.to_string();
+    assert!(message.contains("Schema migration 0"), "{message}");
+    assert!(
+        message.contains("not in this build's migration list"),
+        "{message}"
+    );
+}

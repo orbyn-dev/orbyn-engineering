@@ -97,11 +97,13 @@ pub(in crate::routes::crew) async fn needs_you_dismiss(
     State(state): State<AppState>,
     ApiJson(body): ApiJson<wire::NeedsYouDismissBody>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(
-        state
-            .core
-            .crew_needs_you_dismiss(body.kind, &body.id, "user")?,
-    ))
+    Ok(Json(state.core.crew_needs_you_dismiss_versioned(
+        body.kind,
+        &body.id,
+        body.expected_since.as_deref(),
+        body.expected_version.as_deref(),
+        "user",
+    )?))
 }
 
 /// A window asks which items it may announce with a desktop notification; the ones it is given are marked announced.

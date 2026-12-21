@@ -314,5 +314,5 @@ export function useHeldCommands(onAnswered: () => void, verifyOnApprove = false)
   /** What a row without a hold (a denied command that "Approve it myself" can still ask about) needs to draw and ask. */
   const presence = { desktop, asking: asking !== null, refused };
 
-  return { rows, waiting, failure: read.error, refreshing: read.refreshing, reload, approve, control, presence };
+  return { rows, waiting, failure: read.error, refreshing: read.refreshing, reload, refreshQuietly, approve, control, presence };
 }

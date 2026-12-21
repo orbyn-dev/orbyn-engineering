@@ -7,7 +7,7 @@
 //! write, and would make a change look like no change. With none of those, that end is
 //! unknown, and says so.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use orbyn_contracts::{
     ChangedFileContent, RestoreChanges, RestoreOutcome, RestorePoint, RestoredFile,
@@ -17,10 +17,9 @@ use serde_json::json;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::{RunScope, WriteScope};
-use crate::project::files::{inside, open_inside};
+use crate::project::files::{atomic_write, inside, open_inside};
 use crate::source_control::git::{git, text};
 use crate::store::{AuditRecord, KeptChange, Snapshot, Store};
-use crate::util::new_id;
 
 const MAX_FILES: i64 = 200;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
@@ -162,15 +161,7 @@ fn put(full: &Path, target: &Snapshot) -> Result<()> {
     if let Some(parent) = full.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let partial: PathBuf = full.with_file_name(format!(".orbyn-restore-{}", new_id()));
-    std::fs::write(&partial, bytes)?;
-    if let Ok(meta) = std::fs::metadata(full) {
-        std::fs::set_permissions(&partial, meta.permissions())?;
-    }
-    if let Err(error) = std::fs::rename(&partial, full) {
-        let _ = std::fs::remove_file(&partial);
-        return Err(error.into());
-    }
+    atomic_write(full, ".orbyn-restore-", bytes, true)?;
     Ok(())
 }
 
@@ -433,5 +424,25 @@ mod tests {
             restore_one(&scope, &unknown, RestorePoint::Start).unwrap(),
             RestoreOutcome::NotKept
         );
+    }
+
+    #[test]
+    fn put_failure_cleans_up_partial_temp_file() {
+        let dir = TempDir::new();
+        let target_dir = dir.path().join("cannot-replace-dir");
+        std::fs::create_dir(&target_dir).unwrap();
+        let err = put(&target_dir, &Snapshot::Stored(b"data".to_vec()));
+        assert!(err.is_err());
+        let debris: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".orbyn-restore-")
+            })
+            .collect();
+        assert!(debris.is_empty(), "left temp files behind: {debris:?}");
     }
 }

@@ -38,7 +38,6 @@ struct SnapshotState {
 }
 
 pub(crate) struct ReadPool {
-    #[allow(dead_code)]
     path: PathBuf,
     state: Mutex<PoolState>,
     available: Condvar,
@@ -73,7 +72,6 @@ impl ReadPool {
     /// Opens a read connection outside the fixed pool for a multi-page snapshot.
     /// New snapshots wait while `reset_in_place` pauses them. Used by the paged
     /// usage iterators added with the usage query slice.
-    #[allow(dead_code)]
     pub(crate) fn snapshot_connection(&self) -> Result<Connection> {
         let mut state = self.snapshot_state();
         while state.blocking {
@@ -91,7 +89,6 @@ impl ReadPool {
         connection
     }
 
-    #[allow(dead_code)]
     pub(crate) fn release_snapshot(&self) {
         let mut state = self.snapshot_state();
         state.active = state.active.saturating_sub(1);
