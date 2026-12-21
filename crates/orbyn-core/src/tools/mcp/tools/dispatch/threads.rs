@@ -6,7 +6,6 @@ use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::tools::mcp::McpBinding;
 
-const DEFAULT_MAX_CHARS_PER_ITEM: usize = 4_000;
 const ACTIVITY_PREVIEW_CHARS: usize = 160;
 
 fn read_view(args: &Value) -> Result<&str> {
@@ -55,6 +54,7 @@ impl Core {
                     "text": summary.text,
                     "omitted_item_ids": summary.omitted_item_ids,
                     "omitted_count": summary.omitted_count,
+                    "recovery_hint": summary.recovery_hint,
                 }))
             }
             "activity" => {
@@ -98,8 +98,11 @@ impl Core {
                         return Err(CoreError::Invalid("item_id must be a string.".into()));
                     }
                 };
-                let max_chars =
-                    optional_usize(args, "max_chars_per_item", DEFAULT_MAX_CHARS_PER_ITEM)?;
+                let max_chars = optional_usize(
+                    args,
+                    "max_chars_per_item",
+                    orbyn_store::DEFAULT_MAX_CHARS_PER_ITEM,
+                )?;
                 let text_offset = optional_usize(args, "text_offset", 0)?;
                 let page = self
                     .store

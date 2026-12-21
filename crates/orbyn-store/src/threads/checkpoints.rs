@@ -7,11 +7,14 @@ pub(crate) mod budget;
 mod extract;
 mod handoff;
 mod ledger;
+mod read_items;
 /// Priority-tiered history selection and rendering.
 pub(crate) mod selector;
-mod read_items;
-
 use orbyn_contracts::{AgUiEvent, Checkpoint, ModelSelection, Thread};
+pub use read_items::{
+    DEFAULT_MAX_CHARS_PER_ITEM, ThreadItemPage, ThreadSummaryOmissions,
+    format_omitted_recovery_hint,
+};
 use rusqlite::{OptionalExtension, Row, params};
 
 use crate::error::{CoreError, Result};
@@ -38,7 +41,6 @@ pub struct RepositoryCheckpoint {
     pub end: Option<String>,
     pub created_at: String,
 }
-
 fn repository_checkpoint_row(row: &Row<'_>) -> rusqlite::Result<RepositoryCheckpoint> {
     Ok(RepositoryCheckpoint {
         start: row.get("start_sha")?,
@@ -46,7 +48,6 @@ fn repository_checkpoint_row(row: &Row<'_>) -> rusqlite::Result<RepositoryCheckp
         created_at: row.get("created_at")?,
     })
 }
-
 /// What a native rollback updated when the engine moved the thread to a new session
 /// id/file (for example, Pi's fork-based rollback).
 pub struct NativeSessionMove<'a> {
@@ -637,7 +638,6 @@ impl Store {
         with_run_state(&conn, thread)
     }
 }
-
 #[cfg(test)]
 mod tests {
     use orbyn_contracts::{AgUiEvent, RunState};

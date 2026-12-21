@@ -233,6 +233,11 @@ async fn thread_read_summary_is_backwards_compatible_and_reports_omitted_items()
         .collect();
     assert!(omitted.iter().any(|id| id == "m-1"), "{omitted:?}");
     assert_eq!(default_res["omitted_count"], json!(omitted.len()));
+    let fallback_hint = default_res["recovery_hint"].as_str().unwrap();
+    assert!(
+        fallback_hint.contains("orbyn_thread_read(") && fallback_hint.contains(&target),
+        "{fallback_hint}"
+    );
 
     let (explicit_res, is_err) = w
         .call_json(
@@ -272,6 +277,11 @@ async fn thread_read_summary_is_backwards_compatible_and_reports_omitted_items()
     assert!(!is_err);
     assert_eq!(handoff_res["omitted_item_ids"], json!(["m-1", "evt:99"]));
     assert_eq!(handoff_res["omitted_count"], json!(2));
+    let handoff_hint = handoff_res["recovery_hint"].as_str().unwrap();
+    assert!(
+        handoff_hint.contains(r#"view: "item", item_id: "m-1", max_chars_per_item: 4000"#),
+        "{handoff_hint}"
+    );
 }
 
 #[tokio::test]
@@ -546,12 +556,14 @@ async fn thread_read_item_rejects_missing_unknown_item_id_and_invalid_parameters
             scratch: false,
         })
         .unwrap();
-    let (msg, is_err) = w
-        .call_text(
-            "orbyn_thread_read",
-            json!({ "thread_id": foreign_thread.id, "view": "activity" }),
-        )
-        .await;
-    assert!(is_err);
-    assert!(msg.to_lowercase().contains("not found"), "{msg}");
+    for args in [
+        json!({ "thread_id": foreign_thread.id }),
+        json!({ "thread_id": foreign_thread.id, "view": "summary" }),
+        json!({ "thread_id": foreign_thread.id, "view": "activity" }),
+        json!({ "thread_id": foreign_thread.id, "view": "item", "item_id": "any" }),
+    ] {
+        let (msg, is_err) = w.call_text("orbyn_thread_read", args.clone()).await;
+        assert!(is_err, "{args}");
+        assert!(msg.to_lowercase().contains("not found"), "{args}: {msg}");
+    }
 }
