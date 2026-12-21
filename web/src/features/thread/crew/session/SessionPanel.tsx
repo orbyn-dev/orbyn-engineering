@@ -48,6 +48,10 @@ import { todoStateOf } from "../todos/ToDoDock";
 import { sessionStatsOf } from "./progress/sessionProgress";
 import { SessionStatsGrid } from "./progress/SessionStatsGrid";
 import { useThreadSessionView } from "./useThreadSessionView";
+import {
+  formatOverlapDuration,
+  summarizeSessionParallelism,
+} from "../../../crew";
 import { WorkerSection } from "./WorkerSection";
 import "./sessionPanel.css";
 
@@ -175,6 +179,12 @@ export function SessionPanel({
   const workerRows = useMemo(() => (view ? buildWorkerRows(view.workers, view.shared_tasks, now) : []), [view, now]);
   const taskRows = useMemo(() => (view ? buildTaskRows(view.shared_tasks) : []), [view]);
   const jobRows = useMemo(() => (view ? buildJobRows(view.background_jobs, view.workers, view.shared_tasks) : []), [view]);
+  const parallelSummary = useMemo(
+    () => (view && (view.workers.length > 0 || view.shared_tasks.length > 0)
+      ? summarizeSessionParallelism({ workers: view.workers, tasks: view.shared_tasks, goal, nowMs: now })
+      : null),
+    [view, goal, now],
+  );
   const fold: PanelFold = useMemo(
     () => foldPanelSections(workerRows, taskRows, jobRows, expandedSections),
     [workerRows, taskRows, jobRows, expandedSections],
@@ -362,6 +372,89 @@ export function SessionPanel({
         ) : null}
         {view && env && team ? (
           <>
+            {parallelSummary ? (
+              <div
+                className="crew-sp-parallel-strip"
+                role="status"
+                aria-label="Parallel run overlap and blocker summary"
+                data-parallel-summary={parallelSummary.mode}
+                data-overlap-source="actual-events"
+              >
+                <div className="crew-sp-parallel-row">
+                  <b>
+                    {parallelSummary.activeExecutingCount > 1
+                      ? `${parallelSummary.activeExecutingCount} executing in parallel`
+                      : parallelSummary.activeExecutingCount === 1
+                        ? "1 executing"
+                        : "0 executing"}
+                  </b>
+                  {parallelSummary.waitingCount > 0 ? (
+                    <span className="crew-sp-pstate" data-parallel-state="waiting">
+                      {parallelSummary.waitingCount} waiting
+                    </span>
+                  ) : null}
+                  {parallelSummary.queuedCount > 0 ? (
+                    <span className="crew-sp-pstate" data-parallel-state="queued">
+                      {parallelSummary.queuedCount} queued
+                    </span>
+                  ) : null}
+                  {(() => {
+                    const overlap = parallelSummary.mode === "interrupted"
+                      ? { state: "failed" as const, ov: "interrupted", label: "Interrupted" }
+                      : parallelSummary.incompleteTiming
+                        ? { state: "unknown" as const, ov: "omitted", label: "Timing omitted" }
+                        : parallelSummary.overlapMs !== null && parallelSummary.overlapMs > 0
+                          ? { state: "executing" as const, ov: "active", label: "Overlap " + formatOverlapDuration(parallelSummary.overlapMs) }
+                          : { state: undefined, ov: "none", label: "No overlap" };
+                    return (
+                      <span className="crew-sp-pstate" data-parallel-state={overlap.state} data-overlap-state={overlap.ov}>
+                        {overlap.label}
+                      </span>
+                    );
+                  })()}
+                </div>
+                {parallelSummary.overlapWindow ? (
+                  <small className="crew-sp-parallel-meta">
+                    Elapsed overlap from actual events (
+                    {parallelSummary.overlapWindow.windowCount > 1
+                      ? `${parallelSummary.overlapWindow.windowCount} windows within `
+                      : null}
+                    {shortClock(parallelSummary.overlapWindow.startIso)}–{shortClock(parallelSummary.overlapWindow.endIso)}
+                    ) · queue time excluded
+                  </small>
+                ) : null}
+                {parallelSummary.dependencyChains.length > 0 ? (
+                  [...parallelSummary.dependencyChains]
+                    .sort((a, b) => Number(b.some((n) => n.state === "waiting")) - Number(a.some((n) => n.state === "waiting")))
+                    .map((chain, chainIdx) => (
+                      <div
+                        key={chain.map((n) => n.id).join("->") + ":" + chainIdx}
+                        className="crew-sp-dep-chain"
+                        data-dependency-chain="true"
+                        aria-label="Dependency chain"
+                      >
+                        {chain.map((node, idx) => (
+                          <span className="crew-sp-dep-step" key={node.id + ":" + idx}>
+                            {idx > 0 ? <span aria-hidden="true">→</span> : null}
+                            <span
+                              className="crew-sp-pstate"
+                              data-parallel-state={node.cycle ? "failed" : node.state}
+                              data-dependency-cycle={node.cycle ? "true" : undefined}
+                            >
+                              {node.title} ({node.stateLabel})
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    ))
+                ) : null}
+                {parallelSummary.activeExecutingCount > 0 ? (
+                  <small className="crew-sp-stop-scope" data-stop-scope="explicit">
+                    Stop scope: open a worker’s conversation to stop one worker only, or use Stop all in the thread header to stop the parallel run ({parallelSummary.activeExecutingCount} active).
+                  </small>
+                ) : null}
+              </div>
+            ) : null}
             {view.workers.length > 0 ? (
               <SpSection label="Workers" count={String(view.workers.length)}>
                 <WorkerSection rows={fold.workers.rows} onOpenBot={openBot} threadId={thread.id} trusted={contextTrusted} onRefresh={refresh} policy={view.policy ?? null} projectId={thread.project_id} goalActive={goalActive} />

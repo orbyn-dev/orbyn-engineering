@@ -115,3 +115,15 @@ export { WorkflowPlanActions } from "./workflows/WorkflowPlanActions";
 export { markLiveHumanStop, markAllLiveHumanStops, clearLiveHumanStop, clearLiveHumanStopsForThread, liveHumanStopOf, subscribeLiveHumanStops, clearLiveHumanStopsForTest, useLiveHumanStop } from "./shared/liveStop";
 
 export * from "./shared/continuityCopy";
+
+export {
+  PARALLEL_UNIT_LABELS,
+  classifyParallelState,
+  formatOverlapDuration,
+  hasRecordedEvidence,
+  summarizeGoalParallelism,
+  summarizeSessionParallelism,
+  type DependencyChainNode,
+  type ParallelUnitState,
+  type SessionParallelSummary,
+} from "./home/goalOverlap";

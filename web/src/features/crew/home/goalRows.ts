@@ -2,6 +2,143 @@ import type { CrewGoal } from "../../../generated/CrewGoal";
 import type { CrewGoalAttempt } from "../../../generated/CrewGoalAttempt";
 import type { CrewGoalStep } from "../../../generated/CrewGoalStep";
 
+export type ParallelUnitState =
+  | "queued"
+  | "executing"
+  | "waiting"
+  | "failed"
+  | "verified"
+  | "unknown";
+
+export const PARALLEL_UNIT_LABELS: Readonly<Record<ParallelUnitState, string>> = {
+  queued: "Queued",
+  executing: "Executing",
+  waiting: "Waiting",
+  failed: "Failed",
+  verified: "Verified",
+  unknown: "Unknown evidence",
+};
+
+export interface DependencyChainNode {
+  id: string;
+  title: string;
+  owner: string | null;
+  state: ParallelUnitState;
+  stateLabel: string;
+  cycle?: boolean;
+}
+
+export interface ChainInput {
+  id: string;
+  title: string;
+  owner: string | null;
+  state: ParallelUnitState;
+  dependsOn: readonly string[];
+}
+
+/** True only when recorded non-empty, non-placeholder evidence exists. */
+export function hasRecordedEvidence(evidence: string | null | undefined): boolean {
+  if (typeof evidence !== "string") return false;
+  const trimmed = evidence.trim();
+  if (!trimmed) return false;
+  return !/^(unknown|none|n\/a)$/i.test(trimmed);
+}
+
+/**
+ * Classifies a step/attempt/task into one of the 6 canonical parallel-run states:
+ * Queued, Executing, Waiting, Failed, Verified, or Unknown evidence.
+ * Never returns "verified" when recorded evidence is missing, empty, or unknown.
+ */
+export function classifyParallelState(input: {
+  state?: string | null;
+  waitingOnCount?: number;
+  evidence?: string | null;
+  superseded?: boolean;
+  verification?: string | null;
+}): ParallelUnitState {
+  if (input.superseded) return "unknown";
+  const state = (input.state ?? "").trim().toLowerCase();
+  const verification = (input.verification ?? "").trim().toLowerCase();
+  const waiting = (input.waitingOnCount ?? 0) > 0;
+
+  if (state === "running" || state === "in_progress" || state === "recovering") return "executing";
+  if (state === "failed" || state === "cancelled" || state === "interrupted") return "failed";
+  if (state === "waiting" || state === "blocked" || state === "needs_person") return "waiting";
+  if (state === "queued" || state === "ready" || state === "pending") {
+    return waiting ? "waiting" : "queued";
+  }
+  if (state === "succeeded" || state === "completed") {
+    if (verification === "failed") return "failed";
+    if (verification === "pending" || verification === "stale") return "waiting";
+    if (verification === "unknown") return "unknown";
+    if (hasRecordedEvidence(input.evidence)) return "verified";
+    return "unknown";
+  }
+  return "unknown";
+}
+
+export function buildDependencyChains(items: readonly ChainInput[]): DependencyChainNode[][] {
+  const byId = new Map<string, ChainInput>();
+  const children = new Map<string, string[]>();
+  const hasParent = new Set<string>();
+  for (const item of items) byId.set(item.id, item);
+  for (const item of items) {
+    for (const dep of item.dependsOn) {
+      if (!byId.has(dep) || dep === item.id) continue;
+      hasParent.add(item.id);
+      const list = children.get(dep) ?? [];
+      if (!list.includes(item.id)) list.push(item.id);
+      children.set(dep, list);
+    }
+  }
+  const roots = items.filter((item) => !hasParent.has(item.id) && (children.get(item.id)?.length ?? 0) > 0);
+  const chains: DependencyChainNode[][] = [];
+  const visitedAny = new Set<string>();
+  const toNode = (item: ChainInput, cycle = false): DependencyChainNode => ({
+    id: item.id,
+    title: item.title,
+    owner: item.owner,
+    state: item.state,
+    stateLabel: cycle ? "Cycle" : PARALLEL_UNIT_LABELS[item.state],
+    ...(cycle ? { cycle: true } : {}),
+  });
+  const walk = (id: string, path: DependencyChainNode[], seen: Set<string>) => {
+    const item = byId.get(id);
+    if (!item) return;
+    if (seen.has(id)) {
+      if (path.length >= 1 && chains.length < 6) {
+        chains.push([...path, toNode(item, true)]);
+      }
+      return;
+    }
+    visitedAny.add(id);
+    const nextSeen = new Set(seen);
+    nextSeen.add(id);
+    const nextPath = [...path, toNode(item)];
+    const kids = children.get(id) ?? [];
+    if (kids.length === 0) {
+      if (nextPath.length >= 2) chains.push(nextPath);
+      return;
+    }
+    for (const kid of kids) {
+      if (chains.length >= 6) break;
+      walk(kid, nextPath, nextSeen);
+    }
+  };
+  for (const root of roots) {
+    if (chains.length >= 6) break;
+    walk(root.id, [], new Set());
+  }
+  // Surface pure dependency cycles (components with no root) instead of silently dropping them.
+  for (const item of items) {
+    if (chains.length >= 6) break;
+    if (!visitedAny.has(item.id) && (children.get(item.id)?.length ?? 0) > 0) {
+      walk(item.id, [], new Set());
+    }
+  }
+  return chains;
+}
+
 export interface GoalRow {
   step: CrewGoalStep;
   attempts: CrewGoalAttempt[];
