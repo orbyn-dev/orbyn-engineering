@@ -117,6 +117,7 @@ export function ForgeIdentityBanner({
 }: ForgeIdentityBannerProps) {
   const [fetched, setFetched] = useState<ResolvedForgeIdentity | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [notApplicable, setNotApplicable] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(Boolean(preloaded === undefined && projectId));
 
@@ -124,12 +125,14 @@ export function ForgeIdentityBanner({
     if (preloaded !== undefined || !projectId) {
       setLoading(false);
       setFetchError(null);
+      setNotApplicable(false);
       return;
     }
     const controller = new AbortController();
     setLoading(true);
     setFetched(null);
     setFetchError(null);
+    setNotApplicable(false);
     void api
       .projectForgeIdentity(projectId, repoId, controller.signal)
       .then((resolved) => {
@@ -140,8 +143,14 @@ export function ForgeIdentityBanner({
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted) {
+          const failure = toFailure(cause);
           setFetched(null);
-          setFetchError(toFailure(cause).message);
+          if (failure.code === "unsupported") {
+            setNotApplicable(true);
+            setFetchError(null);
+          } else {
+            setFetchError(failure.message);
+          }
           setLoading(false);
         }
       });
@@ -150,8 +159,9 @@ export function ForgeIdentityBanner({
 
   const resolved = preloaded !== undefined ? preloaded : fetched;
   // Fail-closed while checking or if the pre-write identity check fails on an authenticated write dialog.
+  // Repositories where scoped forge identities do not apply (e.g. Bitbucket or no origin remote) do not block.
   const blocked = preloaded === undefined && projectId
-    ? loading || fetchError !== null || isForgeIdentityBlocked(resolved)
+    ? loading || (!notApplicable && (fetchError !== null || isForgeIdentityBlocked(resolved)))
     : isForgeIdentityBlocked(resolved);
 
   useEffect(() => {

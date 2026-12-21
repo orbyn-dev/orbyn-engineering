@@ -68,9 +68,19 @@ fn strip_git_suffix_ci(value: &str) -> &str {
 
 /// Inspects the `origin` remote of `cwd` and returns normalized provider/host/repository metadata.
 pub async fn inspect_origin(cwd: &Path) -> Result<ParsedRemoteOrigin> {
-    let raw = git(cwd, &["remote", "get-url", "origin"])
-        .await
-        .map_err(|_| CoreError::Invalid("This repository needs an origin remote.".into()))?;
+    let raw = match git(cwd, &["remote", "get-url", "origin"]).await {
+        Ok(raw) => raw,
+        Err(err) => {
+            if let Ok(remotes) = git(cwd, &["remote"]).await
+                && !text(&remotes).lines().any(|name| name.trim() == "origin")
+            {
+                return Err(CoreError::Unsupported(
+                    "This repository has no origin remote.".into(),
+                ));
+            }
+            return Err(err);
+        }
+    };
     let remote = text(&raw);
     if remote.is_empty() || remote.chars().any(char::is_control) {
         return Err(CoreError::Invalid(
@@ -123,12 +133,9 @@ pub fn parse_remote_origin(remote: &str, provider: ForgeProvider) -> ParsedRemot
     let Some(raw_host) = url.host_str().filter(|h| !h.is_empty()) else {
         return fallback();
     };
-    if !matches!(url.scheme(), "https" | "ssh")
-        || url.password().is_some()
-        || (url.scheme() == "https" && !url.username().is_empty())
-    {
-        return fallback();
-    }
+    let transport_supported = matches!(url.scheme(), "https" | "ssh")
+        && url.password().is_none()
+        && !(url.scheme() == "https" && !url.username().is_empty());
 
     let host = raw_host.trim_end_matches('.').to_ascii_lowercase();
     let path = url.path().trim_matches('/');
@@ -152,19 +159,34 @@ pub fn parse_remote_origin(remote: &str, provider: ForgeProvider) -> ParsedRemot
         };
     }
 
-    let repo_slice = &parts[parts.len() - 2..];
-    let repository = format!(
-        "{}/{}",
-        repo_slice[0].to_ascii_lowercase(),
-        repo_slice[1].to_ascii_lowercase()
-    );
+    let normalized_parts: Vec<&str> = match provider {
+        ForgeProvider::AzureDevops => {
+            if parts.len() >= 3 && parts[parts.len() - 2].eq_ignore_ascii_case("_git") {
+                let mut filtered = Vec::with_capacity(parts.len() - 1);
+                filtered.extend_from_slice(&parts[..parts.len() - 2]);
+                filtered.push(parts[parts.len() - 1]);
+                filtered
+            } else if parts.len() == 4 && parts[0].eq_ignore_ascii_case("v3") {
+                parts[1..].to_vec()
+            } else {
+                parts
+            }
+        }
+        _ => parts,
+    };
+
+    let repository = normalized_parts
+        .iter()
+        .map(|part| part.to_ascii_lowercase())
+        .collect::<Vec<_>>()
+        .join("/");
 
     ParsedRemoteOrigin {
         provider,
         host,
         repository,
         origin_id,
-        transport_supported: true,
+        transport_supported,
     }
 }
 

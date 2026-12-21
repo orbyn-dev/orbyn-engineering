@@ -87,12 +87,8 @@ fn normalize_target(scope: ForgeIdentityScope, host: &str, raw: &str) -> Result<
                 ));
             }
             let target = strip_git_suffix_ci(&target);
-            let Some((owner, repo)) = target.split_once('/') else {
-                return Err(CoreError::Invalid(
-                    "Repository rules must use owner/repo format.".into(),
-                ));
-            };
-            if repo.contains('/') || !is_valid_segment(owner) || !is_valid_segment(repo) {
+            let segments: Vec<&str> = target.split('/').collect();
+            if segments.len() < 2 || !segments.iter().all(|segment| is_valid_segment(segment)) {
                 return Err(CoreError::Invalid(
                     "Repository rules must use owner/repo format.".into(),
                 ));
@@ -258,6 +254,19 @@ mod tests {
         // Updating via Settings without origin_id preserves the pinned origin_id.
         assert_eq!(updated.origin_id.as_deref(), Some("origin-1"));
 
+        let subgroup = store
+            .upsert_forge_identity_rule(&UpsertForgeIdentityRule {
+                provider: ForgeProvider::Gitlab,
+                host: "gitlab.com".into(),
+                scope: ForgeIdentityScope::Repository,
+                target: "Acme/Subgroup-A/Service.git".into(),
+                account: "alice-gitlab".into(),
+                origin_id: None,
+            })
+            .unwrap();
+        assert_eq!(subgroup.target, "acme/subgroup-a/service");
+        assert!(store.delete_forge_identity_rule(&subgroup.id).unwrap());
+
         for (host, scope, target, account) in [
             (
                 "user@github.com:443",
@@ -275,6 +284,12 @@ mod tests {
                 "github.com",
                 ForgeIdentityScope::Repository,
                 "orbyn-dev/..",
+                "alice",
+            ),
+            (
+                "gitlab.com",
+                ForgeIdentityScope::Repository,
+                "acme/../service",
                 "alice",
             ),
         ] {
