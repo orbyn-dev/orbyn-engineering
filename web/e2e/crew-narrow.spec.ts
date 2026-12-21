@@ -337,3 +337,36 @@ test("returning to a draft after Inbox leaves the keyboard in the composer", asy
   await page.keyboard.type(" today");
   await expect(composer).toHaveValue("Review the change today");
 });
+
+for (const width of [320, 375, 1440]) {
+  test(`Direct bot controls fit a long recipient name at ${width}px`, async ({ page }) => {
+    const name = "ReleaseReadinessAndAccessibilityReviewerForDesktop";
+    await page.setViewportSize({ width, height: 900 });
+    await page.route(/\/t-done\/(bots|session)(\?|$)/, async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      for (const bot of data.bots ?? data.workers ?? []) {
+        if (bot.bot_id === "build") bot.bot_name = name;
+      }
+      await route.fulfill({ response, json: data });
+    });
+    await page.goto("/__mock/scenario/crew-restore-context?to=/%23/threads/t-done");
+    const bots = page.getByRole("region", { name: "Delegated bots" });
+    await bots.getByRole("button", { name: /Building app/ }).first().click();
+    await bots.getByRole("button", { name: /Open .* session · Building app/ }).click();
+    const panel = page.getByRole("region", { name: name + " bot session" });
+    const direct = panel.getByRole("radio", { name: "Message " + name + " direct" });
+    await expect(direct).toBeChecked();
+    await panel.getByRole("radio", { name: /Ask Chief/ }).click();
+    await direct.click();
+    await panel.getByRole("textbox", { name: "Message " + name }).fill("Keep this draft");
+    await page.evaluate(() => document.fonts.ready);
+    for (const control of [direct, panel.getByRole("button", { name: "Queue for " + name }), panel.getByRole("button", { name: "Steer " + name })]) {
+      await control.click({ trial: true });
+      expect(await control.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
+      })).toBe(true);
+    }
+  });
+}
