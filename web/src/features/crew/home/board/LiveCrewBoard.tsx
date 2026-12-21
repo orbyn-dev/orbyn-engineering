@@ -12,6 +12,7 @@ import {
   type BoardColumn, type BoardStage, type BoardTaskCard, type WorkerStripCard,
 } from "./liveBoardModel";
 import { WorkerStrip } from "./WorkerStrip";
+import { useWorkerPreviewBindings } from "./workerPreviewClient";
 import "./liveBoard.css";
 
 export interface LeadChatMessage {
@@ -103,6 +104,7 @@ export function LiveCrewBoard({
     () => projectWorkerStrip(goal, rows, bots, { stale }),
     [goal, rows, bots, stale],
   );
+  const workerPreviews = useWorkerPreviewBindings(threadId, workers, stale);
 
   const allCards = useMemo(() => columns.flatMap((col) => col.cards), [columns]);
   const activeCard = useMemo(
@@ -545,6 +547,7 @@ export function LiveCrewBoard({
             remote={remote}
             saving={saving}
             pausingBotId={pausingBotId}
+            previews={workerPreviews}
             onSelectWorker={handleSelectWorker}
             onPauseWorker={onPauseWorkerInput ? handlePauseWorker : undefined}
           />

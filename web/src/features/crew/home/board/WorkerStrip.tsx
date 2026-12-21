@@ -1,6 +1,23 @@
 import { useId, useMemo, useState } from "react";
 import { BotFace } from "../../bot-faces";
+import {
+  WorkerPreviewTile,
+  type WorkerPreviewCadence,
+  type WorkerPreviewSubscribeParams,
+} from "../../../../ui/workerPreview/WorkerPreviewTile";
+import type {
+  WorkerPointerEvent,
+  WorkerPreviewFrame,
+} from "../../../../ui/workerPreview/coordinateTransform";
 import type { WorkerStripCard, WorkerSurfaceMode } from "./liveBoardModel";
+
+export interface WorkerPreviewBinding {
+  frame: WorkerPreviewFrame | null;
+  pointer?: WorkerPointerEvent | null;
+  actionLabel?: string;
+  subscribe?: (params: WorkerPreviewSubscribeParams) => (() => void) | void;
+  onVisibilityChange?: (active: boolean, cadence: WorkerPreviewCadence) => void;
+}
 
 export interface WorkerStripProps {
   workers: readonly WorkerStripCard[];
@@ -9,6 +26,7 @@ export interface WorkerStripProps {
   remote?: boolean;
   saving?: boolean;
   pausingBotId?: string | null;
+  previews?: Readonly<Record<string, WorkerPreviewBinding>>;
   onSelectWorker?: (worker: WorkerStripCard) => void;
   onPauseWorker?: (botId: string) => void | Promise<void>;
 }
@@ -50,6 +68,7 @@ export function WorkerStrip({
   remote = false,
   saving = false,
   pausingBotId = null,
+  previews,
   onSelectWorker,
   onPauseWorker,
 }: WorkerStripProps) {
@@ -208,13 +227,46 @@ export function WorkerStrip({
                             {worker.previewTabId ? `tab ${worker.previewTabId}` : "Preview slot ready"}
                           </span>
                         </div>
-                        <p className="lcb-muted">
-                          {isStale
-                            ? "Preview paused while disconnected."
-                            : worker.previewTabId
-                              ? "Live preview stream bound to isolated workspace lease."
-                              : "Waiting for isolated preview tab binding."}
-                        </p>
+                        {(() => {
+                          const binding =
+                            previews?.[worker.botId] ??
+                            (worker.previewTabId ? previews?.[worker.previewTabId] : undefined);
+                          if (
+                            binding &&
+                            worker.workspaceId &&
+                            worker.generation !== null &&
+                            worker.previewTabId
+                          ) {
+                            return (
+                              <WorkerPreviewTile
+                                workspaceId={worker.workspaceId}
+                                generation={worker.generation}
+                                surfaceId={worker.previewTabId}
+                                workerName={worker.botName}
+                                workspaceMode={worker.mode}
+                                mode={isSelected ? "focused" : "thumbnail"}
+                                visible={stripOpen && !isStale && !worker.paused}
+                                pausedReason={
+                                  isStale ? "Preview paused while disconnected." : undefined
+                                }
+                                frame={binding.frame}
+                                pointer={binding.pointer ?? null}
+                                actionLabel={binding.actionLabel}
+                                subscribe={binding.subscribe}
+                                onVisibilityChange={binding.onVisibilityChange}
+                              />
+                            );
+                          }
+                          return (
+                            <p className="lcb-muted">
+                              {isStale
+                                ? "Preview paused while disconnected."
+                                : worker.previewTabId
+                                  ? "Live preview stream bound to isolated workspace lease."
+                                  : "Waiting for isolated preview tab binding."}
+                            </p>
+                          );
+                        })()}
                       </div>
                     )}
 
