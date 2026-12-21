@@ -45,3 +45,35 @@ it("refreshes stale Activity after reconnect without repeating Stop", async () =
   expect(card.queryByText(/couldn’t confirm/)).toBeNull();
   expect(writes).toBe(1);
 });
+
+it("disables Stop during serviceDown and refreshes Activity when the service returns without repeating Stop", async () => {
+  const user = userEvent.setup();
+  installMockFetch().reset("crew");
+  const original = globalThis.fetch;
+  let writes = 0;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/task-redirect/cancel")) {
+      writes++;
+      useConnection.getState().setServiceDown(true);
+      throw new TypeError("Service restarting");
+    }
+    if (String(input).includes("/crew/flow/tasks?") && writes) {
+      if (useConnection.getState().serviceDown) throw new TypeError("Service down");
+      const page = await (await original(input, init)).json();
+      for (const task of page.tasks) if (task.id === "task-redirect") task.state = "stopped";
+      return Response.json(page);
+    }
+    return original(input, init);
+  });
+  render(<CrewActivityTab project={null} bgRead={null} />);
+  const card = within((await screen.findByText("Use next in the auth redirect")).closest("article")!);
+  await user.click(card.getByRole("button", { name: "Stop" }));
+  await waitFor(() => expect(card.getByRole("button", { name: "Stop" })).toBeDisabled());
+  expect(useConnection.getState().offline).toBe(false);
+  expect(useConnection.getState().serviceDown).toBe(true);
+  act(() => useConnection.getState().setServiceDown(false));
+  await waitFor(() => expect(card.getByText("Stopped")).toBeVisible());
+  expect(card.queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(card.queryByText(/couldn’t confirm/)).toBeNull();
+  expect(writes).toBe(1);
+});
