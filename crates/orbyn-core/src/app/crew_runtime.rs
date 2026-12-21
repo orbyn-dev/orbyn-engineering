@@ -1,6 +1,7 @@
 //! Crew runtime locks, schedulers, channel state, and test hooks owned by [`super::Core`].
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::error::Result;
@@ -23,6 +24,8 @@ pub(crate) struct CrewRuntime {
     /// Crew Preview: serialises creation/reading of the device's run-proof signing key file.
     pub(crate) run_signing_lock: Mutex<()>,
     pub(crate) takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator,
+    /// Scoped isolated worker workspace leases (code worktrees & disposable browser profiles).
+    pub workspace_leases: Arc<crate::crew::workspaces::WorkerWorkspaceLeaseManager>,
     /// The desktop app's browser for Crew page checks, when this device has one (`crew::BrowserHost`).
     pub(crate) browser_host: Mutex<Option<Arc<dyn crate::crew::BrowserHost>>>,
     /// Crew Preview: the bus's guards, its wake-up for a waiting `crew_ask` and who is waited on.
@@ -67,7 +70,7 @@ impl CrewRuntime {
     }
 
     /// Initializes Crew runtime coordination state and rehydrates persisted queues/wakes from `store`.
-    pub(crate) fn open(store: &Arc<Store>) -> Result<Self> {
+    pub(crate) fn open(store: &Arc<Store>, data_dir: PathBuf) -> Result<Self> {
         let bot_drain = Arc::new(crate::crew::bot_drain::BotDrainScheduler::with_store(
             store.clone(),
         )?);
@@ -117,6 +120,9 @@ impl CrewRuntime {
             restore_locks: std::array::from_fn(|_| Mutex::new(())),
             run_signing_lock: Mutex::new(()),
             takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator::new(),
+            workspace_leases: Arc::new(crate::crew::workspaces::WorkerWorkspaceLeaseManager::new(
+                data_dir,
+            )),
             browser_host: Mutex::new(None),
             bus: crate::crew::Bus::default(),
             autopilot: crate::crew::Autopilot::default(),

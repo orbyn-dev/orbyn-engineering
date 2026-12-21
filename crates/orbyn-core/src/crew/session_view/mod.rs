@@ -378,6 +378,7 @@ impl Core {
             goal.as_ref(),
             &task_workers,
             &events_by_thread,
+            &thread.project_id,
             &thread.cwd,
         );
         workers.sort_by(|a, b| {
