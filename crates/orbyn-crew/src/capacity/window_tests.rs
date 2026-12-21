@@ -321,6 +321,13 @@ fn expired_override_never_raises_caps_or_grants_authority() {
         );
     }
 
+    // Once observed expired in reserve(), backward clock skew cannot reactivate the override.
+    assert_eq!(
+        ledger.reserve(req("w-skew"), expires_at - 1),
+        exceeded(CapacityResource::Workers, 1, 0, 1)
+    );
+    assert!(ledger.snapshot(expires_at - 1).active_override.is_none());
+
     ledger
         .settle(&first.reservation_id, actuals(0, 0, Some(0)))
         .unwrap();
@@ -401,10 +408,10 @@ fn pause_while_workers_race_blocks_new_starts_and_allows_inflight_settlement() {
 
 #[test]
 fn outside_window_and_overflow_requests_are_rejected() {
-    let ledger = ledger(4, 2, 10_000, 4_000, Some(500_000));
+    let l = ledger(4, 2, 10_000, 4_000, Some(500_000));
     for ts in [WINDOW_START - 1, WINDOW_END] {
         assert_eq!(
-            ledger.reserve(req("out-of-bounds"), ts),
+            l.reserve(req("out-of-bounds"), ts),
             CapacityDecision::OutsideWindow {
                 now_utc_ms: ts,
                 window_start_utc_ms: WINDOW_START,
@@ -414,7 +421,74 @@ fn outside_window_and_overflow_requests_are_rejected() {
     }
 
     assert_eq!(
-        ledger.reserve(req_with("overflow", 0, u64::MAX, Some(50_000), false), NOW),
+        l.reserve(req_with("overflow", 0, u64::MAX, Some(50_000), false), NOW),
         exceeded(CapacityResource::InputTokens, u64::MAX, 10_000, 10_000)
     );
+
+    // CostMicros as sole binding cap.
+    let cost_only = ledger(10, 10, 1_000_000, 1_000_000, Some(100_000));
+    let _ = admit(&cost_only, req_with("c1", 0, 100, Some(80_000), false), NOW);
+    assert_eq!(
+        cost_only.reserve(req_with("c2", 0, 100, Some(20_001), false), NOW),
+        exceeded(CapacityResource::CostMicros, 20_001, 20_000, 100_000)
+    );
+
+    // OutputTokens as sole binding cap.
+    let out_only = ledger(10, 10, 1_000_000, 700, Some(10_000_000));
+    let _ = admit(&out_only, req("o1"), NOW);
+    assert_eq!(
+        out_only.reserve(req("o2"), NOW),
+        exceeded(CapacityResource::OutputTokens, 500, 200, 700)
+    );
+
+    // Unbounded cost cap (max_cost_micros: None) still rejects u64 cost overflow.
+    let uncapped_cost = ledger(10, 10, 1_000_000, 1_000_000, None);
+    let _ = admit(
+        &uncapped_cost,
+        req_with("u1", 0, 100, Some(u64::MAX - 10), false),
+        NOW,
+    );
+    assert_eq!(
+        uncapped_cost.reserve(req_with("u2", 0, 100, Some(11), false), NOW),
+        exceeded(CapacityResource::CostMicros, 11, 10, u64::MAX)
+    );
+}
+
+#[test]
+fn reset_window_preserves_monotonic_ids_preventing_cross_window_settlement_collision() {
+    let l = ledger(4, 2, 10_000, 4_000, Some(500_000));
+    let win1_res = admit(&l, req("win1-worker"), NOW);
+    assert_eq!(win1_res.reservation_id, "res-w1-1");
+
+    l.reset_window(OperatingWindowBudget {
+        window_id: "win-2".to_owned(),
+        window_start_utc_ms: WINDOW_START,
+        window_end_utc_ms: WINDOW_END,
+        timezone: "UTC".to_owned(),
+        max_concurrent_workers: 4,
+        max_active_computers: 2,
+        max_input_tokens: 10_000,
+        max_output_tokens: 4_000,
+        max_cost_micros: Some(500_000),
+    });
+
+    let win2_res = admit(&l, req("win2-worker"), NOW);
+    assert_eq!(win2_res.reservation_id, "res-w2-2");
+    assert_ne!(win1_res.reservation_id, win2_res.reservation_id);
+
+    // Stale win-1 reservation cannot settle win-2's active reservation.
+    assert_eq!(
+        l.settle(&win1_res.reservation_id, actuals(100, 50, Some(1_000))),
+        Err(CapacitySettlementError::UnknownReservation {
+            reservation_id: win1_res.reservation_id,
+        })
+    );
+    assert_eq!(l.snapshot(NOW).reserved.active_workers, 1);
+
+    // win-2 reservation still settles cleanly.
+    let receipt = l
+        .settle(&win2_res.reservation_id, actuals(200, 100, Some(2_000)))
+        .expect("win-2 reservation settles");
+    assert_eq!(receipt.committed.settled_runs, 1);
+    assert_eq!(receipt.reserved, ReservedUsage::default());
 }

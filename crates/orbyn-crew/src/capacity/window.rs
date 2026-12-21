@@ -223,6 +223,7 @@ struct LedgerState {
     active_override: Option<WindowOverride>,
     paused: bool,
     pause_reason: Option<String>,
+    window_epoch: u64,
     next_seq: u64,
     active: HashMap<String, CapacityReservation>,
     settled_ids: HashSet<String>,
@@ -233,9 +234,14 @@ struct LedgerState {
 
 impl LedgerState {
     fn new(budget: OperatingWindowBudget) -> Self {
+        Self::new_with_counters(budget, 1, 1)
+    }
+
+    fn new_with_counters(budget: OperatingWindowBudget, window_epoch: u64, next_seq: u64) -> Self {
         Self {
             budget,
-            next_seq: 1,
+            window_epoch,
+            next_seq,
             ..Self::default()
         }
     }
@@ -295,6 +301,13 @@ impl OperatingWindowLedger {
                 window_end_utc_ms: state.budget.window_end_utc_ms,
             };
         }
+        if state
+            .active_override
+            .as_ref()
+            .is_some_and(|ov| !ov.is_active(now_ms))
+        {
+            state.active_override = None;
+        }
         let (effective, _) = state.effective_budget_and_override(now_ms);
         let (c, r) = (&state.committed, &state.reserved);
         for (res, used, want, lim) in [
@@ -329,13 +342,19 @@ impl OperatingWindowLedger {
         }
         match req.estimated_cost_micros {
             Some(est_cost) => {
-                if let Some(max_cost) = effective.max_cost_micros {
-                    let used_cost = c.cost_micros.saturating_add(r.cost_micros);
-                    if let Err(decision) =
-                        check_u64_cap(CapacityResource::CostMicros, used_cost, est_cost, max_cost)
-                    {
-                        return decision;
-                    }
+                let limit = effective.max_cost_micros.unwrap_or(u64::MAX);
+                let Some(used_cost) = c.cost_micros.checked_add(r.cost_micros) else {
+                    return CapacityDecision::Exceeded {
+                        resource: CapacityResource::CostMicros,
+                        requested: est_cost,
+                        available: 0,
+                        limit,
+                    };
+                };
+                if let Err(decision) =
+                    check_u64_cap(CapacityResource::CostMicros, used_cost, est_cost, limit)
+                {
+                    return decision;
                 }
             }
             None if req.spend_sensitive => {
@@ -347,7 +366,7 @@ impl OperatingWindowLedger {
         }
         let seq = state.next_seq;
         state.next_seq = state.next_seq.saturating_add(1);
-        let reservation_id = format!("res-{seq}");
+        let reservation_id = format!("res-w{}-{seq}", state.window_epoch);
         let reservation = CapacityReservation {
             reservation_id: reservation_id.clone(),
             window_id: state.budget.window_id.clone(),
@@ -457,9 +476,13 @@ impl OperatingWindowLedger {
     pub fn clear_override(&self) {
         self.lock().active_override = None;
     }
-    /// Resets the ledger for a fresh operating window.
+    /// Resets the ledger for a fresh operating window while preserving monotonic
+    /// `window_epoch` and `next_seq` so prior-window reservation IDs can never collide.
     pub fn reset_window(&self, budget: OperatingWindowBudget) {
-        *self.lock() = LedgerState::new(budget);
+        let mut state = self.lock();
+        let next_epoch = state.window_epoch.saturating_add(1);
+        let next_seq = state.next_seq;
+        *state = LedgerState::new_with_counters(budget, next_epoch, next_seq);
     }
 
     /// Returns an atomic snapshot separating `committed`, `reserved`, and `unknown_cost_runs`.
