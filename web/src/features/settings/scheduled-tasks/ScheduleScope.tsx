@@ -1,4 +1,6 @@
+import { CheckCircle2, GitBranch } from "lucide-react";
 import type { ScheduledTask } from "../../../api/types";
+import type { TaskRunDestination } from "../../../generated/TaskRunDestination";
 import { useWorkspace } from "../../../product/state/workspace";
 import { cadence } from "./scheduleTime";
 
@@ -6,10 +8,19 @@ export function ScheduleScope({ threadId, projectId }: { threadId?: string | nul
   const thread = useWorkspace((state) => threadId ? state.threads[threadId] : undefined);
   const current = thread?.project_id === projectId ? thread : undefined;
   const permission = current?.lifecycle?.permission_mode;
+  const checkout = current?.worktree
+    ? `${current.worktree.branch} · ${current.worktree.path}`
+    : current?.cwd;
   return (
     <div className="schedule-scope">
       <span>Run in</span>
       <b>{threadId ? current?.title || "Existing thread" : "New thread each run"}</b>
+      {checkout ? (
+        <>
+          <span>Checkout</span>
+          <code className="task-scope-checkout">{checkout}</code>
+        </>
+      ) : null}
       <span>Thread access</span>
       <b>{permission ? permission.replaceAll("_", " ") : "Not reported"}</b>
     </div>
@@ -31,5 +42,46 @@ export function ScheduleList({ tasks, selected, onPick }: {
         </button>
       ))}
     </nav>
+  );
+}
+
+/** Verified checkout & branch badge recorded on a TaskRun at admission, or a legacy indicator when absent. */
+export function RunDestination({
+  destination,
+  projectName,
+}: {
+  destination?: TaskRunDestination;
+  projectName?: string;
+}) {
+  if (!destination) {
+    return (
+      <div className="task-run-dest" data-destination-verified="false">
+        <span
+          className="task-run-dest-badge"
+          data-verified="false"
+          title="Legacy run or firing that did not reach prompt admission"
+        >
+          Not recorded
+        </span>
+      </div>
+    );
+  }
+  const label = destination.branch
+    ? `Verified · ${projectName ? `${projectName} · ` : ""}${destination.branch}`
+    : `Verified · ${projectName || "Checkout"}`;
+  return (
+    <div className="task-run-dest" data-destination-verified="true">
+      <span className="task-run-dest-badge" data-verified="true">
+        {destination.branch ? (
+          <GitBranch size={11} strokeWidth={1.75} aria-hidden />
+        ) : (
+          <CheckCircle2 size={11} strokeWidth={1.75} aria-hidden />
+        )}
+        <span>{label}</span>
+      </span>
+      <span className="task-run-dest-path" title={destination.cwd}>
+        {destination.cwd}
+      </span>
+    </div>
   );
 }

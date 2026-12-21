@@ -14,7 +14,8 @@ import { useTaskList } from "./manualRuns";
 import { ScheduleList, ScheduleScope } from "./ScheduleScope";
 import { useConnectionKind } from "../../../product/state/connection";
 import { navigate, redirect, useRoute } from "../../../product/state/route";
-import { FieldNativeSelect, TaskTargetFields, TaskView } from "./TaskView";
+import { TaskSelectField, TaskTargetFields, TaskView } from "./TaskView";
+import { TaskCheckoutField } from "./TaskCheckoutField";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { Field, IconButton } from "../../../ui/controls";
@@ -98,20 +99,12 @@ function WebhookFields({
         <Field label="Header">
           {(props) => <input {...props} placeholder="X-Hub-Signature-256" value={header} onChange={(event) => change({ header: event.target.value })} />}
         </Field>
-        <Field label="Encoding">
-          {(props) => (
-            <FieldNativeSelect
-              fieldProps={props}
-              ariaLabel="Encoding"
-              value={encoding}
-              options={[
-                { value: "hex", label: "Hex" },
-                { value: "base64", label: "Base64" },
-              ]}
-              onChange={(next) => change({ encoding: next })}
-            />
-          )}
-        </Field>
+        <TaskSelectField
+          label="Encoding"
+          value={encoding}
+          options={[{ value: "hex", label: "Hex" }, { value: "base64", label: "Base64" }]}
+          onChange={(next) => change({ encoding: next })}
+        />
         <Field label="Prefix">
           {(props) => <input {...props} placeholder="sha256=" value={prefix} onChange={(event) => change({ prefix: event.target.value })} />}
         </Field>
@@ -186,6 +179,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
   const [time, setTime] = useState(task?.schedule.time ?? "09:00");
   const [weekdays, setWeekdays] = useState<number[]>(task?.schedule.weekdays ?? []);
   const [project, setProject] = useState(task?.project_id ?? "");
+  const [threadId, setThreadId] = useState(task?.thread_id ?? "");
   const [hook, setHook] = useState({
     header: task?.signature?.header ?? "",
     encoding: task?.signature?.encoding ?? "hex",
@@ -246,7 +240,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
     if (offline || saving || missing.length || !engineChosen) return;
     setSaving(true);
     try {
-      const kept = task ? { thread_id: task.thread_id ?? undefined } : {};
+      const boundThread = threadId ? { thread_id: threadId } : {};
       const webhook =
         kind === "webhook"
           ? {
@@ -261,7 +255,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
             }
           : {};
       await saveScheduledTask(task ? task.id : null, {
-        ...kept,
+        ...boundThread,
         ...webhook,
         project_id: project,
         name,
@@ -312,21 +306,29 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       <Field label="What should the agent do?">
         {(props) => <textarea {...props} rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} />}
       </Field>
-      <Field label="Project" hint={noProjects ? "No projects yet. Add one in Settings › Projects, then come back." : undefined}>
-        {(props) => (
-          <FieldNativeSelect
-            fieldProps={props}
-            ariaLabel="Project"
-            value={projectChosen ? project : ""}
-            options={[
-              ...(projectChosen ? [] : [{ value: "", label: projectPlaceholder, disabled: true }]),
-              ...(ownProject ? [{ value: project, label: "This task's project" }] : []),
-              ...projects.map((entry) => ({ value: entry.id, label: entry.name })),
-            ]}
-            onChange={setProject}
-          />
-        )}
-      </Field>
+      <TaskSelectField
+        label="Project"
+        hint={noProjects ? "No projects yet. Add one in Settings › Projects, then come back." : undefined}
+        value={projectChosen ? project : ""}
+        options={[
+          ...(projectChosen ? [] : [{ value: "", label: projectPlaceholder, disabled: true }]),
+          ...(ownProject ? [{ value: project, label: "This task's project" }] : []),
+          ...projects.map((entry) => ({ value: entry.id, label: entry.name })),
+        ]}
+        onChange={(next) => {
+          setProject(next);
+          if (next !== project) setThreadId("");
+        }}
+      />
+      {projectChosen ? (
+        <TaskCheckoutField
+          project={projects.find((entry) => entry.id === project)}
+          threads={threads}
+          value={threadId}
+          savedThreadId={task?.project_id === project ? task.thread_id : null}
+          onChange={setThreadId}
+        />
+      ) : null}
       <TaskTargetFields engine={engine} model={model} permissionMode={permissionMode}
         engineValue={engineChosen ? engine : ""}
         engineHint={noEngines ? "No providers yet. Add one in Settings › Providers, then come back." : undefined}
@@ -335,22 +337,17 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
           ...(ownEngine ? [{ value: ownEngine, label: "This task's engine" }] : []),
           ...installedEngines.map((entry) => ({ value: entry.id, label: entry.name })),
         ]} onEngine={setEngine} onModel={setModel} onPermission={setPermissionMode} />
-      <Field label="Schedule">
-        {(props) => (
-          <FieldNativeSelect
-            fieldProps={props}
-            ariaLabel="Schedule"
-            value={kind}
-            options={[
-              { value: "interval", label: "Every few minutes" },
-              { value: "fixed_time", label: "At a time" },
-              { value: "webhook", label: "From a webhook" },
-              { value: "after_thread", label: "After another thread" },
-            ]}
-            onChange={(next) => setKind(next as typeof kind)}
-          />
-        )}
-      </Field>
+      <TaskSelectField
+        label="Schedule"
+        value={kind}
+        options={[
+          { value: "interval", label: "Every few minutes" },
+          { value: "fixed_time", label: "At a time" },
+          { value: "webhook", label: "From a webhook" },
+          { value: "after_thread", label: "After another thread" },
+        ]}
+        onChange={(next) => setKind(next as typeof kind)}
+      />
       {kind === "interval" ? (
         <Field label="Every (minutes)">
           {(props) => (
@@ -401,20 +398,15 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       ) : null}
       {kind === "after_thread" ? (
         <>
-          <Field label="Thread">
-            {(props) => (
-              <FieldNativeSelect
-                fieldProps={props}
-                ariaLabel="Thread"
-                value={after}
-                options={[
-                  { value: "", label: "Choose a thread" },
-                  ...threads.map((thread) => ({ value: thread.id, label: thread.title })),
-                ]}
-                onChange={setAfter}
-              />
-            )}
-          </Field>
+          <TaskSelectField
+            label="Thread"
+            value={after}
+            options={[
+              { value: "", label: "Choose a thread" },
+              ...threads.map((thread) => ({ value: thread.id, label: thread.title })),
+            ]}
+            onChange={setAfter}
+          />
           <ToggleSwitch
             checked={onlySuccess}
             onChange={setOnlySuccess}
@@ -422,7 +414,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
           />
         </>
       ) : null}
-      {projectChosen && <ScheduleScope threadId={task?.thread_id} projectId={project} />}
+      {projectChosen && <ScheduleScope threadId={threadId || null} projectId={project} />}
       {offline && <p role="status">Reconnect to save changes. Your edits are still here.</p>}
       {saveReason ? (
         <p id={saveReasonId} className="field-hint">
