@@ -55,7 +55,7 @@ describe("plain English in the terminal input", () => {
     // The empty line: the placeholder, the History button, the decision line and the key hints.
     expect(field).toHaveAttribute("placeholder", "Type a command, or ask a question");
     expect(screen.getByRole("button", { name: /History/ })).toBeTruthy();
-    expect(screen.getByText("Runs in the shell as typed. Nothing is sent to the engine.")).toBeTruthy();
+    expect(screen.getByText("Runs in the shell only — not sent to an engine.")).toBeTruthy();
     expect(screen.getByText(hintRuns())).toBeTruthy();
     expect(["Suggest", "Shell", "Engine"].map((name) => modeButton(name).getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
     // Ctrl+/ moves the switch on: Suggest, then Shell.
@@ -63,7 +63,7 @@ describe("plain English in the terminal input", () => {
     expect(["Suggest", "Shell", "Engine"].map((name) => modeButton(name).getAttribute("aria-pressed"))).toEqual(["false", "true", "false"]);
     // A sentence in Shell mode is not offered to the engine: the note says so and Enter runs it as typed.
     await user.type(field, "why is it slow?");
-    expect(screen.getByText("Runs in the shell as typed. Nothing is sent to Claude.")).toBeTruthy();
+    expect(screen.getByText("Runs in the shell only — not sent to Claude.")).toBeTruthy();
     expect(chip()).toBeNull();
     expect(document.querySelector(".term-input-prompt")).toHaveTextContent("$");
     await user.keyboard("{Enter}");

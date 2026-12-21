@@ -128,7 +128,7 @@ export function buildActivityRunRows(projectId: string, inputs: readonly Activit
         botRole,
         title: `${name} stopped`,
         meta: withThread(human
-          ? `Stopped · Stopped by you · Stop ended the active run · recorded changes, checks and receipts kept`
+          ? `Stopped by you · recorded changes, checks and receipts kept`
           : [stop.label, "recorded changes, checks and receipts kept"].join(" · "), input.threadTitle),
         href: threadHref,
         tone: stop.tone === "danger" ? "danger" : "warn",

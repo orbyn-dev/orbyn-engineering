@@ -122,7 +122,7 @@ describe("the Preview's more menu", () => {
     const { user, menu } = await openMore();
     await user.click(within(menu).getByRole("menuitem", { name: "Clear cookies" }));
     const dialog = await screen.findByRole("dialog", { name: "Clear cookies for this preview?" });
-    expect(within(dialog).getByText("The page signs out and forgets what it stored in this browser profile. Other profiles and your own browser are not touched. The page reloads.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Signs out this preview profile by clearing its cookies, then reloads. Other profiles and your browser aren’t affected.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
     expect(clears(posts)).toEqual([]);
     await user.click(within(dialog).getByRole("button", { name: "Clear cookies" }));
@@ -134,8 +134,8 @@ describe("the Preview's more menu", () => {
     const { user, menu } = await openMore();
     await user.click(within(menu).getByRole("menuitem", { name: "Clear cache" }));
     const dialog = await screen.findByRole("dialog", { name: "Clear cache for this preview?" });
-    expect(within(dialog).getByText(/reloads without stored files/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/Other profiles and your own browser are not touched/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Clears cached files for this preview profile and reloads/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Other profiles and your browser aren’t affected/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Clear cache" }));
     await waitFor(() => expect(clears(posts)).toEqual([{ path: "/api/threads/t/previews/one/clear", body: { cache: true } }]));
   });

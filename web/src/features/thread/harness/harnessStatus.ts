@@ -114,7 +114,7 @@ export function resolveHarnessStatus({
       credentialRevoked,
       capabilitySummary: "Engine disabled · history read-only",
       limitationNotice:
-        "Orbyn Harness is disabled. Existing conversation history remains readable without converting this thread, but new turns cannot be sent until it is re-enabled or you switch engines.",
+        "Orbyn Harness is disabled. History stays readable without converting this thread; re-enable it or switch engines to send new turns.",
     };
   }
 
@@ -129,7 +129,7 @@ export function resolveHarnessStatus({
       credentialRevoked: true,
       capabilitySummary: "Credential revoked · tools blocked",
       limitationNotice:
-        "The credential for this direct harness profile was revoked. Update or re-verify the connection in Settings → Providers before sending new turns.",
+        "Credential revoked for this harness profile. Update or re-verify it in Settings → Providers to send turns.",
     };
   }
 

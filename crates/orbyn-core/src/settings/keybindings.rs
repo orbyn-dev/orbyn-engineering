@@ -448,10 +448,10 @@ impl Core {
 }
 
 /// Saves the file by rename, so a crash cannot truncate it.
-fn write_rules(path: &Path, rules: &[KeybindingRule]) -> Result<()> {
-    let partial = path.with_extension("json.partial");
-    std::fs::write(&partial, serde_json::to_vec_pretty(rules)?)?;
-    std::fs::rename(&partial, path)?;
+/// Uses a unique sibling temp file and removes it on any write, sync, or rename error.
+pub(crate) fn write_rules(path: &Path, rules: &[KeybindingRule]) -> Result<()> {
+    let bytes = serde_json::to_vec_pretty(rules)?;
+    crate::project::files::atomic_write(path, ".orbyn-keybindings-", &bytes, false)?;
     Ok(())
 }
 

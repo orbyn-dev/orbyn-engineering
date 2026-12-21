@@ -9,6 +9,14 @@ use tokio::sync::broadcast::error::RecvError;
 
 use super::{TranscriptRouteFn, VoiceServiceInner, VoiceStartRequest, VoiceStreamEvent};
 
+fn is_active_session(inner: &VoiceServiceInner, session_id: &str) -> bool {
+    let state = inner
+        .state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    state.session_id.as_deref() == Some(session_id)
+}
+
 pub(super) fn spawn_driver<F>(
     inner: Arc<VoiceServiceInner>,
     session_id: String,
@@ -31,6 +39,9 @@ pub(super) fn spawn_driver<F>(
                 Ok(VoiceEvent::Vad {
                     state, energy_rms, ..
                 }) => {
+                    if !is_active_session(&inner, &session_id) {
+                        continue;
+                    }
                     vad_active = state == VadState::Speech;
                     audio_level = energy_rms.clamp(0.0, 1.0);
                     let _ = inner.events_tx.send(VoiceStreamEvent {
@@ -47,6 +58,9 @@ pub(super) fn spawn_driver<F>(
                     });
                 }
                 Ok(VoiceEvent::Partial(partial)) => {
+                    if !is_active_session(&inner, &session_id) {
+                        continue;
+                    }
                     let _ = inner.events_tx.send(VoiceStreamEvent {
                         session_id: session_id.clone(),
                         text: partial.text,
@@ -61,14 +75,20 @@ pub(super) fn spawn_driver<F>(
                     });
                 }
                 Ok(VoiceEvent::Final(final_tx)) => {
-                    {
+                    let is_active = {
                         let mut state = inner
                             .state
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                         if state.session_id.as_deref() == Some(session_id.as_str()) {
                             state.last_transcript = Some(final_tx.text.clone());
+                            true
+                        } else {
+                            false
                         }
+                    };
+                    if !is_active {
+                        continue;
                     }
                     let mut routed_thread_id = None;
                     let mut routed_turn_id = None;
@@ -80,6 +100,9 @@ pub(super) fn spawn_driver<F>(
                             .filter(|v| !v.is_empty()),
                         route_fn.as_ref(),
                     ) {
+                        if !is_active_session(&inner, &session_id) {
+                            continue;
+                        }
                         match route(tid.to_owned(), final_tx.clone(), active_window.clone()).await {
                             Ok(Some(turn_id)) => {
                                 routed_thread_id = Some(tid.to_owned());
@@ -90,6 +113,9 @@ pub(super) fn spawn_driver<F>(
                                 route_error = Some(err.to_string());
                             }
                         }
+                    }
+                    if !is_active_session(&inner, &session_id) {
+                        continue;
                     }
                     let _ = inner.events_tx.send(VoiceStreamEvent {
                         session_id: session_id.clone(),
@@ -106,14 +132,20 @@ pub(super) fn spawn_driver<F>(
                 }
                 Ok(VoiceEvent::Error { message }) => {
                     saw_error_event = true;
-                    {
+                    let is_active = {
                         let mut state = inner
                             .state
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                         if state.session_id.as_deref() == Some(session_id.as_str()) {
                             state.last_error = Some(message.clone());
+                            true
+                        } else {
+                            false
                         }
+                    };
+                    if !is_active {
+                        continue;
                     }
                     let _ = inner.events_tx.send(VoiceStreamEvent {
                         session_id: session_id.clone(),
@@ -137,27 +169,32 @@ pub(super) fn spawn_driver<F>(
         if let Ok(Err(message)) = blocking.await
             && !saw_error_event
         {
-            {
+            let is_active = {
                 let mut state = inner
                     .state
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if state.session_id.as_deref() == Some(session_id.as_str()) {
                     state.last_error = Some(message.clone());
+                    true
+                } else {
+                    false
                 }
+            };
+            if is_active {
+                let _ = inner.events_tx.send(VoiceStreamEvent {
+                    session_id: session_id.clone(),
+                    text: String::new(),
+                    is_final: false,
+                    vad_active: false,
+                    active_app_id: req.active_app_id.clone(),
+                    active_window_id: req.active_window_id.clone(),
+                    audio_level: 0.0,
+                    routed_thread_id: None,
+                    routed_turn_id: None,
+                    error: Some(message),
+                });
             }
-            let _ = inner.events_tx.send(VoiceStreamEvent {
-                session_id: session_id.clone(),
-                text: String::new(),
-                is_final: false,
-                vad_active: false,
-                active_app_id: req.active_app_id.clone(),
-                active_window_id: req.active_window_id.clone(),
-                audio_level: 0.0,
-                routed_thread_id: None,
-                routed_turn_id: None,
-                error: Some(message),
-            });
         }
 
         let mut state = inner

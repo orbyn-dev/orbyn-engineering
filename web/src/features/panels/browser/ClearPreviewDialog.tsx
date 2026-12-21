@@ -7,12 +7,12 @@ export type ClearKind = "cookies" | "cache";
 const COPY: Record<ClearKind, { title: string; body: string; action: string }> = {
   cookies: {
     title: "Clear cookies for this preview?",
-    body: "The page signs out and forgets what it stored in this browser profile. Other profiles and your own browser are not touched. The page reloads.",
+    body: "Signs out this preview profile by clearing its cookies, then reloads. Other profiles and your browser aren’t affected.",
     action: "Clear cookies",
   },
   cache: {
     title: "Clear cache for this preview?",
-    body: "The page reloads without stored files from this browser profile. Other profiles and your own browser are not touched.",
+    body: "Clears cached files for this preview profile and reloads. Other profiles and your browser aren’t affected.",
     action: "Clear cache",
   },
 };
