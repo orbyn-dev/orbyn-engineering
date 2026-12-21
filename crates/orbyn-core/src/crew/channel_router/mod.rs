@@ -307,6 +307,9 @@ impl ThreadChannelService {
             rec.known_roles
                 .entry(bot.bot_id.clone())
                 .or_insert(bot.role);
+            if let Some(ws) = bot.workspace.as_ref() {
+                rec.record_workspace_generation(&bot.bot_id, ws.generation);
+            }
             rec.bots.insert(bot.bot_id.clone(), bot);
         }
         let seq = rec.seq.max(retired);
