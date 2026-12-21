@@ -285,10 +285,10 @@ export function DirectComposer({
   }, [askChief, attach.blockReason, attach.ids, attach.ready, attach.uploading, draft, failures, hasAttachments, model.primary, offline, quote, runSend, sending]);
 
   const retry = useCallback((failure: DirectFailure) => {
-    if (sending || sendingRef.current || offline) return;
+    if (chief || model.readOnly || sending || sendingRef.current || offline) return;
     const id = failure.retry === "same-id" ? failure.clientMessageId : newClientMessageId();
     void runSend(failure.text, failure.action, id, failure.key, failure.typed ?? failure.text, failure.attachmentIds ?? [], failure.attachments ?? []);
-  }, [offline, runSend, sending]);
+  }, [chief, model.readOnly, offline, runSend, sending]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -449,9 +449,11 @@ export function DirectComposer({
                       <DirectMessageAttachments attachments={failure.attachments} label="Attachments on the failed message" />
                     ) : null}
                     <small>{copy.detail}</small>
-                    <button type="button" className="crew-direct-link" disabled={sending || offline} onClick={() => retry(failure)}>
-                      {failure.retry === "same-id" ? "Retry" : "Send again"}
-                    </button>
+                    {chief ? <small>{model.readOnly ? model.statusLine : `Switch to ${botName} to retry.`}</small> : (
+                      <button type="button" className="crew-direct-link" disabled={sending || offline} onClick={() => retry(failure)}>
+                        {failure.retry === "same-id" ? "Retry" : "Send again"}
+                      </button>
+                    )}
                   </div>
                 );
               })}
