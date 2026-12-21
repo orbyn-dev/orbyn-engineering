@@ -454,7 +454,7 @@ fn write_askpass_script(dir: &Path, token_path: &Path) -> Result<PathBuf> {
         write_with_mode(&ps1, ps_body.as_bytes(), 0o600)?;
         let script = dir.join("askpass.cmd");
         let cmd_body = format!(
-            "@echo off\r\npowershell -NoProfile -NonInteractive -File \"{}\" %*\r\n",
+            "@echo off\r\npowershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{}\" %*\r\n",
             ps1.display()
         );
         write_with_mode(&script, cmd_body.as_bytes(), 0o700)?;
@@ -483,7 +483,7 @@ pub fn write_cred_helper_script(dir: &Path, token_path: &Path) -> Result<PathBuf
         write_with_mode(&ps1, ps_body.as_bytes(), 0o600)?;
         let script = dir.join("cred-helper.cmd");
         let cmd_body = format!(
-            "@echo off\r\npowershell -NoProfile -NonInteractive -File \"{}\" %*\r\n",
+            "@echo off\r\npowershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{}\" %*\r\n",
             ps1.display()
         );
         write_with_mode(&script, cmd_body.as_bytes(), 0o700)?;
