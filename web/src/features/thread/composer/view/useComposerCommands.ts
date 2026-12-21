@@ -21,6 +21,7 @@ export function useComposerCommands({
   editingQueue = false,
   steeringQueue = false,
   isEditingQueue,
+  isReorderingQueue,
   isSteeringQueue,
   acquireSteerQueue,
   field,
@@ -44,6 +45,7 @@ export function useComposerCommands({
   editingQueue?: boolean;
   steeringQueue?: boolean;
   isEditingQueue?: () => boolean;
+  isReorderingQueue?: () => boolean;
   isSteeringQueue?: () => boolean;
   acquireSteerQueue?: () => (() => void) | null;
   field: RefObject<HTMLTextAreaElement | null>;
@@ -78,6 +80,7 @@ export function useComposerCommands({
     if (
       isEditingQueue?.() ||
       editingQueue ||
+      isReorderingQueue?.() ||
       isSteeringQueue?.() ||
       steeringQueue ||
       !oldest ||

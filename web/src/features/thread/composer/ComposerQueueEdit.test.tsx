@@ -86,3 +86,52 @@ it("blocks shortcut steer while editing and disables Edit while shortcut steer i
   await waitFor(() => expect(screen.getByRole("button", { name: "Edit: Original prompt" })).toBeEnabled());
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
+
+it("reorders queued prompts, blocks steer shortcut while reordering, and recovers from 409 without losing draft or run", async () => {
+  const user = userEvent.setup();
+  const steerEngine = {
+    id: "claude", name: "Claude", installed: true, detail: null,
+    capabilities: { steer: true, resume: true, approval_modes: [] },
+  } as unknown as EngineStatus;
+  const q1 = { id: "q1", thread_id: "t1", prompt: "First follow-up", attachment_ids: [], held: false, created_at: "" };
+  const q2 = { id: "q2", thread_id: "t1", prompt: "Second follow-up", attachment_ids: ["a1"], held: false, created_at: "" };
+  const q3 = { id: "q3", thread_id: "t1", prompt: "Third follow-up", attachment_ids: [], held: false, created_at: "" };
+  const transport = installComposerTransport({ threads: { t1: thread }, run, queue: [q1, q2, q3] });
+  useUi.setState({ drafts: { t1: "Draft stays safe" } });
+  render(<Composer thread={thread} engine={steerEngine} showContext />);
+
+  expect(await screen.findByText("Queued · 3")).toBeVisible();
+  const draft = screen.getByRole("textbox");
+
+  // While reorder is in flight, thread.steerQueuedMessage must be blocked.
+  const pendingReorder = transport.defer("POST", "/api/threads/t1/queue/reorder");
+  screen.getByRole("button", { name: "Move up: Third follow-up" }).focus();
+  await user.keyboard("{Enter}");
+  act(() => { expect(runHandlers("thread.steerQueuedMessage")).toBe(false); });
+  expect(transport.requestsFor("POST", "/api/threads/t1/steer")).toHaveLength(0);
+  await act(async () => { pendingReorder.resolveJson([q1, q3, q2]); });
+  transport.queue = [q1, q3, q2];
+  expect(transport.lastRequest("POST", "/api/threads/t1/queue/reorder")?.body).toEqual({
+    id: "q3", before_id: "q2", expected_ids: ["q1", "q2", "q3"],
+  });
+  await waitFor(() =>
+    expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(["First follow-up", "Third follow-up", "Second follow-up"]),
+  );
+  expect(screen.getByRole("button", { name: "Move up: Third follow-up" })).toHaveFocus();
+  expect(draft).toHaveValue("Draft stays safe");
+
+  // Simulate another window/turn dequeuing q1 so our next reorder hits 409 stale snapshot.
+  transport.queue = [q3, q2];
+  await user.click(screen.getByRole("button", { name: "Move up: Second follow-up" }));
+  expect(await screen.findByText(/The queue changed/i)).toBeVisible();
+  expect(draft).toHaveValue("Draft stays safe");
+  expect(transport.requestsFor("POST", "/api/runs/r1/cancel")).toHaveLength(0);
+
+  // Refresh order re-syncs queue state cleanly without losing draft or interrupting the run.
+  await user.click(screen.getByRole("button", { name: "Refresh order" }));
+  await waitFor(() => expect(screen.getByText("Queued · 2")).toBeVisible());
+  expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Third follow-up", "Second follow-up"]);
+  expect(screen.queryByText(/The queue changed/i)).not.toBeInTheDocument();
+  expect(draft).toHaveValue("Draft stays safe");
+  expect(transport.requestsFor("POST", "/api/runs/r1/cancel")).toHaveLength(0);
+});

@@ -101,6 +101,12 @@ export const threadEndpoints = {
   recoverSession: (threadId: string, runId: string, fresh: boolean) =>
     request<Run>("POST", `/api/threads/${q(threadId)}/runs/${q(runId)}/recover-session`, { fresh }),
   resumeQueue: (threadId: string) => request<void>("POST", `/api/threads/${q(threadId)}/queue/resume`),
+  reorderQueue: (threadId: string, id: string, beforeId: string | null, expectedIds: string[]) =>
+    request<QueuedMessage[]>("POST", `/api/threads/${q(threadId)}/queue/reorder`, {
+      id,
+      before_id: beforeId,
+      expected_ids: expectedIds,
+    }),
   editQueued: (id: string, prompt: string, expectedPrompt?: string) =>
     request<QueuedMessage>("PATCH", `/api/queue/${q(id)}`, {
       prompt,

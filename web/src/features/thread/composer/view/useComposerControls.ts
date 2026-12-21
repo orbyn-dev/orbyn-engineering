@@ -20,6 +20,7 @@ export function useComposerControls({
   editingQueue,
   steeringQueue,
   isEditingQueue,
+  isReorderingQueue,
   isSteeringQueue,
   acquireSteerQueue,
   field,
@@ -39,6 +40,7 @@ export function useComposerControls({
   editingQueue: boolean;
   steeringQueue: boolean;
   isEditingQueue: () => boolean;
+  isReorderingQueue: () => boolean;
   isSteeringQueue: () => boolean;
   acquireSteerQueue: () => (() => void) | null;
   field: RefObject<HTMLTextAreaElement | null>;
@@ -106,6 +108,7 @@ export function useComposerControls({
     editingQueue,
     steeringQueue,
     isEditingQueue,
+    isReorderingQueue,
     isSteeringQueue,
     acquireSteerQueue,
     field,

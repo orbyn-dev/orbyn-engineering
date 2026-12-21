@@ -30,11 +30,13 @@ export function ComposerBannersStack({
   crewReplyBanner,
   onReloadQueue,
   onQueueSaved,
+  onQueueReordered,
   onQueueClose,
   steeringQueue,
   isSteeringQueue,
   acquireSteerQueue,
   onEditingQueueChange,
+  onReorderingQueueChange,
   onCloseLimits,
   onRestoreStash,
   onDeleteStash,
@@ -58,11 +60,13 @@ export function ComposerBannersStack({
   crewReplyBanner: ReactNode;
   onReloadQueue: () => void;
   onQueueSaved: (saved: QueuedMessage) => void;
+  onQueueReordered: (items: QueuedMessage[]) => void;
   onQueueClose: () => void;
   steeringQueue: boolean;
   isSteeringQueue: () => boolean;
   acquireSteerQueue: () => (() => void) | null;
   onEditingQueueChange: (editing: boolean) => void;
+  onReorderingQueueChange: (reordering: boolean) => void;
   onCloseLimits: () => void;
   onRestoreStash: (id: string) => void;
   onDeleteStash: (id: string) => void;
@@ -92,11 +96,13 @@ export function ComposerBannersStack({
         heldByTask={heldByTask}
         onChange={onReloadQueue}
         onSaved={onQueueSaved}
+        onReordered={onQueueReordered}
         onClose={onQueueClose}
         steeringQueue={steeringQueue}
         isSteeringQueue={isSteeringQueue}
         acquireSteerQueue={acquireSteerQueue}
         onEditingChange={onEditingQueueChange}
+        onReorderingChange={onReorderingQueueChange}
         key={thread.id}
         side={side}
       />

@@ -153,6 +153,36 @@ export function installComposerTransport(options: ComposerTransportOptions = {})
       }
     }
 
+    if (method === "POST" && /^\/api\/threads\/[^/]+\/queue\/reorder$/.test(pathname)) {
+      const body = (req.body ?? {}) as { id?: string; before_id?: string | null; expected_ids?: string[] };
+      const currentIds = transport.queue.map((item) => item.id);
+      if (
+        !body.id ||
+        !Array.isArray(body.expected_ids) ||
+        body.expected_ids.length !== currentIds.length ||
+        body.expected_ids.some((entry, idx) => entry !== currentIds[idx])
+      ) {
+        return errorResponse("stale", "The queue changed. Refresh it and try again.", 409);
+      }
+      const from = transport.queue.findIndex((item) => item.id === body.id);
+      const before = body.before_id == null
+        ? transport.queue.length
+        : transport.queue.findIndex((item) => item.id === body.before_id);
+      if (from === -1 || before === -1) {
+        return errorResponse("stale", "The queue changed. Refresh it and try again.", 409);
+      }
+      const to = before > from ? before - 1 : before;
+      const affected = transport.queue.slice(Math.min(from, to), Math.max(from, to) + 1);
+      if (affected.some((item) => item.held)) {
+        return errorResponse("stale", "Only waiting prompts can move. Held, priority and Crew items stay in place.", 409);
+      }
+      const next = [...transport.queue];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved!);
+      transport.queue = next;
+      return jsonResponse(next);
+    }
+
     if (method === "DELETE" && /^\/api\/queue\/[^/]+$/.test(pathname)) return emptyResponse(204);
     if (method === "POST" && /^\/api\/threads\/[^/]+\/runs$/.test(pathname)) return jsonResponse(transport.run);
     if (method === "POST" && /^\/api\/runs\/[^/]+\/cancel$/.test(pathname)) return emptyResponse(204);
