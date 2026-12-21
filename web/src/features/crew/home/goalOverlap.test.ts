@@ -144,7 +144,7 @@ describe("summarizeGoalParallelism", () => {
     const result = summarizeGoalParallelism(coupled);
     expect(result.mode).toBe("single");
     expect(result.headline).toBe("1 Builder");
-    expect(result.badge).toBe("1 active writer");
+    expect(result.badge).toBeNull();
     expect(result.distinctWriters).toBe(1);
     expect(result.reviewerCount).toBe(1);
     expect(result.qaCount).toBe(1);
@@ -463,7 +463,15 @@ describe("summarizeGoalParallelism", () => {
     expect(result.mode).toBe("parallel");
     expect(result.incompleteTiming).toBe(false);
     expect(result.overlapMs).toBe(10_000);
-    expect(result.headline).toBe("2 Builders · 10.0 seconds working together");
+    expect(result.activeExecutingCount).toBe(2);
+    expect(summarizeGoalParallelism({ ...paused, state: "completed" }, nowMs)).toMatchObject({
+      activeExecutingCount: 0, mode: "timing_omitted", overlapMs: null, stateCounts: { executing: 0 },
+    });
+    paused.attempts[1]!.started_at = null;
+    expect(summarizeGoalParallelism(paused, nowMs)).toMatchObject({
+      activeExecutingCount: 1, mode: "timing_omitted", overlapMs: null, stateCounts: { executing: 1 },
+    });
+    expect(result.headline).toBe("Up to 2 writers at once");
   });
 
   it("treats a zero-duration [t, t] interval as valid 0 overlap rather than Timing omitted", () => {
@@ -519,8 +527,8 @@ describe("summarizeGoalParallelism", () => {
     const result = summarizeGoalParallelism(tinyOverlap);
     expect(result.mode).toBe("parallel");
     expect(result.overlapMs).toBe(25);
-    expect(result.headline).toBe("2 Builders · < 0.1 seconds working together");
-    expect(result.headline).not.toContain("0.0 seconds");
+    expect(result.headline).toBe("Up to 2 writers at once");
+    expect(formatOverlapDuration(result.overlapMs!)).toBe("< 0.1 seconds");
   });
 
   it("computes 3-way writer union without double-counting and excludes delivery attempts", () => {
@@ -576,7 +584,7 @@ describe("summarizeGoalParallelism", () => {
     expect(result.mode).toBe("parallel");
     expect(result.distinctWriters).toBe(3);
     expect(result.overlapMs).toBe(20_000);
-    expect(result.headline).toBe("3 Builders · 20.0 seconds working together");
+    expect(result.headline).toBe("Up to 3 writers at once");
     expect(result.totalWriterAttempts).toBe(3);
     expect(result.verification).toHaveLength(0);
   });

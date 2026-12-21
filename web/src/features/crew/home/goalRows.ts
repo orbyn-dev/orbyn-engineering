@@ -169,9 +169,18 @@ export function goalRecovery(attempts: readonly CrewGoalAttempt[]): "restart" | 
   return prior.some((attempt) => attempt.state === "failed" || attempt.superseded_at) ? "retry" : null;
 }
 
-export function goalRows(goal: CrewGoal): GoalRow[] {
+/** A running record alone cannot establish that a bot is still executing. */
+export function goalAttemptForDisplay(goal: CrewGoal, attempt: CrewGoalAttempt, stale: boolean) {
+  if (attempt.state !== "running") return attempt;
+  const live = goal.state === "active" || goal.state === "paused";
+  return !stale && live && !attempt.superseded_at && !attempt.ended_at && attempt.bot_id &&
+    attempt.started_at && Number.isFinite(Date.parse(attempt.started_at)) ? attempt : { ...attempt, state: "unknown" };
+}
+
+export function goalRows(goal: CrewGoal, stale = false): GoalRow[] {
   const rows = goal.plan.steps.map((step) => {
-    const attempts = goal.attempts.filter((attempt) => attempt.step_id === step.id);
+    const attempts = goal.attempts.filter((attempt) => attempt.step_id === step.id)
+      .map((attempt, i, all) => goalAttemptForDisplay(goal, attempt, stale || i !== all.length - 1));
     return { step, attempts, latest: attempts.at(-1) };
   });
   return rows.map((row) => {
@@ -195,7 +204,7 @@ export function goalActivitySummary(goal: CrewGoal): string {
   for (const { latest } of goalRows(goal)) {
     if (!latest || latest.superseded_at || latest.ended_at) continue;
     if (latest.state === "queued" && !latest.started_at) queued++;
-    if (latest.state === "running" && latest.bot_id && latest.started_at && Number.isFinite(Date.parse(latest.started_at))) {
+    if (latest.state === "running") {
       working.add(latest.bot_id);
     }
   }

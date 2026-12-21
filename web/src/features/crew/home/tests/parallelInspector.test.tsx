@@ -240,6 +240,50 @@ describe("Parallel run inspector (#4286)", () => {
     ]);
   });
 
+  it.each(["superseded", "replaced"])("does not extend a %s running attempt to now", (kind) => {
+    const goal = sixStateGoal();
+    const old = goal.attempts.find((a) => a.step_id === "u4")!;
+    if (kind === "superseded") old.superseded_at = goal.updated_at;
+    else goal.attempts.push({ ...old, task_id: "retry", state: "queued", started_at: null });
+    const summary = summarizeGoalParallelism(goal, Date.parse(goal.updated_at));
+    expect(summary).toMatchObject({ mode: "timing_omitted", overlapMs: null, overlapWindow: null, activeExecutingCount: 1 });
+    const group = summary.attemptGroups.find((entry) => entry.stepId === old.step_id)!;
+    const attempt = [group.primary, ...group.prior].find((entry) => entry.taskId === old.task_id)!;
+    expect(attempt.parallelState).toBe("unknown");
+    expect(attempt.stateLabel).not.toBe("Running");
+  });
+
+  it("separates total writers from peak overlap and excludes unstarted verifier claims", () => {
+    const goal = sixStateGoal();
+    goal.state = "completed";
+    goal.plan.steps.push({ id: "5", kind: "work", title: "Cleanup", depends_on: [] });
+    const time = (sec: number) => new Date(Date.parse(goal.created_at) + sec * 1000).toISOString();
+    const claim = { queued_at: time(0), bot_name: "Bot", reason: "" };
+    goal.attempts = [
+      { ...claim, task_id: "a", bot_id: "a", step_id: "u2", state: "succeeded", started_at: time(0), ended_at: time(20) },
+      { ...claim, task_id: "a2", bot_id: "a", step_id: "u2", state: "succeeded", started_at: time(10), ended_at: time(15) },
+      { ...claim, task_id: "b", bot_id: "b", step_id: "u4", state: "succeeded", started_at: time(10), ended_at: time(20) },
+      { ...claim, task_id: "c", bot_id: "c", step_id: "5", state: "succeeded", started_at: time(20), ended_at: time(30) },
+      { ...claim, task_id: "qa", bot_id: "qa", step_id: "u7", state: "queued" },
+      { ...claim, task_id: "rev", bot_id: "rev", step_id: "u5", state: "failed" },
+    ];
+    const summary = summarizeGoalParallelism(goal);
+    expect(summary).toMatchObject({
+      distinctWriters: 3, activeExecutingCount: 0, headline: "Up to 2 writers at once",
+      overlapMs: 10_000, qaCount: 0, reviewerCount: 0,
+    });
+    expect(summary.verification).toHaveLength(2);
+  });
+
+  it("distinguishes two executing tasks owned by one bot", async () => {
+    const goal = sixStateGoal();
+    goal.attempts[2]!.bot_id = goal.attempts[1]!.bot_id;
+    vi.spyOn(channel, "getThreadBots").mockResolvedValue({ thread_id: thread.id, state: "dispatched", bots: [], goal });
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    expect(await screen.findByRole("status", { name: "Parallel run overlap and blocker summary" })).toHaveTextContent("1 bot executing");
+    expect(screen.getByRole("group", { name: "Parallel run unit states" })).toHaveTextContent("2 tasks executing");
+  });
+
   it("renders all 6 states, overlap summary strip, dependency chain, stop scope, recovery details, and keyboard navigation", async () => {
     const goal = sixStateGoal();
     vi.spyOn(channel, "getThreadBots").mockResolvedValue({
@@ -257,9 +301,10 @@ describe("Parallel run inspector (#4286)", () => {
     expect(strip).toHaveTextContent("1 queued");
     expect(strip).toHaveTextContent(/Overlap/);
 
-    // All 6 states rendered distinctly in the state breakdown strip.
+    // Each state appears once across the two strips.
     const stateStrip = screen.getByRole("group", { name: "Parallel run unit states" });
-    for (const label of ["Queued", "Executing", "Waiting", "Failed", "Verified", "Unknown evidence"]) {
+    expect(stateStrip).not.toHaveTextContent(/Queued|Executing|Waiting/);
+    for (const label of ["Failed", "Verified", "Unknown evidence"]) {
       expect(stateStrip).toHaveTextContent(label);
     }
 
