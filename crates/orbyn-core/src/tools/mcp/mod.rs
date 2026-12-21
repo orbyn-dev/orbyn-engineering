@@ -4,7 +4,7 @@
 pub mod apps;
 mod classify;
 pub(crate) mod code;
-mod computer;
+pub(crate) mod computer;
 mod flight;
 mod instructions_read;
 mod results;

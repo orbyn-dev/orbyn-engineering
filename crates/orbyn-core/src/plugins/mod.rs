@@ -5,6 +5,8 @@ pub(crate) mod kernel;
 pub mod voice;
 
 #[cfg(test)]
+mod restart_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;

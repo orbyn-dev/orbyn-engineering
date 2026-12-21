@@ -432,3 +432,40 @@ fn upsert_computer_app_grant_rejects_protected_password_and_auth_apps() {
     }
     assert!(f.store.list_computer_app_grants().unwrap().is_empty());
 }
+
+#[test]
+fn computer_app_grants_purge_allow_once_and_keep_always_allow_across_restart() {
+    let dir = TempDir::new();
+    let path = dir.path().join("grants-restart.sqlite3");
+
+    let store = Store::open(&path, "epoch-1").unwrap();
+    let once = store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: "safari".into(),
+            bundle_or_aumid: "com.apple.Safari".into(),
+            display_name: "Safari".into(),
+            icon_data_url: None,
+            decision: AppConsentDecision::AllowOnce,
+        })
+        .unwrap();
+    let always = store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: "notes".into(),
+            bundle_or_aumid: "com.apple.Notes".into(),
+            display_name: "Notes".into(),
+            icon_data_url: None,
+            decision: AppConsentDecision::AlwaysAllow,
+        })
+        .unwrap();
+    assert_eq!(store.list_computer_app_grants().unwrap().len(), 2);
+    assert_eq!(once.decision, AppConsentDecision::AllowOnce);
+    drop(store);
+
+    let reopened = Store::open(&path, "epoch-2").unwrap();
+    assert!(reopened.get_computer_app_grant("safari").unwrap().is_none());
+    assert_eq!(
+        reopened.get_computer_app_grant("notes").unwrap(),
+        Some(always.clone())
+    );
+    assert_eq!(reopened.list_computer_app_grants().unwrap(), vec![always]);
+}

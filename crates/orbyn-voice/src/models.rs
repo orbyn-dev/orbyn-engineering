@@ -571,4 +571,23 @@ mod tests {
             .expect("should resolve from second dir");
         assert_eq!(verified.root_dir, second.path());
     }
+
+    #[test]
+    fn from_str_json_rejects_unsupported_schema_version_and_unsafe_paths() {
+        let mut bad_schema = test_manifest_for_file("silero_vad.onnx", b"ok");
+        bad_schema.schema_version = 99;
+        let err = VoiceModelManifest::from_str_json(&serde_json::to_string(&bad_schema).unwrap())
+            .expect_err("schema_version 99 must be rejected");
+        assert!(matches!(err, VoiceError::Manifest(msg) if msg.contains("schema_version")));
+
+        for unsafe_path in ["../evil.bin", "sub/../../evil.bin", "/abs/evil.bin"] {
+            let bad_path = test_manifest_for_file(unsafe_path, b"ok");
+            let err = VoiceModelManifest::from_str_json(&serde_json::to_string(&bad_path).unwrap())
+                .expect_err("unsafe relative_path must be rejected");
+            assert!(
+                matches!(err, VoiceError::Manifest(msg) if msg.contains("safe relative path")),
+                "{unsafe_path} should fail safe relative path check"
+            );
+        }
+    }
 }

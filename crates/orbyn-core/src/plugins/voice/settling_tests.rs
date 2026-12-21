@@ -1,0 +1,198 @@
+//! Regression tests for mid-session Streaming Voice stop/disable settling.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use orbyn_contracts::{PluginToggleRequest, VoiceConfig};
+use orbyn_voice::asr::{AsrStream, FakeAsrBackend, VoiceEngine};
+use orbyn_voice::audio::FakeAudioSource;
+use orbyn_voice::vad::EnergyVad;
+use orbyn_voice::{
+    AsrCapabilities, FinalTranscript, PartialTranscript, VoiceEngineKind as PipelineEngineKind,
+    VoiceResult,
+};
+
+use super::{TranscriptRouteFn, VoiceStartRequest, VoiceStreamEvent};
+use crate::app::{Core, CoreConfig};
+use crate::testing::TempDir;
+
+struct GatedFinishAsr {
+    entered_tx: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    release_rx: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+struct GatedFinishStream {
+    session_id: String,
+    locale: String,
+    entered_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    release_rx: Option<std::sync::mpsc::Receiver<()>>,
+}
+
+impl AsrStream for GatedFinishStream {
+    fn push_audio(
+        &mut self,
+        _samples: &[f32],
+        _ts_ms: u64,
+    ) -> VoiceResult<Option<PartialTranscript>> {
+        Ok(None)
+    }
+
+    fn finish(&mut self) -> VoiceResult<FinalTranscript> {
+        if let Some(tx) = self.entered_tx.take() {
+            let _ = tx.send(());
+        }
+        if let Some(rx) = self.release_rx.take() {
+            let _ = rx.recv_timeout(Duration::from_secs(5));
+        }
+        Ok(FinalTranscript {
+            session_id: self.session_id.clone(),
+            text: "stale transcript after disable".into(),
+            duration_ms: 320,
+            engine: PipelineEngineKind::Fake,
+            locale: self.locale.clone(),
+        })
+    }
+
+    fn cancel(&mut self) {}
+}
+
+impl VoiceEngine for GatedFinishAsr {
+    fn kind(&self) -> PipelineEngineKind {
+        PipelineEngineKind::Fake
+    }
+    fn capabilities(&self) -> AsrCapabilities {
+        FakeAsrBackend::with_transcript("").capabilities()
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn start_stream(&self, session_id: &str, locale: &str) -> VoiceResult<Box<dyn AsrStream>> {
+        Ok(Box::new(GatedFinishStream {
+            session_id: session_id.to_owned(),
+            locale: locale.to_owned(),
+            entered_tx: self.entered_tx.lock().unwrap().take(),
+            release_rx: self.release_rx.lock().unwrap().take(),
+        }))
+    }
+}
+
+async fn assert_no_final_broadcast(
+    rx: &mut tokio::sync::broadcast::Receiver<VoiceStreamEvent>,
+    session_id: &str,
+) {
+    while let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(50), rx.recv()).await {
+        assert!(
+            !(ev.session_id == session_id && ev.is_final),
+            "stale final event must not be broadcast after stop/disable: {ev:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn stopping_or_disabling_mid_session_suppresses_stale_routing_and_broadcasts() {
+    let dir = TempDir::new();
+    let mut core_cfg = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    core_cfg.engines.lookup_latest = false;
+    let core = Core::open(core_cfg).unwrap();
+    let enabled_cfg = core
+        .set_voice_config(VoiceConfig {
+            enabled: true,
+            ..VoiceConfig::default()
+        })
+        .unwrap();
+
+    // 1. Disabling streaming_voice before Final is processed suppresses routing and broadcast.
+    let (finish_entered_tx, finish_entered_rx) = tokio::sync::oneshot::channel();
+    let (finish_release_tx, finish_release_rx) = std::sync::mpsc::channel();
+    let route_calls = Arc::new(AtomicUsize::new(0));
+    let route_calls_cb = Arc::clone(&route_calls);
+    let route_fn: TranscriptRouteFn = Arc::new(move |_tid, _tx, _win| {
+        route_calls_cb.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(Some("turn-stale".into())) })
+    });
+
+    let mut events_rx = core.voice.subscribe();
+    let started = core
+        .voice
+        .start_with_runtime(
+            &enabled_cfg,
+            VoiceStartRequest {
+                thread_id: Some("thread-1".into()),
+                ..VoiceStartRequest::default()
+            },
+            Box::new(FakeAudioSource::speech_with_silence(160, 320, 320)),
+            Box::new(GatedFinishAsr {
+                entered_tx: Mutex::new(Some(finish_entered_tx)),
+                release_rx: Mutex::new(Some(finish_release_rx)),
+            }),
+            Box::new(EnergyVad::new(0.05, 320)),
+            Some(route_fn),
+        )
+        .expect("start gated voice session");
+
+    tokio::time::timeout(Duration::from_secs(3), finish_entered_rx)
+        .await
+        .expect("timed out waiting for ASR finish")
+        .expect("finish_entered dropped");
+    core.toggle_plugin(
+        "streaming_voice",
+        PluginToggleRequest {
+            enabled: false,
+            config: None,
+        },
+    )
+    .unwrap();
+    let _ = finish_release_tx.send(());
+    assert_no_final_broadcast(&mut events_rx, &started.session_id).await;
+    assert_eq!(route_calls.load(Ordering::SeqCst), 0);
+
+    // 2. Stopping mid-route suppresses the stale is_final broadcast when route() returns.
+    let enabled_cfg = core
+        .set_voice_config(VoiceConfig {
+            enabled: true,
+            ..VoiceConfig::default()
+        })
+        .unwrap();
+    let (route_entered_tx, route_entered_rx) = tokio::sync::oneshot::channel();
+    let (route_release_tx, route_release_rx) = tokio::sync::oneshot::channel();
+    let entered = Arc::new(Mutex::new(Some(route_entered_tx)));
+    let release = Arc::new(Mutex::new(Some(route_release_rx)));
+    let gated_route: TranscriptRouteFn = Arc::new(move |_tid, _tx, _win| {
+        let tx = entered.lock().unwrap().take();
+        let rx = release.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some(tx) = tx {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = rx {
+                let _ = rx.await;
+            }
+            Ok(Some("turn-in-flight".into()))
+        })
+    });
+
+    let mut events_rx2 = core.voice.subscribe();
+    let started2 = core
+        .voice
+        .start_with_runtime(
+            &enabled_cfg,
+            VoiceStartRequest {
+                thread_id: Some("thread-2".into()),
+                ..VoiceStartRequest::default()
+            },
+            Box::new(FakeAudioSource::speech_with_silence(160, 320, 320)),
+            Box::new(FakeAsrBackend::with_transcript("in-flight transcript")),
+            Box::new(EnergyVad::new(0.05, 320)),
+            Some(gated_route),
+        )
+        .expect("start gated route session");
+
+    tokio::time::timeout(Duration::from_secs(3), route_entered_rx)
+        .await
+        .expect("timed out waiting for route_fn entry")
+        .expect("route_entered dropped");
+    assert!(core.voice.stop().stopped);
+    let _ = route_release_tx.send(());
+    assert_no_final_broadcast(&mut events_rx2, &started2.session_id).await;
+}

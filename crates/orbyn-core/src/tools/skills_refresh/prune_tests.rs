@@ -435,3 +435,31 @@ async fn restoring_a_checkpoint_with_a_missing_root_falls_back_to_the_workspace(
     assert!(store.current().is_none());
     assert!(!cache(&dir).join(CURRENT_FILE).exists());
 }
+
+#[tokio::test]
+async fn incompatible_schema_version_rolls_back_to_first_valid_recent_revision_on_open() {
+    let dir = TempDir::new();
+    let data = dir.path().join("data");
+    let store = SkillLibraryStore::open(&data);
+    for rev in ["rev-1", "rev-2"] {
+        publish(&store, &source_library(&dir, &format!("src-{rev}")), rev).await;
+    }
+    drop(store);
+
+    let manifest_path = cache(&dir)
+        .join(REVISIONS_DIR)
+        .join("rev-2")
+        .join(MANIFEST_NAME);
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["schema_version"] = serde_json::json!(99);
+    std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+
+    let reopened = SkillLibraryStore::open(&data);
+    assert_eq!(reopened.current_revision().as_deref(), Some("rev-1"));
+    assert_eq!(revisions(&dir), ["rev-1"]);
+    let ptr: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(cache(&dir).join(CURRENT_FILE)).unwrap()).unwrap();
+    assert_eq!(ptr["revision"], "rev-1");
+    assert_eq!(ptr["recent"], serde_json::json!([]));
+}

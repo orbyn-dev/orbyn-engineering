@@ -2,6 +2,8 @@
 
 mod driver;
 #[cfg(test)]
+mod settling_tests;
+#[cfg(test)]
 mod tests;
 
 use std::future::Future;
