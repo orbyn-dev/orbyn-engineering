@@ -112,11 +112,6 @@ impl Core {
     }
 
     pub fn crew_always_on_state(&self, project_id: &str) -> Result<AlwaysOnState> {
-        self.crew_always_on_state_original(project_id)
-    }
-
-    /// Original end-to-end always-on state read, kept intact as the independent fallback.
-    pub(crate) fn crew_always_on_state_original(&self, project_id: &str) -> Result<AlwaysOnState> {
         self.always_on_access(project_id)?;
         let observations = self.store.list_always_on_observations(project_id)?;
         let runner_leases = self.store.list_runner_leases(project_id)?;

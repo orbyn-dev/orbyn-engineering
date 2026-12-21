@@ -40,18 +40,11 @@ impl Core {
         &self,
         thread_id: &str,
     ) -> Result<Vec<DelegatedBotSummary>> {
-        Ok(self.persisted_channel_bots_original(thread_id))
-    }
-
-    pub(super) fn persisted_channel_bots_original(
-        &self,
-        thread_id: &str,
-    ) -> Vec<DelegatedBotSummary> {
         let Ok(child_ids) = self.store.child_threads(thread_id) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         if child_ids.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let (project_roster, global_roster, default_face_style) =
             self.rosters_for_thread(thread_id);
@@ -197,7 +190,7 @@ impl Core {
                 workspace,
             });
         }
-        summaries
+        Ok(summaries)
     }
 
     fn attach_bot_helpers(&self, thread_id: &str, bots: &mut [DelegatedBotSummary]) -> Result<()> {
