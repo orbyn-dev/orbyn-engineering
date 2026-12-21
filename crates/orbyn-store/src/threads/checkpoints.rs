@@ -9,6 +9,7 @@ mod handoff;
 mod ledger;
 /// Priority-tiered history selection and rendering.
 pub(crate) mod selector;
+mod read_items;
 
 use orbyn_contracts::{AgUiEvent, Checkpoint, ModelSelection, Thread};
 use rusqlite::{OptionalExtension, Row, params};
@@ -53,7 +54,6 @@ pub struct NativeSessionMove<'a> {
     pub old_session: &'a str,
     pub new_session: &'a str,
 }
-
 impl Store {
     pub fn add_checkpoint(&self, thread_id: &str, run_id: &str, sha: &str) -> Result<()> {
         self.commit(|tx, _| {

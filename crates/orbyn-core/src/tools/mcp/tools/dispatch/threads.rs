@@ -6,7 +6,127 @@ use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::tools::mcp::McpBinding;
 
+const DEFAULT_MAX_CHARS_PER_ITEM: usize = 4_000;
+const ACTIVITY_PREVIEW_CHARS: usize = 160;
+
+fn read_view(args: &Value) -> Result<&str> {
+    match args.get("view") {
+        None | Some(Value::Null) => Ok("summary"),
+        Some(Value::String(view)) => match view.as_str() {
+            "summary" | "activity" | "item" => Ok(view.as_str()),
+            _ => Err(CoreError::Invalid(
+                "view must be summary, activity, or item.".into(),
+            )),
+        },
+        Some(_) => Err(CoreError::Invalid(
+            "view must be summary, activity, or item.".into(),
+        )),
+    }
+}
+
+fn optional_usize(args: &Value, key: &str, default: usize) -> Result<usize> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(value) => value
+            .as_u64()
+            .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
+            .ok_or_else(|| CoreError::Invalid(format!("{key} must be a non-negative integer."))),
+    }
+}
+
+fn item_preview(text: &str, max_chars: usize) -> String {
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = normalized.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}...")
+    } else {
+        head
+    }
+}
+
 impl Core {
+    fn read_thread_view(&self, thread: &Thread, args: &Value) -> Result<Value> {
+        match read_view(args)? {
+            "summary" => {
+                let summary = self.store.thread_summary_with_omissions(&thread.id)?;
+                Ok(json!({
+                    "thread": thread,
+                    "text": summary.text,
+                    "omitted_item_ids": summary.omitted_item_ids,
+                    "omitted_count": summary.omitted_count,
+                }))
+            }
+            "activity" => {
+                let items = self.store.list_thread_historical_items(&thread.id)?;
+                let indexed: Vec<Value> = items
+                    .iter()
+                    .map(|item| {
+                        json!({
+                            "id": item.id,
+                            "kind": item.kind,
+                            "role": item.role,
+                            "run_id": item.run_id,
+                            "seq": item.seq,
+                            "ts": item.ts,
+                            "status": item.status,
+                            "total_chars": item.text.chars().count(),
+                            "preview": item_preview(&item.text, ACTIVITY_PREVIEW_CHARS),
+                        })
+                    })
+                    .collect();
+                Ok(json!({
+                    "thread": thread,
+                    "view": "activity",
+                    "items": indexed,
+                }))
+            }
+            "item" => {
+                let item_id = match args.get("item_id") {
+                    None | Some(Value::Null) => {
+                        return Err(CoreError::Invalid(
+                            "item_id is required when view is item.".into(),
+                        ));
+                    }
+                    Some(Value::String(value)) if !value.trim().is_empty() => value.as_str(),
+                    Some(Value::String(_)) => {
+                        return Err(CoreError::Invalid(
+                            "item_id is required when view is item.".into(),
+                        ));
+                    }
+                    Some(_) => {
+                        return Err(CoreError::Invalid("item_id must be a string.".into()));
+                    }
+                };
+                let max_chars =
+                    optional_usize(args, "max_chars_per_item", DEFAULT_MAX_CHARS_PER_ITEM)?;
+                let text_offset = optional_usize(args, "text_offset", 0)?;
+                let page = self
+                    .store
+                    .read_thread_item_page(&thread.id, item_id, max_chars, text_offset)?
+                    .ok_or_else(|| CoreError::NotFound(format!("item {item_id}")))?;
+                let mut item_json = serde_json::to_value(&page.item)?;
+                if let Some(obj) = item_json.as_object_mut() {
+                    obj.insert("text".into(), json!(page.text_chunk));
+                    obj.insert(
+                        "truncated".into(),
+                        json!(page.next_text_offset.is_some() || page.text_offset > 0),
+                    );
+                }
+                Ok(json!({
+                    "thread": thread,
+                    "view": "item",
+                    "item": item_json,
+                    "text": page.text_chunk,
+                    "text_offset": page.text_offset,
+                    "total_chars": page.total_chars,
+                    "next_text_offset": page.next_text_offset,
+                }))
+            }
+            _ => unreachable!("validated by read_view"),
+        }
+    }
+
     pub(super) async fn run_thread_tool(
         &self,
         binding: &McpBinding,
@@ -20,8 +140,7 @@ impl Core {
             "orbyn_thread_list" => json!(self.store.list_threads(Some(&own.project_id), false)?),
             "orbyn_thread_read" => {
                 let thread = thread_arg()?;
-                let text = self.store.recovery_handoff(&thread.id)?;
-                json!({ "thread": thread, "text": text })
+                self.read_thread_view(&thread, args)?
             }
             "orbyn_thread_search" => {
                 let query = text(args, "query")?;
@@ -235,3 +354,7 @@ impl Core {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "threads_tests.rs"]
+mod threads_tests;
