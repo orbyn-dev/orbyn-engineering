@@ -126,6 +126,21 @@ describe("ForgeIdentityBanner", () => {
     expect(onBlockedChange).toHaveBeenLastCalledWith(false);
     expect(spy).toHaveBeenCalledTimes(2);
   });
+
+  it("does not block when scoped forge identities are unsupported (e.g. Bitbucket or no origin)", async () => {
+    const onBlockedChange = vi.fn();
+    vi.spyOn(api, "projectForgeIdentity").mockRejectedValueOnce(
+      new ApiFailure("unsupported", "Bitbucket does not support scoped forge identities.", 422),
+    );
+
+    const { container } = render(
+      <ForgeIdentityBanner projectId="p-1" onBlockedChange={onBlockedChange} />,
+    );
+
+    await waitFor(() => expect(onBlockedChange).toHaveBeenLastCalledWith(false));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(container).toBeEmptyDOMElement();
+  });
 });
 
 describe("GitActionDialog pre-write identity guard", () => {
@@ -159,6 +174,18 @@ describe("GitActionDialog pre-write identity guard", () => {
 
     expect(screen.getByRole("button", { name: commitPlan.title })).toBeEnabled();
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("keeps Push enabled on Bitbucket or origin-less repositories where scoped identities are unsupported", async () => {
+    vi.spyOn(api, "branches").mockResolvedValue([]);
+    vi.spyOn(api, "projectForgeIdentity").mockRejectedValue(
+      new ApiFailure("unsupported", "This repository has no origin remote.", 422),
+    );
+
+    render(<GitActionDialog thread={THREAD} plan={pushPlan} onClose={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: pushPlan.title })).toBeEnabled());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 
