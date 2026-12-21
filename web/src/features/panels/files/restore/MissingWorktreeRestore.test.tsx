@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ThreadRestorePreview } from "../../../../generated/ThreadRestorePreview";
@@ -442,6 +442,7 @@ describe("MissingWorktreeRestore", () => {
     vi.spyOn(api, "diff").mockResolvedValue([]);
     vi.spyOn(api, "keybindings").mockResolvedValue({ rules: [], issues: [] } as never);
     let previewGets = 0;
+    let restores = 0;
     let resolveWorktrees!: (response: Response) => void;
     vi.stubGlobal(
       "fetch",
@@ -453,6 +454,7 @@ describe("MissingWorktreeRestore", () => {
           return new Response(JSON.stringify(PREVIEW), { status: 200 });
         }
         if (url.endsWith("/api/threads/t-1/worktree/restore") && method === "POST") {
+          restores += 1;
           return new Response(JSON.stringify(PREVIEW), { status: 200 });
         }
         if (url.includes("/api/projects/p-1/worktrees")) {
@@ -460,6 +462,7 @@ describe("MissingWorktreeRestore", () => {
             resolveWorktrees = resolve;
           });
         }
+        if (url.endsWith("/jj")) return new Response("null");
         return new Response("[]", { status: 200 });
       }),
     );
@@ -496,7 +499,20 @@ describe("MissingWorktreeRestore", () => {
     const restored = await screen.findByText("Worktree restored");
     expect(restored.closest("[data-worktree-state]")).toHaveAttribute("data-worktree-state", "restored");
     expect(previewGets).toBe(1);
+    await user.click(screen.getByRole("tab", { name: "Changes" }));
+    expect(screen.queryByText("Worktree restored")).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Worktree" }));
+    expect(previewGets).toBe(1);
+    expect(restores).toBe(1);
+    expect(screen.getByText("Explorer ready")).toBeVisible();
+    expect(screen.queryByText("This worktree is missing from disk.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Restore worktree" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+
+    act(() => seedMissingExplorerWorktree());
+    expect(await screen.findByRole("button", { name: "Restore worktree" })).toBeEnabled();
+    expect(previewGets).toBe(2);
+    expect(restores).toBe(1);
   });
 
   it("PanelHost renders MissingWorktree for a thread file tab without resolving paths until restored", async () => {
