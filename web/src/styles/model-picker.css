@@ -342,6 +342,7 @@ button.composer-control:hover:not(:disabled) {
   white-space: nowrap;
 }
 .model-row-text b {
+  overflow-wrap: anywhere;
   font-size: var(--text-nav);
   font-weight: 500;
 }
