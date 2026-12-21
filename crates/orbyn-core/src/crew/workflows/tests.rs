@@ -235,6 +235,8 @@ fn prompt_substitution_keeps_plain_text_and_fills_only_the_placeholder() {
         id: "wf-1".into(),
         project_id: "p-1".into(),
         name: "Bug fix".into(),
+        version: 1,
+        revision: crew_workflow_revision("Bug fix", &steps),
         steps,
         created_at: "now".into(),
         updated_at: "now".into(),

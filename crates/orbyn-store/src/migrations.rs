@@ -179,6 +179,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (156, sql!("automations/task_run_destination.sql")),
     (157, sql!("automations/scheduled_task_prerequisites.sql")),
     (158, sql!("scm/forge_identity_rules.sql")),
+    (159, sql!("crew_planning/crew_workflows_versioning.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -324,9 +325,8 @@ ALTER TABLE projects ADD COLUMN metadata_revision INTEGER NOT NULL DEFAULT 0
     CHECK(typeof(metadata_revision) = 'integer' AND metadata_revision >= 0);
 "#;
 
-// Semantic writer fence: older cleanup writers ignore project Off/Custom and
-// could remove a protected worktree. Preserve all existing values; schema 19
-// rejects this version before opening its writer. No backfill or table rewrite.
+// Semantic writer fence: older cleanup writers ignore project Off/Custom and could remove a
+// protected worktree. Preserve all existing values; schema 19 rejects this before opening.
 const WORKTREE_CLEANUP: &str = "SELECT 1;";
 
 // Captured project code and input belong to preparation, never to a retry request.

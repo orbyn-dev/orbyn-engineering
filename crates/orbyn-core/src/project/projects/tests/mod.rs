@@ -104,6 +104,7 @@ fn interval_task(project: &str) -> orbyn_contracts::UpsertTask {
             only_on_success: false,
         },
         prerequisite: None,
+        crew_workflow: None,
         signature: None,
         secret: None,
         filters: Vec::new(),

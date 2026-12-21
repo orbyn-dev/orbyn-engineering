@@ -564,6 +564,7 @@
     ["POST","/api/crew/projects/{id}/routines/{routine_id}/approve","person"],
     ["POST","/api/crew/projects/{id}/routines/{routine_id}/link","person"],
     ["POST","/api/crew/projects/{id}/worker-provider/set","person"],
+    ["POST","/api/crew/projects/{id}/workflows/dry-run","local"],
     ["POST","/api/crew/projects/{id}/workspaces/grants","person"],
     ["POST","/api/crew/projects/{id}/workspaces/{workspace_id}/takeover","person"],
     ["POST","/api/crew/projects/{id}/workspaces/{workspace_id}/takeover/heartbeat","person"],

@@ -383,6 +383,8 @@ async fn save_list_and_plan_from_a_template_roundtrip_preserves_steps_and_roles(
             id: "wf-broken".into(),
             project_id: f.project.clone(),
             name: "Broken".into(),
+            version: 1,
+            revision: String::new(),
             steps: broken,
             created_at: "now".into(),
             updated_at: "now".into(),

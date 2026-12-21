@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
-use crate::PermissionMode;
+use crate::{CrewWorkflowBinding, PermissionMode};
 
 wire! {
 pub struct TaskSchedule {
@@ -98,6 +98,10 @@ pub struct ScheduledTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub prerequisite: Option<TaskPrerequisite>,
+    /// Optional pinned Crew workflow version and revision executed by this task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub crew_workflow: Option<CrewWorkflowBinding>,
     pub enabled: bool,
     pub signature: Option<WebhookSignature>,
     #[serde(default)]
@@ -144,6 +148,9 @@ pub struct UpsertTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub prerequisite: Option<TaskPrerequisite>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub crew_workflow: Option<CrewWorkflowBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub signature: Option<WebhookSignature>,
@@ -325,6 +332,7 @@ mod tests {
             permission_mode: None,
             schedule: schedule(),
             prerequisite: None,
+            crew_workflow: None,
             signature: None,
             secret: Some("SECRET-signing-value".into()),
             filters: Vec::new(),

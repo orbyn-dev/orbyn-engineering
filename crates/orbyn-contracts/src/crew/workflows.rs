@@ -72,12 +72,20 @@ pub struct CrewWorkflowStep {
 }
 }
 
+fn default_workflow_version() -> u32 {
+    1
+}
+
 wire! {
 /// One saved reusable workflow of a project.
 pub struct CrewWorkflow {
     pub id: String,
     pub project_id: String,
     pub name: String,
+    #[serde(default = "default_workflow_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub revision: String,
     pub steps: Vec<CrewWorkflowStep>,
     pub created_at: String,
     pub updated_at: String,
@@ -101,11 +109,44 @@ pub struct CrewWorkflowSummary {
     pub id: String,
     pub project_id: String,
     pub name: String,
+    #[serde(default = "default_workflow_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub revision: String,
     pub step_count: u32,
     pub counts: CrewWorkflowCounts,
     pub steps: Vec<CrewWorkflowStep>,
     pub created_at: String,
     pub updated_at: String,
+}
+}
+
+wire! {
+/// Pins an automation trigger to a specific version and content revision of a Crew workflow.
+pub struct CrewWorkflowBinding {
+    pub workflow_id: String,
+    pub workflow_version: u32,
+    pub workflow_revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub objective_template: Option<String>,
+}
+}
+
+wire! {
+/// Zero-side-effect dry-run preview of a versioned Crew workflow binding for a project.
+pub struct CrewWorkflowDryRunPreview {
+    pub workflow_id: String,
+    pub workflow_version: u32,
+    pub workflow_revision: String,
+    pub project_id: String,
+    pub valid: bool,
+    pub errors: Vec<String>,
+    pub step_count: usize,
+    pub dependencies: Vec<String>,
+    pub roles: Vec<String>,
+    pub checks: Vec<String>,
+    pub scope_summary: String,
 }
 }
 

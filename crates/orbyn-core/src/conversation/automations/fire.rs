@@ -176,7 +176,8 @@ impl Core {
             }
             Ok(current)
                 if current.prerequisite != task.prerequisite
-                    || current.thread_id != task.thread_id =>
+                    || current.thread_id != task.thread_id
+                    || current.crew_workflow != task.crew_workflow =>
             {
                 Ok(Some(
                     "Task configuration changed while checking prerequisites.".into(),
@@ -201,6 +202,11 @@ impl Core {
         let project = self.store.project(&task.project_id)?;
         if !project.trusted {
             return Err(CoreError::FolderUntrusted);
+        }
+
+        // Re-verify any pinned Crew workflow binding before creating threads or running prerequisites.
+        if let Some(binding) = task.crew_workflow.as_ref() {
+            self.verify_crew_workflow_binding(&task.project_id, binding)?;
         }
 
         // Verify bound target checkout BEFORE evaluating prerequisites or creating threads.

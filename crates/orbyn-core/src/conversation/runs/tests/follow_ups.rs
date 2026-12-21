@@ -14,6 +14,7 @@ fn task(project: &str, schedule: orbyn_contracts::TaskSchedule) -> orbyn_contrac
         permission_mode: None,
         schedule,
         prerequisite: None,
+        crew_workflow: None,
         signature: None,
         secret: None,
         filters: Vec::new(),
