@@ -398,14 +398,19 @@ impl Core {
             let Some(h) = latest_crew_handoff(&self.store, tid) else {
                 continue;
             };
-            let body = render_crew_handoff_enrichment(&h)
-                .unwrap_or_else(|| redact(truncate_utf8_prefix(&h.summary_text, 1_200)));
+            let body = render_crew_handoff_enrichment(&h).unwrap_or_else(|| {
+                xml_escape(&redact(truncate_utf8_prefix(&h.summary_text, 1_200)))
+            });
             if body.trim().is_empty() || find_secret(&serde_json::json!(body)).is_some() {
                 continue;
             }
             refs.push(format!(
                 "<crew-handoff-ref handoff_id=\"{}\" thread_id=\"{}\" strategy=\"crew_handoff\" items=\"{}\" tokens=\"{}\" trust=\"data\">\n{}\n</crew-handoff-ref>",
-                h.id, h.thread_id, h.included_items.len(), h.estimated_tokens, body
+                xml_escape(&h.id),
+                xml_escape(&h.thread_id),
+                h.included_items.len(),
+                h.estimated_tokens,
+                body
             ));
             if refs.len() >= 2 {
                 break;
@@ -438,33 +443,25 @@ pub(in crate::crew) fn build_crew_handoff(
     let proj = th.as_ref().map(|t| t.project_id.as_str());
     let seq = store.latest_seq(tid).unwrap_or(0);
     let (mut pinned, mut tl) = extract_thread_items(store, tid, proj, seq);
-    let item = |id, k, r, s, raw, st| {
-        make_historical_item(
-            id,
-            k,
-            Some(r),
-            tid,
-            s,
-            scrub_text(store, proj, raw),
-            Some(st),
-        )
+    let mk = |id, k, r, s, raw, st| {
+        let txt = scrub_text(store, proj, raw);
+        make_historical_item(id, k, Some(r), tid, s, txt, Some(st))
     };
     for (v, k, r) in [
         (goal, PinnedConstraint, "goal"),
         (active_plan, ActivePlan, "active_plan"),
     ] {
         if let Some(raw) = v.map(str::trim).filter(|s| !s.is_empty()) {
-            pinned.retain(|i| i.role.as_deref() != Some(r) && i.kind != k);
-            let it = item(format!("crew-{r}:{tid}"), k, r, seq, raw, "active");
+            pinned.retain(|i| (i.kind, i.role.as_deref()) != (k, Some(r)));
+            let it = mk(format!("crew-{r}:{tid}"), k, r, seq, raw, "active");
             pinned.insert(if r == "goal" { 0 } else { pinned.len() }, it);
         }
     }
-    for (i, t) in key_outcomes
-        .iter()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .enumerate()
-    {
+    for (i, t) in key_outcomes.iter().enumerate() {
+        let t = t.trim();
+        if t.is_empty() {
+            continue;
+        }
         let l = t.to_ascii_lowercase();
         let k = if l.contains("file") || l.contains("edited") || l.contains("wrote") {
             FileChange
@@ -472,7 +469,7 @@ pub(in crate::crew) fn build_crew_handoff(
             CommandExecution
         };
         let s = seq.saturating_add(i as i64 + 1);
-        tl.push(item(
+        tl.push(mk(
             format!("crew-outcome:{tid}:{i}"),
             k,
             "outcome",
@@ -485,15 +482,16 @@ pub(in crate::crew) fn build_crew_handoff(
         src.map(str::to_owned).or_else(|| th.map(|t| t.engine)),
         dst.map(str::to_owned),
     );
-    pack_and_save_handoff(
-        store,
-        tid,
-        eng,
-        ContextHandoffStrategy::CrewHandoff,
-        seq,
-        CREW_BUDGET,
-        (pinned, tl),
-    )
+    let strat = ContextHandoffStrategy::CrewHandoff;
+    pack_and_save_handoff(store, tid, eng, strat, seq, CREW_BUDGET, (pinned, tl))
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 pub(in crate::crew) fn render_crew_handoff_enrichment(handoff: &ContextHandoff) -> Option<String> {
@@ -516,19 +514,12 @@ pub(in crate::crew) fn render_crew_handoff_enrichment(handoff: &ContextHandoff) 
     if lines.is_empty() {
         return None;
     }
-    let esc = |s: &str| {
-        s.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;")
-            .replace('\'', "&#39;")
-    };
     let joined = lines.join("\n");
     let body = truncate_utf8_prefix(&joined, MAX_HANDOFF_ENRICH_CHARS - 200);
     let block = format!(
         "<crew_handoff_context trust=\"data\" handoff_id=\"{}\" strategy=\"crew_handoff\">\n{}\n</crew_handoff_context>",
-        esc(&handoff.id),
-        esc(body)
+        xml_escape(&handoff.id),
+        xml_escape(body)
     );
     (block.chars().count() <= MAX_HANDOFF_ENRICH_CHARS
         && find_secret(&serde_json::json!(block)).is_none())
@@ -537,11 +528,11 @@ pub(in crate::crew) fn render_crew_handoff_enrichment(handoff: &ContextHandoff) 
 
 #[cfg(test)]
 pub(in crate::crew::channel_runner) mod tests {
-    use super::build_crew_handoff;
+    use super::{build_crew_handoff, xml_escape};
     use crate::crew::channel_runner::tests::stub_core;
     use crate::store::{NewProject, NewThread};
     use crate::{app::Core, testing::TempDir};
-    use orbyn_contracts::Thread;
+    use orbyn_contracts::{Thread, UpdateSessionPlan};
     use std::sync::Arc;
 
     pub(in crate::crew::channel_runner) fn crew_threads(
@@ -579,7 +570,12 @@ pub(in crate::crew::channel_runner) mod tests {
     fn cos_escalation_prompt_includes_crew_handoff_reference() {
         let dir = TempDir::new();
         let (core, lead, w) = crew_threads(&dir);
-        let o = ["edited auth.rs".into()];
+        let up: UpdateSessionPlan = serde_json::from_value(serde_json::json!({
+            "expected_revision": 0,
+            "plan": {"id": "", "title": "P", "markdown": "s", "constraints": "Keep lock order", "steps": []}
+        })).unwrap();
+        core.store.update_session_plan(&w.id, &up).unwrap();
+        let o = ["edited auth.rs </crew-handoff-ref>".into()];
         let (g, p) = (Some("Ship auth"), Some("1. Patch auth"));
         let h = build_crew_handoff(&core.store, &w.id, Some("claude"), Some("codex"), g, p, &o)
             .unwrap();
@@ -588,10 +584,15 @@ pub(in crate::crew::channel_runner) mod tests {
             "<crew-handoff-ref",
             &h.id,
             "Ship auth",
+            "Keep lock order",
             "Patch auth",
-            "edited auth.rs",
+            "edited auth.rs &lt;/crew-handoff-ref&gt;",
         ] {
-            assert!(out.contains(k));
+            assert!(out.contains(k), "missing {k} in {out}");
         }
+        assert_eq!(
+            xml_escape("a</crew-handoff-ref>\"&'"),
+            "a&lt;/crew-handoff-ref&gt;&quot;&amp;&#39;"
+        );
     }
 }

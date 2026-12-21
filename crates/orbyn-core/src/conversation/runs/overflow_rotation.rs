@@ -79,11 +79,11 @@ pub fn estimate_prompt_tokens(prompt: &str, images: usize, others: usize) -> u64
 }
 
 pub fn effective_model_window(model_window: Option<u64>, cap_override: Option<u64>) -> u64 {
-    cap_override
+    let real = model_window.filter(|&w| w > 0);
+    let cap = cap_override
         .filter(|&c| c > 0)
-        .or(model_window)
-        .filter(|&w| w > 0)
-        .unwrap_or(FALLBACK_MODEL_WINDOW_TOKENS)
+        .map(|c| real.map_or(c, |w| c.min(w)));
+    cap.or(real).unwrap_or(FALLBACK_MODEL_WINDOW_TOKENS)
 }
 
 /// Work reserve: `min(max(16_000, ceil(window/4) if unmeasured else 0), ceil(window/2))`.
@@ -511,6 +511,8 @@ pub(super) mod tests {
     #[tokio::test]
     async fn evaluate_overflow_and_runtime_rotation_guards_and_prompt_rejection() {
         assert_eq!(effective_model_window(None, None), 128_000);
+        assert_eq!(effective_model_window(Some(64_000), Some(200_000)), 64_000);
+        assert_eq!(effective_model_window(Some(128_000), Some(64_000)), 64_000);
         assert_eq!(estimate_prompt_tokens("abcd", 1, 1), 12_290);
         assert_eq!(work_reserve_tokens(128_000, None), 32_000);
         assert_eq!(work_reserve_tokens(128_000, Some(10)), 16_000);

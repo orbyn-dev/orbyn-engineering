@@ -497,103 +497,104 @@ impl RunManager {
         thread: &Thread,
         prompt: &str,
     ) -> std::result::Result<(), RecoveryCode> {
-        let already = self
-            .store
-            .latest_ready_context_handoff(&thread.id)
-            .ok()
-            .flatten()
-            .is_some_and(|h| h.strategy == ContextHandoffStrategy::OverflowRotation);
-        if already {
+        let (s, tid) = (&self.store, &thread.id);
+        let ready = s.latest_ready_context_handoff(tid).ok().flatten();
+        if ready.is_some_and(|h| h.strategy == ContextHandoffStrategy::OverflowRotation) {
             return Err(RecoveryCode::RetryExhausted);
         }
-        let warn = |m: &str| {
-            let _ =
-                self.store
-                    .note_thread_event(&thread.id, "engine.warning", json!({ "message": m }));
-        };
-        if has_active_background_work(&self.store, &thread.id) {
-            warn(BG_WAIT_MSG);
+        if has_active_background_work(s, tid) {
+            let _ = s.note_thread_event(tid, "engine.warning", json!({"message": BG_WAIT_MSG}));
             return Err(RecoveryCode::ReplayUnsafe);
         }
-        let (window, _, cap) = self
+        let (win, _, cap) = self
             .resolve_overflow_window(thread, thread.model.as_deref())
             .await;
-        if let OverflowDecision::RejectPromptTooLarge { message, .. } =
-            evaluate_overflow(&OverflowCheckInput {
-                model_window_tokens: window,
-                native_used_tokens: None,
-                prompt_text: prompt,
-                image_attachments: 0,
-                other_attachments: 0,
-                has_active_background_work: false,
-                auto_rotate_enabled: true,
-                token_cap_override: cap,
-            })
-        {
-            warn(&message);
+        let chk = OverflowCheckInput {
+            model_window_tokens: win,
+            prompt_text: prompt,
+            auto_rotate_enabled: true,
+            token_cap_override: cap,
+            ..Default::default()
+        };
+        if let OverflowDecision::RejectPromptTooLarge { message, .. } = evaluate_overflow(&chk) {
+            let _ = s.note_thread_event(tid, "engine.warning", json!({"message": message}));
             return Err(RecoveryCode::RetryExhausted);
         }
-        let (tokens, bytes) = fresh_handoff_budget(
-            effective_model_window(window, cap),
+        let (t, b) = fresh_handoff_budget(
+            effective_model_window(win, cap),
             estimate_text_tokens(prompt),
         );
-        self.commit_overflow_rotation(thread, None, tokens, bytes)
-            .map(|_| ())
-            .map_err(|_| RecoveryCode::RetryExhausted)
+        let res = self.commit_overflow_rotation(thread, None, t, b);
+        res.map(|_| ()).map_err(|_| RecoveryCode::RetryExhausted)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::overflow_rotation::tests::{make_rig, until_terminal};
+    use super::super::overflow_rotation::tests::{Rig, make_rig, until_terminal};
     use super::*;
-    use crate::agents::driver::{EngineEvent, EngineOutcome};
+    use crate::agents::driver::{EngineEvent, EngineOutcome, RunSpec};
     use crate::testing::poll_until;
-    use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
+    use tokio::sync::mpsc::Sender;
 
-    #[tokio::test]
-    async fn context_rejection_auto_rotates_and_retries_without_manual_compact() {
+    async fn run_case(fail_both: bool) -> (Rig, usize) {
         let calls = Arc::new(AtomicUsize::new(0));
         let c = calls.clone();
-        let r = make_rig(
-            "fx",
-            Arc::new(move |spec, ev| {
-                let n = c.fetch_add(1, Ordering::SeqCst);
-                tokio::spawn(async move {
-                    let _ = ev.send(EngineEvent::Session(format!("s-{n}"))).await;
-                    let out = if n == 0 {
-                        EngineOutcome::Failed("context length exceeded".into())
-                    } else {
-                        assert!(spec.resume.is_none());
-                        let m = AgUiEvent::TextMessageContent {
-                            message_id: "m1".into(),
-                            delta: "ok".into(),
-                        };
-                        let _ = ev.send(m.into()).await;
-                        EngineOutcome::Completed
+        let cb = Arc::new(move |s: RunSpec, ev: Sender<EngineEvent>| {
+            let n = c.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let _ = ev.send(EngineEvent::Session(format!("s-{n}"))).await;
+                let out = if n == 0 || fail_both {
+                    EngineOutcome::Failed("context length exceeded".into())
+                } else {
+                    assert!(s.resume.is_none());
+                    let m = AgUiEvent::TextMessageContent {
+                        message_id: "m1".into(),
+                        delta: "ok".into(),
                     };
-                    let _ = ev.send(EngineEvent::Finished(out)).await;
-                })
-            }),
-        )
-        .await;
-        let p = r.core.store.thread(&r.thread).unwrap().project_id;
-        r.core
-            .set_preferences(
-                Some(&p),
-                &BTreeMap::from([(HOST_TRIGGER_SETTING.into(), json!(true))]),
-            )
-            .unwrap();
-        let run = r.core.runs.admit(&r.thread, "hello", "t").unwrap();
-        assert_eq!(until_terminal(&r.core, &run.id).await, RunState::Failed);
-        let h = poll_until(Duration::from_secs(10), || {
-            let list = r.core.store.list_context_handoffs(&r.thread).unwrap();
-            (calls.load(Ordering::SeqCst) == 2 && !list.is_empty()).then_some(list)
+                    let _ = ev.send(m.into()).await;
+                    EngineOutcome::Completed
+                };
+                let _ = ev.send(EngineEvent::Finished(out)).await;
+            })
+        });
+        let r = make_rig("fx", cb).await;
+        let st = &r.core.store;
+        let p = st.thread(&r.thread).unwrap().project_id;
+        let prefs = [(HOST_TRIGGER_SETTING.into(), json!(true))].into();
+        r.core.set_preferences(Some(&p), &prefs).unwrap();
+        let id = r.core.runs.admit(&r.thread, "hello", "t").unwrap().id;
+        assert_eq!(until_terminal(&r.core, &id).await, RunState::Failed);
+        let done = poll_until(Duration::from_secs(10), || {
+            if fail_both {
+                let evs = st.events_after(&r.thread, 0, 1_000).unwrap();
+                evs.iter()
+                    .any(|e| format!("{:?}", e.event).contains("retry_exhausted"))
+                    .then_some(())
+            } else {
+                let hs = st.list_context_handoffs(&r.thread).unwrap();
+                (calls.load(Ordering::SeqCst) == 2 && !hs.is_empty()).then_some(())
+            }
         })
-        .await
-        .unwrap();
-        assert_eq!(h[0].strategy, ContextHandoffStrategy::OverflowRotation);
+        .await;
+        assert!(done.is_some());
+        (r, calls.load(Ordering::SeqCst))
+    }
+
+    #[tokio::test]
+    async fn context_rejection_auto_rotates_once_and_stops_on_second_failure() {
+        let (r, n1) = run_case(false).await;
+        assert_eq!(n1, 2);
+        let hs = r.core.store.list_context_handoffs(&r.thread).unwrap();
+        assert_eq!(hs[0].strategy, ContextHandoffStrategy::OverflowRotation);
+        let th = r.core.store.thread(&r.thread).unwrap();
+        let runs = &r.core.runs;
+        runs.commit_overflow_rotation(&th, None, 1_000, 2_000)
+            .unwrap();
+        let second = runs.run_overflow_rotation_recovery(&th, "hello").await;
+        assert_eq!(second, Err(RecoveryCode::RetryExhausted));
+        assert_eq!(run_case(true).await.1, 2);
     }
 }
