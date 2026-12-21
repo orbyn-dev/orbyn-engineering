@@ -41,26 +41,28 @@ async function refreshExplorerAfterRestore(projectId: string, targetProjectId: s
 }
 
 /**
- * Resolves the thread ID eligible for managed worktree recovery.
+ * Distinguishes an available checkout from a missing one eligible for managed recovery.
  * Only threads bound to a managed Git worktree can call `/api/threads/{id}/worktree/restore`.
  */
-function useRestoreThreadId(target: WorktreeTarget, threadId: string | null): string | null {
+function useRestoreTarget(target: WorktreeTarget, threadId: string | null) {
   const thread = useWorkspace((state) => (threadId ? state.threads[threadId] : undefined));
   const worktree = useExplorer((state) =>
     state.worktrees[target.projectId]?.data?.worktrees.find((one) => one.id === target.worktreeId),
   );
+  if (worktree && worktree.read_only_reason !== "missing") return { available: worktree };
   if (!threadId || !worktree) return null;
   if (thread && thread.worktree === null) return null;
   const ownedByThread =
     worktree.threads.some((one) => one.id === threadId) ||
     (thread?.worktree?.path !== undefined && thread.worktree.path === worktree.path);
   if (!ownedByThread) return null;
-  return threadId;
+  return { threadId };
 }
 
 /** A worktree whose folder is gone: shows an explicit restore preview for managed thread worktrees, or a refresh fallback otherwise. */
 export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; threadId: string | null }) {
-  const restoreThreadId = useRestoreThreadId(target, threadId);
+  const recovery = useRestoreTarget(target, threadId);
+  const restoreThreadId = recovery?.threadId;
   const [state, setState] = useState<RestoreState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const mountedRef = useRef(true);
@@ -129,7 +131,22 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
     }
   }, [restoreThreadId, state, target.projectId, threadId]);
 
-  if (!restoreThreadId && state.kind !== "restored") {
+  // Worktree tabs survive a restore. On return, show the current Explorer row
+  // instead of requesting another preview for a folder that now exists.
+  if (recovery?.available && state.kind !== "restored" && state.kind !== "restoring") {
+    return (
+      <div className="explorer-file">
+        <Empty title="Explorer ready">
+          <p className="wt-restore-mono">{recovery.available.path}</p>
+          <Button small tone="quiet" onClick={refreshWorktrees}>
+            Refresh explorer
+          </Button>
+        </Empty>
+      </div>
+    );
+  }
+
+  if (!restoreThreadId && state.kind !== "restored" && state.kind !== "restoring") {
     return (
       <div className="explorer-file">
         <div className="x2banner" role="status">
