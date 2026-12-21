@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { CrewGoal } from "../../../generated/CrewGoal";
+import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
 import { navigate, routeHref } from "../../../product/state/route";
@@ -9,10 +10,13 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { Button, LinkButton } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { NativeSelect } from "../../../ui/native";
-import { controlCrewGoal, getThreadBots, startCrewGoal, subscribeThreadChannel } from "./crewChannelApi";
-import { CrewGoalRows } from "./CrewGoalRows";
+import { Segmented } from "../../../ui/Segmented";
+import { controlCrewGoal, getThreadBots, startCrewGoal, stopThreadBot, subscribeThreadChannel } from "./crewChannelApi";
+import { CrewGoalRows, GoalDetails } from "./CrewGoalRows";
 import { CrewGoalSummary } from "./CrewGoalSummary";
-import { goalActivitySummary, goalLabels } from "./goalRows";
+import { goalActivitySummary, goalLabels, goalRows } from "./goalRows";
+import { LiveCrewBoard } from "./board/LiveCrewBoard";
+import { applyLiveChannelEvent } from "./board/liveBoardModel";
 import "./crewGoal.css";
 
 export function CrewGoalActivity({
@@ -62,15 +66,31 @@ function LiveGoal({ threadId }: { threadId: string }) {
   const read = useAsync("crew-goal:" + threadId, async (signal, { force, background }) => {
     const channel = await getThreadBots(threadId, signal, force || background);
     if (channel.thread_id !== threadId) throw new ApiFailure("channel_mismatch", "Couldn’t verify this goal’s thread.", 0);
-    return channel.goal ?? null;
+    return { goal: channel.goal ?? null, bots: channel.bots };
   });
   const { reload } = read;
   const [disconnected, setDisconnected] = useState(false);
+  const [liveBots, setLiveBots] = useState<readonly DelegatedBotSummary[] | null>(null);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const lastSeqRef = useRef<number | null>(null);
+  useEffect(() => {
+    setLiveBots(null);
+    setLastUpdatedAt(null);
+    lastSeqRef.current = null;
+  }, [threadId]);
   useEffect(() => {
     // SSE carries the compact bot list. Coalesce updates and read the authoritative goal with its attempts.
     let refresh: number | undefined;
     const stop = subscribeThreadChannel(threadId, {
-      onEvent: () => {
+      onEvent: (event, _kind, seq) => {
+        const guarded = applyLiveChannelEvent(lastSeqRef.current, {
+          ...event,
+          seq: event.seq ?? seq,
+        });
+        if (!guarded.accepted || !guarded.event) return;
+        lastSeqRef.current = guarded.nextSeq;
+        setLiveBots(guarded.event.bots);
+        setLastUpdatedAt(guarded.event.timestamp);
         setDisconnected(false);
         if (refresh !== undefined) return;
         refresh = window.setTimeout(() => {
@@ -85,7 +105,8 @@ function LiveGoal({ threadId }: { threadId: string }) {
       stop();
     };
   }, [threadId, reload]);
-  const goal = read.data;
+  const goal = read.data?.goal ?? null;
+  const bots = liveBots ?? read.data?.bots ?? [];
   const stale = read.status === "error" || disconnected;
   return (
     <>
@@ -97,7 +118,19 @@ function LiveGoal({ threadId }: { threadId: string }) {
       )}
       {read.status === "loading" && <p role="status">Reading goal…</p>}
       {read.status === "ready" && !goal && <p role="status">There is no goal in this thread.</p>}
-      {goal && <GoalPanel key={goal.id} goal={goal} threadId={threadId} update={read.setData} refresh={read.reloadNow} stale={stale} />}
+      {goal && (
+        <GoalPanel
+          key={goal.id}
+          goal={goal}
+          bots={bots}
+          lastUpdatedAt={lastUpdatedAt}
+          threadId={threadId}
+          update={(next) => read.setData({ goal: next, bots: [...bots] })}
+          updateBots={(nextBots) => setLiveBots(nextBots)}
+          refresh={read.reloadNow}
+          stale={stale}
+        />
+      )}
     </>
   );
 }
@@ -107,18 +140,28 @@ function formatAcceptance(acceptance: string | readonly string[]): string {
   return parts.map((part) => part.trim()).filter(Boolean).join(" · ");
 }
 
-function GoalPanel({ goal, threadId, update, refresh, stale }: {
+type GoalViewMode = "board" | "stages" | "timeline";
+
+function GoalPanel({ goal, bots, lastUpdatedAt, threadId, update, updateBots, refresh, stale }: {
   goal: CrewGoal;
+  bots: readonly DelegatedBotSummary[];
+  lastUpdatedAt: string | null;
   threadId: string;
   update: (next: CrewGoal) => void;
+  updateBots: (next: readonly DelegatedBotSummary[]) => void;
   refresh: () => Promise<unknown>;
   stale: boolean;
 }) {
+  const [view, setView] = useState<GoalViewMode>("stages");
+  const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const remote = useConnection((state) => state.remote);
   const thread = useWorkspace((state) => state.threads[threadId]);
+  const rows = useMemo(() => goalRows(goal, stale), [goal, stale]);
+  const stepTitles = useMemo(() => new Map(goal.plan.steps.map((step) => [step.id, step.title])), [goal.plan.steps]);
+  const activeRow = rows.find((row) => row.step.id === selectedStepId) ?? rows[0];
   const activity = stale ? "" : goalActivitySummary(goal);
   const planning = goal.state === "planning";
   const retryable = goal.state === "plan_failed" || goal.state === "exhausted";
@@ -156,6 +199,19 @@ function GoalPanel({ goal, threadId, update, refresh, stale }: {
     setError(undefined);
     try {
       update(await controlCrewGoal(threadId, goal.id, paused ? "resume" : "pause"));
+    } catch (failure) {
+      setError(toFailure(failure).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const pauseWorker = async (botId: string) => {
+    setSaving(true);
+    setError(undefined);
+    try {
+      const next = await stopThreadBot(threadId, botId);
+      updateBots(next.bots);
+      if (next.goal) update(next.goal);
     } catch (failure) {
       setError(toFailure(failure).message);
     } finally {
@@ -203,7 +259,56 @@ function GoalPanel({ goal, threadId, update, refresh, stale }: {
       {paused && <p role="status">New assignments are paused. Already assigned work can finish.</p>}
       {error && <p className="field-error" role="alert">{error}</p>}
       {(goal.plan.steps.length > 0 || goal.attempts.length > 0) && <CrewGoalSummary goal={goal} stale={stale} />}
-      {goal.plan.steps.length > 0 && <CrewGoalRows goal={goal} stale={stale} />}
+      {goal.plan.steps.length > 0 && (
+        <>
+          <div className="cg-options">
+            <Segmented<GoalViewMode>
+              label="Parallel runs view"
+              options={[
+                { value: "board", label: "Board" },
+                { value: "stages", label: "Stages" },
+                { value: "timeline", label: "Timeline" },
+              ]}
+              value={view}
+              onChange={setView}
+            />
+            <small>
+              {view === "timeline"
+                ? "Local time · Dashed bars show time in queue."
+                : view === "board"
+                  ? "Live Crew Board · Use arrow keys to move between cards."
+                  : "Select a task for decisions and evidence."}
+            </small>
+          </div>
+          {view === "board" ? (
+            <LiveCrewBoard
+              goal={goal}
+              threadId={threadId}
+              bots={bots}
+              stale={stale}
+              lastUpdatedAt={lastUpdatedAt}
+              remote={remote}
+              saving={saving}
+              selectedStepId={selectedStepId}
+              onSelectStep={setSelectedStepId}
+              onStopNewWork={toggle}
+              onPauseWorkerInput={pauseWorker}
+              onCancelRun={() => setConfirming(true)}
+              inspectorContent={activeRow ? <GoalDetails row={activeRow} stepTitles={stepTitles} /> : undefined}
+            />
+          ) : (
+            <CrewGoalRows
+              goal={goal}
+              stale={stale}
+              view={view}
+              onViewChange={setView}
+              hideViewSwitch
+              selectedStepId={selectedStepId}
+              onSelectStep={setSelectedStepId}
+            />
+          )}
+        </>
+      )}
       {confirming && canStop && (
         <ConfirmDialog
           title="Stop this goal?"
