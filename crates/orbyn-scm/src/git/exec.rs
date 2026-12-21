@@ -68,6 +68,7 @@ pub async fn git(cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let output = git_raw(cwd, args).await?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let stderr = crate::forge::auth_context::redact_current_forge_secret(&stderr);
         return Err(CoreError::Git(if stderr.is_empty() {
             format!("git failed ({})", output.status)
         } else {
@@ -95,19 +96,42 @@ pub(super) fn is_network_op(args: &[&str]) -> bool {
 pub async fn git_raw(cwd: &Path, args: &[&str]) -> Result<std::process::Output> {
     let mut command = command(cwd);
     command.args(SAFE_CONFIG).args(args);
+    let network = is_network_op(args);
+    let active_auth = if network {
+        crate::forge::auth_context::current_forge_auth()
+    } else {
+        None
+    };
+    let _ephemeral_auth = match &active_auth {
+        Some(auth) => {
+            let ephemeral = crate::forge::auth_context::EphemeralGitAuth::create(auth)?;
+            ephemeral.apply(&mut command);
+            Some(ephemeral)
+        }
+        None => None,
+    };
     let run = async {
         orbyn_host::process::ManagedChild::spawn(command)?
             .output()
             .await
     };
-    let output = if is_network_op(args) {
+    let output = if network {
         tokio::time::timeout(NETWORK_GIT_TIMEOUT, run)
             .await
             .map_err(|_| CoreError::Git("Git timed out waiting for the network.".into()))?
     } else {
         run.await
     };
-    output.map_err(|error| CoreError::Git(format!("Could not run git: {error}")))
+    output.map_err(|error| {
+        let msg = format!("Could not run git: {error}");
+        let msg = match &active_auth {
+            Some(auth) => {
+                crate::forge::auth_context::redact_forge_secret(&msg, auth.token.expose())
+            }
+            None => msg,
+        };
+        CoreError::Git(msg)
+    })
 }
 
 /// The `-c name=` overrides that switch off every filter and diff converter the repository's own config names: a clean filter
@@ -306,17 +330,43 @@ pub fn text(bytes: &[u8]) -> String {
 pub async fn git_user(cwd: &Path, args: &[&str], timeout: std::time::Duration) -> Result<String> {
     let mut command = command(cwd);
     command.args(args).env("GIT_TERMINAL_PROMPT", "0");
+    let active_auth = crate::forge::auth_context::current_forge_auth();
+    let _ephemeral_auth = match &active_auth {
+        Some(auth) => {
+            let ephemeral = crate::forge::auth_context::EphemeralGitAuth::create(auth)?;
+            ephemeral.apply(&mut command);
+            Some(ephemeral)
+        }
+        None => None,
+    };
     let output = tokio::time::timeout(timeout, command.output())
         .await
         .map_err(|_| CoreError::Git("Git did not finish in time.".into()))?
-        .map_err(|error| CoreError::Git(format!("Could not run git: {error}")))?;
+        .map_err(|error| {
+            let msg = format!("Could not run git: {error}");
+            let msg = match &active_auth {
+                Some(auth) => {
+                    crate::forge::auth_context::redact_forge_secret(&msg, auth.token.expose())
+                }
+                None => msg,
+            };
+            CoreError::Git(msg)
+        })?;
     if !output.status.success() {
-        return Err(CoreError::Git(orbyn_util::util::tail(
-            &String::from_utf8_lossy(&output.stderr),
-            1024,
-        )));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = match &active_auth {
+            Some(auth) => {
+                crate::forge::auth_context::redact_forge_secret(&stderr, auth.token.expose())
+            }
+            None => stderr.into_owned(),
+        };
+        return Err(CoreError::Git(orbyn_util::util::tail(&stderr, 1024)));
     }
-    Ok(text(&output.stdout))
+    let stdout = text(&output.stdout);
+    Ok(match &active_auth {
+        Some(auth) => crate::forge::auth_context::redact_forge_secret(&stdout, auth.token.expose()),
+        None => stdout,
+    })
 }
 
 /// Builds a Git process for `cwd`. Every Git Orbyn runs starts here, so its
