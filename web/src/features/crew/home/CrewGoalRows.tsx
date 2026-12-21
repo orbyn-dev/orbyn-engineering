@@ -21,6 +21,7 @@ function attemptText(row: GoalRow) {
 
 function rowParallelState(row: GoalRow) {
   return classifyParallelState({
+    kind: row.step.kind,
     state: row.latest?.state ?? (row.waitingFor.length > 0 ? "waiting" : "queued"),
     waitingOnCount: row.waitingFor.length,
     evidence: row.latest?.evidence,
@@ -65,6 +66,7 @@ function GoalDetails({ row, stepTitles }: { row: GoalRow; stepTitles: ReadonlyMa
       )}
       {row.attempts.map((attempt, index) => {
         const attemptParallel = classifyParallelState({
+          kind: row.step.kind,
           state: attempt.state,
           evidence: attempt.evidence,
           superseded: Boolean(attempt.superseded_at),

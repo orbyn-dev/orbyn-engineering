@@ -49,7 +49,6 @@ export interface AttemptEntry {
   stateLabel: string;
   parallelState: ParallelUnitState;
   parallelStateLabel: string;
-  hasEvidence: boolean;
   shortSha: string | null;
   reason: string;
   superseded: boolean;
@@ -71,7 +70,6 @@ export interface VerificationEntry {
   stateLabel: string;
   parallelState: ParallelUnitState;
   parallelStateLabel: string;
-  hasEvidence: boolean;
   attemptCount: number;
   supersededCount: number;
   reason: string;
@@ -127,7 +125,7 @@ function parseTimestamp(value: string | null | undefined): number | null {
 }
 
 function emptyStateCounts(): Record<ParallelUnitState, number> {
-  return { queued: 0, executing: 0, waiting: 0, failed: 0, verified: 0, unknown: 0 };
+  return { queued: 0, executing: 0, waiting: 0, failed: 0, complete: 0, verified: 0, unknown: 0 };
 }
 
 function attemptStatusLabel(state: string, superseded: boolean): string {
@@ -223,7 +221,6 @@ function toAttemptEntry(attempt: CrewGoalAttempt, attemptNumber: number, stepTit
     stateLabel: attemptStatusLabel(attempt.state, superseded),
     parallelState,
     parallelStateLabel: PARALLEL_UNIT_LABELS[parallelState],
-    hasEvidence: hasRecordedEvidence(attempt.evidence),
     shortSha: attempt.writer_head ? attempt.writer_head.slice(0, 6) : null,
     reason: attempt.reason,
     superseded,
@@ -373,6 +370,7 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
       return !upstream || upstream.state !== "succeeded" || Boolean(upstream.superseded_at);
     });
     const parallelState = classifyParallelState({
+      kind: step.kind,
       state: latest?.state ?? (unmetDeps.length > 0 ? "waiting" : "queued"),
       waitingOnCount: unmetDeps.length,
       evidence: latest?.evidence,
@@ -430,6 +428,7 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
       const latest = list[list.length - 1]!;
       const superseded = Boolean(latest.superseded_at);
       const parallelState = classifyParallelState({
+        kind: step?.kind,
         state: latest.state,
         evidence: latest.evidence,
         superseded,
@@ -443,7 +442,6 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
         stateLabel: attemptStatusLabel(latest.state, superseded),
         parallelState,
         parallelStateLabel: PARALLEL_UNIT_LABELS[parallelState],
-        hasEvidence: hasRecordedEvidence(latest.evidence),
         attemptCount: list.length,
         supersededCount: list.filter((a) => Boolean(a.superseded_at)).length,
         reason: latest.reason,
@@ -476,7 +474,7 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
 }
 
 /**
- * Computes actual overlap, 6-state breakdown, and dependency chains for the in-thread SessionPanel
+ * Computes actual overlap, state breakdown, and dependency chains for the in-thread SessionPanel
  * directly from real SessionTask/CrewGoal event timestamps (excluding queued-only time).
  */
 export function summarizeSessionParallelism(input: {

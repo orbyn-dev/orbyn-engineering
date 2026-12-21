@@ -265,6 +265,25 @@ afterEach(() => {
 });
 
 describe("SessionPanel parallel overlap & blocker inspector (#4286)", () => {
+  it("shows completion without verification when no check was required", async () => {
+    const view = parallelSessionView();
+    const task = view.shared_tasks.find((row) => row.id === "t-u3")!;
+    task.title = "Write docs";
+    task.kind = "work";
+    task.verification = "not_required";
+    task.attempts[0]!.evidence = "Saved docs";
+    view.shared_tasks = [task];
+    vi.stubGlobal("fetch", vi.fn(async (input: string) =>
+      Response.json(input === "/api/crew/threads/lead-4286/session" ? view : [])));
+    render(<SessionPanel thread={thread} goal={null} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Write docs/ }));
+    const detail = await screen.findByLabelText("Shared task Write docs");
+    expect(detail).toHaveTextContent("Not required");
+    expect(detail).not.toHaveTextContent("Verified");
+    expect(summarizeSessionParallelism({ workers: view.workers, tasks: view.shared_tasks, goal: null }).stateCounts.verified).toBe(0);
+  });
+
   it("computes real overlap excluding queued-only time and derives dependency chains", () => {
     const view = parallelSessionView();
     const summary = summarizeSessionParallelism({
@@ -283,6 +302,7 @@ describe("SessionPanel parallel overlap & blocker inspector (#4286)", () => {
       waiting: 2,
       queued: 1,
       failed: 1,
+      complete: 0,
       verified: 1,
       unknown: 1,
     });
@@ -350,6 +370,7 @@ describe("SessionPanel parallel overlap & blocker inspector (#4286)", () => {
     const qaTaskDetail = await within(tasksRegion).findByLabelText("Shared task QA suite");
     expect(qaTaskDetail.querySelector('[data-parallel-state="verified"]')).toBeInTheDocument();
 
+    expect(within(qaTaskDetail).getAllByText("Verified")).toHaveLength(1);
     qaTaskBtn.focus();
     await user.keyboard("{Home}");
     expect(within(tasksRegion).getByRole("button", { name: /Edit settings/ })).toHaveFocus();
