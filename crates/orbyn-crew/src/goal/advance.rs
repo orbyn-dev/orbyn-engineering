@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use orbyn_contracts::{CrewGoal, CrewGoalAttempt, CrewGoalPlan, CrewGoalStep};
 use orbyn_util::util::sha256_hex;
 
-use super::{live, passed, plan, spent_budget};
+use super::{MAX_REPAIR_ATTEMPTS, live, needs_repair, passed, plan, repair_attempts, spent_budget};
 
 /// Most step IDs shown in a closed blocker/reminder detail; the rest are counted only.
 const MAX_BLOCKER_IDS: usize = 8;
@@ -405,19 +405,8 @@ fn step_claimable(goal: &CrewGoal, step: &CrewGoalStep) -> bool {
         if step.kind != "work" {
             return false;
         }
-        let affected = plan::affected(&goal.plan, &step.id);
-        return goal.plan.steps.iter().any(|candidate| {
-            matches!(candidate.kind.as_str(), "check" | "review")
-                && affected.contains(candidate.id.as_str())
-                && goal
-                    .attempts
-                    .iter()
-                    .rev()
-                    .find(|attempt| attempt.step_id == candidate.id)
-                    .is_some_and(|attempt| {
-                        attempt.state == "failed" && attempt.superseded_at.is_none()
-                    })
-        });
+        return needs_repair(goal, &step.id)
+            && repair_attempts(goal, &step.id) < MAX_REPAIR_ATTEMPTS;
     }
     true
 }
