@@ -91,7 +91,7 @@ pub(crate) struct RoutedTransport {
 }
 
 impl RoutedTransport {
-    fn from_plan(
+    pub(super) fn from_plan(
         plan: &AdmittedProviderPlan,
         credentials: Arc<dyn HarnessCredentialResolver>,
         tools: Vec<ToolDefinition>,
@@ -196,6 +196,7 @@ impl ModelTransport for RoutedTransport {
 /// Resolves the effective provider profile once per run, validates any existing
 /// session revision binding, pins [`AdmittedProviderPlan`], and builds the
 /// matching native [`RoutedTransport`].
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_admitted_route(
     spec: &RunSpec,
     store: &Store,
@@ -204,6 +205,7 @@ pub(crate) fn resolve_admitted_route(
     local_fallback: Option<&(OrbynHarnessConfig, ProviderProfile)>,
     coding_policy: &CodingModePolicy,
     verification_profiles: &[ApprovedVerificationProfile],
+    crew_delegation_enabled: bool,
 ) -> Result<AdmittedRoute> {
     let thread = store.thread(&spec.thread_id).ok();
     let project_id = thread.as_ref().map(|t| t.project_id.clone());
@@ -243,6 +245,7 @@ pub(crate) fn resolve_admitted_route(
             credentials,
             coding_policy,
             verification_profiles,
+            crew_delegation_enabled,
         );
     }
 
@@ -256,6 +259,7 @@ pub(crate) fn resolve_admitted_route(
             credentials,
             coding_policy,
             verification_profiles,
+            crew_delegation_enabled,
         );
     }
 
@@ -265,6 +269,7 @@ pub(crate) fn resolve_admitted_route(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn admit_profile(
     profile: &ProviderProfile,
     requested_model: &str,
@@ -273,9 +278,13 @@ fn admit_profile(
     credentials: Arc<dyn HarnessCredentialResolver>,
     coding_policy: &CodingModePolicy,
     verification_profiles: &[ApprovedVerificationProfile],
+    crew_delegation_enabled: bool,
 ) -> Result<AdmittedRoute> {
     let tools_permitted = profile.capabilities.tools_verified(profile.verification);
-    let tools = coding_policy.advertised_tools(tools_permitted, verification_profiles);
+    let mut tools = coding_policy.advertised_tools(tools_permitted, verification_profiles);
+    if tools_permitted && crew_delegation_enabled {
+        tools.push(super::crew::delegate_crew_tool_definition());
+    }
     let plan = AdmittedProviderPlan::from_profile(profile, requested_model, tools.len()).map_err(
         |err| {
             CoreError::Invalid(scrub_endpoint_text(

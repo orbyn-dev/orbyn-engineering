@@ -20,7 +20,7 @@ use crate::app::{Core, CoreConfig};
 use crate::store::{Admission, Store};
 use crate::testing::{TempDir, library};
 
-fn sample_spec(checkout: PathBuf, thread_id: &str, run_id: &str) -> RunSpec {
+pub(super) fn sample_spec(checkout: PathBuf, thread_id: &str, run_id: &str) -> RunSpec {
     RunSpec {
         run_id: run_id.to_owned(),
         thread_id: thread_id.to_owned(),

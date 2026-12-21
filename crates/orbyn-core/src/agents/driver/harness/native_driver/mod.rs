@@ -4,9 +4,17 @@
 mod coding;
 #[cfg(test)]
 mod coding_tests;
+mod crew;
+#[cfg(test)]
+mod crew_tests;
+mod crew_worker;
+mod crew_worker_host;
 mod routing;
 
 pub use coding::{edit_file_tool_definition, run_verification_tool_definition};
+pub use crew::{
+    DELEGATE_CREW_TOOL_NAME, default_crew_delegation_policy, delegate_crew_tool_definition,
+};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -28,6 +36,7 @@ use crate::agents::driver::harness::context_usage::to_thread_usage;
 use crate::agents::driver::harness::credentials::{
     HarnessCredentialResolver, MemoryHarnessCredentialResolver,
 };
+use crate::agents::driver::harness::crew_delegation::CrewDelegationPolicy;
 use crate::agents::driver::harness::host_port::ReadOnlyHostPort;
 use crate::agents::driver::harness::verify_cmd::{
     ApprovedVerificationProfile, probe_verification_confinement,
@@ -46,7 +55,7 @@ pub const ORBYN_HARNESS_ENGINE_ID: &str = "orbyn-harness";
 /// Runtime configuration for the opt-in read-only Orbyn Harness beta driver.
 ///
 /// Disabled by default (`EngineConfig::harness_readonly_beta == None`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct OrbynHarnessConfig {
     /// Trusted loopback OpenAI Chat Completions endpoint URL
     /// (for example `http://127.0.0.1:8080/v1/chat/completions`).
@@ -60,6 +69,9 @@ pub struct OrbynHarnessConfig {
     pub coding_enabled: bool,
     /// Predeclared non-shell verification profiles enabled in coding mode.
     pub verification_profiles: Vec<ApprovedVerificationProfile>,
+    /// Explicit opt-in policy for automatic lead-only Crew delegation (`delegate_crew`).
+    /// Defaults to `None` (disabled).
+    pub crew_delegation: Option<CrewDelegationPolicy>,
 }
 
 impl OrbynHarnessConfig {
@@ -71,6 +83,7 @@ impl OrbynHarnessConfig {
             tools_verified: true,
             coding_enabled: false,
             verification_profiles: Vec::new(),
+            crew_delegation: None,
         }
     }
 
@@ -92,6 +105,12 @@ impl OrbynHarnessConfig {
         profiles: Vec<ApprovedVerificationProfile>,
     ) -> Self {
         self.verification_profiles = profiles;
+        self
+    }
+
+    /// Explicitly opts into automatic lead-only Crew delegation (`delegate_crew`).
+    pub fn with_crew_delegation(mut self, policy: Option<CrewDelegationPolicy>) -> Self {
+        self.crew_delegation = policy;
         self
     }
 
@@ -188,6 +207,7 @@ pub struct OrbynHarnessDriver {
     limits: TurnLimits,
     coding_enabled: bool,
     verification_profiles: Vec<ApprovedVerificationProfile>,
+    crew_delegation: Option<CrewDelegationPolicy>,
 }
 
 impl OrbynHarnessDriver {
@@ -200,6 +220,7 @@ impl OrbynHarnessDriver {
         let profile = config.validate()?;
         let coding_enabled = config.coding_enabled;
         let verification_profiles = config.verification_profiles.clone();
+        let crew_delegation = config.crew_delegation.clone();
         Ok(Self {
             local_fallback: Some((config, profile)),
             connections: None,
@@ -208,6 +229,7 @@ impl OrbynHarnessDriver {
             limits: TurnLimits::default(),
             coding_enabled,
             verification_profiles,
+            crew_delegation,
         })
     }
 
@@ -221,11 +243,13 @@ impl OrbynHarnessDriver {
     ) -> std::result::Result<Self, ProviderValidationError> {
         let mut coding_enabled = false;
         let mut verification_profiles = Vec::new();
+        let mut crew_delegation = None;
         let validated_local = match local_fallback {
             Some(cfg) => {
                 let profile = cfg.validate()?;
                 coding_enabled = cfg.coding_enabled;
                 verification_profiles = cfg.verification_profiles.clone();
+                crew_delegation = cfg.crew_delegation.clone();
                 Some((cfg, profile))
             }
             None => None,
@@ -238,6 +262,7 @@ impl OrbynHarnessDriver {
             limits: TurnLimits::default(),
             coding_enabled,
             verification_profiles,
+            crew_delegation,
         })
     }
 
@@ -262,9 +287,20 @@ impl OrbynHarnessDriver {
         self
     }
 
+    /// Configures opt-in lead-only Crew delegation policy (default: `None`).
+    pub fn with_crew_delegation(mut self, policy: Option<CrewDelegationPolicy>) -> Self {
+        self.crew_delegation = policy;
+        self
+    }
+
     /// Returns whether governed coding mode is explicitly enabled on this driver.
     pub fn coding_enabled(&self) -> bool {
         self.coding_enabled
+    }
+
+    /// Returns the configured Crew delegation policy, when enabled.
+    pub fn crew_delegation(&self) -> Option<&CrewDelegationPolicy> {
+        self.crew_delegation.as_ref()
     }
 
     /// Returns the validated local fallback configuration, when set.
@@ -333,6 +369,8 @@ impl EngineDriver for OrbynHarnessDriver {
             &self.verification_profiles,
             probe_verification_confinement(),
         );
+        let crew_policy =
+            crew::CrewModePolicy::evaluate(self.crew_delegation.as_ref(), &coding_policy, &spec);
         let admitted = routing::resolve_admitted_route(
             &spec,
             &self.store,
@@ -341,6 +379,7 @@ impl EngineDriver for OrbynHarnessDriver {
             self.local_fallback.as_ref(),
             &coding_policy,
             &self.verification_profiles,
+            crew_policy.is_enabled(),
         )?;
 
         let mut input = translate_run_spec(&spec, self.limits.clone());
@@ -365,18 +404,44 @@ impl EngineDriver for OrbynHarnessDriver {
                             .and_then(Path::parent)
                             .map(Path::to_path_buf)
                     });
-                    Arc::new(coding::CodingHostPort::new(
+                    let coding_host: Arc<dyn HostPort> = Arc::new(coding::CodingHostPort::new(
                         Arc::clone(&self.store),
-                        thread.project_id,
+                        thread.project_id.clone(),
                         spec.run_id.clone(),
                         spec.thread_id.clone(),
                         spec.checkout.clone(),
+                        coding_policy.clone(),
+                        self.verification_profiles.clone(),
+                        data_dir.clone(),
+                        events.clone(),
+                        prior.clone(),
+                    ));
+                    let worker_env = crew_worker::NativeWorkerEnv {
+                        store: Arc::clone(&self.store),
+                        project_id: thread.project_id,
+                        thread_id: spec.thread_id.clone(),
+                        parent_checkout: spec.checkout.clone(),
+                        run_dir: spec.run_dir.clone(),
+                        data_dir,
+                        admitted_plan: admitted.plan.clone(),
+                        raw_endpoint_url: admitted.raw_endpoint_url.clone(),
+                        credentials: Arc::clone(&self.credentials),
+                        limits: self.limits.clone(),
+                        coding_policy: coding_policy.clone(),
+                        verification_profiles: self.verification_profiles.clone(),
+                        events: events.clone(),
+                    };
+                    let crew_host = crew::CrewDelegationHost::new(
+                        Arc::clone(&self.store),
+                        spec.run_id.clone(),
+                        crew_policy,
                         coding_policy,
                         self.verification_profiles.clone(),
-                        data_dir,
                         events.clone(),
                         prior,
-                    ))
+                        crew::CrewExecutorSource::Native(Box::new(worker_env)),
+                    );
+                    Arc::new(crew::LeadCrewHostPort(coding_host, crew_host))
                 }
                 Ok(thread) => Arc::new(ReadOnlyHostPort::new(
                     Arc::clone(&self.store),
@@ -422,6 +487,11 @@ impl EngineDriver for OrbynHarnessDriver {
                 let next = tokio::select! {
                     biased;
                     _ = task_cancel.cancelled() => {
+                        let _ = tokio::time::timeout(
+                            std::time::Duration::from_secs(2),
+                            &mut loop_task,
+                        )
+                        .await;
                         loop_task.abort();
                         if !terminal_sent {
                             let _ = events
