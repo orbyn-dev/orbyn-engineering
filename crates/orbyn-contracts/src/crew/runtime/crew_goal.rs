@@ -82,6 +82,10 @@ wire! {
 pub struct CrewGoalAttempt {
     pub task_id: String,
     pub step_id: String,
+    /// 1-based attempt number for this step when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub attempt_number: Option<u32>,
     pub bot_id: String,
     pub bot_name: String,
     pub reason: String,

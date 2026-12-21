@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::bot_drain::BotSessionState;
+use super::session_view::SessionWorkspaceLease;
 use crate::crew::profile::{
     BotFaceShape, BotFaceStyle, CrewBotRole, CrewGoalStatusRead, CrewPolicyRead, CrewThreadMode,
 };
@@ -138,6 +139,26 @@ pub struct DelegatedBotSummary {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<FlowSubagentRow>>")]
     pub helpers: Vec<FlowSubagentRow>,
+    /// The active or latest attempt/task id for this delegated bot, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub attempt_id: Option<String>,
+    /// 1-based attempt number of the active or latest attempt, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub attempt_number: Option<u32>,
+    /// RFC 3339 start time of the active or latest attempt; absent when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub started_at: Option<String>,
+    /// RFC 3339 end time of the active or latest attempt; absent while running or unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ended_at: Option<String>,
+    /// Isolated workspace lease bound to this delegated bot, when one exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workspace: Option<SessionWorkspaceLease>,
 }
 }
 
@@ -201,6 +222,10 @@ pub struct ThreadChannelEvent {
     #[serde(default)]
     pub bots: Vec<DelegatedBotSummary>,
     pub timestamp: String,
+    /// Monotonic channel event sequence for reconnect recovery; absent on older payloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub seq: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub handoff: Option<ThreadChannelHandoff>,

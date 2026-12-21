@@ -218,8 +218,11 @@ impl Core {
                 cumulative_tokens: tokens_of(worker.as_deref()),
                 mode,
                 source: "channel".into(),
-                attempt_id: bot.active_task_id.clone(),
-                attempt_number: None,
+                attempt_id: bot
+                    .attempt_id
+                    .clone()
+                    .or_else(|| bot.active_task_id.clone()),
+                attempt_number: bot.attempt_number,
                 elapsed_secs: None,
                 plan: Vec::new(),
                 plan_revision: None,
@@ -242,6 +245,9 @@ impl Core {
                 policy,
                 turns_used,
                 stop_code,
+                started_at: bot.started_at.clone(),
+                ended_at: bot.ended_at.clone(),
+                workspace: bot.workspace.clone(),
             });
         }
         if let Some(goal) = &goal {
@@ -338,7 +344,7 @@ impl Core {
                     mode,
                     source: "goal".into(),
                     attempt_id: Some(attempt.task_id.clone()),
-                    attempt_number: None,
+                    attempt_number: attempt.attempt_number,
                     elapsed_secs: None,
                     plan: Vec::new(),
                     plan_revision: None,
@@ -358,6 +364,9 @@ impl Core {
                     policy: None,
                     turns_used: None,
                     stop_code,
+                    started_at: attempt.started_at.clone(),
+                    ended_at: attempt.ended_at.clone(),
+                    workspace: None,
                 });
             }
         }
@@ -424,11 +433,22 @@ impl Core {
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let wake_suppressed = wake_suppressed_records(selected_events);
+        let event_seq_sum: u64 = events_by_thread
+            .values()
+            .filter_map(|events| events.last().map(|event| event.seq.max(0) as u64))
+            .sum();
+        let attempt_count = goal.as_ref().map_or(0, |g| g.attempts.len() as u64);
+        let channel_seq = self.crew.channels.channel_seq(thread_id);
+        let revision = event_seq_sum
+            .saturating_add(attempt_count)
+            .saturating_add(channel_seq)
+            .saturating_add(checkpoints.len() as u64);
 
         Ok(ThreadSessionView {
             thread_id: thread_id.to_owned(),
             project_id: thread.project_id.clone(),
             generated_at: now(),
+            revision: Some(revision),
             goal_acceptance: goal_acceptance(goal.as_ref()),
             delegated_work: Some(delegated_work),
             context: latest_context(selected_events),

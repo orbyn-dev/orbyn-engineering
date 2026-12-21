@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use orbyn_contracts::{
     BotFaceStyle, BotSessionState, CrewBotConfig, DelegatedBotSummary, FlowSubagents, RunState,
-    Thread, ThreadBotsResponse, ThreadChannelEvent,
+    SessionWorkspaceLease, SessionWorkspaceMode, Thread, ThreadBotsResponse, ThreadChannelEvent,
 };
 use tokio::sync::broadcast;
 
@@ -139,6 +139,32 @@ impl Core {
                 }
             };
 
+            let started_at = latest_run
+                .as_ref()
+                .map(|r| r.started_at.clone())
+                .filter(|s| !s.trim().is_empty());
+            let ended_at = latest_run
+                .as_ref()
+                .and_then(|r| r.ended_at.clone())
+                .filter(|s| !s.trim().is_empty());
+            let workspace = child.worktree.as_ref().and_then(|wt| {
+                let checkout = if !wt.path.trim().is_empty() {
+                    wt.path.trim()
+                } else {
+                    wt.branch.trim()
+                };
+                (!checkout.is_empty()).then(|| SessionWorkspaceLease {
+                    workspace_id: format!("ws:code:{}", bot_id.to_ascii_lowercase()),
+                    mode: SessionWorkspaceMode::Code,
+                    generation: 1,
+                    checkout: Some(checkout.to_owned()),
+                    profile_id: None,
+                    preview_tab_id: None,
+                    expires_at: None,
+                    policy_revision: None,
+                })
+            });
+
             summaries.push(DelegatedBotSummary {
                 thread_id: thread_id.to_owned(),
                 bot_id,
@@ -160,6 +186,11 @@ impl Core {
                 last_summary: None,
                 subagents: None,
                 helpers: Vec::new(),
+                attempt_id: None,
+                attempt_number: None,
+                started_at,
+                ended_at,
+                workspace,
             });
         }
         summaries
@@ -399,6 +430,7 @@ impl Core {
             state: current.state,
             bots: current.bots,
             timestamp: crate::util::now(),
+            seq: Some(self.crew.channels.channel_seq(thread_id)),
         })
     }
 

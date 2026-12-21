@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use orbyn_contracts::{
     CrewGoal, CrewGoalStep, EngineStatus, EngineTier, LeaseMode, LeaseState, Project,
-    QuestionState, SessionEnvironment, SessionPlanRecovery, SessionWorker, Thread, ThreadEvent,
+    QuestionState, SessionEnvironment, SessionPlanRecovery, SessionWorker, SessionWorkspaceLease,
+    SessionWorkspaceMode, Thread, ThreadEvent,
 };
 
 use super::context::latest_context;
@@ -152,7 +153,11 @@ pub(super) fn annotate_workers(
                 worker
                     .task_id
                     .get_or_insert_with(|| attempt.task_id.clone());
-                worker.attempt_number = attempt_number(goal, &attempt.task_id);
+                worker.attempt_number = attempt
+                    .attempt_number
+                    .or_else(|| attempt_number(goal, &attempt.task_id));
+                worker.started_at = attempt.started_at.clone();
+                worker.ended_at = attempt.ended_at.clone();
                 worker.elapsed_secs = elapsed_secs(attempt, now_secs);
                 match verified.get(&attempt.task_id) {
                     Some(candidate) => {
@@ -163,10 +168,49 @@ pub(super) fn annotate_workers(
                 }
             }
         }
+        if worker.workspace.is_none() {
+            worker.workspace = worker_workspace_lease(core, worker);
+        }
         if worker.attempt_id.is_none() {
             worker.attempt_id = worker.task_id.clone();
         }
     }
+}
+
+/// Derives an isolated code workspace lease from stored run or worker-thread worktree facts.
+/// Returns `None` when no worktree checkout exists; never fabricates a workspace lease.
+fn worker_workspace_lease(core: &Core, worker: &SessionWorker) -> Option<SessionWorkspaceLease> {
+    let run_worktree = worker
+        .task_id
+        .as_deref()
+        .and_then(|task_id| core.store.crew_run(task_id).ok().flatten())
+        .and_then(|run| run.worktree)
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let thread_worktree = worker
+        .worker_thread_id
+        .as_deref()
+        .and_then(|wid| core.store.thread(wid).ok())
+        .and_then(|thread| thread.worktree)
+        .map(|wt| {
+            if !wt.path.trim().is_empty() {
+                wt.path.trim().to_owned()
+            } else {
+                wt.branch.trim().to_owned()
+            }
+        })
+        .filter(|s| !s.is_empty());
+    let checkout = run_worktree.or(thread_worktree)?;
+    Some(SessionWorkspaceLease {
+        workspace_id: format!("ws:code:{}", worker.bot_id.to_ascii_lowercase()),
+        mode: SessionWorkspaceMode::Code,
+        generation: u64::from(worker.attempt_number.unwrap_or(1).max(1)),
+        checkout: Some(checkout),
+        profile_id: None,
+        preview_tab_id: None,
+        expires_at: None,
+        policy_revision: None,
+    })
 }
 
 /// The Environment rows: checkout, host, cached runtime status and engine-profile kind.

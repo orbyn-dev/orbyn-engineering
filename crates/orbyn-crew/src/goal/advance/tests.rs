@@ -60,6 +60,7 @@ fn attempt(
     CrewGoalAttempt {
         task_id: task.into(),
         step_id: step.into(),
+        attempt_number: None,
         bot_id: if step == "deliver" {
             "chief".into()
         } else {

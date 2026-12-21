@@ -203,9 +203,16 @@ pub fn claim(goal: &mut CrewGoal, claim: Claim<'_>) -> Result<()> {
             }
         }
     }
+    let attempt_number = goal
+        .attempts
+        .iter()
+        .filter(|a| a.step_id == step.id)
+        .count() as u32
+        + 1;
     goal.attempts.push(CrewGoalAttempt {
         task_id: claim.task_id.into(),
         step_id: step.id.clone(),
+        attempt_number: Some(attempt_number),
         bot_id: claim.bot_id.into(),
         bot_name: claim.bot_name.into(),
         reason: claim.reason.into(),

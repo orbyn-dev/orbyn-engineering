@@ -186,14 +186,27 @@ impl ThreadChannelService {
         bots: Vec<DelegatedBotSummary>,
         handoff: Option<orbyn_contracts::ThreadChannelHandoff>,
     ) {
+        let seq = {
+            let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+            let rec = threads.entry(thread_id.to_owned()).or_default();
+            rec.seq = rec.seq.saturating_add(1);
+            rec.seq
+        };
         let event = ThreadChannelEvent {
             handoff,
             thread_id: thread_id.to_owned(),
             state,
             bots,
             timestamp: crate::util::now(),
+            seq: Some(seq),
         };
         let _ = self.events.send(event);
+    }
+
+    /// Current monotonic channel sequence for `thread_id` (`0` before any update is emitted).
+    pub fn channel_seq(&self, thread_id: &str) -> u64 {
+        let threads = self.threads.lock().expect("channel_router mutex poisoned");
+        threads.get(thread_id).map_or(0, |rec| rec.seq)
     }
 
     /// Reads the current channel state and nested delegated bot summaries for `thread_id`.
@@ -264,18 +277,21 @@ impl ThreadChannelService {
 
     /// Reuse the channel invalidation signal. Full goal evidence is fetched via the thread snapshot.
     pub(super) fn notify_goal(&self, thread_id: &str) {
-        let _ = self.events.send(self.snapshot_event(thread_id));
+        let current = self.thread_bots(thread_id);
+        self.emit(thread_id, current.state, current.bots);
     }
 
     /// Builds a fresh snapshot `ThreadChannelEvent` with a real RFC 3339 timestamp for SSE streams.
     pub fn snapshot_event(&self, thread_id: &str) -> ThreadChannelEvent {
         let current = self.thread_bots(thread_id);
+        let seq = self.channel_seq(thread_id);
         ThreadChannelEvent {
             handoff: None,
             thread_id: current.thread_id,
             state: current.state,
             bots: current.bots,
             timestamp: crate::util::now(),
+            seq: Some(seq),
         }
     }
 
