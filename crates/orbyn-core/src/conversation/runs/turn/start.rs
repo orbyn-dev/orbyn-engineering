@@ -85,27 +85,27 @@ impl RunManager {
             return Ok(StartResult::Cancelled);
         }
         // Resolve session reuse, in-session model switch, restart-and-resume, or
-        // full/delta context handoff via the unified provider transition policy.
-        // For drivers supporting native historical replay (such as Codex), structured
-        // replay messages ride on `RunSpec.options` while keeping `RunContext.handoff`
-        // populated for backwards compatibility with existing callers and tests.
-        // When returning to a prior provider whose watermark lags behind new thread
-        // events, `DeltaSinceTargetLastSeen` filters handoff history to `seq > last_seen_seq`
-        // and reattaches the target provider's saved session if compatible.
-        // Preparation retries (`!run_owns_engine`) leave the thread's session and handoff alone.
+        // full/delta context handoff via the unified provider transition policy,
+        // then run pre-turn overflow rotation checks before launching the engine turn.
+        // Native replay messages ride on `RunSpec.options` while keeping `RunContext.handoff`
+        // populated; preparation retries (`!run_owns_engine`) leave session and handoff alone.
         let mut handoff = self.store.run_handoff(&scope.run_id)?;
         let mut resume = self.store.run_engine_session(&scope.run_id)?;
-        let native_handoff = self.resolve_turn_transition(
-            thread,
-            driver.as_ref(),
-            scope,
-            &chosen,
-            &kind,
-            retry,
-            &mut warm,
-            &mut resume,
-            &mut handoff,
-        )?;
+        let native_handoff = self
+            .prepare_turn_session(
+                thread,
+                driver.as_ref(),
+                scope,
+                &chosen,
+                &kind,
+                retry,
+                &prompt,
+                &files,
+                &mut warm,
+                &mut resume,
+                &mut handoff,
+            )
+            .await?;
         let mcp_url = if descriptor.capabilities.mcp {
             let binding = McpBinding {
                 scope: scope.clone(),
