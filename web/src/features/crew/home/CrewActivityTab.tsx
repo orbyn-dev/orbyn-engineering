@@ -3,6 +3,7 @@ import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
+import { useActivityReconnect, visibleTaskWrite } from "../writes/useActivityReconnect";
 import { useConnection } from "../../../product/state/connection";
 import { SemReviewCertificate } from "../../../product/sem/SemReviewCertificate";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
@@ -313,6 +314,8 @@ function CrewActivityContent({
   const animated = uiAnimations && botAnimations !== "off";
 
   const { items, flowTasksError, reload: reloadActivity } = activityData;
+  const refreshTasks = () => reloadActivity("all");
+  const offline = useActivityReconnect(refreshTasks);
   const { rows: fetchedProofRows } = useProjectProofRows(
     project?.id ?? null,
     items,
@@ -476,8 +479,9 @@ function CrewActivityContent({
       ) : (
         <div className="ch-pv-list" role="list" aria-label="Crew activity">
           {visibleItems.map((item) => {
-            const op = item.taskId ? ops[item.taskId] : undefined;
+            const op = item.taskId ? visibleTaskWrite(ops[item.taskId], item.staleTask ? undefined : item.taskState) : undefined;
             const busy = op?.phase === "busy";
+            const stopReason = remoteWhy ?? (offline ? "Reconnect to continue" : item.staleTask ? "Refresh task status before stopping" : undefined);
             const single = item.bots?.length === 1 ? item.bots[0] : undefined;
             const summary = single?.summary;
             const quota = item.errorMessage && usageLimitCopy(item.errorMessage);
@@ -531,7 +535,7 @@ function CrewActivityContent({
                     <Button tone="quiet" small onClick={(event) => openTaskDetail(item.taskId!, event.currentTarget)}>Details</Button>
                   ) : null}
                   {item.active && item.taskId ? (
-                    <Button tone="quiet" small disabled={busy || remote} title={remoteWhy} aria-description={remoteWhy} onClick={() => void runWrite("cancel", item.taskId!, "", reloadActivity)}>Stop</Button>
+                    <Button tone="quiet" small disabled={busy || !!stopReason} title={stopReason} aria-description={stopReason} onClick={() => void runWrite("cancel", item.taskId!, "", refreshTasks)}>Stop</Button>
                   ) : null}
                 </div>
               </article>
@@ -552,7 +556,7 @@ function CrewActivityContent({
         botName={selectedItem?.botName}
         triggerEl={drawerTrigger}
         onClose={closeTaskDetail}
-        onReload={reloadActivity}
+        onReload={refreshTasks}
       />
     </div>
   );

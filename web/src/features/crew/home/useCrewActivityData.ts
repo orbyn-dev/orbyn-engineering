@@ -22,7 +22,7 @@ export interface CrewActivityData {
   hasMore: boolean;
   truncated: boolean;
   loadOlder: () => void;
-  reload: () => void;
+  reload: (scope?: "all") => void;
 }
 
 const THREAD_BATCH = 8;
@@ -181,8 +181,9 @@ export function useCrewActivityData(
   })), [prior, threads]);
   const pages = Object.values(prior?.tasks ?? {});
   const failures = pages.filter((page) => page.error);
-  const reload = useCallback(() => {
-    if (current && (current.unavailable.size || Object.values(current.tasks).some((page) => page.error))) {
+  // A write or reconnect may have changed a previously healthy page, even when another source failed.
+  const reload = useCallback((scope?: "all") => {
+    if (scope !== "all" && current && (current.unavailable.size || Object.values(current.tasks).some((page) => page.error))) {
       setRequest({ kind: "retry", base: current });
     } else setReloadTick((value) => value + 1);
     void flowCrews.reload();
