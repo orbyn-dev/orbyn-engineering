@@ -46,16 +46,62 @@ const cacheHitText = (share: number): string => {
 
 const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 
-function sessionUsageText(row: UsageSessionRow | null, loading: boolean): string {
-  if (!row) return loading ? "Reading session usage…" : "Not recorded yet";
-  if (row.measured_zero) return "0 tokens · not started";
+function sessionUsageParts(row: UsageSessionRow): string[] {
   const parts: string[] = [];
   if (isFiniteNumber(row.cumulative_tokens)) parts.push(`${count(row.cumulative_tokens)} tokens`);
   if (isFiniteNumber(row.cache_hit)) parts.push(`${cacheHitText(row.cache_hit)} cache hit`);
   if (isFiniteNumber(row.speed_tokens_per_second)) parts.push(`~${Math.round(row.speed_tokens_per_second)} tok/s`);
   if (isFiniteNumber(row.turns)) parts.push(`${row.turns} turn${row.turns === 1 ? "" : "s"}`);
   if (isFiniteNumber(row.steps)) parts.push(`${row.steps} step${row.steps === 1 ? "" : "s"}`);
-  return parts.join(" · ") || "Unknown — provider reported no usage";
+  return parts;
+}
+
+function sessionUsageText(row: UsageSessionRow | null, status: "loading" | "error" | "ready"): string {
+  if (!row) {
+    if (status === "loading") return "Reading session usage…";
+    if (status === "error") return "Couldn’t read session usage";
+    return "Not recorded yet";
+  }
+  if (row.measured_zero) return "0 tokens · not started";
+  return sessionUsageParts(row).join(" · ") || "Unknown — provider reported no usage";
+}
+
+function sessionCoverageNotes(
+  row: UsageSessionRow | null,
+  coverage: unknown,
+  allowEmptyCoverage: boolean,
+): string[] {
+  if (!row && !allowEmptyCoverage) return [];
+  const serverNotes: string[] = [];
+  if (Array.isArray(coverage)) {
+    for (const entry of coverage) {
+      if (typeof entry === "string") {
+        const trimmed = entry.trim();
+        if (trimmed) serverNotes.push(trimmed);
+      }
+    }
+  }
+  const notes: string[] = [];
+  const seen = new Set<string>();
+  const add = (note: string) => {
+    const trimmed = note.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    notes.push(trimmed);
+  };
+  if (row) {
+    if (isFiniteNumber(row.unknown_requests) && row.unknown_requests > 0) {
+      const mentionsUnknownSplit = serverNotes.some((note) => note.toLowerCase().includes("unknown token split"));
+      if (!mentionsUnknownSplit) {
+        const unknownCount = Math.round(row.unknown_requests);
+        add(`Partial — ${count(unknownCount)} request${unknownCount === 1 ? "" : "s"} with unknown token split`);
+      }
+    } else if (row.unknown && !row.measured_zero && sessionUsageParts(row).length > 0) {
+      add("Partial — provider did not report complete usage");
+    }
+  }
+  for (const note of serverNotes) add(note);
+  return notes;
 }
 
 /** How full the context window is, as the engine last reported it. */
@@ -156,8 +202,9 @@ export function ContextMeter({ threadId, disabled }: { threadId: string; disable
   // A wrong-shaped answer stays an honest empty reading rather than throwing in the popover.
   const sessions = session.data && Array.isArray(session.data.sessions) ? session.data.sessions : [];
   const row = sessions.find((entry) => entry?.thread_id === threadId) ?? null;
-  const sessionLoading = session.status === "loading";
-  const sessionText = sessionUsageText(row, sessionLoading);
+  const sessionFailed = session.status === "error" && !row;
+  const sessionText = sessionUsageText(row, session.status);
+  const coverageNotes = sessionCoverageNotes(row, session.data?.coverage, session.status === "ready" && sessions.length === 0);
   return (
     <div
       ref={wrapRef}
@@ -220,9 +267,27 @@ export function ContextMeter({ threadId, disabled }: { threadId: string; disable
             <div className="context-pop-head">
               <strong>Session usage</strong>
             </div>
-            <div className="context-pop-metric">
-              {sessionText}
-            </div>
+            {sessionFailed ? (
+              <div className="context-pop-compact">
+                <p className="context-pop-error" role="alert">{sessionText}</p>
+                <Button small tone="secondary" busy={session.refreshing} onClick={() => void session.reload()}>
+                  Retry
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="context-pop-metric">
+                  {sessionText}
+                </div>
+                {coverageNotes.length > 0 ? (
+                  <div className="context-pop-notes" role="note">
+                    {coverageNotes.map((note) => (
+                      <p key={note} className="context-pop-note">{note}</p>
+                    ))}
+                  </div>
+                ) : null}
+              </>
+            )}
           </section>
           <div className="context-pop-foot">
             <Button
