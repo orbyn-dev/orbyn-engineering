@@ -1,13 +1,19 @@
+/**
+ * Deterministic Web Cross-Layer Pilot Qualification Checks (#4438 / A06).
+ *
+ * Exercises LiveCrewBoard, WorkerStrip, WorkerPreviewTile, and useWorkerPreviewBindings
+ * with a deterministic fake WebSocket and ResizeObserver harness (no live daemon or
+ * Chromium processes).
+ */
 import { act, cleanup, render, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CrewGoal } from "../../../../generated/CrewGoal";
 import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
 import type { ThreadChannelEvent } from "../../../../generated/ThreadChannelEvent";
-import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
 import type { WorkerPointerEvent, WorkerPreviewFrame } from "../../../../ui/workerPreview/coordinateTransform";
 import { LiveCrewBoard } from "./LiveCrewBoard";
-import { applyLiveChannelEvent, applyLiveSessionSnapshot } from "./liveBoardModel";
+import { applyLiveChannelEvent } from "./liveBoardModel";
 
 const BASE_TIME = 1_760_000_000_000;
 
@@ -63,6 +69,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   if (origWebSocket) globalThis.WebSocket = origWebSocket;
+  else delete (globalThis as Record<string, unknown>).WebSocket;
   if (origResizeObserver) globalThis.ResizeObserver = origResizeObserver;
   else delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
   if (origClientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", origClientWidth);
@@ -238,6 +245,8 @@ describe("A06 Two-Worker Pilot Qualification (#4438)", () => {
     expect(tileA.querySelector<HTMLImageElement>("[data-worker-preview-image]")?.src).toContain("QUxQSEE=");
     expect(tileA.querySelector("[data-worker-preview-cursor]")?.textContent).toContain("Browser Alpha");
     expect(tileA.querySelector("[data-worker-preview-cursor]")?.textContent).not.toContain("Injected Beta");
+    expect(tileB.querySelector<HTMLImageElement>("[data-worker-preview-image]")?.src).toContain("QkVUQQ==");
+    expect(tileB.querySelector("[data-worker-preview-cursor]")?.textContent).toContain("Browser Beta");
   });
 
   it("pauses Worker A only while Worker B continues receiving live frames and cursor updates", async () => {
@@ -280,8 +289,10 @@ describe("A06 Two-Worker Pilot Qualification (#4438)", () => {
   });
 
   it("enforces privacy redaction shields without leaking action labels and recovers monotonically on reconnect", () => {
-    const { container } = render(
-      <LiveCrewBoard goal={makePilotGoal()} threadId="thread-4438" bots={makePilotBots()} />,
+    const goal = makePilotGoal();
+    const initialBots = makePilotBots();
+    const { container, rerender } = render(
+      <LiveCrewBoard goal={goal} threadId="thread-4438" bots={initialBots} />,
     );
     const socketA = findSocket("tab-alpha");
 
@@ -306,38 +317,55 @@ describe("A06 Two-Worker Pilot Qualification (#4438)", () => {
     expect(tileA.textContent).not.toContain("Type secret password");
     expect(tileA.textContent).not.toContain("Click Sign In");
 
-    // Reconnect monotonic seq + revision guards reject stale/duplicate events without duplicating steps.
-    const ev = (seq: number) => ({ seq, kind: "bot_delegated" }) as unknown as ThreadChannelEvent;
-    const r1 = applyLiveChannelEvent(null, ev(10));
+    // Reconnect monotonic seq guard with real typed ThreadChannelEvent payloads rejects stale/duplicate events.
+    const makeChannelEvent = (seq: number, bots: DelegatedBotSummary[]): ThreadChannelEvent => ({
+      thread_id: "thread-4438",
+      state: "dispatched",
+      bots,
+      timestamp: "2026-12-21T05:06:00Z",
+      seq,
+    });
+    const ev10 = makeChannelEvent(10, initialBots);
+    const ev11 = makeChannelEvent(11, makePilotBots("paused"));
+
+    const r1 = applyLiveChannelEvent(null, ev10);
     expect(r1).toMatchObject({ accepted: true, nextSeq: 10 });
-    expect(applyLiveChannelEvent(r1.nextSeq, ev(10))).toEqual({ accepted: false, nextSeq: 10, event: null });
-    expect(applyLiveChannelEvent(r1.nextSeq, ev(9))).toEqual({ accepted: false, nextSeq: 10, event: null });
-    expect(applyLiveChannelEvent(r1.nextSeq, ev(11))).toMatchObject({ accepted: true, nextSeq: 11 });
+    expect(applyLiveChannelEvent(r1.nextSeq, ev10)).toEqual({ accepted: false, nextSeq: 10, event: null });
+    expect(applyLiveChannelEvent(r1.nextSeq, makeChannelEvent(9, initialBots))).toEqual({
+      accepted: false,
+      nextSeq: 10,
+      event: null,
+    });
+    const r2 = applyLiveChannelEvent(r1.nextSeq, ev11);
+    expect(r2).toMatchObject({ accepted: true, nextSeq: 11 });
 
-    const snap = (revision: number) => ({ revision }) as Pick<ThreadSessionView, "revision">;
-    const s1 = applyLiveSessionSnapshot(null, snap(4));
-    expect(s1).toMatchObject({ accepted: true, nextRev: 4 });
-    expect(applyLiveSessionSnapshot(s1.nextRev, snap(3))).toEqual({ accepted: false, nextRev: 4, snapshot: null });
-    expect(applyLiveSessionSnapshot(s1.nextRev, snap(4))).toEqual({ accepted: false, nextRev: 4, snapshot: null });
-    expect(applyLiveSessionSnapshot(s1.nextRev, snap(5))).toMatchObject({ accepted: true, nextRev: 5 });
+    const initialWorkerCount = container.querySelectorAll("[data-worker-card]").length;
+    expect(initialWorkerCount).toBe(4);
 
-    expect(container.querySelectorAll("[data-task-id]")).toHaveLength(5);
+    // Applying the accepted reconnect event updates Worker A without duplicating worker cards.
+    rerender(<LiveCrewBoard goal={goal} threadId="thread-4438" bots={r2.event!.bots} />);
+    expect(container.querySelectorAll("[data-worker-card]")).toHaveLength(initialWorkerCount);
+    expect(container.querySelector('[data-workspace-id="ws-browser-a"]')?.getAttribute("data-preview-paused")).toBe("true");
   });
 
-  it("surfaces blocked tasks and failing check deep links in 1 view with 0 route switches (vs #4433 A01 baseline of 4 hops across 2 routes)", () => {
-    const a01BaselineHops = 4;
-    const a01BaselineRouteSwitches = 2;
-    const routeSwitches = 0;
-    const viewsRequired = 1;
+  it("surfaces blocked task reason and failing check deep link immediately on a single LiveCrewBoard render", () => {
+    const onSelectStep = vi.fn();
 
     const { container } = render(
-      <LiveCrewBoard goal={makePilotGoal()} threadId="thread-4438" bots={makePilotBots()} />,
+      <LiveCrewBoard
+        goal={makePilotGoal()}
+        threadId="thread-4438"
+        bots={makePilotBots()}
+        onSelectStep={onSelectStep}
+      />,
     );
 
     const blockedCard = container.querySelector<HTMLElement>('[data-task-id="s-blocked"]')!;
     expect(blockedCard.getAttribute("data-evidence-state")).toBe("waiting");
     expect(blockedCard.textContent).toContain("Waiting");
-    expect(blockedCard.querySelector('[data-dependency-chip="true"]')?.textContent).toContain("Blocked by Verify checkout flow A");
+    expect(blockedCard.querySelector('[data-dependency-chip="true"]')?.textContent).toContain(
+      "Blocked by Verify checkout flow A",
+    );
 
     const failedCard = container.querySelector<HTMLElement>('[data-task-id="s-check-fail"]')!;
     expect(failedCard.getAttribute("data-evidence-state")).toBe("failed");
@@ -346,9 +374,7 @@ describe("A06 Two-Worker Pilot Qualification (#4438)", () => {
       "https://github.com/orbyn/app/actions/runs/443801",
     );
 
-    expect(viewsRequired).toBe(1);
-    expect(routeSwitches).toBe(0);
-    expect(routeSwitches).toBeLessThan(a01BaselineRouteSwitches);
-    expect(viewsRequired).toBeLessThan(a01BaselineHops);
+    // Both diagnostics are visible directly on the board without step drill-down or route navigation.
+    expect(onSelectStep).not.toHaveBeenCalled();
   });
 });

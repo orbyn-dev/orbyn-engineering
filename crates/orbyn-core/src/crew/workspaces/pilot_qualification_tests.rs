@@ -1,8 +1,8 @@
-//! End-to-End Two-Worker Pilot Qualification Suite (#4438 / A06).
+//! Deterministic Rust Cross-Layer Pilot Qualification Checks (#4438 / A06).
 //!
-//! Deterministic cross-layer qualification tests exercising isolated worker workspace
-//! leases (#4436), pre-transmission privacy redaction & frame/pointer epoch fencing (#4437),
-//! restart reconciliation, and teardown cleanup without sleeps or network dependencies.
+//! Exercises `WorkerWorkspaceLeaseManager` (#4436), `FrameEpochGuard` + `worker_privacy`
+//! (#4437), and `Core::open` persisted takeover reconciliation without sleeps, network
+//! dependencies, or real Chromium processes.
 
 use orbyn_contracts::{
     PointerKind, PointerPhase, ProvisionRoleWorkspaceRequest, RoleWorkspaceStatus,
@@ -15,8 +15,8 @@ use super::lease_manager::{
 };
 use crate::app::{Core, CoreConfig};
 use crate::browser::preview::worker_stream::{
-    FrameEpochGuard, build_worker_frame, classify_private_surface, ensure_preview_input_allowed,
-    pointer_kind_for_workspace,
+    FrameEpochGuard, PrivacyDecision, build_worker_frame, classify_private_surface,
+    ensure_preview_input_allowed, pointer_kind_for_workspace,
 };
 use crate::crew::fixtures;
 use crate::util::{format_unix, unix_now};
@@ -204,6 +204,26 @@ fn scenario_1_code_and_two_same_origin_browser_workspaces_are_strictly_isolated(
     assert!(!guard_b.accept_frame(&meta_a));
     assert!(!guard_b.accept_pointer(&ptr_a, false));
 
+    // Single-field mismatches (workspace_id only, generation only, surface_id only) must fail.
+    for (ws, generation, surface, seq) in [
+        (&b.workspace_id, a.generation, "tab-same-origin-a", 3),
+        (&a.workspace_id, b.generation, "tab-same-origin-a", 4),
+        (&a.workspace_id, a.generation, "tab-same-origin-b", 5),
+    ] {
+        assert!(!guard_a.accept_frame(&frame_meta(ws, generation, surface, seq)));
+        assert!(!guard_a.accept_pointer(
+            &verified_pointer(
+                ws,
+                generation,
+                surface,
+                "worker-browser-a",
+                "Browser Alpha",
+                seq
+            ),
+            false,
+        ));
+    }
+
     // Code worker never emits a cursor and rejects visual preview pointer input.
     assert_eq!(pointer_kind_for_workspace(SessionWorkspaceMode::Code), None);
     assert_eq!(
@@ -221,7 +241,9 @@ fn scenario_2_pause_and_release_worker_a_while_worker_b_continues_uninterrupted(
     let now = unix_now();
     let a = mgr.acquire(browser_req("worker-a", "tab-a", None)).unwrap();
     let b = mgr.acquire(browser_req("worker-b", "tab-b", None)).unwrap();
+    let mut guard_a = FrameEpochGuard::new(&a.workspace_id, a.generation, "tab-a", 1);
     let mut guard_b = FrameEpochGuard::new(&b.workspace_id, b.generation, "tab-b", 1);
+    assert!(guard_a.accept_frame(&frame_meta(&a.workspace_id, a.generation, "tab-a", 1)));
 
     // Pause Worker A: Act denied, View allowed; Worker B continues uninterrupted.
     let paused_a = mgr.pause_worker(&a.workspace_id, PROJECT_ID).unwrap();
@@ -282,6 +304,15 @@ fn scenario_2_pause_and_release_worker_a_while_worker_b_continues_uninterrupted(
         Err(WorkspaceLeaseError::StaleGeneration { expected, actual })
             if expected == resumed_a.generation && actual == a.generation
     ));
+    assert!(guard_a.rebind_lease(&resumed_a.workspace_id, resumed_a.generation, "tab-a", 1));
+    assert!(!guard_a.rebind_lease(&a.workspace_id, a.generation, "tab-a", 1));
+    assert!(!guard_a.accept_frame(&frame_meta(&a.workspace_id, a.generation, "tab-a", 2)));
+    assert!(guard_a.accept_frame(&frame_meta(
+        &resumed_a.workspace_id,
+        resumed_a.generation,
+        "tab-a",
+        1
+    )));
 
     // Release Worker A: cleans up A's profile and rejects dispatch while B keeps running.
     let receipt = mgr
@@ -386,7 +417,23 @@ fn scenario_3_crash_and_restart_reconciliation_without_duplicate_workspaces() {
         .active_for_worker(PROJECT_ID, GOAL_ID, None, "worker-a")
         .expect("single active lease for recovered worker-a");
     assert_eq!(active_a.generation, recovered_a.generation);
-    assert_eq!(b.state, WorkspaceLeaseState::Active);
+
+    // Live re-query confirms Worker B stayed active and authorized after Worker A recovery.
+    let live_b = mgr
+        .active_for_worker(PROJECT_ID, GOAL_ID, None, "worker-b")
+        .expect("worker-b must remain active after worker-a recovery");
+    assert_eq!(live_b.workspace_id, b.workspace_id);
+    assert_eq!(live_b.generation, b.generation);
+    let live_b_lease = mgr
+        .authorize_dispatch(
+            &live_b.workspace_id,
+            PROJECT_ID,
+            live_b.generation,
+            WorkspaceCapability::Act,
+            now,
+        )
+        .expect("worker-b must still authorize Act");
+    assert_eq!(live_b_lease.state, WorkspaceLeaseState::Active);
 
     // Persisted Core restart reconciliation: paused_for_takeover recovers once with zero duplicates.
     let core_dir = crate::testing::TempDir::new();
@@ -443,11 +490,24 @@ fn scenario_4_privacy_gate_personal_desktop_boundary_and_teardown_cleanup() {
         ),
     ];
 
+    // Positive control: normal non-sensitive origin passes privacy gate and preserves pixels.
+    let allow = classify_private_surface("https://app.example.com/dashboard", "Dashboard", false);
+    assert_eq!(allow, PrivacyDecision::Allow);
+    let clean = build_worker_frame(
+        frame_meta("ws-privacy", 1, "tab-privacy", 1),
+        Some("CLEAN_JPEG_BASE64".into()),
+        allow,
+    );
+    assert_eq!(clean.jpeg_base64.as_deref(), Some("CLEAN_JPEG_BASE64"));
+    assert!(!clean.meta.redacted);
+    assert!(clean.meta.redact_reason.is_none());
+
     let mut guard = FrameEpochGuard::new("ws-privacy", 1, "tab-privacy", 1);
     for (idx, (url, title, has_password_focus)) in private_cases.into_iter().enumerate() {
         let decision = classify_private_surface(url, title, has_password_focus);
         assert!(decision.is_suppressed(), "expected suppression for {url}");
-        let meta = frame_meta("ws-privacy", 1, "tab-privacy", (idx as u64) + 1);
+        let seq = (idx as u64) + 2;
+        let meta = frame_meta("ws-privacy", 1, "tab-privacy", seq);
         let frame = build_worker_frame(meta, Some("RAW_SECRET_PIXELS_BASE64".into()), decision);
         assert!(frame.jpeg_base64.is_none());
         assert!(frame.meta.redacted);
@@ -459,9 +519,11 @@ fn scenario_4_privacy_gate_personal_desktop_boundary_and_teardown_cleanup() {
             "tab-privacy",
             "worker-a",
             "Browser Alpha",
-            (idx as u64) + 1,
+            seq,
         );
         assert!(!guard.accept_pointer(&ptr, frame.meta.redacted));
+        // Positive control: the exact same verified pointer is accepted once not redacted.
+        assert!(guard.accept_pointer(&ptr, false));
     }
 
     // Personal desktop boundary: preview input forbidden, pointer kind None, lease forbidden.
