@@ -60,6 +60,11 @@ pub(crate) struct CrewRuntime {
     /// In memory only (not persisted across restarts).
     pub(crate) window_capacity:
         Mutex<HashMap<String, Arc<orbyn_crew::capacity::OperatingWindowLedger>>>,
+    /// Per-project conversational workflow change proposals and monotonic config revisions (#4444).
+    /// In memory only (not persisted across restarts).
+    pub(crate) workflow_changes: Mutex<
+        HashMap<String, Arc<crate::crew::workflows::change_proposals::ProjectWorkflowChangeState>>,
+    >,
 }
 
 impl CrewRuntime {
@@ -75,6 +80,18 @@ impl CrewRuntime {
         Arc::clone(map.entry(project_id.to_owned()).or_insert_with(|| {
             Arc::new(orbyn_crew::capacity::OperatingWindowLedger::with_default_budget())
         }))
+    }
+
+    /// Returns (creating on demand) the in-memory conversational workflow change state for `project_id`.
+    pub(crate) fn workflow_change_state(
+        &self,
+        project_id: &str,
+    ) -> Arc<crate::crew::workflows::change_proposals::ProjectWorkflowChangeState> {
+        let mut map = self
+            .workflow_changes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(map.entry(project_id.to_owned()).or_default())
     }
     pub(crate) fn lock_restore(&self, worker: &str) -> std::sync::MutexGuard<'_, ()> {
         use std::hash::{DefaultHasher, Hash, Hasher};
@@ -156,6 +173,7 @@ impl CrewRuntime {
             counterexamples: Default::default(),
             session_view_revisions: Mutex::new(HashMap::new()),
             window_capacity: Mutex::new(HashMap::new()),
+            workflow_changes: Mutex::new(HashMap::new()),
         })
     }
 }
