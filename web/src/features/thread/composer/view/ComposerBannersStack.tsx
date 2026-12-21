@@ -29,6 +29,7 @@ export function ComposerBannersStack({
   harnessBanner,
   crewSetupBanner,
   crewReplyBanner,
+  pasteReview,
   onReloadQueue,
   onQueueSaved,
   onQueueReordered,
@@ -60,6 +61,7 @@ export function ComposerBannersStack({
   harnessBanner?: ReactNode;
   crewSetupBanner: ReactNode;
   crewReplyBanner: ReactNode;
+  pasteReview?: ReactNode;
   onReloadQueue: () => void;
   onQueueSaved: (saved: QueuedMessage) => void;
   onQueueReordered: (items: QueuedMessage[]) => void;
@@ -121,6 +123,7 @@ export function ComposerBannersStack({
       ) : null}
       {crewSetupBanner}
       {crewReplyBanner}
+      {pasteReview}
     </>
   );
 }

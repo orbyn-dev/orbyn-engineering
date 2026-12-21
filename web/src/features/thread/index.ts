@@ -5,6 +5,7 @@ import "./styles/thread-attachments.css";
 export { EffortTrigger, useTraitsMenu } from "./composer/chips/ComposerTraits";
 export { sizeComposerField, toolbarModel, toolbarEffort } from "./composer/composerConstants";
 export { ModelPickerTrigger } from "./composer/models/ModelPicker";
+export { PasteKeyReview, usePasteKeyGuard } from "./composer/pasteGuard";
 export { SessionPlanDialog } from "./session-plan/SessionPlanDialog";
 export { ThreadView } from "./ThreadView";
 export { ThreadModeToggle } from "./crew/mode/ThreadModeToggle";

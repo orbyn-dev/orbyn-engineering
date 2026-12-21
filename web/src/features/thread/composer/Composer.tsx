@@ -41,11 +41,12 @@ import { NO_CHIPS, NO_STASHES, STYLED_CHARS, sizeComposerField } from "./compose
 import { useEngineGate } from "./engine/useEngineGate";
 import { SuggestionPopover } from "./input/MentionMenu";
 import { openFenceAt } from "./input/composerCodeBlock";
-import { promptHistory, type RecallPosition } from "./input/composerInput";
+import { LARGE_PASTE_BYTES, promptHistory, type RecallPosition } from "./input/composerInput";
 import { handleComposerKey } from "./input/composerKeys";
 import { composerMarkup } from "./input/composerMarkup";
 import { handleComposerPaste } from "./input/composerPaste";
 import { useComposerDrop } from "./input/useComposerDrop";
+import { PasteKeyReview, usePasteKeyGuard } from "./pasteGuard";
 import { ComposerBannersStack } from "./view/ComposerBannersStack";
 import { ComposerBoxShelf } from "./view/ComposerBoxShelf";
 import { useComposerControls } from "./view/useComposerControls";
@@ -131,10 +132,27 @@ export function Composer({
   const overBy = charactersOver(outbound);
   const styled = useMemo(() => (draft && draft.length <= STYLED_CHARS ? composerMarkup(draft) : null), [draft]);
   const fence = openFenceAt(draft, caret);
+  const pasteGuard = usePasteKeyGuard({
+    scopeKey: thread.id,
+    fieldRef: field,
+    onCommit: ({ text, selectionStart, selectionEnd, asAttachment }) => {
+      if (asAttachment && text.length >= LARGE_PASTE_BYTES) {
+        upload([new File([text], "pasted-text.txt", { type: "text/plain" })]);
+        return;
+      }
+      if (!text) return;
+      const current = useUi.getState().drafts[thread.id] ?? "";
+      const start = Math.max(0, Math.min(selectionStart, current.length));
+      const end = Math.max(start, Math.min(selectionEnd, current.length));
+      setDraft(thread.id, `${current.slice(0, start)}${text}${current.slice(end)}`);
+      caretAfterEdit.current = start + text.length;
+    },
+  });
+
   // The draft is kept while the Orbyn service does not answer, and sending waits for it.
   const serviceDown = useConnectionKind() !== null;
   const compacting = useCompacting(thread);
-  const ready = outbound !== "" && !sending && !uploading && !transcripts.reading && overBy === 0 && !serviceDown && !compacting;
+  const ready = outbound !== "" && !sending && !uploading && !transcripts.reading && overBy === 0 && !serviceDown && !compacting && !pasteGuard.hasPending;
   const hostLine = useHostLine(thread.engine, engine?.name ?? thread.engine, engine?.instance_of);
   const harness = useHarnessChatStatus(thread, engine);
   const harnessDisabled = harness?.status.disabled === true;
@@ -219,7 +237,19 @@ export function Composer({
     });
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) =>
-    handleComposerPaste(event, { thread, shiftPaste, addChips, upload, setError });
+    handleComposerPaste(event, {
+      thread,
+      shiftPaste,
+      addChips,
+      upload,
+      setError,
+      onTextPaste: (text, { asAttachment }) =>
+        pasteGuard.inspectPaste(text, {
+          selectionStart: event.currentTarget.selectionStart ?? draft.length,
+          selectionEnd: event.currentTarget.selectionEnd ?? draft.length,
+          asAttachment,
+        }),
+    });
 
   const droppedHere = useDraftStore((state) => state.dropped[thread.id]);
   useEffect(() => {
@@ -336,6 +366,7 @@ export function Composer({
             harnessBanner={harness ? <HarnessStatusStrip status={harness.status} loading={harness.loading} /> : null}
             crewSetupBanner={crew.setupBanner}
             crewReplyBanner={crew.replyBanner}
+            pasteReview={pasteGuard.hasPending ? <PasteKeyReview guard={pasteGuard} /> : null}
             onReloadQueue={reloadQueue}
             onQueueSaved={(saved) => {
               const current = queue.data;
@@ -425,6 +456,7 @@ export function Composer({
               stopping={stopping}
               sending={sending}
               canSend={canSend}
+              pasteReviewBlocked={pasteGuard.hasPending}
               serviceDown={serviceDown}
               effortShown={controls.effortShown}
               effortLevel={controls.effortLevel}

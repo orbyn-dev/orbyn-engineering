@@ -71,3 +71,45 @@ export async function uploadDraftAttachments(
   );
   return [...attached, ...shots].map((file) => file.id);
 }
+
+/** Inserts text into a draft string at a clamped selection range. */
+export function spliceTextAt(current: string, inserted: string, selectionStart: number, selectionEnd: number): string {
+  const start = Math.max(0, Math.min(selectionStart, current.length));
+  const end = Math.max(start, Math.min(selectionEnd, current.length));
+  return `${current.slice(0, start)}${inserted}${current.slice(end)}`;
+}
+
+/** Builds the checkout picker menu items for DraftView. */
+export function checkoutMenuItems({
+  worktree,
+  reused,
+  earlier,
+  setWorktree,
+  setReused,
+}: {
+  worktree: string | null;
+  reused: string | null;
+  earlier: readonly string[];
+  setWorktree(value: string | null): void;
+  setReused(value: string | null): void;
+}) {
+  return [
+    {
+      label: "Current checkout",
+      selected: worktree === null,
+      onSelect: () => { setWorktree(null); setReused(null); },
+    },
+    ...(reused ? [{ label: "This worktree", selected: worktree === reused, onSelect: () => setWorktree(reused) }] : []),
+    {
+      label: "New worktree",
+      selected: worktree !== null && worktree !== reused,
+      onSelect: () => setWorktree(""),
+    },
+    ...earlier.map((purpose, at) => ({
+      label: purpose,
+      separatorBefore: at === 0,
+      selected: worktree === purpose && purpose === reused,
+      onSelect: () => setReused(purpose),
+    })),
+  ];
+}
