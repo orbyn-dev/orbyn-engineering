@@ -18,10 +18,10 @@ import "./missingWorktreeRestore.css";
 type WorktreeTarget = Extract<FileTarget, { kind: "worktree" }>;
 
 type RestoreState =
-  | { kind: "loading" }
+  | { kind: "loading" | "refreshing" }
   | { kind: "preview"; preview: ThreadRestorePreview }
   | { kind: "restoring"; preview: ThreadRestorePreview }
-  | { kind: "error"; phase: "preview" | "restore"; failure: ApiFailure }
+  | { kind: "error"; phase: "preview" | "refresh" | "restore"; failure: ApiFailure }
   | { kind: "restored"; restored: ThreadRestorePreview };
 
 function shortRevision(revision: string): string {
@@ -81,8 +81,27 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
   }, []);
 
   const refreshWorktrees = useCallback(() => {
-    void useExplorer.getState().loadWorktrees(target.projectId, { thread: threadId, refresh: true });
+    return useExplorer.getState().loadWorktrees(target.projectId, { thread: threadId, refresh: true });
   }, [target.projectId, threadId]);
+
+  // Retire the old confirmation while Explorer checks whether recovery is still needed.
+  const refreshing = state.kind === "refreshing";
+  useEffect(() => {
+    if (!refreshing) return;
+    if (!restoreThreadId) {
+      focusPreviewOnLoadRef.current = false;
+      setState({ kind: "loading" });
+      return;
+    }
+    let active = true;
+    void refreshWorktrees().then(() => {
+      if (!active) return;
+      const failure = useExplorer.getState().worktrees[target.projectId]?.error;
+      if (failure) setState({ kind: "error", phase: "refresh", failure });
+      else setAttempt((count) => count + 1);
+    });
+    return () => { active = false; };
+  }, [refreshing, refreshWorktrees, restoreThreadId, target.projectId]);
 
   useEffect(() => {
     if (!restoreThreadId) return;
@@ -101,6 +120,10 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
   }, [restoreThreadId, attempt]);
 
   useEffect(() => {
+    if (document.activeElement !== document.body) {
+      focusPreviewOnLoadRef.current = false;
+      return;
+    }
     if (state.kind === "preview" && focusPreviewOnLoadRef.current) {
       focusPreviewOnLoadRef.current = false;
       (restoreButtonRef.current ?? previewCardRef.current)?.focus();
@@ -110,6 +133,11 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
       restoredCardRef.current?.focus();
     }
   }, [state.kind]);
+
+  const handleRefresh = useCallback(() => {
+    focusPreviewOnLoadRef.current = true;
+    setState({ kind: "refreshing" });
+  }, []);
 
   const handleRetry = useCallback(() => {
     focusPreviewOnLoadRef.current = true;
@@ -171,7 +199,7 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
           <span>This worktree is missing from disk.</span>
         </div>
       )}
-      {state.kind === "loading" ? (
+      {state.kind === "loading" || refreshing ? (
         <Loading label="Checking restore preview" rows={4} />
       ) : (
         <div className="wt-restore">
@@ -228,7 +256,7 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
                   tone="quiet"
                   small
                   disabled={state.kind === "restoring"}
-                  onClick={refreshWorktrees}
+                  onClick={handleRefresh}
                 >
                   Refresh
                 </Button>
@@ -254,14 +282,16 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
                   ref={retryButtonRef}
                   tone="primary"
                   small
-                  onClick={handleRetry}
+                  onClick={state.phase === "refresh" ? handleRefresh : handleRetry}
                   data-restore-action="retry"
                 >
                   Retry
                 </Button>
-                <Button tone="quiet" small onClick={refreshWorktrees}>
-                  Refresh
-                </Button>
+                {state.phase !== "refresh" && (
+                  <Button tone="quiet" small onClick={handleRefresh}>
+                    Refresh
+                  </Button>
+                )}
               </div>
             </div>
           ) : null}
