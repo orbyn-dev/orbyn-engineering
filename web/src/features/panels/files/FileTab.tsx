@@ -18,6 +18,7 @@ import { useEditorSessions } from "../editor/editorSessions";
 import { Viewer } from "./FileViewer";
 import { AttachmentViewer } from "./attachment/AttachmentViewer";
 import { OutsideFileViewer, fullPathOf, isFullPath } from "./OutsideFileViewer";
+import { MissingWorktree } from "./restore/MissingWorktreeRestore";
 
 type ExplorerTarget = Extract<FileTarget, { kind: "explorer" }>;
 
@@ -185,29 +186,14 @@ function ExplorerFile({ threadId, tabId, target }: { threadId: string | null; ta
   if (target.repoId !== undefined) return <ReadOnlyFile threadId={threadId} tabId={tabId} target={target} worktree={undefined} />;
   const worktree = kept?.data?.worktrees.find((one) => one.id === target.worktreeId);
   if (!kept || (kept.loading && !kept.data)) return <Loading label="Loading file" rows={6} />;
+  if (worktree?.read_only_reason === "missing") {
+    return <MissingWorktree target={{ kind: "worktree", projectId: target.projectId, worktreeId: target.worktreeId }} threadId={threadId} />;
+  }
   // The thread's folder may be a subfolder of the worktree (the service roots a worktree at the Git root): the thread names
   // a file relative to its own folder, and reads only what is inside it.
   const own = threadId && worktree && cwd ? threadPathOf(worktree.path, cwd, target.path) : null;
   if (threadId && own !== null) return <ThreadFile threadId={threadId} tabId={tabId} path={own} locked={!!worktree?.read_only} />;
   return <ReadOnlyFile threadId={threadId} tabId={tabId} target={target} worktree={worktree} />;
-}
-
-/** A worktree whose folder is gone: nothing to browse, and a way to read the list again. */
-function MissingWorktree({ target, threadId }: { target: Extract<FileTarget, { kind: "worktree" }>; threadId: string | null }) {
-  return (
-    <div className="explorer-file">
-      <div className="x2banner" role="status">
-        <Lock size={14} aria-hidden />
-        <span>This worktree is missing from disk.</span>
-      </div>
-      <Empty title="Nothing to browse">
-        <p className="t3">Its folder was moved or deleted. Restore the folder and refresh, or remove the worktree from the list.</p>
-        <Button small tone="quiet" onClick={() => void useExplorer.getState().loadWorktrees(target.projectId, { thread: threadId, refresh: true })}>
-          Refresh
-        </Button>
-      </Empty>
-    </div>
-  );
 }
 
 /** What a file tab shows. With no thread open only the explorer's own tabs can show: a thread file has no thread to name it. */
