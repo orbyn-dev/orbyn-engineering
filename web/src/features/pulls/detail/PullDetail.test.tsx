@@ -542,7 +542,7 @@ describe("one pull request as a page", () => {
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Close pull request" }));
     expect(server.calls("POST", "/api/projects/p/pulls/142/action")).toHaveLength(0);
-    fireEvent.click(within(screen.getByRole("dialog", { hidden: true })).getByRole("button", { name: "Close pull request" }));
+    await flush(); fireEvent.click(within(screen.getByRole("dialog", { hidden: true })).getByRole("button", { name: "Close pull request" }));
     await flush();
     expect(server.lastCall("POST", "/api/projects/p/pulls/142/action")?.body).toEqual({ action: "close" });
   });

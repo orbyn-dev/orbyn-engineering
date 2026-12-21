@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { CrewGoal } from "../../../../generated/CrewGoal";
@@ -540,5 +540,49 @@ describe("LiveCrewBoard & WorkerStrip UI", () => {
       "href",
       "https://github.com/orbyn/app/actions/runs/998877",
     );
+  });
+
+  it("freezes BotFace animations in LiveCrewBoard and WorkerStrip when document.hidden becomes true", () => {
+    const origHidden = Object.getOwnPropertyDescriptor(document, "hidden");
+    let hidden = false;
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      get: () => hidden,
+    });
+    try {
+      render(<LiveCrewBoard goal={makeGoal()} threadId="t-1" bots={makeBots()} />);
+
+      const boardAnimatedBefore = Array.from(document.querySelectorAll('.lcb-task .lcb-worker-id[data-face-animated="true"]'));
+      const stripAnimatedBefore = Array.from(document.querySelectorAll('.lcb-worker-select[data-face-animated="true"]'));
+      expect(boardAnimatedBefore.length).toBeGreaterThan(0);
+      expect(stripAnimatedBefore.length).toBeGreaterThan(0);
+
+      act(() => {
+        hidden = true;
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+
+      expect(document.querySelectorAll('[data-face-animated="true"]')).toHaveLength(0);
+      const facesWhileHidden = Array.from(document.querySelectorAll(".bf-root"));
+      expect(facesWhileHidden.length).toBeGreaterThan(0);
+      for (const face of facesWhileHidden) {
+        expect(face).toHaveAttribute("data-animated", "false");
+      }
+
+      act(() => {
+        hidden = false;
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+
+      expect(document.querySelectorAll('.lcb-task .lcb-worker-id[data-face-animated="true"]').length).toBe(
+        boardAnimatedBefore.length,
+      );
+      expect(document.querySelectorAll('.lcb-worker-select[data-face-animated="true"]').length).toBe(
+        stripAnimatedBefore.length,
+      );
+    } finally {
+      if (origHidden) Object.defineProperty(document, "hidden", origHidden);
+      else delete (document as { hidden?: boolean }).hidden;
+    }
   });
 });

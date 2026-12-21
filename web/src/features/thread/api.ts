@@ -1,7 +1,7 @@
 // The one door this feature uses to reach the API client. Named operations and
 // hooks live here; no file in the feature calls the transport directly.
 import { ApiFailure, request } from "../../api/client";
-import type { LocalServer, ProjectFileView, QuestionRequest, ScheduledTask, TerminalInfo } from "../../api/types";
+import type { LocalServer, ProjectFileView, QuestionRequest, ScheduledTask, TerminalInfo, WireThreadEvent } from "../../api/types";
 
 import type { ContinueSessionPlan } from "../../generated/ContinueSessionPlan";
 import type { SessionPlanContinuation } from "../../generated/SessionPlanContinuation";
@@ -86,6 +86,10 @@ export function listThreadScripts(threadId: string, signal?: AbortSignal) {
 
 export function listTerminals(threadId: string, signal?: AbortSignal) {
   return request<TerminalInfo[]>("GET", `/api/threads/${q(threadId)}/terminals`, undefined, signal);
+}
+
+export function pinHandoffConstraint(threadId: string, text: string) {
+  return request<WireThreadEvent>("POST", `/api/threads/${q(threadId)}/handoff-pin`, { text });
 }
 
 export { ApiFailure, api, attachmentBlob } from "../../api/client";

@@ -62,6 +62,7 @@ afterEach(() => {
 describe("thread notifications", () => {
   it("announces and toasts finished, waiting and failed once each, and nothing for working or idle", () => {
     render(<Probe />);
+    expect(status()).toHaveAttribute("aria-atomic", "true");
     seed(thread("t1"), thread("t2"));
     seed(thread("t1", { last_run_state: "completed" }), thread("t2"));
     expect(status()).toHaveTextContent("First finished");

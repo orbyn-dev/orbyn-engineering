@@ -131,11 +131,6 @@ impl Core {
 
     /// The watches of the repository the caller's scope names: the thread's primary repository when none does.
     pub fn thread_watches(&self, id: &str) -> Result<Vec<PullWatch>> {
-        self.thread_watches_original(id)
-    }
-
-    /// The thread pull-watch read of the primary repository.
-    pub(crate) fn thread_watches_original(&self, id: &str) -> Result<Vec<PullWatch>> {
         self.scoped_thread(id)?;
         let repo = self.pull_repo(id)?;
         Ok(self

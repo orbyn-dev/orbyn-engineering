@@ -67,6 +67,9 @@ export function LiveCrewBoard({
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
   const [pausingBotId, setPausingBotId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [docHidden, setDocHidden] = useState<boolean>(() =>
+    typeof document !== "undefined" ? document.hidden : false,
+  );
 
   const leadDrawerId = useId();
   const inspectorId = useId();
@@ -84,6 +87,13 @@ export function LiveCrewBoard({
     !stale &&
     (goal.state === "active" || goal.state === "paused") &&
     rows.some((row) => ["queued", "running", "recovering"].includes(row.state));
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVisibilityChange = () => setDocHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
 
   useEffect(() => {
     if (!live) return;
@@ -478,7 +488,7 @@ export function LiveCrewBoard({
                         <div className="lcb-col-cards" role="list" aria-label={`${col.label} tasks`}>
                           {col.cards.map((card, cardIndex) => {
                             const isSelected = activeCard?.stepId === card.stepId;
-                            const animateFace = !stale && !card.stale && card.evidenceState === "executing";
+                            const animateFace = !stale && !docHidden && !card.stale && card.evidenceState === "executing";
                             return (
                               <article
                                 key={card.stepId}
@@ -500,7 +510,7 @@ export function LiveCrewBoard({
                                   <span className="lcb-mono lcb-elapsed">{card.elapsedLabel}</span>
                                 </div>
                                 <div className="lcb-head">
-                                  <span className="lcb-worker-id">
+                                  <span className="lcb-worker-id" data-face-animated={animateFace ? "true" : "false"}>
                                     <BotFace role={card.workerRole} state={faceStateForCard(card)} size={24} animated={animateFace} label={card.workerName} />
                                     <span>{card.workerName}</span>
                                   </span>

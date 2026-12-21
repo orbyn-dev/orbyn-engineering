@@ -122,6 +122,8 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "threads-title-instructions", "title": "Title instructions", "section": "threads"},
   {"id": "threads-name-new-threads", "title": "Name new threads automatically", "section": "threads"},
   {"id": "threads-recover-context", "title": "Recover context automatically", "section": "threads", "keywords": "host trigger compaction context recovery memory summarize"},
+  {"id": "threads-handoff-token-budget", "title": "Handoff token budget", "section": "threads", "keywords": "context handoff token budget cap 1k 64k 16k"},
+  {"id": "threads-handoff-auto-rotate", "title": "Auto-rotate session when context is full", "section": "threads", "keywords": "context handoff auto rotate session full overflow"},
   {"id": "threads-text-generators", "title": "Text generators", "section": "threads"},
   {"id": "secrets-terminal-blocks", "title": "Terminal blocks", "section": "secrets"},
   {"id": "secrets-what-agents-read", "title": "What agents read", "section": "secrets"},

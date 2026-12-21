@@ -2,7 +2,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    ForkThread, ModelSelection, RewindMode, RewindResult, RewindThread, SwitchEngine, Thread,
+    ContextHandoff, ForkThread, ModelSelection, RewindMode, RewindResult, RewindThread,
+    SwitchEngine, Thread,
 };
 use serde_json::json;
 
@@ -141,6 +142,11 @@ impl Core {
         if let Some(handoff_text) = &handoff
             && let Ok(updated) = self.store.thread(thread_id)
         {
+            if let Ok(structured) = self.store.build_fork_handoff(thread_id, Some(through))
+                && let Err(error) = self.store.create_context_handoff(&structured)
+            {
+                tracing::warn!(%error, thread = %thread_id, "could not record structured rewind handoff");
+            }
             self.note_handoff_recovery(&updated, handoff_text, None, None);
         }
         Ok(RewindResult {
@@ -247,11 +253,17 @@ impl Core {
             relation,
             forked_session.as_deref(),
         )?;
-        // A fork that leaves a handoff (no native forked session) carries recovery facts too.
-        if forked_session.is_none()
-            && let Ok(handoff) = self.store.recovery_handoff(&forked.id)
-        {
-            self.note_handoff_recovery(&forked, &handoff, None, None);
+        // A fork that leaves a handoff (no native forked session) records a structured handoff
+        // from its ancestor-chain history and carries recovery facts too.
+        if forked_session.is_none() {
+            let structured = self.store.build_fork_handoff(&forked.id, Some(through))?;
+            self.store.create_context_handoff(&structured)?;
+            let recovery = if !structured.summary_text.is_empty() {
+                structured.summary_text
+            } else {
+                self.store.recovery_handoff(&forked.id).unwrap_or_default()
+            };
+            self.note_handoff_recovery(&forked, &recovery, None, None);
         }
         Ok(forked)
     }
@@ -272,32 +284,79 @@ impl Core {
         Ok(())
     }
 
-    /// Gives a side chat's own messages to its parent's next run. It joins whatever
-    /// the next run already carries, and the parent keeps its engine session.
+    /// Gives a side chat's or forked thread's own delta work to its parent's next run.
+    /// It joins whatever the next run already carries, and the parent keeps its engine session.
     pub fn bring_back(&self, side_id: &str, actor: &str) -> Result<()> {
         let side = self.store.thread(side_id)?;
         let lifecycle = side.lifecycle.as_ref();
+        let relation = lifecycle.and_then(|l| l.relation.as_deref());
         let parent = lifecycle
-            .filter(|lifecycle| lifecycle.relation.as_deref() == Some("side"))
+            .filter(|_| matches!(relation, Some("side" | "fork")))
             .and_then(|lifecycle| lifecycle.parent_thread_id.clone())
-            .ok_or_else(|| CoreError::Invalid("Only a side chat can be brought back.".into()))?;
-        if self.store.thread(&parent)?.active_run.is_some() {
+            .ok_or_else(|| {
+                CoreError::Invalid("Only a side chat or forked thread can be brought back.".into())
+            })?;
+        let parent_thread = self.store.thread(&parent)?;
+        if parent_thread.active_run.is_some() {
             return Err(CoreError::ThreadBusy);
         }
-        let text = self.store.side_transcript(side_id)?;
-        if text.trim().is_empty() {
-            return Err(CoreError::Invalid(
-                "This side chat has no messages yet.".into(),
-            ));
+        let mut delta = self.store.build_fork_delta_summary(side_id)?;
+        let side_text = if relation == Some("side") {
+            self.store.side_transcript(side_id)?
+        } else {
+            String::new()
+        };
+        let handoff_body = if !side_text.trim().is_empty() {
+            side_text
+        } else {
+            delta.summary_text.clone()
+        };
+        if handoff_body.trim().is_empty() {
+            let kind = if relation == Some("fork") {
+                "forked thread"
+            } else {
+                "side chat"
+            };
+            return Err(CoreError::Invalid(format!(
+                "This {kind} has no messages yet."
+            )));
         }
         self.audit_thread(
             actor,
             "thread.bring_back",
             &parent,
-            json!({ "side": side_id }),
+            json!({ "side": side_id, "relation": relation }),
         )?;
+        delta.thread_id = parent.clone();
+        delta.target_engine = Some(parent_thread.engine);
+        if delta.summary_text.trim().is_empty() {
+            delta.summary_text = handoff_body.clone();
+            delta.estimated_tokens = (delta.summary_text.chars().count() as u64).div_ceil(4);
+        }
+        self.store.create_context_handoff(&delta)?;
+        let prefix = if relation == Some("side") {
+            "From a side chat:\n"
+        } else {
+            "From a forked thread:\n"
+        };
         self.store
-            .add_to_handoff(&parent, &format!("From a side chat:\n{text}"))
+            .add_to_handoff(&parent, &format!("{prefix}{handoff_body}"))
+    }
+
+    /// Initializes a live-aware `SideChatContext` handoff on `side_thread_id` observing
+    /// `parent_thread_id` (capped at 8,000 chars with a live `orbyn_thread_read` pointer).
+    pub fn initialize_side_chat_context(
+        &self,
+        parent_thread_id: &str,
+        side_thread_id: &str,
+    ) -> Result<ContextHandoff> {
+        let handoff = self
+            .store
+            .build_side_chat_context(parent_thread_id, side_thread_id)?;
+        self.store.create_context_handoff(&handoff)?;
+        self.store
+            .set_handoff(side_thread_id, &handoff.summary_text)?;
+        Ok(handoff)
     }
 
     /// Moves a thread to another engine with a budgeted summary of the conversation.

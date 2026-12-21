@@ -506,6 +506,23 @@ impl WorkerWorkspaceLeaseManager {
             .collect()
     }
 
+    /// Returns the active (or paused, non-expired) lease for `workspace_id` within `project_id`.
+    pub fn active_lease(
+        &self,
+        workspace_id: &str,
+        project_id: &str,
+    ) -> Option<WorkerWorkspaceLease> {
+        let now_secs = unix_now();
+        let guard = self.lock_state();
+        guard
+            .leases
+            .get(workspace_id)
+            .filter(|lease| {
+                lease.project_id == project_id && lease.is_live() && !lease.is_expired_at(now_secs)
+            })
+            .cloned()
+    }
+
     /// Returns the active (or paused, non-expired) lease projected for `session_view`,
     /// scoped by `(project_id, goal_id, task_id, worker_id)`.
     pub fn active_for_worker(

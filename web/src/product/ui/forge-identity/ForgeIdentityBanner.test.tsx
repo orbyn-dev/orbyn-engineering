@@ -163,7 +163,7 @@ describe("GitActionDialog pre-write identity guard", () => {
     render(<GitActionDialog thread={THREAD} plan={pushPlan} onClose={vi.fn()} />);
 
     expect(await screen.findByText("github.com/team/a · @red · repository rule")).toBeVisible();
-    expect(screen.getByRole("button", { name: pushPlan.title })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: pushPlan.title })).toBeEnabled());
   });
 
   it("keeps local commit unblocked without fetching remote forge identity", async () => {

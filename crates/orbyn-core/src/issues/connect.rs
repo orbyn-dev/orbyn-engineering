@@ -184,10 +184,6 @@ impl Core {
     /// Every tracker, whether it is connected, and why not.
     pub async fn issue_trackers(&self) -> Result<Vec<TrackerRow>> {
         self.require_issues_enabled()?;
-        self.issue_trackers_original().await
-    }
-
-    pub(crate) async fn issue_trackers_original(&self) -> Result<Vec<TrackerRow>> {
         let stored = self.store.tracker_connections()?;
         let mut rows = Vec::new();
         for kind in ALL {

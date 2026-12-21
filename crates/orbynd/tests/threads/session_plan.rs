@@ -319,3 +319,130 @@ async fn legacy_env_session_plan_reads_keep_the_route_contract() {
     assert_eq!(saved["revision"], 1);
     assert_eq!(service.json(&path).await, saved);
 }
+
+fn rollback_options(kernel_reads: Option<&str>) -> Options {
+    let mut env = vec![
+        ("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into()),
+        ("ORBYN_CREW_PREVIEW".into(), "1".into()),
+    ];
+    if let Some(selector) = kernel_reads {
+        env.push(("ORBYN_KERNEL_READS".into(), selector.into()));
+    }
+    Options {
+        args: vec!["--parent-stdin".into()],
+        env,
+    }
+}
+
+async fn snapshot_pilot_reads(
+    service: &support::Service,
+    trusted_project: &str,
+    untrusted_project: &str,
+    thread: &str,
+) -> (serde_json::Value, serde_json::Value) {
+    let denied = service
+        .get(&format!("/api/crew/projects/{untrusted_project}/briefing"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), 403);
+
+    let briefing_resp = service
+        .get(&format!("/api/crew/projects/{trusted_project}/briefing"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(briefing_resp.status(), 200);
+    let mut briefing: serde_json::Value = briefing_resp.json().await.unwrap();
+    assert!(
+        briefing["generatedAt"]
+            .as_str()
+            .is_some_and(|at| at.ends_with('Z')),
+        "expected UTC generatedAt: {briefing}"
+    );
+    briefing["generatedAt"] = json!("<normalized>");
+
+    let plan_resp = service
+        .get(&format!("/api/threads/{thread}/session-plan"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(plan_resp.status(), 200);
+    let plan: serde_json::Value = plan_resp.json().await.unwrap();
+
+    let missing = service
+        .get("/api/threads/missing/session-plan")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
+
+    (briefing, plan)
+}
+
+/// 4-step end-to-end Kernel rollback rehearsal against real `orbynd` HTTP routes sharing one
+/// SQLite data dir across restarts: legacy -> default -> single-key isolation -> legacy -> default.
+#[tokio::test]
+async fn kernel_rollback_rehearsal_matches_across_restarts_on_shared_sqlite() {
+    let dir = TempDir::new();
+    let data = dir.path().join("data");
+    let trusted_dir = dir.path().join("trusted");
+    let untrusted_dir = dir.path().join("untrusted");
+    std::fs::create_dir_all(&trusted_dir).unwrap();
+    std::fs::create_dir_all(&untrusted_dir).unwrap();
+
+    // Step 1: ORBYN_KERNEL_READS=legacy serves both pilot endpoints from original handlers.
+    let service = support::Service::start(&data, rollback_options(Some("legacy")));
+    let trusted = service.project(&trusted_dir, true).await;
+    let untrusted = service.project(&untrusted_dir, false).await;
+    let thread = service.thread(&trusted, "codex").await;
+
+    let (plan_status, saved_plan) = service
+        .send(
+            &format!("/api/threads/{thread}/session-plan"),
+            json!({
+                "expected_revision": 0,
+                "plan": {
+                    "id": "",
+                    "title": "Rollback rehearsal",
+                    "markdown": "Verify parity across selector switches",
+                    "constraints": "No schema restore",
+                    "steps": [{"id": "s1", "title": "Check parity", "completed": false}]
+                }
+            }),
+        )
+        .await;
+    assert_eq!(plan_status, 200, "{saved_plan}");
+
+    let (routine_status, routine) = service
+        .send(
+            &format!("/api/crew/projects/{trusted}/routines"),
+            json!({
+                "name": "Rollback check",
+                "triggerKind": "ci_failure",
+                "actionKind": "independent_review",
+                "requiresApproval": false
+            }),
+        )
+        .await;
+    assert_eq!(routine_status, 201, "{routine}");
+
+    let legacy_snap = snapshot_pilot_reads(&service, &trusted, &untrusted, &thread).await;
+    assert_eq!(legacy_snap.0["routines"].as_array().unwrap().len(), 1);
+    assert_eq!(legacy_snap.1, saved_plan);
+    service.stop().await;
+
+    // Step 2 (compiled default), Step 3 (single-key isolation), Step 4 (rollback & return).
+    for (label, selector) in [
+        ("default", None),
+        ("briefing-only", Some("crew.briefing.read.v1")),
+        ("plan-only", Some("thread.plan.read.v1")),
+        ("rollback-legacy", Some("legacy")),
+        ("return-default", None),
+    ] {
+        let service = support::Service::start(&data, rollback_options(selector));
+        let snap = snapshot_pilot_reads(&service, &trusted, &untrusted, &thread).await;
+        assert_eq!(snap, legacy_snap, "mismatch during rehearsal step {label}");
+        service.stop().await;
+    }
+}

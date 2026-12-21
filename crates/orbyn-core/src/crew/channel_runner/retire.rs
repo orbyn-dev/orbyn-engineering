@@ -5,6 +5,7 @@ use std::sync::Arc;
 use orbyn_contracts::{CrewGoal, Thread, ThreadBotsResponse};
 
 use super::ChannelRunRegistry;
+use super::wake::build_crew_handoff;
 use crate::app::Core;
 use crate::crew::channel_wake::BotWakeOutcome;
 use crate::crew::guard::redact;
@@ -69,6 +70,11 @@ impl Core {
             (children, cleared)
         };
         self.invalidate_wake_baselines(thread_id, &cleared);
+        for child_id in &cleared {
+            if self.store.thread(child_id).is_ok() {
+                let _ = self.persist_retired_worker_handoff(thread_id, child_id, None);
+            }
+        }
         for child_id in active_children {
             if let Ok(stale_queued) = self.store.list_queue(&child_id) {
                 for queued in stale_queued {
@@ -284,12 +290,6 @@ impl Core {
             let _ = self.runs.cancel(&active_run.id);
         }
 
-        let handoff = child_to_cancel
-            .and_then(|cid| self.store.recovery_handoff(cid).ok())
-            .map(|text| redact(&text))
-            .map(|text| text.trim().to_owned())
-            .filter(|text| !text.is_empty());
-
         let task_id = stopped_active
             .as_ref()
             .map(|a| a.task_id.clone())
@@ -300,6 +300,14 @@ impl Core {
                     .and_then(|s| s.active_task_id)
             })
             .unwrap_or_default();
+
+        let handoff = child_to_cancel.and_then(|cid| {
+            self.persist_retired_worker_handoff(
+                thread_id,
+                cid,
+                (!task_id.is_empty()).then_some(task_id.as_str()),
+            )
+        });
 
         if !task_id.is_empty()
             && self
@@ -451,13 +459,11 @@ impl Core {
         self.crew.channels.stop_all(thread_id);
 
         for (child_id, active) in stopped_runs {
-            let handoff = self
-                .store
-                .recovery_handoff(&child_id)
-                .ok()
-                .map(|text| redact(&text))
-                .map(|text| text.trim().to_owned())
-                .filter(|text| !text.is_empty());
+            let handoff = self.persist_retired_worker_handoff(
+                thread_id,
+                &child_id,
+                Some(active.task_id.as_str()),
+            );
             let outcome_target = self.resolve_bot_outcome_target(
                 thread_id,
                 &active.origin,
@@ -493,5 +499,79 @@ impl Core {
         }
 
         Ok(self.crew.channels.thread_bots(thread_id))
+    }
+
+    fn persist_retired_worker_handoff(
+        &self,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        task_id: Option<&str>,
+    ) -> Option<String> {
+        let leg = self.store.recovery_handoff(child_thread_id).ok();
+        let legacy = leg
+            .as_deref()
+            .map(|t| redact(t).trim().to_owned())
+            .filter(|t| !t.is_empty());
+        let child = self.store.thread(child_thread_id).ok()?;
+        let goal = self
+            .store
+            .crew_goal(parent_thread_id)
+            .ok()
+            .flatten()
+            .map(|g| g.plan.objective);
+        let mut outcomes = Vec::new();
+        if let Some(tid) = task_id
+            && let Ok(Some(task)) = self.store.crew_task(tid)
+        {
+            let d = task
+                .stop_reason
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&task.state);
+            outcomes.push(format!("task {}: {}", task.id, d.trim()));
+        }
+        outcomes.extend(legacy.iter().cloned());
+        let eng = Some(child.engine.as_str());
+        let built = build_crew_handoff(
+            &self.store,
+            child_thread_id,
+            eng,
+            None,
+            goal.as_deref(),
+            None,
+            &outcomes,
+        )
+        .ok();
+        let sum = built
+            .map(|h| redact(&h.summary_text).trim().to_owned())
+            .filter(|s| !s.is_empty());
+        legacy.or(sum)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::restore::latest_crew_handoff;
+    use super::super::wake::tests::crew_threads;
+    use crate::testing::TempDir;
+    use orbyn_contracts::{AgUiEvent, ContextHandoffStrategy};
+
+    #[test]
+    fn worker_retire_handoff_persists_crew_handoff_and_preserves_redacted_fallback() {
+        let dir = TempDir::new();
+        let (core, lead, worker) = crew_threads(&dir);
+        let secret = "sk-ant-secret1234567890abcd";
+        let ev = AgUiEvent::TextMessageContent {
+            message_id: "m1".into(),
+            delta: format!("Last step {secret}"),
+        };
+        core.store.append_thread_event(&worker.id, &ev).unwrap();
+        let s = core
+            .persist_retired_worker_handoff(&lead.id, &worker.id, None)
+            .unwrap();
+        assert!(!s.contains(secret));
+        let saved = latest_crew_handoff(&core.store, &worker.id).unwrap();
+        assert_eq!(saved.strategy, ContextHandoffStrategy::CrewHandoff);
+        assert!(!saved.summary_text.contains(secret));
     }
 }

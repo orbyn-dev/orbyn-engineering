@@ -101,12 +101,8 @@ impl Core {
     }
 
     pub fn linked_pulls(&self, thread_id: &str, repo_id: &str) -> Result<Vec<PullRequest>> {
-        self.linked_pulls_original(thread_id, repo_id)
-    }
-
-    pub(crate) fn linked_pulls_original(&self, id: &str, repo: &str) -> Result<Vec<PullRequest>> {
-        self.check_linked_pull_repo(id, repo)?;
-        self.store.linked_pulls(id, repo)
+        self.check_linked_pull_repo(thread_id, repo_id)?;
+        self.store.linked_pulls(thread_id, repo_id)
     }
 
     pub fn thread_events_after(
