@@ -458,9 +458,17 @@ impl Core {
                 "This request was already dismissed. Refresh to see the latest list.".into(),
             ));
         }
-        self.store
+        let wrote = self
+            .store
             .dismiss_crew_needs_you(&kind_name, id, &item.since, actor)?;
-        self.notify_needs_you_changed();
+        if !wrote && checked {
+            return Err(CoreError::Stale(
+                "This request was already dismissed. Refresh to see the latest list.".into(),
+            ));
+        }
+        if wrote {
+            self.notify_needs_you_changed();
+        }
         Ok(wire::NeedsYouDismissed { dismissed: true })
     }
 
