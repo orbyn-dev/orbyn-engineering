@@ -7,6 +7,7 @@ import {
   PARALLEL_UNIT_LABELS,
   buildDependencyChains,
   classifyParallelState,
+  goalRecovery,
   hasRecordedEvidence,
   type ChainInput,
   type DependencyChainNode,
@@ -381,11 +382,7 @@ export function summarizeGoalParallelism(goal: CrewGoal, nowMs?: number): GoalPa
       activeExecutingBots.add(latest.bot_id);
     }
     if (latest && !latest.superseded_at && latest.state === "interrupted") interruptedCount += 1;
-    if (stepAttempts.length > 1 && latest && (latest.state === "running" || latest.state === "succeeded")) {
-      if (stepAttempts.slice(0, -1).some((a) => a.state === "interrupted" || a.state === "failed" || Boolean(a.superseded_at))) {
-        recoveredCount += 1;
-      }
-    }
+    if (goalRecovery(stepAttempts)) recoveredCount += 1;
     chainInputs.push({
       id: step.id,
       title: step.title,

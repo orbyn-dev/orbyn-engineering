@@ -160,6 +160,15 @@ export const goalLabels: Record<string, string> = {
   superseded: "Outdated", recovering: "Recovering",
 };
 
+/** Keep the recovery count and task details tied to the same current result. */
+export function goalRecovery(attempts: readonly CrewGoalAttempt[]): "restart" | "retry" | null {
+  const latest = attempts.at(-1);
+  if (latest?.state !== "succeeded" || latest.superseded_at) return null;
+  const prior = attempts.slice(0, -1);
+  if (prior.some((attempt) => attempt.state === "interrupted")) return "restart";
+  return prior.some((attempt) => attempt.state === "failed" || attempt.superseded_at) ? "retry" : null;
+}
+
 export function goalRows(goal: CrewGoal): GoalRow[] {
   const rows = goal.plan.steps.map((step) => {
     const attempts = goal.attempts.filter((attempt) => attempt.step_id === step.id);

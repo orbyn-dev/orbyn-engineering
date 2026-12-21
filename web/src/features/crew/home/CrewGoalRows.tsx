@@ -6,6 +6,7 @@ import {
   attemptBars,
   classifyParallelState,
   goalLabels,
+  goalRecovery,
   goalRows,
   goalTime,
   goalWindow,
@@ -33,12 +34,7 @@ function GoalDetails({ row, stepTitles }: { row: GoalRow; stepTitles: ReadonlyMa
   const unitState = rowParallelState(row);
   const unitLabel = PARALLEL_UNIT_LABELS[unitState];
   const dependsTitles = row.step.depends_on.map((dep) => stepTitles.get(dep) ?? dep);
-  const priorAttempts = row.attempts.slice(0, -1);
-  const restartRecovered = row.attempts.length > 1 && priorAttempts.some((attempt) => attempt.state === "interrupted");
-  const retryRecovered =
-    !restartRecovered &&
-    row.attempts.length > 1 &&
-    priorAttempts.some((attempt) => attempt.state === "failed" || Boolean(attempt.superseded_at));
+  const recovery = goalRecovery(row.attempts);
   return (
     <>
       <div className="cg-detail-head">
@@ -54,14 +50,14 @@ function GoalDetails({ row, stepTitles }: { row: GoalRow; stepTitles: ReadonlyMa
       {row.attempts.length > 0 && row.waitingFor.length > 0 && (
         <p>Needs {row.waitingFor.map((step) => step.title).join(", ")}</p>
       )}
-      {restartRecovered && (
+      {recovery === "restart" && (
         <p className="cg-recovery-note" data-restart-recovery="true">
-          Restart recovery · Attempt {row.attempts.length} resumed after interruption; earlier receipts stay in history.
+          Restart recovery · Attempt {row.attempts.length} passed.
         </p>
       )}
-      {retryRecovered && (
+      {recovery === "retry" && (
         <p className="cg-recovery-note" data-retry-recovery="true">
-          Recovered after retry · Attempt {row.attempts.length} resumed after a prior attempt; earlier receipts stay in history.
+          Recovered after retry · Attempt {row.attempts.length} passed.
         </p>
       )}
       {row.attempts.map((attempt, index) => {
@@ -93,7 +89,9 @@ function GoalDetails({ row, stepTitles }: { row: GoalRow; stepTitles: ReadonlyMa
             {attempt.state === "interrupted" && (
               <span className="cg-recovery-note">Interrupted · recorded changes and receipts are preserved for reconciliation.</span>
             )}
-            {attempt.superseded_at && <span>Outdated after a later change. A fresh result is needed.</span>}
+            {attempt.superseded_at && (
+              <span>Outdated after a later change.{attempt === row.latest && " A fresh result is needed."}</span>
+            )}
             {evidenceRecorded ? (
               <pre>{attempt.evidence}</pre>
             ) : attempt.state === "succeeded" && !attempt.superseded_at ? (
