@@ -378,6 +378,7 @@ impl Core {
             goal.as_ref(),
             &task_workers,
             &events_by_thread,
+            &thread.cwd,
         );
         workers.sort_by(|a, b| {
             group_rank(&a.group)
@@ -433,22 +434,18 @@ impl Core {
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let wake_suppressed = wake_suppressed_records(selected_events);
-        let event_seq_sum: u64 = events_by_thread
+        let max_event_seq: u64 = events_by_thread
             .values()
             .filter_map(|events| events.last().map(|event| event.seq.max(0) as u64))
-            .sum();
-        let attempt_count = goal.as_ref().map_or(0, |g| g.attempts.len() as u64);
+            .max()
+            .unwrap_or(0);
         let channel_seq = self.crew.channels.channel_seq(thread_id);
-        let revision = event_seq_sum
-            .saturating_add(attempt_count)
-            .saturating_add(channel_seq)
-            .saturating_add(checkpoints.len() as u64);
 
-        Ok(ThreadSessionView {
+        let mut view = ThreadSessionView {
             thread_id: thread_id.to_owned(),
             project_id: thread.project_id.clone(),
-            generated_at: now(),
-            revision: Some(revision),
+            generated_at: String::new(),
+            revision: None,
             goal_acceptance: goal_acceptance(goal.as_ref()),
             delegated_work: Some(delegated_work),
             context: latest_context(selected_events),
@@ -464,6 +461,65 @@ impl Core {
             skill_inventory: skills::latest_skill_inventory(selected_events),
             stats,
             policy: profile.as_ref().map(project_policy),
-        })
+        };
+        let fingerprint = session_view_fingerprint(
+            &view,
+            max_event_seq,
+            channel_seq,
+            goal.as_ref().map(|g| g.updated_at.as_str()),
+        );
+        let seed = max_event_seq.max(channel_seq).max(1);
+        let revision = {
+            let mut map = self
+                .crew
+                .session_view_revisions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match map.get_mut(thread_id) {
+                Some((prev_fp, prev_rev)) if *prev_fp == fingerprint => *prev_rev,
+                Some((prev_fp, prev_rev)) => {
+                    *prev_fp = fingerprint;
+                    *prev_rev = (*prev_rev).saturating_add(1).max(seed);
+                    *prev_rev
+                }
+                None => {
+                    map.insert(thread_id.to_owned(), (fingerprint, seed));
+                    seed
+                }
+            }
+        };
+        view.generated_at = now();
+        view.revision = Some(revision);
+        Ok(view)
     }
+}
+
+/// Deterministic fingerprint of a `ThreadSessionView` excluding wall-clock fields (`generated_at`,
+/// `delegated_work.at`, `worker.elapsed_secs`) so identical state re-reads keep the same revision
+/// while any real state change advances it monotonically.
+fn session_view_fingerprint(
+    view: &ThreadSessionView,
+    max_event_seq: u64,
+    channel_seq: u64,
+    goal_updated_at: Option<&str>,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut canonical = view.clone();
+    canonical.generated_at.clear();
+    canonical.revision = None;
+    if let Some(delegated) = canonical.delegated_work.as_mut() {
+        delegated.at.clear();
+    }
+    for worker in &mut canonical.workers {
+        worker.elapsed_secs = None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if let Ok(bytes) = serde_json::to_vec(&canonical) {
+        bytes.hash(&mut hasher);
+    }
+    max_event_seq.hash(&mut hasher);
+    channel_seq.hash(&mut hasher);
+    goal_updated_at.hash(&mut hasher);
+    hasher.finish()
 }

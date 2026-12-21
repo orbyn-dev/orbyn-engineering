@@ -273,7 +273,7 @@ describe("#4434 shared worker event contract agreement", () => {
       nowMs,
     });
 
-    // Both selectors agree on 60s real overlap (10:01:00Z..10:02:10Z = 70s).
+    // Both selectors agree on 70s real overlap (10:01:00Z..10:02:10Z = 70s).
     expect(goalSummary.mode).toBe("parallel");
     expect(sessionSummary.mode).toBe("parallel");
     expect(goalSummary.overlapMs).toBe(70_000);
@@ -331,14 +331,37 @@ describe("#4434 shared worker event contract agreement", () => {
     expect(screen.getByText(/Timing omitted/i)).toBeInTheDocument();
   });
 
-  it("reconnect snapshot recovery preserves exact derived state and monotonic revision/seq", () => {
+  it("reconnect snapshot recovery rejects stale seq/revision and preserves exact derived state", () => {
+    const applyChannelEvent = (
+      current: { lastSeq: number; event: ThreadChannelEvent | null },
+      incoming: ThreadChannelEvent,
+    ) => {
+      const seq = incoming.seq ?? 0;
+      if (current.event && seq <= current.lastSeq) {
+        return current;
+      }
+      return { lastSeq: seq, event: incoming };
+    };
+
+    const applySessionSnapshot = (
+      current: { lastRevision: number; view: ThreadSessionView | null },
+      incoming: ThreadSessionView,
+    ) => {
+      const rev = incoming.revision ?? 0;
+      if (current.view && rev < current.lastRevision) {
+        return current;
+      }
+      return { lastRevision: rev, view: incoming };
+    };
+
     const beforeDrop = canonicalSessionView({ revision: 7 });
+    const staleSnapshot = canonicalSessionView({ revision: 6, includeUnknownWorker: true });
     const afterReconnect = canonicalSessionView({ revision: 7 });
     const nextSnapshot = canonicalSessionView({ revision: 8 });
     const goal = canonicalGoal();
     const nowMs = Date.parse("2026-12-21T10:03:00.000Z");
 
-    const ev1: ThreadChannelEvent = {
+    const ev12: ThreadChannelEvent = {
       thread_id: beforeDrop.thread_id,
       state: "dispatched",
       bots: [
@@ -361,15 +384,33 @@ describe("#4434 shared worker event contract agreement", () => {
       timestamp: "2026-12-21T10:01:00.000Z",
       seq: 12,
     };
-    const ev2: ThreadChannelEvent = {
-      ...ev1,
+    const ev11Stale: ThreadChannelEvent = {
+      ...ev12,
+      state: "idle",
+      bots: [],
+      timestamp: "2026-12-21T10:00:50.000Z",
+      seq: 11,
+    };
+    const ev13: ThreadChannelEvent = {
+      ...ev12,
       timestamp: "2026-12-21T10:02:00.000Z",
       seq: 13,
     };
 
-    expect((ev2.seq ?? 0) > (ev1.seq ?? 0)).toBe(true);
-    expect((nextSnapshot.revision ?? 0) > (beforeDrop.revision ?? 0)).toBe(true);
+    let channelState = applyChannelEvent({ lastSeq: 0, event: null }, ev12);
+    channelState = applyChannelEvent(channelState, ev11Stale);
+    expect(channelState.lastSeq).toBe(12);
+    expect(channelState.event?.bots).toHaveLength(1);
+    channelState = applyChannelEvent(channelState, ev13);
+    expect(channelState.lastSeq).toBe(13);
 
+    let viewState = applySessionSnapshot({ lastRevision: 0, view: null }, beforeDrop);
+    // Out-of-order lower revision is ignored so stale timing_omitted state cannot regress the UI.
+    viewState = applySessionSnapshot(viewState, staleSnapshot);
+    expect(viewState.lastRevision).toBe(7);
+    expect(viewState.view?.workers).toHaveLength(2);
+    // Reconnect snapshot at the same revision preserves exact derived state.
+    viewState = applySessionSnapshot(viewState, afterReconnect);
     const summaryBefore = summarizeSessionParallelism({
       workers: beforeDrop.workers,
       tasks: beforeDrop.shared_tasks,
@@ -377,11 +418,14 @@ describe("#4434 shared worker event contract agreement", () => {
       nowMs,
     });
     const summaryAfter = summarizeSessionParallelism({
-      workers: afterReconnect.workers,
-      tasks: afterReconnect.shared_tasks,
+      workers: viewState.view!.workers,
+      tasks: viewState.view!.shared_tasks,
       goal,
       nowMs,
     });
     expect(summaryAfter).toEqual(summaryBefore);
+    // Newer revision advances the high-water mark cleanly.
+    viewState = applySessionSnapshot(viewState, nextSnapshot);
+    expect(viewState.lastRevision).toBe(8);
   });
 });

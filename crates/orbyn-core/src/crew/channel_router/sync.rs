@@ -96,9 +96,16 @@ impl ThreadChannelService {
     /// Syncs a bot summary when its session enters `Acquiring` and emits a live SSE event.
     pub fn sync_bot_acquiring(&self, thread_id: &str, bot_id: &str, snap: &BotDrainSnapshot) {
         self.update_bot_and_emit(thread_id, bot_id, |bot| {
+            let task_changed = bot.active_task_id != snap.active_task_id;
             bot.state = snap.state;
             bot.status_label = "Starting".to_owned();
             bot.active_task_id = snap.active_task_id.clone();
+            if task_changed {
+                bot.attempt_id = snap.active_task_id.clone();
+                bot.attempt_number = None;
+                bot.started_at = None;
+                bot.ended_at = None;
+            }
             bot.queue_depth = snap.queue_depth;
             true
         });
@@ -286,6 +293,14 @@ impl ThreadChannelService {
             let Some(bot) = rec.bots.get_mut(bot_id) else {
                 return;
             };
+            let was_executing = matches!(
+                bot.state,
+                BotSessionState::Executing | BotSessionState::Compacting | BotSessionState::Paused
+            );
+            let matched_started_task = was_executing
+                && bot.started_at.is_some()
+                && bot.active_task_id.is_some()
+                && bot.attempt_id == bot.active_task_id;
             bot.state = snap.state;
             bot.active_task_id = snap.active_task_id.clone();
             bot.queue_depth = snap.queue_depth;
@@ -294,8 +309,16 @@ impl ThreadChannelService {
             bot.active_tool_calls.clear();
             bot.last_summary = last_summary;
             bot.last_error = last_error;
-            if bot.started_at.is_some() {
+            if snap.active_task_id.is_some() {
+                bot.attempt_id = snap.active_task_id.clone();
+                bot.attempt_number = None;
+                bot.started_at = None;
+                bot.ended_at = None;
+            } else if matched_started_task {
                 bot.ended_at = Some(crate::util::now());
+            } else {
+                bot.started_at = None;
+                bot.ended_at = None;
             }
 
             if rec.state == ThreadChannelState::Dispatched

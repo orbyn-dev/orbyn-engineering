@@ -105,7 +105,7 @@ fn link_task_worker(
     let s = crate::crew::tests::fake::stamper();
     let draft = s
         .brief(&brief(
-            json!({ "outcome": format!("Own work for {member}") }),
+            json!({ "outcome": format!("Own work for {member} ({})", crate::util::new_id()) }),
         ))
         .unwrap();
     let answer_key = s.answer_key(&key(), &draft.id).unwrap();
@@ -123,6 +123,39 @@ fn link_task_worker(
         .set_crew_worker(&task.id, worker_thread_id, checkout.unwrap_or(""), None)
         .unwrap();
     task.id
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_attempt(
+    task_id: &str,
+    step_id: &str,
+    attempt_number: u32,
+    bot_id: &str,
+    bot_name: &str,
+    state: &str,
+    queued_at: &str,
+    started_at: Option<&str>,
+    ended_at: Option<&str>,
+) -> CrewGoalAttempt {
+    CrewGoalAttempt {
+        task_id: task_id.into(),
+        step_id: step_id.into(),
+        attempt_number: Some(attempt_number),
+        bot_id: bot_id.into(),
+        bot_name: bot_name.into(),
+        reason: format!("Work for {step_id}"),
+        wait_reason: None,
+        provider: Some("alpha".into()),
+        model: Some("alpha-1".into()),
+        effort: None,
+        state: state.into(),
+        queued_at: queued_at.into(),
+        started_at: started_at.map(str::to_owned),
+        ended_at: ended_at.map(str::to_owned),
+        evidence: (state == "succeeded").then(|| format!("Verified {step_id}")),
+        superseded_at: None,
+        writer_head: None,
+    }
 }
 
 #[tokio::test]
@@ -163,63 +196,39 @@ async fn canonical_worker_event_contract_preserves_overlap_conflict_unknown_timi
         .store
         .mutate_latest_crew_goal(&w.lead, |goal| {
             goal.attempts = vec![
-                CrewGoalAttempt {
-                    task_id: task_a.clone(),
-                    step_id: "step-a".into(),
-                    attempt_number: Some(1),
-                    bot_id: "builder-a".into(),
-                    bot_name: "Builder A".into(),
-                    reason: "Implement contract types".into(),
-                    wait_reason: None,
-                    provider: Some("alpha".into()),
-                    model: Some("alpha-1".into()),
-                    effort: None,
-                    state: "running".into(),
-                    queued_at: "2026-12-21T10:00:00Z".into(),
-                    started_at: Some("2026-12-21T10:00:10Z".into()),
-                    ended_at: Some("2026-12-21T10:02:10Z".into()),
-                    evidence: None,
-                    superseded_at: None,
-                    writer_head: None,
-                },
-                CrewGoalAttempt {
-                    task_id: task_b.clone(),
-                    step_id: "step-b".into(),
-                    attempt_number: Some(1),
-                    bot_id: "builder-b".into(),
-                    bot_name: "Builder B".into(),
-                    reason: "Implement projection".into(),
-                    wait_reason: None,
-                    provider: Some("alpha".into()),
-                    model: Some("alpha-1".into()),
-                    effort: None,
-                    state: "running".into(),
-                    queued_at: "2026-12-21T10:00:30Z".into(),
-                    started_at: Some("2026-12-21T10:01:00Z".into()),
-                    ended_at: Some("2026-12-21T10:03:00Z".into()),
-                    evidence: None,
-                    superseded_at: None,
-                    writer_head: None,
-                },
-                CrewGoalAttempt {
-                    task_id: task_u.clone(),
-                    step_id: "step-u".into(),
-                    attempt_number: Some(1),
-                    bot_id: "builder-u".into(),
-                    bot_name: "Builder U".into(),
-                    reason: "Awaiting timestamps".into(),
-                    wait_reason: None,
-                    provider: Some("alpha".into()),
-                    model: Some("alpha-1".into()),
-                    effort: None,
-                    state: "running".into(),
-                    queued_at: "2026-12-21T10:00:45Z".into(),
-                    started_at: None,
-                    ended_at: None,
-                    evidence: None,
-                    superseded_at: None,
-                    writer_head: None,
-                },
+                make_attempt(
+                    &task_a,
+                    "step-a",
+                    1,
+                    "builder-a",
+                    "Builder A",
+                    "succeeded",
+                    "2026-12-21T10:00:00Z",
+                    Some("2026-12-21T10:00:10Z"),
+                    Some("2026-12-21T10:02:10Z"),
+                ),
+                make_attempt(
+                    &task_b,
+                    "step-b",
+                    1,
+                    "builder-b",
+                    "Builder B",
+                    "succeeded",
+                    "2026-12-21T10:00:30Z",
+                    Some("2026-12-21T10:01:00Z"),
+                    Some("2026-12-21T10:03:00Z"),
+                ),
+                make_attempt(
+                    &task_u,
+                    "step-u",
+                    1,
+                    "builder-u",
+                    "Builder U",
+                    "running",
+                    "2026-12-21T10:00:45Z",
+                    None,
+                    None,
+                ),
             ];
             Ok(true)
         })
@@ -256,15 +265,17 @@ async fn canonical_worker_event_contract_preserves_overlap_conflict_unknown_timi
     assert_eq!(lease_a.generation, 1);
     assert_eq!(lease_b.generation, 1);
 
-    // Verify serialized conflict on step-c waiting on step-a.
-    let step_c = view1
+    // Verify serialized conflict on step-c waiting on step-a (step-c depends on step-a;
+    // when step-a is still running or superseded, step-c is blocked; here step-a succeeded so
+    // check step-check which waits on unfinished step-c and step-u).
+    let step_check = view1
         .shared_tasks
         .iter()
-        .find(|task| task.id == "step-c")
-        .expect("step-c task");
-    assert_eq!(step_c.state, "blocked");
-    assert_eq!(step_c.depends_on, vec!["step-a"]);
-    assert_eq!(step_c.blocked_by, vec!["step-a"]);
+        .find(|task| task.id == "step-check")
+        .expect("step-check task");
+    assert_eq!(step_check.state, "blocked");
+    assert!(step_check.blocked_by.contains(&"step-c".to_owned()));
+    assert!(step_check.blocked_by.contains(&"step-u".to_owned()));
 
     // Verify SessionAttempt carries 1-based attempt_number and queued_at.
     let step_a = view1
@@ -336,6 +347,122 @@ async fn canonical_worker_event_contract_preserves_overlap_conflict_unknown_timi
     assert!(
         view2.revision > view1.revision,
         "revision must advance monotonically: {:?} -> {:?}",
+        view1.revision,
+        view2.revision
+    );
+}
+
+#[tokio::test]
+async fn retry_on_reused_worker_thread_selects_latest_attempt_and_shared_cwd_has_no_workspace_lease()
+ {
+    let w = lighthouse(arc(|_, _| Turn::Silent)).await;
+    let parent_cwd = w.core.store.thread(&w.lead).unwrap().cwd;
+    w.core
+        .store
+        .create_crew_goal(&w.lead, canonical_plan(), None)
+        .unwrap();
+
+    // Reused persistent channel worker thread (`Crew @builder-a`): attempt 1 owns the
+    // historical crew_run row on `reused_worker`, while attempt 2 is the active retry.
+    let reused_worker = create_worker_thread(
+        &w,
+        "Crew @builder-a",
+        Some(Worktree {
+            path: "/tmp/wt/crew-builder-a".into(),
+            branch: "crew-builder-a".into(),
+            base: "main".into(),
+        }),
+    );
+    let task_a1 = link_task_worker(
+        &w,
+        "builder-a",
+        &reused_worker,
+        Some("/tmp/wt/crew-builder-a"),
+    );
+    let task_a2 = crate::util::new_id();
+
+    // Non-isolated worker pointing at the shared parent checkout: must NOT project a workspace lease.
+    let shared_worker = create_worker_thread(&w, "worker-shared", None);
+    let task_shared = link_task_worker(&w, "builder-b", &shared_worker, Some(&parent_cwd));
+
+    w.core
+        .store
+        .mutate_latest_crew_goal(&w.lead, |goal| {
+            let mut failed = make_attempt(
+                &task_a1,
+                "step-a",
+                1,
+                "builder-a",
+                "Builder A",
+                "failed",
+                "2026-12-21T10:00:00Z",
+                Some("2026-12-21T10:00:10Z"),
+                Some("2026-12-21T10:00:40Z"),
+            );
+            failed.superseded_at = Some("2026-12-21T10:00:45Z".into());
+            goal.attempts = vec![
+                failed,
+                make_attempt(
+                    &task_a2,
+                    "step-a",
+                    2,
+                    "builder-a",
+                    "Builder A",
+                    "running",
+                    "2026-12-21T10:01:00Z",
+                    Some("2026-12-21T10:01:05Z"),
+                    None,
+                ),
+                make_attempt(
+                    &task_shared,
+                    "step-b",
+                    1,
+                    "builder-b",
+                    "Builder B",
+                    "running",
+                    "2026-12-21T10:01:10Z",
+                    Some("2026-12-21T10:01:15Z"),
+                    None,
+                ),
+            ];
+            Ok(true)
+        })
+        .unwrap();
+
+    let view1 = w.core.crew_thread_session(&w.lead).await.unwrap();
+    let wa = view1
+        .workers
+        .iter()
+        .find(|worker| worker.bot_id == "builder-a")
+        .expect("builder-a worker");
+    assert_eq!(wa.task_id.as_deref(), Some(task_a2.as_str()));
+    assert_eq!(wa.attempt_number, Some(2));
+    assert_eq!(wa.started_at.as_deref(), Some("2026-12-21T10:01:05Z"));
+    assert_eq!(wa.ended_at, None);
+    let lease = wa.workspace.as_ref().expect("builder-a workspace lease");
+    assert_eq!(lease.generation, 2);
+
+    let wb = view1
+        .workers
+        .iter()
+        .find(|worker| worker.bot_id == "builder-b")
+        .expect("builder-b worker");
+    assert_eq!(
+        wb.workspace, None,
+        "shared parent checkout must not be projected as an isolated workspace lease"
+    );
+
+    // Mutating goal state (goal::mark) with no new thread events still advances revision monotonically.
+    w.core
+        .store
+        .mutate_latest_crew_goal(&w.lead, |goal| {
+            orbyn_crew::goal::mark(goal, &task_a2, "succeeded", Some("all checks ok"))
+        })
+        .unwrap();
+    let view2 = w.core.crew_thread_session(&w.lead).await.unwrap();
+    assert!(
+        view2.revision > view1.revision,
+        "goal::mark must advance revision monotonically: {:?} -> {:?}",
         view1.revision,
         view2.revision
     );

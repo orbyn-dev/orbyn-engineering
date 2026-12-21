@@ -99,6 +99,7 @@ pub(super) fn annotate_workers(
     goal: Option<&CrewGoal>,
     task_workers: &BTreeMap<String, String>,
     events_by_thread: &BTreeMap<String, Vec<ThreadEvent>>,
+    parent_cwd: &str,
 ) {
     let verified = goal.map(verified_candidates).unwrap_or_default();
     let now_secs = crate::util::unix_now();
@@ -142,12 +143,19 @@ pub(super) fn annotate_workers(
                 .and_then(|rows| rows.into_iter().next().map(|row| row.id));
         }
         if let Some(goal) = goal {
-            let attempt = goal.attempts.iter().find(|attempt| {
-                worker.task_id.as_deref() == Some(attempt.task_id.as_str())
-                    || task_workers
-                        .get(&attempt.task_id)
-                        .is_some_and(|w| worker.worker_thread_id.as_deref() == Some(w.as_str()))
-            });
+            let attempt = worker
+                .task_id
+                .as_deref()
+                .and_then(|tid| goal.attempts.iter().rev().find(|a| a.task_id == tid))
+                .or_else(|| {
+                    worker.worker_thread_id.as_deref().and_then(|wid| {
+                        goal.attempts.iter().rev().find(|a| {
+                            task_workers
+                                .get(&a.task_id)
+                                .is_some_and(|w| w.as_str() == wid)
+                        })
+                    })
+                });
             if let Some(attempt) = attempt {
                 worker.attempt_id = Some(attempt.task_id.clone());
                 worker
@@ -169,7 +177,11 @@ pub(super) fn annotate_workers(
             }
         }
         if worker.workspace.is_none() {
-            worker.workspace = worker_workspace_lease(core, worker);
+            worker.workspace = worker_workspace_lease(core, worker, parent_cwd);
+        } else if let (Some(lease), Some(attempt_num)) =
+            (worker.workspace.as_mut(), worker.attempt_number)
+        {
+            lease.generation = lease.generation.max(u64::from(attempt_num.max(1)));
         }
         if worker.attempt_id.is_none() {
             worker.attempt_id = worker.task_id.clone();
@@ -178,28 +190,29 @@ pub(super) fn annotate_workers(
 }
 
 /// Derives an isolated code workspace lease from stored run or worker-thread worktree facts.
-/// Returns `None` when no worktree checkout exists; never fabricates a workspace lease.
-fn worker_workspace_lease(core: &Core, worker: &SessionWorker) -> Option<SessionWorkspaceLease> {
+/// Returns `None` when the worker has no isolated worktree or only points at the shared parent
+/// checkout; never fabricates a workspace lease or substitutes a branch name for a checkout path.
+fn worker_workspace_lease(
+    core: &Core,
+    worker: &SessionWorker,
+    parent_cwd: &str,
+) -> Option<SessionWorkspaceLease> {
+    let parent_root = parent_cwd.trim();
+    let is_isolated_path = |path: &str| !path.is_empty() && path != parent_root;
+    let thread_worktree = worker
+        .worker_thread_id
+        .as_deref()
+        .and_then(|wid| core.store.thread(wid).ok())
+        .and_then(|thread| thread.worktree)
+        .map(|wt| wt.path.trim().to_owned())
+        .filter(|path| is_isolated_path(path));
     let run_worktree = worker
         .task_id
         .as_deref()
         .and_then(|task_id| core.store.crew_run(task_id).ok().flatten())
         .and_then(|run| run.worktree)
         .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
-    let thread_worktree = worker
-        .worker_thread_id
-        .as_deref()
-        .and_then(|wid| core.store.thread(wid).ok())
-        .and_then(|thread| thread.worktree)
-        .map(|wt| {
-            if !wt.path.trim().is_empty() {
-                wt.path.trim().to_owned()
-            } else {
-                wt.branch.trim().to_owned()
-            }
-        })
-        .filter(|s| !s.is_empty());
+        .filter(|path| is_isolated_path(path));
     let checkout = run_worktree.or(thread_worktree)?;
     Some(SessionWorkspaceLease {
         workspace_id: format!("ws:code:{}", worker.bot_id.to_ascii_lowercase()),

@@ -122,9 +122,16 @@ pub(super) fn summary_from_config(
     queue_depth: u32,
     existing: Option<&DelegatedBotSummary>,
 ) -> DelegatedBotSummary {
-    let attempt_id = existing
-        .and_then(|e| e.attempt_id.clone())
-        .or_else(|| active_task_id.clone());
+    let same_task = existing.is_some_and(|e| {
+        e.active_task_id.is_some() && e.active_task_id.as_deref() == active_task_id.as_deref()
+    });
+    let attempt_id = if same_task {
+        existing
+            .and_then(|e| e.attempt_id.clone())
+            .or_else(|| active_task_id.clone())
+    } else {
+        active_task_id.clone()
+    };
     DelegatedBotSummary {
         thread_id: thread_id.to_owned(),
         bot_id: bot.id.clone(),
@@ -149,9 +156,21 @@ pub(super) fn summary_from_config(
         subagents: existing.and_then(|e| e.subagents),
         helpers: existing.map(|e| e.helpers.clone()).unwrap_or_default(),
         attempt_id,
-        attempt_number: existing.and_then(|e| e.attempt_number),
-        started_at: existing.and_then(|e| e.started_at.clone()),
-        ended_at: existing.and_then(|e| e.ended_at.clone()),
+        attempt_number: if same_task {
+            existing.and_then(|e| e.attempt_number)
+        } else {
+            None
+        },
+        started_at: if same_task {
+            existing.and_then(|e| e.started_at.clone())
+        } else {
+            None
+        },
+        ended_at: if same_task {
+            existing.and_then(|e| e.ended_at.clone())
+        } else {
+            None
+        },
         workspace: existing.and_then(|e| e.workspace.clone()),
     }
 }
