@@ -56,9 +56,26 @@ pub(crate) struct CrewRuntime {
     pub(crate) counterexamples: crate::crew::counterexamples::CounterexamplesRuntime,
     /// Monotonic per-thread `(canonical_fingerprint, revision)` cache for `ThreadSessionView`.
     pub(crate) session_view_revisions: Mutex<HashMap<String, (u64, u64)>>,
+    /// Per-project operating-window worker, computer, token, and spend capacity ledgers.
+    /// In memory only (not persisted across restarts).
+    pub(crate) window_capacity:
+        Mutex<HashMap<String, Arc<orbyn_crew::capacity::OperatingWindowLedger>>>,
 }
 
 impl CrewRuntime {
+    /// Returns (creating on demand) the in-memory operating-window capacity ledger for `project_id`.
+    pub(crate) fn window_capacity_ledger(
+        &self,
+        project_id: &str,
+    ) -> Arc<orbyn_crew::capacity::OperatingWindowLedger> {
+        let mut map = self
+            .window_capacity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(map.entry(project_id.to_owned()).or_insert_with(|| {
+            Arc::new(orbyn_crew::capacity::OperatingWindowLedger::with_default_budget())
+        }))
+    }
     pub(crate) fn lock_restore(&self, worker: &str) -> std::sync::MutexGuard<'_, ()> {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hasher = DefaultHasher::new();
@@ -138,6 +155,7 @@ impl CrewRuntime {
             wake_observation: Default::default(),
             counterexamples: Default::default(),
             session_view_revisions: Mutex::new(HashMap::new()),
+            window_capacity: Mutex::new(HashMap::new()),
         })
     }
 }

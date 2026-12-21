@@ -124,6 +124,11 @@ pub use browser::{
     BrowserHost, HostFailure, PageMetrics, PageReport, PageRequest, ShellBrowserHost, VIEWPORT,
 };
 pub use bus::{ASK_TOOL, BOARD_READ_TOOL, BOARD_WRITE_TOOL, BUS_TOOLS, Bus, Limits, POST_TOOL};
+pub use capacity::{
+    CapacityDecision, CapacityLedgerSnapshot, CapacityReservation, CapacityReservationRequest,
+    CapacityResource, CapacitySettlement, CapacitySettlementError, CapacitySettlementReceipt,
+    CommittedUsage, OperatingWindowBudget, OperatingWindowLedger, ReservedUsage, WindowOverride,
+};
 pub use classes::{
     BUILT_IN as CLASS_BUILT_IN, ClassFile, Glob, PathClasses, base_commit, classify,
     classify_paths, read_class_file,
