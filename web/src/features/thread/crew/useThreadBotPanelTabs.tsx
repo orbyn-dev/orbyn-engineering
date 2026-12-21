@@ -24,7 +24,8 @@ import {
   type FocusedBotSession,
   type ProjectCrewProfile,
 } from "../../crew";
-import { botFaceRoleOf, botFaceStateOf } from "./botMapping";
+import { botFaceRoleOf, botFaceStateOf, isDelegatedBotLive } from "./botMapping";
+import { useBotStopDelivery } from "./continuity/useCrewStopQueue";
 import { BotSessionPanel } from "./BotSessionPanel";
 import { isBotActiveState } from "./botSessionTypes";
 
@@ -217,9 +218,10 @@ export function useThreadBotPanelTabs({
   bots: readonly DelegatedBotSummary[];
   onRefreshThread: (id: string) => Promise<void>;
   onRefreshBots?: () => void;
-  onStopBot?: (botId: string) => Promise<unknown> | void;
+  onStopBot?: (botId: string, afterConfirmation: () => void) => Promise<unknown> | void;
   goalActive?: boolean;
 }) {
+  const deliver = useBotStopDelivery();
   const panelOpen = useUi((state) => state.panelOpen);
   const panelTab = useUi((state) => state.panelTab);
   const openPanelTab = useUi((state) => state.openPanelTab);
@@ -380,24 +382,28 @@ export function useThreadBotPanelTabs({
           worktree={bot.worktree ?? thread.worktree?.branch ?? null}
           subagents={bot.subagents}
           helpers={bot.helpers}
-          onStop={(targetBotId) => {
-            const stop = onStopBot
-              ? Promise.resolve(onStopBot(targetBotId))
-              : stopThreadBot(thread.id, targetBotId);
-            void stop
-              .then(() => {
+          onStop={bots.includes(bot) && isDelegatedBotLive(bot) ? (targetBotId) => {
+            const failed = () => useUi.getState().pushToast("Couldn’t stop " + bot.bot_name + ". Try again.");
+            const refresh = async () => {
+              try {
                 onRefreshBots?.();
-                return onRefreshThread(thread.id);
-              })
-              .catch(() => useUi.getState().pushToast("Couldn’t stop " + bot.bot_name + ". Try again."));
-          }}
+                await onRefreshThread(thread.id);
+              } catch {
+                useUi.getState().pushToast("Couldn’t refresh this chat.");
+              }
+            };
+            const stop = onStopBot
+              ? onStopBot(targetBotId, refresh)
+              : deliver(thread.id, targetBotId, () => stopThreadBot(thread.id, targetBotId));
+            if (stop) void stop.then(refresh, failed);
+          } : undefined}
           onRefreshBots={onRefreshBots}
           onViewDiff={() => openPanelTab("diff")}
           goalActive={goalActive}
         />
       );
     },
-    [resolveBotForTab, thread, onStopBot, onRefreshBots, onRefreshThread, openPanelTab, goalActive],
+    [resolveBotForTab, thread, bots, deliver, onStopBot, onRefreshBots, onRefreshThread, openPanelTab, goalActive],
   );
 
   return {

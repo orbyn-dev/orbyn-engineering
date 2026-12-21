@@ -67,6 +67,7 @@ export function RunStateCard({
   goalState,
   onContinue,
   onStop,
+  canStop,
   onReviewChanges,
   live = true,
 }: {
@@ -76,6 +77,7 @@ export function RunStateCard({
   goalState?: string | null;
   onContinue?: (worker: WorkerRunRead) => void;
   onStop?: (worker: WorkerRunRead) => void;
+  canStop?: (worker: WorkerRunRead) => boolean;
   onReviewChanges?: () => void;
   /** False when no delegated bot is live; a running worker row alone must not show the Running card. */
   live?: boolean;
@@ -113,6 +115,8 @@ export function RunStateCard({
   const running = live && !pv.fallback && pv.tone === "continuous" && showRunState && !paused && runningWorker !== null && pastWindow;
   // Nothing to show (no policy fallback, no known-budget pause, no running Continuous card): omit cleanly.
   if (!pv.fallback && !limit && !running) return null;
+  const displayed = paused ?? runningWorker;
+  const stop = displayed && (!canStop || canStop(displayed)) ? onStop : undefined;
   const workerPolicy = paused?.policy ?? policy;
   const workerPv = policyView(workerPolicy);
   const target = paused?.bot_name?.trim() || "Builder";
@@ -145,7 +149,7 @@ export function RunStateCard({
           <div className="cng-chips">
             <span className="cng-chip cng-chip-policy">Running · Continuous</span>
             <span className="cng-chip">No turn limit</span>
-            <span className="cng-chip cng-chip-stop">Stop always available</span>
+            {stop && <span className="cng-chip cng-chip-stop">Stop always available</span>}
           </div>
           <p className="cng-lead">
             {runningWorker?.bot_name?.trim() || "Builder"} is past the {runningBudget === null ? "finite" : `${runningBudget}-turn`} finite window and still making progress.
@@ -160,7 +164,7 @@ export function RunStateCard({
           </dl>
           <p className="cng-note">No stop reason is recorded while running. Stop ends the active run; recorded changes, checks and receipts are kept.</p>
           <div className="cng-actions">
-            {onStop && runningWorker ? <Button small tone="secondary" onClick={() => onStop(runningWorker)}>Stop</Button> : null}
+            {stop && runningWorker ? <Button small tone="secondary" onClick={() => stop(runningWorker)}>Stop</Button> : null}
             {onReviewChanges ? (
               <button type="button" className="text-action" onClick={onReviewChanges}>Review changes</button>
             ) : null}
@@ -203,8 +207,8 @@ export function RunStateCard({
             {onContinue && eligible ? (
               <Button small tone="primary" onClick={() => onContinue(paused)}>{continueCopy(target, budget).label}</Button>
             ) : null}
-            {onStop ? (
-              <Button small tone="secondary" onClick={() => onStop(paused)}>Stop</Button>
+            {stop ? (
+              <Button small tone="secondary" onClick={() => stop(paused)}>Stop</Button>
             ) : null}
             {onReviewChanges ? (
               <button type="button" className="text-action" onClick={onReviewChanges}>Review changes</button>

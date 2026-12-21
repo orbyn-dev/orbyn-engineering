@@ -1,10 +1,30 @@
-import { useCallback, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
 import { isDelegatedBotLive } from "../botMapping";
 import type { StopRequest } from "./StopTaskDialog";
 import { shouldConfirmStop } from "../../../crew";
 import { markAllLiveHumanStops, markLiveHumanStop } from "./liveStop";
+
+// Lock only actual writes. Opening or cancelling a confirmation never occupies a slot.
+export function useBotStopDelivery() {
+  const inFlight = useRef(new Set<string>());
+  return useCallback((thread: string, bot: string, send: () => Promise<unknown>) => {
+    const key = JSON.stringify([thread, bot]);
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
+    return Promise.resolve().then(send).finally(() => inFlight.current.delete(key));
+  }, []);
+}
+
+function targetOf(bots: readonly DelegatedBotSummary[], botId: string) {
+  const bot = bots.find((item) => item.bot_id === botId);
+  return bot && isDelegatedBotLive(bot)
+    ? JSON.stringify([bot.thread_id, bot.worker_thread_id, bot.active_task_id])
+    : null;
+}
+
+type Confirmation = StopRequest & { threadId: string; botId?: string; target?: string };
 
 /**
  * Extracted stop-routing hook for S2: Continuous policy queues a confirm; Finite/fallback/unknown stop
@@ -25,16 +45,35 @@ export function useCrewStopQueue({
   stopAll: () => Promise<unknown>;
 }) {
   const confirmRequired = shouldConfirmStop(policy);
-  const [pendingStop, setPendingStop] = useState<StopRequest | null>(null);
+  const deliver = useBotStopDelivery();
+  const [queued, setPendingStop] = useState<Confirmation | null>(null);
+  const pendingStop = confirmRequired && queued?.threadId === threadId
+    && (!queued.botId || queued.target === targetOf(bots, queued.botId)) ? queued : null;
+  const current = useRef<Confirmation | null>(null);
+  useLayoutEffect(() => {
+    current.current = pendingStop;
+    if (queued && !pendingStop) setPendingStop(null);
+    return () => { current.current = null; };
+  }, [queued, pendingStop]);
 
   const requestStopBot = useCallback(
-    (botId: string) => {
-      const run = () => stopBot(botId).then((res) => { markLiveHumanStop(threadId, botId); return res; });
+    (botId: string, afterConfirmation?: () => void) => {
+      const run = () => deliver(threadId, botId, async () => {
+        const result = await stopBot(botId);
+        markLiveHumanStop(threadId, botId);
+        if (confirmRequired) afterConfirmation?.();
+        return result;
+      });
       if (!confirmRequired) return run();
-      setPendingStop({ name: "delegated bot", run });
-      return undefined;
+      const target = targetOf(bots, botId);
+      if (!target) return;
+      const request: Confirmation = {
+        threadId, botId, target, name: "delegated bot",
+        run: () => current.current === request ? run() : undefined,
+      };
+      setPendingStop(request);
     },
-    [confirmRequired, stopBot, threadId],
+    [bots, confirmRequired, deliver, stopBot, threadId],
   );
   const requestStopAll = useCallback(
     () => {
@@ -43,7 +82,11 @@ export function useCrewStopQueue({
         return res;
       });
       if (!confirmRequired) return run();
-      setPendingStop({ name: "delegated bots", run });
+      const request: Confirmation = {
+        threadId, name: "delegated bots",
+        run: () => current.current === request ? run() : undefined,
+      };
+      setPendingStop(request);
       return undefined;
     },
     [bots, confirmRequired, stopAll, threadId],
