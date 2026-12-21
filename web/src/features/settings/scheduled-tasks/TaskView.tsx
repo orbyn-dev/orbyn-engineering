@@ -3,19 +3,19 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePendingRuns } from "./manualRuns";
 import { api } from "../api";
 import { serviceUrl } from "../api";
-import type { PermissionMode, ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from "../../../api/types";
+import type { PermissionMode, Project, ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from "../../../api/types";
 import { dayStamp, tookWords, weekdayStamp } from "../../../lib/format";
 import { cadence, nextFiring } from "./scheduleTime";
 import { AWAKE, topics, useRefreshOn } from "../../../lib/dataRefresh";
 import { toFailure, useAsync } from "../../../lib/useAsync";
-import { ScheduleScope } from "./ScheduleScope";
+import { RunDestination, ScheduleScope } from "./ScheduleScope";
 import { connectionKind, useConnection, useConnectionKind } from "../../../product/state/connection";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { useEngineModels } from "../../../product/state/modelStore";
 import { ACCESS, MODES } from "../../../product/composer/access";
-import { NativeButton, NativeSelect, StatusPill, type StatusPillTone } from "../../../ui/native";
+import { NativeButton, NativeSelect, StatusPill, type NativeSelectOption, type StatusPillTone } from "../../../ui/native";
 import { Field } from "../../../ui/controls";
 import { tabKeys } from "../../../ui/tabKeys";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
@@ -55,11 +55,14 @@ function Pill({ tone, check, title, label }: { tone?: "blue" | "bad"; check?: bo
   return title ? <span title={title}>{pill}</span> : pill;
 }
 
-function RunRow({ run, now }: { run: TaskRun; now: number }) {
+function RunRow({ run, now, projects }: { run: TaskRun; now: number; projects: readonly Project[] | null }) {
   const outcome = OUTCOMES[run.outcome] ?? { label: run.outcome };
   const started = new Date(run.started_at).getTime();
   const end = run.ended_at ? new Date(run.ended_at).getTime() : run.outcome === "running" ? now : null;
   const reason = (run.outcome === "refused" || run.outcome === "skipped") && run.error ? run.error : null;
+  const destProject = run.destination
+    ? projects?.find((entry) => entry.id === run.destination?.project_id)?.name
+    : undefined;
   return (
     <div role="row" className="set-tr">
       <span role="cell">{weekdayStamp(run.started_at)}</span>
@@ -67,6 +70,9 @@ function RunRow({ run, now }: { run: TaskRun; now: number }) {
       <span role="cell">
         <Pill tone={outcome.tone} check={outcome.icon === "check"} label={outcome.label} />
         {reason ? <> <span className="t3 set-run-reason">· {reason}</span></> : null}
+      </span>
+      <span role="cell">
+        <RunDestination destination={run.destination} projectName={destProject} />
       </span>
       <span role="cell">
         {run.thread_id ? <NativeButton size="sm" variant="ghost" onClick={() => navigate({ name: "thread", id: run.thread_id ?? "" })}>Open thread</NativeButton> : null}
@@ -87,6 +93,7 @@ function useHistoryRefresh(reload: () => Promise<void>) {
 
 function Runs({ task }: { task: ScheduledTask }) {
   const runs = useAsync(`task-runs:${task.id}`, (signal) => api.taskRuns(task.id, signal), { keep: true });
+  const projects = useVisibleProjects();
   useHistoryRefresh(runs.reload);
   if (runs.status === "loading") return <Loading label="Loading runs" rows={3} />;
   if (runs.status === "error") {
@@ -102,9 +109,13 @@ function Runs({ task }: { task: ScheduledTask }) {
       <div className="set-tbl-scroll">
         <div className="set-tbl task-runs-tbl" role="table" aria-label="Runs">
           <div role="row" className="set-tr h">
-            <span role="columnheader">Started</span><span role="columnheader">Took</span><span role="columnheader">Result</span><span />
+            <span role="columnheader">Started</span>
+            <span role="columnheader">Took</span>
+            <span role="columnheader">Result</span>
+            <span role="columnheader">Destination</span>
+            <span />
           </div>
-          {runs.data.map((run) => <RunRow key={run.id} run={run} now={now} />)}
+          {runs.data.map((run) => <RunRow key={run.id} run={run} now={now} projects={projects} />)}
         </div>
       </div>
       <p className="t3 set-foot">Last 50 runs</p>
@@ -246,7 +257,7 @@ export function FieldNativeSelect({
   fieldProps: FieldNativeSelectProps;
   ariaLabel: string;
   value: string;
-  options: readonly { value: string; label: string; disabled?: boolean }[];
+  options: readonly NativeSelectOption[];
   onChange(value: string): void;
 }) {
   const describedBy = fieldProps["aria-describedby"];
@@ -265,7 +276,7 @@ export function FieldNativeSelect({
 /** A labelled select in the task dialog. */
 export function TaskSelectField({ label, hint, value, options, onChange }: {
   label: string; hint?: string; value: string;
-  options: readonly { value: string; label: string; disabled?: boolean }[];
+  options: readonly NativeSelectOption[];
   onChange(value: string): void;
 }) {
   return <Field label={label} hint={hint}>
