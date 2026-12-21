@@ -155,6 +155,11 @@ pub(crate) fn recover_after_restart(conn: &mut Connection) -> Result<()> {
          WHERE json_extract(record, '$.state') = 'running'",
         [&stamp],
     )?;
+    // Unconsumed one-shot computer consent grants must never carry over across a restart.
+    tx.execute(
+        "DELETE FROM computer_app_grants WHERE decision = 'allow_once'",
+        [],
+    )?;
     let cutoff = retention_cutoff(&stamp)?;
     prune_usage_requests_startup(&tx, &cutoff, MAX_USAGE_REQUEST_ROWS)?;
     tx.commit()?;
