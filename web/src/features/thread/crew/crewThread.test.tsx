@@ -168,7 +168,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(infoBtn).toHaveAttribute("aria-expanded", "true");
     expect(within(panel).getByText("42%")).toBeInTheDocument();
 
-    await user.click(within(panel).getByRole("button", { name: "Stop bot" }));
+    await user.click(within(panel).getByRole("button", { name: "Stop Builder" }));
     expect(onStop.last()).toEqual(["build"]);
 
     await user.click(within(panel).getByRole("button", { name: "View diff" }));
@@ -932,7 +932,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     );
 
     const { unmount } = render(<>{result.current.renderBotTab("build")}</>);
-    await user.click(screen.getByRole("button", { name: "Stop bot" }));
+    await user.click(screen.getByRole("button", { name: "Stop Builder" }));
     await vi.waitFor(() => {
       expect(server.stoppedBots).toEqual([{ threadId: "t-stop", botId: "build" }]);
     });
@@ -953,7 +953,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     };
     rerender({ thread: activeParent });
     render(<>{result.current.renderBotTab("build")}</>);
-    await user.click(screen.getByRole("button", { name: "Stop bot" }));
+    await user.click(screen.getByRole("button", { name: "Stop Builder" }));
     await vi.waitFor(() => {
       expect(server.stoppedBots).toHaveLength(2);
     });
