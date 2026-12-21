@@ -2,7 +2,7 @@ import { Lock } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FileTarget } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { Empty, Loading } from "../../../../product/ui/states";
+import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { isAbortError, toFailure } from "../../../../lib/useAsync";
 import { Button } from "../../../../ui/controls";
 import { useExplorer } from "../../../workspace";
@@ -18,10 +18,10 @@ import "./missingWorktreeRestore.css";
 type WorktreeTarget = Extract<FileTarget, { kind: "worktree" }>;
 
 type RestoreState =
-  | { kind: "loading" | "refreshing" }
+  | { kind: "loading" }
   | { kind: "preview"; preview: ThreadRestorePreview }
   | { kind: "restoring"; preview: ThreadRestorePreview }
-  | { kind: "error"; phase: "preview" | "refresh" | "restore"; failure: ApiFailure }
+  | { kind: "error"; phase: "preview" | "restore"; failure: ApiFailure }
   | { kind: "restored"; restored: ThreadRestorePreview };
 
 function shortRevision(revision: string): string {
@@ -30,12 +30,13 @@ function shortRevision(revision: string): string {
 
 async function refreshExplorerAfterRestore(projectId: string, targetProjectId: string, threadId: string | null) {
   const explorer = useExplorer.getState();
+  const loads = { thread: threadId, refresh: true, afterRestore: true };
   const projects = projectId === targetProjectId ? [projectId] : [projectId, targetProjectId];
   await Promise.all(
     projects.map((id) =>
       explorer.worktrees[id]
-        ? explorer.reload(id, { thread: threadId, refresh: true })
-        : explorer.loadWorktrees(id, { thread: threadId, refresh: true }),
+        ? explorer.reload(id, loads)
+        : explorer.loadWorktrees(id, loads),
     ),
   );
 }
@@ -62,7 +63,11 @@ function useRestoreTarget(target: WorktreeTarget, threadId: string | null) {
 /** A worktree whose folder is gone: shows an explicit restore preview for managed thread worktrees, or a refresh fallback otherwise. */
 export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; threadId: string | null }) {
   const recovery = useRestoreTarget(target, threadId);
-  const restoreThreadId = recovery?.threadId;
+  // Explorer retains the last row through pending and failed reads. It cannot
+  // establish that a checkout is still missing (or ready) until a read succeeds.
+  const list = useExplorer((store) => store.worktrees[target.projectId]);
+  const stale = list?.loading || list?.error;
+  const restoreThreadId = stale ? undefined : recovery?.threadId;
   const [state, setState] = useState<RestoreState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const mountedRef = useRef(true);
@@ -84,30 +89,18 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
     return useExplorer.getState().loadWorktrees(target.projectId, { thread: threadId, refresh: true });
   }, [target.projectId, threadId]);
 
-  // Retire the old confirmation while Explorer checks whether recovery is still needed.
-  const refreshing = state.kind === "refreshing";
+  // A list read may finish while confirmation is in flight. Only an explicit
+  // retry can start a new preview after a refused write.
+  const previewThreadId = state.kind === "restoring" || (state.kind === "error" && state.phase === "restore")
+    ? undefined : restoreThreadId;
   useEffect(() => {
-    if (!refreshing) return;
-    if (!restoreThreadId) {
-      focusPreviewOnLoadRef.current = false;
-      setState({ kind: "loading" });
+    if (!previewThreadId) {
+      setState((current) => current.kind === "preview" ? { kind: "loading" } : current);
       return;
     }
-    let active = true;
-    void refreshWorktrees().then(() => {
-      if (!active) return;
-      const failure = useExplorer.getState().worktrees[target.projectId]?.error;
-      if (failure) setState({ kind: "error", phase: "refresh", failure });
-      else setAttempt((count) => count + 1);
-    });
-    return () => { active = false; };
-  }, [refreshing, refreshWorktrees, restoreThreadId, target.projectId]);
-
-  useEffect(() => {
-    if (!restoreThreadId) return;
     const controller = new AbortController();
     setState({ kind: "loading" });
-    previewThreadWorktreeRestore(restoreThreadId, controller.signal)
+    previewThreadWorktreeRestore(previewThreadId, controller.signal)
       .then((preview) => {
         if (controller.signal.aborted) return;
         setState({ kind: "preview", preview });
@@ -117,7 +110,7 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
         setState({ kind: "error", phase: "preview", failure: toFailure(error) });
       });
     return () => controller.abort();
-  }, [restoreThreadId, attempt]);
+  }, [previewThreadId, attempt]);
 
   useEffect(() => {
     if (document.activeElement !== document.body) {
@@ -136,11 +129,13 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
 
   const handleRefresh = useCallback(() => {
     focusPreviewOnLoadRef.current = true;
-    setState({ kind: "refreshing" });
-  }, []);
+    setState({ kind: "loading" });
+    void refreshWorktrees();
+  }, [refreshWorktrees]);
 
   const handleRetry = useCallback(() => {
     focusPreviewOnLoadRef.current = true;
+    setState({ kind: "loading" });
     setAttempt((count) => count + 1);
   }, []);
 
@@ -150,7 +145,7 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
     setState({ kind: "restoring", preview: confirmedPreview });
     try {
       const restored = await restoreThreadWorktree(restoreThreadId, confirmedPreview);
-      await refreshExplorerAfterRestore(restored.project_id, target.projectId, threadId);
+      void refreshExplorerAfterRestore(restored.project_id, target.projectId, threadId);
       if (!mountedRef.current) return;
       setState({ kind: "restored", restored });
     } catch (error: unknown) {
@@ -158,6 +153,12 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
       setState({ kind: "error", phase: "restore", failure: toFailure(error) });
     }
   }, [restoreThreadId, state, target.projectId, threadId]);
+
+  if (stale && state.kind !== "restoring" && state.kind !== "restored") {
+    return list?.error
+      ? <ErrorState title="Couldn’t refresh Explorer" failure={list.error} onRetry={handleRefresh} />
+      : <Loading label="Refreshing Explorer" rows={4} />;
+  }
 
   // Worktree tabs survive a restore. On return, show the current Explorer row
   // instead of requesting another preview for a folder that now exists.
@@ -199,7 +200,7 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
           <span>This worktree is missing from disk.</span>
         </div>
       )}
-      {state.kind === "loading" || refreshing ? (
+      {state.kind === "loading" ? (
         <Loading label="Checking restore preview" rows={4} />
       ) : (
         <div className="wt-restore">
@@ -282,16 +283,14 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
                   ref={retryButtonRef}
                   tone="primary"
                   small
-                  onClick={state.phase === "refresh" ? handleRefresh : handleRetry}
+                  onClick={handleRetry}
                   data-restore-action="retry"
                 >
                   Retry
                 </Button>
-                {state.phase !== "refresh" && (
-                  <Button tone="quiet" small onClick={handleRefresh}>
-                    Refresh
-                  </Button>
-                )}
+                <Button tone="quiet" small onClick={handleRefresh}>
+                  Refresh
+                </Button>
               </div>
             </div>
           ) : null}
@@ -306,7 +305,7 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
             >
               <div className="wt-restore-head">
                 <h2 className="wt-restore-title">Worktree restored</h2>
-                <span className="wt-restore-pill wt-restore-pill-ready">Explorer ready</span>
+                {!stale && recovery?.available && <span className="wt-restore-pill wt-restore-pill-ready">Explorer ready</span>}
               </div>
               <p className="wt-restore-muted">
                 Recreated <code className="wt-restore-mono">{state.restored.path}</code> at{" "}
@@ -315,10 +314,12 @@ export function MissingWorktree({ target, threadId }: { target: WorktreeTarget; 
                 </code>
                 .
               </p>
+              {list?.error && <ErrorState compact title="Couldn’t refresh Explorer" failure={list.error} />}
               <div className="wt-restore-actions">
                 <Button
                   tone="quiet"
                   small
+                  busy={list?.loading}
                   onClick={() => void refreshExplorerAfterRestore(state.restored.project_id, target.projectId, threadId)}
                 >
                   Refresh explorer
