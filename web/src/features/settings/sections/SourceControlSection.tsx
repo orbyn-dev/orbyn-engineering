@@ -12,6 +12,7 @@ import { IssueTrackersSettings } from "../../issues";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { SourceControlWriting } from "./SourceControlWriting";
+import { extractGitHubHostAccounts, ForgeIdentityRules } from "./forge-identity/ForgeIdentityRules";
 import { RepositoryAccess } from "./RepositoryAccess";
 import { HostRow } from "./HostRow";
 import { useHostSwitch } from "./useHostSwitch";
@@ -62,6 +63,8 @@ function useSourceControlProjects(pickedProjectId: string | null) {
 
 export function SourceControlSection() {
   const [pickedProjectId, setPickedProjectId] = useState<string | null>(null);
+  const [rulesVersion, setRulesVersion] = useState(0);
+  const bumpRules = () => setRulesVersion((v) => v + 1);
   const { projectId, current, pickerProjects } = useSourceControlProjects(pickedProjectId);
   const forges = useAsync("forges", (signal) => listForges(signal));
   const offline = useConnection((state) => state.offline);
@@ -162,12 +165,23 @@ export function SourceControlSection() {
           ))}
         </div>
       )}
+      {forges.status === "ready" ? (
+        <ForgeIdentityRules
+          forges={forges.data}
+          offline={offline}
+          rulesVersion={rulesVersion}
+          onRulesChanged={bumpRules}
+        />
+      ) : null}
       <RepositoryAccess
         project={current}
         projects={pickerProjects}
         onSelectProject={setPickedProjectId}
         offline={offline}
         forgejoOff={hosts.off.includes("forgejo") || forges.data?.some((host) => host.id === "forgejo" && host.enabled === false)}
+        forgeAccounts={forges.status === "ready" ? extractGitHubHostAccounts(forges.data) : undefined}
+        rulesVersion={rulesVersion}
+        onRulesChanged={bumpRules}
         scanning={forges.refreshing || hosts.busy !== null}
       />
     </>

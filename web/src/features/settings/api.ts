@@ -258,6 +258,7 @@ export function listForges(signal?: AbortSignal) {
 }
 
 export { checkRepositoryAccess, setRepositoryForge } from "../../api/forgeAccess";
+export { forgeIdentityEndpoints } from "../../api/endpoints/forgeIdentities";
 
 export function nativeSessionCapabilities(engineId: string, signal?: AbortSignal) {
   return request<AcpSessionCapabilities>("GET", `/api/engines/${q(engineId)}/native-sessions/capabilities`, undefined, signal);

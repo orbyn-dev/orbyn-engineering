@@ -8,6 +8,7 @@ import { useConnectionKind } from "../../../product/state/connection";
 import { useApprovalQueue } from "./ApprovalQueue";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { ForgeIdentityBanner, isForgeIdentityBlocked, parseApprovalForgeIdentity } from "../../../product/ui/forge-identity/ForgeIdentityBanner";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { touchesOf } from "./approvalDetail";
 import { approvalFromContent } from "../../../product/timeline/projection";
@@ -90,6 +91,8 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const reaches = touchesOf(approval.detail).filter((touch) => touch.label === "Address" || touch.label === "Folder");
   const why = approval.summary && !targets.includes(approval.summary) ? approval.summary : null;
   const securityWarning = securityWarningOf(approval.detail);
+  const forgeIdentity = parseApprovalForgeIdentity(approval.detail);
+  const identityBlocked = isForgeIdentityBlocked(forgeIdentity);
   if (approval.kind === "computer") {
     const isQueued = Boolean(!decided && pending && pending.current !== approval.id);
     return (
@@ -148,6 +151,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
           <span>{securityWarning}</span>
         </div>
       ) : null}
+      {forgeIdentity ? <ForgeIdentityBanner identity={forgeIdentity} compact /> : null}
       {decided || via ? null : (
         <>
           {why ? (
@@ -183,7 +187,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
           <button
             type="button"
             className="approval-always"
-            disabled={busy || !!connection}
+            disabled={busy || !!connection || identityBlocked}
             title={foreverText}
             aria-description={foreverText}
             onClick={() => setConfirming(true)}
@@ -193,7 +197,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
           <button type="button" disabled={busy || !!connection} onClick={() => void decide(false, false)}>
             Deny
           </button>
-          <button type="button" className="approval-primary" title="Allow once" aria-description="Only for this request" disabled={busy || !!connection} onClick={() => void decide(true, false)}>
+          <button type="button" className="approval-primary" title="Allow once" aria-description="Only for this request" disabled={busy || !!connection || identityBlocked} onClick={() => void decide(true, false)}>
             Allow
           </button>
         </div>

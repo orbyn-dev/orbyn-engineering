@@ -1,0 +1,40 @@
+/* Settings › Source control › GitHub account rules (#4423). */
+.fi-rules-section { display: grid; gap: 10px; min-width: 0; margin-top: 16px; }
+.fi-rules-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
+.fi-rules-title { display: grid; gap: 2px; min-width: 0; flex: 1 1 200px; }
+.fi-rules-title b { font-size: var(--text-small); font-weight: 600; color: var(--color-text); }
+.fi-rules-sub { margin: 0; font-size: var(--text-meta); color: var(--color-muted); overflow-wrap: anywhere; }
+.fi-rules-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-10); overflow: hidden; min-width: 0; }
+.fi-rule-item { display: grid; gap: 8px; padding: 12px 14px; min-width: 0; overflow-wrap: anywhere; }
+.fi-rule-item + .fi-rule-item { border-top: 1px solid var(--color-border); }
+.fi-rule-item[data-identity-status="blocked"] { background: var(--color-dangerSoft); }
+.fi-rule-top { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
+.fi-rule-meta { display: grid; gap: 2px; min-width: 0; flex: 1 1 180px; }
+.fi-rule-meta strong { font-size: var(--text-small); font-weight: 500; color: var(--color-text); }
+.fi-rule-target { font-family: var(--font-mono); font-size: var(--text-meta); color: var(--color-muted); overflow-wrap: anywhere; }
+.fi-rule-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.fi-rule-select-wrap { flex: 1 1 200px; min-width: 0; }
+.fi-rule-select-wrap .native-select-trigger { width: 100%; min-width: 0; }
+.fi-rule-alert { margin: 0; font-size: var(--text-meta); color: var(--color-danger); line-height: 1.4; }
+.fi-add-form { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: var(--radius-10); background: var(--color-sunken); min-width: 0; }
+.fi-add-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 10px; min-width: 0; }
+.fi-add-field { display: grid; gap: 4px; min-width: 0; font-size: var(--text-label); color: var(--color-muted); }
+.fi-add-field input {
+  width: 100%;
+  min-width: 0;
+  height: var(--control-h-sm);
+  padding: 0 var(--control-pad-x);
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+}
+.fi-add-field input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.fi-add-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.fi-repo-identity-row { display: grid; gap: 8px; width: 100%; min-width: 0; }
+.fi-repo-identity-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
+.fi-repo-identity-head span { font-size: var(--text-label); color: var(--color-muted); }
+.fi-repo-identity-select { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.fi-repo-identity-select .native-select-trigger { flex: 1 1 220px; min-width: 0; }
