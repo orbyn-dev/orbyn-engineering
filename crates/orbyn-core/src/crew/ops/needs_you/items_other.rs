@@ -65,6 +65,7 @@ impl NeedsYouReader<'_> {
                     code: None,
                     free_bytes: None,
                     floor_gb: None,
+                    version: None,
                 });
             }
         }
@@ -149,6 +150,7 @@ impl NeedsYouReader<'_> {
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
+                version: None,
             });
         }
         seen.extend(bus_question_tasks);
@@ -190,6 +192,7 @@ impl NeedsYouReader<'_> {
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
+                version: None,
             });
         }
 
@@ -251,6 +254,7 @@ impl NeedsYouReader<'_> {
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
+                version: None,
             });
         }
 
@@ -289,6 +293,7 @@ impl NeedsYouReader<'_> {
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
+                version: None,
             });
         }
         for place in stopped {
@@ -320,6 +325,7 @@ impl NeedsYouReader<'_> {
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
+                version: None,
             });
         }
 
@@ -380,6 +386,7 @@ impl NeedsYouReader<'_> {
                     code: None,
                     free_bytes: None,
                     floor_gb: None,
+                    version: None,
                 });
             }
         }
@@ -432,6 +439,7 @@ impl NeedsYouReader<'_> {
                             code: Some("disk_low".to_owned()),
                             free_bytes: Some(free),
                             floor_gb: Some(floor_gb),
+                            version: None,
                         });
                     }
                 }
@@ -468,6 +476,7 @@ impl NeedsYouReader<'_> {
                     code: None,
                     free_bytes: None,
                     floor_gb: None,
+                    version: None,
                 });
             }
         }

@@ -137,6 +137,7 @@ export function useNeedsYou(project: string | null): NeedsState {
   const reloadRefused = refused.reload;
   const reloadAreas = areas.reload;
   const reloadHeld = held.reload;
+  const quietHeld = held.refreshQuietly;
   const inFlight = useRef({ watched: false, held: false, stops: false, review: false, background: false, shared: false, refused: false, notices: false, areas: false });
   inFlight.current = {
     watched: watched.status === "loading" || watched.refreshing,
@@ -195,13 +196,28 @@ export function useNeedsYou(project: string | null): NeedsState {
     if (!busy.areas) void reloadAreas();
   }, [reloadWatched, reloadHeld, reloadStops, reloadReview, reloadBackground, reloadShared, reloadNotices, reloadRefused, reloadAreas]);
 
-  useRefreshOn((what) => what === AWAKE || what === "crew" || what.startsWith("crew:") || what === "approvals", retry);
+  const rehydrate = useCallback(() => {
+    invalidateHeldCache();
+    invalidateNeedsYouSnapshot();
+    if (useWorkspace.getState().approvals.error) void useWorkspace.getState().refreshApprovals();
+    void quietHeld();
+    void quietShared();
+    void quietRefused();
+    void quietStops();
+    void quietReview();
+    void quietBackground();
+    void quietWatched();
+    void quietNotices();
+    void quietAreas();
+  }, [quietHeld, quietShared, quietRefused, quietStops, quietReview, quietBackground, quietWatched, quietNotices, quietAreas]);
+
+  useRefreshOn((what) => what === AWAKE || what === "crew" || what.startsWith("crew:") || what === "approvals", rehydrate);
   const heldRows = held.rows;
   const areaRows = areas.data?.project === gitProject ? areas.data?.rows : undefined;
   const { items, globalCount } = useMemo(() => {
     const now = Date.now();
     const refusedCardIds = new Set((refused.data ?? []).map((card) => card.id));
-    const refusedOwners = new Map(shared.data?.couldNotStart.items.map((item) => [item.id, item.project_id]));
+    const refusedShared = new Map(shared.data?.couldNotStart.items.map((item) => [item.id, item]));
     const ranked = rank([
       ...heldItems(heldRows, now),
       ...(!remote && watched.data ? watched.data.filter((watch) => watch.needs_you).map((watch): NeedsItem => ({
@@ -212,7 +228,15 @@ export function useNeedsYou(project: string | null): NeedsState {
       // A trip wire stop is a row of the field; the stops ledger only words it, and is not needed for the row to be there.
       ...(shared.data ? tripwireItems(shared.data.stops, stops.data?.recent, { inARow: stops.data?.in_a_row_limit ?? 0, inARun: stops.data?.in_a_run_limit ?? 0 }) : []),
       ...(shared.data ? workerStoppedTwiceItems(shared.data.twice).filter((one) => !dismissed.has(dismissKey(one.id))) : []),
-      ...(refused.data ? couldNotStartItems(refused.data).filter((one) => !dismissed.has(dismissKey(one.id))).map((one) => ({ ...one, project: refusedOwners.get(one.ref) ?? one.project })) : []),
+      ...(refused.data ? couldNotStartItems(refused.data).filter((one) => !dismissed.has(dismissKey(one.id))).map((one) => {
+        const sharedItem = refusedShared.get(one.ref);
+        return {
+          ...one,
+          project: sharedItem?.project_id ?? one.project,
+          ...(sharedItem?.since ? { serviceSince: sharedItem.since } : {}),
+          ...(sharedItem?.version ? { serviceVersion: sharedItem.version } : {}),
+        };
+      }) : []),
       ...(shared.data ? lowDiskNeedsItems(shared.data.couldNotStart).filter((one) => !refusedCardIds.has(one.ref) && (!one.dismissible || !dismissed.has(dismissKey(one.id)))) : []),
       ...(shared.data ? couldNotStopItems(shared.data.stopped) : []),
       ...(shared.data ? mergeGateItems(shared.data.gate) : []),
@@ -296,11 +320,25 @@ export function useNeedsYou(project: string | null): NeedsState {
     // The row stays on screen while the call runs. A service without the route keeps the old browser-only hide.
     const item = items.find((one) => one.id === id);
     if (item?.serviceKind && item.serviceId && item.dismissible) {
-      void needsApi.dismissNeedsYou(item.serviceKind, item.serviceId)
+      void needsApi.dismissNeedsYou(item.serviceKind, item.serviceId, {
+        ...(item.serviceSince ? { expected_since: item.serviceSince } : {}),
+        ...(item.serviceVersion ? { expected_version: item.serviceVersion } : {}),
+      })
         .then(() => Promise.all([reloadShared(), reloadRefused()]))
         .catch((error: unknown) => {
           if (error instanceof ApiFailure && error.status === 404) {
             hideLocally(id);
+            return;
+          }
+          if (error instanceof ApiFailure && error.status === 409) {
+            invalidateNeedsYouSnapshot();
+            invalidateHeldCache();
+            setDismissFailure(new ApiFailure(
+              error.code || "stale",
+              error.message || "This request changed or was already handled. Showing the latest list.",
+              409,
+            ));
+            void Promise.all([reloadShared(), reloadRefused(), reloadHeld()]);
             return;
           }
           setDismissFailure(toFailure(error));
@@ -308,7 +346,7 @@ export function useNeedsYou(project: string | null): NeedsState {
       return;
     }
     hideLocally(id);
-  }, [dismissNotice, hideLocally, items, reloadShared, reloadRefused]);
+  }, [dismissNotice, hideLocally, items, reloadShared, reloadRefused, reloadHeld]);
 
   const answer = useCallback(async (questionId: string, reply: string): Promise<boolean> => {
     setAnswering((now) => ({ ...now, [questionId]: { busy: true, error: null } }));
@@ -322,11 +360,16 @@ export function useNeedsYou(project: string | null): NeedsState {
       });
       return true;
     } catch (error: unknown) {
-      const message = toFailure(error).message;
-      setAnswering((now) => ({ ...now, [questionId]: { busy: false, error: message } }));
+      const failure = toFailure(error);
+      if (failure.status === 409) {
+        invalidateNeedsYouSnapshot();
+        invalidateHeldCache();
+        void Promise.all([reloadShared(), reloadHeld()]);
+      }
+      setAnswering((now) => ({ ...now, [questionId]: { busy: false, error: failure.message } }));
       return false;
     }
-  }, [reloadShared]);
+  }, [reloadShared, reloadHeld]);
 
   const heldControl = held.control;
   const hold = useCallback((id: string) => {

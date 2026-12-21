@@ -24,8 +24,14 @@ const time = (text: string | null | undefined) => {
   return Number.isNaN(at) ? null : at;
 };
 
-/** The service's own kind, id and dismissible flag a shared-read row keeps, so its Dismiss can address the route. */
-const shared = (item: NeedsYouItem) => ({ serviceKind: item.kind, serviceId: item.id, dismissible: item.dismissible });
+/** The service's own kind, id, version tokens and dismissible flag a shared-read row keeps, so its Dismiss can address the route safely. */
+const shared = (item: NeedsYouItem) => ({
+  serviceKind: item.kind,
+  serviceId: item.id,
+  serviceSince: item.since,
+  ...(item.version ? { serviceVersion: item.version } : {}),
+  dismissible: item.dismissible,
+});
 
 /** What a row says when the service sent no name for its task or merge. A raw id is never a title: ids stay in `ref` and `serviceId`. */
 export const A_TASK = "A task";

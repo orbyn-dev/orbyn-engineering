@@ -234,26 +234,27 @@ impl Core {
 
     /// A person lets a waiting merge go. It is reviewed by that act, and its review is closed when it lands.
     pub fn crew_release_merge(&self, task_id: &str) -> Result<()> {
-        self.store.release_merge_entry(task_id)
+        self.store.release_merge_entry(task_id)?;
+        self.notify_needs_you_changed();
+        Ok(())
     }
 
     /// A person turns a waiting merge down.
     pub fn crew_reject_merge(&self, task_id: &str, why: &str) -> Result<()> {
+        let gone = || CoreError::Invalid("this merge is no longer in the queue".into());
         let entry = self
             .store
             .merge_entry(task_id)?
             .ok_or_else(|| CoreError::NotFound(format!("queued merge {task_id}")))?;
         if !matches!(entry.state.as_str(), "waiting" | "queued" | "blocked") {
-            return Err(CoreError::Invalid(
-                "this merge is no longer in the queue".into(),
-            ));
+            return Err(gone());
         }
         // A forge intent waiting on a person ends through the same audited resolve as a person's reject, so one whose merge
         // request may still land stays reconcilable. Any other phase keeps its own recovery (merge_requested is already in it).
         match self
             .store
             .crew_forge_merge(task_id)?
-            .filter(|intent| intent.phase == crate::store::ForgePhase::NeedsPerson)
+            .filter(|i| i.phase == crate::store::ForgePhase::NeedsPerson)
         {
             Some(intent) => {
                 self.store.resolve_crew_forge_merge(
@@ -272,9 +273,7 @@ impl Core {
                     "rejected",
                     Some(why),
                 )? {
-                    return Err(CoreError::Invalid(
-                        "this merge is no longer in the queue".into(),
-                    ));
+                    return Err(gone());
                 }
                 self.store.note_crew_forge_entry_rejected(task_id, why)?;
             }
@@ -284,6 +283,7 @@ impl Core {
             "merge_rejected",
             &json!({ "why": why, "by": "person", "actor": "local_caller" }),
         );
+        self.notify_needs_you_changed();
         Ok(())
     }
 

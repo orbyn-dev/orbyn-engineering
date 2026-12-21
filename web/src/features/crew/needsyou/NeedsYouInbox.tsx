@@ -317,9 +317,9 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
           {items.filter((item) => item.kind === "could_not_start" || item.kind === "could_not_stop").map((item) => <WriteStatus key={item.id} id={item.ref} op={ops[item.ref]} />)}
           {errors.map((one) => <p key={one.id} className="ny-note" role="alert">{one.message}</p>)}
           {state.noticeFailure ? <p className="ny-note" role="alert">{state.noticeFailure.message}</p> : null}
-          {state.dismissFailure ? <p className="ny-note" role="alert">{state.dismissFailure.message}</p> : null}
         </>
       )}
+      {state.dismissFailure ? <p className="ny-note" role="alert">{state.dismissFailure.message}</p> : null}
       <PausedThreads project={project} />
       {retryItem ? (
         <ConfirmWrite

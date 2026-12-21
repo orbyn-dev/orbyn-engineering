@@ -297,6 +297,9 @@ impl Core {
         }
         drop(guard);
         self.crew.bus.wake.notify_waiters();
+        if matches!(message.kind, MessageKind::Question | MessageKind::Answer) {
+            self.notify_needs_you_changed();
+        }
 
         let mut delivered = Vec::new();
         for target in &route.targets {
@@ -459,6 +462,7 @@ impl Core {
         )?;
         drop(guard);
         self.crew.bus.wake.notify_waiters();
+        self.notify_needs_you_changed();
 
         let delivery = if waiting {
             let thread = record.worker_thread_id.clone().unwrap_or_default();

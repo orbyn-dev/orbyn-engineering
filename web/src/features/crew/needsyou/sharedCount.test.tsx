@@ -50,7 +50,9 @@ describe("the sidebar's Crew count and the Inbox", () => {
     await user.click(within(list).getByRole("button", { name: /^Dismiss/ }));
     // The dismissal is the service's, and the one reload that follows drops the row and the shared count together.
     await waitFor(() => expect(dismissPosts()).toHaveLength(1));
-    expect(JSON.parse(String(dismissPosts()[0]![1]!.body))).toEqual({ kind: "worker_stopped_twice", id: "7a3e91c" });
+    expect(JSON.parse(String(dismissPosts()[0]![1]!.body))).toEqual(
+      expect.objectContaining({ kind: "worker_stopped_twice", id: "7a3e91c", expected_since: expect.any(String) }),
+    );
     await waitFor(() => expect(sharedReads()).toBe(before + 1));
     await waitFor(() => expect(screen.queryByLabelText(/wait.* for you/)).toBeNull());
     expect(await screen.findByText("No pending requests")).toBeVisible();

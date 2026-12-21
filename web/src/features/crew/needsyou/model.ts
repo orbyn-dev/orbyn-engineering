@@ -90,6 +90,10 @@ export interface NeedsItem {
   serviceKind?: NeedsYouKind;
   /** The service's own id for an item built from the shared needs-you read. */
   serviceId?: string;
+  /** The service's raw RFC 3339 `since` timestamp for optimistic-concurrency checks on dismiss. */
+  serviceSince?: string;
+  /** The service's deterministic version token for optimistic-concurrency checks on dismiss. */
+  serviceVersion?: string;
   /** Whether the shared read marks the item dismissible: only such a row sends `POST /api/crew/needs-you/dismiss`. */
   dismissible?: boolean;
   /** The lead thread a question was asked in, when the source names one: Open thread goes there. */
