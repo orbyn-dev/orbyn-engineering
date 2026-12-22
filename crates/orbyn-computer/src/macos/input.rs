@@ -159,6 +159,8 @@ pub fn perform_pointer(window: &NativeWindow, action: &PointerAction) -> Result<
             let (sx, sy) = denormalize_point(x, y, window.bounds)?;
             let pt = CGPoint { x: sx, y: sy };
             let (down, up, _, btn) = button_codes(button);
+            // Move cursor first with a tagged event so `CGEventTap` advances its anchor.
+            post_mouse_event(K_CG_EVENT_MOUSE_MOVED, pt, K_CG_MOUSE_BUTTON_LEFT, None)?;
             let clicks = click_count.max(1);
             for n in 1..=clicks {
                 if n > 1 {
@@ -173,13 +175,17 @@ pub fn perform_pointer(window: &NativeWindow, action: &PointerAction) -> Result<
         }
         PointerAction::Down { x, y, button } => {
             let (sx, sy) = denormalize_point(x, y, window.bounds)?;
+            let pt = CGPoint { x: sx, y: sy };
             let (down, _, _, btn) = button_codes(button);
-            post_mouse_event(down, CGPoint { x: sx, y: sy }, btn, Some(1))
+            post_mouse_event(K_CG_EVENT_MOUSE_MOVED, pt, K_CG_MOUSE_BUTTON_LEFT, None)?;
+            post_mouse_event(down, pt, btn, Some(1))
         }
         PointerAction::Up { x, y, button } => {
             let (sx, sy) = denormalize_point(x, y, window.bounds)?;
+            let pt = CGPoint { x: sx, y: sy };
             let (_, up, _, btn) = button_codes(button);
-            post_mouse_event(up, CGPoint { x: sx, y: sy }, btn, Some(1))
+            post_mouse_event(K_CG_EVENT_MOUSE_MOVED, pt, K_CG_MOUSE_BUTTON_LEFT, None)?;
+            post_mouse_event(up, pt, btn, Some(1))
         }
         PointerAction::Drag {
             from_x,
@@ -191,7 +197,9 @@ pub fn perform_pointer(window: &NativeWindow, action: &PointerAction) -> Result<
             let (fx, fy) = denormalize_point(from_x, from_y, window.bounds)?;
             let (tx, ty) = denormalize_point(to_x, to_y, window.bounds)?;
             let (down, up, dragged, btn) = button_codes(button);
-            post_mouse_event(down, CGPoint { x: fx, y: fy }, btn, Some(1))?;
+            let start = CGPoint { x: fx, y: fy };
+            post_mouse_event(K_CG_EVENT_MOUSE_MOVED, start, K_CG_MOUSE_BUTTON_LEFT, None)?;
+            post_mouse_event(down, start, btn, Some(1))?;
             const STEPS: usize = 4;
             for step in 1..=STEPS {
                 std::thread::sleep(POINTER_STEP_DELAY);

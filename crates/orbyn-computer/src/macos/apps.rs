@@ -1,7 +1,7 @@
 //! Running application discovery, explicit app launch, and window enumeration on macOS.
 
 use std::collections::HashSet;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use objc2::rc::{Retained, autoreleasepool};
@@ -304,10 +304,36 @@ fn activate_pid(pid: u32) {
     });
 }
 
+fn validate_launch_app_ref(raw: &str) -> Result<&str, ComputerError> {
+    if raw.chars().any(char::is_control) {
+        return Err(ComputerError::InvalidInput(
+            "app_ref must not contain control characters".to_string(),
+        ));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(ComputerError::InvalidInput(
+            "app_ref must not be empty".to_string(),
+        ));
+    }
+    if trimmed.starts_with('-')
+        || trimmed.chars().any(|c| c == '/' || c == '\\')
+        || trimmed.contains("..")
+    {
+        return Err(ComputerError::InvalidInput(format!(
+            "invalid app_ref: {trimmed}"
+        )));
+    }
+    Ok(trimmed)
+}
+
 fn run_open(flag: &str, app_ref: &str) -> Result<bool, ComputerError> {
     let mut cmd = Command::new("/usr/bin/open");
     // Clear inherited environment so Orbyn tokens / ORBYN_* secrets never reach launched GUI apps.
-    cmd.env_clear();
+    cmd.env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     for key in ["HOME", "USER", "LOGNAME", "PATH", "LANG", "TMPDIR"] {
         if let Ok(val) = std::env::var(key) {
             cmd.env(key, val);
@@ -323,12 +349,7 @@ fn run_open(flag: &str, app_ref: &str) -> Result<bool, ComputerError> {
 /// or launches it via `/usr/bin/open -b` (falling back to `/usr/bin/open -a`) and waits up to 5s
 /// for it to appear in `list_running_apps()`.
 pub fn launch_app(app_ref: &str) -> Result<NativeApp, ComputerError> {
-    let trimmed = app_ref.trim();
-    if trimmed.is_empty() {
-        return Err(ComputerError::InvalidInput(
-            "app_ref must not be empty".to_string(),
-        ));
-    }
+    let trimmed = validate_launch_app_ref(app_ref)?;
 
     if let Some(mut running) = find_matching_app(&list_running_apps()?, trimmed) {
         activate_pid(running.pid);
@@ -353,5 +374,38 @@ pub fn launch_app(app_ref: &str) -> Result<NativeApp, ComputerError> {
             )));
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_launch_app_ref_rejects_flags_paths_and_control_chars() {
+        assert_eq!(
+            validate_launch_app_ref("com.apple.Safari").ok(),
+            Some("com.apple.Safari")
+        );
+        assert_eq!(validate_launch_app_ref("TextEdit").ok(), Some("TextEdit"));
+        for bad in [
+            "",
+            "   ",
+            "-a",
+            "--args",
+            "/Applications/1Password.app",
+            "..\\Secret.app",
+            "foo/../bar",
+            "Safari\0evil",
+            "Safari\n",
+        ] {
+            assert!(
+                matches!(
+                    validate_launch_app_ref(bad),
+                    Err(ComputerError::InvalidInput(_))
+                ),
+                "expected InvalidInput for {bad:?}"
+            );
+        }
     }
 }

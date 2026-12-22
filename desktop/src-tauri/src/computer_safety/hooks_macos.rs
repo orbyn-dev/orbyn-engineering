@@ -50,6 +50,7 @@ const K_CG_EVENT_RIGHT_MOUSE_DRAGGED: u32 = 7;
 const K_CG_EVENT_KEY_DOWN: u32 = 10;
 const K_CG_EVENT_OTHER_MOUSE_DRAGGED: u32 = 27;
 const K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
+const K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
 const K_CG_KEYBOARD_EVENT_AUTOREPEAT: u32 = 8;
 const K_CG_KEYBOARD_EVENT_KEYCODE: u32 = 9;
 const K_CG_EVENT_SOURCE_USER_DATA: u32 = 42;
@@ -135,6 +136,10 @@ unsafe extern "C" fn tap_callback(
             // SAFETY: re-enables our own tap if macOS disabled it due to transient load.
             unsafe { CGEventTapEnable(ctx.tap_port, true) };
         }
+        return event;
+    }
+
+    if event.is_null() || event_type == K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT {
         return event;
     }
 

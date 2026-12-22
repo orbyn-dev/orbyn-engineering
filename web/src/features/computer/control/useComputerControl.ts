@@ -238,9 +238,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
         visible: computeVisible(config, !config.enabled && state.pausedByHuman, state.activeAppName),
       };
     });
-    if (isControlled && !wasControlled) {
-      void invokeBridge("computer_safety_start", {});
-    } else if (!isControlled && wasControlled) {
+    if (!isControlled && wasControlled) {
       void invokeBridge("computer_safety_stop");
     }
   },

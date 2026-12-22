@@ -234,7 +234,7 @@ pub async fn resolve_target(
             let Some(app_ref) = resolve_app_id(target, args) else {
                 return Ok(None);
             };
-            let apps = driver.list_apps().await.ok().unwrap_or_default();
+            let apps = driver.list_apps().await.map_err(map_error)?;
             if let Some(app) = find_app_by_ref(&apps, &app_ref) {
                 return Ok(Some(ResolvedTarget {
                     app_id: app.id.clone(),

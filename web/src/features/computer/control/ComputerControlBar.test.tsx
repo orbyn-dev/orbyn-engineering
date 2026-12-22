@@ -433,11 +433,11 @@ describe("ComputerControlBar", () => {
     expect(updateConfig).toHaveBeenCalledTimes(1);
   });
 
-  it("starts and stops computer safety monitor when Controlled mode is enabled or disabled via config", async () => {
+  it("does not arm computer safety monitor while idle on Controlled config sync, and stops it when leaving Controlled", async () => {
     const tauri = installMockTauriControl();
     const store = useComputerControlStore.getState();
 
-    // Guide-only does not start physical input takeover hooks.
+    // Guide-only does not arm physical input takeover hooks.
     store.syncConfig({
       enabled: true,
       mode: "guide_only",
@@ -446,35 +446,24 @@ describe("ComputerControlBar", () => {
     });
     expect(tauri.invokeCalls.map((c) => c.command)).not.toContain("computer_safety_start");
 
-    // Enabling Controlled mode starts the native safety monitor.
+    // Enabling Controlled mode while idle must NOT arm computer_safety_start (otherwise
+    // moving the mouse or typing a prompt in Orbyn would immediately trigger PausedByHuman).
     store.syncConfig({
       enabled: true,
       mode: "controlled",
       pointer_pause: true,
       double_esc_abort: true,
     });
-    expect(tauri.invokeCalls.map((c) => c.command)).toEqual(["computer_safety_start"]);
+    expect(tauri.invokeCalls.map((c) => c.command)).toEqual([]);
 
-    // Repeated sync while already Controlled is a no-op.
-    store.syncConfig({
-      enabled: true,
-      mode: "controlled",
-      pointer_pause: true,
-      double_esc_abort: true,
-    });
-    expect(tauri.invokeCalls.map((c) => c.command)).toEqual(["computer_safety_start"]);
-
-    // Turning Controlled mode off stops the safety monitor.
+    // Turning Controlled mode off stops any active safety monitor.
     store.syncConfig({
       enabled: false,
       mode: "off",
       pointer_pause: true,
       double_esc_abort: true,
     });
-    expect(tauri.invokeCalls.map((c) => c.command)).toEqual([
-      "computer_safety_start",
-      "computer_safety_stop",
-    ]);
+    expect(tauri.invokeCalls.map((c) => c.command)).toEqual(["computer_safety_stop"]);
     tauri.cleanup();
   });
 });
