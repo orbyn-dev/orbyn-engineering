@@ -188,6 +188,7 @@ function parseVoiceStopResponse(raw: unknown): VoiceStopResponse | null {
     stopped: raw.stopped,
     session_id: typeof raw.session_id === "string" ? raw.session_id : null,
     last_transcript: typeof raw.last_transcript === "string" ? raw.last_transcript : null,
+    routed_turn_id: typeof raw.routed_turn_id === "string" ? raw.routed_turn_id : null,
   };
 }
 
@@ -244,20 +245,17 @@ export async function readVoiceStatus(signal?: AbortSignal): Promise<VoiceStatus
   return api.voiceStatus(signal);
 }
 
-/** Starts Streaming Voice capture, preferring Tauri `voice_start` on desktop so TCC & SFSpeechRecognizer stay in-app. */
+/** Starts Streaming Voice capture, using Tauri `voice_start` exclusively on desktop so TCC & SFSpeechRecognizer stay in-app. */
 export async function startVoiceSession(req: VoiceStartRequest = {}): Promise<VoiceStartResponse> {
   if (isNativeVoiceBridgeAvailable()) {
-    try {
-      const parsed = parseVoiceStartResponse(
-        await invokeBridge("voice_start", { options: req }),
-      );
-      if (parsed) {
-        activeCaptureOwner = parsed.listening ? "native" : null;
-        return parsed;
-      }
-    } catch {
-      // Fall back to HTTP when native voice_start fails.
+    const parsed = parseVoiceStartResponse(
+      await invokeBridge("voice_start", { options: req }),
+    );
+    if (!parsed) {
+      throw new Error("Desktop voice bridge returned an invalid start response.");
     }
+    activeCaptureOwner = parsed.listening ? "native" : null;
+    return parsed;
   }
   const response = await api.voiceStart(req);
   activeCaptureOwner = response.listening ? "http" : null;
@@ -304,16 +302,18 @@ export async function stopVoiceSession(opts?: { cancel?: boolean }): Promise<Voi
   }
 }
 
-/** Configures the native desktop global voice hotkey (no-op outside Tauri). */
+/** Configures the native desktop global voice hotkey (returns true if registered; false outside Tauri). */
 export async function configureNativeVoiceHotkey(
   hotkey: string,
   pushToTalk = false,
-): Promise<void> {
-  if (!isNativeVoiceBridgeAvailable()) return;
+): Promise<boolean> {
+  if (!isNativeVoiceBridgeAvailable()) return false;
   try {
-    await invokeBridge("voice_configure_hotkey", { hotkey, pushToTalk });
+    const raw = await invokeBridge("voice_configure_hotkey", { hotkey, pushToTalk });
+    return isRecord(raw) && raw.registered === true;
   } catch {
     // Non-fatal: in-app keyboard shortcut remains active.
+    return false;
   }
 }
 

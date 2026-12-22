@@ -352,10 +352,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           }
 
           const alreadyRoutedByServer =
-            latest.routedByServerSessionId !== null &&
-            (latest.routedByServerSessionId === "__active__" ||
-              !sessionId ||
-              latest.routedByServerSessionId === sessionId);
+            Boolean(stopped.routed_turn_id?.trim()) ||
+            (latest.routedByServerSessionId !== null &&
+              (latest.routedByServerSessionId === "__active__" ||
+                !sessionId ||
+                latest.routedByServerSessionId === sessionId));
 
           if (alreadyRoutedByServer || (sessionId && lastDispatchedSessionId === sessionId)) {
             set({

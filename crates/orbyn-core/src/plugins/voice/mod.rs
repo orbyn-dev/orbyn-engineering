@@ -6,13 +6,16 @@ mod hotkey;
 mod settling_tests;
 #[cfg(test)]
 mod tests;
+mod types;
 
 pub(crate) use driver::maybe_speak_completed_run;
 pub(super) use hotkey::validate_voice_hotkey;
+pub use types::{
+    TranscriptRouteFn, VoiceStartRequest, VoiceStartResponse, VoiceStopRequest, VoiceStopResponse,
+    VoiceStreamEvent,
+};
 
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -29,7 +32,6 @@ use orbyn_voice::{
     ActiveWindowContext, FinalTranscript, VoiceConfig as PipelineVoiceConfig,
     VoiceEngineKind as PipelineEngineKind, VoiceEvent, VoiceTranscriptRouter, resolve_voice_engine,
 };
-use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use driver::{open_live_audio, spawn_driver};
@@ -43,106 +45,15 @@ const OS_NATIVE_MODEL_NAME: &str = "os-native-speech";
 const APP_RESOURCES_DIR_ENV: &str = "ORBYN_APP_RESOURCES_DIR";
 const STREAM_CHANNEL_CAPACITY: usize = 128;
 
-/// Optional request payload for `POST /api/voice/start`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct VoiceStartRequest {
-    #[serde(default)]
-    pub locale: Option<String>,
-    #[serde(default)]
-    pub thread_id: Option<String>,
-    #[serde(default)]
-    pub active_app_id: Option<String>,
-    #[serde(default)]
-    pub active_window_id: Option<String>,
-    #[serde(default)]
-    pub app_name: Option<String>,
-    #[serde(default)]
-    pub window_title: Option<String>,
-}
-
-impl VoiceStartRequest {
-    pub(super) fn active_window_context(&self) -> Option<ActiveWindowContext> {
-        let app_id = self
-            .active_app_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())?;
-        Some(ActiveWindowContext {
-            active_app_id: app_id.to_owned(),
-            active_window_id: self.active_window_id.clone(),
-            app_name: self.app_name.clone(),
-            window_title: self.window_title.clone(),
-        })
-    }
-}
-
-/// JSON response returned by `POST /api/voice/start`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct VoiceStartResponse {
-    pub session_id: String,
-    pub listening: bool,
-    pub engine: VoiceEngineKind,
-    pub ready: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-/// Optional request payload for `POST /api/voice/stop`.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct VoiceStopRequest {
-    #[serde(default)]
-    pub cancel: bool,
-}
-
-/// JSON response returned by `POST /api/voice/stop`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct VoiceStopResponse {
-    pub stopped: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_transcript: Option<String>,
-}
-
-/// Serializable SSE payload wrapping [`orbyn_contracts::VoiceTranscriptEvent`] fields
-/// with live audio meter level, routing result, and optional runtime error.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct VoiceStreamEvent {
-    pub session_id: String,
-    pub text: String,
-    pub is_final: bool,
-    pub vad_active: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_app_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_window_id: Option<String>,
-    pub audio_level: f32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub routed_thread_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub routed_turn_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-/// Async hook invoked when a finalized transcript should be routed into a conversation thread.
-pub type TranscriptRouteFn = Arc<
-    dyn Fn(
-            String,
-            FinalTranscript,
-            Option<ActiveWindowContext>,
-        ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send>>
-        + Send
-        + Sync,
->;
-
 #[derive(Default)]
 pub(super) struct VoiceRuntimeState {
     pub(super) listening: bool,
     pub(super) session_id: Option<String>,
     pub(super) finish_flag: Option<Arc<AtomicBool>>,
     pub(super) cancel_flag: Option<Arc<AtomicBool>>,
+    pub(super) done_notify: Option<Arc<tokio::sync::Notify>>,
     pub(super) last_transcript: Option<String>,
+    pub(super) last_routed_turn_id: Option<String>,
     pub(super) last_error: Option<String>,
 }
 
@@ -188,6 +99,7 @@ impl VoiceService {
     }
 
     /// Speaks an assistant reply when `config.enabled && config.tts_replies`.
+    /// Offloads blocking OS TTS spawning off the Tokio runtime when called in an async context.
     pub fn speak_reply(&self, config: &VoiceConfig, text: &str) {
         if !config.enabled || !config.tts_replies {
             return;
@@ -196,14 +108,29 @@ impl VoiceService {
         if trimmed.is_empty() {
             return;
         }
-        if let Err(err) = self.inner.tts.speak(trimmed, None) {
+        let tts = Arc::clone(&self.inner.tts);
+        let owned = trimmed.to_owned();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn_blocking(move || {
+                if let Err(err) = tts.speak(&owned, None) {
+                    tracing::debug!(%err, "voice TTS reply playback skipped");
+                }
+            });
+        } else if let Err(err) = tts.speak(&owned, None) {
             tracing::debug!(%err, "voice TTS reply playback skipped");
         }
     }
 
-    /// Immediately stops any in-progress TTS playback.
+    /// Immediately stops any in-progress TTS playback (offloaded off Tokio when async).
     pub fn stop_tts(&self) {
-        if let Err(err) = self.inner.tts.stop() {
+        let tts = Arc::clone(&self.inner.tts);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn_blocking(move || {
+                if let Err(err) = tts.stop() {
+                    tracing::debug!(%err, "failed to stop active voice TTS playback");
+                }
+            });
+        } else if let Err(err) = tts.stop() {
             tracing::debug!(%err, "failed to stop active voice TTS playback");
         }
     }
@@ -360,7 +287,7 @@ impl VoiceService {
         self.stop_with_options(VoiceStopRequest { cancel: true })
     }
 
-    /// Stops or cancels the active session according to `req.cancel`.
+    /// Stops or cancels the active session according to `req.cancel` without waiting.
     pub fn stop_with_options(&self, req: VoiceStopRequest) -> VoiceStopResponse {
         let mut state = self
             .inner
@@ -373,13 +300,18 @@ impl VoiceService {
             if let Some(flag) = state.cancel_flag.take() {
                 flag.store(true, Ordering::SeqCst);
             }
+            if let Some(notify) = state.done_notify.take() {
+                notify.notify_waiters();
+            }
             state.listening = false;
             let session_id = state.session_id.take();
             let last_transcript = state.last_transcript.clone();
+            let routed_turn_id = state.last_routed_turn_id.clone();
             VoiceStopResponse {
                 stopped,
                 session_id,
                 last_transcript,
+                routed_turn_id,
             }
         } else {
             if let Some(flag) = state.finish_flag.take() {
@@ -388,11 +320,48 @@ impl VoiceService {
             state.listening = false;
             let session_id = state.session_id.clone();
             let last_transcript = state.last_transcript.clone();
+            let routed_turn_id = state.last_routed_turn_id.clone();
             VoiceStopResponse {
                 stopped,
                 session_id,
                 last_transcript,
+                routed_turn_id,
             }
+        }
+    }
+
+    /// Stops or cancels the active session, waiting up to 3.5s for graceful `Final` flush when `!req.cancel`.
+    pub async fn stop_with_options_async(&self, req: VoiceStopRequest) -> VoiceStopResponse {
+        if req.cancel {
+            return self.stop_with_options(req);
+        }
+        let (stopped, session_id, notify) = {
+            let mut state = self
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let stopped = state.listening || state.session_id.is_some();
+            if let Some(flag) = state.finish_flag.take() {
+                flag.store(true, Ordering::SeqCst);
+            }
+            state.listening = false;
+            (stopped, state.session_id.clone(), state.done_notify.clone())
+        };
+        if let Some(notify) = notify {
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(3500), notify.notified())
+                .await;
+        }
+        let state = self
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        VoiceStopResponse {
+            stopped,
+            session_id,
+            last_transcript: state.last_transcript.clone(),
+            routed_turn_id: state.last_routed_turn_id.clone(),
         }
     }
 
@@ -432,10 +401,16 @@ impl VoiceService {
             if let Some(prev) = state.cancel_flag.take() {
                 prev.store(true, Ordering::SeqCst);
             }
+            if let Some(prev_notify) = state.done_notify.take() {
+                prev_notify.notify_waiters();
+            }
             state.listening = true;
             state.session_id = Some(session_id.clone());
             state.finish_flag = Some(finish_handle);
             state.cancel_flag = Some(cancel_handle);
+            state.done_notify = Some(Arc::new(tokio::sync::Notify::new()));
+            state.last_transcript = None;
+            state.last_routed_turn_id = None;
             state.last_error = None;
         }
 
@@ -512,6 +487,11 @@ impl Core {
     /// Stops or cancels the currently active Streaming Voice session according to `req`.
     pub fn stop_voice_with_options(&self, req: VoiceStopRequest) -> VoiceStopResponse {
         self.voice.stop_with_options(req)
+    }
+
+    /// Async graceful stop / cancel waiting for `Final` flush when `!req.cancel`.
+    pub async fn stop_voice_with_options_async(&self, req: VoiceStopRequest) -> VoiceStopResponse {
+        self.voice.stop_with_options_async(req).await
     }
 
     /// Routes a finalized voice transcript into a conversation thread / Chief of Staff turn.

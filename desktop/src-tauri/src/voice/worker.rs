@@ -88,7 +88,7 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
                 error: Some(message.clone()),
             },
         );
-        DesktopVoiceState::finish_session(&inner, &session_id, Some(message));
+        DesktopVoiceState::finish_session(&inner, &session_id, None, Some(message));
     };
 
     let engine = match build_engine(engine_kind, resolver.clone(), resource_dir) {
@@ -119,79 +119,88 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
 
     let mut vad_active = false;
     let mut audio_level = 0.0_f32;
+    let mut final_transcript: Option<String> = None;
     let mut final_error: Option<String> = None;
 
-    let mut drain_events = |vad_active: &mut bool, audio_level: &mut f32| {
-        while let Ok(ev) = rx.try_recv() {
-            match ev {
-                VoiceEvent::Vad {
-                    state, energy_rms, ..
-                } => {
-                    *vad_active = state == VadState::Speech;
-                    *audio_level = energy_rms;
-                    emit_transcript(
-                        &app,
-                        DesktopVoiceTranscriptEvent {
-                            session_id: session_id.clone(),
-                            text: String::new(),
-                            is_final: false,
-                            vad_active: *vad_active,
-                            audio_level: *audio_level,
-                            active_app_id: active_app_id.clone(),
-                            active_window_id: active_window_id.clone(),
-                            error: None,
-                        },
-                    );
+    let mut drain_events =
+        |vad_active: &mut bool, audio_level: &mut f32, final_transcript: &mut Option<String>| {
+            while let Ok(ev) = rx.try_recv() {
+                match ev {
+                    VoiceEvent::Vad {
+                        state, energy_rms, ..
+                    } => {
+                        *vad_active = state == VadState::Speech;
+                        *audio_level = energy_rms;
+                        emit_transcript(
+                            &app,
+                            DesktopVoiceTranscriptEvent {
+                                session_id: session_id.clone(),
+                                text: String::new(),
+                                is_final: false,
+                                vad_active: *vad_active,
+                                audio_level: *audio_level,
+                                active_app_id: active_app_id.clone(),
+                                active_window_id: active_window_id.clone(),
+                                error: None,
+                            },
+                        );
+                    }
+                    VoiceEvent::Partial(partial) => {
+                        if cancel_flag.load(Ordering::SeqCst) {
+                            continue;
+                        }
+                        emit_transcript(
+                            &app,
+                            DesktopVoiceTranscriptEvent {
+                                session_id: partial.session_id,
+                                text: partial.text,
+                                is_final: false,
+                                vad_active: *vad_active,
+                                audio_level: *audio_level,
+                                active_app_id: active_app_id.clone(),
+                                active_window_id: active_window_id.clone(),
+                                error: None,
+                            },
+                        );
+                    }
+                    VoiceEvent::Final(final_tx) => {
+                        if cancel_flag.load(Ordering::SeqCst) {
+                            continue;
+                        }
+                        *final_transcript = Some(final_tx.text.clone());
+                        emit_transcript(
+                            &app,
+                            DesktopVoiceTranscriptEvent {
+                                session_id: final_tx.session_id,
+                                text: final_tx.text,
+                                is_final: true,
+                                vad_active: false,
+                                audio_level: 0.0,
+                                active_app_id: active_app_id.clone(),
+                                active_window_id: active_window_id.clone(),
+                                error: None,
+                            },
+                        );
+                    }
+                    VoiceEvent::Error { message } => {
+                        emit_transcript(
+                            &app,
+                            DesktopVoiceTranscriptEvent {
+                                session_id: session_id.clone(),
+                                text: String::new(),
+                                is_final: true,
+                                vad_active: false,
+                                audio_level: 0.0,
+                                active_app_id: active_app_id.clone(),
+                                active_window_id: active_window_id.clone(),
+                                error: Some(message),
+                            },
+                        );
+                    }
+                    VoiceEvent::StateChanged { .. } => {}
                 }
-                VoiceEvent::Partial(partial) => {
-                    emit_transcript(
-                        &app,
-                        DesktopVoiceTranscriptEvent {
-                            session_id: partial.session_id,
-                            text: partial.text,
-                            is_final: false,
-                            vad_active: *vad_active,
-                            audio_level: *audio_level,
-                            active_app_id: active_app_id.clone(),
-                            active_window_id: active_window_id.clone(),
-                            error: None,
-                        },
-                    );
-                }
-                VoiceEvent::Final(final_tx) => {
-                    emit_transcript(
-                        &app,
-                        DesktopVoiceTranscriptEvent {
-                            session_id: final_tx.session_id,
-                            text: final_tx.text,
-                            is_final: true,
-                            vad_active: false,
-                            audio_level: 0.0,
-                            active_app_id: active_app_id.clone(),
-                            active_window_id: active_window_id.clone(),
-                            error: None,
-                        },
-                    );
-                }
-                VoiceEvent::Error { message } => {
-                    emit_transcript(
-                        &app,
-                        DesktopVoiceTranscriptEvent {
-                            session_id: session_id.clone(),
-                            text: String::new(),
-                            is_final: true,
-                            vad_active: false,
-                            audio_level: 0.0,
-                            active_app_id: active_app_id.clone(),
-                            active_window_id: active_window_id.clone(),
-                            error: Some(message),
-                        },
-                    );
-                }
-                VoiceEvent::StateChanged { .. } => {}
             }
-        }
-    };
+        };
 
     loop {
         if cancel_flag.load(Ordering::SeqCst) {
@@ -204,27 +213,32 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
         }
         match session.step_chunk(&mut audio, &mut vad) {
             Ok(StepOutcome::Continue) => {
-                drain_events(&mut vad_active, &mut audio_level);
+                drain_events(&mut vad_active, &mut audio_level, &mut final_transcript);
             }
             Ok(StepOutcome::SpeechEnded | StepOutcome::StreamEnded) => {
-                drain_events(&mut vad_active, &mut audio_level);
+                drain_events(&mut vad_active, &mut audio_level, &mut final_transcript);
+                if cancel_flag.load(Ordering::SeqCst) {
+                    session.cancel();
+                    audio.stop();
+                    break;
+                }
                 if let Err(err) = session.stop(&mut audio) {
                     final_error = Some(err.to_string());
                 }
-                drain_events(&mut vad_active, &mut audio_level);
+                drain_events(&mut vad_active, &mut audio_level, &mut final_transcript);
                 break;
             }
             Ok(StepOutcome::Cancelled) => {
-                drain_events(&mut vad_active, &mut audio_level);
+                drain_events(&mut vad_active, &mut audio_level, &mut final_transcript);
                 break;
             }
             Err(err) => {
-                drain_events(&mut vad_active, &mut audio_level);
+                drain_events(&mut vad_active, &mut audio_level, &mut final_transcript);
                 final_error = Some(err.to_string());
                 break;
             }
         }
     }
 
-    DesktopVoiceState::finish_session(&inner, &session_id, final_error);
+    DesktopVoiceState::finish_session(&inner, &session_id, final_transcript, final_error);
 }

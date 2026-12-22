@@ -36,6 +36,7 @@ export interface VoiceStopResponse {
   stopped: boolean;
   session_id?: string | null;
   last_transcript?: string | null;
+  routed_turn_id?: string | null;
 }
 
 export interface VoiceStreamHandlers {

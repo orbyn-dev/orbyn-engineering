@@ -118,13 +118,21 @@ impl OsNativeBackend {
     /// Returns `None` when OS speech recognition is ready on this platform,
     /// or a specific actionable error message otherwise.
     pub fn availability_error(&self) -> Option<String> {
+        self.availability_error_for_locale("en-US")
+    }
+
+    /// Returns `None` when OS speech recognition is ready for `locale` on this platform,
+    /// or a specific actionable error message otherwise.
+    pub fn availability_error_for_locale(&self, locale: &str) -> Option<String> {
         #[cfg(target_os = "macos")]
         {
-            macos_bridge::availability_error("en-US")
+            let target = self.resolve_locale(locale).unwrap_or(locale);
+            macos_bridge::availability_error(target)
         }
 
         #[cfg(windows)]
         {
+            let _ = locale;
             Some(
                 VoiceError::RuntimeUnavailable {
                     engine: VoiceEngineKind::OsNative.to_string(),
@@ -138,6 +146,7 @@ impl OsNativeBackend {
 
         #[cfg(not(any(target_os = "macos", windows)))]
         {
+            let _ = locale;
             Some(
                 VoiceError::RuntimeUnavailable {
                     engine: VoiceEngineKind::OsNative.to_string(),

@@ -20,6 +20,7 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
   const hotkey = useVoiceStore((state) => state.hotkey);
   const threadIdRef = useRef(threadId);
   const hadThreadRef = useRef(false);
+  const nativeHotkeyRegisteredRef = useRef(false);
   threadIdRef.current = threadId;
 
   useEffect(() => {
@@ -32,8 +33,16 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
   }, [threadId]);
 
   useEffect(() => {
+    let active = true;
     const nextHotkey = voiceEnabled ? hotkey || DEFAULT_VOICE_HOTKEY : "";
-    void configureNativeVoiceHotkey(nextHotkey, false);
+    void configureNativeVoiceHotkey(nextHotkey, false).then((registered) => {
+      if (active) nativeHotkeyRegisteredRef.current = registered;
+    });
+    return () => {
+      active = false;
+      nativeHotkeyRegisteredRef.current = false;
+      void configureNativeVoiceHotkey("", false);
+    };
   }, [voiceEnabled, hotkey]);
 
   useEffect(() => {
@@ -63,7 +72,7 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
       void bootstrap(threadIdRef.current);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat) return;
+      if (event.defaultPrevented || event.repeat || nativeHotkeyRegisteredRef.current) return;
       const state = useVoiceStore.getState();
       if (!state.voiceEnabled || !state.modelReady || !canSendPersonKey()) return;
       if (!matchesVoiceHotkey(event, state.hotkey || DEFAULT_VOICE_HOTKEY)) return;

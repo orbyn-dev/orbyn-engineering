@@ -10,7 +10,9 @@ pub(in crate::plugins) fn validate_voice_hotkey(hotkey: &str) -> std::result::Re
     for raw in trimmed.split('+') {
         let part = raw.trim();
         if part.is_empty() {
-            return Err("Voice shortcut must use modifiers and one key, like Option+Space.".into());
+            return Err(
+                "Voice shortcut must use modifiers and one key, like Option+Shift+Space.".into(),
+            );
         }
         let lower = part.to_ascii_lowercase();
         if matches!(
@@ -31,7 +33,9 @@ pub(in crate::plugins) fn validate_voice_hotkey(hotkey: &str) -> std::result::Re
         }
         if is_voice_hotkey_key(&lower) {
             if has_key {
-                return Err("Voice shortcut must have exactly one key, like Option+Space.".into());
+                return Err(
+                    "Voice shortcut must have exactly one key, like Option+Shift+Space.".into(),
+                );
             }
             has_key = true;
             continue;
@@ -41,7 +45,7 @@ pub(in crate::plugins) fn validate_voice_hotkey(hotkey: &str) -> std::result::Re
         ));
     }
     if !has_key {
-        return Err("Voice shortcut must include a key, like Option+Space.".into());
+        return Err("Voice shortcut must include a key, like Option+Shift+Space.".into());
     }
     if !has_modifier {
         return Err(

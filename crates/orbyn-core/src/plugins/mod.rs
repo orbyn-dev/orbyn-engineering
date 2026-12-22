@@ -68,6 +68,9 @@ impl Core {
                 target.enabled = saved.enabled;
                 if !saved.enabled {
                     let _ = self.voice.cancel();
+                    self.voice.stop_tts();
+                } else if !saved.tts_replies {
+                    self.voice.stop_tts();
                 }
             }
             _ => {
@@ -195,6 +198,9 @@ impl Core {
         let saved = self.store.save_voice_config(&config)?;
         if !saved.enabled {
             let _ = self.voice.cancel();
+            self.voice.stop_tts();
+        } else if !saved.tts_replies {
+            self.voice.stop_tts();
         }
         Ok(saved)
     }

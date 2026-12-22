@@ -97,12 +97,15 @@ pub(super) fn configure_hotkey(
     push_to_talk: bool,
 ) -> Result<DesktopVoiceHotkeyResult, String> {
     let trimmed = hotkey.trim();
-    let mut guard = inner.lock().map_err(|_| UNAVAILABLE.to_owned())?;
-    if let Some(previous) = guard.hotkey_shortcut.take() {
-        let _ = app.global_shortcut().unregister(previous);
-    }
 
     if trimmed.is_empty() {
+        let previous = {
+            let mut guard = inner.lock().map_err(|_| UNAVAILABLE.to_owned())?;
+            guard.hotkey_shortcut.take()
+        };
+        if let Some(prev) = previous {
+            let _ = app.global_shortcut().unregister(prev);
+        }
         return Ok(DesktopVoiceHotkeyResult {
             registered: false,
             hotkey: String::new(),
@@ -120,6 +123,7 @@ pub(super) fn configure_hotkey(
         });
     }
 
+    // Validate the new shortcut BEFORE unregistering any existing shortcut.
     let shortcut = match parse_voice_hotkey_shortcut(trimmed) {
         Ok(shortcut) => shortcut,
         Err(message) => {
@@ -131,6 +135,15 @@ pub(super) fn configure_hotkey(
             });
         }
     };
+
+    // Release mutex before calling OS global_shortcut APIs.
+    let previous = {
+        let mut guard = inner.lock().map_err(|_| UNAVAILABLE.to_owned())?;
+        guard.hotkey_shortcut.take()
+    };
+    if let Some(prev) = previous {
+        let _ = app.global_shortcut().unregister(prev);
+    }
 
     let result = app
         .global_shortcut()
@@ -150,7 +163,9 @@ pub(super) fn configure_hotkey(
 
     match result {
         Ok(()) => {
-            guard.hotkey_shortcut = Some(shortcut);
+            if let Ok(mut guard) = inner.lock() {
+                guard.hotkey_shortcut = Some(shortcut);
+            }
             Ok(DesktopVoiceHotkeyResult {
                 registered: true,
                 hotkey: trimmed.to_owned(),
@@ -170,9 +185,11 @@ pub(super) fn configure_hotkey(
 }
 
 pub(super) fn unregister_hotkey(inner: &std::sync::Mutex<VoiceRuntimeState>, app: &AppHandle) {
-    if let Ok(mut guard) = inner.lock()
-        && let Some(shortcut) = guard.hotkey_shortcut.take()
-    {
+    let previous = inner
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.hotkey_shortcut.take());
+    if let Some(shortcut) = previous {
         let _ = app.global_shortcut().unregister(shortcut);
     }
 }

@@ -78,7 +78,7 @@ pub(super) async fn voice_stop(
         serde_json::from_slice(&body)
             .map_err(|err| CoreError::Invalid(format!("Invalid voice stop request: {err}")))?
     };
-    Ok(Json(state.core.stop_voice_with_options(req)))
+    Ok(Json(state.core.stop_voice_with_options_async(req).await))
 }
 
 #[cfg(test)]

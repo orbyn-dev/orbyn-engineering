@@ -226,13 +226,22 @@ describe("useVoiceStore", () => {
     useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
 
     let capturedCallback: ((event: unknown) => void) | undefined;
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "voice_start") {
+        return { session_id: "vs-6", listening: true, engine: "os_native" };
+      }
+      if (command === "voice_stop" || command === "voice_cancel") {
+        return { stopped: true, session_id: "vs-6" };
+      }
+      return 7;
+    });
     (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
       transformCallback: (cb: (event: unknown) => void) => {
         capturedCallback = cb;
         return 7;
       },
       unregisterCallback: vi.fn(),
-      invoke: vi.fn().mockResolvedValue(7),
+      invoke,
     };
 
     const stopStream = useVoiceStore.getState().subscribeStream();
@@ -254,7 +263,8 @@ describe("useVoiceStore", () => {
     expect(useVoiceStore.getState().vadActive).toBe(true);
 
     await useVoiceStore.getState().togglePill();
-    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith("voice_cancel", undefined);
+    expect(stopSpy).not.toHaveBeenCalled();
     expect(useVoiceStore.getState().paused).toBe(true);
     expect(useVoiceStore.getState().phase).toBe("idle");
 
@@ -411,12 +421,11 @@ describe("useVoiceStore", () => {
     await useVoiceStore.getState().stopListening({ send: false });
     expect(invoke).toHaveBeenCalledWith("voice_cancel", undefined);
 
-    // Native failure falls back cleanly to HTTP start + stop({ cancel: true }).
-    invoke.mockRejectedValueOnce(new Error("native unavailable"));
-    expect(await useVoiceStore.getState().startListening("t-own")).toBe(true);
-    expect(httpStart).toHaveBeenCalledTimes(1);
-    await useVoiceStore.getState().stopListening({ send: false });
-    expect(httpStop).toHaveBeenCalledWith({ cancel: true });
+    // Native start error must surface cleanly and NOT fall back to HTTP orbynd capture.
+    invoke.mockRejectedValueOnce(new Error("Speech Recognition permission denied."));
+    expect(await useVoiceStore.getState().startListening("t-own")).toBe(false);
+    expect(httpStart).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().error).toBe("Speech Recognition permission denied.");
   });
 
   it("ignores mismatched activeSessionId events and surfaces transcript runtime errors", () => {

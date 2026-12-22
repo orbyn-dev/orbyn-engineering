@@ -106,6 +106,9 @@ export function reduceTranscriptEvent(
   if (state.activeSessionId && incomingSessionId && incomingSessionId !== state.activeSessionId) {
     return state;
   }
+  if (!state.activeSessionId && state.phase === "idle" && incomingSessionId) {
+    return state;
+  }
 
   const rawError =
     (typeof event.error === "string" && event.error.trim()) ||

@@ -108,7 +108,18 @@ pub(super) fn availability_error(locale: &str) -> Option<String> {
         );
     }
 
-    let c_locale = CString::new(locale).ok()?;
+    let c_locale = match CString::new(locale) {
+        Ok(val) => val,
+        Err(_) => {
+            return Some(
+                VoiceError::RuntimeUnavailable {
+                    engine: VoiceEngineKind::OsNative.to_string(),
+                    detail: format!("invalid locale '{locale}' contains an interior NUL byte"),
+                }
+                .to_string(),
+            );
+        }
+    };
     let mut err_buf = [0 as c_char; ERR_BUF_LEN];
     // SAFETY: `c_locale` is NUL-terminated and `err_buf` has `ERR_BUF_LEN` writable bytes.
     let code = unsafe {

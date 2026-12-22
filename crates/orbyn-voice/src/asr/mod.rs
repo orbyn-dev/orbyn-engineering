@@ -68,7 +68,7 @@ pub fn resolve_voice_engine_with_probes(
                 engine: VoiceEngineKind::BuiltinSherpa,
                 source: VoiceEngineSource::NeedsSetup,
                 ready: false,
-                error: sherpa_error,
+                error: combine_probe_errors(sherpa_error, os_native_error),
             }
         }
         VoiceEngineKind::OsNative => {
@@ -92,9 +92,18 @@ pub fn resolve_voice_engine_with_probes(
                 engine: VoiceEngineKind::OsNative,
                 source: VoiceEngineSource::NeedsSetup,
                 ready: false,
-                error: os_native_error,
+                error: combine_probe_errors(os_native_error, sherpa_error),
             }
         }
+    }
+}
+
+fn combine_probe_errors(primary: Option<String>, fallback: Option<String>) -> Option<String> {
+    match (primary, fallback) {
+        (Some(p), Some(f)) if !f.is_empty() && f != p => Some(format!("{p} (Fallback: {f})")),
+        (Some(p), _) => Some(p),
+        (None, Some(f)) => Some(f),
+        (None, None) => None,
     }
 }
 
@@ -115,7 +124,7 @@ pub fn resolve_voice_engine(
             Ok(backend) => backend.availability_error(locale),
             Err(err) => Some(err.to_string()),
         };
-    let os_native_error = OsNativeBackend::new().availability_error();
+    let os_native_error = OsNativeBackend::new().availability_error_for_locale(locale);
     resolve_voice_engine_with_probes(configured, sherpa_error, os_native_error)
 }
 
@@ -401,6 +410,8 @@ mod tests {
         assert_eq!(needs_setup.engine, VoiceEngineKind::BuiltinSherpa);
         assert_eq!(needs_setup.source, VoiceEngineSource::NeedsSetup);
         assert!(!needs_setup.ready);
-        assert_eq!(needs_setup.error.as_deref(), Some("missing sherpa model"));
+        let combined = needs_setup.error.as_deref().unwrap();
+        assert!(combined.contains("missing sherpa model"));
+        assert!(combined.contains("speech denied"));
     }
 }

@@ -31,6 +31,11 @@ static void orbyn_write_err(char *err_buf, size_t err_len, NSString *message) {
     err_buf[len] = '\0';
 }
 
+static bool orbyn_has_speech_usage_description(void) {
+    id value = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSSpeechRecognitionUsageDescription"];
+    return [value isKindOfClass:[NSString class]] && [(NSString *)value length] > 0;
+}
+
 static NSLocale *orbyn_resolve_locale(const char *locale_utf8) {
     if (locale_utf8 != NULL && locale_utf8[0] != '\0') {
         NSString *identifier = [NSString stringWithUTF8String:locale_utf8];
@@ -142,6 +147,14 @@ static SFSpeechRecognizerAuthorizationStatus orbyn_ensure_authorization(void) {
 
 int32_t orbyn_macos_speech_availability(const char *locale_utf8, char *err_buf, size_t err_len) {
     @autoreleasepool {
+        if (!orbyn_has_speech_usage_description()) {
+            orbyn_write_err(
+                err_buf,
+                err_len,
+                @"macOS Speech Recognition requires running inside the signed Orbyn Engineering.app bundle."
+            );
+            return 5;
+        }
         SFSpeechRecognizerAuthorizationStatus auth = [SFSpeechRecognizer authorizationStatus];
         if (auth == SFSpeechRecognizerAuthorizationStatusDenied) {
             orbyn_write_err(
@@ -200,6 +213,14 @@ void *orbyn_macos_speech_start(
             orbyn_write_err(err_buf, err_len, @"Speech callback must not be null.");
             return NULL;
         }
+        if (!orbyn_has_speech_usage_description()) {
+            orbyn_write_err(
+                err_buf,
+                err_len,
+                @"macOS Speech Recognition requires running inside the signed Orbyn Engineering.app bundle."
+            );
+            return NULL;
+        }
 
         SFSpeechRecognizerAuthorizationStatus auth = orbyn_ensure_authorization();
         if (auth != SFSpeechRecognizerAuthorizationStatusAuthorized) {
@@ -248,17 +269,19 @@ void *orbyn_macos_speech_start(
             recognitionTaskWithRequest:request
                          resultHandler:^(SFSpeechRecognitionResult * _Nullable result,
                                          NSError * _Nullable error) {
-                             if (result != nil) {
-                                 NSString *text = result.bestTranscription.formattedString ?: @"";
-                                 if (result.isFinal) {
-                                     [session emitKind:ORBYN_SPEECH_EVENT_FINAL text:text];
-                                 } else {
-                                     [session emitKind:ORBYN_SPEECH_EVENT_PARTIAL text:text];
+                             @autoreleasepool {
+                                 if (result != nil) {
+                                     NSString *text = result.bestTranscription.formattedString ?: @"";
+                                     if (result.isFinal) {
+                                         [session emitKind:ORBYN_SPEECH_EVENT_FINAL text:text];
+                                     } else {
+                                         [session emitKind:ORBYN_SPEECH_EVENT_PARTIAL text:text];
+                                     }
                                  }
-                             }
-                             if (error != nil) {
-                                 NSString *msg = error.localizedDescription ?: @"Speech recognition failed.";
-                                 [session emitKind:ORBYN_SPEECH_EVENT_ERROR text:msg];
+                                 if (error != nil) {
+                                     NSString *msg = error.localizedDescription ?: @"Speech recognition failed.";
+                                     [session emitKind:ORBYN_SPEECH_EVENT_ERROR text:msg];
+                                 }
                              }
                          }];
 
@@ -274,7 +297,7 @@ void *orbyn_macos_speech_start(
 }
 
 bool orbyn_macos_speech_push_pcm16(void *handle, const int16_t *samples, size_t count) {
-    if (handle == NULL || samples == NULL || count == 0) {
+    if (handle == NULL || samples == NULL || count == 0 || count > UINT32_MAX) {
         return false;
     }
     @autoreleasepool {

@@ -9,7 +9,8 @@ mod worker;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use orbyn_voice::{ModelDirResolver, VoiceEngineKind, VoiceModelManifest, resolve_voice_engine};
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,8 @@ use tauri_plugin_global_shortcut::Shortcut;
 
 pub use self::hotkey::DesktopVoiceHotkeyResult;
 use self::worker::{WorkerParams, run_voice_worker};
+
+const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_millis(3500);
 
 /// Tauri event emitted for streaming voice VAD updates, partial transcripts, final transcripts, and errors.
 pub const EVENT_VOICE_TRANSCRIPT: &str = "orbyn://voice-transcript";
@@ -62,6 +65,7 @@ pub struct DesktopVoiceStartResult {
 pub struct DesktopVoiceStopResult {
     pub stopped: bool,
     pub session_id: Option<String>,
+    pub last_transcript: Option<String>,
 }
 
 /// Model pack descriptor returned by `voice_list_models`.
@@ -91,10 +95,13 @@ pub struct DesktopVoiceTranscriptEvent {
 pub(super) struct VoiceRuntimeState {
     session_id: Option<String>,
     listening: bool,
-    engine: VoiceEngineKind,
+    configured_engine: VoiceEngineKind,
+    active_engine: VoiceEngineKind,
+    last_transcript: Option<String>,
     last_error: Option<String>,
     finish_flag: Option<Arc<AtomicBool>>,
     cancel_flag: Option<Arc<AtomicBool>>,
+    done_signal: Option<Arc<(Mutex<bool>, Condvar)>>,
     hotkey_shortcut: Option<Shortcut>,
 }
 
@@ -103,12 +110,23 @@ impl Default for VoiceRuntimeState {
         Self {
             session_id: None,
             listening: false,
-            engine: VoiceEngineKind::BuiltinSherpa,
+            configured_engine: VoiceEngineKind::BuiltinSherpa,
+            active_engine: VoiceEngineKind::BuiltinSherpa,
+            last_transcript: None,
             last_error: None,
             finish_flag: None,
             cancel_flag: None,
+            done_signal: None,
             hotkey_shortcut: None,
         }
+    }
+}
+
+fn wake_done_signal(signal: &(Mutex<bool>, Condvar)) {
+    let (lock, cvar) = signal;
+    if let Ok(mut done) = lock.lock() {
+        *done = true;
+        cvar.notify_all();
     }
 }
 
@@ -129,42 +147,93 @@ impl Default for DesktopVoiceState {
 
 impl DesktopVoiceState {
     /// Begins a new session, cancelling any previously active session first.
+    /// Keeps `configured_engine` intact when a fallback engine is active.
     pub fn begin_session(
         &self,
-        engine: VoiceEngineKind,
+        configured_engine: VoiceEngineKind,
+        active_engine: VoiceEngineKind,
     ) -> Result<(String, Arc<AtomicBool>, Arc<AtomicBool>), String> {
         let seq = self.next_session_seq.fetch_add(1, Ordering::SeqCst);
         let session_id = format!("voice-desktop-{seq}");
         let finish_flag = Arc::new(AtomicBool::new(false));
         let cancel_flag = Arc::new(AtomicBool::new(false));
+        let done_signal = Arc::new((Mutex::new(false), Condvar::new()));
 
         let mut guard = self.inner.lock().map_err(|_| UNAVAILABLE.to_owned())?;
         if let Some(previous_cancel) = guard.cancel_flag.take() {
             previous_cancel.store(true, Ordering::SeqCst);
         }
+        if let Some(previous_done) = guard.done_signal.take() {
+            wake_done_signal(&previous_done);
+        }
         guard.finish_flag = Some(Arc::clone(&finish_flag));
         guard.cancel_flag = Some(Arc::clone(&cancel_flag));
+        guard.done_signal = Some(done_signal);
         guard.session_id = Some(session_id.clone());
         guard.listening = true;
-        guard.engine = engine;
+        guard.configured_engine = configured_engine;
+        guard.active_engine = active_engine;
+        guard.last_transcript = None;
         guard.last_error = None;
 
         Ok((session_id, finish_flag, cancel_flag))
     }
 
-    /// Requests graceful finalization of any active session (`stream.finish()` -> final transcript).
-    pub fn stop_session(&self) -> Result<DesktopVoiceStopResult, String> {
-        let mut guard = self.inner.lock().map_err(|_| UNAVAILABLE.to_owned())?;
-        let was_listening = guard.listening;
-        let session_id = guard.session_id.clone();
-        if let Some(finish) = guard.finish_flag.take() {
-            finish.store(true, Ordering::SeqCst);
+    /// Requests graceful finalization of any active session (`stream.finish()` -> final transcript),
+    /// optionally waiting up to `timeout` for the worker to flush `Final`.
+    pub fn stop_session_wait(&self, timeout: Duration) -> Result<DesktopVoiceStopResult, String> {
+        let (was_listening, session_id, done_signal) = {
+            let mut guard = self.inner.lock().map_err(|_| UNAVAILABLE.to_owned())?;
+            let was_listening = guard.listening;
+            let session_id = guard.session_id.clone();
+            if let Some(finish) = guard.finish_flag.take() {
+                finish.store(true, Ordering::SeqCst);
+            }
+            guard.listening = false;
+            (was_listening, session_id, guard.done_signal.clone())
+        };
+
+        if was_listening
+            && !timeout.is_zero()
+            && let Some(signal) = done_signal
+        {
+            let (lock, cvar) = &*signal;
+            let deadline = Instant::now() + timeout;
+            if let Ok(mut done) = lock.lock() {
+                while !*done {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    match cvar.wait_timeout(done, remaining) {
+                        Ok((guard, wait_res)) => {
+                            done = guard;
+                            if wait_res.timed_out() {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
         }
-        guard.listening = false;
+
+        let last_transcript = self
+            .inner
+            .lock()
+            .ok()
+            .and_then(|guard| guard.last_transcript.clone());
+
         Ok(DesktopVoiceStopResult {
             stopped: was_listening,
             session_id,
+            last_transcript,
         })
+    }
+
+    /// Requests graceful finalization without blocking (for unit tests).
+    pub fn stop_session(&self) -> Result<DesktopVoiceStopResult, String> {
+        self.stop_session_wait(Duration::ZERO)
     }
 
     /// Aborts any active session without emitting a final transcript.
@@ -176,10 +245,14 @@ impl DesktopVoiceState {
         if let Some(cancel) = guard.cancel_flag.take() {
             cancel.store(true, Ordering::SeqCst);
         }
+        if let Some(done) = guard.done_signal.take() {
+            wake_done_signal(&done);
+        }
         guard.listening = false;
         Ok(DesktopVoiceStopResult {
             stopped: was_listening,
             session_id,
+            last_transcript: None,
         })
     }
 
@@ -187,6 +260,7 @@ impl DesktopVoiceState {
     pub(super) fn finish_session(
         inner: &Mutex<VoiceRuntimeState>,
         session_id: &str,
+        final_transcript: Option<String>,
         error: Option<String>,
     ) {
         if let Ok(mut guard) = inner.lock()
@@ -195,8 +269,14 @@ impl DesktopVoiceState {
             guard.listening = false;
             guard.finish_flag = None;
             guard.cancel_flag = None;
+            if final_transcript.is_some() {
+                guard.last_transcript = final_transcript;
+            }
             if error.is_some() {
                 guard.last_error = error;
+            }
+            if let Some(done) = guard.done_signal.take() {
+                wake_done_signal(&done);
             }
         }
     }
@@ -205,7 +285,11 @@ impl DesktopVoiceState {
     pub fn status(&self, resource_dir: Option<&Path>) -> Result<DesktopVoiceStatus, String> {
         let (listening, configured_engine, last_error) = {
             let guard = self.inner.lock().map_err(|_| UNAVAILABLE.to_owned())?;
-            (guard.listening, guard.engine, guard.last_error.clone())
+            (
+                guard.listening,
+                guard.configured_engine,
+                guard.last_error.clone(),
+            )
         };
 
         let resolver = build_resolver(None, resource_dir);
@@ -360,7 +444,7 @@ pub fn voice_start(
     }
 
     let engine = resolution.engine;
-    let (session_id, finish_flag, cancel_flag) = state.begin_session(engine)?;
+    let (session_id, finish_flag, cancel_flag) = state.begin_session(requested_engine, engine)?;
     let inner = Arc::clone(&state.inner);
     let worker_session_id = session_id.clone();
 
@@ -382,7 +466,7 @@ pub fn voice_start(
             });
         })
     {
-        DesktopVoiceState::finish_session(&state.inner, &session_id, Some(err.to_string()));
+        DesktopVoiceState::finish_session(&state.inner, &session_id, None, Some(err.to_string()));
         return Err(format!("Failed to start voice session thread: {err}"));
     }
 
@@ -394,12 +478,17 @@ pub fn voice_start(
 }
 
 #[tauri::command]
-pub fn voice_stop(
+pub async fn voice_stop(
     window: WebviewWindow,
-    state: State<'_, DesktopVoiceState>,
+    app: AppHandle,
 ) -> Result<DesktopVoiceStopResult, String> {
     require_caller(&window)?;
-    state.stop_session()
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<DesktopVoiceState>()
+            .stop_session_wait(GRACEFUL_STOP_TIMEOUT)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -434,92 +523,4 @@ pub fn voice_list_models(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fake_recognizer_is_never_ready_for_desktop_capture() {
-        assert!(desktop_stream_error(VoiceEngineKind::Fake).is_some());
-    }
-
-    #[test]
-    fn desktop_voice_state_separates_graceful_stop_and_cancel() {
-        let state = DesktopVoiceState::default();
-
-        // Stopping when idle is idempotent and reports stopped = false.
-        let idle_stop = state.stop_session().expect("idle stop");
-        assert!(!idle_stop.stopped);
-        assert_eq!(idle_stop.session_id, None);
-
-        // Starting a session sets listening = true and creates finish + cancel flags.
-        let (session_1, finish_1, cancel_1) = state
-            .begin_session(VoiceEngineKind::BuiltinSherpa)
-            .expect("begin session 1");
-        assert!(!finish_1.load(Ordering::SeqCst));
-        assert!(!cancel_1.load(Ordering::SeqCst));
-        let status_1 = state.status(None).expect("status while listening");
-        assert!(status_1.listening);
-
-        // Starting a second session cancels the first session cleanly.
-        let (session_2, finish_2, cancel_2) = state
-            .begin_session(VoiceEngineKind::OsNative)
-            .expect("begin session 2");
-        assert_ne!(session_1, session_2);
-        assert!(cancel_1.load(Ordering::SeqCst));
-        assert!(!finish_2.load(Ordering::SeqCst));
-        assert!(!cancel_2.load(Ordering::SeqCst));
-
-        // Graceful stop sets finish_flag (not cancel_flag) and flips listening = false.
-        let stop_1 = state.stop_session().expect("stop active session");
-        assert!(stop_1.stopped);
-        assert_eq!(stop_1.session_id.as_deref(), Some(session_2.as_str()));
-        assert!(finish_2.load(Ordering::SeqCst));
-        assert!(!cancel_2.load(Ordering::SeqCst));
-
-        // Explicit cancel sets cancel_flag.
-        let (session_3, finish_3, cancel_3) = state
-            .begin_session(VoiceEngineKind::OsNative)
-            .expect("begin session 3");
-        let cancel_res = state.cancel_session().expect("cancel active session");
-        assert!(cancel_res.stopped);
-        assert_eq!(cancel_res.session_id.as_deref(), Some(session_3.as_str()));
-        assert!(!finish_3.load(Ordering::SeqCst));
-        assert!(cancel_3.load(Ordering::SeqCst));
-
-        // A second cancel is idempotent and reports stopped = false.
-        let cancel_2nd = state.cancel_session().expect("second cancel");
-        assert!(!cancel_2nd.stopped);
-        assert_eq!(cancel_2nd.session_id.as_deref(), Some(session_3.as_str()));
-
-        let status_after = state.status(None).expect("status after cancel");
-        assert!(!status_after.listening);
-    }
-
-    #[test]
-    fn embedded_manifest_lists_expected_model_packs() {
-        let packs = list_model_packs(None).expect("list embedded model packs");
-        assert_eq!(packs.len(), 3);
-
-        let vad = packs
-            .iter()
-            .find(|pack| pack.id == "silero-vad-v5")
-            .expect("silero-vad-v5 pack");
-        assert!(vad.required);
-        assert!(vad.approx_bytes > 0);
-        assert!(!vad.description.is_empty());
-
-        let sherpa_en = packs
-            .iter()
-            .find(|pack| pack.id == "sherpa-zipformer-en-int8")
-            .expect("sherpa-zipformer-en-int8 pack");
-        assert!(sherpa_en.required);
-        assert!(sherpa_en.approx_bytes > 0);
-
-        let bilingual = packs
-            .iter()
-            .find(|pack| pack.id == "sherpa-zipformer-bilingual-zh-en-int8")
-            .expect("sherpa-zipformer-bilingual-zh-en-int8 pack");
-        assert!(!bilingual.required);
-        assert!(bilingual.approx_bytes > 0);
-    }
-}
+mod tests;
