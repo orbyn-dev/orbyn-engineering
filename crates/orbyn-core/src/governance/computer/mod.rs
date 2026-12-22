@@ -6,8 +6,6 @@ mod backend;
 mod browser_stderr;
 pub mod cdp;
 pub mod desktop;
-mod draw;
-mod feedback;
 pub mod instant;
 pub mod native;
 mod native_parse;

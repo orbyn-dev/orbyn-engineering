@@ -68,6 +68,11 @@ pub fn encode_bgra_jpeg(
     stride_bytes: usize,
     quality: u8,
 ) -> Result<Vec<u8>, ComputerError> {
+    if width == 0 || height == 0 {
+        return Err(ComputerError::ImageError(
+            "image dimensions must be non-zero".to_string(),
+        ));
+    }
     let w = usize::try_from(width)
         .map_err(|_| ComputerError::ImageError("image width overflow".to_string()))?;
     let h = usize::try_from(height)
@@ -84,7 +89,7 @@ pub fn encode_bgra_jpeg(
         .checked_sub(1)
         .and_then(|rows| rows.checked_mul(stride_bytes))
         .and_then(|prefix| prefix.checked_add(row_bytes))
-        .unwrap_or(0);
+        .ok_or_else(|| ComputerError::ImageError("BGRA buffer size overflow".to_string()))?;
     if bgra.len() < required {
         return Err(ComputerError::ImageError(format!(
             "BGRA buffer too small: got {}, expected at least {required}",
@@ -163,5 +168,12 @@ mod tests {
 
         let err = encode_bgra_jpeg(&bgra, 4, 4, 8, DEFAULT_JPEG_QUALITY).unwrap_err();
         assert!(matches!(err, ComputerError::ImageError(_)));
+
+        let zero_h = encode_bgra_jpeg(&bgra, 4, 0, stride, DEFAULT_JPEG_QUALITY).unwrap_err();
+        assert!(matches!(zero_h, ComputerError::ImageError(_)));
+
+        let overflow =
+            encode_bgra_jpeg(&bgra, 4, u32::MAX, usize::MAX / 2, DEFAULT_JPEG_QUALITY).unwrap_err();
+        assert!(matches!(overflow, ComputerError::ImageError(_)));
     }
 }

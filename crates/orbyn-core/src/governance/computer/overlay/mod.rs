@@ -1,4 +1,7 @@
-//! Overlay landmark derivation and command validation.
+//! Overlay landmark derivation, command validation, Guide-Only draw, and pre-click visual feedback.
+
+pub(super) mod draw;
+pub(super) mod feedback;
 
 use std::sync::Arc;
 use std::time::Duration;

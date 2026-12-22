@@ -24,15 +24,16 @@ pub const THUMB_WIDTH: usize = 32;
 /// Height of the downsampled luma thumbnail used for fast change detection.
 pub const THUMB_HEIGHT: usize = 18;
 
-const EXCLUDED_APP_MARKERS: &[&str] = &[
-    // Orbyn's own overlays & application
+const ORBYN_APP_MARKERS: &[&str] = &[
     "com.orbyn.",
     "com.kinqsradio.orbyn",
     "orbyn.engineering",
     "orbyn engineering",
     "orbyn-engineering",
     "orbyn computer overlay",
-    // Protected password managers, keychains, and OS auth dialogs
+];
+
+const PROTECTED_APP_MARKERS: &[&str] = &[
     "com.apple.keychainaccess",
     "keychainaccess",
     "keychain access",
@@ -275,6 +276,7 @@ struct FrameRingInner {
     capacity: usize,
     frames: VecDeque<CapturedFrame>,
     gate: FrameGate,
+    gate_epoch: u64,
     next_seq: u64,
     stats: StreamStats,
 }
@@ -292,6 +294,7 @@ impl FrameRing {
                 capacity: capacity.max(1),
                 frames: VecDeque::with_capacity(capacity.max(1)),
                 gate: FrameGate::new(change_threshold),
+                gate_epoch: 0,
                 next_seq: 1,
                 stats: StreamStats::default(),
             })),
@@ -316,6 +319,7 @@ impl FrameRing {
         }
         let seq = inner.next_seq;
         inner.next_seq = inner.next_seq.saturating_add(1);
+        inner.gate_epoch = inner.gate_epoch.saturating_add(1);
         frame.seq = seq;
         if inner.frames.len() >= inner.capacity {
             inner.frames.pop_front();
@@ -338,7 +342,7 @@ impl FrameRing {
     where
         F: FnOnce(u64, Vec<u8>) -> Result<CapturedFrame, ComputerError>,
     {
-        let seq = {
+        let (assigned_seq, my_epoch, prev_thumb) = {
             let mut inner = self.lock();
             inner.stats.frames_seen = inner.stats.frames_seen.saturating_add(1);
             let prev_thumb = inner.gate.last_thumb.clone();
@@ -349,10 +353,11 @@ impl FrameRing {
                 return Ok(None);
             }
             let seq = inner.next_seq;
-            (seq, prev_thumb)
+            inner.next_seq = inner.next_seq.saturating_add(1);
+            inner.gate_epoch = inner.gate_epoch.saturating_add(1);
+            (seq, inner.gate_epoch, prev_thumb)
         };
 
-        let (assigned_seq, prev_thumb) = seq;
         let built = match build(assigned_seq, thumb_luma) {
             Ok(mut frame) => {
                 frame.seq = assigned_seq;
@@ -360,22 +365,22 @@ impl FrameRing {
             }
             Err(err) => {
                 let mut inner = self.lock();
-                inner.gate.last_thumb = prev_thumb;
+                // Roll back `last_thumb` only if no newer frame or `clear()` advanced the gate.
+                if inner.gate_epoch == my_epoch {
+                    inner.gate.last_thumb = prev_thumb;
+                }
                 return Err(err);
             }
         };
 
         let mut inner = self.lock();
-        if inner.next_seq <= assigned_seq {
-            inner.next_seq = assigned_seq.saturating_add(1);
-        }
         if inner.frames.len() >= inner.capacity {
             inner.frames.pop_front();
             inner.stats.frames_evicted = inner.stats.frames_evicted.saturating_add(1);
         }
         inner.frames.push_back(built.clone());
         inner.stats.frames_accepted = inner.stats.frames_accepted.saturating_add(1);
-        inner.stats.latest_seq = assigned_seq;
+        inner.stats.latest_seq = inner.stats.latest_seq.max(assigned_seq);
         inner.stats.buffered = inner.frames.len();
         Ok(Some(built))
     }
@@ -399,6 +404,7 @@ impl FrameRing {
         let mut inner = self.lock();
         inner.frames.clear();
         inner.gate.reset();
+        inner.gate_epoch = inner.gate_epoch.saturating_add(1);
         inner.stats.buffered = 0;
     }
 
@@ -408,7 +414,7 @@ impl FrameRing {
     }
 }
 
-fn matches_excluded_marker(value: &str) -> bool {
+fn matches_markers(value: &str, markers: &[&str], match_passwords_leaf: bool) -> bool {
     let lower = value
         .trim()
         .trim_end_matches(['/', '\\'])
@@ -424,16 +430,26 @@ fn matches_excluded_marker(value: &str) -> bool {
         .next()
         .unwrap_or(trimmed_compact)
         .trim_end_matches(".app");
-    leaf == "passwords"
-        || EXCLUDED_APP_MARKERS
+    (match_passwords_leaf && leaf == "passwords")
+        || markers
             .iter()
             .any(|m| lower.contains(m) || trimmed_compact.contains(m) || leaf == *m)
+}
+
+/// Returns `true` when an app is a protected password manager, keychain, or OS auth dialog
+/// whose frames must never be captured (used both for `SCContentFilter` exclusion and for
+/// fail-closed frame drops when frontmost).
+pub fn is_protected_stream_app(bundle_id: Option<&str>, app_name: Option<&str>) -> bool {
+    bundle_id.is_some_and(|v| matches_markers(v, PROTECTED_APP_MARKERS, true))
+        || app_name.is_some_and(|v| matches_markers(v, PROTECTED_APP_MARKERS, true))
 }
 
 /// Returns `true` when a running application must be excluded from continuous screen capture
 /// (Orbyn Engineering overlays plus all protected password, keychain, and authentication apps).
 pub fn is_excluded_stream_app(bundle_id: Option<&str>, app_name: Option<&str>) -> bool {
-    bundle_id.is_some_and(matches_excluded_marker) || app_name.is_some_and(matches_excluded_marker)
+    is_protected_stream_app(bundle_id, app_name)
+        || bundle_id.is_some_and(|v| matches_markers(v, ORBYN_APP_MARKERS, false))
+        || app_name.is_some_and(|v| matches_markers(v, ORBYN_APP_MARKERS, false))
 }
 
 /// Returns `true` when a window title belongs to an Orbyn click-through overlay window.

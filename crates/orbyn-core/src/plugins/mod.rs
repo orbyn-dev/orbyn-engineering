@@ -60,7 +60,7 @@ impl Core {
                 let saved = self.store.save_computer_use_config(&next)?;
                 target.enabled = saved.enabled;
                 if !saved.enabled || saved.mode == ComputerMode::Off {
-                    self.computer.stop_stream_sync();
+                    self.stop_computer_stream_nonblocking();
                 }
                 self.shell.set_overlay_mode(saved.mode);
                 self.engines.end_warm();
@@ -97,11 +97,22 @@ impl Core {
         self.store.computer_use_config()
     }
 
+    /// Offloads `stop_stream_sync()` onto a blocking thread when running inside Tokio so
+    /// native `SCStream::stop_capture()` never blocks an async worker thread.
+    fn stop_computer_stream_nonblocking(&self) {
+        let computer = std::sync::Arc::clone(&self.computer);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn_blocking(move || computer.stop_stream_sync());
+        } else {
+            computer.stop_stream_sync();
+        }
+    }
+
     /// Normalizes and persists the Computer Use configuration without touching voice state.
     pub fn set_computer_use_config(&self, config: ComputerUseConfig) -> Result<ComputerUseConfig> {
         let saved = self.store.save_computer_use_config(&config)?;
         if !saved.enabled || saved.mode == ComputerMode::Off {
-            self.computer.stop_stream_sync();
+            self.stop_computer_stream_nonblocking();
         }
         self.shell.set_overlay_mode(saved.mode);
         self.engines.end_warm();

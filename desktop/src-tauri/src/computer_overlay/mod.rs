@@ -44,19 +44,27 @@ impl DesktopDrawingOverlay {
         command: DesktopOverlayCommand,
         display: Option<OverlayDisplayBounds>,
     ) -> Result<OverlayStateSnapshot, &'static str> {
+        let resolved_display = if matches!(command, DesktopOverlayCommand::Clear) {
+            None
+        } else {
+            Some(window::resolve_target_monitor_for_app(
+                app, &command, display,
+            ))
+        };
         let (action, snapshot) = {
             let mut model = self.model.lock().map_err(|_| UNAVAILABLE)?;
-            model.apply(command.clone())?
+            model.apply_on_display(command.clone(), resolved_display)?
         };
         match action {
-            OverlayAction::ShowAndEmit => {
+            OverlayAction::ShowAndEmit { switched_monitor } => {
                 window::show_and_emit(
                     app,
                     OverlayCommandEvent {
                         mode: snapshot.mode,
                         command,
-                        display,
+                        display: resolved_display,
                     },
+                    switched_monitor,
                 );
             }
             OverlayAction::HideAndEmit => {

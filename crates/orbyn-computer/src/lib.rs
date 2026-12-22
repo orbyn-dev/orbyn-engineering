@@ -15,7 +15,7 @@ pub mod windows;
 pub use fake::{FakeDesktopDriver, FakeState, RecordedAction};
 pub use stream::{
     CapturedFrame, FrameGate, FrameRing, StreamConfig, StreamStats, is_excluded_overlay_window,
-    is_excluded_stream_app,
+    is_excluded_stream_app, is_protected_stream_app,
 };
 pub use types::{
     AxAction, AxElement, AxTreeSnapshot, ComputerError, KeyAction, KeyModifier, NativeApp,

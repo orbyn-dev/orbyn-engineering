@@ -10,7 +10,6 @@ use orbyn_computer::{
 use serde_json::{Value, json};
 
 use super::ResolvedTarget;
-use super::feedback;
 pub use super::native_parse::{
     app_to_json, map_error, observation_to_json, permissions_to_contract,
 };
@@ -18,6 +17,7 @@ use super::native_parse::{
     opt_str, opt_u64, parse_ax_action, parse_key_action, parse_observe_options,
     parse_pointer_action, pointer_needs_target_grounding,
 };
+use super::overlay::feedback;
 pub use super::overlay::validate_overlay_command;
 use super::resolver::{self, VisionGrounder};
 use crate::error::{CoreError, Result};

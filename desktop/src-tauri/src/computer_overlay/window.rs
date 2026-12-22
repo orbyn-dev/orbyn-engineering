@@ -176,9 +176,22 @@ fn ensure_overlay_window(
     Ok(window)
 }
 
+/// Resolves the target monitor bounds from Tauri's live display list (or explicit override).
+pub fn resolve_target_monitor_for_app(
+    app: &AppHandle,
+    command: &DesktopOverlayCommand,
+    explicit: Option<OverlayDisplayBounds>,
+) -> OverlayDisplayBounds {
+    let primary = primary_monitor_bounds(app);
+    let monitors = available_monitor_bounds(app);
+    select_target_monitor(command, explicit, &monitors, primary)
+}
+
 fn sync_window_bounds(window: &WebviewWindow, bounds: OverlayDisplayBounds) {
-    let _ = window.set_position(LogicalPosition::new(bounds.x, bounds.y));
+    // Set size BEFORE position so macOS/tao's `setFrameTopLeftPoint` computes AppKit's
+    // bottom-left frame origin using the target monitor's height, not the previous height.
     let _ = window.set_size(LogicalSize::new(bounds.width, bounds.height));
+    let _ = window.set_position(LogicalPosition::new(bounds.x, bounds.y));
 }
 
 fn emit_overlay_event(app: &AppHandle, event: &OverlayCommandEvent) {
@@ -188,18 +201,27 @@ fn emit_overlay_event(app: &AppHandle, event: &OverlayCommandEvent) {
 
 /// Ensures the transparent click-through overlay window spans the target display
 /// (without stealing focus) and emits `OVERLAY_COMMAND_EVENT` with monitor-local coordinates.
-pub fn show_and_emit(app: &AppHandle, event: OverlayCommandEvent) {
+pub fn show_and_emit(app: &AppHandle, event: OverlayCommandEvent, switched_monitor: bool) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        let primary = primary_monitor_bounds(&handle);
-        let monitors = available_monitor_bounds(&handle);
-        let bounds = select_target_monitor(&event.command, event.display, &monitors, primary);
+        let bounds = resolve_target_monitor_for_app(&handle, &event.command, event.display);
 
         if let Ok(window) = ensure_overlay_window(&handle, bounds) {
             sync_window_bounds(&window, bounds);
             configure_macos_overlay_window(&window);
             let _ = window.set_ignore_cursor_events(true);
             let _ = window.show();
+        }
+
+        if switched_monitor {
+            emit_overlay_event(
+                &handle,
+                &OverlayCommandEvent {
+                    mode: event.mode,
+                    command: DesktopOverlayCommand::Clear,
+                    display: Some(bounds),
+                },
+            );
         }
 
         let localized = OverlayCommandEvent {

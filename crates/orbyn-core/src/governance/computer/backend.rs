@@ -11,9 +11,10 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use super::cdp::{BrowserSession, LaunchOptions};
+use super::overlay::{self, draw};
 use super::policy::string_args;
 use super::{ComputerBackend, ComputerCommand, ResolvedAction, ResolvedTarget};
-use super::{cdp, desktop, draw, native, overlay, resolver};
+use super::{cdp, desktop, native, resolver};
 use crate::error::{CoreError, Result};
 use crate::host::shell::ShellBridge;
 

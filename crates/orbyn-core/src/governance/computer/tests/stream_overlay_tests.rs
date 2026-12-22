@@ -416,6 +416,52 @@ async fn computer_draw_supports_all_guide_only_shapes_and_semantic_targets() {
         h.gateway.act(h.caller(), blocked).await.is_err(),
         "protected foreground app must block semantic computer_draw"
     );
+
+    // Layer 3 blocks protected keywords in `from_target`, `to_target`, and `steps[*].target`.
+    for blocked_args in [
+        json!({ "kind": "arrow", "app_id": "com.apple.Safari", "from_target": "Password field", "to_target": "Submit button" }),
+        json!({ "kind": "arrow", "app_id": "com.apple.Safari", "from_target": "Cancel button", "to_target": "Keychain access" }),
+        json!({
+            "kind": "step",
+            "app_id": "com.apple.Safari",
+            "steps": [
+                { "step_number": 1, "target": "Submit button", "label": "Ok" },
+                { "step_number": 2, "target": "1Password autofill", "label": "Blocked" }
+            ]
+        }),
+    ] {
+        let action = computer_action_for_config(&cfg, "computer_draw", &blocked_args)
+            .unwrap()
+            .unwrap();
+        assert!(
+            h.gateway.act(h.caller(), action).await.is_err(),
+            "protected target in draw args must be blocked: {blocked_args}"
+        );
+    }
+
+    // `app_id`-only draw resolves and pins the concrete window before Layer 3, so a
+    // protected window title on a non-protected app is blocked without TOCTOU.
+    {
+        let handle = h.driver.state_handle();
+        let mut st = handle.lock().unwrap();
+        if let Some(win) = st.windows.iter_mut().find(|w| w.id == 42) {
+            win.title = "Safari — Saved Passwords".into();
+        }
+    }
+    let app_only_protected_title = computer_action_for_config(
+        &cfg,
+        "computer_draw",
+        &json!({ "kind": "circle", "app_id": "com.apple.Safari", "target": "Submit button" }),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        h.gateway
+            .act(h.caller(), app_only_protected_title)
+            .await
+            .is_err(),
+        "app_id-only draw must pin window and fail Layer 3 on protected window title"
+    );
 }
 
 #[tokio::test]

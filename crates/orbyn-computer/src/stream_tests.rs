@@ -185,4 +185,43 @@ fn excludes_orbyn_and_protected_apps_from_stream() {
     ));
     assert!(is_excluded_overlay_window(Some("Orbyn Computer Overlay")));
     assert!(!is_excluded_overlay_window(Some("Safari — Docs")));
+    assert!(is_protected_stream_app(
+        Some("com.agilebits.onepassword7"),
+        Some("1Password")
+    ));
+    assert!(!is_protected_stream_app(
+        Some("com.kinqsradio.orbyn.engineering"),
+        Some("Orbyn Engineering")
+    ));
+}
+
+#[test]
+fn push_if_changed_with_rolls_back_on_error_without_clobbering_concurrent_clear() {
+    let ring = FrameRing::new(4, 0.015);
+    let thumb_a = vec![40u8; THUMB_WIDTH * THUMB_HEIGHT];
+    let thumb_b = vec![200u8; THUMB_WIDTH * THUMB_HEIGHT];
+
+    // 1. Seed frame A.
+    let f1 = ring.push_if_changed(sample_frame(40)).expect("first");
+    assert_eq!(f1.seq, 1);
+
+    // 2. Encode error on B rolls back gate so retrying B succeeds with monotonic seq.
+    let err = ring.push_if_changed_with(thumb_b.clone(), |_seq, _t| {
+        Err(ComputerError::ImageError("boom".into()))
+    });
+    assert!(err.is_err());
+    let retried = ring
+        .push_if_changed(sample_frame(200))
+        .expect("retry after rollback accepted");
+    assert_eq!(retried.seq, 3);
+
+    // 3. If a concurrent `clear()` runs while `build` fails, rollback must NOT restore old thumb.
+    let ring_clone = ring.clone();
+    let err2 = ring.push_if_changed_with(thumb_a.clone(), |_seq, _t| {
+        ring_clone.clear();
+        Err(ComputerError::ImageError("boom2".into()))
+    });
+    assert!(err2.is_err());
+    // Because `clear()` ran, even thumb_b (previously `prev_thumb`) is accepted fresh.
+    assert!(ring.push_if_changed(sample_frame(200)).is_some());
 }

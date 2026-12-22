@@ -7,12 +7,12 @@ use orbyn_computer::normalize::denormalize_point;
 use orbyn_computer::{AxAction, DesktopDriver, NormalizedRect, PointerAction, Rect};
 use orbyn_contracts::{DesktopOverlayCommand, OverlayPoint, OverlayRect};
 
-use super::overlay::send_visual_feedback;
-use super::resolver::ResolvedUiTarget;
+use super::super::resolver::ResolvedUiTarget;
+use super::send_visual_feedback;
 use crate::host::shell::ShellBridge;
 
 /// Converts a normalized `0..=1000` window rect into logical desktop screen coordinates.
-pub(super) fn normalized_rect_to_screen(rect: NormalizedRect, window_bounds: Rect) -> OverlayRect {
+pub(crate) fn normalized_rect_to_screen(rect: NormalizedRect, window_bounds: Rect) -> OverlayRect {
     let x = window_bounds.x + (rect.x.clamp(0.0, 1000.0) / 1000.0) * window_bounds.width.max(0.0);
     let y = window_bounds.y + (rect.y.clamp(0.0, 1000.0) / 1000.0) * window_bounds.height.max(0.0);
     let width = (rect.width.clamp(0.0, 1000.0) / 1000.0) * window_bounds.width.max(0.0);
@@ -26,7 +26,7 @@ pub(super) fn normalized_rect_to_screen(rect: NormalizedRect, window_bounds: Rec
 }
 
 /// Emits a non-blocking target highlight and `PreClickRipple` before `pointer` click/drag actions.
-pub(super) async fn emit_pointer_feedback(
+pub(crate) async fn emit_pointer_feedback(
     driver: &dyn DesktopDriver,
     shell: Option<&Arc<ShellBridge>>,
     window_id: u64,
@@ -95,7 +95,7 @@ pub(super) async fn emit_pointer_feedback(
 }
 
 /// Emits a non-blocking target highlight and `PreClickRipple` before `ax-action` `press`/`confirm`.
-pub(super) async fn emit_ax_feedback(
+pub(crate) async fn emit_ax_feedback(
     driver: &dyn DesktopDriver,
     shell: Option<&Arc<ShellBridge>>,
     window_id: u64,

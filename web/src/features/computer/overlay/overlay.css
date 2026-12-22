@@ -91,6 +91,8 @@ body:has(.computer-overlay-root) {
 .computer-overlay-answer-card {
   position: absolute;
   max-width: 320px;
+  max-height: 260px;
+  overflow-y: auto;
   padding: 10px 12px;
   border-radius: var(--radius-sm, 8px);
   background: var(--overlay-ink);

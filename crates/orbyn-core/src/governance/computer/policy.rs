@@ -278,10 +278,12 @@ pub(super) fn has_protected_target(
     if args_blocked {
         return true;
     }
-    [
+    let direct_arg_blocked = [
         "app_id",
         "bundle_or_aumid",
         "target",
+        "from_target",
+        "to_target",
         "selector",
         "window_id",
     ]
@@ -292,7 +294,21 @@ pub(super) fn has_protected_target(
             .get(*key)
             .and_then(Value::as_str)
             .is_some_and(Store::is_protected_computer_target)
-    })
+    });
+    if direct_arg_blocked {
+        return true;
+    }
+    action
+        .args
+        .get("steps")
+        .and_then(Value::as_array)
+        .is_some_and(|steps| {
+            steps.iter().any(|step| {
+                step.get("target")
+                    .and_then(Value::as_str)
+                    .is_some_and(Store::is_protected_computer_target)
+            })
+        })
 }
 
 fn is_pid_ref(value: &str) -> bool {

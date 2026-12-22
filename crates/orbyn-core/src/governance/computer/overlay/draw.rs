@@ -11,12 +11,12 @@ use orbyn_computer::normalize::denormalize_point;
 use orbyn_contracts::{DesktopOverlayCommand, OverlayLandmark, OverlayPoint, OverlayRect};
 use serde_json::{Value, json};
 
-use super::ResolvedTarget;
+use super::super::ResolvedTarget;
+use super::super::native::{self, map_error};
+use super::super::native_parse::{opt_str, opt_u64};
+use super::super::resolver::{self, ResolvedUiTarget, VisionGrounder};
+use super::dispatch_command_to_shell;
 use super::feedback::normalized_rect_to_screen;
-use super::native::{self, map_error};
-use super::native_parse::{opt_str, opt_u64};
-use super::overlay;
-use super::resolver::{self, ResolvedUiTarget, VisionGrounder};
 use crate::error::{CoreError, Result};
 use crate::host::shell::ShellBridge;
 
@@ -52,15 +52,35 @@ fn draw_needs_window(args: &Value) -> bool {
             .is_some_and(|items| items.iter().any(|item| opt_str(item, "target").is_some()))
 }
 
-/// Authoritatively resolves the owning app/window before policy checks when `overlay.draw`
-/// references a window or semantic target, preserving Layer 3 protected-app blocks.
-pub(super) async fn resolve_draw_target(
+/// Authoritatively resolves the owning app and concrete `window_id` before policy checks
+/// when `overlay.draw` references a window, app, or semantic target, preserving Layer 3
+/// protected-app / protected-window-title checks with zero TOCTOU.
+pub(crate) async fn resolve_draw_target(
     driver: &dyn DesktopDriver,
     target: &str,
     args: &Value,
 ) -> Result<Option<ResolvedTarget>> {
     if !draw_needs_window(args) {
         return Ok(None);
+    }
+    let has_explicit_window =
+        opt_u64(args, "window_id")?.is_some() || target.trim().parse::<u64>().is_ok();
+    if !has_explicit_window {
+        let app_ref = opt_str(args, "app_id").or_else(|| {
+            let trimmed = target.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        });
+        if let Some(app_id) = app_ref
+            && let Ok(windows) = driver.list_windows(app_id).await
+            && let Some(win) = windows
+                .iter()
+                .find(|w| w.is_focused)
+                .or_else(|| windows.first())
+        {
+            let win_id_str = win.id.to_string();
+            let pinned_args = json!({ "window_id": win.id });
+            return native::resolve_target(driver, "find", &win_id_str, &pinned_args).await;
+        }
     }
     native::resolve_target(driver, "find", target, args).await
 }
@@ -71,35 +91,17 @@ struct GroundedScreenTarget {
     hit: ResolvedUiTarget,
 }
 
-async fn resolve_draw_window_id(
-    driver: &dyn DesktopDriver,
-    target: &str,
-    args: &Value,
-) -> Result<u64> {
+/// Reads the concrete `window_id` already resolved and pinned before policy evaluation.
+/// Never re-queries the active window or window list to prevent Layer 3 TOCTOU bypass.
+fn pinned_draw_window_id(target: &str, args: &Value) -> Result<u64> {
     if let Some(id) = opt_u64(args, "window_id")? {
         return Ok(id);
     }
     if let Ok(id) = target.trim().parse::<u64>() {
         return Ok(id);
     }
-    if let Some(app_id) = opt_str(args, "app_id") {
-        let windows = driver.list_windows(app_id).await.map_err(map_error)?;
-        if let Some(win) = windows
-            .iter()
-            .find(|w| w.is_focused)
-            .or_else(|| windows.first())
-        {
-            return Ok(win.id);
-        }
-        return Err(CoreError::Computer(format!(
-            "No open windows found for {app_id}."
-        )));
-    }
-    if let Some((_, window_id)) = native::active_window_target(driver).await? {
-        return Ok(window_id);
-    }
     Err(CoreError::Invalid(
-        "Semantic draw target requires an open window, `window_id`, or `app_id`.".into(),
+        "Semantic draw target requires a pinned window_id (no open window was resolved before policy evaluation).".into(),
     ))
 }
 
@@ -110,7 +112,7 @@ async fn ground_semantic_to_screen(
     args: &Value,
     semantic: &str,
 ) -> Result<GroundedScreenTarget> {
-    let window_id = resolve_draw_window_id(driver, target, args).await?;
+    let window_id = pinned_draw_window_id(target, args)?;
     let window = driver.resolve_window(window_id).await.map_err(map_error)?;
     let hit = resolver::resolve_target_in_window(driver, vision, window_id, semantic)
         .await?
@@ -237,7 +239,7 @@ async fn build_step_landmarks(
 }
 
 /// Executes one Guide-Only `overlay.draw` (`computer_draw`) command.
-pub(super) async fn perform_draw(
+pub(crate) async fn perform_draw(
     driver: &dyn DesktopDriver,
     vision: &dyn VisionGrounder,
     shell: Option<&Arc<ShellBridge>>,
@@ -411,7 +413,7 @@ pub(super) async fn perform_draw(
         }
     };
 
-    let mut out = overlay::dispatch_command_to_shell(shell, overlay_cmd, false).await?;
+    let mut out = dispatch_command_to_shell(shell, overlay_cmd, false).await?;
     if !resolved.is_empty()
         && let Some(obj) = out.as_object_mut()
     {
