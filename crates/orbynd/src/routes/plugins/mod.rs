@@ -25,6 +25,7 @@ pub fn routes() -> Router<AppState> {
             get(computer_config).put(set_computer_config),
         )
         .route("/api/computer/permissions", get(computer_permissions))
+        .route("/api/computer/apps", get(list_computer_apps))
         .route(
             "/api/computer/grants",
             get(list_computer_grants).put(upsert_computer_grant),
@@ -78,6 +79,10 @@ async fn set_computer_config(
 
 async fn computer_permissions(State(state): State<AppState>) -> impl IntoResponse {
     Json(state.core.computer_permissions())
+}
+
+async fn list_computer_apps(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.list_computer_apps().await?))
 }
 
 async fn list_computer_grants(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {

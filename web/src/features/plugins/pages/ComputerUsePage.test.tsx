@@ -2,6 +2,8 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../../test-support";
+import { api } from "../api";
+import { PluginsPage } from "../PluginsPage";
 import { resetPluginsStore, usePluginsStore } from "../state/pluginsStore";
 import { ComputerUsePage } from "./ComputerUsePage";
 
@@ -174,5 +176,62 @@ describe("ComputerUsePage permissions lifecycle", () => {
     expect(
       screen.queryByText("After turning it on in System Settings, quit and reopen Orbyn Engineering."),
     ).toBeNull();
+  });
+});
+
+describe("ComputerUsePage running-app picker", () => {
+  beforeEach(() => {
+    clearTauriBridge();
+    resetPluginsStore();
+    installMockFetch();
+  });
+
+  afterEach(() => {
+    clearTauriBridge();
+    vi.restoreAllMocks();
+    resetPluginsStore();
+  });
+
+  it("lists running apps in the picker and grants one in a single click", async () => {
+    const safariIcon = "data:image/png;base64,iVBORw0KGgo=";
+    vi.spyOn(api, "listComputerApps").mockResolvedValue([
+      {
+        id: "com.apple.Safari",
+        name: "Safari",
+        pid: 412,
+        bundle_id: "com.apple.Safari",
+        is_active: true,
+        icon_data_url: safariIcon,
+      },
+    ]);
+    const upsertSpy = vi.spyOn(api, "upsertComputerGrant").mockResolvedValue({
+      app_id: "com.apple.Safari",
+      bundle_or_aumid: "com.apple.Safari",
+      display_name: "Safari",
+      icon_data_url: safariIcon,
+      decision: "always_allow",
+      updated_at: "2026-12-22T07:00:00Z",
+    });
+
+    const user = userEvent.setup();
+    render(<PluginsPage plugin="computer_use" />);
+    expect(await screen.findByRole("heading", { name: "Computer Use" })).toBeVisible();
+    await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
+
+    const allowBtn = await screen.findByRole("button", { name: "Allow Safari" });
+    await user.click(allowBtn);
+
+    expect(upsertSpy).toHaveBeenCalledExactlyOnceWith({
+      app_id: "com.apple.Safari",
+      bundle_or_aumid: "com.apple.Safari",
+      display_name: "Safari",
+      icon_data_url: safariIcon,
+      decision: "always_allow",
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Allow Safari" })).toBeNull(),
+    );
+    expect(screen.getByText("No ungranted running apps found.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Refresh apps" })).toBeVisible();
   });
 });

@@ -7,6 +7,7 @@ import type {
   PluginDescriptor,
   PluginsOverview,
   PluginToggleRequest,
+  RunningDesktopApp,
   SystemPermissionStatus,
   UpsertAppConsentGrantRequest,
   VoiceConfig,
@@ -39,6 +40,10 @@ export const pluginEndpoints = {
   /** OS permission capability status reported by the service. */
   computerPermissions: (signal?: AbortSignal) =>
     request<SystemPermissionStatus>("GET", "/api/computer/permissions", undefined, signal),
+
+  /** Lists running non-protected desktop apps for the per-app consent picker. */
+  listComputerApps: (signal?: AbortSignal) =>
+    request<RunningDesktopApp[]>("GET", "/api/computer/apps", undefined, signal),
 
   /** Lists all Computer Use per-app consent grants. */
   listComputerGrants: (signal?: AbortSignal) =>

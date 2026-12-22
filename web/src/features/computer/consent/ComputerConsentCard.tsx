@@ -162,9 +162,8 @@ export function ComputerConsentCard({
     if (!canDecide || busy || resolved.state !== "pending") return;
     setBusy(true);
     setError(null);
+    let grantSaved = false;
     try {
-      const decidedApproval = await api.decideApproval(resolved.id, allow, remember);
-      putReceipt(decidedApproval);
       if (allow && grantDecision && appId) {
         await api.upsertComputerGrant({
           app_id: appId,
@@ -173,7 +172,10 @@ export function ComputerConsentCard({
           ...(safeIconSrc ? { icon_data_url: safeIconSrc } : {}),
           decision: grantDecision,
         });
+        grantSaved = true;
       }
+      const decidedApproval = await api.decideApproval(resolved.id, allow, remember);
+      putReceipt(decidedApproval);
     } catch (failure) {
       const known = toFailure(failure);
       if (known.code === "already_decided") {
@@ -186,6 +188,8 @@ export function ComputerConsentCard({
         if (existing) putReceipt(existing);
         setError("Already decided.");
         void refreshApprovals();
+      } else if (grantSaved) {
+        setError(`Saved app permission, but could not submit approval: ${known.message} Try again.`);
       } else {
         setError(`${known.message} Try again.`);
       }

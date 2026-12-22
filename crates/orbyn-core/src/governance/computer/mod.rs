@@ -8,6 +8,7 @@ pub mod desktop;
 pub mod native;
 mod overlay;
 pub mod policy;
+mod policy_audit;
 mod redact;
 
 #[cfg(test)]
@@ -33,6 +34,7 @@ use crate::host::shell::ShellBridge;
 use crate::plugins::kernel::CallCancel;
 use crate::store::Store;
 use cdp::{BrowserSession, LaunchOptions};
+use policy::string_args;
 
 /// Driver-verified owning app and window metadata resolved prior to policy evaluation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +93,11 @@ pub trait ComputerBackend: Send + Sync {
     }
 
     async fn perform(&self, action: &ResolvedAction) -> Result<Value>;
+
+    /// Lists non-protected running desktop applications (including icons) for the UI app picker.
+    async fn list_apps(&self) -> Result<Value> {
+        Ok(serde_json::json!([]))
+    }
 
     fn status(&self) -> ComputerStatus;
 
@@ -152,6 +159,11 @@ impl ComputerGateway {
         self.store.computer_use_config().unwrap_or_default()
     }
 
+    /// Lists running non-protected desktop apps (with icons) for the per-app consent picker.
+    pub async fn list_running_apps(&self) -> Result<Value> {
+        self.backend.list_apps().await
+    }
+
     pub async fn shutdown(&self) {
         self.backend.shutdown().await;
     }
@@ -196,20 +208,35 @@ impl ComputerGateway {
         check_cancel()?;
         let resolved = self.backend.resolve(&action).await?;
         let resolved_target = self.backend.resolve_target(&action).await?;
-        let initial = policy::check_computer_gate(
+        let initial = policy::check_computer_gate_phase(
             &self.store,
             &caller,
             &action,
             &resolved,
             resolved_target.as_ref(),
+            policy::GatePhase::PreApproval,
         )?;
         let redacted_target = policy::redact_target(&action.action, &resolved.target);
         let redacted_args = policy::redact_args(&action.action, &action.args);
-        let ask = policy::build_ask(&action, &resolved, &redacted_target, &redacted_args);
+        let ask = policy::build_ask(
+            &action,
+            &resolved,
+            &redacted_target,
+            &redacted_args,
+            resolved_target.as_ref(),
+            initial.app_id.as_deref(),
+        );
         let (thread_id, run_id, actor, gate_decision, _in_flight) = match &caller {
             Caller::Run(scope) => {
                 check_cancel()?;
-                if let Verdict::Deny(reason) = self.gate.request(scope, ask).await {
+                let app_grant_allows = resolved.kind == ActionKind::Computer
+                    && initial.app_consent == Some("always_allow")
+                    && !policy::is_sensitive_computer_action(&action.action, &action.args);
+                if let Verdict::Deny(reason) = self
+                    .gate
+                    .request_with_app_grant(scope, ask, app_grant_allows)
+                    .await
+                {
                     return Err(CoreError::PolicyDenied(reason));
                 }
                 // Register before the final gate check: pause writes disabled config first
@@ -529,6 +556,10 @@ impl ComputerBackend for LocalBackend {
         }
     }
 
+    async fn list_apps(&self) -> Result<Value> {
+        native::list_non_protected_apps(self.driver.as_ref()).await
+    }
+
     fn status(&self) -> ComputerStatus {
         let desktop = self.desktop();
         let browser = self.browser_path();
@@ -554,21 +585,4 @@ impl ComputerBackend for LocalBackend {
 
 fn display(path: &Path) -> String {
     path.to_string_lossy().into_owned()
-}
-
-pub(super) fn string_args(args: &Value) -> Vec<String> {
-    let items = match args {
-        Value::Array(items) => Some(items),
-        Value::Object(map) => map.get("argv").and_then(Value::as_array),
-        _ => None,
-    };
-    items
-        .into_iter()
-        .flatten()
-        .filter_map(|item| match item {
-            Value::String(text) => Some(text.clone()),
-            Value::Number(number) => Some(number.to_string()),
-            _ => None,
-        })
-        .collect()
 }

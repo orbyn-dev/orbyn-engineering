@@ -62,11 +62,36 @@ pub fn app_to_json(app: &NativeApp) -> Value {
     })
 }
 
+/// Lists running non-protected desktop applications (with icons) for the UI consent picker.
+pub async fn list_non_protected_apps(driver: &dyn DesktopDriver) -> Result<Value> {
+    match driver.list_apps().await {
+        Ok(mut apps) => {
+            apps.retain(|app| {
+                !crate::store::Store::is_protected_computer_app(&app.id)
+                    && !app
+                        .bundle_id
+                        .as_deref()
+                        .is_some_and(crate::store::Store::is_protected_computer_app)
+                    && !crate::store::Store::is_protected_computer_app(&app.name)
+            });
+            apps.sort_by(|a, b| {
+                b.is_active
+                    .cmp(&a.is_active)
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            });
+            Ok(Value::Array(apps.iter().map(app_to_json).collect()))
+        }
+        Err(ComputerError::UnsupportedPlatform(_)) => Ok(Value::Array(Vec::new())),
+        Err(err) => Err(map_error(err)),
+    }
+}
+
 pub fn observation_to_json(obs: &WindowObservation) -> Value {
     let landmarks = super::overlay::derive_landmarks(&obs.snapshot.elements);
     let screenshot = obs.screenshot.as_ref().map(|shot| {
         json!({
             "png_base64": STANDARD.encode(&shot.png_bytes),
+            "mime_type": orbyn_computer::screenshot::detect_mime_type(&shot.png_bytes),
             "width": shot.width,
             "height": shot.height,
             "scale_factor": shot.scale_factor,

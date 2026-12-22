@@ -1,21 +1,17 @@
-//! Single-window PNG screenshot capture on macOS via ScreenCaptureKit.
+//! Single-window screenshot capture on macOS via ScreenCaptureKit.
 //! Strictly scoped to a single requested window ID; never captures unrelated desktop windows.
 
-use objc2::AnyThread;
-use objc2::rc::autoreleasepool;
-use objc2::runtime::AnyObject;
-use objc2_app_kit::{
-    NSBitmapImageFileType, NSBitmapImageRep, NSBitmapImageRepPropertyKey, NSDeviceRGBColorSpace,
-};
-use objc2_foundation::NSDictionary;
 use screencapturekit::prelude::*;
 use screencapturekit::screenshot_manager::{CGImage, CGImageExt, SCScreenshotManager};
 use screencapturekit::shareable_content::SCShareableContentInfo;
 
 use super::cf::screen_recording_granted;
+use crate::screenshot::{
+    DEFAULT_JPEG_QUALITY, MAX_CAPTURE_WIDTH, downscale_dimensions, encode_rgba_jpeg,
+};
 use crate::types::{ComputerError, WindowScreenshot};
 
-/// Captures a single window by `window_id` into an in-memory PNG screenshot.
+/// Captures a single window by `window_id` into a compact, downscaled in-memory JPEG screenshot.
 pub fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, ComputerError> {
     if !screen_recording_granted() {
         return Err(ComputerError::PermissionDenied {
@@ -49,7 +45,7 @@ pub fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, ComputerEr
         .map(|info| info.pixel_size())
         .unwrap_or((0, 0));
 
-    let (cap_w, cap_h) = if pixel_w > 0 && pixel_h > 0 {
+    let (raw_w, raw_h) = if pixel_w > 0 && pixel_h > 0 {
         (pixel_w, pixel_h)
     } else {
         (
@@ -57,6 +53,7 @@ pub fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, ComputerEr
             frame.size.height.min(f64::from(u32::MAX)) as u32,
         )
     };
+    let (cap_w, cap_h) = downscale_dimensions(raw_w, raw_h, MAX_CAPTURE_WIDTH);
 
     let config = SCStreamConfiguration::new()
         .with_width(cap_w)
@@ -76,71 +73,18 @@ pub fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, ComputerEr
         1.0
     };
 
-    let png_bytes = cg_image_to_png(&cg_image)?;
+    let image_bytes = cg_image_to_jpeg(&cg_image, width, height)?;
     Ok(WindowScreenshot {
-        png_bytes,
+        png_bytes: image_bytes,
         width,
         height,
         scale_factor,
     })
 }
 
-fn cg_image_to_png(image: &CGImage) -> Result<Vec<u8>, ComputerError> {
-    autoreleasepool(|_| {
-        let mut rgba = image
-            .rgba_data()
-            .map_err(|err| ComputerError::ImageError(format!("rgba_data failed: {err:?}")))?;
-        let width = isize::try_from(image.width())
-            .map_err(|_| ComputerError::ImageError("image width overflow".to_string()))?;
-        let height = isize::try_from(image.height())
-            .map_err(|_| ComputerError::ImageError("image height overflow".to_string()))?;
-        let bytes_per_row = width
-            .checked_mul(4)
-            .ok_or_else(|| ComputerError::ImageError("row byte size overflow".to_string()))?;
-        let height_usize = usize::try_from(height)
-            .map_err(|_| ComputerError::ImageError("negative image height".to_string()))?;
-        let expected = usize::try_from(bytes_per_row)
-            .ok()
-            .and_then(|row| row.checked_mul(height_usize))
-            .ok_or_else(|| ComputerError::ImageError("buffer size overflow".to_string()))?;
-        if rgba.len() < expected {
-            return Err(ComputerError::ImageError(format!(
-                "RGBA buffer too small: got {}, expected at least {expected}",
-                rgba.len()
-            )));
-        }
-
-        let mut planes = [rgba.as_mut_ptr()];
-        // SAFETY: `planes[0]` points to `rgba` which stays alive for the duration of PNG encoding;
-        // dimensions and `bytes_per_row` were verified against `rgba.len()`.
-        let bitmap = unsafe {
-            NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
-                NSBitmapImageRep::alloc(),
-                planes.as_mut_ptr(),
-                width,
-                height,
-                8,
-                4,
-                true,
-                false,
-                NSDeviceRGBColorSpace,
-                bytes_per_row,
-                32,
-            )
-        }
-        .ok_or_else(|| {
-            ComputerError::ImageError("failed to initialize NSBitmapImageRep".to_string())
-        })?;
-
-        let properties = NSDictionary::<NSBitmapImageRepPropertyKey, AnyObject>::new();
-        // SAFETY: an empty properties dictionary is valid for PNG encoding on `NSBitmapImageRep`.
-        let data = unsafe {
-            bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &properties)
-        }
-        .ok_or_else(|| {
-            ComputerError::ImageError("failed to encode NSBitmapImageRep as PNG".to_string())
-        })?;
-
-        Ok(data.to_vec())
-    })
+fn cg_image_to_jpeg(image: &CGImage, width: u32, height: u32) -> Result<Vec<u8>, ComputerError> {
+    let rgba = image
+        .rgba_data()
+        .map_err(|err| ComputerError::ImageError(format!("rgba_data failed: {err:?}")))?;
+    encode_rgba_jpeg(&rgba, width, height, DEFAULT_JPEG_QUALITY)
 }

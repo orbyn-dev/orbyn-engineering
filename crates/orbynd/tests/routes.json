@@ -75,6 +75,7 @@
     ["GET","/api/clones","local"],
     ["GET","/api/code-runs/{id}","local"],
     ["GET","/api/computer","local"],
+    ["GET","/api/computer/apps","local"],
     ["GET","/api/computer/config","local"],
     ["GET","/api/computer/grants","local"],
     ["GET","/api/computer/history","local"],

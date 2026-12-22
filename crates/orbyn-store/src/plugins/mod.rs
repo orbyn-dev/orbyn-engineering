@@ -24,6 +24,8 @@ const PROTECTED_APP_MARKERS: &[&str] = &[
     "com.apple.passwords",
     "com.apple.securityagent",
     "securityagent",
+    "com.apple.localauthentication.uiagent",
+    "localauthentication.uiagent",
     "com.apple.coreservicesuiagent",
     "coreservicesuiagent",
     "consent.exe",

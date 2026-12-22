@@ -131,6 +131,11 @@ impl Core {
         }
     }
 
+    /// Lists running non-protected desktop apps (including icons) for the per-app consent picker.
+    pub async fn list_computer_apps(&self) -> Result<serde_json::Value> {
+        self.computer.list_running_apps().await
+    }
+
     /// Lists all Computer Use per-app consent grants.
     pub fn list_computer_grants(&self) -> Result<Vec<AppConsentGrant>> {
         self.store.list_computer_app_grants()

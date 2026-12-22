@@ -7,6 +7,7 @@ import type {
   JsonValue,
   PluginDescriptor,
   PluginsOverview,
+  RunningDesktopApp,
   UpsertAppConsentGrantRequest,
   VoiceConfig,
   VoiceEngineKind,
@@ -39,6 +40,7 @@ export interface PluginsState {
   voiceConfig: VoiceConfig | null;
   computerConfig: ComputerUseConfig | null;
   grants: AppConsentGrant[];
+  runningApps: RunningDesktopApp[];
   history: ComputerHistoryEntry[];
   voiceStatus: VoiceStatus | null;
   voiceStatusError: ApiFailure | null;
@@ -51,6 +53,7 @@ export interface PluginsState {
   saveVoiceConfig(next: VoiceConfig): Promise<VoiceConfig | null>;
   saveComputerConfig(next: ComputerUseConfig): Promise<ComputerUseConfig | null>;
   loadComputerDetails(historyParams?: { thread_id?: string; limit?: number }): Promise<void>;
+  loadRunningApps(): Promise<void>;
   upsertGrant(req: UpsertAppConsentGrantRequest): Promise<AppConsentGrant | null>;
   revokeGrant(appId: string): Promise<boolean>;
   /** Latest call resolves to the status or null on failure; a superseded call resolves undefined. */
@@ -68,6 +71,7 @@ let stopPermissionsListener: (() => void) | null = null;
 let resetSeq = 0;
 let overviewSeq = 0;
 let computerDetailsSeq = 0;
+let runningAppsSeq = 0;
 let grantsSeq = 0;
 let voiceStatusSeq = 0;
 let voiceSaveSeq = 0;
@@ -183,6 +187,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
   voiceConfig: null,
   computerConfig: null,
   grants: [],
+  runningApps: [],
   history: [],
   voiceStatus: null,
   voiceStatusError: null,
@@ -338,22 +343,37 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
   async loadComputerDetails(historyParams) {
     const rSeq = resetSeq;
     const seq = ++computerDetailsSeq;
+    const raSeq = ++runningAppsSeq;
     const gSeq = grantsSeq;
     try {
-      const [grants, history, permissions] = await Promise.all([
+      const [grants, history, permissions, runningApps] = await Promise.all([
         api.listComputerGrants(),
         api.listComputerHistory(historyParams),
         readPermissionsGuideStatus(),
+        api.listComputerApps().catch(() => [] as RunningDesktopApp[]),
       ]);
       if (rSeq !== resetSeq || seq !== computerDetailsSeq) return;
       set((state) => ({
         ...(gSeq === grantsSeq ? { grants: sortGrants(grants) } : {}),
+        ...(raSeq === runningAppsSeq ? { runningApps } : {}),
         history,
         permissions: state.permissions?.polling ? state.permissions : permissions,
       }));
     } catch (failure: unknown) {
       if (rSeq !== resetSeq || seq !== computerDetailsSeq) return;
       set({ error: toBridgeFailure(failure) });
+    }
+  },
+
+  async loadRunningApps() {
+    const rSeq = resetSeq;
+    const raSeq = ++runningAppsSeq;
+    try {
+      const runningApps = await api.listComputerApps();
+      if (rSeq !== resetSeq || raSeq !== runningAppsSeq) return;
+      set({ runningApps });
+    } catch {
+      // Non-fatal on unsupported platforms or when desktop driver is unavailable.
     }
   },
 
@@ -512,6 +532,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     resetSeq += 1;
     overviewSeq += 1;
     computerDetailsSeq += 1;
+    runningAppsSeq += 1;
     grantsSeq += 1;
     voiceStatusSeq += 1;
     voiceSaveSeq += 1;
@@ -526,6 +547,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
       voiceConfig: null,
       computerConfig: null,
       grants: [],
+      runningApps: [],
       history: [],
       voiceStatus: null,
       voiceStatusError: null,

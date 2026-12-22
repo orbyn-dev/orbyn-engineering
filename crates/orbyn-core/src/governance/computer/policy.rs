@@ -8,6 +8,9 @@ use crate::governance::approvals::ActionAsk;
 use crate::governance::policy as rule_policy;
 use crate::store::{AuditRecord, Store};
 
+pub(super) use super::policy_audit::{
+    ActAudit, record_act_audit, record_gate_deny_audit, record_result_audit,
+};
 use super::redact::{TEXT_ENTRY_ACTIONS, is_text_entry_action};
 pub use super::redact::{redact_args, redact_target};
 use super::{Caller, ResolvedAction, ResolvedTarget};
@@ -45,6 +48,23 @@ const APP_TARGET_ACTIONS: &[&str] = &[
     "desktop.restore",
 ];
 
+/// Which phase of the Computer Use gateway is evaluating policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GatePhase {
+    /// Before `ApprovalGate::request`: in `Controlled` mode for `Caller::Run`, an app without a
+    /// consent grant returns `app_consent: Some("ask")` so `ComputerConsentCard` can be shown.
+    PreApproval,
+    /// After approval (or for `Caller::Direct`): in `Controlled` mode, mutating actions require
+    /// an explicit `AlwaysAllow` or `AllowOnce` grant.
+    PostApproval,
+}
+
+/// Actions that still prompt the approval gate even when the app has an `AlwaysAllow` grant.
+pub(super) fn is_sensitive_computer_action(action: &str, args: &Value) -> bool {
+    matches!(action, "desktop.launch" | "desktop.close-app")
+        || is_text_entry_action(action, Some(args))
+}
+
 /// Outcome of the Computer Use gate prior to approval/execution.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GateDecision {
@@ -80,10 +100,27 @@ fn primary_app_target(action: &ComputerAction) -> Option<String> {
     if is_text_entry_action(&action.action, Some(&action.args)) {
         return None;
     }
-    super::string_args(&action.args)
+    string_args(&action.args)
         .into_iter()
         .map(|s| s.trim().to_owned())
         .find(|s| !s.is_empty())
+}
+
+pub(super) fn string_args(args: &Value) -> Vec<String> {
+    let items = match args {
+        Value::Array(items) => Some(items),
+        Value::Object(map) => map.get("argv").and_then(Value::as_array),
+        _ => None,
+    };
+    items
+        .into_iter()
+        .flatten()
+        .filter_map(|item| match item {
+            Value::String(text) => Some(text.clone()),
+            Value::Number(number) => Some(number.to_string()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn metadata_app_id(action: &ComputerAction) -> Option<String> {
@@ -143,16 +180,32 @@ pub(super) fn build_ask(
     resolved: &ResolvedAction,
     redacted_target: &str,
     redacted_args: &Value,
+    resolved_target: Option<&ResolvedTarget>,
+    app_id: Option<&str>,
 ) -> ActionAsk {
+    let mut detail = json!({
+        "action": action.action,
+        "target": redacted_target,
+        "args": redacted_args,
+    });
+    if let Some(obj) = detail.as_object_mut() {
+        if let Some(id) = app_id.or_else(|| resolved_target.map(|rt| rt.app_id.as_str())) {
+            obj.insert("app_id".into(), json!(id));
+        }
+        if let Some(rt) = resolved_target {
+            if let Some(ref bundle) = rt.bundle_id {
+                obj.insert("bundle_or_aumid".into(), json!(bundle));
+            }
+            if let Some(ref name) = rt.app_name {
+                obj.insert("display_name".into(), json!(name));
+            }
+        }
+    }
     ActionAsk {
         kind: resolved.kind,
         target: redacted_target.to_owned(),
         summary: redact_target(&action.action, &resolved.summary),
-        detail: json!({
-            "action": action.action,
-            "target": redacted_target,
-            "args": redacted_args,
-        }),
+        detail,
         paths: Vec::new(),
     }
 }
@@ -193,61 +246,6 @@ pub(super) fn check_direct(
     }
 }
 
-pub(super) struct ActAudit<'a> {
-    pub actor: &'a str,
-    pub thread_id: &'a str,
-    pub run_id: Option<&'a str>,
-    pub target: &'a str,
-    pub action: &'a str,
-    pub kind: ActionKind,
-    pub decision: &'a GateDecision,
-    pub redacted_args: &'a Value,
-}
-
-pub(super) fn record_act_audit(store: &Store, audit: &ActAudit<'_>) -> Result<()> {
-    store.append_audit(&AuditRecord {
-        actor: audit.actor.to_owned(),
-        action: "computer.act".into(),
-        target: audit.target.to_owned(),
-        decision: Some(PolicyEffect::Allow),
-        source: "gateway".into(),
-        thread_id: Some(audit.thread_id.to_owned()),
-        run_id: audit.run_id.map(str::to_owned),
-        detail: json!({
-            "action": audit.action,
-            "kind": audit.kind,
-            "app_id": audit.decision.app_id,
-            "app_consent": audit.decision.app_consent,
-            "args": audit.redacted_args,
-        }),
-    })?;
-    Ok(())
-}
-
-pub(super) fn record_result_audit(
-    store: &Store,
-    actor: &str,
-    thread_id: &str,
-    run_id: Option<&str>,
-    target: &str,
-    outcome: &Result<Value>,
-) -> Result<()> {
-    store.append_audit(&AuditRecord {
-        actor: actor.to_owned(),
-        action: "computer.result".into(),
-        target: target.to_owned(),
-        decision: None,
-        source: "gateway".into(),
-        thread_id: Some(thread_id.to_owned()),
-        run_id: run_id.map(str::to_owned),
-        detail: json!({
-            "ok": outcome.is_ok(),
-            "error": outcome.as_ref().err().map(ToString::to_string),
-        }),
-    })?;
-    Ok(())
-}
-
 pub(super) fn has_protected_target(
     action: &ComputerAction,
     resolved: &ResolvedAction,
@@ -259,7 +257,7 @@ pub(super) fn has_protected_target(
     {
         return true;
     }
-    let string_args = super::string_args(&action.args);
+    let string_args = string_args(&action.args);
     let args_blocked = if TEXT_ENTRY_ACTIONS.contains(&action.action.as_str()) {
         string_args
             .iter()
@@ -291,41 +289,6 @@ pub(super) fn has_protected_target(
             .and_then(Value::as_str)
             .is_some_and(Store::is_protected_computer_target)
     })
-}
-
-pub(super) fn record_gate_deny_audit(
-    store: &Store,
-    caller: &Caller<'_>,
-    action: &ComputerAction,
-    resolved: &ResolvedAction,
-    app_id: Option<&str>,
-    app_consent: Option<&str>,
-    reason: &str,
-) -> Result<()> {
-    let (actor, thread_id, run_id) = caller_identity(caller);
-    let redacted_args = redact_args(&action.action, &action.args);
-    let redacted_target = redact_target(&action.action, &resolved.target);
-    let mut detail = json!({
-        "action": action.action,
-        "kind": resolved.kind,
-        "app_id": app_id,
-        "reason": reason,
-        "args": redacted_args,
-    });
-    if let Some(consent) = app_consent {
-        detail["app_consent"] = json!(consent);
-    }
-    store.append_audit(&AuditRecord {
-        actor,
-        action: "computer.act".into(),
-        target: redacted_target,
-        decision: Some(PolicyEffect::Deny),
-        source: "gateway".into(),
-        thread_id,
-        run_id,
-        detail,
-    })?;
-    Ok(())
 }
 
 fn is_pid_ref(value: &str) -> bool {
@@ -401,6 +364,30 @@ pub fn check_computer_gate(
     action: &ComputerAction,
     resolved: &ResolvedAction,
     resolved_target: Option<&ResolvedTarget>,
+) -> Result<GateDecision> {
+    check_computer_gate_phase(
+        store,
+        caller,
+        action,
+        resolved,
+        resolved_target,
+        GatePhase::PostApproval,
+    )
+}
+
+/// Phase-aware Computer Use / Browser gate.
+///
+/// In `GatePhase::PreApproval` for `Caller::Run`, an app with no consent grant yet in `Controlled`
+/// mode returns `app_consent: Some("ask")` so the approval gate can present `ComputerConsentCard`
+/// instead of hard-denying up front. Protected apps, explicit `Deny` grants, and window mismatches
+/// remain hard-denied in both phases.
+pub fn check_computer_gate_phase(
+    store: &Store,
+    caller: &Caller<'_>,
+    action: &ComputerAction,
+    resolved: &ResolvedAction,
+    resolved_target: Option<&ResolvedTarget>,
+    phase: GatePhase,
 ) -> Result<GateDecision> {
     match resolved.kind {
         ActionKind::Computer => {
@@ -519,7 +506,9 @@ pub fn check_computer_gate(
                         consume_allow_once: None,
                     }),
                     None => {
-                        if mutating {
+                        let must_have_grant = phase == GatePhase::PostApproval
+                            || matches!(caller, Caller::Direct { .. });
+                        if mutating && must_have_grant {
                             record_gate_deny_audit(
                                 store,
                                 caller,
