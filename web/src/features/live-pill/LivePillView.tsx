@@ -10,7 +10,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { useEffect, useState, type JSX, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type JSX, type MouseEvent } from "react";
 import {
   emitLivePillAction,
   invokeLivePillHide,
@@ -18,8 +18,6 @@ import {
   invokeLivePillState,
   invokePillComputerPanicStop,
   invokePillComputerSafetyStop,
-  invokePillVoiceCancel,
-  invokePillVoiceStart,
   startLivePillDrag,
   subscribeLivePillEvents,
 } from "./livePillBridge";
@@ -54,7 +52,7 @@ export interface LivePillViewProps {
 function buildInitialSnapshot(override?: Partial<LivePillSnapshot>): LivePillSnapshot {
   const hashMode =
     typeof window !== "undefined" ? parseInitialModeFromHash(window.location.hash) : null;
-  const base: LivePillSnapshot = {
+  return {
     ...INITIAL_LIVE_PILL_SNAPSHOT,
     ...(hashMode ? { mode: hashMode } : {}),
     ...(hashMode === "voice"
@@ -76,12 +74,12 @@ function buildInitialSnapshot(override?: Partial<LivePillSnapshot>): LivePillSna
       : {}),
     ...override,
   };
-  return base;
 }
 
 /**
  * Always-on-top non-activating Floating Pill rendered at `#/live-pill`.
  * Supports three frosted-glass states: Skydive Ready, Live Voice Orb, and Floating Approval / Takeover.
+ * All voice capture and approval persistence stay owned by `"main"` via typed `live_pill_action` / `live_pill_sync`.
  */
 export function LivePillView({
   initialState,
@@ -97,17 +95,20 @@ export function LivePillView({
   onDismiss,
 }: LivePillViewProps = {}): JSX.Element {
   const [state, setState] = useState<LivePillSnapshot>(() => buildInitialSnapshot(initialState));
-  const [decisionBusy, setDecisionBusy] = useState(false);
+  const [busyApprovalId, setBusyApprovalId] = useState<string | null>(null);
+  const hasLiveUpdateRef = useRef(false);
 
   const effectiveMode = resolveEffectivePillMode(state);
   const isVoiceRunning =
     effectiveMode === "voice" && state.voicePhase !== "idle" && !state.voiceMuted;
+  const decisionBusy =
+    busyApprovalId !== null && state.pendingApproval?.id === busyApprovalId;
 
   useEffect(() => {
     if (disableBridge) return;
     let active = true;
     void invokeLivePillState().then((nativeState) => {
-      if (!active || !nativeState) return;
+      if (!active || !nativeState || hasLiveUpdateRef.current) return;
       setState((prev) => ({
         ...prev,
         mode: nativeState.mode,
@@ -116,6 +117,7 @@ export function LivePillView({
 
     const unsub = subscribeLivePillEvents({
       onNativeState: (nativeState) => {
+        hasLiveUpdateRef.current = true;
         setState((prev) => ({
           ...prev,
           mode: nativeState.mode,
@@ -125,9 +127,14 @@ export function LivePillView({
         }));
       },
       onSync: (patch) => {
+        hasLiveUpdateRef.current = true;
         setState((prev) => ({ ...prev, ...patch }));
+        if ("pendingApproval" in patch || "decisionError" in patch) {
+          setBusyApprovalId(null);
+        }
       },
       onTranscript: (event) => {
+        hasLiveUpdateRef.current = true;
         setState((prev) => ({
           ...prev,
           voiceCaption: event.text || prev.voiceCaption,
@@ -136,6 +143,7 @@ export function LivePillView({
         }));
       },
       onPausedByHuman: (message) => {
+        hasLiveUpdateRef.current = true;
         setState((prev) => ({
           ...prev,
           mode: "approval",
@@ -145,16 +153,20 @@ export function LivePillView({
         }));
       },
       onAborted: () => {
+        hasLiveUpdateRef.current = true;
+        setBusyApprovalId(null);
         setState((prev) => ({
           ...prev,
           mode: prev.voicePhase !== "idle" ? "voice" : "ready",
           computerActive: false,
           computerPaused: false,
           pendingApproval: null,
+          decisionError: null,
           pauseReason: null,
         }));
       },
       onInterrupted: () => {
+        hasLiveUpdateRef.current = true;
         setState((prev) => ({
           ...prev,
           pauseReason: "Current step interrupted",
@@ -190,6 +202,7 @@ export function LivePillView({
   };
 
   const handleControlComputer = () => {
+    hasLiveUpdateRef.current = true;
     setState((prev) => ({ ...prev, mode: "approval", computerActive: true }));
     onControlComputer?.();
     if (!disableBridge) {
@@ -198,6 +211,7 @@ export function LivePillView({
   };
 
   const handleStartVoice = () => {
+    hasLiveUpdateRef.current = true;
     setState((prev) => ({
       ...prev,
       mode: "voice",
@@ -208,25 +222,22 @@ export function LivePillView({
     }));
     onStartVoice?.();
     if (!disableBridge) {
-      void invokePillVoiceStart();
+      void emitLivePillAction({ kind: "voice_start" });
     }
   };
 
   const handleToggleMute = () => {
+    hasLiveUpdateRef.current = true;
     const nextMuted = !state.voiceMuted;
     setState((prev) => ({ ...prev, voiceMuted: nextMuted }));
     onToggleMute?.(nextMuted);
     if (!disableBridge) {
       void emitLivePillAction({ kind: "voice_toggle_mute", muted: nextMuted });
-      if (nextMuted) {
-        void invokePillVoiceCancel();
-      } else {
-        void invokePillVoiceStart();
-      }
     }
   };
 
   const handleToggleSpeaker = () => {
+    hasLiveUpdateRef.current = true;
     const nextMuted = !state.speakerMuted;
     setState((prev) => ({ ...prev, speakerMuted: nextMuted }));
     onToggleSpeaker?.(nextMuted);
@@ -236,6 +247,7 @@ export function LivePillView({
   };
 
   const handleEndVoice = () => {
+    hasLiveUpdateRef.current = true;
     setState((prev) => ({
       ...prev,
       mode: "ready",
@@ -247,12 +259,12 @@ export function LivePillView({
     }));
     onEndVoice?.();
     if (!disableBridge) {
-      void invokePillVoiceCancel();
       void emitLivePillAction({ kind: "voice_end" });
     }
   };
 
   const handleDismiss = () => {
+    hasLiveUpdateRef.current = true;
     onDismiss?.();
     if (!disableBridge) {
       void emitLivePillAction({ kind: "dismiss" });
@@ -263,28 +275,25 @@ export function LivePillView({
   const handleApproval = (decision: LivePillApprovalDecision) => {
     const approval = state.pendingApproval;
     if (!approval || decisionBusy) return;
-    setDecisionBusy(true);
+    hasLiveUpdateRef.current = true;
+    setBusyApprovalId(approval.id);
+    setState((prev) => ({ ...prev, decisionError: null }));
     onDecideApproval?.(approval.id, decision);
     if (!disableBridge) {
       void emitLivePillAction({
         kind: "approval_decide",
         approvalId: approval.id,
         decision,
+        appId: approval.appId ?? null,
+        bundleOrAumid: approval.bundleOrAumid ?? null,
+        displayName: approval.appName,
       });
     }
-    setState((prev) => ({
-      ...prev,
-      pendingApproval: null,
-      mode: prev.computerPaused
-        ? "approval"
-        : prev.voicePhase !== "idle"
-          ? "voice"
-          : "ready",
-    }));
-    setDecisionBusy(false);
   };
 
   const handlePanicStop = () => {
+    hasLiveUpdateRef.current = true;
+    setBusyApprovalId(null);
     onPanicStop?.();
     setState((prev) => ({
       ...prev,
@@ -292,6 +301,7 @@ export function LivePillView({
       computerActive: false,
       computerPaused: false,
       pendingApproval: null,
+      decisionError: null,
       pauseReason: null,
     }));
     if (!disableBridge) {
@@ -301,6 +311,7 @@ export function LivePillView({
   };
 
   const handlePauseToggle = () => {
+    hasLiveUpdateRef.current = true;
     const nextPaused = !state.computerPaused;
     setState((prev) => ({
       ...prev,
@@ -514,6 +525,12 @@ export function LivePillView({
                 {state.pauseReason ?? "Human takeover active — move or press Esc×2 to stop"}
               </p>
             )}
+
+            {state.decisionError ? (
+              <p className="lp-approval-error" role="alert">
+                {state.decisionError}
+              </p>
+            ) : null}
 
             {state.pendingApproval ? (
               <div className="lp-approval-actions">

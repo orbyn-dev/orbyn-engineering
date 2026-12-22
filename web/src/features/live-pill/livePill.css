@@ -377,6 +377,13 @@ body:has(.lp-viewport) {
   flex-wrap: wrap;
 }
 
+.lp-approval-error {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--color-danger);
+  line-height: 1.35;
+}
+
 .lp-approval-group {
   display: inline-flex;
   align-items: center;

@@ -54,6 +54,7 @@
     "allow-live-pill-toggle",
     "allow-live-pill-set-bounds",
     "allow-live-pill-state",
+    "allow-live-pill-sync",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

@@ -6,6 +6,7 @@ export interface LivePillApprovalItem {
   id: string;
   appName: string;
   appId?: string | null;
+  bundleOrAumid?: string | null;
   actionSummary: string;
   riskLevel?: "normal" | "high";
 }
@@ -27,6 +28,7 @@ export interface LivePillSnapshot {
   computerAppName: string | null;
   pauseReason: string | null;
   pendingApproval: LivePillApprovalItem | null;
+  decisionError: string | null;
 }
 
 export const DEFAULT_LIVE_PILL_SHORTCUT = "Option+Shift+Space";
@@ -46,6 +48,7 @@ export const INITIAL_LIVE_PILL_SNAPSHOT: LivePillSnapshot = {
   computerAppName: null,
   pauseReason: null,
   pendingApproval: null,
+  decisionError: null,
 };
 
 export interface LivePillDimensions {

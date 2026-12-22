@@ -20,7 +20,7 @@ use objc2_app_kit::{
     NSEvent, NSEventMask, NSPanel, NSWindow, NSWindowCollectionBehavior, NSWindowSharingType,
     NSWindowStyleMask,
 };
-use objc2_foundation::NSObjectProtocol;
+use objc2_foundation::{MainThreadMarker, NSObjectProtocol};
 use tauri::WebviewWindow;
 
 /// Floating/status window level (`NSStatusWindowLevel` = 25) so the pill stays above normal and
@@ -113,6 +113,10 @@ impl MacLivePillMonitor {
     /// Updates the tracked `live-pill` window number and ensures the local `NSEvent` monitor is
     /// installed on the main thread. Returns `true` when the monitor is active.
     pub fn ensure_installed(&self, window_number: isize) -> bool {
+        if window_number <= 0 {
+            self.target_window_number.store(0, Ordering::SeqCst);
+            return false;
+        }
         self.target_window_number
             .store(window_number, Ordering::SeqCst);
         let Ok(mut slot) = self.monitor.lock() else {
@@ -174,6 +178,24 @@ impl MacLivePillMonitor {
             unsafe { NSEvent::removeMonitor(&handle) };
         }
     }
+
+    /// Removes the monitor synchronously when already executing on the macOS main thread.
+    /// Returns `true` if cleanup ran on the main thread, or `false` if the caller should dispatch
+    /// to the main thread instead.
+    pub fn remove_if_on_main_thread(&self) -> bool {
+        if MainThreadMarker::new().is_some() {
+            self.remove();
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl Drop for MacLivePillMonitor {
+    fn drop(&mut self) {
+        let _ = self.remove_if_on_main_thread();
+    }
 }
 
 /// Applies non-activating floating panel behavior, ScreenCaptureKit exclusion, and the
@@ -208,10 +230,22 @@ pub fn configure_window(
     ns_window.setMovableByWindowBackground(false);
 
     let window_number = ns_window.windowNumber();
-    let anti_self_click_installed = monitor.ensure_installed(window_number);
+    let anti_self_click_installed = if window_number > 0 {
+        monitor.ensure_installed(window_number)
+    } else {
+        false
+    };
+    if !anti_self_click_installed {
+        eprintln!(
+            "live_pill: macOS anti-self-click NSEvent monitor inactive (window_number={window_number})"
+        );
+    }
 
+    // Truthfully report whether `NSWindowStyleMask::NonactivatingPanel` was applied. Plain
+    // `NSWindow` subclasses (such as tao's `TaoWindow`) cannot take `NonactivatingPanel` and
+    // rely on `focusable(false)` + `orderFrontRegardless` instead.
     Ok(MacPanelStatus {
-        non_activating: true,
+        non_activating: is_panel,
         screen_capture_excluded: true,
         anti_self_click_installed,
         window_number,
@@ -294,5 +328,12 @@ mod tests {
         assert_eq!(LIVE_PILL_WINDOW_LEVEL, 25);
         assert_eq!(K_CG_EVENT_SOURCE_USER_DATA, 42);
         assert_eq!(ORBYN_SYNTHETIC_EVENT_TAG, 0x4F52_4259_4E53_594E);
+    }
+
+    #[test]
+    fn ensure_installed_refuses_non_positive_window_numbers() {
+        let monitor = MacLivePillMonitor::default();
+        assert!(!monitor.ensure_installed(0));
+        assert!(!monitor.ensure_installed(-1));
     }
 }

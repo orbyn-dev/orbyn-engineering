@@ -60,6 +60,46 @@ describe("livePillModel helpers", () => {
   });
 });
 
+function installMockTauriBridge(opts?: {
+  onInvoke?: (command: string, args?: Record<string, unknown>) => unknown;
+}) {
+  const listeners = new Map<string, (event: unknown) => void>();
+  const callbacks = new Map<number, (event: unknown) => void>();
+  let nextCb = 1;
+
+  const invoke = vi.fn((command: string, args?: Record<string, unknown>) => {
+    if (command === "plugin:event|listen" && args) {
+      const eventName = String(args.event);
+      const handlerId = Number(args.handler);
+      const cb = callbacks.get(handlerId);
+      if (cb) listeners.set(eventName, cb);
+      return Promise.resolve(handlerId);
+    }
+    if (opts?.onInvoke) {
+      const custom = opts.onInvoke(command, args);
+      if (custom !== undefined) return custom;
+    }
+    if (command === "live_pill_state") {
+      return Promise.resolve({ visible: true, mode: "ready" });
+    }
+    return Promise.resolve(null);
+  });
+
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+    invoke,
+    transformCallback: (cb: (event: unknown) => void) => {
+      const id = nextCb++;
+      callbacks.set(id, cb);
+      return id;
+    },
+    unregisterCallback: (id: number) => {
+      callbacks.delete(id);
+    },
+  };
+
+  return { invoke, listeners };
+}
+
 describe("LivePillView", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -87,8 +127,7 @@ describe("LivePillView", () => {
       />,
     );
 
-    const pill = screen.getByTestId("live-pill");
-    expect(pill).toHaveAttribute("data-mode", "ready");
+    expect(screen.getByTestId("live-pill")).toHaveAttribute("data-mode", "ready");
     expect(screen.getByRole("button", { name: "Control computer" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Start Live Voice" })).toBeVisible();
 
@@ -143,13 +182,11 @@ describe("LivePillView", () => {
     expect(screen.getByTestId("live-pill")).toHaveAttribute("data-mode", "ready");
   });
 
-  it("renders Floating Approval / Takeover state with Reject, Allow once, Always allow, and Esc×2 Stop", () => {
-    const onDecideApproval = vi.fn();
-    const onPanicStop = vi.fn();
+  it("keeps approval buttons busy until main sync clears pendingApproval or reports decisionError", async () => {
+    const { invoke, listeners } = installMockTauriBridge();
 
     render(
       <LivePillView
-        disableBridge
         initialState={{
           mode: "approval",
           computerActive: true,
@@ -157,77 +194,97 @@ describe("LivePillView", () => {
           pendingApproval: {
             id: "appr-4548",
             appName: "Terminal",
+            appId: "terminal",
+            bundleOrAumid: "com.apple.Terminal",
             actionSummary: "Click Run build in Terminal",
           },
         }}
-        onDecideApproval={onDecideApproval}
-        onPanicStop={onPanicStop}
       />,
     );
-
-    expect(screen.getByTestId("live-pill")).toHaveAttribute("data-mode", "approval");
-    expect(screen.getByText("Terminal")).toBeVisible();
-    expect(screen.getByText("Click Run build in Terminal")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Reject" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Allow once" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Always allow" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Stop computer use (Esc×2)" })).toBeVisible();
-
-    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
-    expect(onDecideApproval).toHaveBeenCalledWith("appr-4548", "allow_once");
-  });
-
-  it("invokes Tauri drag, bounds, and safety commands through __TAURI_INTERNALS__", async () => {
-    const listeners = new Map<string, (event: unknown) => void>();
-    const callbacks = new Map<number, (event: unknown) => void>();
-    let nextCb = 1;
-
-    const invoke = vi.fn((command: string, args?: Record<string, unknown>) => {
-      if (command === "plugin:event|listen" && args) {
-        const eventName = String(args.event);
-        const handlerId = Number(args.handler);
-        const cb = callbacks.get(handlerId);
-        if (cb) listeners.set(eventName, cb);
-        return Promise.resolve(handlerId);
-      }
-      if (command === "live_pill_state") {
-        return Promise.resolve({ visible: true, mode: "ready" });
-      }
-      return Promise.resolve(null);
-    });
-
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
-      invoke,
-      transformCallback: (cb: (event: unknown) => void) => {
-        const id = nextCb++;
-        callbacks.set(id, cb);
-        return id;
-      },
-      unregisterCallback: (id: number) => {
-        callbacks.delete(id);
-      },
-    };
-
-    render(<LivePillView />);
 
     await act(async () => {
       await Promise.resolve();
     });
 
-    fireEvent.mouseDown(screen.getByRole("button", { name: "Move floating pill" }), { button: 0 });
-    expect(invoke).toHaveBeenCalledWith("plugin:window|start_dragging", undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
 
-    // Simulate human takeover event from Rust computer_safety
+    // Routed through typed Rust command (never plugin:event|emit), and stays busy until main responds.
+    expect(invoke).toHaveBeenCalledWith("live_pill_action", {
+      action: {
+        kind: "approval_decide",
+        approvalId: "appr-4548",
+        decision: "allow_once",
+        appId: "terminal",
+        bundleOrAumid: "com.apple.Terminal",
+        displayName: "Terminal",
+      },
+    });
+    expect(invoke).not.toHaveBeenCalledWith("plugin:event|emit", expect.anything());
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
+    expect(screen.getByText("Click Run build in Terminal")).toBeVisible();
+
+    // Main sync reports an error -> unlocks buttons and shows alert
+    act(() => {
+      listeners.get("live-pill://sync")?.({
+        payload: { decisionError: "Approval failed. Try again." },
+      });
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("Approval failed. Try again.");
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeEnabled();
+
+    // Main sync clears pendingApproval -> leaves approval mode
+    act(() => {
+      listeners.get("live-pill://sync")?.({
+        payload: { pendingApproval: null, decisionError: null, computerActive: false },
+      });
+    });
+    expect(screen.getByTestId("live-pill")).toHaveAttribute("data-mode", "ready");
+  });
+
+  it("routes voice actions via live_pill_action without calling voice_start directly and ignores stale initial state", async () => {
+    let resolveInitialState!: (val: unknown) => void;
+    const initialStatePromise = new Promise((resolve) => {
+      resolveInitialState = resolve;
+    });
+
+    const { invoke, listeners } = installMockTauriBridge({
+      onInvoke: (command) => {
+        if (command === "live_pill_state") return initialStatePromise;
+        return undefined;
+      },
+    });
+
+    render(<LivePillView />);
+
+    // Live takeover event arrives BEFORE live_pill_state resolves.
     act(() => {
       listeners.get("computer:paused_by_human")?.({
         payload: { message: "Paused — pointer moved" },
       });
     });
-
     expect(screen.getByTestId("live-pill")).toHaveAttribute("data-mode", "approval");
-    expect(screen.getByText("Paused — pointer moved")).toBeVisible();
+
+    // Stale live_pill_state("ready") resolves late and must NOT overwrite the live approval mode.
+    await act(async () => {
+      resolveInitialState({ visible: true, mode: "ready" });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("live-pill")).toHaveAttribute("data-mode", "approval");
+
+    fireEvent.mouseDown(screen.getByRole("button", { name: "Move floating pill" }), { button: 0 });
+    expect(invoke).toHaveBeenCalledWith("plugin:window|start_dragging", undefined);
 
     fireEvent.click(screen.getByRole("button", { name: "Stop computer use (Esc×2)" }));
     expect(invoke).toHaveBeenCalledWith("computer_safety_panic_stop", undefined);
+    expect(invoke).toHaveBeenCalledWith("live_pill_action", {
+      action: { kind: "computer_panic_stop" },
+    });
+
+    // Clicking mic in ready mode routes via live_pill_action (never direct voice_start)
+    fireEvent.click(screen.getByRole("button", { name: "Start Live Voice" }));
+    expect(invoke).toHaveBeenCalledWith("live_pill_action", {
+      action: { kind: "voice_start" },
+    });
+    expect(invoke).not.toHaveBeenCalledWith("voice_start", expect.anything());
   });
 });

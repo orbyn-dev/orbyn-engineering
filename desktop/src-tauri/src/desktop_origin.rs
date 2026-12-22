@@ -168,9 +168,14 @@ pub fn is_shell_surface_caller(label: &str, url: &Url) -> bool {
 }
 
 /// The bundled product document's main window and floating `live-pill` window may call the
-/// live-pill lifecycle commands and pill-scoped voice/safety controls.
+/// live-pill lifecycle commands and pill-scoped safety controls.
 pub fn is_live_pill_caller(label: &str, url: &Url) -> bool {
     (label == "main" || label == "live-pill") && is_application(url)
+}
+
+/// Only the floating `live-pill` window on the bundled origin may emit pill-to-main actions.
+pub fn is_live_pill_only_caller(label: &str, url: &Url) -> bool {
+    label == "live-pill" && is_application(url)
 }
 
 /// The startup commands (retry, show log, quit) belong only to the separate, static
@@ -413,7 +418,7 @@ mod tests {
             allow-computer-safety-panic-stop allow-computer-safety-start \
             allow-computer-safety-status allow-computer-safety-stop allow-crew-presence \
             allow-live-pill-hide allow-live-pill-set-bounds allow-live-pill-show \
-            allow-live-pill-state allow-live-pill-toggle \
+            allow-live-pill-state allow-live-pill-sync allow-live-pill-toggle \
             allow-menubar-action allow-person-key allow-pick-folder \
             allow-quick-launcher-configure allow-quick-launcher-hide allow-quick-launcher-open \
             allow-quick-launcher-setup allow-quick-launcher-state allow-quit-core \
@@ -451,7 +456,7 @@ mod tests {
             computer_safety::computer_permissions_start_poll \
             computer_safety::computer_permissions_stop_poll \
             voice::voice_status voice::voice_start voice::voice_stop voice::voice_cancel voice::voice_configure_hotkey voice::voice_list_models \
-            live_pill::live_pill_show live_pill::live_pill_hide live_pill::live_pill_toggle live_pill::live_pill_set_bounds live_pill::live_pill_state"
+            live_pill::live_pill_show live_pill::live_pill_hide live_pill::live_pill_toggle live_pill::live_pill_set_bounds live_pill::live_pill_state live_pill::live_pill_sync live_pill::live_pill_action"
             .split_whitespace()
             .collect();
         assert_eq!(handlers, expected_handlers);
@@ -564,7 +569,7 @@ mod tests {
             quick_launcher_configure quick_launcher_setup quick_launcher_open quick_launcher_hide \
             menubar_action window_menu_run window_set_maximize_rect window_set_theme \
             voice_status voice_start voice_stop voice_cancel voice_configure_hotkey voice_list_models \
-            live_pill_show live_pill_hide live_pill_toggle live_pill_set_bounds live_pill_state"
+            live_pill_show live_pill_hide live_pill_toggle live_pill_set_bounds live_pill_state live_pill_sync live_pill_action"
             .split_whitespace()
         {
             assert!(build.contains(&format!("\"{command}\"")), "{command}");
@@ -642,12 +647,5 @@ mod tests {
         assert!(is_shell_surface_caller("quick-launcher", &launcher_url));
         assert!(!is_shell_surface_caller("preview-t1", &launcher_url));
         assert!(!is_shell_surface_caller("menubar", &startup()));
-        let pill_url = live_pill(&service);
-        assert_eq!(pill_url.fragment(), Some("/live-pill"));
-        assert!(is_live_pill_caller("main", &pill_url));
-        assert!(is_live_pill_caller("live-pill", &pill_url));
-        assert!(!is_live_pill_caller("preview-t1", &pill_url));
-        assert!(!is_live_pill_caller("menubar", &pill_url));
-        assert!(!is_live_pill_caller("live-pill", &startup()));
     }
 }

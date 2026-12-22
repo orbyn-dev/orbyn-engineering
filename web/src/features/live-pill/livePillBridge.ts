@@ -31,13 +31,21 @@ export type LivePillActionPayload =
   | { kind: "control_computer" }
   | { kind: "dock_in_app" }
   | { kind: "dismiss" }
+  | { kind: "voice_start" }
   | { kind: "voice_end" }
   | { kind: "voice_toggle_mute"; muted: boolean }
   | { kind: "speaker_toggle_mute"; muted: boolean }
   | { kind: "computer_resume" }
   | { kind: "computer_pause" }
   | { kind: "computer_panic_stop" }
-  | { kind: "approval_decide"; approvalId: string; decision: LivePillApprovalDecision };
+  | {
+      kind: "approval_decide";
+      approvalId: string;
+      decision: LivePillApprovalDecision;
+      appId?: string | null;
+      bundleOrAumid?: string | null;
+      displayName?: string | null;
+    };
 
 function getBridge(): TauriEventBridge | undefined {
   if (typeof window === "undefined") return undefined;
@@ -168,30 +176,14 @@ export function startLivePillDrag(): void {
   void invokeBridge("plugin:window|start_dragging");
 }
 
+/** Routes a typed action strictly from `"live-pill"` to `"main"` via Rust `live_pill_action`. */
 export function emitLivePillAction(action: LivePillActionPayload): Promise<void> {
-  return invokeBridge("plugin:event|emit", {
-    event: LIVE_PILL_ACTION_EVENT,
-    payload: action,
-  }).then(() => undefined);
+  return invokeBridge("live_pill_action", { action }).then(() => undefined);
 }
 
-export function emitLivePillSync(snapshot: Partial<LivePillSnapshot>): Promise<void> {
-  return invokeBridge("plugin:event|emit", {
-    event: LIVE_PILL_SYNC_EVENT,
-    payload: snapshot,
-  }).then(() => undefined);
-}
-
-export function invokePillVoiceStart(): Promise<unknown> {
-  return invokeBridge("voice_start", { options: {} });
-}
-
-export function invokePillVoiceStop(): Promise<unknown> {
-  return invokeBridge("voice_stop");
-}
-
-export function invokePillVoiceCancel(): Promise<unknown> {
-  return invokeBridge("voice_cancel");
+/** Pushes a typed state patch strictly from `"main"` to `"live-pill"` via Rust `live_pill_sync`. */
+export function emitLivePillSync(payload: Partial<LivePillSnapshot>): Promise<void> {
+  return invokeBridge("live_pill_sync", { payload }).then(() => undefined);
 }
 
 export function invokePillComputerPanicStop(): Promise<unknown> {

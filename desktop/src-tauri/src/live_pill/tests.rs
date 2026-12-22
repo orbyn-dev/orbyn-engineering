@@ -1,3 +1,4 @@
+use super::types::LivePillApprovalDecision;
 use super::*;
 
 #[test]
@@ -54,7 +55,7 @@ fn live_pill_is_never_persisted_as_main_window_and_uses_app_route() {
 }
 
 #[test]
-fn live_pill_capability_grants_strictly_minimal_permissions() {
+fn live_pill_capability_grants_strictly_minimal_permissions_without_event_emit() {
     let cap: serde_json::Value =
         serde_json::from_str(include_str!("../../capabilities/live-pill.json")).unwrap();
     assert_eq!(cap["identifier"], "live-pill");
@@ -70,10 +71,64 @@ fn live_pill_capability_grants_strictly_minimal_permissions() {
     granted.sort();
     let expected: Vec<&str> = "\
         allow-computer-safety-panic-stop allow-computer-safety-status allow-computer-safety-stop \
-        allow-live-pill-hide allow-live-pill-set-bounds allow-live-pill-show allow-live-pill-state \
-        allow-live-pill-toggle allow-voice-cancel allow-voice-start allow-voice-status allow-voice-stop \
-        core:event:default core:window:allow-start-dragging"
+        allow-live-pill-action allow-live-pill-hide allow-live-pill-set-bounds allow-live-pill-state \
+        core:event:allow-listen core:event:allow-unlisten core:window:allow-start-dragging"
         .split_whitespace()
         .collect();
     assert_eq!(granted, expected);
+    assert!(!granted.contains(&"core:event:default"));
+    assert!(!granted.iter().any(|p| p.contains("allow-voice")));
+    assert!(!granted.contains(&"allow-live-pill-show"));
+    assert!(!granted.contains(&"allow-live-pill-toggle"));
+}
+
+#[test]
+fn typed_live_pill_action_and_sync_payloads_roundtrip() {
+    let raw = r#"{"kind":"approval_decide","approvalId":"appr-1","decision":"allow_once","appId":"terminal","bundleOrAumid":"com.apple.Terminal","displayName":"Terminal"}"#;
+    let parsed: LivePillAction = serde_json::from_str(raw).expect("valid approval action");
+    assert_eq!(
+        parsed,
+        LivePillAction::ApprovalDecide {
+            approval_id: "appr-1".to_owned(),
+            decision: LivePillApprovalDecision::AllowOnce,
+            app_id: Some("terminal".to_owned()),
+            bundle_or_aumid: Some("com.apple.Terminal".to_owned()),
+            display_name: Some("Terminal".to_owned()),
+        }
+    );
+
+    let sync_raw = r#"{"mode":"voice","voicePhase":"listening","voiceMuted":false,"voiceElapsedSec":4,"pendingApproval":null,"decisionError":null}"#;
+    let sync: LivePillSyncPayload = serde_json::from_str(sync_raw).expect("valid sync payload");
+    assert_eq!(sync.mode, Some(LivePillMode::Voice));
+    assert_eq!(sync.voice_elapsed_sec, Some(4));
+    assert_eq!(sync.pending_approval, Some(None));
+    assert_eq!(sync.decision_error, Some(None));
+    let reencoded = serde_json::to_value(&sync).expect("serialize sync");
+    assert_eq!(
+        reencoded.get("pendingApproval"),
+        Some(&serde_json::Value::Null)
+    );
+    assert_eq!(
+        reencoded.get("decisionError"),
+        Some(&serde_json::Value::Null)
+    );
+    assert!(reencoded.get("pauseReason").is_none());
+}
+
+#[test]
+fn live_pill_origin_callers_are_strictly_scoped() {
+    use crate::desktop_origin::{
+        is_live_pill_caller, is_live_pill_only_caller, live_pill, startup,
+    };
+    let service = url::Url::parse("http://127.0.0.1:30001/?token=test").unwrap();
+    let pill_url = live_pill(&service);
+    assert_eq!(pill_url.fragment(), Some("/live-pill"));
+    assert!(is_live_pill_caller("main", &pill_url));
+    assert!(is_live_pill_caller("live-pill", &pill_url));
+    assert!(is_live_pill_only_caller("live-pill", &pill_url));
+    assert!(!is_live_pill_only_caller("main", &pill_url));
+    assert!(!is_live_pill_caller("preview-t1", &pill_url));
+    assert!(!is_live_pill_caller("menubar", &pill_url));
+    assert!(!is_live_pill_caller("live-pill", &startup()));
+    assert!(!is_live_pill_only_caller("live-pill", &startup()));
 }

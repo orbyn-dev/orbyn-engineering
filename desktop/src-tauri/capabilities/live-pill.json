@@ -1,23 +1,19 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "live-pill",
-  "description": "The always-on-top non-activating live-pill window can drag itself, manage pill bounds and visibility, control live voice capture, and trigger Computer Use safety stop controls.",
+  "description": "The always-on-top non-activating live-pill window can drag itself, manage its bounds and hide itself, route typed pill actions to main, trigger Computer Use safety stop controls, and listen for state sync events.",
   "windows": [
     "live-pill"
   ],
   "local": true,
   "permissions": [
-    "core:event:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "core:window:allow-start-dragging",
-    "allow-live-pill-show",
+    "allow-live-pill-action",
     "allow-live-pill-hide",
-    "allow-live-pill-toggle",
     "allow-live-pill-set-bounds",
     "allow-live-pill-state",
-    "allow-voice-status",
-    "allow-voice-start",
-    "allow-voice-stop",
-    "allow-voice-cancel",
     "allow-computer-safety-status",
     "allow-computer-safety-stop",
     "allow-computer-safety-panic-stop"

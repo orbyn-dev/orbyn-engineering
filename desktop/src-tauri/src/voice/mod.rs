@@ -389,15 +389,6 @@ fn require_caller(window: &WebviewWindow) -> Result<(), String> {
     crate::presence::require_caller(window).map_err(|_| FORBIDDEN.to_owned())
 }
 
-fn require_voice_surface_caller(window: &WebviewWindow) -> Result<(), String> {
-    let url = window.url().map_err(|_| FORBIDDEN.to_owned())?;
-    if crate::desktop_origin::is_live_pill_caller(window.label(), &url) {
-        Ok(())
-    } else {
-        Err(FORBIDDEN.to_owned())
-    }
-}
-
 fn desktop_stream_error(engine: VoiceEngineKind) -> Option<&'static str> {
     match engine {
         VoiceEngineKind::Fake => Some("The test recognizer cannot capture live speech."),
@@ -411,7 +402,7 @@ pub fn voice_status(
     app: AppHandle,
     state: State<'_, DesktopVoiceState>,
 ) -> Result<DesktopVoiceStatus, String> {
-    require_voice_surface_caller(&window)?;
+    require_caller(&window)?;
     let resource_dir = app.path().resource_dir().ok();
     state.status(resource_dir.as_deref())
 }
@@ -423,7 +414,7 @@ pub fn voice_start(
     state: State<'_, DesktopVoiceState>,
     options: Option<DesktopVoiceStartOptions>,
 ) -> Result<DesktopVoiceStartResult, String> {
-    require_voice_surface_caller(&window)?;
+    require_caller(&window)?;
     let options = options.unwrap_or_default();
     let requested_engine = options.engine.unwrap_or(VoiceEngineKind::BuiltinSherpa);
     let locale = options
@@ -491,7 +482,7 @@ pub async fn voice_stop(
     window: WebviewWindow,
     app: AppHandle,
 ) -> Result<DesktopVoiceStopResult, String> {
-    require_voice_surface_caller(&window)?;
+    require_caller(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<DesktopVoiceState>()
             .stop_session_wait(GRACEFUL_STOP_TIMEOUT)
@@ -505,7 +496,7 @@ pub fn voice_cancel(
     window: WebviewWindow,
     state: State<'_, DesktopVoiceState>,
 ) -> Result<DesktopVoiceStopResult, String> {
-    require_voice_surface_caller(&window)?;
+    require_caller(&window)?;
     state.cancel_session()
 }
 

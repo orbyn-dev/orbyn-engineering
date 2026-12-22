@@ -10,13 +10,10 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type JSX } from "react";
 import {
-  LIVE_PILL_ACTION_EVENT,
   emitLivePillSync,
   formatElapsedTimer,
   invokeLivePillHide,
   invokeLivePillShow,
-  listenLivePillEvent,
-  type LivePillActionPayload,
 } from "../../live-pill";
 import { useLiveVoiceUiStore } from "../state/liveVoiceUiStore";
 import { useVoiceStore } from "../state/voiceStore";
@@ -31,10 +28,6 @@ export interface LiveVoiceHeaderProps {
 function computeElapsedSeconds(startedAt: number | null, nowMs: number): number {
   if (startedAt === null) return 0;
   return Math.max(0, Math.floor((nowMs - startedAt) / 1000));
-}
-
-function isLivePillAction(value: unknown): value is LivePillActionPayload {
-  return typeof value === "object" && value !== null && "kind" in value;
 }
 
 /**
@@ -69,7 +62,6 @@ export function LiveVoiceHeader({
   const setMicMuted = useLiveVoiceUiStore((state) => state.setMicMuted);
   const toggleSpeakerMuted = useLiveVoiceUiStore((state) => state.toggleSpeakerMuted);
   const handOffToPill = useLiveVoiceUiStore((state) => state.handOffToPill);
-  const dockInApp = useLiveVoiceUiStore((state) => state.dockInApp);
   const ensureSessionStarted = useLiveVoiceUiStore((state) => state.ensureSessionStarted);
   const clearSession = useLiveVoiceUiStore((state) => state.clearSession);
 
@@ -97,56 +89,6 @@ export function LiveVoiceHeader({
   }, [isLiveSession, sessionStartedAt]);
 
   const elapsedSec = computeElapsedSeconds(sessionStartedAt, nowMs);
-
-  // Push live state snapshots to the native floating pill while handed off.
-  useEffect(() => {
-    if (!isLiveSession || !handedOffToPill) return;
-    void emitLivePillSync({
-      mode: "voice",
-      voicePhase: phase,
-      voiceMuted: micMuted || paused,
-      speakerMuted,
-      voiceElapsedSec: elapsedSec,
-      voiceCaption: partialText || finalText || "",
-      vadActive,
-    });
-  }, [
-    isLiveSession,
-    handedOffToPill,
-    phase,
-    micMuted,
-    paused,
-    speakerMuted,
-    elapsedSec,
-    partialText,
-    finalText,
-    vadActive,
-  ]);
-
-  // Listen for actions emitted from the floating pill back into main.
-  useEffect(() => {
-    if (!isLiveSession) return;
-    return listenLivePillEvent(LIVE_PILL_ACTION_EVENT, (payload) => {
-      if (!isLivePillAction(payload)) return;
-      if (payload.kind === "voice_end") {
-        clearSession();
-        void stopListening({ send: false, cancel: true });
-        void closePill();
-      } else if (payload.kind === "voice_toggle_mute") {
-        setMicMuted(payload.muted);
-        if (payload.muted) {
-          void pause();
-        } else {
-          void startListening(threadId);
-        }
-      } else if (payload.kind === "speaker_toggle_mute") {
-        useLiveVoiceUiStore.getState().setSpeakerMuted(payload.muted);
-      } else if (payload.kind === "dock_in_app") {
-        dockInApp();
-        void invokeLivePillHide();
-      }
-    });
-  }, [isLiveSession, threadId, clearSession, closePill, dockInApp, pause, setMicMuted, startListening, stopListening]);
 
   // Hand off cleanly to the floating pill when the user switches away from `"main"`.
   useEffect(() => {
