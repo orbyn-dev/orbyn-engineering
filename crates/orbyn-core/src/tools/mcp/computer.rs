@@ -495,23 +495,27 @@ pub(super) fn format_tool_result(tool: &str, mut result: ComputerResult) -> Valu
             }
             text_result(&json!(result).to_string(), false)
         }
-        "computer_observe_window" => {
-            let image_block = result
-                .data
-                .get_mut("screenshot")
-                .and_then(Value::as_object_mut)
-                .and_then(|shot| {
-                    let data = shot.remove("png_base64").and_then(|v| match v {
-                        Value::String(s) if !s.trim().is_empty() => Some(s),
-                        _ => None,
-                    })?;
-                    let mime = shot
-                        .get("mime_type")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| "image/png".to_owned());
-                    Some((data, mime))
-                });
+        "computer_observe_window" | "computer_screenshot" => {
+            let shot_obj = if result.data.get("screenshot").is_some_and(Value::is_object) {
+                result
+                    .data
+                    .get_mut("screenshot")
+                    .and_then(Value::as_object_mut)
+            } else {
+                result.data.as_object_mut()
+            };
+            let image_block = shot_obj.and_then(|shot| {
+                let data = shot.remove("png_base64").and_then(|v| match v {
+                    Value::String(s) if !s.trim().is_empty() => Some(s),
+                    _ => None,
+                })?;
+                let mime = shot
+                    .get("mime_type")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| "image/png".to_owned());
+                Some((data, mime))
+            });
             let text = json!(result).to_string();
             match image_block {
                 Some((data, mime)) => text_and_image_result(&text, &data, &mime),

@@ -396,6 +396,7 @@ pub async fn perform_native(
             };
             Ok(json!({
                 "png_base64": STANDARD.encode(&screenshot.png_bytes),
+                "mime_type": orbyn_computer::screenshot::detect_mime_type(&screenshot.png_bytes),
                 "width": screenshot.width,
                 "height": screenshot.height,
                 "scale_factor": screenshot.scale_factor,

@@ -92,9 +92,15 @@ async fn new_top_level_tools_dispatch_and_enforce_launch_policy_and_wait_bounds(
     assert_eq!(displays_payload["data"]["displays"][0]["id"], 1);
     assert_eq!(displays_payload["data"]["displays"][0]["is_main"], true);
 
-    let shot_payload = parse_tool_payload(&call_tool(&w, "computer_screenshot", json!({})).await);
+    let shot_resp = call_tool(&w, "computer_screenshot", json!({})).await;
+    let shot_blocks = shot_resp["result"]["content"].as_array().unwrap();
+    assert_eq!(shot_blocks.len(), 2);
+    assert_eq!(shot_blocks[1]["type"], "image");
+    assert_eq!(shot_blocks[1]["mimeType"], "image/png");
+    assert!(shot_blocks[1]["data"].as_str().is_some());
+    let shot_payload = parse_tool_payload(&shot_resp);
     assert_eq!(shot_payload["data"]["width"], 2880);
-    assert!(shot_payload["data"]["png_base64"].as_str().is_some());
+    assert!(shot_payload["data"]["png_base64"].is_null());
 
     let wait_ok = parse_tool_payload(&call_tool(&w, "computer_wait", json!({ "ms": 0 })).await);
     assert_eq!(wait_ok["data"]["ok"], true);
