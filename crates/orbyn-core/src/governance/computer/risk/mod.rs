@@ -4,6 +4,8 @@
 //! - `Risky`: always prompts for human approval even when the app has an `AlwaysAllow` grant.
 //! - `Safe`: auto-acts under `AlwaysAllow` while still honoring explicit policy rules and reviews.
 
+pub(super) mod hint;
+
 use orbyn_contracts::ComputerAction;
 use serde_json::Value;
 
@@ -61,7 +63,7 @@ const SAFE_ACTIONS: &str = "desktop.list-apps desktop.list-windows desktop.list-
     desktop.status desktop.list-surfaces desktop.get desktop.is desktop.activate-window \
     desktop.focus-window desktop.focus desktop.scroll desktop.scroll-to desktop.hover \
     desktop.expand desktop.collapse desktop.resize-window desktop.move-window desktop.minimize \
-    desktop.maximize desktop.restore overlay.annotate overlay.clear overlay.stop \
+    desktop.maximize desktop.restore overlay.annotate overlay.draw overlay.clear overlay.stop \
     browser.text browser.screenshot";
 
 const PROTECTED_METADATA_KEYS: &str =
@@ -103,11 +105,37 @@ fn strip_semantic_wrapper(raw: &str) -> &str {
 }
 
 fn tokenize_alnum(text: &str) -> Vec<String> {
-    text.to_ascii_lowercase()
+    let mut out = Vec::new();
+    for run in text
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|tok| !tok.is_empty())
-        .map(str::to_owned)
-        .collect()
+        .filter(|s| !s.is_empty())
+    {
+        let chars: Vec<char> = run.chars().collect();
+        let mut start = 0;
+        for i in 1..chars.len() {
+            let prev = chars[i - 1];
+            let curr = chars[i];
+            let next_lower = chars.get(i + 1).is_some_and(|c| c.is_lowercase());
+            if (prev.is_lowercase() && curr.is_uppercase())
+                || (prev.is_uppercase() && curr.is_uppercase() && next_lower)
+            {
+                out.push(
+                    chars[start..i]
+                        .iter()
+                        .collect::<String>()
+                        .to_ascii_lowercase(),
+                );
+                start = i;
+            }
+        }
+        out.push(
+            chars[start..]
+                .iter()
+                .collect::<String>()
+                .to_ascii_lowercase(),
+        );
+    }
+    out
 }
 
 fn contains_token_phrase(tokens: &[String], phrase: &str) -> bool {
@@ -296,7 +324,7 @@ const RISKY_DELETE_CHORDS: &str = "cmd+backspace cmd+delete ctrl+backspace ctrl+
 const RISKY_SUBMIT_CHORDS: &str = "enter cmd+enter ctrl+enter shift+enter alt+enter";
 const RISKY_EDIT_CHORDS: &str = "cmd+v ctrl+v cmd+shift+v ctrl+shift+v cmd+x ctrl+x cmd+s ctrl+s";
 
-const SAFE_UNMOD_KEYS: &str = "tab pageup pagedown up down left right home end escape space f5";
+const SAFE_UNMOD_KEYS: &str = "tab pageup pagedown up down left right home end escape f5";
 const SAFE_CMD_KEYS: &str = "[ ] r f g = + - 0 t tab z l up down left right";
 const SAFE_CTRL_KEYS: &str = "tab pageup pagedown r f g = + - 0 t z y l home end";
 
@@ -320,7 +348,7 @@ impl ParsedChord {
         let digit = matches!(k.as_bytes(), [b'1'..=b'9']);
         match (self.cmd, self.ctrl, self.alt, self.shift) {
             (false, false, false, false) => list_has(SAFE_UNMOD_KEYS, k),
-            (false, false, false, true) => matches!(k, "tab" | "space" | "pageup" | "pagedown"),
+            (false, false, false, true) => matches!(k, "tab" | "pageup" | "pagedown"),
             (true, false, false, false) => digit || list_has(SAFE_CMD_KEYS, k),
             (true, false, false, true) => matches!(k, "[" | "]" | "r" | "g" | "tab" | "z"),
             (false, true, false, false) => digit || list_has(SAFE_CTRL_KEYS, k),
@@ -355,18 +383,35 @@ fn normalize_key_token(raw: &str) -> String {
 }
 
 fn parse_key_chord(action: &ComputerAction) -> Option<ParsedChord> {
-    let owned_pos;
+    let pos_args = if action.action == "desktop.press" {
+        string_args(&action.args)
+    } else {
+        Vec::new()
+    };
     let raw_key = match opt_str(&action.args, "key") {
-        Some(k) => k,
+        Some(k) => {
+            if !pos_args.is_empty() {
+                return None;
+            }
+            k
+        }
         None if action.action == "desktop.press" && !action.target.trim().is_empty() => {
+            if !pos_args.is_empty() {
+                return None;
+            }
             action.target.trim()
         }
         None if action.action == "desktop.press" => {
-            owned_pos = string_args(&action.args).into_iter().next()?;
-            owned_pos.as_str()
+            if pos_args.len() != 1 {
+                return None;
+            }
+            pos_args[0].trim()
         }
         None => return None,
     };
+    if raw_key.chars().any(char::is_whitespace) {
+        return None;
+    }
     let mut chord = ParsedChord::default();
     let mut record_mod = |raw: &str| -> bool {
         match raw.trim().to_ascii_lowercase().as_str() {
@@ -486,7 +531,21 @@ pub fn classify_computer_action(
                 ActionRiskTier::Safe
             }
             Some("press" | "confirm" | "show_menu" | "show-menu" | "increment" | "decrement") => {
-                classify_click_like_target(action, resolved_target, target_label_hint, false)
+                let tier =
+                    classify_click_like_target(action, resolved_target, target_label_hint, false);
+                if tier.is_risky() {
+                    return tier;
+                }
+                let has_snap_ref = opt_str(&action.args, "snapshot_id").is_some()
+                    && opt_str(&action.args, "element_id")
+                        .or_else(|| opt_str(&action.args, "element_ref"))
+                        .is_some();
+                if has_snap_ref && target_label_hint.is_none() {
+                    return risky(
+                        "Risky action: accessibility element label could not be verified",
+                    );
+                }
+                ActionRiskTier::Safe
             }
             _ => risky("Risky action: unrecognized accessibility action requires confirmation"),
         },
@@ -495,5 +554,9 @@ pub fn classify_computer_action(
 }
 
 #[cfg(test)]
-#[path = "tests/risk_tests.rs"]
+#[path = "../tests/risk_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../tests/risk_hardening_tests.rs"]
+mod hardening_tests;

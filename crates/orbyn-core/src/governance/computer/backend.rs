@@ -14,7 +14,7 @@ use super::cdp::{BrowserSession, LaunchOptions};
 use super::overlay::{self, draw};
 use super::policy::string_args;
 use super::{ComputerBackend, ComputerCommand, ResolvedAction, ResolvedTarget};
-use super::{cdp, desktop, native, resolver, risk_hint};
+use super::{cdp, desktop, native, resolver, risk};
 use crate::error::{CoreError, Result};
 use crate::host::shell::ShellBridge;
 
@@ -35,7 +35,7 @@ pub struct LocalBackend {
     browser: Mutex<Option<BrowserSession>>,
     shell: Option<Arc<ShellBridge>>,
     pub(super) vision_grounder: Arc<dyn resolver::VisionGrounder>,
-    snapshots: risk_hint::SnapshotCache,
+    snapshots: risk::hint::SnapshotCache,
 }
 
 impl LocalBackend {
@@ -51,7 +51,7 @@ impl LocalBackend {
             browser: Mutex::new(None),
             shell: None,
             vision_grounder: Arc::new(resolver::NoopVisionGrounder),
-            snapshots: risk_hint::SnapshotCache::default(),
+            snapshots: risk::hint::SnapshotCache::default(),
         }
     }
 
@@ -212,7 +212,7 @@ impl ComputerBackend for LocalBackend {
         action: &ComputerAction,
         resolved_target: Option<&ResolvedTarget>,
     ) -> Result<Option<String>> {
-        Ok(risk_hint::resolve_element_label_hint(
+        Ok(risk::hint::resolve_element_label_hint(
             self.driver.as_ref(),
             &self.snapshots,
             action,
@@ -254,9 +254,7 @@ impl ComputerBackend for LocalBackend {
                     args,
                 )
                 .await?;
-                if command == "observe-window" {
-                    self.snapshots.record_observe_output(&out);
-                }
+                self.snapshots.record_native_output(command, &out);
                 Ok(out)
             }
             ComputerCommand::Desktop { command, args } => {

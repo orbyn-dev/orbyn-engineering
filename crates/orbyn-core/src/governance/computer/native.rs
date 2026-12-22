@@ -146,7 +146,7 @@ pub async fn active_window_target(driver: &dyn DesktopDriver) -> Result<Option<(
     Ok(Some((active.id.clone(), win.id)))
 }
 
-async fn resolve_window_target(
+pub(super) async fn resolve_window_target(
     driver: &dyn DesktopDriver,
     window_id: u64,
 ) -> Result<ResolvedTarget> {

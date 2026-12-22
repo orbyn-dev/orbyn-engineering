@@ -15,7 +15,6 @@ mod policy_audit;
 mod redact;
 pub mod resolver;
 pub mod risk;
-mod risk_hint;
 
 #[cfg(test)]
 mod gateway_tests;
@@ -305,13 +304,14 @@ impl ComputerGateway {
             resolved_target.as_ref(),
             policy::GatePhase::PreApproval,
         )?;
-        let label_hint = if resolved.kind == ActionKind::Computer {
-            self.backend
-                .resolve_target_label(&action, resolved_target.as_ref())
-                .await?
-        } else {
-            None
-        };
+        let label_hint =
+            if resolved.kind == ActionKind::Computer && initial.app_consent != Some("ask") {
+                self.backend
+                    .resolve_target_label(&action, resolved_target.as_ref())
+                    .await?
+            } else {
+                None
+            };
         let (risk_tier, redacted_target, redacted_args, ask) = policy::prepare_action_ask(
             &self.store,
             &caller,
