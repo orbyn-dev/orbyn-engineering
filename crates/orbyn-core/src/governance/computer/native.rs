@@ -244,7 +244,11 @@ fn resolve_app_id(target: &str, args: &Value) -> Option<String> {
         .find(|s| !s.is_empty())
 }
 
-async fn resolve_window_id(driver: &dyn DesktopDriver, target: &str, args: &Value) -> Result<u64> {
+pub(super) async fn resolve_window_id(
+    driver: &dyn DesktopDriver,
+    target: &str,
+    args: &Value,
+) -> Result<u64> {
     if let Some(id) = opt_u64(args, "window_id")? {
         return Ok(id);
     }
