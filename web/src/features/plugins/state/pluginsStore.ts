@@ -56,6 +56,8 @@ export interface PluginsState {
   /** Latest call resolves to the status or null on failure; a superseded call resolves undefined. */
   loadVoiceStatus(): Promise<VoiceStatus | null | undefined>;
   openPermissionPane(pane: PermissionPane): Promise<boolean>;
+  refreshPermissions(): Promise<PermissionsGuideStatus | null>;
+  applyPermissionsUpdate(status: PermissionsGuideStatus): void;
   startPermissionPoll(panes?: PermissionPane[]): Promise<PermissionsGuideStatus | null>;
   stopPermissionPoll(): Promise<void>;
   reset(): void;
@@ -71,6 +73,7 @@ let voiceStatusSeq = 0;
 let voiceSaveSeq = 0;
 let computerSaveSeq = 0;
 let pollSeq = 0;
+let permissionsSeq = 0;
 const toggleSeqById = new Map<string, number>();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -413,20 +416,56 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
   },
 
   async openPermissionPane(pane) {
+    const rSeq = resetSeq;
+    const seq = pollSeq;
     try {
-      return await openPermissionPaneBridge(pane);
+      const opened = await openPermissionPaneBridge(pane);
+      if (rSeq !== resetSeq || seq !== pollSeq) return false;
+      if (opened) {
+        await get().startPermissionPoll([pane]);
+      }
+      return opened;
     } catch (failure: unknown) {
+      if (rSeq !== resetSeq || seq !== pollSeq) return false;
       set({ error: toBridgeFailure(failure) });
       return false;
     }
   },
 
+  async refreshPermissions() {
+    const rSeq = resetSeq;
+    const seq = ++permissionsSeq;
+    try {
+      const status = await readPermissionsGuideStatus();
+      if (rSeq !== resetSeq || seq !== permissionsSeq) return null;
+      let applied: PermissionsGuideStatus | null = null;
+      set((state) => {
+        if (state.permissions?.polling) {
+          applied = state.permissions;
+          return {};
+        }
+        applied = status;
+        return { permissions: status };
+      });
+      return applied;
+    } catch {
+      return null;
+    }
+  },
+
+  applyPermissionsUpdate(status) {
+    permissionsSeq += 1;
+    set({ permissions: status });
+  },
+
   async startPermissionPoll(panes) {
     const rSeq = resetSeq;
     const seq = ++pollSeq;
+    permissionsSeq += 1;
     clearPollSubscription();
     const localUnlisten = subscribePermissionsUpdates((status) => {
       if (rSeq !== resetSeq || seq !== pollSeq) return;
+      permissionsSeq += 1;
       set({ permissions: status });
       if (!status.polling || status.all_granted) clearPollSubscription();
     });
@@ -438,6 +477,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
         if (stopPermissionsListener === localUnlisten) stopPermissionsListener = null;
         return get().permissions;
       }
+      permissionsSeq += 1;
       set({ permissions: status });
       if (!status.polling || status.all_granted) clearPollSubscription();
       return status;
@@ -453,10 +493,12 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
   async stopPermissionPoll() {
     const rSeq = resetSeq;
     const seq = ++pollSeq;
+    permissionsSeq += 1;
     clearPollSubscription();
     try {
       const status = await stopPermissionsPoll();
       if (rSeq !== resetSeq || seq !== pollSeq) return;
+      permissionsSeq += 1;
       set((state) => ({
         permissions: status ?? (state.permissions ? { ...state.permissions, polling: false } : null),
       }));
@@ -475,6 +517,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     voiceSaveSeq += 1;
     computerSaveSeq += 1;
     pollSeq += 1;
+    permissionsSeq += 1;
     toggleSeqById.clear();
     overviewInflight = null;
     clearPollSubscription();

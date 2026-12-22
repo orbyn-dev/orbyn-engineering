@@ -642,7 +642,7 @@ fn main() {
             // A permission is granted in System Settings, away from this window.
             WindowEvent::Focused(true) if window.label() == "main" => {
                 let app = window.app_handle().clone();
-                tauri::async_runtime::spawn_blocking(move || system::report(&app));
+                tauri::async_runtime::spawn_blocking(move || computer_safety::on_focus(&app));
             }
             _ => {}
         })

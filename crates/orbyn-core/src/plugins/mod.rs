@@ -106,14 +106,28 @@ impl Core {
         computer_use_prompt_block_for(&config, for_chief_of_staff)
     }
 
-    /// Reports OS permission capability status without spawning subprocesses.
+    /// Reports OS permission capability status from the desktop shell's reported facts
+    /// without spawning subprocesses.
     pub fn computer_permissions(&self) -> SystemPermissionStatus {
+        let shell = self.shell.status();
+        let permissions = &shell.facts.permissions;
+        let lookup = |id: &str| {
+            permissions
+                .iter()
+                .find(|entry| entry.id == id)
+                .is_some_and(|entry| entry.granted)
+        };
+        let detail = if permissions.is_empty() {
+            Some("OS permission status is queried by the desktop shell.".to_owned())
+        } else {
+            None
+        };
         SystemPermissionStatus {
-            accessibility: false,
-            screen_recording: false,
-            microphone: false,
+            accessibility: lookup("accessibility"),
+            screen_recording: lookup("screen_recording"),
+            microphone: lookup("microphone"),
             platform: std::env::consts::OS.to_owned(),
-            detail: Some("OS permission status is queried by the desktop shell.".to_owned()),
+            detail,
         }
     }
 
@@ -496,4 +510,35 @@ pub(crate) fn redact_history_target(target: &str, display_redactor: &Redactor) -
     sensitive_assignment_regex()
         .replace_all(&display_scrubbed, "${1}[redacted]")
         .into_owned()
+}
+
+#[cfg(test)]
+mod permissions_facts_tests {
+    use crate::CoreConfig;
+    use crate::app::Core;
+    use crate::testing::TempDir;
+
+    #[test]
+    fn computer_permissions_reflects_reported_shell_facts() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+
+        let initial = core.computer_permissions();
+        assert!(!initial.accessibility);
+        assert!(!initial.screen_recording);
+        assert!(!initial.microphone);
+        assert!(initial.detail.is_some());
+
+        assert!(core.shell.on_line(
+            r#"{"type":"shell_facts","permissions":[{"id":"accessibility","granted":true},{"id":"screen_recording","granted":false},{"id":"microphone","granted":true}]}"#
+        ));
+
+        let reported = core.computer_permissions();
+        assert!(reported.accessibility);
+        assert!(!reported.screen_recording);
+        assert!(reported.microphone);
+        assert!(reported.detail.is_none());
+    }
 }

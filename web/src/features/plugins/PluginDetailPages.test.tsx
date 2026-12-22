@@ -90,21 +90,21 @@ describe("Plugin detail pages", () => {
   });
 
   it("handles Computer Use modes, desktop permissions, grant validation, and humanized history", async () => {
+    const statusPayload = {
+      platform: "macos",
+      accessibility: false,
+      screen_recording: true,
+      microphone: true,
+      all_granted: false,
+      polling: false,
+      panes: [],
+    };
     const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
-      if (command === "computer_permissions_status") {
-        return {
-          platform: "macos",
-          accessibility: false,
-          screen_recording: true,
-          microphone: true,
-          all_granted: false,
-          polling: false,
-          panes: [],
-        };
+      if (command === "computer_permissions_status" || command === "computer_permissions_stop_poll") {
+        return statusPayload;
       }
-      if (command === "computer_permissions_open_pane") {
-        return { ok: true, args };
-      }
+      if (command === "computer_permissions_start_poll") return { ...statusPayload, polling: true };
+      if (command === "computer_permissions_open_pane") return { ok: true, args };
       return null;
     });
     (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {

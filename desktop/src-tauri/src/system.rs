@@ -88,34 +88,25 @@ fn locations(app: &AppHandle) -> Option<PathBuf> {
 
 #[cfg(target_os = "macos")]
 mod permissions {
-    /// The C `Boolean` type is an `unsigned char`, not Rust's `bool`.
-    type Boolean = u8;
-
-    #[link(name = "ApplicationServices", kind = "framework")]
-    unsafe extern "C" {
-        fn AXIsProcessTrusted() -> Boolean;
-        fn CGPreflightScreenCaptureAccess() -> Boolean;
-    }
+    use crate::computer_safety::permissions_guide::{
+        PermissionChecker, PermissionPane, PlatformPermissionChecker,
+    };
 
     /// Reads without prompting.
     pub fn read() -> serde_json::Value {
-        // SAFETY: both take nothing and return a flag.
-        let (accessibility, screen) = unsafe {
-            (
-                AXIsProcessTrusted() != 0,
-                CGPreflightScreenCaptureAccess() != 0,
-            )
-        };
+        let checker = PlatformPermissionChecker;
+        let accessibility = checker.is_granted(PermissionPane::Accessibility);
+        let screen = checker.is_granted(PermissionPane::ScreenRecording);
+        let microphone = checker.is_granted(PermissionPane::Microphone);
         serde_json::json!([
             { "id": "accessibility", "granted": accessibility },
             { "id": "screen_recording", "granted": screen },
+            { "id": "microphone", "granted": microphone },
         ])
     }
 
-    pub const ACCESSIBILITY: &str =
-        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
-    pub const SCREEN: &str =
-        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+    pub const ACCESSIBILITY: &str = PermissionPane::Accessibility.settings_url();
+    pub const SCREEN: &str = PermissionPane::ScreenRecording.settings_url();
 }
 
 /// Compares two folders, ignoring trailing separators. On Windows case does not

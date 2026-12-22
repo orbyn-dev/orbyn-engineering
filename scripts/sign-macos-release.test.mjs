@@ -12,6 +12,7 @@ const macos = process.platform === "darwin";
 const JIT = "com.apple.security.cs.allow-jit";
 const MEMORY = "com.apple.security.cs.allow-unsigned-executable-memory";
 const LIBRARY = "com.apple.security.cs.disable-library-validation";
+const AUDIO_INPUT = "com.apple.security.device.audio-input";
 const HOST_KEYS = [JIT, MEMORY, LIBRARY].sort();
 
 /** A fake app with these MacOS binaries and one native file under Resources/sdk, each a copy of /usr/bin/true. */
@@ -56,17 +57,17 @@ function entitlementKeys(file) {
   return parsed.stdout.split("\n").filter(Boolean).sort();
 }
 
-test("the ad hoc release signing puts the host's three entitlements on the host and none anywhere else", { skip: !macos }, () => {
+test("the ad hoc release signing puts the host's three entitlements on the host, audio-input on the main app, and none anywhere else", { skip: !macos }, () => {
   const built = app();
   try {
     const signed = sign(built.path);
     assert.equal(signed.status, 0, signed.stderr);
     assert.match(signed.stdout, /Entitlements ok/);
     assert.deepEqual(entitlementKeys(join(built.path, "Contents", "MacOS", "orbyn-engine-host")), HOST_KEYS);
+    assert.deepEqual(entitlementKeys(join(built.path, "Contents", "MacOS", "orbyn-engineering")), [AUDIO_INPUT]);
     for (const file of [
       join(built.path, "Contents", "MacOS", "orbynd"),
       join(built.path, "Contents", "MacOS", "orbyn"),
-      join(built.path, "Contents", "MacOS", "orbyn-engineering"),
       join(built.path, "Contents", "Resources", "sdk", "native.node"),
     ]) {
       assert.deepEqual(entitlementKeys(file), [], file);

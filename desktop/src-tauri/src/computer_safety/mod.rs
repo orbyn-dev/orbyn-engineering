@@ -7,6 +7,8 @@ mod hooks_macos;
 #[cfg(windows)]
 mod hooks_windows;
 pub mod permissions_guide;
+#[cfg(target_os = "macos")]
+mod permissions_macos;
 pub mod state;
 
 use serde_json::json;
@@ -244,6 +246,19 @@ fn handle_safety_event(
             crate::computer_overlay::clear_and_hide(app);
             let _ = app.emit_to("main", EVENT_ABORTED, json!({}));
         }
+    }
+}
+
+/// Refreshes shell facts and emits fresh permission status to the main window on focus.
+pub fn on_focus(app: &AppHandle) {
+    crate::system::report(app);
+    if let Some(safety) = app.try_state::<ComputerSafety>() {
+        let status = safety.permissions().status();
+        let _ = app.emit_to(
+            "main",
+            permissions_guide::EVENT_PERMISSIONS_UPDATED,
+            &status,
+        );
     }
 }
 
