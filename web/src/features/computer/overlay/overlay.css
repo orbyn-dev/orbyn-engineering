@@ -71,13 +71,50 @@ body:has(.computer-overlay-root) {
   background: var(--overlay-vermilion);
 }
 
-/* Mark highlight ring + clamped dark ink pill label. */
+/* Mark & circle highlight rings + clamped dark ink pill label. */
 .computer-overlay-mark-ring {
   position: absolute;
   border: 1.5px solid var(--overlay-vermilion);
   border-radius: var(--radius-xs, 4px);
   background: var(--overlay-vermilion-fill);
   animation: computer-overlay-fade-in var(--m-fast, 150ms) var(--m-out, cubic-bezier(0.2, 0.8, 0.2, 1)) both;
+}
+
+.computer-overlay-circle-ring {
+  position: absolute;
+  border: 2px solid var(--overlay-vermilion);
+  border-radius: var(--radius-pill, 999px);
+  background: var(--overlay-vermilion-fill);
+  animation: computer-overlay-fade-in var(--m-fast, 150ms) var(--m-out, cubic-bezier(0.2, 0.8, 0.2, 1)) both;
+}
+
+.computer-overlay-answer-card {
+  position: absolute;
+  max-width: 320px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--overlay-ink);
+  border: 1px solid var(--overlay-ink-border);
+  color: var(--overlay-ink-text);
+  box-shadow: var(--overlay-shadow);
+  animation: computer-overlay-fade-in var(--m-fast, 150ms) var(--m-out, cubic-bezier(0.2, 0.8, 0.2, 1)) both;
+}
+
+.computer-overlay-answer-title {
+  font-size: var(--text-caption, 11.5px);
+  font-weight: 600;
+  color: var(--overlay-ink-text);
+  margin-bottom: 4px;
+  line-height: 1.3;
+}
+
+.computer-overlay-answer-body {
+  font-size: var(--text-caption, 12px);
+  font-weight: 400;
+  color: var(--overlay-ink-muted);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .computer-overlay-label-pill {
@@ -240,6 +277,8 @@ body:has(.computer-overlay-root) {
 @media (prefers-reduced-motion: reduce) {
   .computer-overlay-mode-pill,
   .computer-overlay-mark-ring,
+  .computer-overlay-circle-ring,
+  .computer-overlay-answer-card,
   .computer-overlay-label-pill,
   .computer-overlay-landmark-ring,
   .computer-overlay-landmark-badge {

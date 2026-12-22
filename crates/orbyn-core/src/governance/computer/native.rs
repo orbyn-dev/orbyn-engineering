@@ -1,15 +1,19 @@
 //! Native Rust desktop driver dispatch and overlay command validation.
 
+use std::sync::Arc;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use orbyn_computer::{
     ComputerError, DesktopDriver, NativeApp, NativeWindow, ObserveOptions, PasteOptions,
-    PermissionDiagnostics, PermissionStatus, WindowObservation,
 };
-use orbyn_contracts::SystemPermissionStatus;
 use serde_json::{Value, json};
 
 use super::ResolvedTarget;
+use super::feedback;
+pub use super::native_parse::{
+    app_to_json, map_error, observation_to_json, permissions_to_contract,
+};
 use super::native_parse::{
     opt_str, opt_u64, parse_ax_action, parse_key_action, parse_observe_options,
     parse_pointer_action, pointer_needs_target_grounding,
@@ -17,6 +21,7 @@ use super::native_parse::{
 pub use super::overlay::validate_overlay_command;
 use super::resolver::{self, VisionGrounder};
 use crate::error::{CoreError, Result};
+use crate::host::shell::ShellBridge;
 
 const NATIVE_COMMANDS: &[&str] = &[
     "status",
@@ -40,37 +45,6 @@ pub fn is_native_command(cmd: &str) -> bool {
     NATIVE_COMMANDS.contains(&cmd)
 }
 
-pub fn permissions_to_contract(diag: &PermissionDiagnostics) -> SystemPermissionStatus {
-    let detail = if diag.notes.is_empty() {
-        None
-    } else {
-        Some(diag.notes.join("; "))
-    };
-    SystemPermissionStatus {
-        accessibility: diag.accessibility == PermissionStatus::Granted,
-        screen_recording: diag.screen_recording == PermissionStatus::Granted,
-        microphone: false,
-        platform: std::env::consts::OS.to_owned(),
-        detail,
-    }
-}
-
-pub fn app_to_json(app: &NativeApp) -> Value {
-    let icon_data_url = app
-        .icon_png
-        .as_deref()
-        .filter(|bytes| !bytes.is_empty())
-        .map(|bytes| format!("data:image/png;base64,{}", STANDARD.encode(bytes)));
-    json!({
-        "id": app.id,
-        "name": app.name,
-        "pid": app.pid,
-        "bundle_id": app.bundle_id,
-        "is_active": app.is_active,
-        "icon_data_url": icon_data_url,
-    })
-}
-
 /// Lists running non-protected desktop applications (with icons) for the UI consent picker.
 pub async fn list_non_protected_apps(driver: &dyn DesktopDriver) -> Result<Value> {
     match driver.list_apps().await {
@@ -92,44 +66,6 @@ pub async fn list_non_protected_apps(driver: &dyn DesktopDriver) -> Result<Value
         }
         Err(ComputerError::UnsupportedPlatform(_)) => Ok(Value::Array(Vec::new())),
         Err(err) => Err(map_error(err)),
-    }
-}
-
-pub fn observation_to_json(obs: &WindowObservation) -> Value {
-    let landmarks = super::overlay::derive_landmarks(&obs.snapshot.elements);
-    let screenshot = obs.screenshot.as_ref().map(|shot| {
-        json!({
-            "png_base64": STANDARD.encode(&shot.png_bytes),
-            "mime_type": orbyn_computer::screenshot::detect_mime_type(&shot.png_bytes),
-            "width": shot.width,
-            "height": shot.height,
-            "scale_factor": shot.scale_factor,
-        })
-    });
-    json!({
-        "window": obs.window,
-        "snapshot": {
-            "snapshot_id": obs.snapshot.snapshot_id,
-            "window_id": obs.snapshot.window_id,
-            "elements": obs.snapshot.elements,
-            "truncated": obs.snapshot.truncated,
-            "max_depth_reached": obs.snapshot.max_depth_reached,
-            "landmarks": landmarks,
-        },
-        "ocr": obs.ocr,
-        "screenshot": screenshot,
-    })
-}
-
-pub fn map_error(err: ComputerError) -> CoreError {
-    match err {
-        ComputerError::InvalidCoordinates(msg) | ComputerError::InvalidInput(msg) => {
-            CoreError::Invalid(msg)
-        }
-        ComputerError::PermissionDenied { permission, detail } => CoreError::PolicyDenied(format!(
-            "Desktop permission denied ({permission}): {detail}"
-        )),
-        other => CoreError::Computer(other.to_string()),
     }
 }
 
@@ -337,6 +273,7 @@ async fn resolve_window_id(driver: &dyn DesktopDriver, target: &str, args: &Valu
 pub async fn perform_native(
     driver: &dyn DesktopDriver,
     vision: &dyn VisionGrounder,
+    shell: Option<&Arc<ShellBridge>>,
     command: &str,
     target: &str,
     args: &Value,
@@ -498,6 +435,8 @@ pub async fn perform_native(
                     (sid, eid, Some(hit))
                 }
             };
+            feedback::emit_ax_feedback(driver, shell, window_id, &action, resolved_hit.as_ref())
+                .await;
             driver
                 .ax_action(window_id, &snapshot_id, &element_id, action)
                 .await
@@ -534,6 +473,14 @@ pub async fn perform_native(
                 args.clone()
             };
             let (kind, action) = parse_pointer_action(&effective_args)?;
+            feedback::emit_pointer_feedback(
+                driver,
+                shell,
+                window_id,
+                &action,
+                resolved_hit.as_ref(),
+            )
+            .await;
             driver.pointer(window_id, action).await.map_err(map_error)?;
             let mut out = json!({ "ok": true, "window_id": window_id, "kind": kind });
             if let Some(hit) = resolved_hit {

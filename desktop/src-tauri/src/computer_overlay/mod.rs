@@ -13,7 +13,8 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use self::state::{OverlayAction, OverlayModel};
 pub use self::types::{
-    DesktopOverlayCommand, OverlayCommandEvent, OverlayMode, OverlayStateSnapshot,
+    DesktopOverlayCommand, OverlayCommandEvent, OverlayDisplayBounds, OverlayMode,
+    OverlayStateSnapshot,
 };
 
 const FORBIDDEN: &str = "forbidden";
@@ -32,6 +33,17 @@ impl DesktopDrawingOverlay {
         app: &AppHandle,
         command: DesktopOverlayCommand,
     ) -> Result<OverlayStateSnapshot, &'static str> {
+        self.dispatch_on_display(app, command, None)
+    }
+
+    /// Applies an overlay command targeting a specific display (or auto-matching the display
+    /// containing the command's coordinates when `display` is `None`).
+    pub fn dispatch_on_display(
+        &self,
+        app: &AppHandle,
+        command: DesktopOverlayCommand,
+        display: Option<OverlayDisplayBounds>,
+    ) -> Result<OverlayStateSnapshot, &'static str> {
         let (action, snapshot) = {
             let mut model = self.model.lock().map_err(|_| UNAVAILABLE)?;
             model.apply(command.clone())?
@@ -43,6 +55,7 @@ impl DesktopDrawingOverlay {
                     OverlayCommandEvent {
                         mode: snapshot.mode,
                         command,
+                        display,
                     },
                 );
             }

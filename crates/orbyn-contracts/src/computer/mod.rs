@@ -113,6 +113,14 @@ pub enum DesktopOverlayCommand {
         #[ts(optional)]
         label: Option<String>,
     },
+    Circle {
+        x: f64,
+        y: f64,
+        radius: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        label: Option<String>,
+    },
     Arrow {
         from: OverlayPoint,
         to: OverlayPoint,
@@ -122,6 +130,14 @@ pub enum DesktopOverlayCommand {
     },
     Landmarks {
         items: Vec<OverlayLandmark>,
+    },
+    AnswerCard {
+        x: f64,
+        y: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        title: Option<String>,
+        body: String,
     },
     PreClickRipple {
         x: f64,
@@ -266,6 +282,15 @@ mod tests {
                 "mark",
             ),
             (
+                DesktopOverlayCommand::Circle {
+                    x: 120.0,
+                    y: 80.0,
+                    radius: 28.0,
+                    label: Some("Click here".into()),
+                },
+                "circle",
+            ),
+            (
                 DesktopOverlayCommand::Arrow {
                     from: OverlayPoint { x: 0.0, y: 0.0 },
                     to: OverlayPoint { x: 50.0, y: 50.0 },
@@ -287,6 +312,15 @@ mod tests {
                     }],
                 },
                 "landmarks",
+            ),
+            (
+                DesktopOverlayCommand::AnswerCard {
+                    x: 240.0,
+                    y: 160.0,
+                    title: Some("Step 1".into()),
+                    body: "Open Preferences to continue.".into(),
+                },
+                "answer_card",
             ),
             (
                 DesktopOverlayCommand::PreClickRipple { x: 42.0, y: 84.0 },

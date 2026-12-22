@@ -26,6 +26,7 @@ const GUIDE_ONLY_ACTIONS: &[&str] = &[
     "desktop.find",
     "desktop.wait",
     "overlay.annotate",
+    "overlay.draw",
     "overlay.clear",
     "overlay.stop",
     "browser.text",

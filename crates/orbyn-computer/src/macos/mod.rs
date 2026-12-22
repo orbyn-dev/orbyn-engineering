@@ -9,6 +9,7 @@ mod cf;
 mod input;
 mod ocr;
 mod paste;
+pub mod stream;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -16,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use crate::DesktopDriver;
+use crate::stream::{CapturedFrame, StreamConfig};
 use crate::types::{
     AxAction, ComputerError, KeyAction, NativeApp, NativeDisplay, NativeWindow, ObserveOptions,
     PasteOptions, PasteResult, PermissionDiagnostics, PointerAction, WindowObservation,
@@ -39,6 +41,7 @@ struct SnapshotCache {
 #[derive(Debug, Clone, Default)]
 pub struct MacOsDriver {
     cache: Arc<Mutex<SnapshotCache>>,
+    active_stream: Arc<Mutex<Option<stream::MacOsFrameStream>>>,
 }
 
 impl MacOsDriver {
@@ -225,6 +228,72 @@ impl DesktopDriver for MacOsDriver {
         display_id: Option<u32>,
     ) -> Result<WindowScreenshot, ComputerError> {
         run_blocking(move || capture::capture_display_png(display_id)).await
+    }
+
+    async fn stream_start(
+        &self,
+        display_id: Option<u32>,
+        config: StreamConfig,
+    ) -> Result<u32, ComputerError> {
+        let slot = Arc::clone(&self.active_stream);
+        run_blocking(move || {
+            // Stop any previously active stream before starting a fresh one.
+            let prev = slot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
+            if let Some(old) = prev {
+                old.stop();
+            }
+            let started = stream::MacOsFrameStream::start(display_id, config)?;
+            let resolved_id = started.display_id();
+            *slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(started);
+            Ok(resolved_id)
+        })
+        .await
+    }
+
+    async fn stream_stop(&self) -> Result<(), ComputerError> {
+        let slot = Arc::clone(&self.active_stream);
+        run_blocking(move || {
+            let prev = slot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
+            if let Some(old) = prev {
+                old.stop();
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    fn stop_stream_sync(&self) {
+        let prev = self
+            .active_stream
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(old) = prev {
+            old.stop();
+        }
+    }
+
+    async fn stream_latest(
+        &self,
+        since_seq: Option<u64>,
+    ) -> Result<Option<CapturedFrame>, ComputerError> {
+        let guard = self
+            .active_stream
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(active) = guard.as_ref() else {
+            return Ok(None);
+        };
+        Ok(match since_seq {
+            Some(seq) => active.latest_since(seq),
+            None => active.latest(),
+        })
     }
 }
 

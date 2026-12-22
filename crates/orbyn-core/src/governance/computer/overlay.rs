@@ -16,6 +16,9 @@ pub const MAX_OVERLAY_LANDMARKS: usize = 200;
 /// Maximum byte length accepted for any overlay label.
 pub const MAX_OVERLAY_LABEL_BYTES: usize = 256;
 
+/// Maximum byte length accepted for an overlay answer card body.
+pub const MAX_OVERLAY_ANSWER_BODY_BYTES: usize = 1024;
+
 fn is_interactive_element(el: &AxElement) -> bool {
     if !el.enabled {
         return false;
@@ -136,13 +139,26 @@ fn validate_label(label: Option<&str>, field: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn validate_overlay_command(args: &Value) -> Result<DesktopOverlayCommand> {
-    let raw = args.get("command").unwrap_or(args);
-    let cmd: DesktopOverlayCommand = serde_json::from_value(raw.clone())
-        .map_err(|err| CoreError::Invalid(format!("Invalid desktop overlay command: {err}")))?;
-    match &cmd {
+pub fn validate_command(cmd: &DesktopOverlayCommand) -> Result<()> {
+    match cmd {
         DesktopOverlayCommand::Mark { rect, label } => {
             validate_rect(rect, "rect")?;
+            validate_label(label.as_deref(), "label")?;
+        }
+        DesktopOverlayCommand::Circle {
+            x,
+            y,
+            radius,
+            label,
+        } => {
+            validate_finite(*x, "x")?;
+            validate_finite(*y, "y")?;
+            validate_finite(*radius, "radius")?;
+            if *radius <= 0.0 {
+                return Err(CoreError::Invalid(
+                    "Overlay circle radius must be positive.".into(),
+                ));
+            }
             validate_label(label.as_deref(), "label")?;
         }
         DesktopOverlayCommand::Arrow { from, to, label } => {
@@ -161,12 +177,35 @@ pub fn validate_overlay_command(args: &Value) -> Result<DesktopOverlayCommand> {
                 validate_label(item.label.as_deref(), &format!("items[{idx}].label"))?;
             }
         }
+        DesktopOverlayCommand::AnswerCard { x, y, title, body } => {
+            validate_finite(*x, "x")?;
+            validate_finite(*y, "y")?;
+            validate_label(title.as_deref(), "title")?;
+            if body.trim().is_empty() {
+                return Err(CoreError::Invalid(
+                    "Overlay answer card body must not be empty.".into(),
+                ));
+            }
+            if body.len() > MAX_OVERLAY_ANSWER_BODY_BYTES {
+                return Err(CoreError::Invalid(format!(
+                    "Overlay answer card body exceeds maximum length of {MAX_OVERLAY_ANSWER_BODY_BYTES} bytes."
+                )));
+            }
+        }
         DesktopOverlayCommand::PreClickRipple { x, y } => {
             validate_finite(*x, "x")?;
             validate_finite(*y, "y")?;
         }
         DesktopOverlayCommand::Clear => {}
     }
+    Ok(())
+}
+
+pub fn validate_overlay_command(args: &Value) -> Result<DesktopOverlayCommand> {
+    let raw = args.get("command").unwrap_or(args);
+    let cmd: DesktopOverlayCommand = serde_json::from_value(raw.clone())
+        .map_err(|err| CoreError::Invalid(format!("Invalid desktop overlay command: {err}")))?;
+    validate_command(&cmd)?;
     Ok(cmd)
 }
 
@@ -188,24 +227,29 @@ impl Drop for OverlayRequest<'_> {
     }
 }
 
-/// Sends one overlay command to the desktop shell and returns success only after its answer.
-pub async fn dispatch_to_shell(
-    shell: Option<&Arc<ShellBridge>>,
-    command: &str,
-    payload: &Value,
-) -> Result<Value> {
-    let stopped = command == "overlay.stop"
-        || (command == "overlay.clear"
-            && payload.get("stopped").and_then(Value::as_bool) == Some(true));
-    let overlay_command = match command {
-        "overlay.annotate" => validate_overlay_command(payload)?,
-        "overlay.clear" | "overlay.stop" => DesktopOverlayCommand::Clear,
-        other => {
-            return Err(CoreError::Invalid(format!(
-                "{other} is not a desktop overlay command."
-            )));
-        }
+/// Non-blocking fire-and-forget dispatch of visual feedback (such as `PreClickRipple` or a
+/// brief target highlight) to the desktop shell without blocking input dispatch.
+pub fn send_visual_feedback(shell: Option<&Arc<ShellBridge>>, command: DesktopOverlayCommand) {
+    let Some(shell) = shell else {
+        return;
     };
+    if validate_command(&command).is_err() {
+        return;
+    }
+    let _ = shell.send(json!({
+        "type": "computer_overlay_dispatch",
+        "request_id": crate::util::new_id(),
+        "command": command,
+    }));
+}
+
+/// Sends one validated `DesktopOverlayCommand` to the desktop shell and awaits its acknowledgement.
+pub async fn dispatch_command_to_shell(
+    shell: Option<&Arc<ShellBridge>>,
+    overlay_command: DesktopOverlayCommand,
+    stopped: bool,
+) -> Result<Value> {
+    validate_command(&overlay_command)?;
     let mut result = json!({ "overlay": true, "command": &overlay_command });
     if stopped {
         result["stopped"] = json!(true);
@@ -244,6 +288,27 @@ pub async fn dispatch_to_shell(
         )));
     }
     Ok(result)
+}
+
+/// Sends one overlay command to the desktop shell and returns success only after its answer.
+pub async fn dispatch_to_shell(
+    shell: Option<&Arc<ShellBridge>>,
+    command: &str,
+    payload: &Value,
+) -> Result<Value> {
+    let stopped = command == "overlay.stop"
+        || (command == "overlay.clear"
+            && payload.get("stopped").and_then(Value::as_bool) == Some(true));
+    let overlay_command = match command {
+        "overlay.annotate" => validate_overlay_command(payload)?,
+        "overlay.clear" | "overlay.stop" => DesktopOverlayCommand::Clear,
+        other => {
+            return Err(CoreError::Invalid(format!(
+                "{other} is not a desktop overlay command."
+            )));
+        }
+    };
+    dispatch_command_to_shell(shell, overlay_command, stopped).await
 }
 
 #[cfg(test)]

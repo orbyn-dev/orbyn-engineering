@@ -246,3 +246,61 @@ async fn launch_app_list_displays_and_capture_display_work_deterministically() {
     assert_eq!(shot.png_bytes, vec![9, 8, 7]);
     assert!(driver.capture_display(Some(999)).await.is_err());
 }
+
+#[tokio::test]
+async fn stream_start_change_gates_frames_and_stops_cleanly() {
+    use crate::stream::{CapturedFrame, StreamConfig, THUMB_HEIGHT, THUMB_WIDTH};
+
+    let driver = seeded_driver();
+    driver.add_display(NativeDisplay {
+        id: 7,
+        bounds: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+        is_main: true,
+        scale_factor: 2.0,
+    });
+
+    assert!(!driver.is_stream_active());
+    let display_id = driver
+        .stream_start(None, StreamConfig::default())
+        .await
+        .expect("start stream");
+    assert_eq!(display_id, 7);
+    assert!(driver.is_stream_active());
+    assert!(driver.stream_latest(None).await.unwrap().is_none());
+
+    let frame = |luma: u8| CapturedFrame {
+        seq: 0,
+        captured_at_ms: 100,
+        display_id,
+        width: 1280,
+        height: 720,
+        scale_factor: 1.0,
+        jpeg_bytes: vec![0xFF, 0xD8, 0xFF, luma],
+        thumb_luma: vec![luma; THUMB_WIDTH * THUMB_HEIGHT],
+    };
+
+    let first = driver.push_stream_frame(frame(40)).expect("accept first");
+    assert_eq!(first.seq, 1);
+    assert!(
+        driver.push_stream_frame(frame(40)).is_none(),
+        "static dropped"
+    );
+    assert_eq!(driver.stream_latest(None).await.unwrap().unwrap().seq, 1);
+    assert!(driver.stream_latest(Some(1)).await.unwrap().is_none());
+
+    let second = driver
+        .push_stream_frame(frame(180))
+        .expect("accept changed");
+    assert_eq!(second.seq, 2);
+    assert_eq!(driver.stream_latest(Some(1)).await.unwrap().unwrap().seq, 2);
+
+    driver.stream_stop().await.expect("stop stream");
+    assert!(!driver.is_stream_active());
+    assert!(driver.stream_latest(None).await.unwrap().is_none());
+    let actions = driver.recorded_actions();
+    assert!(matches!(
+        actions[0],
+        RecordedAction::StreamStart { display_id: 7, .. }
+    ));
+    assert!(matches!(actions[1], RecordedAction::StreamStop));
+}

@@ -418,6 +418,49 @@ describe("DesktopOverlayView", () => {
     tauri.cleanup();
   });
 
+  it("renders guide-only circles and answer cards and clears them cleanly", async () => {
+    const tauri = installMockTauriEvents();
+    const { unmount } = render(<DesktopOverlayView mode="guide_only" />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => {
+      tauri.emit(OVERLAY_COMMAND_EVENT, {
+        mode: "guide_only",
+        command: { kind: "circle", x: 240, y: 180, radius: 30, label: "Click Settings" },
+      });
+      tauri.emit(OVERLAY_COMMAND_EVENT, {
+        mode: "guide_only",
+        command: {
+          kind: "answer_card",
+          x: 360,
+          y: 220,
+          title: "Next step",
+          body: "Open General settings and enable permissions.",
+        },
+      });
+    });
+
+    expect(screen.getByTestId("overlay-circle")).toBeInTheDocument();
+    expect(screen.getByTestId("overlay-circle-label")).toHaveTextContent("Click Settings");
+    expect(screen.getByTestId("overlay-answer-card")).toBeInTheDocument();
+    expect(screen.getByTestId("overlay-answer-title")).toHaveTextContent("Next step");
+    expect(screen.getByTestId("overlay-answer-body")).toHaveTextContent(
+      "Open General settings and enable permissions.",
+    );
+
+    act(() => {
+      tauri.emit(OVERLAY_COMMAND_EVENT, { mode: "guide_only", command: { kind: "clear" } });
+    });
+
+    expect(screen.queryByTestId("overlay-circle")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("overlay-answer-card")).not.toBeInTheDocument();
+    unmount();
+    tauri.cleanup();
+  });
+
   it("renders DesktopOverlayView directly on #/computer-overlay without Shell chrome", async () => {
     installMockFetch();
     const prevHash = window.location.hash;

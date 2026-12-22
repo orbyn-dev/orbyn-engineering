@@ -60,12 +60,48 @@ pub enum OverlayMode {
     Controlled,
 }
 
+/// Logical bounds of a target display/monitor in desktop coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct OverlayDisplayBounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl OverlayDisplayBounds {
+    /// Returns true when all coordinates are finite and dimensions are positive.
+    pub fn is_valid(&self) -> bool {
+        self.x.is_finite()
+            && self.y.is_finite()
+            && self.width.is_finite()
+            && self.height.is_finite()
+            && self.width > 0.0
+            && self.height > 0.0
+    }
+
+    /// Returns true when desktop point `pt` falls inside this display's bounds.
+    pub fn contains(&self, pt: OverlayPoint) -> bool {
+        pt.x >= self.x
+            && pt.x < self.x + self.width
+            && pt.y >= self.y
+            && pt.y < self.y + self.height
+    }
+}
+
 /// Command sent to the click-through desktop drawing overlay.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DesktopOverlayCommand {
     Mark {
         rect: OverlayRect,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    Circle {
+        x: f64,
+        y: f64,
+        radius: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
     },
@@ -77,6 +113,13 @@ pub enum DesktopOverlayCommand {
     },
     Landmarks {
         items: Vec<OverlayLandmark>,
+    },
+    AnswerCard {
+        x: f64,
+        y: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        body: String,
     },
     PreClickRipple {
         x: f64,
@@ -90,6 +133,9 @@ pub const MAX_LANDMARKS: usize = 200;
 
 /// Maximum byte length accepted for any overlay label.
 pub const MAX_LABEL_BYTES: usize = 256;
+
+/// Maximum byte length accepted for an `AnswerCard` body.
+pub const MAX_ANSWER_BODY_BYTES: usize = 1024;
 
 fn validate_label(label: Option<&str>) -> Result<(), &'static str> {
     if label.is_some_and(|text| text.len() > MAX_LABEL_BYTES) {
@@ -105,6 +151,17 @@ impl DesktopOverlayCommand {
             Self::Mark { rect, label } => {
                 if !rect.is_valid() {
                     return Err("invalid_rect");
+                }
+                validate_label(label.as_deref())
+            }
+            Self::Circle {
+                x,
+                y,
+                radius,
+                label,
+            } => {
+                if !(x.is_finite() && y.is_finite() && radius.is_finite() && *radius > 0.0) {
+                    return Err("invalid_circle");
                 }
                 validate_label(label.as_deref())
             }
@@ -126,10 +183,108 @@ impl DesktopOverlayCommand {
                 }
                 Ok(())
             }
+            Self::AnswerCard { x, y, title, body } => {
+                if !(x.is_finite() && y.is_finite()) {
+                    return Err("invalid_point");
+                }
+                validate_label(title.as_deref())?;
+                if body.trim().is_empty() {
+                    return Err("empty_answer_body");
+                }
+                if body.len() > MAX_ANSWER_BODY_BYTES {
+                    return Err("answer_body_too_long");
+                }
+                Ok(())
+            }
             Self::PreClickRipple { x, y } => (x.is_finite() && y.is_finite())
                 .then_some(())
                 .ok_or("invalid_point"),
             Self::Clear => Ok(()),
+        }
+    }
+
+    /// Returns a representative desktop coordinate for multi-monitor selection.
+    pub fn anchor_point(&self) -> Option<OverlayPoint> {
+        match self {
+            Self::Mark { rect, .. } => Some(OverlayPoint {
+                x: rect.x + rect.width * 0.5,
+                y: rect.y + rect.height * 0.5,
+            }),
+            Self::Circle { x, y, .. }
+            | Self::AnswerCard { x, y, .. }
+            | Self::PreClickRipple { x, y } => Some(OverlayPoint { x: *x, y: *y }),
+            Self::Arrow { to, .. } => Some(*to),
+            Self::Landmarks { items } => items.first().map(|item| OverlayPoint {
+                x: item.rect.x + item.rect.width * 0.5,
+                y: item.rect.y + item.rect.height * 0.5,
+            }),
+            Self::Clear => None,
+        }
+    }
+
+    /// Translates all geometry coordinates by `(dx, dy)` (e.g. from desktop space into monitor-local space).
+    pub fn translate(&self, dx: f64, dy: f64) -> Self {
+        if dx == 0.0 && dy == 0.0 {
+            return self.clone();
+        }
+        match self {
+            Self::Mark { rect, label } => Self::Mark {
+                rect: OverlayRect {
+                    x: rect.x + dx,
+                    y: rect.y + dy,
+                    width: rect.width,
+                    height: rect.height,
+                },
+                label: label.clone(),
+            },
+            Self::Circle {
+                x,
+                y,
+                radius,
+                label,
+            } => Self::Circle {
+                x: x + dx,
+                y: y + dy,
+                radius: *radius,
+                label: label.clone(),
+            },
+            Self::Arrow { from, to, label } => Self::Arrow {
+                from: OverlayPoint {
+                    x: from.x + dx,
+                    y: from.y + dy,
+                },
+                to: OverlayPoint {
+                    x: to.x + dx,
+                    y: to.y + dy,
+                },
+                label: label.clone(),
+            },
+            Self::Landmarks { items } => Self::Landmarks {
+                items: items
+                    .iter()
+                    .map(|item| OverlayLandmark {
+                        id: item.id,
+                        rect: OverlayRect {
+                            x: item.rect.x + dx,
+                            y: item.rect.y + dy,
+                            width: item.rect.width,
+                            height: item.rect.height,
+                        },
+                        label: item.label.clone(),
+                    })
+                    .collect(),
+            },
+            Self::AnswerCard { x, y, title, body } => Self::AnswerCard {
+                x: x + dx,
+                y: y + dy,
+                title: title.clone(),
+                body: body.clone(),
+            },
+            Self::PreClickRipple { x, y } => Self::PreClickRipple {
+                x: x + dx,
+                y: y + dy,
+            },
+            Self::Clear => Self::Clear,
         }
     }
 }
@@ -139,6 +294,8 @@ impl DesktopOverlayCommand {
 pub struct OverlayCommandEvent {
     pub mode: OverlayMode,
     pub command: DesktopOverlayCommand,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<OverlayDisplayBounds>,
 }
 
 /// Event payload emitted on `"computer:overlay_mode"`.
@@ -171,6 +328,12 @@ mod tests {
                 },
                 label: Some("Submit".to_owned()),
             },
+            DesktopOverlayCommand::Circle {
+                x: 80.0,
+                y: 90.0,
+                radius: 24.0,
+                label: Some("Focus".to_owned()),
+            },
             DesktopOverlayCommand::Arrow {
                 from: OverlayPoint { x: 10.0, y: 20.0 },
                 to: OverlayPoint { x: 150.0, y: 220.0 },
@@ -187,6 +350,12 @@ mod tests {
                     },
                     label: Some("Search".to_owned()),
                 }],
+            },
+            DesktopOverlayCommand::AnswerCard {
+                x: 200.0,
+                y: 120.0,
+                title: Some("Tip".to_owned()),
+                body: "Click the settings icon.".to_owned(),
             },
             DesktopOverlayCommand::PreClickRipple { x: 42.5, y: 99.5 },
             DesktopOverlayCommand::Clear,
@@ -239,6 +408,22 @@ mod tests {
             label: None,
         };
         assert_eq!(inf_arrow.validate(), Err("invalid_point"));
+
+        let bad_circle = DesktopOverlayCommand::Circle {
+            x: 10.0,
+            y: 20.0,
+            radius: 0.0,
+            label: None,
+        };
+        assert_eq!(bad_circle.validate(), Err("invalid_circle"));
+
+        let empty_answer = DesktopOverlayCommand::AnswerCard {
+            x: 10.0,
+            y: 20.0,
+            title: None,
+            body: "   ".to_owned(),
+        };
+        assert_eq!(empty_answer.validate(), Err("empty_answer_body"));
     }
 
     #[test]
