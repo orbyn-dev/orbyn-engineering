@@ -15,6 +15,7 @@ use super::native_parse::{
     parse_pointer_action,
 };
 pub use super::overlay::validate_overlay_command;
+use super::resolver::{self, VisionGrounder};
 use crate::error::{CoreError, Result};
 
 const NATIVE_COMMANDS: &[&str] = &[
@@ -23,6 +24,7 @@ const NATIVE_COMMANDS: &[&str] = &[
     "list-windows",
     "list-displays",
     "observe-window",
+    "find",
     "screenshot",
     "launch",
     "wait",
@@ -182,6 +184,60 @@ fn explicit_window_id(target: &str, args: &Value) -> Result<Option<u64>> {
     Ok(None)
 }
 
+/// Resolves the currently active application and its focused window without filtering protected apps,
+/// so Layer 3 policy always sees and blocks protected foreground windows.
+pub async fn active_window_target(driver: &dyn DesktopDriver) -> Result<Option<(String, u64)>> {
+    let apps = match driver.list_apps().await {
+        Ok(apps) => apps,
+        Err(ComputerError::UnsupportedPlatform(_)) => return Ok(None),
+        Err(err) => return Err(map_error(err)),
+    };
+    let Some(active) = apps.iter().find(|app| app.is_active) else {
+        return Ok(None);
+    };
+    let windows = match driver.list_windows(&active.id).await {
+        Ok(windows) => windows,
+        Err(ComputerError::AppNotFound(_)) => return Ok(None),
+        Err(err) => return Err(map_error(err)),
+    };
+    let Some(win) = windows
+        .iter()
+        .find(|w| w.is_focused)
+        .or_else(|| windows.first())
+    else {
+        return Ok(None);
+    };
+    Ok(Some((active.id.clone(), win.id)))
+}
+
+async fn resolve_window_target(
+    driver: &dyn DesktopDriver,
+    window_id: u64,
+) -> Result<ResolvedTarget> {
+    let win = driver.resolve_window(window_id).await.map_err(map_error)?;
+    let apps = driver.list_apps().await.ok().unwrap_or_default();
+    let app = find_app_for_window(&apps, &win);
+    let app_id = app
+        .map(|a| a.id.clone())
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(|| win.app_id.clone());
+    Ok(ResolvedTarget {
+        app_id,
+        bundle_id: app.and_then(|a| a.bundle_id.clone()),
+        app_name: app.map(|a| a.name.clone()),
+        window_title: (!win.title.trim().is_empty()).then_some(win.title),
+    })
+}
+
+fn app_resolved_target(app: &NativeApp) -> ResolvedTarget {
+    ResolvedTarget {
+        app_id: app.id.clone(),
+        bundle_id: app.bundle_id.clone(),
+        app_name: Some(app.name.clone()),
+        window_title: None,
+    }
+}
+
 /// Resolves the authoritative owning app/window metadata from the native driver before policy checks.
 pub async fn resolve_target(
     driver: &dyn DesktopDriver,
@@ -190,45 +246,28 @@ pub async fn resolve_target(
     args: &Value,
 ) -> Result<Option<ResolvedTarget>> {
     match command {
-        "observe-window" | "ax-action" | "pointer" | "key" | "paste" | "activate-window"
-        | "focus-window" => {
+        "observe-window" | "find" | "screenshot" | "ax-action" | "pointer" | "key" | "paste"
+        | "activate-window" | "focus-window" => {
             if let Some(window_id) = explicit_window_id(target, args)? {
-                let win = driver.resolve_window(window_id).await.map_err(map_error)?;
-                let apps = driver.list_apps().await.ok().unwrap_or_default();
-                let app = find_app_for_window(&apps, &win);
-                let app_id = app
-                    .map(|a| a.id.clone())
-                    .filter(|id| !id.trim().is_empty())
-                    .unwrap_or_else(|| win.app_id.clone());
-                return Ok(Some(ResolvedTarget {
-                    app_id,
-                    bundle_id: app.and_then(|a| a.bundle_id.clone()),
-                    app_name: app.map(|a| a.name.clone()),
-                    window_title: (!win.title.trim().is_empty()).then_some(win.title),
-                }));
+                return Ok(Some(resolve_window_target(driver, window_id).await?));
             }
-            let Some(app_ref) = resolve_app_id(target, args) else {
-                return Ok(None);
-            };
-            let apps = driver.list_apps().await.map_err(map_error)?;
-            Ok(find_app_by_ref(&apps, &app_ref).map(|app| ResolvedTarget {
-                app_id: app.id.clone(),
-                bundle_id: app.bundle_id.clone(),
-                app_name: Some(app.name.clone()),
-                window_title: None,
-            }))
+            if let Some(app_ref) = resolve_app_id(target, args) {
+                let apps = driver.list_apps().await.map_err(map_error)?;
+                return Ok(find_app_by_ref(&apps, &app_ref).map(app_resolved_target));
+            }
+            if command == "find"
+                && let Some((_, window_id)) = active_window_target(driver).await?
+            {
+                return Ok(Some(resolve_window_target(driver, window_id).await?));
+            }
+            Ok(None)
         }
         "list-windows" => {
             let Some(app_ref) = resolve_app_id(target, args) else {
                 return Ok(None);
             };
             let apps = driver.list_apps().await.map_err(map_error)?;
-            Ok(find_app_by_ref(&apps, &app_ref).map(|app| ResolvedTarget {
-                app_id: app.id.clone(),
-                bundle_id: app.bundle_id.clone(),
-                app_name: Some(app.name.clone()),
-                window_title: None,
-            }))
+            Ok(find_app_by_ref(&apps, &app_ref).map(app_resolved_target))
         }
         "launch" => {
             let Some(app_ref) = resolve_app_id(target, args) else {
@@ -236,12 +275,7 @@ pub async fn resolve_target(
             };
             let apps = driver.list_apps().await.map_err(map_error)?;
             if let Some(app) = find_app_by_ref(&apps, &app_ref) {
-                return Ok(Some(ResolvedTarget {
-                    app_id: app.id.clone(),
-                    bundle_id: app.bundle_id.clone(),
-                    app_name: Some(app.name.clone()),
-                    window_title: None,
-                }));
+                return Ok(Some(app_resolved_target(app)));
             }
             Ok(Some(ResolvedTarget {
                 app_id: app_ref.clone(),
@@ -249,33 +283,6 @@ pub async fn resolve_target(
                 app_name: Some(app_ref),
                 window_title: None,
             }))
-        }
-        "screenshot" => {
-            if let Some(window_id) = explicit_window_id(target, args)? {
-                let win = driver.resolve_window(window_id).await.map_err(map_error)?;
-                let apps = driver.list_apps().await.ok().unwrap_or_default();
-                let app = find_app_for_window(&apps, &win);
-                let app_id = app
-                    .map(|a| a.id.clone())
-                    .filter(|id| !id.trim().is_empty())
-                    .unwrap_or_else(|| win.app_id.clone());
-                return Ok(Some(ResolvedTarget {
-                    app_id,
-                    bundle_id: app.and_then(|a| a.bundle_id.clone()),
-                    app_name: app.map(|a| a.name.clone()),
-                    window_title: (!win.title.trim().is_empty()).then_some(win.title),
-                }));
-            }
-            if let Some(app_ref) = resolve_app_id(target, args) {
-                let apps = driver.list_apps().await.map_err(map_error)?;
-                return Ok(find_app_by_ref(&apps, &app_ref).map(|app| ResolvedTarget {
-                    app_id: app.id.clone(),
-                    bundle_id: app.bundle_id.clone(),
-                    app_name: Some(app.name.clone()),
-                    window_title: None,
-                }));
-            }
-            Ok(None)
         }
         _ => Ok(None),
     }
@@ -326,6 +333,7 @@ async fn resolve_window_id(driver: &dyn DesktopDriver, target: &str, args: &Valu
 
 pub async fn perform_native(
     driver: &dyn DesktopDriver,
+    vision: &dyn VisionGrounder,
     command: &str,
     target: &str,
     args: &Value,
@@ -427,34 +435,112 @@ pub async fn perform_native(
                 .map_err(map_error)?;
             Ok(observation_to_json(&obs))
         }
+        "find" => {
+            let semantic_target = opt_str(args, "target").ok_or_else(|| {
+                CoreError::Invalid("find requires a `target` description.".into())
+            })?;
+            let window_id = if explicit_window_id(target, args)?.is_some()
+                || resolve_app_id(target, args).is_some()
+            {
+                resolve_window_id(driver, target, args).await?
+            } else {
+                active_window_target(driver)
+                    .await?
+                    .map(|(_, wid)| wid)
+                    .ok_or_else(|| {
+                        CoreError::Computer("No active desktop window found to search.".into())
+                    })?
+            };
+            let hit =
+                resolver::resolve_target_in_window(driver, vision, window_id, semantic_target)
+                    .await?;
+            Ok(match hit {
+                Some(h) => json!({
+                    "found": true, "window_id": window_id, "target": semantic_target,
+                    "center_x": h.center_x, "center_y": h.center_y,
+                    "snapshot_id": h.snapshot_id, "element_id": h.element_id,
+                    "role": h.role, "label": h.label, "bounds": h.bounds,
+                    "confidence": h.confidence, "source": h.source, "match": h,
+                }),
+                None => json!({
+                    "found": false, "window_id": window_id, "target": semantic_target, "match": null,
+                }),
+            })
+        }
         "ax-action" => {
             let window_id = resolve_window_id(driver, target, args).await?;
-            let snapshot_id = opt_str(args, "snapshot_id")
-                .ok_or_else(|| CoreError::Invalid("ax-action requires `snapshot_id`.".into()))?;
-            let element_id = opt_str(args, "element_id")
-                .ok_or_else(|| CoreError::Invalid("ax-action requires `element_id`.".into()))?;
             let (action_name, action) = parse_ax_action(args)?;
+            let snap = opt_str(args, "snapshot_id").map(str::to_owned);
+            let elem = opt_str(args, "element_id")
+                .or_else(|| opt_str(args, "element_ref"))
+                .map(str::to_owned);
+            let (snapshot_id, element_id, resolved_hit) = match (snap, elem) {
+                (Some(sid), Some(eid)) => (sid, eid, None),
+                _ => {
+                    let semantic = opt_str(args, "target").ok_or_else(|| {
+                        CoreError::Invalid(
+                            "ax-action requires `snapshot_id` and `element_id`, or `target`."
+                                .into(),
+                        )
+                    })?;
+                    let hit =
+                        resolver::resolve_target_in_window(driver, vision, window_id, semantic)
+                            .await?
+                            .ok_or_else(|| {
+                                CoreError::Computer(format!(
+                                    "Could not find target `{semantic}` in window {window_id}."
+                                ))
+                            })?;
+                    let (Some(sid), Some(eid)) = (hit.snapshot_id.clone(), hit.element_id.clone())
+                    else {
+                        return Err(CoreError::Computer(format!(
+                            "Target `{semantic}` in window {window_id} has no accessibility element reference."
+                        )));
+                    };
+                    (sid, eid, Some(hit))
+                }
+            };
             driver
-                .ax_action(window_id, snapshot_id, element_id, action)
+                .ax_action(window_id, &snapshot_id, &element_id, action)
                 .await
                 .map_err(map_error)?;
-            Ok(json!({
-                "ok": true,
-                "window_id": window_id,
-                "snapshot_id": snapshot_id,
-                "element_id": element_id,
-                "action": action_name,
-            }))
+            let mut out = json!({
+                "ok": true, "window_id": window_id,
+                "snapshot_id": snapshot_id, "element_id": element_id, "action": action_name,
+            });
+            if let Some(hit) = resolved_hit {
+                out["resolved"] = json!(hit);
+            }
+            Ok(out)
         }
         "pointer" => {
             let window_id = resolve_window_id(driver, target, args).await?;
-            let (kind, action) = parse_pointer_action(args)?;
+            let has_coords = args.get("x").is_some_and(|v| !v.is_null())
+                && args.get("y").is_some_and(|v| !v.is_null());
+            let mut resolved_hit = None;
+            let effective_args = if !has_coords && let Some(semantic) = opt_str(args, "target") {
+                let hit = resolver::resolve_target_in_window(driver, vision, window_id, semantic)
+                    .await?
+                    .ok_or_else(|| {
+                        CoreError::Computer(format!(
+                            "Could not find target `{semantic}` in window {window_id}."
+                        ))
+                    })?;
+                let mut patched = args.as_object().cloned().unwrap_or_default();
+                patched.insert("x".into(), json!(hit.center_x));
+                patched.insert("y".into(), json!(hit.center_y));
+                resolved_hit = Some(hit);
+                Value::Object(patched)
+            } else {
+                args.clone()
+            };
+            let (kind, action) = parse_pointer_action(&effective_args)?;
             driver.pointer(window_id, action).await.map_err(map_error)?;
-            Ok(json!({
-                "ok": true,
-                "window_id": window_id,
-                "kind": kind,
-            }))
+            let mut out = json!({ "ok": true, "window_id": window_id, "kind": kind });
+            if let Some(hit) = resolved_hit {
+                out["resolved"] = json!(hit);
+            }
+            Ok(out)
         }
         "key" => {
             let window_id = resolve_window_id(driver, target, args).await?;

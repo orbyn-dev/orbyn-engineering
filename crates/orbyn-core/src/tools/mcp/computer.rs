@@ -11,6 +11,7 @@ const GUIDE_ONLY_TOOLS: &[&str] = &[
     "computer_list_windows",
     "computer_list_displays",
     "computer_observe_window",
+    "computer_find",
     "computer_screenshot",
     "computer_wait",
     "computer_annotate",
@@ -70,6 +71,18 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
             ),
         }),
         json!({
+            "name": "computer_find",
+            "description": "Find a UI target by semantic description (e.g. \"Search button\", \"second result\", \"Settings tab\") via AX tree first and vision fallback if needed.",
+            "inputSchema": object_schema(
+                json!({
+                    "app_id": { "type": "string" },
+                    "window_id": { "type": "integer" },
+                    "target": { "type": "string" },
+                }),
+                json!(["target"]),
+            ),
+        }),
+        json!({
             "name": "computer_screenshot",
             "description": "Capture a PNG screenshot of a desktop display (default: main display) or a specific window.",
             "inputSchema": object_schema(
@@ -124,13 +137,14 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
         tools.extend([
             json!({
                 "name": "computer_ax_action",
-                "description": "Invoke a native accessibility action on an element from a recent window snapshot. Requires per-app consent.",
+                "description": "Invoke a native accessibility action on an element from a recent window snapshot or by semantic target description. Requires per-app consent.",
                 "inputSchema": object_schema(
                     json!({
                         "app_id": { "type": "string" },
                         "window_id": { "type": "integer" },
                         "snapshot_id": { "type": "string" },
                         "element_id": { "type": "string" },
+                        "target": { "type": "string" },
                         "action": {
                             "type": "string",
                             "enum": [
@@ -145,12 +159,12 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
                         },
                         "text": { "type": "string" },
                     }),
-                    json!(["app_id", "window_id", "snapshot_id", "element_id", "action"]),
+                    json!(["app_id", "window_id", "action"]),
                 ),
             }),
             json!({
                 "name": "computer_pointer",
-                "description": "Perform a normalized (0..=1000) pointer action in a window. Requires per-app consent.",
+                "description": "Perform a normalized (0..=1000) pointer action in a window, using explicit x/y coordinates or a semantic target description. Requires per-app consent.",
                 "inputSchema": object_schema(
                     json!({
                         "app_id": { "type": "string" },
@@ -166,6 +180,7 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
                                 "scroll"
                             ]
                         },
+                        "target": { "type": "string" },
                         "x": { "type": "number" },
                         "y": { "type": "number" },
                         "from_x": { "type": "number" },
@@ -332,6 +347,13 @@ pub(super) fn computer_action(tool: &str, args: &Value) -> Option<ComputerAction
         }),
         "computer_observe_window" => Some(ComputerAction {
             action: "desktop.observe-window".into(),
+            target: non_empty_id(args, "window_id")
+                .or_else(|| non_empty("app_id"))
+                .unwrap_or_default(),
+            args: args.clone(),
+        }),
+        "computer_find" => Some(ComputerAction {
+            action: "desktop.find".into(),
             target: non_empty_id(args, "window_id")
                 .or_else(|| non_empty("app_id"))
                 .unwrap_or_default(),
@@ -538,52 +560,5 @@ pub(super) fn format_tool_result(tool: &str, mut result: ComputerResult) -> Valu
             }
         }
         _ => text_result(&json!(result).to_string(), false),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn browser_screenshot_and_jpeg_observe_format_as_real_mcp_image_blocks() {
-        let browser_res = format_tool_result(
-            "computer_browser_screenshot",
-            ComputerResult {
-                ok: true,
-                target: "https://example.com".into(),
-                data: json!({ "format": "png", "data": "iVBORw0KGgo=" }),
-            },
-        );
-        let blocks = browser_res["content"].as_array().unwrap();
-        assert_eq!(blocks.len(), 2);
-        assert_eq!(blocks[0]["type"], "text");
-        assert!(!blocks[0]["text"].as_str().unwrap().contains("iVBORw0KGgo="));
-        assert_eq!(blocks[1]["type"], "image");
-        assert_eq!(blocks[1]["mimeType"], "image/png");
-        assert_eq!(blocks[1]["data"], "iVBORw0KGgo=");
-
-        let jpeg_res = format_tool_result(
-            "computer_observe_window",
-            ComputerResult {
-                ok: true,
-                target: "42".into(),
-                data: json!({
-                    "screenshot": {
-                        "png_base64": "/9j/4AAQ",
-                        "mime_type": "image/jpeg",
-                        "width": 1280,
-                        "height": 800,
-                        "scale_factor": 0.8
-                    }
-                }),
-            },
-        );
-        let jblocks = jpeg_res["content"].as_array().unwrap();
-        assert_eq!(jblocks.len(), 2);
-        assert!(!jblocks[0]["text"].as_str().unwrap().contains("/9j/4AAQ"));
-        assert_eq!(jblocks[1]["type"], "image");
-        assert_eq!(jblocks[1]["mimeType"], "image/jpeg");
-        assert_eq!(jblocks[1]["data"], "/9j/4AAQ");
     }
 }

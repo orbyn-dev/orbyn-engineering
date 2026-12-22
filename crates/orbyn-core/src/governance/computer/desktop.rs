@@ -5,9 +5,11 @@
 use std::process::Stdio;
 use std::time::Duration;
 
+use orbyn_contracts::{ActionKind, ComputerAction};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
+use super::{ComputerCommand, ResolvedAction, native};
 use crate::error::{CoreError, Result};
 use crate::host::process::{ResolvedCommand, resolve};
 
@@ -62,6 +64,49 @@ const COMMANDS: &[&str] = &[
 
 pub fn is_known(command: &str) -> bool {
     COMMANDS.contains(&command)
+}
+
+pub(super) fn resolve_desktop_action(
+    command: &str,
+    action: &ComputerAction,
+    args: Vec<String>,
+    prefer_sidecar: bool,
+) -> Result<ResolvedAction> {
+    let is_native = native::is_native_command(command);
+    let is_sidecar = is_known(command);
+    if !is_native && !is_sidecar {
+        return Err(CoreError::Invalid(format!(
+            "{command} is not a desktop action Orbyn offers."
+        )));
+    }
+    let trimmed_target = action.target.trim();
+    let target = format!("{command} {trimmed_target}").trim().to_owned();
+    if is_native && (!prefer_sidecar || !is_sidecar) {
+        return Ok(ResolvedAction {
+            kind: ActionKind::Computer,
+            summary: format!("Desktop: {target}"),
+            target,
+            command: ComputerCommand::NativeDesktop {
+                command: command.to_owned(),
+                target: trimmed_target.to_owned(),
+                args: action.args.clone(),
+            },
+        });
+    }
+    let mut command_args = Vec::new();
+    if !trimmed_target.is_empty() {
+        command_args.push(trimmed_target.to_owned());
+    }
+    command_args.extend(args);
+    Ok(ResolvedAction {
+        kind: ActionKind::Computer,
+        summary: format!("Desktop: {target}"),
+        target,
+        command: ComputerCommand::Desktop {
+            command: command.to_owned(),
+            args: command_args,
+        },
+    })
 }
 
 /// The configured sidecar, `ORBYN_AGENT_DESKTOP`, or `agent-desktop` on PATH.
