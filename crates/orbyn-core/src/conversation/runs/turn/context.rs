@@ -110,6 +110,8 @@ pub(crate) fn assemble_turn_context(
         held_messages.map(str::to_owned),
         run.crew_coordinator.map(str::to_owned),
     );
+    let computer_use = crate::plugins::dedup_computer_use(run.crew_coordinator, run.computer_use)
+        .map(str::to_owned);
     let step = accept_step_note.then(|| ACCEPT_STEP_NOTE.to_owned());
     let (handoff, note) = (
         run.handoff.map(|h| format!("Handoff:\n{h}")),
@@ -117,6 +119,15 @@ pub(crate) fn assemble_turn_context(
     );
     let mut items = vec![
         contrib("runtime", S::RuntimeFacts, 0, O::Host, T::System, 4096, rt),
+        contrib(
+            "computer_use",
+            S::RuntimeFacts,
+            10,
+            O::Host,
+            T::System,
+            4096,
+            computer_use,
+        ),
         repository_instructions(policy, inst, MAX_INJECTED_INSTRUCTION_BYTES),
         skill_inventory_summary(&inv, policy.skill_summary),
         contrib("crew_held_messages", cs, 0, O::Crew, T::System, 24576, held),
@@ -185,6 +196,7 @@ mod tests {
             files: &[],
             handoff: Some("prev"),
             crew_coordinator,
+            computer_use: None,
         }
     }
 
@@ -279,5 +291,146 @@ mod tests {
         assert!(held.included && held.completeness == Completeness::Complete);
         assert_eq!(held.bytes, big_held.len());
         assert!(step.included && step.completeness == Completeness::Complete);
+    }
+
+    #[test]
+    fn solo_turn_context_injects_computer_use_and_omits_for_workers_or_off() {
+        use orbyn_contracts::{ComputerMode, ComputerUseConfig};
+
+        use crate::agents::driver::RunKind;
+        use crate::store::{NewProject, NewThread};
+
+        let dir = crate::testing::TempDir::new();
+        let mut cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        cfg.crew_confine_workers = false;
+        let core = Core::open(cfg).unwrap();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: dir.path().to_str().unwrap(),
+                name: "solo",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let make_thread = |title: &str, relation: Option<&str>| {
+            core.store
+                .create_thread(NewThread {
+                    project_id: project.id.clone(),
+                    title: title.into(),
+                    engine: "codex".into(),
+                    model: None,
+                    cwd: dir.path().to_str().unwrap().into(),
+                    worktree: None,
+                    skill_profile: None,
+                    parent_thread_id: None,
+                    relation: relation.map(str::to_owned),
+                    scratch: false,
+                })
+                .unwrap()
+        };
+        let solo = make_thread("solo", None);
+        let worker = make_thread("worker", Some("crew_worker"));
+        let subagent = make_thread("subagent", Some("subagent"));
+        let route = SkillRoute {
+            native: false,
+            selection: vec![],
+            limited: false,
+        };
+        let d = [Del::McpSkillServer];
+        let ex = (None, None, false);
+
+        // Off / disabled by default: omitted everywhere.
+        assert!(
+            core.runs
+                .turn_computer_use_context(Some(&core), &solo, &RunKind::Turn, None)
+                .is_none()
+        );
+        let off_run = run_for(dir.path(), &route, Some("main"), None);
+        assert!(!run_context(&off_run).contains("<computer_use>"));
+        assert!(
+            !assemble_turn_context(&off_run, "codex", &d, false, None, None, ex)
+                .text
+                .contains("<computer_use>")
+        );
+
+        // GuideOnly: present in Solo legacy & kernel contexts, omitted for workers/subagents/compact.
+        core.set_computer_use_config(ComputerUseConfig {
+            enabled: true,
+            mode: ComputerMode::GuideOnly,
+            ..ComputerUseConfig::default()
+        })
+        .unwrap();
+        let guide = core
+            .runs
+            .turn_computer_use_context(Some(&core), &solo, &RunKind::Turn, None)
+            .expect("GuideOnly should inject <computer_use> on Solo thread");
+        assert!(guide.contains("Guide-only") && guide.contains("computer_observe_window"));
+        assert!(!guide.contains("computer_ax_action"));
+        assert!(!guide.contains("Delegated Crew bots are barred"));
+        assert!(
+            core.runs
+                .turn_computer_use_context(Some(&core), &worker, &RunKind::Turn, None)
+                .is_none()
+        );
+        assert!(
+            core.runs
+                .turn_computer_use_context(Some(&core), &subagent, &RunKind::Turn, None)
+                .is_none()
+        );
+        assert!(
+            core.runs
+                .turn_computer_use_context(Some(&core), &solo, &RunKind::Compact, None)
+                .is_none()
+        );
+        let mut guide_run = run_for(dir.path(), &route, Some("main"), None);
+        guide_run.computer_use = Some(&guide);
+        let legacy = run_context(&guide_run);
+        assert_eq!(legacy.matches("<computer_use>").count(), 1, "{legacy}");
+        let kernel = assemble_turn_context(&guide_run, "codex", &d, false, None, None, ex);
+        assert_eq!(
+            kernel.text.matches("<computer_use>").count(),
+            1,
+            "{}",
+            kernel.text
+        );
+        assert!(rec(&kernel.provenance, "computer_use").included);
+
+        // Zero duplication when crew_coordinator already includes <computer_use>.
+        let chief_block =
+            format!("<chief_of_staff_coordinator>\n{guide}\n</chief_of_staff_coordinator>");
+        assert!(
+            core.runs
+                .turn_computer_use_context(Some(&core), &solo, &RunKind::Turn, Some(&chief_block))
+                .is_none()
+        );
+        guide_run.crew_coordinator = Some(&chief_block);
+        assert_eq!(run_context(&guide_run).matches("<computer_use>").count(), 1);
+        let dedup_kernel = assemble_turn_context(&guide_run, "codex", &d, false, None, None, ex);
+        assert_eq!(dedup_kernel.text.matches("<computer_use>").count(), 1);
+        assert!(!rec(&dedup_kernel.provenance, "computer_use").included);
+
+        // Controlled: includes desktop/browser action tools.
+        core.set_computer_use_config(ComputerUseConfig {
+            enabled: true,
+            mode: ComputerMode::Controlled,
+            ..ComputerUseConfig::default()
+        })
+        .unwrap();
+        let controlled = core
+            .runs
+            .turn_computer_use_context(Some(&core), &solo, &RunKind::Turn, None)
+            .expect("Controlled should inject <computer_use> on Solo thread");
+        assert!(controlled.contains("Controlled"));
+        for tool in [
+            "computer_ax_action",
+            "computer_pointer",
+            "computer_browser_navigate",
+            "computer_browser_click",
+            "computer_desktop",
+        ] {
+            assert!(controlled.contains(tool), "{tool} missing: {controlled}");
+        }
     }
 }

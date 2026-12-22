@@ -64,3 +64,53 @@ fn disabled_plugins_and_empty_computer_tool_specs_persist_across_restart() {
     assert_eq!(cu_after.mode, ComputerMode::Off);
     assert!(computer_tool_specs(&cu_after).is_empty());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn computer_use_toggle_and_config_update_invalidate_warm_engines() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::agents::driver::stand_in_warm;
+    use crate::agents::engines::warm::WarmEntry;
+
+    let dir = TempDir::new();
+    let core = open_core(&dir);
+    let revoked = Arc::new(AtomicUsize::new(0));
+    let park = |thread_id: &str| {
+        let counter = revoked.clone();
+        let entry = WarmEntry::new(
+            "claude".into(),
+            "run-1".into(),
+            ("tok".into(), "http://127.0.0.1:1/mcp".into()),
+            stand_in_warm("test").unwrap(),
+            Box::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+        assert!(core.engines.park_warm(thread_id, entry));
+        assert!(core.engines.has_warm(thread_id));
+    };
+
+    park("thread-toggle");
+    core.toggle_plugin(
+        "computer_use",
+        PluginToggleRequest {
+            enabled: true,
+            config: None,
+        },
+    )
+    .unwrap();
+    assert!(!core.engines.has_warm("thread-toggle"));
+    assert_eq!(revoked.load(Ordering::SeqCst), 1);
+
+    park("thread-config");
+    core.set_computer_use_config(ComputerUseConfig {
+        enabled: true,
+        mode: ComputerMode::Controlled,
+        ..ComputerUseConfig::default()
+    })
+    .unwrap();
+    assert!(!core.engines.has_warm("thread-config"));
+    assert_eq!(revoked.load(Ordering::SeqCst), 2);
+}

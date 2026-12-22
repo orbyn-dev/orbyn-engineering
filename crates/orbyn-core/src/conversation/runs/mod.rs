@@ -147,6 +147,7 @@ struct RunContext<'a> {
     files: &'a [PathBuf],
     handoff: Option<&'a str>,
     pub crew_coordinator: Option<&'a str>,
+    pub computer_use: Option<&'a str>,
 }
 
 /// The short bootstrap in front of each run's prompt. It leads with what the engine
@@ -245,9 +246,10 @@ fn run_context(context: &RunContext<'_>) -> String {
         text.push_str(handoff);
         text.push('\n');
     }
-    if let Some(coordinator) = context.crew_coordinator {
-        text.push_str(coordinator);
-        if !coordinator.ends_with('\n') {
+    let cu = crate::plugins::dedup_computer_use(context.crew_coordinator, context.computer_use);
+    for block in [context.crew_coordinator, cu].into_iter().flatten() {
+        text.push_str(block);
+        if !block.ends_with('\n') {
             text.push('\n');
         }
     }
