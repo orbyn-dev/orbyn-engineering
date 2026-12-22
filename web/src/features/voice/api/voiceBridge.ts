@@ -534,7 +534,7 @@ export async function loadVoiceBootstrapSnapshot(
     voiceMode,
     ttsReplies: voiceConfig ? voiceConfig.tts_replies : false,
     computerUseEnabled,
-    includeActiveWindowDefault: computerUseEnabled && (voiceConfig?.include_active_window_default ?? false),
+    includeActiveWindowDefault: voiceConfig?.include_active_window_default ?? false,
     modelReady: status ? status.ready : false,
     status,
   };

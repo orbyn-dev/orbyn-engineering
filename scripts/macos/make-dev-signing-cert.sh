@@ -5,8 +5,8 @@
 # Accessibility, Screen Recording) across rebuilds.
 #
 # Usage:
-#   scripts/make-dev-signing-cert.sh [cert-name]
-#   eval "$(scripts/make-dev-signing-cert.sh)"
+#   scripts/macos/make-dev-signing-cert.sh [cert-name]
+#   eval "$(scripts/macos/make-dev-signing-cert.sh)"
 set -euo pipefail
 
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -15,6 +15,11 @@ if [ "$(uname -s)" != "Darwin" ]; then
 fi
 
 CERT_NAME="${1:-${ORBYN_DEV_CERT_NAME:-Orbyn Local Dev}}"
+if [[ -z "$CERT_NAME" || "$CERT_NAME" =~ [[:cntrl:]] ]]; then
+  echo "make-dev-signing-cert: certificate name must be non-empty and must not contain control characters or newlines." >&2
+  exit 1
+fi
+
 KEYCHAIN="${HOME}/Library/Keychains/login.keychain-db"
 if [ ! -f "$KEYCHAIN" ]; then
   KEYCHAIN="${HOME}/Library/Keychains/login.keychain"
@@ -22,7 +27,7 @@ fi
 
 if security find-identity -v -p codesigning "$KEYCHAIN" 2>/dev/null | grep -Fq "\"${CERT_NAME}\""; then
   echo "# Reusing existing macOS Code Signing certificate \"${CERT_NAME}\" in ${KEYCHAIN}" >&2
-  echo "export APPLE_SIGNING_IDENTITY=\"${CERT_NAME}\""
+  printf 'export APPLE_SIGNING_IDENTITY=%q\n' "$CERT_NAME"
   exit 0
 fi
 
@@ -53,13 +58,14 @@ EOF
 
 openssl req -x509 -newkey rsa:2048 -nodes \
   -keyout "$KEY" -out "$CRT" \
-  -days 3650 -config "$CONF" >/dev/null 2>&1
+  -days 3650 -config "$CONF" >/dev/null
 
 # macOS `security import` uses legacy PKCS#12 MAC/cipher compatibility on OpenSSL 3 when available.
-if openssl pkcs12 -help 2>&1 | grep -q -- '-legacy'; then
-  openssl pkcs12 -export -legacy -inkey "$KEY" -in "$CRT" -out "$P12" -passout "pass:${P12_PASS}" >/dev/null 2>&1
+pkcs12_help="$(openssl pkcs12 -help 2>&1 || true)"
+if [[ "$pkcs12_help" == *"-legacy"* ]]; then
+  openssl pkcs12 -export -legacy -inkey "$KEY" -in "$CRT" -out "$P12" -passout "pass:${P12_PASS}" >/dev/null
 else
-  openssl pkcs12 -export -inkey "$KEY" -in "$CRT" -out "$P12" -passout "pass:${P12_PASS}" >/dev/null 2>&1
+  openssl pkcs12 -export -inkey "$KEY" -in "$CRT" -out "$P12" -passout "pass:${P12_PASS}" >/dev/null
 fi
 
 security import "$P12" -k "$KEYCHAIN" -P "$P12_PASS" -T /usr/bin/codesign -T /usr/bin/security >/dev/null
@@ -73,4 +79,4 @@ fi
 
 echo "# Created and trusted macOS Code Signing certificate \"${CERT_NAME}\" in ${KEYCHAIN}" >&2
 echo "# Use with: APPLE_SIGNING_IDENTITY=\"${CERT_NAME}\" scripts/sign-adhoc-macos.sh" >&2
-echo "export APPLE_SIGNING_IDENTITY=\"${CERT_NAME}\""
+printf 'export APPLE_SIGNING_IDENTITY=%q\n' "$CERT_NAME"

@@ -175,9 +175,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             }
           : {}),
         computerUseEnabled: snapshot.computerUseEnabled,
-        includeActiveWindow: snapshot.computerUseEnabled
-          ? state.includeActiveWindow || snapshot.includeActiveWindowDefault
-          : false,
+        includeActiveWindow: state.includeActiveWindow || snapshot.includeActiveWindowDefault,
         modelReady: snapshot.modelReady,
         error: snapshot.modelReady && snapshot.status?.error ? snapshot.status.error : null,
         ...(disabledByConfig ? DISABLED_VOICE_RESET : {}),
@@ -507,7 +505,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
     toggleIncludeActiveWindow() {
       set((state) => ({
-        includeActiveWindow: state.computerUseEnabled ? !state.includeActiveWindow : false,
+        includeActiveWindow: !state.includeActiveWindow,
       }));
     },
 

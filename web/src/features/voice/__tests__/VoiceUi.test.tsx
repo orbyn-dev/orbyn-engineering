@@ -135,19 +135,12 @@ describe("Voice UI components", () => {
     expect(botImg).toHaveAttribute("data-state", "working");
 
     const windowChip = screen.getByRole("button", { name: /Include active window/i });
-    expect(windowChip).toBeDisabled();
-    expect(windowChip).toHaveAttribute(
-      "title",
-      "Enable Computer Use (Beta) in Plugins to attach active window context",
-    );
-
-    act(() => {
-      useVoiceStore.setState({ computerUseEnabled: true });
-    });
     expect(windowChip).toBeEnabled();
+    expect(windowChip).toHaveAttribute("title", "Attach active window context");
     await user.click(windowChip);
     expect(useVoiceStore.getState().includeActiveWindow).toBe(true);
     expect(windowChip).toHaveAttribute("aria-pressed", "true");
+    expect(windowChip).toHaveAttribute("title", "Active window context will be attached");
 
     await user.click(screen.getByRole("button", { name: "Pause" }));
     await act(async () => {

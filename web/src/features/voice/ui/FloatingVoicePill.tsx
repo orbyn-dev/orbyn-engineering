@@ -26,7 +26,6 @@ export function FloatingVoicePill() {
   const partialText = useVoiceStore((state) => state.partialText);
   const finalText = useVoiceStore((state) => state.finalText);
   const hotkey = useVoiceStore((state) => state.hotkey);
-  const computerUseEnabled = useVoiceStore((state) => state.computerUseEnabled);
   const includeActiveWindow = useVoiceStore((state) => state.includeActiveWindow);
   const activeWindow = useVoiceStore((state) => state.activeWindow);
   const error = useVoiceStore((state) => state.error);
@@ -41,7 +40,6 @@ export function FloatingVoicePill() {
     return null;
   }
 
-  const effectiveIncludeWindow = computerUseEnabled && includeActiveWindow;
   const captionText =
     partialText.trim() ||
     (paused
@@ -50,11 +48,9 @@ export function FloatingVoicePill() {
         ? "Listening for Chief of Staff…"
         : finalText.trim() || "Ready for voice input");
 
-  const windowChipTitle = computerUseEnabled
-    ? effectiveIncludeWindow
-      ? "Active window context will be attached"
-      : "Attach active window context"
-    : "Enable Computer Use (Beta) in Plugins to attach active window context";
+  const windowChipTitle = includeActiveWindow
+    ? "Active window context will be attached"
+    : "Attach active window context";
 
   return (
     <section className="voice-pill" role="region" aria-label="Chief of Staff Voice">
@@ -111,13 +107,12 @@ export function FloatingVoicePill() {
         <button
           type="button"
           className="voice-window-chip"
-          disabled={!computerUseEnabled}
-          aria-pressed={effectiveIncludeWindow}
+          aria-pressed={includeActiveWindow}
           title={windowChipTitle}
           onClick={() => toggleIncludeActiveWindow()}
         >
           <span>Include active window</span>
-          {effectiveIncludeWindow && activeWindow?.app_name ? (
+          {includeActiveWindow && activeWindow?.app_name ? (
             <span className="mono">({activeWindow.app_name})</span>
           ) : null}
         </button>

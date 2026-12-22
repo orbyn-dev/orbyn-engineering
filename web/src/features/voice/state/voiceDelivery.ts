@@ -15,7 +15,7 @@ export function buildVoiceStartRequest(
   current: VoiceState,
   targetThreadId: string | null,
 ): VoiceStartRequest {
-  const allowWindow = current.computerUseEnabled && current.includeActiveWindow;
+  const allowWindow = current.includeActiveWindow;
   return {
     ...(targetThreadId ? { thread_id: targetThreadId } : {}),
     ...(current.voiceMode === "continuous" ? { continuous: true } : {}),
@@ -106,15 +106,16 @@ export function extractStopTranscript(
   latest: VoiceState,
   before: VoiceState,
 ): string {
+  if (typeof stopped.routed_prompt === "string" && stopped.routed_prompt.trim().length > 0) {
+    return stopped.routed_prompt.trim();
+  }
+  // An explicit empty string from voice_stop (e.g. manual Stop during silence in continuous mode)
+  // means no new speech was captured — do not fall back to a previously dispatched finalText.
+  if (typeof stopped.last_transcript === "string") {
+    return stopped.last_transcript.trim();
+  }
   return (
-    [
-      stopped.routed_prompt,
-      stopped.last_transcript,
-      latest.finalText,
-      latest.partialText,
-      before.finalText,
-      before.partialText,
-    ]
+    [latest.finalText, latest.partialText, before.finalText, before.partialText]
       .find((value) => typeof value === "string" && value.trim().length > 0)
       ?.trim() ?? ""
   );

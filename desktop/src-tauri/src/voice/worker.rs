@@ -11,7 +11,7 @@ use orbyn_voice::asr::sherpa::BuiltinSherpaBackend;
 use orbyn_voice::{
     ActiveWindowContext, AudioSource, CpalAudioSource, ModelDirResolver, SileroVad, StepOutcome,
     VadState, VoiceConfig, VoiceEngine, VoiceEngineKind, VoiceEvent, VoiceSession,
-    VoiceTranscriptRouter,
+    VoiceSessionState, VoiceTranscriptRouter,
 };
 use tauri::{AppHandle, Emitter};
 
@@ -57,17 +57,56 @@ fn emit_transcript(app: &AppHandle, event: DesktopVoiceTranscriptEvent) {
     let _ = app.emit(EVENT_VOICE_TRANSCRIPT, event);
 }
 
-fn resolve_active_window(
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CallerWindowPolicy {
+    NotProvided,
+    Allowed(ActiveWindowContext),
+    BlockedProtected,
+}
+
+fn classify_caller_window(
+    active_app_id: Option<&str>,
+    active_window_id: Option<&str>,
+    app_name: Option<&str>,
+    window_title: Option<&str>,
+) -> CallerWindowPolicy {
+    let Some(app_id) = active_app_id.map(str::trim).filter(|v| !v.is_empty()) else {
+        return CallerWindowPolicy::NotProvided;
+    };
+    match sanitize_window_context(ActiveWindowContext {
+        active_app_id: app_id.to_owned(),
+        active_window_id: active_window_id.map(str::to_owned),
+        app_name: app_name.map(str::to_owned),
+        window_title: window_title.map(str::to_owned),
+    }) {
+        Some(ctx) => CallerWindowPolicy::Allowed(ctx),
+        None => CallerWindowPolicy::BlockedProtected,
+    }
+}
+
+fn resolve_active_window_with<F>(
     include_active_window: bool,
-    explicit_window: &Option<ActiveWindowContext>,
-) -> Option<ActiveWindowContext> {
+    policy: &CallerWindowPolicy,
+    capture_frontmost: F,
+) -> Option<ActiveWindowContext>
+where
+    F: FnOnce() -> Option<ActiveWindowContext>,
+{
     if !include_active_window {
         return None;
     }
-    if let Some(ctx) = explicit_window.clone() {
-        return sanitize_window_context(ctx);
+    match policy {
+        CallerWindowPolicy::Allowed(ctx) => Some(ctx.clone()),
+        CallerWindowPolicy::BlockedProtected => None,
+        CallerWindowPolicy::NotProvided => capture_frontmost(),
     }
-    capture_frontmost_window()
+}
+
+fn resolve_active_window(
+    include_active_window: bool,
+    policy: &CallerWindowPolicy,
+) -> Option<ActiveWindowContext> {
+    resolve_active_window_with(include_active_window, policy, capture_frontmost_window)
 }
 
 pub(super) fn run_voice_worker(params: WorkerParams) {
@@ -89,20 +128,14 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
         window_title,
     } = params;
 
-    let explicit_window = active_app_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .and_then(|app_id| {
-            sanitize_window_context(ActiveWindowContext {
-                active_app_id: app_id.to_owned(),
-                active_window_id: active_window_id.clone(),
-                app_name: app_name.clone(),
-                window_title: window_title.clone(),
-            })
-        });
+    let caller_window_policy = classify_caller_window(
+        active_app_id.as_deref(),
+        active_window_id.as_deref(),
+        app_name.as_deref(),
+        window_title.as_deref(),
+    );
 
-    let initial_window = resolve_active_window(include_active_window, &explicit_window);
+    let initial_window = resolve_active_window(include_active_window, &caller_window_policy);
     let initial_app_id = initial_window.as_ref().map(|ctx| ctx.active_app_id.clone());
     let initial_window_id = initial_window
         .as_ref()
@@ -220,9 +253,15 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
                     if cancel_flag.load(Ordering::SeqCst) {
                         continue;
                     }
-                    *utterance_seq += 1;
-                    let seq = *utterance_seq;
-                    let window_ctx = resolve_active_window(include_active_window, &explicit_window);
+                    let has_text = !final_tx.text.trim().is_empty();
+                    let seq = if has_text {
+                        *utterance_seq += 1;
+                        Some(*utterance_seq)
+                    } else {
+                        None
+                    };
+                    let window_ctx =
+                        resolve_active_window(include_active_window, &caller_window_policy);
                     let routed = router.route(&final_tx, window_ctx);
                     let routed_prompt = routed.as_ref().map(|p| p.prompt.clone());
                     let safe_app_id = routed
@@ -234,14 +273,16 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
                         .and_then(|p| p.active_window.as_ref())
                         .and_then(|ctx| ctx.active_window_id.clone());
 
-                    *final_transcript = Some(final_tx.text.clone());
-                    DesktopVoiceState::record_utterance(
-                        &inner,
-                        &session_id,
-                        seq,
-                        final_tx.text.clone(),
-                        routed_prompt.clone(),
-                    );
+                    if let Some(seq_num) = seq {
+                        *final_transcript = Some(final_tx.text.clone());
+                        DesktopVoiceState::record_utterance(
+                            &inner,
+                            &session_id,
+                            seq_num,
+                            final_tx.text.clone(),
+                            routed_prompt.clone(),
+                        );
+                    }
 
                     emit_transcript(
                         &app,
@@ -254,7 +295,7 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
                             active_app_id: safe_app_id,
                             active_window_id: safe_window_id,
                             routed_prompt,
-                            utterance_seq: Some(seq),
+                            utterance_seq: seq,
                             error: None,
                         },
                     );
@@ -298,6 +339,10 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
                     &mut utterance_seq,
                     &mut final_transcript,
                 );
+                if session.state() != VoiceSessionState::Listening {
+                    audio.stop();
+                    break;
+                }
             }
             Ok(StepOutcome::SpeechEnded) if continuous => {
                 drain_events(
@@ -340,6 +385,10 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
                     &mut utterance_seq,
                     &mut final_transcript,
                 );
+                if session.state() != VoiceSessionState::Listening {
+                    audio.stop();
+                    break;
+                }
             }
             Ok(StepOutcome::SpeechEnded | StepOutcome::StreamEnded) => {
                 drain_events(
@@ -374,6 +423,7 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
                 break;
             }
             Err(err) => {
+                audio.stop();
                 drain_events(
                     &mut vad_active,
                     &mut audio_level,
@@ -387,4 +437,33 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
     }
 
     DesktopVoiceState::finish_session(&inner, &session_id, final_transcript, final_error);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocked_protected_caller_window_never_falls_back_to_frontmost() {
+        let policy = classify_caller_window(
+            Some("com.1password.1password"),
+            Some("win-secret"),
+            Some("1Password"),
+            Some("Vault"),
+        );
+        assert_eq!(policy, CallerWindowPolicy::BlockedProtected);
+
+        let mut fallback_called = false;
+        let resolved = resolve_active_window_with(true, &policy, || {
+            fallback_called = true;
+            Some(ActiveWindowContext {
+                active_app_id: "com.apple.Terminal".to_owned(),
+                active_window_id: Some("42".to_owned()),
+                app_name: Some("Terminal".to_owned()),
+                window_title: Some("shell".to_owned()),
+            })
+        });
+        assert!(!fallback_called);
+        assert!(resolved.is_none());
+    }
 }

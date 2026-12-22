@@ -61,7 +61,7 @@ describe("useVoiceStore", () => {
     expect(useVoiceStore.getState().activeSessionId).toBeNull();
   });
 
-  it("blocks includeActiveWindow when computerUseEnabled is false and allows it when true", async () => {
+  it("allows includeActiveWindow independently of computerUseEnabled", async () => {
     const startSpy = vi.spyOn(api, "voiceStart").mockResolvedValue({
       session_id: "vs-2",
       listening: true,
@@ -82,10 +82,6 @@ describe("useVoiceStore", () => {
       },
     });
 
-    useVoiceStore.getState().toggleIncludeActiveWindow();
-    expect(useVoiceStore.getState().includeActiveWindow).toBe(false);
-
-    useVoiceStore.setState({ computerUseEnabled: true });
     useVoiceStore.getState().toggleIncludeActiveWindow();
     expect(useVoiceStore.getState().includeActiveWindow).toBe(true);
 

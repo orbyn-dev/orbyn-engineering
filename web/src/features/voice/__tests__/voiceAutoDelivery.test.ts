@@ -59,7 +59,7 @@ describe("useVoiceStore desktop native auto-delivery, continuous mode, and barge
       modelReady: true,
       ttsReplies: true,
       voiceMode: "dictation",
-      computerUseEnabled: true,
+      computerUseEnabled: false,
       includeActiveWindow: true,
     });
 
@@ -179,6 +179,71 @@ describe("useVoiceStore desktop native auto-delivery, continuous mode, and barge
 
     await useVoiceStore.getState().stopListening({ send: false, cancel: true });
     expect(useVoiceStore.getState().phase).toBe("idle");
+    stopStream();
+  });
+
+  it("does not double-send when manual Stop arrives during silence after continuous utterance #1", async () => {
+    let transcriptCallback: ((event: unknown) => void) | undefined;
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "voice_start") {
+        return { session_id: "vs-cont-silence", listening: true, engine: "os_native" };
+      }
+      if (command === "voice_stop") {
+        // Explicit empty silence flush on manual Stop while continuous session had prior utterance #1.
+        return {
+          stopped: true,
+          session_id: "vs-cont-silence",
+          last_transcript: "",
+          utterance_seq: 1,
+        };
+      }
+      return 13;
+    });
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+      invoke,
+      transformCallback: (cb: (event: unknown) => void) => {
+        transcriptCallback = cb;
+        return 13;
+      },
+      unregisterCallback: vi.fn(),
+    };
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceStopTts").mockResolvedValue({ stopped: true });
+    const startRunSpy = vi.spyOn(api, "startRun").mockResolvedValue({
+      id: "r-cont-silence",
+      thread_id: "t-silence",
+      state: "running",
+      prompt: "First utterance",
+      created_at: "2026-12-22T00:00:00Z",
+    } as never);
+
+    useVoiceStore.setState({
+      voiceEnabled: true,
+      modelReady: true,
+      voiceMode: "continuous",
+    });
+
+    const stopStream = useVoiceStore.getState().subscribeStream();
+    expect(await useVoiceStore.getState().startListening("t-silence")).toBe(true);
+
+    transcriptCallback?.({
+      payload: {
+        session_id: "vs-cont-silence",
+        text: "First utterance",
+        utterance_seq: 1,
+        is_final: true,
+        vad_active: false,
+      },
+    });
+    await vi.waitFor(() => expect(startRunSpy).toHaveBeenCalledTimes(1));
+
+    // Even if finalText still holds the previous utterance or stop returns explicit empty "",
+    // manual Stop during silence must NOT re-deliver utterance #1.
+    useVoiceStore.setState({ finalText: "First utterance" });
+    await useVoiceStore.getState().stopListening({ send: true });
+    expect(startRunSpy).toHaveBeenCalledTimes(1);
+    expect(useVoiceStore.getState().phase).toBe("idle");
+
     stopStream();
   });
 });

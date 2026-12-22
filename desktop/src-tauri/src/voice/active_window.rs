@@ -4,7 +4,7 @@
 //! SecurityAgent, and OS auth dialogs) before reading any window title so sensitive
 //! metadata is never captured or leaked.
 
-use orbyn_voice::{ActiveWindowContext, is_protected_active_window, is_protected_voice_app};
+use orbyn_voice::{ActiveWindowContext, is_protected_active_window};
 
 /// Returns `Some(ctx)` only if `ctx` has a non-empty `active_app_id` and is not a protected app.
 pub(super) fn sanitize_window_context(ctx: ActiveWindowContext) -> Option<ActiveWindowContext> {
@@ -34,9 +34,9 @@ mod macos {
     use objc2::msg_send;
     use objc2::rc::autoreleasepool;
     use objc2_app_kit::NSWorkspace;
-    use orbyn_voice::ActiveWindowContext;
+    use orbyn_voice::{ActiveWindowContext, is_protected_voice_app};
 
-    use super::{is_protected_voice_app, sanitize_window_context};
+    use super::sanitize_window_context;
 
     type CFArrayRef = *const c_void;
     type CFDictionaryRef = *const c_void;
@@ -176,11 +176,20 @@ mod macos {
             // SAFETY: `NSRunningApplication` responds to `-processIdentifier` returning `pid_t` (`i32`).
             let pid_raw: i32 = unsafe { msg_send![&*app, processIdentifier] };
             let pid = i64::from(pid_raw);
-            let bundle_id = app.bundleIdentifier().map(|s| s.to_string());
+            let bundle_id = app
+                .bundleIdentifier()
+                .map(|s| s.to_string())
+                .filter(|s| !s.trim().is_empty());
             let app_name = app
                 .localizedName()
                 .map(|s| s.to_string())
                 .filter(|s| !s.trim().is_empty());
+
+            // Fail closed: if both bundle_id and app_name are absent, we cannot verify owner
+            // against protected-app exclusions, so never read kCGWindowName.
+            if bundle_id.is_none() && app_name.is_none() {
+                return None;
+            }
 
             // Hard-block protected apps BEFORE querying any CGWindowList title metadata.
             if bundle_id.as_deref().is_some_and(is_protected_voice_app)
