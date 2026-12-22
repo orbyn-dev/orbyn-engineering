@@ -69,24 +69,25 @@ describe("Plugin detail pages", () => {
       expect(usePluginsStore.getState().overview?.voice.engine).toBe("os_native"),
     );
 
-    const shortcut = screen.getByLabelText("In-app shortcut");
+    await user.click(screen.getByRole("button", { name: "Voice mode" }));
+    await user.click(screen.getByRole("option", { name: /Continuous hands-free/ }));
+    await waitFor(() => expect(usePluginsStore.getState().overview?.voice.mode).toBe("continuous"));
+
+    const shortcut = screen.getByLabelText("Global & in-app shortcut");
     await user.clear(shortcut);
     await user.click(screen.getByRole("button", { name: "Save shortcut" }));
     expect(await screen.findByText("Voice shortcut must not be empty.")).toBeVisible();
 
     await user.type(shortcut, "Command+Shift+V");
     await user.click(screen.getByRole("button", { name: "Save shortcut" }));
-    await waitFor(() =>
-      expect(usePluginsStore.getState().overview?.voice.hotkey).toBe("Command+Shift+V"),
-    );
+    await waitFor(() => expect(usePluginsStore.getState().overview?.voice.hotkey).toBe("Command+Shift+V"));
 
     await user.click(screen.getByRole("switch", { name: "Floating Voice Pill" }));
-    await waitFor(() => {
-      const voice = usePluginsStore.getState().overview?.voice;
-      expect(voice?.floating_pill).toBe(false);
-    });
-    expect(screen.queryByRole("switch", { name: "Spoken replies (OS TTS)" })).toBeNull();
-    expect(screen.queryByRole("switch", { name: "Include active window by default" })).toBeNull();
+    await waitFor(() => expect(usePluginsStore.getState().overview?.voice.floating_pill).toBe(false));
+    await user.click(screen.getByRole("switch", { name: "Spoken replies (OS TTS)" }));
+    await waitFor(() => expect(usePluginsStore.getState().overview?.voice.tts_replies).toBe(true));
+    await user.click(screen.getByRole("switch", { name: "Include active window by default" }));
+    await waitFor(() => expect(usePluginsStore.getState().overview?.voice.include_active_window_default).toBe(true));
   });
 
   it("handles Computer Use modes, desktop permissions, grant validation, and humanized history", async () => {

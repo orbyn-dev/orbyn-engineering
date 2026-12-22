@@ -1,0 +1,194 @@
+import type {
+  VoiceStartRequest,
+  VoiceStopResponse,
+  VoiceTranscriptEvent,
+} from "../../../api/types";
+import {
+  deliverVoiceTranscript,
+  isNativeVoiceBridgeAvailable,
+  stopVoiceTts,
+  toVoiceErrorMessage,
+} from "../api/voiceBridge";
+import type { VoiceState } from "./voiceReducers";
+
+export function buildVoiceStartRequest(
+  current: VoiceState,
+  targetThreadId: string | null,
+): VoiceStartRequest {
+  const allowWindow = current.computerUseEnabled && current.includeActiveWindow;
+  return {
+    ...(targetThreadId ? { thread_id: targetThreadId } : {}),
+    ...(current.voiceMode === "continuous" ? { continuous: true } : {}),
+    ...(allowWindow && (!current.activeWindow || isNativeVoiceBridgeAvailable())
+      ? { include_active_window: true }
+      : {}),
+    ...(allowWindow && current.activeWindow ? current.activeWindow : {}),
+  };
+}
+
+export function isServerRoutedStop(
+  stopped: VoiceStopResponse,
+  latest: VoiceState,
+  sessionId: string | null,
+): boolean {
+  return (
+    Boolean(stopped.routed_turn_id?.trim()) ||
+    (latest.routedByServerSessionId !== null &&
+      (latest.routedByServerSessionId === "__active__" ||
+        !sessionId ||
+        latest.routedByServerSessionId === sessionId))
+  );
+}
+
+export class VoiceUtteranceTracker {
+  private lastDispatchedSessionId: string | null = null;
+  private readonly dispatchedUtterances = new Set<string>();
+  private readonly lastSeenSeq = new Map<string, number>();
+
+  clear(): void {
+    this.lastDispatchedSessionId = null;
+    this.dispatchedUtterances.clear();
+    this.lastSeenSeq.clear();
+  }
+
+  clearLastSession(): void {
+    this.lastDispatchedSessionId = null;
+  }
+
+  markDispatched(sessionId: string | null, utteranceSeq?: number | null): void {
+    if (!sessionId) return;
+    const seq = typeof utteranceSeq === "number" ? utteranceSeq : 0;
+    this.dispatchedUtterances.add(`${sessionId}:${seq}`);
+    this.lastSeenSeq.set(sessionId, seq);
+    this.lastDispatchedSessionId = sessionId;
+  }
+
+  isAlreadyDispatched(sessionId: string | null, utteranceSeq?: number | null): boolean {
+    if (!sessionId) return false;
+    const resolvedSeq =
+      typeof utteranceSeq === "number" ? utteranceSeq : (this.lastSeenSeq.get(sessionId) ?? 0);
+    if (this.dispatchedUtterances.has(`${sessionId}:${resolvedSeq}`)) {
+      return true;
+    }
+    return utteranceSeq == null && this.lastDispatchedSessionId === sessionId;
+  }
+}
+
+export function sessionMatchesEvent(state: VoiceState, event: VoiceTranscriptEvent): boolean {
+  const incomingSessionId = event.session_id.trim();
+  if (state.activeSessionId && incomingSessionId && incomingSessionId !== state.activeSessionId) {
+    return false;
+  }
+  if (!state.activeSessionId && state.phase === "idle" && incomingSessionId) {
+    return false;
+  }
+  return true;
+}
+
+export function maybeStopTtsOnSpeechOnset(
+  prev: VoiceState,
+  event: VoiceTranscriptEvent,
+  matches: boolean,
+): void {
+  if (
+    matches &&
+    !prev.vadActive &&
+    event.vad_active &&
+    prev.voiceEnabled &&
+    (prev.ttsReplies || event.source === "native")
+  ) {
+    void stopVoiceTts();
+  }
+}
+
+export function extractStopTranscript(
+  stopped: VoiceStopResponse,
+  latest: VoiceState,
+  before: VoiceState,
+): string {
+  return (
+    [
+      stopped.routed_prompt,
+      stopped.last_transcript,
+      latest.finalText,
+      latest.partialText,
+      before.finalText,
+      before.partialText,
+    ]
+      .find((value) => typeof value === "string" && value.trim().length > 0)
+      ?.trim() ?? ""
+  );
+}
+
+export function maybeAutoDeliverNativeFinal(params: {
+  prev: VoiceState;
+  event: VoiceTranscriptEvent;
+  matches: boolean;
+  tracker: VoiceUtteranceTracker;
+  getResetSeq: () => number;
+  getState: () => VoiceState;
+  setState: (patch: Partial<VoiceState>) => void;
+}): void {
+  const { prev, event, matches, tracker, getResetSeq, getState, setState } = params;
+  if (!matches || !event.is_final || event.source !== "native") return;
+  if (!prev.voiceEnabled || prev.paused) return;
+
+  const runtimeError =
+    (typeof event.error === "string" && event.error.trim()) ||
+    (typeof event.route_error === "string" && event.route_error.trim()) ||
+    "";
+  if (runtimeError || (typeof event.routed_turn_id === "string" && event.routed_turn_id.trim())) {
+    return;
+  }
+
+  const deliveryText = (event.routed_prompt ?? event.text).trim();
+  if (!deliveryText) return;
+
+  const incomingSessionId = event.session_id.trim();
+  const effectiveSessionId = incomingSessionId || prev.activeSessionId;
+  const utteranceSeq = typeof event.utterance_seq === "number" ? event.utterance_seq : 0;
+  if (tracker.isAlreadyDispatched(effectiveSessionId, utteranceSeq)) {
+    return;
+  }
+  tracker.markDispatched(effectiveSessionId, utteranceSeq);
+
+  const rSeq = getResetSeq();
+  const isContinuous = prev.voiceMode === "continuous";
+
+  if (!isContinuous) {
+    setState({
+      phase: "thinking",
+      activeSessionId: null,
+      error: null,
+    });
+  }
+
+  void deliverVoiceTranscript(deliveryText, {
+    threadId: prev.activeThreadId,
+    onTranscriptFinal: prev.onTranscriptFinal,
+  })
+    .then(() => {
+      if (rSeq !== getResetSeq() || !getState().voiceEnabled) return;
+      if (isContinuous) {
+        if (getState().finalText === event.text) {
+          setState({ finalText: "" });
+        }
+      } else if (getState().phase === "thinking") {
+        setState({
+          phase: "idle",
+          vadActive: false,
+          activeSessionId: null,
+          finalText: "",
+        });
+      }
+    })
+    .catch((deliveryFailure: unknown) => {
+      if (rSeq !== getResetSeq() || !getState().voiceEnabled) return;
+      setState({
+        error: toVoiceErrorMessage(deliveryFailure),
+        ...(!isContinuous
+          ? { phase: "idle" as const, vadActive: false, activeSessionId: null }
+          : {}),
+      });
+    });
+}

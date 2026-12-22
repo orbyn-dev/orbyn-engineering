@@ -40,6 +40,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/voice/stream", get(voice::voice_stream))
         .route("/api/voice/start", post(voice::voice_start))
         .route("/api/voice/stop", post(voice::voice_stop))
+        .route("/api/voice/tts/stop", post(voice::voice_tts_stop))
 }
 
 async fn overview(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {

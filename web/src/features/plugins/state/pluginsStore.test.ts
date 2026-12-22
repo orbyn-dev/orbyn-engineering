@@ -63,6 +63,7 @@ describe("pluginsStore and plugins mock API", () => {
       floating_pill: true,
       tts_replies: false,
       include_active_window_default: false,
+      mode: "dictation",
     });
   });
 
@@ -106,6 +107,7 @@ describe("pluginsStore and plugins mock API", () => {
       floating_pill: false,
       tts_replies: true,
       include_active_window_default: true,
+      mode: "push_to_talk",
     });
     expect(savedVoice?.engine).toBe("os_native");
     expect(usePluginsStore.getState().overview?.computer_use.mode).toBe("guide_only");
@@ -408,6 +410,7 @@ describe("pluginsStore and plugins mock API", () => {
       floating_pill: false,
       tts_replies: true,
       include_active_window_default: true,
+      mode: "push_to_talk",
     });
     expect(savedVoice?.enabled).toBe(false);
     expect(usePluginsStore.getState().voiceConfig).toEqual(savedVoice);

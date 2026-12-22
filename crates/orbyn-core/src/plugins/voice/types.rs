@@ -25,6 +25,10 @@ pub struct VoiceStartRequest {
     pub app_name: Option<String>,
     #[serde(default)]
     pub window_title: Option<String>,
+    #[serde(default)]
+    pub continuous: Option<bool>,
+    #[serde(default)]
+    pub include_active_window: Option<bool>,
 }
 
 impl VoiceStartRequest {
@@ -90,6 +94,8 @@ pub struct VoiceStreamEvent {
     pub routed_thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routed_turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utterance_seq: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }

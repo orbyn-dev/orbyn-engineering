@@ -89,6 +89,10 @@ fn plugin_states_crud_and_typed_configs_stay_decoupled() {
     assert!(default_voice.floating_pill);
     assert!(!default_voice.tts_replies);
     assert!(!default_voice.include_active_window_default);
+    assert_eq!(
+        default_voice.mode,
+        orbyn_contracts::VoiceInputMode::Dictation
+    );
 
     // Enabling Computer Use with mode=Off normalizes to GuideOnly and leaves Voice untouched.
     let saved_computer = f
@@ -121,6 +125,7 @@ fn plugin_states_crud_and_typed_configs_stay_decoupled() {
             floating_pill: false,
             tts_replies: true,
             include_active_window_default: true,
+            mode: orbyn_contracts::VoiceInputMode::PushToTalk,
         })
         .unwrap();
     assert_eq!(f.store.voice_config().unwrap(), saved_voice);

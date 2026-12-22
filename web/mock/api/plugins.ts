@@ -10,6 +10,7 @@ import type {
   SystemPermissionStatus,
   VoiceConfig,
   VoiceEngineKind,
+  VoiceInputMode,
 } from "../../src/api/types.ts";
 import { validateVoiceHotkey } from "../../src/features/voice/api/voiceHotkey.ts";
 import { consentDemoGrants, consentDemoHistory } from "./consentDemo.ts";
@@ -42,6 +43,7 @@ const PROTECTED_APP_MARKERS = [
 
 const COMPUTER_MODES = new Set<ComputerMode>(["off", "guide_only", "controlled"]);
 const VOICE_ENGINES = new Set<VoiceEngineKind>(["builtin_sherpa", "os_native"]);
+const VOICE_MODES = new Set<VoiceInputMode>(["dictation", "push_to_talk", "continuous"]);
 const CONSENT_DECISIONS = new Set<AppConsentDecision>(["allow_once", "always_allow", "deny"]);
 const MAX_ICON_DATA_URL_BYTES = 32_768;
 
@@ -79,6 +81,7 @@ function defaultVoice(): VoiceConfig {
     floating_pill: true,
     tts_replies: false,
     include_active_window_default: false,
+    mode: "dictation",
   };
 }
 
@@ -345,6 +348,12 @@ export function createPluginsMock() {
           }
           next.include_active_window_default = configObj.include_active_window_default;
         }
+        if (configObj.mode !== undefined) {
+          if (typeof configObj.mode !== "string" || !VOICE_MODES.has(configObj.mode as VoiceInputMode)) {
+            return err(400, "invalid_input", "Invalid voice mode.");
+          }
+          next.mode = configObj.mode as VoiceInputMode;
+        }
       }
       const trimmedHotkey = next.hotkey.trim();
       const hotkeyError = validateVoiceHotkey(trimmedHotkey);
@@ -457,6 +466,12 @@ export function createPluginsMock() {
     if (hotkeyError) {
       return err(400, "invalid_input", hotkeyError);
     }
+    if (
+      body.mode !== undefined &&
+      (typeof body.mode !== "string" || !VOICE_MODES.has(body.mode as VoiceInputMode))
+    ) {
+      return err(400, "invalid_input", "Invalid Streaming Voice mode.");
+    }
     voice = {
       enabled: body.enabled,
       engine: body.engine as VoiceEngineKind,
@@ -464,6 +479,7 @@ export function createPluginsMock() {
       floating_pill: body.floating_pill,
       tts_replies: body.tts_replies,
       include_active_window_default: body.include_active_window_default,
+      mode: (body.mode as VoiceInputMode | undefined) ?? voice.mode,
     };
     return { status: 200, body: structuredClone(voice) };
   }
@@ -540,6 +556,9 @@ export function createPluginsMock() {
       }
       if (method === "POST" && seg[2] === "stop" && seg.length === 3) {
         return voiceRuntime.handleStop();
+      }
+      if (method === "POST" && seg[2] === "tts" && seg[3] === "stop" && seg.length === 4) {
+        return { status: 200, body: { stopped: true } };
       }
       return null;
     }

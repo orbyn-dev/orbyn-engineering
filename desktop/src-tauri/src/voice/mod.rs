@@ -4,6 +4,7 @@
 //! `voice_configure_hotkey`, and `voice_list_models` to the main application webview,
 //! emitting `"orbyn://voice-transcript"` and `"orbyn://voice-hotkey"` events.
 
+mod active_window;
 mod hotkey;
 mod worker;
 
@@ -48,8 +49,12 @@ pub struct DesktopVoiceStartOptions {
     pub engine: Option<VoiceEngineKind>,
     pub locale: Option<String>,
     pub model_dir: Option<String>,
+    pub continuous: Option<bool>,
+    pub include_active_window: Option<bool>,
     pub active_app_id: Option<String>,
     pub active_window_id: Option<String>,
+    pub app_name: Option<String>,
+    pub window_title: Option<String>,
 }
 
 /// Result returned by `voice_start`.
@@ -66,6 +71,10 @@ pub struct DesktopVoiceStopResult {
     pub stopped: bool,
     pub session_id: Option<String>,
     pub last_transcript: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routed_prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub utterance_seq: Option<u64>,
 }
 
 /// Model pack descriptor returned by `voice_list_models`.
@@ -89,6 +98,10 @@ pub struct DesktopVoiceTranscriptEvent {
     pub audio_level: f32,
     pub active_app_id: Option<String>,
     pub active_window_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routed_prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub utterance_seq: Option<u64>,
     pub error: Option<String>,
 }
 
@@ -98,6 +111,8 @@ pub(super) struct VoiceRuntimeState {
     configured_engine: VoiceEngineKind,
     active_engine: VoiceEngineKind,
     last_transcript: Option<String>,
+    last_routed_prompt: Option<String>,
+    last_utterance_seq: Option<u64>,
     last_error: Option<String>,
     finish_flag: Option<Arc<AtomicBool>>,
     cancel_flag: Option<Arc<AtomicBool>>,
@@ -113,6 +128,8 @@ impl Default for VoiceRuntimeState {
             configured_engine: VoiceEngineKind::BuiltinSherpa,
             active_engine: VoiceEngineKind::BuiltinSherpa,
             last_transcript: None,
+            last_routed_prompt: None,
+            last_utterance_seq: None,
             last_error: None,
             finish_flag: None,
             cancel_flag: None,
@@ -174,6 +191,8 @@ impl DesktopVoiceState {
         guard.configured_engine = configured_engine;
         guard.active_engine = active_engine;
         guard.last_transcript = None;
+        guard.last_routed_prompt = None;
+        guard.last_utterance_seq = None;
         guard.last_error = None;
 
         Ok((session_id, finish_flag, cancel_flag))
@@ -218,20 +237,30 @@ impl DesktopVoiceState {
             }
         }
 
-        let last_transcript = self
+        let (last_transcript, routed_prompt, utterance_seq) = self
             .inner
             .lock()
             .ok()
-            .and_then(|guard| guard.last_transcript.clone());
+            .map(|guard| {
+                (
+                    guard.last_transcript.clone(),
+                    guard.last_routed_prompt.clone(),
+                    guard.last_utterance_seq,
+                )
+            })
+            .unwrap_or((None, None, None));
 
         Ok(DesktopVoiceStopResult {
             stopped: was_listening,
             session_id,
             last_transcript,
+            routed_prompt,
+            utterance_seq,
         })
     }
 
     /// Requests graceful finalization without blocking (for unit tests).
+    #[cfg(test)]
     pub fn stop_session(&self) -> Result<DesktopVoiceStopResult, String> {
         self.stop_session_wait(Duration::ZERO)
     }
@@ -253,7 +282,26 @@ impl DesktopVoiceState {
             stopped: was_listening,
             session_id,
             last_transcript: None,
+            routed_prompt: None,
+            utterance_seq: None,
         })
+    }
+
+    /// Records the latest finalized utterance for the active session (supports multi-utterance continuous mode).
+    pub(super) fn record_utterance(
+        inner: &Mutex<VoiceRuntimeState>,
+        session_id: &str,
+        utterance_seq: u64,
+        transcript: String,
+        routed_prompt: Option<String>,
+    ) {
+        if let Ok(mut guard) = inner.lock()
+            && guard.session_id.as_deref() == Some(session_id)
+        {
+            guard.last_utterance_seq = Some(utterance_seq);
+            guard.last_transcript = Some(transcript);
+            guard.last_routed_prompt = routed_prompt;
+        }
     }
 
     /// Marks the given session as finished if it is still the active session.
@@ -461,8 +509,12 @@ pub fn voice_start(
                 locale,
                 explicit_model_dir,
                 resource_dir,
+                continuous: options.continuous.unwrap_or(false),
+                include_active_window: options.include_active_window.unwrap_or(false),
                 active_app_id: options.active_app_id,
                 active_window_id: options.active_window_id,
+                app_name: options.app_name,
+                window_title: options.window_title,
             });
         })
     {

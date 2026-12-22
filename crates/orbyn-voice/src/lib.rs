@@ -18,7 +18,7 @@ pub use audio::CpalAudioSource;
 pub use audio::{AudioSource, FakeAudioSource, resample_to_16k_mono};
 pub use error::{VoiceError, VoiceResult};
 pub use models::{ModelDirResolver, VoiceModelManifest};
-pub use router::VoiceTranscriptRouter;
+pub use router::{VoiceTranscriptRouter, is_protected_active_window, is_protected_voice_app};
 pub use session::{StepOutcome, VoiceSession};
 pub use tts::TtsEngine;
 pub use types::{

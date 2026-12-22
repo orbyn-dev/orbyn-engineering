@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 use orbyn_contracts::{
     AppConsentGrant, ComputerHistoryEntry, ComputerMode, ComputerUseConfig, PluginDescriptor,
     PluginGroup, PluginToggleRequest, PluginsOverview, PolicyEffect, SystemPermissionStatus,
-    UpsertAppConsentGrantRequest, VoiceConfig, VoiceEngineKind, VoiceStatus,
+    UpsertAppConsentGrantRequest, VoiceConfig, VoiceEngineKind, VoiceInputMode, VoiceStatus,
 };
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -466,6 +466,10 @@ fn apply_voice_toggle(mut next: VoiceConfig, req: PluginToggleRequest) -> Result
             "voice.include_active_window_default",
         )? {
             next.include_active_window_default = v;
+        }
+        if let Some(mode) = map.get("mode") {
+            next.mode = serde_json::from_value::<VoiceInputMode>(mode.clone())
+                .map_err(|err| CoreError::Invalid(format!("Invalid voice mode: {err}")))?;
         }
     }
     let trimmed = next.hotkey.trim();

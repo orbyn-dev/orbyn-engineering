@@ -125,6 +125,8 @@ pub struct VoiceConfig {
     pub hotkey: String,
     pub floating_pill: bool,
     pub tts_replies: bool,
+    #[serde(default)]
+    pub continuous: bool,
     pub chunk_ms: u32,
     pub silence_hangover_ms: u32,
     pub vad_threshold: f32,
@@ -140,6 +142,7 @@ impl Default for VoiceConfig {
             hotkey: "Option+Shift+Space".to_string(),
             floating_pill: true,
             tts_replies: false,
+            continuous: false,
             chunk_ms: CHUNK_DURATION_MS,
             silence_hangover_ms: 640,
             vad_threshold: 0.015,
@@ -179,6 +182,7 @@ mod tests {
         assert_eq!(cfg.hotkey, "Option+Shift+Space");
         assert!(cfg.floating_pill);
         assert!(!cfg.tts_replies);
+        assert!(!cfg.continuous);
         assert_eq!(cfg.chunk_ms, 160);
         assert_eq!(cfg.silence_hangover_ms, 640);
         assert!((cfg.vad_threshold - 0.015).abs() < f32::EPSILON);

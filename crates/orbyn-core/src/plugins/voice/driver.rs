@@ -32,6 +32,7 @@ pub(super) fn spawn_driver<F>(
         let mut vad_active = false;
         let mut audio_level: f32 = 0.0;
         let mut saw_error_event = false;
+        let mut utterance_seq: u64 = 0;
         let active_window = req.active_window_context();
 
         loop {
@@ -54,6 +55,7 @@ pub(super) fn spawn_driver<F>(
                         audio_level,
                         routed_thread_id: None,
                         routed_turn_id: None,
+                        utterance_seq: None,
                         error: None,
                     });
                 }
@@ -71,10 +73,12 @@ pub(super) fn spawn_driver<F>(
                         audio_level,
                         routed_thread_id: None,
                         routed_turn_id: None,
+                        utterance_seq: None,
                         error: None,
                     });
                 }
                 Ok(VoiceEvent::Final(final_tx)) => {
+                    utterance_seq += 1;
                     let is_active = {
                         let mut state = inner
                             .state
@@ -136,6 +140,7 @@ pub(super) fn spawn_driver<F>(
                         audio_level: 0.0,
                         routed_thread_id,
                         routed_turn_id,
+                        utterance_seq: Some(utterance_seq),
                         error: route_error,
                     });
                 }
@@ -166,6 +171,7 @@ pub(super) fn spawn_driver<F>(
                         audio_level: 0.0,
                         routed_thread_id: None,
                         routed_turn_id: None,
+                        utterance_seq: None,
                         error: Some(message),
                     });
                 }
@@ -201,6 +207,7 @@ pub(super) fn spawn_driver<F>(
                     audio_level: 0.0,
                     routed_thread_id: None,
                     routed_turn_id: None,
+                    utterance_seq: None,
                     error: Some(message),
                 });
             }

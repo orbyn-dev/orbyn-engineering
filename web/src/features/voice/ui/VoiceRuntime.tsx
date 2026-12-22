@@ -18,6 +18,7 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
   const subscribeStream = useVoiceStore((state) => state.subscribeStream);
   const voiceEnabled = useVoiceStore((state) => state.voiceEnabled);
   const hotkey = useVoiceStore((state) => state.hotkey);
+  const voiceMode = useVoiceStore((state) => state.voiceMode);
   const threadIdRef = useRef(threadId);
   const hadThreadRef = useRef(false);
   const nativeHotkeyRegisteredRef = useRef(false);
@@ -35,7 +36,8 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
   useEffect(() => {
     let active = true;
     const nextHotkey = voiceEnabled ? hotkey || DEFAULT_VOICE_HOTKEY : "";
-    void configureNativeVoiceHotkey(nextHotkey, false).then((registered) => {
+    const pushToTalk = voiceMode === "push_to_talk";
+    void configureNativeVoiceHotkey(nextHotkey, pushToTalk).then((registered) => {
       if (active) nativeHotkeyRegisteredRef.current = registered;
     });
     return () => {
@@ -43,7 +45,7 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
       nativeHotkeyRegisteredRef.current = false;
       void configureNativeVoiceHotkey("", false);
     };
-  }, [voiceEnabled, hotkey]);
+  }, [voiceEnabled, hotkey, voiceMode]);
 
   useEffect(() => {
     void bootstrap(threadIdRef.current);

@@ -1,4 +1,4 @@
-import type { VoiceStatus, VoiceTranscriptEvent } from "../../../api/types";
+import type { VoiceInputMode, VoiceStatus, VoiceTranscriptEvent } from "../../../api/types";
 import type { BotState } from "../../crew";
 import { DEFAULT_VOICE_HOTKEY, type VoiceActiveWindow } from "../api/voiceBridge";
 
@@ -10,6 +10,8 @@ export interface VoiceState {
   voiceEnabled: boolean;
   floatingPillEnabled: boolean;
   hotkey: string;
+  voiceMode: VoiceInputMode;
+  ttsReplies: boolean;
   computerUseEnabled: boolean;
   pillOpen: boolean;
   phase: VoicePhase;
@@ -54,6 +56,8 @@ export const INITIAL_VOICE_DATA = {
   voiceEnabled: false,
   floatingPillEnabled: true,
   hotkey: DEFAULT_VOICE_HOTKEY,
+  voiceMode: "dictation" as VoiceInputMode,
+  ttsReplies: false,
   computerUseEnabled: false,
   pillOpen: false,
   phase: "idle" as VoicePhase,
@@ -140,11 +144,14 @@ export function reduceTranscriptEvent(
     };
   }
 
+  const keepListening =
+    state.voiceMode === "continuous" && !runtimeError && state.phase === "listening";
+
   return {
     finalText: runtimeError && !event.text ? state.finalText : event.text,
     partialText: "",
     vadActive: false,
-    phase: state.phase === "listening" ? "idle" : state.phase,
+    phase: keepListening ? "listening" : state.phase === "listening" ? "idle" : state.phase,
     ...(isServerRouted
       ? { routedByServerSessionId: effectiveSessionId ?? "__active__" }
       : {}),
