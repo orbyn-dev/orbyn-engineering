@@ -22,9 +22,10 @@
 
 .lvh-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
   min-width: 0;
 }
 
@@ -98,9 +99,11 @@
 
 .lvh-controls {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
-  flex: none;
+  max-width: 100%;
+  flex: 0 1 auto;
 }
 
 .lvh-icon-btn {
@@ -130,6 +133,36 @@
   background: var(--color-selected);
   border-color: var(--color-borderHover);
   color: var(--color-text);
+}
+
+.lvh-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: var(--color-onAccent);
+  font-family: var(--font-sans);
+  font-size: var(--text-meta);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-out), opacity var(--m-fast) var(--m-out);
+}
+
+.lvh-send-btn:hover:not(:disabled) {
+  background: var(--color-primaryHover);
+  border-color: var(--color-primaryHover);
+}
+
+.lvh-send-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .lvh-end-btn {
@@ -171,12 +204,28 @@
   color: var(--color-danger);
 }
 
+@media (max-width: 520px) {
+  .lvh-header {
+    padding: 8px 10px;
+  }
+
+  .lvh-controls {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .lvh-subtitle {
+    padding-left: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lvh-dots[data-active="true"] .lvh-dot {
     animation: none;
   }
 
   .lvh-icon-btn,
+  .lvh-send-btn,
   .lvh-end-btn {
     transition: none;
   }

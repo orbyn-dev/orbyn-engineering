@@ -47,6 +47,7 @@ export interface VoiceState {
   setPhase(phase: VoicePhase): void;
   setError(error: string | null): void;
   setOnTranscriptFinal(callback: TranscriptFinalCallback | null): void;
+  isTtsSuppressed(): boolean;
   handleTranscriptEvent(event: VoiceTranscriptEvent): void;
   handleStatusEvent(status: VoiceStatus): void;
   reset(): void;

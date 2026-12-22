@@ -1,4 +1,5 @@
 import {
+  ArrowUp,
   ChevronDown,
   ChevronUp,
   ExternalLink,
@@ -21,8 +22,6 @@ import "./liveVoiceHeader.css";
 
 export interface LiveVoiceHeaderProps {
   threadId?: string;
-  /** Disable window blur/visibility automatic handoff (useful for isolated tests/previews). */
-  disableAutoHandoff?: boolean;
 }
 
 function computeElapsedSeconds(startedAt: number | null, nowMs: number): number {
@@ -31,13 +30,12 @@ function computeElapsedSeconds(startedAt: number | null, nowMs: number): number 
 }
 
 /**
- * Docked In-App Live Voice Header (Antigravity layout) rendered cleanly above the main composer
- * when Streaming Voice is active in `"main"`. Hands off to the native floating `live-pill` when
- * the user clicks pop-out or switches away from the main window.
+ * Single unified Docked In-App Live Voice Header rendered above the main composer
+ * whenever Streaming Voice is active, capturing, or holding finalized speech in `"main"`.
+ * Auto-handoff to the native floating `live-pill` is owned exclusively by `LivePillCoordinator`.
  */
 export function LiveVoiceHeader({
   threadId,
-  disableAutoHandoff = false,
 }: LiveVoiceHeaderProps = {}): JSX.Element | null {
   const voiceEnabled = useVoiceStore((state) => state.voiceEnabled);
   const modelReady = useVoiceStore((state) => state.modelReady);
@@ -60,7 +58,7 @@ export function LiveVoiceHeader({
   const sessionStartedAt = useLiveVoiceUiStore((state) => state.sessionStartedAt);
   const toggleExpanded = useLiveVoiceUiStore((state) => state.toggleExpanded);
   const setMicMuted = useLiveVoiceUiStore((state) => state.setMicMuted);
-  const toggleSpeakerMuted = useLiveVoiceUiStore((state) => state.toggleSpeakerMuted);
+  const setSpeakerMuted = useLiveVoiceUiStore((state) => state.setSpeakerMuted);
   const handOffToPill = useLiveVoiceUiStore((state) => state.handOffToPill);
   const ensureSessionStarted = useLiveVoiceUiStore((state) => state.ensureSessionStarted);
   const clearSession = useLiveVoiceUiStore((state) => state.clearSession);
@@ -68,17 +66,23 @@ export function LiveVoiceHeader({
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const matchesThread = !threadId || !activeThreadId || activeThreadId === threadId;
+  const hasCapturedText = Boolean(partialText.trim() || finalText.trim());
   const isLiveSession =
     matchesThread && voiceEnabled && modelReady && (phase !== "idle" || paused || micMuted);
+  const isVisible =
+    matchesThread &&
+    voiceEnabled &&
+    modelReady &&
+    (isLiveSession || hasCapturedText || Boolean(error));
 
   useEffect(() => {
     if (isLiveSession) {
       ensureSessionStarted(Date.now());
       setNowMs(Date.now());
-    } else {
+    } else if (!isVisible) {
       clearSession();
     }
-  }, [isLiveSession, ensureSessionStarted, clearSession]);
+  }, [isLiveSession, isVisible, ensureSessionStarted, clearSession]);
 
   useEffect(() => {
     if (!isLiveSession || sessionStartedAt === null) return;
@@ -90,60 +94,26 @@ export function LiveVoiceHeader({
 
   const elapsedSec = computeElapsedSeconds(sessionStartedAt, nowMs);
 
-  // Hand off cleanly to the floating pill when the user switches away from `"main"`.
-  useEffect(() => {
-    if (!isLiveSession || disableAutoHandoff) return;
-
-    const handleLeaveMain = () => {
-      const ui = useLiveVoiceUiStore.getState();
-      if (!ui.handedOffToPill) {
-        ui.handOffToPill(true);
-        void invokeLivePillShow({ mode: "voice" });
-      }
-    };
-
-    const handleReturnToMain = () => {
-      const ui = useLiveVoiceUiStore.getState();
-      if (ui.handedOffToPill && ui.autoHandedOff) {
-        ui.dockInApp();
-        void invokeLivePillHide();
-      }
-    };
-
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        handleLeaveMain();
-      } else {
-        handleReturnToMain();
-      }
-    };
-
-    window.addEventListener("blur", handleLeaveMain);
-    window.addEventListener("focus", handleReturnToMain);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      window.removeEventListener("blur", handleLeaveMain);
-      window.removeEventListener("focus", handleReturnToMain);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [isLiveSession, disableAutoHandoff]);
-
-  if (!isLiveSession || handedOffToPill) {
+  if (!isVisible || handedOffToPill) {
     return null;
   }
 
   const effectiveMuted = micMuted || paused;
   const subtitle = error
     ? error
-    : effectiveMuted
-      ? "Microphone muted"
-      : partialText.trim() ||
-        finalText.trim() ||
-        (phase === "thinking"
-          ? "Thinking…"
+    : partialText.trim() ||
+      finalText.trim() ||
+      (effectiveMuted
+        ? "Microphone muted"
+        : phase === "thinking"
+          ? "Sending…"
           : phase === "speaking"
             ? "Speaking…"
             : "Listening. Ask anything.");
+
+  const showSendButton = !error && (phase === "listening" || phase === "thinking" || hasCapturedText);
+  const canSend = phase !== "thinking" && (phase === "listening" || hasCapturedText);
+  const sendLabel = phase === "idle" ? "Send" : "Stop & send";
 
   const handleToggleMic = () => {
     if (effectiveMuted) {
@@ -153,6 +123,10 @@ export function LiveVoiceHeader({
       setMicMuted(true);
       void pause();
     }
+  };
+
+  const handleToggleSpeaker = () => {
+    setSpeakerMuted(!speakerMuted);
   };
 
   const handlePopOut = () => {
@@ -169,9 +143,12 @@ export function LiveVoiceHeader({
     });
   };
 
+  const handleSend = () => {
+    void stopListening({ send: true });
+  };
+
   const handleEnd = () => {
     clearSession();
-    void stopListening({ send: false, cancel: true });
     void closePill();
     void invokeLivePillHide();
   };
@@ -220,7 +197,7 @@ export function LiveVoiceHeader({
             aria-label={speakerMuted ? "Unmute speaker" : "Mute speaker"}
             aria-pressed={speakerMuted}
             title={speakerMuted ? "Unmute speaker" : "Mute speaker"}
-            onClick={toggleSpeakerMuted}
+            onClick={handleToggleSpeaker}
           >
             {speakerMuted ? <VolumeX size={14} aria-hidden /> : <Volume2 size={14} aria-hidden />}
           </button>
@@ -246,6 +223,18 @@ export function LiveVoiceHeader({
             {dockedExpanded ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
           </button>
 
+          {showSendButton ? (
+            <button
+              type="button"
+              className="lvh-send-btn"
+              disabled={!canSend}
+              onClick={handleSend}
+            >
+              <ArrowUp size={13} aria-hidden />
+              <span>{sendLabel}</span>
+            </button>
+          ) : null}
+
           <button
             type="button"
             className="lvh-end-btn"
@@ -258,11 +247,11 @@ export function LiveVoiceHeader({
         </div>
       </div>
 
-      {dockedExpanded ? (
+      {dockedExpanded || error ? (
         <p
           className={error ? "lvh-subtitle lvh-subtitle-error" : "lvh-subtitle"}
-          role="status"
-          aria-live="polite"
+          role={error ? "alert" : "status"}
+          aria-live={error ? "assertive" : "polite"}
         >
           {subtitle}
         </p>

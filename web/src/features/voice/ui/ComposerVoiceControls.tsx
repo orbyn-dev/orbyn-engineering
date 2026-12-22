@@ -89,10 +89,12 @@ export function ComposerVoiceButton({ threadId, disabled, menu = false }: Compos
 
 export interface ComposerVoiceTrayProps {
   threadId?: string;
+  /** When true, only render setup/error guidance when speech recognition is not yet ready. */
+  setupOnly?: boolean;
 }
 
 /** Compact monochrome strip above the composer field showing live VAD, waveform, and transcript. */
-export function ComposerVoiceTray({ threadId }: ComposerVoiceTrayProps) {
+export function ComposerVoiceTray({ threadId, setupOnly = false }: ComposerVoiceTrayProps) {
   const voiceEnabled = useVoiceStore((state) => state.voiceEnabled);
   const modelReady = useVoiceStore((state) => state.modelReady);
   const phase = useVoiceStore((state) => state.phase);
@@ -110,7 +112,8 @@ export function ComposerVoiceTray({ threadId }: ComposerVoiceTrayProps) {
     matchesThread &&
     voiceEnabled &&
     (hasSetupNotice ||
-      (modelReady &&
+      (!setupOnly &&
+        modelReady &&
         (phase !== "idle" || Boolean(partialText) || Boolean(finalText) || Boolean(error))));
   if (!visible) return null;
 

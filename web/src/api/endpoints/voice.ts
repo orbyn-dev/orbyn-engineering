@@ -263,9 +263,9 @@ export const voiceEndpoints = {
   voiceStop: (body?: { cancel?: boolean }) =>
     request<VoiceStopResponse>("POST", "/api/voice/stop", body),
 
-  /** Immediately stops any active OS TTS reply playback (used for barge-in). */
-  voiceStopTts: () =>
-    request<{ stopped: boolean }>("POST", "/api/voice/tts/stop", {}),
+  /** Immediately stops active OS TTS playback, or toggles runtime mute when `muted` is provided. */
+  voiceStopTts: (body?: { muted?: boolean }) =>
+    request<{ stopped: boolean; muted?: boolean }>("POST", "/api/voice/tts/stop", body ?? {}),
 
   /** Reads full-duplex Live Talker status (never returns API keys). */
   voiceLiveStatus: (signal?: AbortSignal) =>

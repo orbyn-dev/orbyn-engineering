@@ -98,7 +98,7 @@ describe("ComputerControlBar", () => {
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   });
 
-  it("stays hidden when disabled and idle, and appears when config or activeAppName is active", async () => {
+  it("stays hidden when disabled OR enabled-while-idle, and appears when actively operating or paused", async () => {
     let resolveCfg!: (cfg: {
       enabled: boolean;
       mode: "off";
@@ -119,6 +119,7 @@ describe("ComputerControlBar", () => {
     });
     expect(screen.queryByTestId("computer-control-bar")).toBeNull();
 
+    // Merely enabling Computer Use while idle must keep the control bar hidden.
     act(() => {
       useComputerControlStore.getState().syncConfig({
         enabled: true,
@@ -126,6 +127,11 @@ describe("ComputerControlBar", () => {
         pointer_pause: true,
         double_esc_abort: true,
       });
+    });
+    expect(screen.queryByTestId("computer-control-bar")).toBeNull();
+
+    // Active target app makes the control bar appear cleanly.
+    act(() => {
       useComputerControlStore.getState().setActiveApp({
         appId: "figma",
         appName: "Figma",
@@ -140,6 +146,12 @@ describe("ComputerControlBar", () => {
     expect(screen.getByText("Operating: Figma")).toBeVisible();
     expect(screen.getByText("figma")).toBeVisible();
     expect(container.querySelector("img.cc-control-thumb")).toBeInTheDocument();
+
+    // Returning to idle hides the control bar again even though plugin remains enabled.
+    act(() => {
+      useComputerControlStore.getState().setActiveApp({ appName: null, appId: null });
+    });
+    expect(screen.queryByTestId("computer-control-bar")).toBeNull();
   });
 
   it("subscribes to all 5 Tauri events with target Any, updates on paused_by_human/aborted, and unlistens on unmount", async () => {
@@ -433,7 +445,7 @@ describe("ComputerControlBar", () => {
     expect(updateConfig).toHaveBeenCalledTimes(1);
   });
 
-  it("does not arm computer safety monitor while idle on Controlled config sync, and stops it when leaving Controlled", async () => {
+  it("auto-arms computer_safety_start when operating in Controlled mode and stops on idle or leaving Controlled", async () => {
     const tauri = installMockTauriControl();
     const store = useComputerControlStore.getState();
 
@@ -446,24 +458,93 @@ describe("ComputerControlBar", () => {
     });
     expect(tauri.invokeCalls.map((c) => c.command)).not.toContain("computer_safety_start");
 
-    // Enabling Controlled mode while idle must NOT arm computer_safety_start (otherwise
-    // moving the mouse or typing a prompt in Orbyn would immediately trigger PausedByHuman).
+    // Enabling Controlled mode while idle must NOT arm computer_safety_start.
+    store.syncConfig({
+      enabled: true,
+      mode: "controlled",
+      pointer_pause: false,
+      double_esc_abort: true,
+    });
+    expect(tauri.invokeCalls.map((c) => c.command)).toEqual([]);
+
+    // Starting active operation in Controlled mode auto-arms safety monitor with config flags.
+    store.setActiveApp({ appName: "Terminal", appId: "com.apple.Terminal" });
+    expect(tauri.invokeCalls).toContainEqual({
+      command: "computer_safety_start",
+      args: { pointerPause: false, doubleEscAbort: true },
+    });
+
+    // Updating safety toggles while armed invokes computer_safety_configure immediately.
     store.syncConfig({
       enabled: true,
       mode: "controlled",
       pointer_pause: true,
-      double_esc_abort: true,
+      double_esc_abort: false,
     });
-    expect(tauri.invokeCalls.map((c) => c.command)).toEqual([]);
+    expect(tauri.invokeCalls).toContainEqual({
+      command: "computer_safety_configure",
+      args: { pointerPause: true, doubleEscAbort: false },
+    });
+
+    // Returning to idle via overlay clear disarms the safety monitor.
+    store.applyOverlayCommand({ mode: "controlled", command: { kind: "clear" } });
+    expect(tauri.invokeCalls.map((c) => c.command)).toContain("computer_safety_stop");
 
     // Turning Controlled mode off stops any active safety monitor.
     store.syncConfig({
       enabled: false,
       mode: "off",
-      pointer_pause: true,
+      pointer_pause: false,
       double_esc_abort: true,
     });
-    expect(tauri.invokeCalls.map((c) => c.command)).toEqual(["computer_safety_stop"]);
+    expect(tauri.invokeCalls.filter((c) => c.command === "computer_safety_stop").length).toBeGreaterThanOrEqual(2);
+    tauri.cleanup();
+  });
+
+  it("ignores malformed overlay commands, refuses to arm safety when config is disabled, and resets safetyArmed on start rejection", async () => {
+    const tauri = installMockTauriControl();
+    const store = useComputerControlStore.getState();
+
+    // Malformed overlay command payloads must not mark operating or show the control bar.
+    store.applyOverlayCommand(null);
+    store.applyOverlayCommand("malformed");
+    store.applyOverlayCommand({ bogus: 123 });
+    expect(useComputerControlStore.getState()).toMatchObject({ operating: false, visible: false });
+
+    // Overlay hint claiming mode="controlled" while config.enabled is false must NOT arm safety hooks.
+    store.syncConfig({ enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true });
+    store.applyOverlayCommand({
+      mode: "controlled",
+      active_app_name: "Safari",
+      command: { kind: "mark", rect: { x: 1, y: 2, width: 10, height: 10 }, label: "Click" },
+    });
+    expect(tauri.invokeCalls.map((c) => c.command)).not.toContain("computer_safety_start");
+    store.applyOverlayCommand({ mode: "off", command: { kind: "clear" } });
+
+    // If computer_safety_start rejects, safetyArmed resets so a subsequent active start retries.
+    let failFirst = true;
+    const prevBridge = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const retryCalls: string[] = [];
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+      ...prevBridge,
+      invoke: async (command: string, args?: Record<string, unknown>) => {
+        if (command === "computer_safety_start") {
+          retryCalls.push(command);
+          if (failFirst) {
+            failFirst = false;
+            throw new Error("bridge busy");
+          }
+        }
+        return prevBridge.invoke(command, args);
+      },
+    };
+    store.syncConfig({ enabled: true, mode: "controlled", pointer_pause: true, double_esc_abort: true });
+    store.setActiveApp({ appName: "Terminal", appId: "com.apple.Terminal" });
+    await Promise.resolve();
+    await Promise.resolve();
+    store.setActiveApp({ appName: "Finder", appId: "com.apple.finder" });
+    await Promise.resolve();
+    expect(retryCalls).toEqual(["computer_safety_start", "computer_safety_start"]);
     tauri.cleanup();
   });
 });

@@ -1,8 +1,7 @@
-import { RefreshCw } from "lucide-react";
+import { ExternalLink, RefreshCw } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import type {
   AppConsentDecision,
-  AppConsentGrant,
   ComputerMode,
   ComputerUseConfig,
   PluginDescriptor,
@@ -11,10 +10,19 @@ import type {
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
-import { subscribePermissionsUpdates, type PermissionPane } from "../state/permissionsBridge";
-import { usePluginsStore } from "../state/pluginsStore";
+import { computerSafetyConfigure } from "../../computer";
+import { invokeLivePillShow } from "../../live-pill";
+import {
+  isPermissionsBridgeAvailable,
+  subscribePermissionsUpdates,
+  type PermissionPane,
+} from "../state/permissionsBridge";
+import { hasActivePermissionPollListener, usePluginsStore } from "../state/pluginsStore";
 import { ComputerHistorySection } from "../ui/ComputerHistorySection";
 import { PluginDetailChrome } from "../ui/PluginDetailChrome";
+import { formatAppDisplayName, resolveGrantDisplay } from "./computerUseAppFormat";
+
+export { formatAppDisplayName };
 
 const DEFAULT_COMPUTER_USE: ComputerUseConfig = {
   enabled: false,
@@ -53,18 +61,22 @@ const PERMISSION_PANES: readonly { pane: PermissionPane; label: string; detail: 
   },
 ];
 
-function AppIcon({ iconDataUrl, name }: { iconDataUrl?: string | null; name: string }) {
+function AppIcon({
+  iconDataUrl,
+  name,
+  monogram,
+}: {
+  iconDataUrl?: string | null;
+  name: string;
+  monogram?: string;
+}) {
   const safeSrc = iconDataUrl && iconDataUrl.startsWith("data:image/") ? iconDataUrl : null;
-  const monogram = (name.trim().slice(0, 1) || "?").toUpperCase();
+  const fallback = monogram ?? (name.trim().slice(0, 1) || "?").toUpperCase();
   return (
     <span className="plugins-grant-icon" aria-hidden>
-      {safeSrc ? <img src={safeSrc} alt="" /> : monogram}
+      {safeSrc ? <img src={safeSrc} alt="" /> : fallback}
     </span>
   );
-}
-
-function GrantIcon({ grant }: { grant: AppConsentGrant }) {
-  return <AppIcon iconDataUrl={grant.icon_data_url} name={grant.display_name} />;
 }
 
 export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor | null }) {
@@ -118,13 +130,25 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   }, [loadComputerDetails, refreshPermissions, stopPermissionPoll]);
 
   useEffect(() => {
-    if (pollingPermissions) return;
+    if (pollingPermissions && hasActivePermissionPollListener()) return;
     return subscribePermissionsUpdates((status) => {
       applyPermissionsUpdate(status);
     });
   }, [applyPermissionsUpdate, pollingPermissions]);
 
   const controlsDisabled = saving || !overviewLoaded;
+
+  const handleSafetyToggle = (patch: Partial<Pick<ComputerUseConfig, "pointer_pause" | "double_esc_abort">>) => {
+    const next = { ...config, ...patch };
+    void saveComputerConfig(next).then((saved) => {
+      if (saved) {
+        void computerSafetyConfigure({
+          pointerPause: saved.pointer_pause,
+          doubleEscAbort: saved.double_esc_abort,
+        });
+      }
+    });
+  };
 
   const handleModeChange = (nextMode: ComputerMode) => {
     if (controlsDisabled) return;
@@ -194,6 +218,11 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   });
 
   const desktopSupported = permissions?.supported === true;
+  const isDesktop = desktopSupported || isPermissionsBridgeAvailable();
+  const hasMissingRequiredPermission =
+    permissions !== null && (!permissions.accessibility || !permissions.screen_recording);
+  const showAdHocWarning =
+    desktopSupported && permissions?.ad_hoc_signed === true && hasMissingRequiredPermission;
   const appIdInvalid = Boolean(formError && !appId.trim());
   const bundleInvalid = Boolean(formError && !bundleId.trim());
   const nameInvalid = Boolean(formError && !displayName.trim());
@@ -215,6 +244,18 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
       onToggle={(next) => {
         void togglePlugin("computer_use", next);
       }}
+      headerExtra={
+        isDesktop ? (
+          <Button
+            small
+            tone="quiet"
+            icon={<ExternalLink size={13} aria-hidden />}
+            onClick={() => void invokeLivePillShow({ mode: "ready" })}
+          >
+            Open floating pill
+          </Button>
+        ) : undefined
+      }
     >
       <div className="plugins-banner" role="status">
         <span>
@@ -273,6 +314,21 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
             </span>
           </div>
         ) : null}
+        {showAdHocWarning ? (
+          <div
+            className="plugins-banner plugins-banner-warn"
+            role="status"
+            data-testid="ad-hoc-signing-banner"
+          >
+            <span>
+              This local build is ad-hoc signed, so macOS resets Privacy &amp; Security trust on
+              rebuild. Remove (<code>−</code>) and re-add (<code>+</code>) Orbyn Engineering in{" "}
+              <strong>System Settings → Privacy &amp; Security → Device Control and Data Access</strong>{" "}
+              (macOS 27+) or Accessibility &amp; Screen Recording, or sign with a local dev
+              certificate (<code>scripts/macos/make-dev-signing-cert.sh</code>).
+            </span>
+          </div>
+        ) : null}
 
         {PERMISSION_PANES.map(({ pane, label, detail }) => {
           const granted = permissions ? permissions[pane] : false;
@@ -313,14 +369,14 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
         <h2>Safety &amp; interrupts</h2>
         <div className="setting-list">
           <div className="setting-line">
-            <div className="setting-line-text">
-              <span className="setting-line-title">Auto-pause on pointer movement</span>
-              <span className="setting-line-desc">
-                Unavailable — pointer movement always pauses automation through the safety
-                monitor; this switch is not wired yet.
-              </span>
-            </div>
-            <StatusPill tone="idle" label="Unavailable" />
+            <ToggleSwitch
+              className="pg-toggle-row"
+              label="Auto-pause on pointer movement"
+              description="Pause active desktop automation automatically when you move the pointer or press a key."
+              checked={config.pointer_pause}
+              disabled={controlsDisabled}
+              onChange={(checked) => handleSafetyToggle({ pointer_pause: checked })}
+            />
           </div>
           <div className="setting-line">
             <ToggleSwitch
@@ -329,9 +385,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
               description="Press Escape twice to abort any active Computer Use sequence."
               checked={config.double_esc_abort}
               disabled={controlsDisabled}
-              onChange={(checked) =>
-                void saveComputerConfig({ ...config, double_esc_abort: checked })
-              }
+              onChange={(checked) => handleSafetyToggle({ double_esc_abort: checked })}
             />
           </div>
         </div>
@@ -349,42 +403,52 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
             <span>Add an app rule below. Password managers and keychains are always blocked.</span>
           </div>
         ) : (
-          grants.map((grant) => (
-            <div key={grant.app_id} className="plugins-grant-row">
-              <div className="plugins-grant-id">
-                <GrantIcon grant={grant} />
-                <div className="plugins-grant-meta">
-                  <strong>{grant.display_name}</strong>
-                  <span className="plugins-mono">{grant.bundle_or_aumid}</span>
+          grants.map((grant) => {
+            const resolved = resolveGrantDisplay(grant, runningApps);
+            return (
+              <div key={grant.app_id} className="plugins-grant-row">
+                <div className="plugins-grant-id">
+                  <AppIcon
+                    iconDataUrl={resolved.iconDataUrl}
+                    name={resolved.displayName}
+                    monogram={resolved.monogram}
+                  />
+                  <div className="plugins-grant-meta">
+                    <strong>{resolved.displayName}</strong>
+                    {resolved.showSubline ? (
+                      <span className="plugins-mono">{grant.bundle_or_aumid}</span>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="plugins-grant-actions">
+                  <NativeSelect
+                    ariaLabel={`Decision for ${resolved.displayName}`}
+                    value={grant.decision}
+                    disabled={savingGrants}
+                    options={DECISION_OPTIONS}
+                    onChange={(next) =>
+                      void upsertGrant({
+                        app_id: grant.app_id,
+                        bundle_or_aumid: grant.bundle_or_aumid,
+                        display_name: resolved.displayName,
+                        ...(resolved.iconDataUrl ? { icon_data_url: resolved.iconDataUrl } : {}),
+                        decision: next as AppConsentDecision,
+                      })
+                    }
+                  />
+                  <Button
+                    small
+                    tone="quiet"
+                    busy={savingIds[`grant:${grant.app_id}`] === true}
+                    aria-label={`Revoke ${resolved.displayName}`}
+                    onClick={() => void revokeGrant(grant.app_id)}
+                  >
+                    Revoke
+                  </Button>
                 </div>
               </div>
-              <div className="plugins-grant-actions">
-                <NativeSelect
-                  ariaLabel={`Decision for ${grant.display_name}`}
-                  value={grant.decision}
-                  disabled={savingGrants}
-                  options={DECISION_OPTIONS}
-                  onChange={(next) =>
-                    void upsertGrant({
-                      app_id: grant.app_id,
-                      bundle_or_aumid: grant.bundle_or_aumid,
-                      display_name: grant.display_name,
-                      decision: next as AppConsentDecision,
-                    })
-                  }
-                />
-                <Button
-                  small
-                  tone="quiet"
-                  busy={savingIds[`grant:${grant.app_id}`] === true}
-                  aria-label={`Revoke ${grant.display_name}`}
-                  onClick={() => void revokeGrant(grant.app_id)}
-                >
-                  Revoke
-                </Button>
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
 
         <div className="plugins-running-picker" aria-label="Running apps">

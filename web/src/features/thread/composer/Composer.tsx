@@ -408,7 +408,7 @@ export function Composer({
               snapshotCapturing={snapshot.capturing}
               attachments={attachments}
               overBy={overBy}
-              voiceShelf={<ComposerVoiceTray threadId={thread.id} />}
+              voiceShelf={<ComposerVoiceTray threadId={thread.id} setupOnly />}
               onSetDraft={setDraft}
               onCancelSnapshot={snapshot.cancel}
               setAttachments={setAttachments}

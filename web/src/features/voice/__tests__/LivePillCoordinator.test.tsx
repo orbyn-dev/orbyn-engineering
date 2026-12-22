@@ -7,6 +7,7 @@ import { resetComputerControlStore } from "../../computer";
 import { useLiveVoiceUiStore } from "../state/liveVoiceUiStore";
 import { useVoiceStore } from "../state/voiceStore";
 import { LivePillCoordinator } from "../ui/LivePillCoordinator";
+import { VoiceRuntime } from "../ui/VoiceRuntime";
 
 const pendingComputerApproval: Approval = {
   id: "appr-pill-1",
@@ -33,7 +34,7 @@ function installMockMainBridge() {
   const callbacks = new Map<number, (event: unknown) => void>();
   let nextCb = 1;
 
-  const invoke = vi.fn((command: string, args?: Record<string, unknown>) => {
+  const invoke = vi.fn((command: string, args?: Record<string, unknown>): Promise<unknown> => {
     if (command === "plugin:event|listen" && args) {
       const eventName = String(args.event);
       const handlerId = Number(args.handler);
@@ -190,5 +191,107 @@ describe("LivePillCoordinator", () => {
         decisionError: null,
       },
     });
+  });
+
+  it("shows live-pill on pending computer approval when unfocused, hides it on refocus, wires speaker_toggle_mute once, and pops out voice only when start succeeds", async () => {
+    const { invoke, listeners } = installMockMainBridge();
+    const stopTtsSpy = vi.spyOn(api, "voiceStopTts").mockResolvedValue({ stopped: true });
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "pluginsOverview").mockResolvedValue({
+      plugins: [],
+      computer_use: { enabled: true, mode: "controlled", pointer_pause: true, double_esc_abort: true },
+      voice: {
+        enabled: true,
+        engine: "builtin_sherpa",
+        hotkey: "Option+Shift+Space",
+        floating_pill: true,
+        tts_replies: true,
+        include_active_window_default: false,
+        mode: "dictation",
+        live_provider: "local_hybrid",
+      },
+    });
+    vi.spyOn(api, "voiceStatus").mockResolvedValue({
+      ready: true,
+      engine: "builtin_sherpa",
+      model_installed: true,
+      listening: false,
+    });
+
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    useLiveVoiceUiStore.getState().reset();
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
+
+    render(
+      <>
+        <VoiceRuntime threadId="t-pill" />
+        <LivePillCoordinator threadId="t-pill" />
+      </>,
+    );
+
+    // Simulate user switching away to another app (e.g. Codex/Skydive) before approval & voice shortcut.
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+
+    // Pending computer approval while unfocused must explicitly show live-pill in approval mode.
+    act(() => {
+      useWorkspace.setState({
+        approvals: { data: [pendingComputerApproval], error: null, loading: false },
+      });
+    });
+    expect(invoke).toHaveBeenCalledWith("live_pill_show", { options: { mode: "approval" } });
+
+    // Refocusing main hides the auto-opened computer approval pill cleanly.
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(invoke).toHaveBeenCalledWith("live_pill_hide", undefined);
+
+    // Switch away again before triggering voice hotkey.
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+
+    // Speaker mute/unmute actions from live-pill sync { muted: true } and { muted: false } once each.
+    act(() => {
+      listeners.get("live-pill://action")?.({
+        payload: { kind: "speaker_toggle_mute", muted: true },
+      });
+    });
+    expect(useLiveVoiceUiStore.getState().speakerMuted).toBe(true);
+    expect(stopTtsSpy).toHaveBeenCalledTimes(1);
+    expect(stopTtsSpy).toHaveBeenLastCalledWith({ muted: true });
+
+    act(() => {
+      listeners.get("live-pill://action")?.({
+        payload: { kind: "speaker_toggle_mute", muted: false },
+      });
+    });
+    expect(useLiveVoiceUiStore.getState().speakerMuted).toBe(false);
+    expect(stopTtsSpy).toHaveBeenCalledTimes(2);
+    expect(stopTtsSpy).toHaveBeenLastCalledWith({ muted: false });
+
+    // Failed native voice_start while unfocused must NOT pop out a stale voice pill.
+    invoke.mockImplementationOnce(async (command: string) => {
+      if (command === "voice_start") {
+        return { session_id: "", listening: false, engine: "builtin_sherpa", ready: true, error: "Mic busy" };
+      }
+      return null;
+    });
+    await act(async () => {
+      listeners.get("orbyn://voice-hotkey")?.({ payload: { action: "toggle" } });
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(useLiveVoiceUiStore.getState().handedOffToPill).toBe(false);
+    expect(invoke).not.toHaveBeenCalledWith("live_pill_show", { options: { mode: "voice" } });
+
+    // Successful global native hotkey while unfocused pops out the native live-pill in voice mode.
+    await act(async () => {
+      listeners.get("orbyn://voice-hotkey")?.({ payload: { action: "toggle" } });
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(useLiveVoiceUiStore.getState().handedOffToPill).toBe(true);
+    expect(invoke).toHaveBeenCalledWith("live_pill_show", { options: { mode: "voice" } });
   });
 });

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { stopVoiceTts } from "../api/voiceBridge";
 
 export interface LiveVoiceUiState {
   dockedExpanded: boolean;
@@ -6,17 +7,25 @@ export interface LiveVoiceUiState {
   speakerMuted: boolean;
   handedOffToPill: boolean;
   autoHandedOff: boolean;
+  mainWindowFocused: boolean;
   sessionStartedAt: number | null;
 
   toggleExpanded(): void;
   setMicMuted(muted: boolean): void;
   toggleSpeakerMuted(): void;
   setSpeakerMuted(muted: boolean): void;
+  setMainWindowFocused(focused: boolean): void;
   handOffToPill(auto?: boolean): void;
   dockInApp(): void;
   ensureSessionStarted(now?: number): void;
   clearSession(): void;
   reset(): void;
+}
+
+function readInitialMainFocus(): boolean {
+  if (typeof document === "undefined") return true;
+  if (document.visibilityState === "hidden") return false;
+  return typeof document.hasFocus === "function" ? document.hasFocus() : true;
 }
 
 const INITIAL_LIVE_VOICE_UI = {
@@ -31,6 +40,7 @@ const INITIAL_LIVE_VOICE_UI = {
 /** Companion UI store for the docked `LiveVoiceHeader` and main <-> floating-pill handoff. */
 export const useLiveVoiceUiStore = create<LiveVoiceUiState>((set) => ({
   ...INITIAL_LIVE_VOICE_UI,
+  mainWindowFocused: readInitialMainFocus(),
 
   toggleExpanded() {
     set((state) => ({ dockedExpanded: !state.dockedExpanded }));
@@ -41,11 +51,22 @@ export const useLiveVoiceUiStore = create<LiveVoiceUiState>((set) => ({
   },
 
   toggleSpeakerMuted() {
-    set((state) => ({ speakerMuted: !state.speakerMuted }));
+    set((state) => {
+      const next = !state.speakerMuted;
+      void stopVoiceTts(next);
+      return { speakerMuted: next };
+    });
   },
 
   setSpeakerMuted(speakerMuted) {
-    set({ speakerMuted });
+    set((state) => {
+      if (speakerMuted !== state.speakerMuted) void stopVoiceTts(speakerMuted);
+      return { speakerMuted };
+    });
+  },
+
+  setMainWindowFocused(mainWindowFocused) {
+    set({ mainWindowFocused });
   },
 
   handOffToPill(auto = false) {
@@ -72,6 +93,6 @@ export const useLiveVoiceUiStore = create<LiveVoiceUiState>((set) => ({
   },
 
   reset() {
-    set({ ...INITIAL_LIVE_VOICE_UI });
+    set({ ...INITIAL_LIVE_VOICE_UI, mainWindowFocused: readInitialMainFocus() });
   },
 }));

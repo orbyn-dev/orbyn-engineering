@@ -447,7 +447,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       ))}
                     </ul>
                   ) : null}
-                  <ComposerVoiceTray />
+                  <ComposerVoiceTray setupOnly />
                   <textarea
                     ref={field}
                     rows={1}

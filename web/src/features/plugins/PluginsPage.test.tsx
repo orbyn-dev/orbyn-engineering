@@ -157,11 +157,10 @@ describe("PluginsPage Hub", () => {
     expect(
       screen.getByText(/Guide only annotates, Controlled dispatches consented actions/i),
     ).toBeVisible();
-    expect(screen.getByText("Auto-pause on pointer movement")).toBeVisible();
-    expect(screen.getByText(/pointer movement always pauses automation/i)).toBeVisible();
-    expect(screen.queryByRole("switch", { name: "Auto-pause on pointer movement" })).toBeNull();
-    expect(screen.getByRole("switch", { name: "Double-Esc panic abort" })).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Safety and interrupts" })).getByText("Unavailable")).toBeVisible();
+    const safetySection = screen.getByRole("region", { name: "Safety and interrupts" });
+    expect(within(safetySection).getByRole("switch", { name: "Auto-pause on pointer movement" })).toBeInTheDocument();
+    expect(within(safetySection).getByRole("switch", { name: "Double-Esc panic abort" })).toBeInTheDocument();
+    expect(within(safetySection).queryByText("Unavailable")).toBeNull();
   });
 
   it("shows load error with Retry and hides empty state when overview fails", async () => {
