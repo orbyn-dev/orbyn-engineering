@@ -41,8 +41,197 @@ function worktreeLabel(raw: string | null): string | null {
   return raw;
 }
 
-function splitLeadSummary(summary: string): { lead: string; isLong: boolean; lines: number } {
-  const trimmed = summary.trim();
+function hasMatchingBacktickRun(text: string, from: number, ticks: number): boolean {
+  let i = from;
+  while (i < text.length) {
+    if (text[i] === "`") {
+      let run = 1;
+      while (i + run < text.length && text[i + run] === "`") run += 1;
+      if (run === ticks) return true;
+      i += run;
+    } else {
+      i += 1;
+    }
+  }
+  return false;
+}
+
+function stripLeadingBrokenFragment(text: string): string {
+  // Never strip a valid opening code fence (e.g. ``` or ~~~).
+  if (/^ {0,3}(?:`{3,}|~{3,})[ \t]*(?:\r?\n|$)/.test(text)) {
+    return text.trimStart();
+  }
+  let out = text.trimStart();
+  for (let pass = 0; pass < 4; pass++) {
+    const prev = out;
+    // Strip orphaned closing bold/italic delimiter at the start (followed by whitespace or punctuation,
+    // never valid opening Markdown like `**Bold heading:** ...`).
+    out = out.replace(/^(?:\*\*|__)(?=[\s.,;:!?)\]]|$)/, "").trimStart();
+    // Strip orphaned closing backtick(s) only when NOT a code fence (1-2 ticks) and unmatched later in `out`.
+    const tickMatch = /^(`{1,2})(?=[\s.,;:!?)\]]|$)/.exec(out);
+    if (tickMatch && !hasMatchingBacktickRun(out, tickMatch[1]!.length, tickMatch[1]!.length)) {
+      out = out.slice(tickMatch[1]!.length).trimStart();
+    }
+    // Strip orphaned closing brackets/parens or stray separators before prose.
+    out = out.replace(/^[)\],;:]+(?=\s|$)/, "").trimStart();
+    if (out === prev) break;
+  }
+  return out;
+}
+
+function truncateMarkdownLead(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+
+  let inCode = false;
+  let codeTicks = 0;
+  let inBold = false;
+  let bracketDepth = 0;
+  let inLinkUrl = false;
+  let linkParenDepth = 0;
+  let parenDepth = 0;
+
+  let lastCleanCut = 0;
+  let lastWordCut = 0;
+  let boldOpenAtLastWord = false;
+  let lastAnyWordCut = 0;
+  let boldOpenAtAnyWord = false;
+
+  const limit = Math.min(text.length, maxChars);
+  let i = 0;
+  while (i <= limit) {
+    const ch = i < text.length ? text[i]! : " ";
+
+    if (/\s/.test(ch)) {
+      if (!inCode && bracketDepth === 0 && !inLinkUrl) {
+        if (!inBold && parenDepth === 0) {
+          lastCleanCut = i;
+        }
+        if (parenDepth === 0) {
+          lastWordCut = i;
+          boldOpenAtLastWord = inBold;
+        }
+        lastAnyWordCut = i;
+        boldOpenAtAnyWord = inBold;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (i === limit) break;
+
+    if (ch === "`") {
+      let ticks = 1;
+      while (i + ticks < text.length && text[i + ticks] === "`") {
+        ticks += 1;
+      }
+      if (!inCode) {
+        inCode = true;
+        codeTicks = ticks;
+      } else if (ticks === codeTicks) {
+        inCode = false;
+        codeTicks = 0;
+      }
+      i += ticks;
+      continue;
+    }
+
+    if (inCode) {
+      i += 1;
+      continue;
+    }
+
+    if (ch === "\\" && i + 1 < text.length) {
+      i += 2;
+      continue;
+    }
+
+    if (inLinkUrl) {
+      if (ch === "(") {
+        linkParenDepth += 1;
+      } else if (ch === ")") {
+        linkParenDepth -= 1;
+        if (linkParenDepth <= 0) {
+          inLinkUrl = false;
+          linkParenDepth = 0;
+        }
+      }
+      i += 1;
+      continue;
+    }
+
+    if (ch === "[") {
+      bracketDepth += 1;
+      i += 1;
+      continue;
+    }
+
+    if (bracketDepth > 0 && ch === "]") {
+      bracketDepth -= 1;
+      if (bracketDepth === 0 && i + 1 < text.length && text[i + 1] === "(") {
+        inLinkUrl = true;
+        linkParenDepth = 1;
+        i += 2;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (ch === "*" && text[i + 1] === "*") {
+      inBold = !inBold;
+      i += 2;
+      continue;
+    }
+
+    if (ch === "(") {
+      parenDepth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ")" && parenDepth > 0) {
+      parenDepth -= 1;
+      i += 1;
+      continue;
+    }
+
+    i += 1;
+  }
+
+  let cut = lastCleanCut;
+  let closeBold = false;
+  if (cut === 0 && lastWordCut > 0) {
+    cut = lastWordCut;
+    closeBold = boldOpenAtLastWord;
+  } else if (cut === 0 && lastAnyWordCut > 0) {
+    cut = lastAnyWordCut;
+    closeBold = boldOpenAtAnyWord;
+  }
+
+  let prefix: string;
+  if (cut > 0) {
+    prefix = text.slice(0, cut).replace(/[\s(,:;\-–—]+$/, "");
+    if (closeBold) {
+      prefix = `${prefix}**`;
+    }
+  } else {
+    let end = Math.min(text.length, maxChars);
+    if (end > 0 && end < text.length) {
+      const prevCode = text.charCodeAt(end - 1);
+      const nextCode = text.charCodeAt(end);
+      if (prevCode >= 0xd800 && prevCode <= 0xdbff && nextCode >= 0xdc00 && nextCode <= 0xdfff) {
+        end -= 1;
+      }
+    }
+    prefix = text.slice(0, end).replace(/[\s(,:;\-–—]+$/, "");
+    if (inCode) prefix = `${prefix}${"`".repeat(codeTicks)}`;
+    if (inBold) prefix = `${prefix}**`;
+  }
+
+  return `${prefix}…`;
+}
+
+export function splitLeadSummary(summary: string): { lead: string; isLong: boolean; lines: number } {
+  const trimmed = stripLeadingBrokenFragment(summary.trim());
   const paragraphs = trimmed.split(/\n\s*\n/);
   const firstParagraph = paragraphs[0] ?? trimmed;
   const lineCount = trimmed.split("\n").length;
@@ -52,7 +241,7 @@ function splitLeadSummary(summary: string): { lead: string; isLong: boolean; lin
   }
   const lead =
     firstParagraph.length > LONG_SUMMARY_CHARS
-      ? `${firstParagraph.slice(0, LONG_SUMMARY_CHARS).trimEnd()}…`
+      ? truncateMarkdownLead(firstParagraph, LONG_SUMMARY_CHARS)
       : firstParagraph;
   return { lead, isLong: true, lines: lineCount };
 }

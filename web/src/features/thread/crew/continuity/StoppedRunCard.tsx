@@ -39,19 +39,31 @@ export function StoppedRunCard({
       role="status"
       aria-label="Stopped run · Changes kept"
       data-run-state="stopped-changes-kept"
-      data-stop-caveat="true"
+      data-stop-caveat={caveat ? "true" : "false"}
     >
-      <div className="cng-cancelled-head">
-        <strong>Stopped · Changes kept</strong>
+      <div className="cng-cancelled-row">
+        <div className="cng-cancelled-head">
+          <strong>Stopped · Changes kept</strong>
+          <span className="cng-cancelled-sub">
+            {targetName} stopped before verification · edits kept
+          </span>
+        </div>
+        {onReviewChanges || onViewChecks ? (
+          <div className="cng-actions cng-cancelled-actions">
+            {onReviewChanges ? <Button small tone="secondary" onClick={onReviewChanges}>Review changes</Button> : null}
+            {onViewChecks ? <Button small tone="quiet" onClick={onViewChecks}>View checks</Button> : null}
+          </div>
+        ) : null}
       </div>
-      <p>
-        <b>Stop label:</b> {label.label}{caveat ? ` (${caveat})` : ""}. {G4_STOP_COPY} {targetName} stopped before verification. The local edits are still in your checkout. Nothing is marked verified.
-      </p>
-      <p>{policyLine}</p>
-      <div className="cng-actions">
-        {onReviewChanges ? <Button small tone="secondary" onClick={onReviewChanges}>Review changes</Button> : null}
-        {onViewChecks ? <Button small tone="quiet" onClick={onViewChecks}>View checks</Button> : null}
-      </div>
+      <details className="cng-cancelled-details">
+        <summary>Details</summary>
+        <div className="cng-cancelled-details-body">
+          <p>
+            <b>Stop label:</b> {label.label}{caveat ? ` (${caveat})` : ""}. {G4_STOP_COPY} The local edits are still in your checkout. Nothing is marked verified.
+          </p>
+          <p>{policyLine}</p>
+        </div>
+      </details>
     </section>
   );
 }
