@@ -224,6 +224,8 @@
   font-size: var(--text-meta);
 }
 .plugins-banner-err { border-color: var(--color-dangerBorder); background: var(--color-dangerSoft); color: var(--color-danger); }
+.plugins-banner-warn { border-color: var(--color-warnBorder); background: var(--color-warnSoft); color: var(--color-warnText); }
+.plugins-banner-warn code { font-family: var(--font-mono); font-size: var(--text-caption); }
 
 .plugin-alias-banner {
   display: flex;

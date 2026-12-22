@@ -7,9 +7,11 @@ import {
   resolveTargetThreadId,
   startVoiceSession,
   stopVoiceSession,
+  stopVoiceTts,
   subscribeVoiceEvents,
   toVoiceErrorMessage,
 } from "../api/voiceBridge";
+import { useLiveVoiceUiStore } from "./liveVoiceUiStore";
 import {
   VoiceUtteranceTracker,
   buildVoiceStartRequest,
@@ -311,7 +313,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const stopToken = ++inFlightStopToken;
       const stopTask: Promise<boolean> = (async () => {
         try {
-          let needsDaemonStop = true;
+          let needsDaemonStop =
+            inFlightStartPromise !== null ||
+            before.phase === "listening" ||
+            before.activeSessionId !== null;
           if (inFlightStartPromise) {
             stopAwaitingStart = true;
             pendingOrphanStop = false;
@@ -489,7 +494,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         await get().stopListening({ send: false, cancel: true });
       }
       if (rSeq !== resetSeq) return;
-      set({ pillOpen: false, phase: "idle", paused: false, vadActive: false, partialText: "", activeSessionId: null, error: null });
+      set({ pillOpen: false, phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", activeSessionId: null, error: null });
     },
 
     async dismissTray() {
@@ -518,21 +523,22 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     },
 
     setPhase(phase) {
+      if (phase === "speaking" && useLiveVoiceUiStore.getState().speakerMuted) {
+        void stopVoiceTts();
+        set({ phase: "idle" });
+        return;
+      }
       set({ phase });
     },
 
-    setError(error) {
-      set({ error });
-    },
-
-    setOnTranscriptFinal(onTranscriptFinal) {
-      set({ onTranscriptFinal });
-    },
+    setError(error) { set({ error }); },
+    setOnTranscriptFinal(onTranscriptFinal) { set({ onTranscriptFinal }); },
+    isTtsSuppressed() { return useLiveVoiceUiStore.getState().speakerMuted; },
 
     handleTranscriptEvent(event) {
       const prev = get();
       const matches = sessionMatchesEvent(prev, event);
-      maybeStopTtsOnSpeechOnset(prev, event, matches);
+      maybeStopTtsOnSpeechOnset(prev, event, matches, useLiveVoiceUiStore.getState().speakerMuted);
 
       set((state) =>
         reduceTranscriptEvent(state, event, (sessionId) => {
@@ -552,7 +558,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     },
 
     handleStatusEvent(status) {
-      set((state) => reduceStatusEvent(state, status));
+      const muted = useLiveVoiceUiStore.getState().speakerMuted;
+      if (muted && get().phase === "speaking") void stopVoiceTts();
+      set((state) => {
+        const patch = reduceStatusEvent(state, status);
+        return muted && patch.phase === "speaking" ? { ...patch, phase: "idle" } : patch;
+      });
     },
 
     reset() {

@@ -89,9 +89,14 @@ export function maybeStopTtsOnSpeechOnset(
   prev: VoiceState,
   event: VoiceTranscriptEvent,
   matches: boolean,
+  speakerMuted = false,
 ): void {
+  if (!matches) return;
+  if (speakerMuted && prev.ttsReplies && (event.is_final || Boolean(event.routed_turn_id))) {
+    void stopVoiceTts();
+    return;
+  }
   if (
-    matches &&
     !prev.vadActive &&
     event.vad_active &&
     prev.voiceEnabled &&
@@ -112,7 +117,10 @@ export function extractStopTranscript(
   // An explicit empty string from voice_stop (e.g. manual Stop during silence in continuous mode)
   // means no new speech was captured — do not fall back to a previously dispatched finalText.
   if (typeof stopped.last_transcript === "string") {
-    return stopped.last_transcript.trim();
+    const trimmed = stopped.last_transcript.trim();
+    if (trimmed.length > 0 || stopped.stopped) {
+      return trimmed;
+    }
   }
   return (
     [latest.finalText, latest.partialText, before.finalText, before.partialText]

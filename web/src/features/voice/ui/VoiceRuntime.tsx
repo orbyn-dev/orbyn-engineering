@@ -1,15 +1,33 @@
 import { useEffect, useRef } from "react";
 import { canSendPersonKey } from "../../../api/personKey";
+import { invokeLivePillShow } from "../../live-pill";
 import {
   DEFAULT_VOICE_HOTKEY,
   configureNativeVoiceHotkey,
   matchesVoiceHotkey,
   subscribeNativeVoiceHotkey,
 } from "../api/voiceBridge";
+import { useLiveVoiceUiStore } from "../state/liveVoiceUiStore";
 import { useVoiceStore } from "../state/voiceStore";
 
 export interface VoiceRuntimeProps {
   threadId?: string;
+}
+
+function isMainWindowUnfocused(): boolean {
+  if (!useLiveVoiceUiStore.getState().mainWindowFocused) return true;
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return true;
+  return false;
+}
+
+function popOutVoicePillIfUnfocused(): void {
+  if (!isMainWindowUnfocused()) return;
+  const ui = useLiveVoiceUiStore.getState();
+  ui.ensureSessionStarted(Date.now());
+  if (!ui.handedOffToPill) {
+    ui.handOffToPill(true);
+    void invokeLivePillShow({ mode: "voice" });
+  }
 }
 
 /** Headless voice runtime mounted alongside `FloatingVoicePill` in the app shell. */
@@ -19,6 +37,8 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
   const voiceEnabled = useVoiceStore((state) => state.voiceEnabled);
   const hotkey = useVoiceStore((state) => state.hotkey);
   const voiceMode = useVoiceStore((state) => state.voiceMode);
+  const phase = useVoiceStore((state) => state.phase);
+  const speakerMuted = useLiveVoiceUiStore((state) => state.speakerMuted);
   const threadIdRef = useRef(threadId);
   const hadThreadRef = useRef(false);
   const nativeHotkeyRegisteredRef = useRef(false);
@@ -32,6 +52,22 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
       useVoiceStore.getState().setActiveThreadId(null);
     }
   }, [threadId]);
+
+  // Suppress browser speechSynthesis and speaking phase while speaker mute is active.
+  // Backend TTS stop (`api.voiceStopTts`) is fired once on mute transition by `useLiveVoiceUiStore`.
+  useEffect(() => {
+    if (!speakerMuted) return;
+    if (typeof window !== "undefined" && typeof window.speechSynthesis?.cancel === "function") {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore browser speechSynthesis errors.
+      }
+    }
+    if (phase === "speaking") {
+      useVoiceStore.getState().setPhase("idle");
+    }
+  }, [speakerMuted, phase]);
 
   useEffect(() => {
     let active = true;
@@ -55,14 +91,18 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
       if (!state.voiceEnabled || !state.modelReady || !canSendPersonKey()) return;
       if (action === "press") {
         if (state.phase !== "listening") {
-          void state.startListening(threadIdRef.current);
+          void state.startListening(threadIdRef.current).then((started) => {
+            if (started) popOutVoicePillIfUnfocused();
+          });
         }
       } else if (action === "release") {
         if (state.phase === "listening") {
           void state.stopListening({ send: true });
         }
       } else {
-        void state.togglePill(threadIdRef.current);
+        void state.togglePill(threadIdRef.current).then((started) => {
+          if (started) popOutVoicePillIfUnfocused();
+        });
       }
     });
 

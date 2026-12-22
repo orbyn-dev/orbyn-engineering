@@ -35,6 +35,10 @@ function isLivePillAction(value: unknown): value is LivePillActionPayload {
   return isRecord(value) && typeof value.kind === "string";
 }
 
+function isMainDocumentHidden(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
+}
+
 /** Projects a pending `kind === "computer"` Approval into the compact floating pill payload. */
 export function toPillApprovalItem(approval: Approval): LivePillApprovalItem {
   const detail: JsonValue = approval.detail;
@@ -82,11 +86,13 @@ export function LivePillCoordinator({ threadId }: LivePillCoordinatorProps = {})
   const vadActive = useVoiceStore((state) => state.vadActive);
   const partialText = useVoiceStore((state) => state.partialText);
   const finalText = useVoiceStore((state) => state.finalText);
+  const activeSessionId = useVoiceStore((state) => state.activeSessionId);
   const hotkey = useVoiceStore((state) => state.hotkey);
 
   const micMuted = useLiveVoiceUiStore((state) => state.micMuted);
   const speakerMuted = useLiveVoiceUiStore((state) => state.speakerMuted);
   const handedOffToPill = useLiveVoiceUiStore((state) => state.handedOffToPill);
+  const mainWindowFocused = useLiveVoiceUiStore((state) => state.mainWindowFocused);
   const sessionStartedAt = useLiveVoiceUiStore((state) => state.sessionStartedAt);
 
   const computerVisible = useComputerControlStore((state) => state.visible);
@@ -105,7 +111,17 @@ export function LivePillCoordinator({ threadId }: LivePillCoordinatorProps = {})
   const threadIdRef = useRef(threadId);
   threadIdRef.current = threadId;
 
+  const shownComputerKeyRef = useRef<string | null>(null);
+  const autoShownComputerPillRef = useRef(false);
+
   const isLiveVoice = voiceEnabled && modelReady && (phase !== "idle" || paused || micMuted);
+  const isConfirmedLiveVoice =
+    isLiveVoice && (activeSessionId !== null || paused || micMuted || phase !== "listening");
+  const needsComputerPill = pendingApproval !== null || computerVisible || computerPaused;
+  const computerPillKey = needsComputerPill
+    ? `${pendingApproval?.id ?? ""}|${computerVisible ? "1" : "0"}|${computerPaused ? "1" : "0"}`
+    : null;
+  const isUnfocused = !mainWindowFocused || isMainDocumentHidden();
 
   // Sync voice, computer control, and pending computer approval state to `"live-pill"`.
   useEffect(() => {
@@ -196,6 +212,7 @@ export function LivePillCoordinator({ threadId }: LivePillCoordinatorProps = {})
         }
         case "dock_in_app":
         case "dismiss": {
+          autoShownComputerPillRef.current = false;
           ui.dockInApp();
           void invokeLivePillHide();
           break;
@@ -286,12 +303,42 @@ export function LivePillCoordinator({ threadId }: LivePillCoordinatorProps = {})
     });
   }, []);
 
-  // Automatic blur/visibility handoff kept alive across route navigation while voice is active.
+  // Pop out the floating pill when Computer Use approval arrives or automation starts while unfocused.
   useEffect(() => {
-    if (!isLiveVoice) return;
+    if (!computerPillKey) {
+      shownComputerKeyRef.current = null;
+      autoShownComputerPillRef.current = false;
+      return;
+    }
+    if (isUnfocused && shownComputerKeyRef.current !== computerPillKey) {
+      shownComputerKeyRef.current = computerPillKey;
+      autoShownComputerPillRef.current = true;
+      void invokeLivePillShow({ mode: "approval" });
+    }
+  }, [computerPillKey, isUnfocused]);
 
+  // If voice is confirmed active while `"main"` is already unfocused, pop out cleanly.
+  useEffect(() => {
+    if (!isConfirmedLiveVoice || !isUnfocused) return;
+    const ui = useLiveVoiceUiStore.getState();
+    if (!ui.handedOffToPill) {
+      ui.handOffToPill(true);
+      void invokeLivePillShow({ mode: "voice" });
+    }
+  }, [isConfirmedLiveVoice, isUnfocused]);
+
+  // Single source of truth for main <-> floating-pill auto-handoff on blur/focus/visibilitychange.
+  useEffect(() => {
     const handleLeaveMain = () => {
       const ui = useLiveVoiceUiStore.getState();
+      ui.setMainWindowFocused(false);
+      if (needsComputerPill) {
+        shownComputerKeyRef.current = computerPillKey;
+        autoShownComputerPillRef.current = true;
+        void invokeLivePillShow({ mode: "approval" });
+        return;
+      }
+      if (!isLiveVoice) return;
       if (!ui.handedOffToPill) {
         ui.handOffToPill(true);
         void invokeLivePillShow({ mode: "voice" });
@@ -300,8 +347,18 @@ export function LivePillCoordinator({ threadId }: LivePillCoordinatorProps = {})
 
     const handleReturnToMain = () => {
       const ui = useLiveVoiceUiStore.getState();
-      if (ui.handedOffToPill && ui.autoHandedOff) {
+      ui.setMainWindowFocused(true);
+      shownComputerKeyRef.current = null;
+      const shouldHideVoice = ui.handedOffToPill && ui.autoHandedOff;
+      const shouldHideComputer =
+        autoShownComputerPillRef.current && (!ui.handedOffToPill || ui.autoHandedOff);
+      if (shouldHideVoice) {
         ui.dockInApp();
+      }
+      if (shouldHideComputer) {
+        autoShownComputerPillRef.current = false;
+      }
+      if (shouldHideVoice || shouldHideComputer) {
         void invokeLivePillHide();
       }
     };
@@ -322,7 +379,7 @@ export function LivePillCoordinator({ threadId }: LivePillCoordinatorProps = {})
       window.removeEventListener("focus", handleReturnToMain);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [isLiveVoice]);
+  }, [isLiveVoice, needsComputerPill, computerPillKey]);
 
   return null;
 }

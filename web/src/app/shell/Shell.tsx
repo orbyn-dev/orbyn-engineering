@@ -1,4 +1,5 @@
 import { useClearSelectionOnLeave } from "../../lib/clearSelection";
+import { bridge } from "../../api/bridge";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy crew barrel into initial boot
 import { CloseLeadDialog } from "../../features/crew/lead/CloseLeadDialog";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy crew barrel into initial boot
@@ -133,6 +134,7 @@ export function Shell() {
   const phone = layout === "phone";
   const drawerOpen = useSidebarDrawer((state) => state.open);
   const handedOffToPill = useLiveVoiceUiStore((state) => state.handedOffToPill);
+  const isDesktopTauri = typeof bridge()?.invoke === "function";
 
   const layoutKey =
     route.name === "thread" ? route.id : route.name === "new" || route.name === "home" ? DRAFT_LAYOUT : null;
@@ -290,7 +292,8 @@ export function Shell() {
       ) : null}
       <VoiceRuntime threadId={threadId ?? undefined} />
       <LivePillCoordinator threadId={threadId ?? undefined} />
-      {!handedOffToPill &&
+      {!isDesktopTauri &&
+      !handedOffToPill &&
       !["new", "home", "thread", "project", "welcome"].includes(route.name) ? (
         <FloatingVoicePill />
       ) : null}

@@ -365,4 +365,25 @@ describe("mock plugins voice & computer-consent scenario", () => {
       true,
     );
   });
+
+  it("sends optional { muted } payload on POST /api/voice/tts/stop while keeping barge-in body empty", async () => {
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+      return new Response(
+        JSON.stringify({ stopped: body.muted !== false, muted: Boolean(body.muted) }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.voiceStopTts();
+    await api.voiceStopTts({ muted: true });
+    await api.voiceStopTts({ muted: false });
+
+    expect(fetchMock.mock.calls.map(([url, init]) => [String(url), init?.method, init?.body])).toEqual([
+      ["/api/voice/tts/stop", "POST", "{}"],
+      ["/api/voice/tts/stop", "POST", JSON.stringify({ muted: true })],
+      ["/api/voice/tts/stop", "POST", JSON.stringify({ muted: false })],
+    ]);
+  });
 });

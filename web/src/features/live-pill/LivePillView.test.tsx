@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../api/client";
 import { LivePillView } from "./LivePillView";
 import {
   formatElapsedTimer,
@@ -143,6 +144,7 @@ describe("LivePillView", () => {
     const onToggleMute = vi.fn();
     const onToggleSpeaker = vi.fn();
     const onEndVoice = vi.fn();
+    const stopTtsSpy = vi.spyOn(api, "voiceStopTts").mockResolvedValue({ stopped: true });
 
     render(
       <LivePillView
@@ -176,6 +178,11 @@ describe("LivePillView", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Mute speaker" }));
     expect(onToggleSpeaker).toHaveBeenCalledWith(true);
+    expect(stopTtsSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Unmute speaker" }));
+    expect(onToggleSpeaker).toHaveBeenCalledWith(false);
+    expect(stopTtsSpy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "End live voice" }));
     expect(onEndVoice).toHaveBeenCalledTimes(1);
@@ -286,5 +293,13 @@ describe("LivePillView", () => {
       action: { kind: "voice_start" },
     });
     expect(invoke).not.toHaveBeenCalledWith("voice_start", expect.anything());
+
+    // Speaker mute routes via live_pill_action to main (never direct api.voiceStopTts from pill)
+    const stopTtsSpy = vi.spyOn(api, "voiceStopTts").mockResolvedValue({ stopped: true });
+    fireEvent.click(screen.getByRole("button", { name: "Mute speaker" }));
+    expect(invoke).toHaveBeenCalledWith("live_pill_action", {
+      action: { kind: "speaker_toggle_mute", muted: true },
+    });
+    expect(stopTtsSpy).not.toHaveBeenCalled();
   });
 });

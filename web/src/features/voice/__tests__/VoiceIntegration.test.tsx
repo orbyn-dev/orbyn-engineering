@@ -50,7 +50,7 @@ describe("Voice shell & composer integration", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders ComposerVoiceButton and live ComposerVoiceTray partial caption inside Composer", async () => {
+  it("renders a single unified LiveVoiceHeader without duplicate ComposerVoiceTray inside Composer, keeping tray only for setup notices", async () => {
     vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
     vi.spyOn(api, "voiceStart").mockResolvedValue({
       session_id: "vs-comp-1",
@@ -65,6 +65,7 @@ describe("Voice shell & composer integration", () => {
     fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
     const micButton = screen.getByRole("menuitem", { name: "Talk to Chief of Staff" });
     expect(micButton).toBeEnabled();
+    expect(screen.queryByTestId("live-voice-header")).toBeNull();
     expect(screen.queryByRole("status", { name: "Streaming Voice capture" })).toBeNull();
 
     await act(async () => {
@@ -80,9 +81,27 @@ describe("Voice shell & composer integration", () => {
       });
     });
 
-    const tray = screen.getByRole("status", { name: "Streaming Voice capture" });
-    expect(tray).toBeVisible();
-    expect(tray).toHaveTextContent("Check the failing tests");
+    const header = screen.getByTestId("live-voice-header");
+    expect(header).toBeVisible();
+    expect(header).toHaveTextContent("Check the failing tests");
+    expect(screen.getByRole("button", { name: "Stop & send" })).toBeEnabled();
+    // Duplicate ComposerVoiceTray must never stack beneath LiveVoiceHeader.
+    expect(screen.queryByRole("status", { name: "Streaming Voice capture" })).toBeNull();
+
+    // When modelReady is false and setup guidance error is set, ComposerVoiceTray shows the setup notice.
+    act(() => {
+      useVoiceStore.setState({
+        phase: "idle",
+        modelReady: false,
+        partialText: "",
+        finalText: "",
+        error: "Speech recognition needs setup.",
+      });
+    });
+    expect(screen.queryByTestId("live-voice-header")).toBeNull();
+    expect(screen.getByRole("status", { name: "Streaming Voice capture" })).toHaveTextContent(
+      "Speech recognition needs setup.",
+    );
   });
 
   it("toggles voice pill and listening state on Option+Shift+Space via useGlobalKeys", async () => {

@@ -258,11 +258,11 @@ export async function readVoiceStatus(signal?: AbortSignal): Promise<VoiceStatus
   return api.voiceStatus(signal);
 }
 
-/** Stops any active `orbynd` TTS playback (fire-and-forget barge-in). */
-export async function stopVoiceTts(): Promise<void> {
+/** Stops active `orbynd` TTS playback, or syncs runtime mute when `muted` is provided. */
+export async function stopVoiceTts(muted?: boolean): Promise<void> {
   if (typeof api.voiceStopTts !== "function") return;
   try {
-    await api.voiceStopTts();
+    await (muted !== undefined ? api.voiceStopTts({ muted }) : api.voiceStopTts());
   } catch {
     // Non-fatal: TTS might not be speaking or service might be offline.
   }

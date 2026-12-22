@@ -165,6 +165,11 @@ function clearPollSubscription(): void {
   }
 }
 
+/** Whether the store's own permissions poll listener is currently subscribed to live updates. */
+export function hasActivePermissionPollListener(): boolean {
+  return stopPermissionsListener !== null;
+}
+
 function reconcileOverview(
   fetched: PluginsOverview,
   voiceOverride: VoiceConfig | null,
@@ -367,11 +372,11 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
         api.listComputerApps().catch(() => [] as RunningDesktopApp[]),
       ]);
       if (rSeq !== resetSeq || seq !== computerDetailsSeq) return;
-      set((state) => ({
+      set(() => ({
         ...(gSeq === grantsSeq ? { grants: sortGrants(grants) } : {}),
         ...(raSeq === runningAppsSeq ? { runningApps } : {}),
         history,
-        permissions: state.permissions?.polling ? state.permissions : permissions,
+        permissions,
       }));
     } catch (failure: unknown) {
       if (rSeq !== resetSeq || seq !== computerDetailsSeq) return;
@@ -472,16 +477,9 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     try {
       const status = await readPermissionsGuideStatus();
       if (rSeq !== resetSeq || seq !== permissionsSeq) return null;
-      let applied: PermissionsGuideStatus | null = null;
-      set((state) => {
-        if (state.permissions?.polling) {
-          applied = state.permissions;
-          return {};
-        }
-        applied = status;
-        return { permissions: status };
-      });
-      return applied;
+      set({ permissions: status });
+      if (!status.polling || status.all_granted) clearPollSubscription();
+      return status;
     } catch {
       return null;
     }
