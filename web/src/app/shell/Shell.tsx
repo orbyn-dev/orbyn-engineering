@@ -30,7 +30,12 @@ import { useLayoutWidth, useMediaQuery } from "../../lib/useLayout";
 import { closeSettings, goToHash, routeHref, useRoute } from "../../product/state/route";
 import { IdeWorkspace, useIdeMode } from "../../features/ide";
 import { ComputerControlBar } from "../../features/computer";
-import { FloatingVoicePill, VoiceRuntime } from "../../features/voice";
+import {
+  FloatingVoicePill,
+  LivePillCoordinator,
+  VoiceRuntime,
+  useLiveVoiceUiStore,
+} from "../../features/voice";
 import { DRAFT_LAYOUT, useUi } from "../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { TitleBar } from "../TitleBar";
@@ -127,6 +132,7 @@ export function Shell() {
   const threadReady = useWorkspace((state) => route.name !== "thread" || state.threads[route.id] !== undefined);
   const phone = layout === "phone";
   const drawerOpen = useSidebarDrawer((state) => state.open);
+  const handedOffToPill = useLiveVoiceUiStore((state) => state.handedOffToPill);
 
   const layoutKey =
     route.name === "thread" ? route.id : route.name === "new" || route.name === "home" ? DRAFT_LAYOUT : null;
@@ -283,7 +289,11 @@ export function Shell() {
         </>
       ) : null}
       <VoiceRuntime threadId={threadId ?? undefined} />
-      <FloatingVoicePill />
+      <LivePillCoordinator threadId={threadId ?? undefined} />
+      {!handedOffToPill &&
+      !["new", "home", "thread", "project", "welcome"].includes(route.name) ? (
+        <FloatingVoicePill />
+      ) : null}
       <ComputerControlBar />
       <Toasts
         lead={

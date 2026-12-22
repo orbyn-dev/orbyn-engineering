@@ -52,6 +52,13 @@ fn main() {
         "voice_cancel",
         "voice_configure_hotkey",
         "voice_list_models",
+        "live_pill_show",
+        "live_pill_hide",
+        "live_pill_toggle",
+        "live_pill_set_bounds",
+        "live_pill_state",
+        "live_pill_sync",
+        "live_pill_action",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("run tauri-build");

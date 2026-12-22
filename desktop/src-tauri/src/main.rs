@@ -12,6 +12,7 @@ mod engine_host;
 mod folder_picker;
 mod image_picker;
 mod links;
+mod live_pill;
 mod menu;
 mod person_key;
 mod power;
@@ -137,11 +138,10 @@ fn launch_core(app: &AppHandle) {
     let Some(generation) = app_update::prepare_service(app) else {
         return;
     };
-    if let Err(error) = close_preview_windows(app) {
-        show_failure(app, &error, false);
-        return;
-    }
-    if let Err(error) = quick_launcher::destroy_overlay_windows(app) {
+    if let Err(error) = close_preview_windows(app)
+        .and_then(|()| quick_launcher::destroy_overlay_windows(app))
+        .and_then(|()| live_pill::destroy_window(app))
+    {
         show_failure(app, &error, false);
         return;
     }
@@ -336,13 +336,8 @@ fn close_preview_windows(app: &AppHandle) -> Result<(), String> {
 
 /// Each preview has one separate window. Reopening it brings that window forward.
 fn open_preview_window(app: &AppHandle, thread_id: &str, tab_id: &str) -> Result<(), String> {
-    let service = app.state::<Core>();
-    let target = service
-        .0
-        .lock()
-        .expect("core slot")
-        .as_ref()
-        .and_then(|core| desktop_origin::preview(&core.app_url(), thread_id, tab_id))
+    let target = core_app_url(app)
+        .and_then(|url| desktop_origin::preview(&url, thread_id, tab_id))
         .ok_or("The preview window could not be opened.")?;
     // Hex encoding makes the two identifiers unambiguous in Tauri window labels.
     let encode = |id: &str| {
@@ -581,9 +576,10 @@ fn main() {
         .manage(computer_overlay::DesktopDrawingOverlay::default())
         .manage(computer_safety::ComputerSafety::default())
         .manage(voice::DesktopVoiceState::default())
+        .manage(live_pill::LivePill::default())
         .menu(menu::build)
         .on_menu_event(menu::on_event)
-        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, window_actions::quit::code_quit_guard, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, run_page_save::save_run_page, run_page_save::reveal_saved_run_page, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, quick_launcher::quick_launcher_state, quick_launcher::quick_launcher_configure, quick_launcher::quick_launcher_setup, quick_launcher::quick_launcher_open, quick_launcher::quick_launcher_hide, quick_launcher::menubar_action, window_frame::window_menu_run, window_frame::window_set_maximize_rect, chrome::window_set_theme, computer_overlay::computer_overlay_dispatch, computer_overlay::computer_overlay_clear, computer_overlay::computer_overlay_set_mode, computer_overlay::computer_overlay_state, computer_safety::computer_safety_start, computer_safety::computer_safety_stop, computer_safety::computer_safety_status, computer_safety::computer_safety_panic_stop, computer_safety::computer_permissions_status, computer_safety::computer_permissions_open_pane, computer_safety::computer_permissions_start_poll, computer_safety::computer_permissions_stop_poll, voice::voice_status, voice::voice_start, voice::voice_stop, voice::voice_cancel, voice::voice_configure_hotkey, voice::voice_list_models])
+        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, window_actions::quit::code_quit_guard, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, run_page_save::save_run_page, run_page_save::reveal_saved_run_page, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, quick_launcher::quick_launcher_state, quick_launcher::quick_launcher_configure, quick_launcher::quick_launcher_setup, quick_launcher::quick_launcher_open, quick_launcher::quick_launcher_hide, quick_launcher::menubar_action, window_frame::window_menu_run, window_frame::window_set_maximize_rect, chrome::window_set_theme, computer_overlay::computer_overlay_dispatch, computer_overlay::computer_overlay_clear, computer_overlay::computer_overlay_set_mode, computer_overlay::computer_overlay_state, computer_safety::computer_safety_start, computer_safety::computer_safety_stop, computer_safety::computer_safety_status, computer_safety::computer_safety_panic_stop, computer_safety::computer_permissions_status, computer_safety::computer_permissions_open_pane, computer_safety::computer_permissions_start_poll, computer_safety::computer_permissions_stop_poll, voice::voice_status, voice::voice_start, voice::voice_stop, voice::voice_cancel, voice::voice_configure_hotkey, voice::voice_list_models, live_pill::live_pill_show, live_pill::live_pill_hide, live_pill::live_pill_toggle, live_pill::live_pill_set_bounds, live_pill::live_pill_state, live_pill::live_pill_sync, live_pill::live_pill_action])
         .setup(|app| {
             core_process::startup_phase("setup-started");
             let handle = app.handle().clone();
@@ -613,27 +609,20 @@ fn main() {
         })
         .on_window_event(|window, event| match event {
             // Closing keeps agents running; Quit in the tray stops them.
-            WindowEvent::CloseRequested { api, .. }
-                if window_actions::hide_on_close(window.label())
-                    || window.label() == quick_launcher::MENUBAR_WINDOW
-                    || window.label() == quick_launcher::LAUNCHER_WINDOW =>
-            {
+            WindowEvent::CloseRequested { api, .. } if window_actions::hide_on_close(window.label()) || matches!(window.label(), quick_launcher::MENUBAR_WINDOW | quick_launcher::LAUNCHER_WINDOW) => {
                 api.prevent_close();
                 quick_launcher::hide_window(window.app_handle(), window.label());
             }
-            WindowEvent::Focused(false)
-                if window.label() == quick_launcher::MENUBAR_WINDOW
-                    || window.label() == quick_launcher::LAUNCHER_WINDOW =>
-            {
-                if window.label() == quick_launcher::MENUBAR_WINDOW {
-                    window
-                        .app_handle()
-                        .state::<quick_launcher::QuickLauncher>()
-                        .note_menubar_blur();
-                }
+            WindowEvent::Focused(false) if matches!(window.label(), quick_launcher::MENUBAR_WINDOW | quick_launcher::LAUNCHER_WINDOW) => {
+                if window.label() == quick_launcher::MENUBAR_WINDOW { window.app_handle().state::<quick_launcher::QuickLauncher>().note_menubar_blur(); }
                 quick_launcher::hide_window(window.app_handle(), window.label());
             }
+            WindowEvent::Moved(pos) if window.label() == live_pill::LIVE_PILL_WINDOW => {
+                let s = window.scale_factor().ok().filter(|v| *v > 0.0).unwrap_or(1.0);
+                live_pill::on_window_moved(window.app_handle(), f64::from(pos.x) / s, f64::from(pos.y) / s);
+            }
             WindowEvent::Destroyed => {
+                if window.label() == live_pill::LIVE_PILL_WINDOW { live_pill::on_window_destroyed(window.app_handle()); }
                 window.app_handle().state::<Zoom>().1.lock().expect("viewer zoom").forget(window.label());
             }
             // The tray mark follows the main window's theme (the app theme, which follows the system's) on Windows and Linux.
@@ -656,6 +645,7 @@ fn main() {
             ..
         } => window_actions::quit::intercept(app, api),
         RunEvent::Exit => {
+            live_pill::shutdown(app);
             voice::shutdown(app);
             computer_safety::shutdown(app);
             app_update::shutdown(app);
