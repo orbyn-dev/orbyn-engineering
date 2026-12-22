@@ -228,6 +228,23 @@ async fn local_hybrid_speaks_barges_in_and_cuts_off_on_stop_phrase() {
     assert!(events.contains(&LiveTalkerEvent::StoppedByVoice));
     assert!(tts.stop_count() >= 2);
 
+    // Assistant speaking automatically clears once playback window elapses and non-speaking
+    // chunks adapt the background noise floor.
+    backend.send_text("Short reply.").await.expect("speak 3");
+    let _ = rx.recv().await.unwrap();
+    assert!(backend.is_assistant_speaking());
+    backend.expire_speaking_for_test();
+    assert!(!backend.is_assistant_speaking());
+    let floor_before = backend.noise_floor_rms();
+    let hiss = samples_to_pcm16_le(&FakeAudioSource::sine_wave_ms(6500.0, 0.25, 160));
+    for _ in 0..4 {
+        backend
+            .send_audio_pcm16(&hiss, 16_000)
+            .await
+            .expect("adapt floor");
+    }
+    assert!(backend.noise_floor_rms() > floor_before);
+
     backend.close().await.expect("close");
     assert_eq!(rx.recv().await.unwrap(), LiveTalkerEvent::Closed);
 }
@@ -352,6 +369,29 @@ async fn gemini_live_framing_headers_events_and_zero_leak_redaction() {
         "image/jpeg"
     );
 
+    // Upstream server error echoing API key MUST be scrubbed before broadcast.
+    transport.push_server_frame(json!({
+        "error": { "message": format!("API key {raw_key} was rejected") }
+    }));
+    match rx.recv().await.unwrap() {
+        LiveTalkerEvent::Error { message } => {
+            assert!(!message.contains(raw_key));
+            assert!(message.contains("[REDACTED]"));
+        }
+        other => panic!("expected redacted Error event, got {other:?}"),
+    }
+
+    // Close emits exactly one Closed event (no duplicates).
+    backend.close().await.expect("close");
+    backend.close().await.expect("second close");
+    assert_eq!(rx.recv().await.unwrap(), LiveTalkerEvent::Closed);
+    assert!(rx.try_recv().is_err());
+
+    // Non-loopback ws:// and ?key= query strings are rejected.
+    assert!(gemini::build_endpoint_url(Some("ws://example.com/bidi")).is_err());
+    assert!(gemini::build_endpoint_url(Some("wss://example.com/bidi?key=secret")).is_err());
+    assert!(gemini::build_endpoint_url(Some("ws://127.0.0.1:9999/bidi")).is_ok());
+
     // Transport error containing the raw key is scrubbed before returning.
     let failing = MockTransport::failing(format!("handshake failed with key={raw_key}"));
     let mut bad_backend = GeminiLiveBackend::with_transport(key, None, None, failing);
@@ -464,6 +504,33 @@ async fn openai_realtime_framing_headers_events_and_zero_leak_redaction() {
     // JPEG encoder sanity check.
     let img = openai::encode_screen_frame_item(&[0xFF, 0xD8]);
     assert_eq!(img["item"]["content"][0]["type"], "input_image");
+
+    // Upstream server error echoing API key MUST be scrubbed before broadcast.
+    transport.push_server_frame(json!({
+        "type": "error",
+        "error": { "message": format!("Invalid Bearer {raw_key}") }
+    }));
+    match rx.recv().await.unwrap() {
+        LiveTalkerEvent::Error { message } => {
+            assert!(!message.contains(raw_key));
+            assert!(message.contains("[REDACTED]"));
+        }
+        other => panic!("expected redacted Error event, got {other:?}"),
+    }
+
+    // Close emits exactly one Closed event (no duplicates).
+    backend.close().await.expect("close");
+    backend.close().await.expect("second close");
+    assert_eq!(rx.recv().await.unwrap(), LiveTalkerEvent::Closed);
+    assert!(rx.try_recv().is_err());
+
+    // Non-loopback ws:// and ?key= query strings are rejected.
+    assert!(openai::build_endpoint_url(Some("ws://api.openai.com/v1/realtime"), None).is_err());
+    assert!(
+        openai::build_endpoint_url(Some("wss://api.openai.com/v1/realtime?key=secret"), None)
+            .is_err()
+    );
+    assert!(openai::build_endpoint_url(Some("ws://localhost:8080/v1/realtime"), None).is_ok());
 
     // Failing transport redacts key.
     let failing = MockTransport::failing(format!("401 invalid Bearer {raw_key}"));

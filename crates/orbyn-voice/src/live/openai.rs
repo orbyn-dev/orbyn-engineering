@@ -6,19 +6,21 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast};
+use tokio::task::JoinHandle;
 
 use crate::error::{VoiceError, VoiceResult};
 
 use super::{
     LIVE_EVENT_CHANNEL_CAPACITY, LiveFrameSession, LiveFrameTransport, LiveTalkerBackend,
     LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, SecretApiKey, TungsteniteWsTransport,
-    is_stop_phrase, redact_secret,
+    is_stop_phrase, redact_secret, validate_live_ws_url,
 };
 
 /// Default OpenAI Realtime WebSocket endpoint base URL.
@@ -27,8 +29,9 @@ pub const OPENAI_REALTIME_WS_URL: &str = "wss://api.openai.com/v1/realtime";
 /// Default OpenAI Realtime model query parameter.
 pub const OPENAI_REALTIME_DEFAULT_MODEL: &str = "gpt-4o-realtime-preview";
 
-/// Builds the OpenAI Realtime WebSocket URL (`?model=<model>`, never contains any API key).
-pub fn build_endpoint_url(base_url: Option<&str>, model: Option<&str>) -> String {
+/// Builds and validates the OpenAI Realtime WebSocket URL (`?model=<model>`, rejects
+/// non-loopback `ws://` and `?key=` query strings).
+pub fn build_endpoint_url(base_url: Option<&str>, model: Option<&str>) -> VoiceResult<String> {
     let base = base_url
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -37,13 +40,14 @@ pub fn build_endpoint_url(base_url: Option<&str>, model: Option<&str>) -> String
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or(OPENAI_REALTIME_DEFAULT_MODEL);
-    if base.contains("model=") {
+    let candidate = if base.contains("model=") {
         base.to_owned()
     } else if base.contains('?') {
         format!("{base}&model={model}")
     } else {
         format!("{base}?model={model}")
-    }
+    };
+    validate_live_ws_url(&candidate)
 }
 
 /// Builds OpenAI Realtime WebSocket upgrade headers (`Authorization` + `OpenAI-Beta`).
@@ -275,6 +279,8 @@ pub fn parse_server_event(raw: &str) -> VoiceResult<Vec<LiveTalkerEvent>> {
 struct OpenAiSessionHandle {
     session: Box<dyn LiveFrameSession>,
     screen_frames_enabled: bool,
+    reader_task: JoinHandle<()>,
+    closed_emitted: Arc<AtomicBool>,
 }
 
 /// OpenAI Realtime full-duplex talker backend.
@@ -309,9 +315,24 @@ impl OpenAiRealtimeBackend {
         transport: Arc<dyn LiveFrameTransport>,
     ) -> Self {
         let (events_tx, _) = broadcast::channel(LIVE_EVENT_CHANNEL_CAPACITY);
+        let base = endpoint_url
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(OPENAI_REALTIME_WS_URL);
+        let model = model
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(OPENAI_REALTIME_DEFAULT_MODEL);
+        let endpoint_url = if base.contains("model=") {
+            base.to_owned()
+        } else if base.contains('?') {
+            format!("{base}&model={model}")
+        } else {
+            format!("{base}?model={model}")
+        };
         Self {
             api_key,
-            endpoint_url: build_endpoint_url(endpoint_url, model),
+            endpoint_url,
             transport,
             events_tx,
             active: Arc::new(Mutex::new(None)),
@@ -360,10 +381,12 @@ impl LiveTalkerBackend for OpenAiRealtimeBackend {
         &mut self,
         config: LiveTalkerConfig,
     ) -> VoiceResult<broadcast::Receiver<LiveTalkerEvent>> {
+        let validated_url =
+            validate_live_ws_url(&self.endpoint_url).map_err(|err| self.scrub_error(err))?;
         let headers = build_auth_headers(&self.api_key);
         let (session, mut inbound_rx) = self
             .transport
-            .connect(&self.endpoint_url, headers)
+            .connect(&validated_url, headers)
             .await
             .map_err(|err| self.scrub_error(err))?;
 
@@ -376,20 +399,23 @@ impl LiveTalkerBackend for OpenAiRealtimeBackend {
             .await
             .map_err(|err| self.scrub_error(err))?;
 
-        *self.active.lock().await = Some(OpenAiSessionHandle {
-            session,
-            screen_frames_enabled: config.enable_screen_frames,
-        });
-
         let rx = self.events_tx.subscribe();
         let events_tx = self.events_tx.clone();
         let api_key = self.api_key.clone();
-        tokio::spawn(async move {
+        let closed_emitted = Arc::new(AtomicBool::new(false));
+        let reader_closed = Arc::clone(&closed_emitted);
+        let reader_task = tokio::spawn(async move {
             while let Some(raw) = inbound_rx.recv().await {
                 match parse_server_event(&raw) {
                     Ok(parsed) => {
                         for event in parsed {
-                            let _ = events_tx.send(event);
+                            let safe_event = match event {
+                                LiveTalkerEvent::Error { message } => LiveTalkerEvent::Error {
+                                    message: redact_secret(&message, &api_key),
+                                },
+                                other => other,
+                            };
+                            let _ = events_tx.send(safe_event);
                         }
                     }
                     Err(err) => {
@@ -399,7 +425,16 @@ impl LiveTalkerBackend for OpenAiRealtimeBackend {
                     }
                 }
             }
-            let _ = events_tx.send(LiveTalkerEvent::Closed);
+            if !reader_closed.swap(true, Ordering::SeqCst) {
+                let _ = events_tx.send(LiveTalkerEvent::Closed);
+            }
+        });
+
+        *self.active.lock().await = Some(OpenAiSessionHandle {
+            session,
+            screen_frames_enabled: config.enable_screen_frames,
+            reader_task,
+            closed_emitted,
         });
 
         Ok(rx)
@@ -443,9 +478,12 @@ impl LiveTalkerBackend for OpenAiRealtimeBackend {
 
     async fn close(&mut self) -> VoiceResult<()> {
         if let Some(handle) = self.active.lock().await.take() {
+            handle.reader_task.abort();
             let _ = handle.session.close().await;
+            if !handle.closed_emitted.swap(true, Ordering::SeqCst) {
+                let _ = self.events_tx.send(LiveTalkerEvent::Closed);
+            }
         }
-        let _ = self.events_tx.send(LiveTalkerEvent::Closed);
         Ok(())
     }
 }

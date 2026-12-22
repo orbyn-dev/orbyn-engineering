@@ -3,6 +3,9 @@
 mod driver;
 mod hotkey;
 mod live;
+mod live_computer;
+#[cfg(test)]
+mod live_security_tests;
 #[cfg(test)]
 mod live_tests;
 mod live_tools;

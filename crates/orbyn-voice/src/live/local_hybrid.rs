@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -24,6 +25,7 @@ struct LocalHybridState {
     connected: bool,
     config: LiveTalkerConfig,
     vad: SileroVad,
+    speaking_until: Option<Instant>,
 }
 
 /// Zero-billing local Live Talker backend powered by local ASR + [`TtsEngine`].
@@ -48,18 +50,55 @@ impl LocalHybridBackend {
                 connected: false,
                 config: LiveTalkerConfig::default(),
                 vad,
+                speaking_until: None,
             }),
         }
     }
 
-    /// Returns whether assistant TTS playback is currently marked active.
+    /// Returns whether assistant TTS playback is currently active (automatically clearing
+    /// once the estimated utterance playback window elapses so state never sticks `true`).
     pub fn is_assistant_speaking(&self) -> bool {
-        self.assistant_speaking.load(Ordering::SeqCst)
+        self.refresh_speaking_state(Instant::now())
     }
 
     /// Marks assistant TTS playback finished (for callers observing OS speech completion).
     pub fn mark_assistant_finished(&self) {
         self.assistant_speaking.store(false, Ordering::SeqCst);
+        if let Ok(mut guard) = self.state.lock() {
+            guard.speaking_until = None;
+        }
+    }
+
+    /// Returns the current tracked adaptive noise floor RMS from the underlying VAD.
+    pub fn noise_floor_rms(&self) -> f32 {
+        self.state
+            .lock()
+            .map(|guard| guard.vad.noise_floor_rms())
+            .unwrap_or(0.0)
+    }
+
+    fn refresh_speaking_state(&self, now: Instant) -> bool {
+        if !self.assistant_speaking.load(Ordering::SeqCst) {
+            return false;
+        }
+        let expired = self
+            .state
+            .lock()
+            .ok()
+            .is_some_and(|guard| guard.speaking_until.is_some_and(|deadline| now >= deadline));
+        if expired {
+            self.mark_assistant_finished();
+            false
+        } else {
+            true
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn expire_speaking_for_test(&self) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.speaking_until = Some(Instant::now() - Duration::from_millis(1));
+        }
     }
 
     /// Feeds a local ASR partial or final transcript into the Live Talker event stream.
@@ -124,9 +163,15 @@ impl LocalHybridBackend {
         });
 
         if self.tts.is_available() {
+            let estimated_ms = (trimmed.chars().count() as u64)
+                .saturating_mul(75)
+                .clamp(1_500, 30_000);
+            if let Ok(mut guard) = self.state.lock() {
+                guard.speaking_until = Some(Instant::now() + Duration::from_millis(estimated_ms));
+            }
             self.assistant_speaking.store(true, Ordering::SeqCst);
             if let Err(err) = self.tts.speak(trimmed, Some(&locale)) {
-                self.assistant_speaking.store(false, Ordering::SeqCst);
+                self.mark_assistant_finished();
                 let _ = self.events_tx.send(LiveTalkerEvent::Error {
                     message: err.to_string(),
                 });
@@ -167,7 +212,7 @@ impl LiveTalkerBackend for LocalHybridBackend {
             return Ok(());
         }
 
-        let speaking = self.assistant_speaking.load(Ordering::SeqCst);
+        let speaking = self.refresh_speaking_state(Instant::now());
         let barged_in = {
             let mut guard = self
                 .state
@@ -178,7 +223,10 @@ impl LiveTalkerBackend for LocalHybridBackend {
                     "local hybrid live talker is not connected".to_owned(),
                 ));
             }
-            speaking && guard.vad.barge_in_detected(&samples_f32, true)
+            // Always feed chunks to VAD: when `!speaking`, non-speech chunks adapt the noise floor;
+            // when `speaking`, the elevated barge-in threshold detects direct user interruption.
+            let detected = guard.vad.barge_in_detected(&samples_f32, speaking);
+            speaking && detected
         };
 
         if barged_in {
@@ -225,14 +273,14 @@ impl LiveTalkerBackend for LocalHybridBackend {
     }
 
     async fn interrupt_playback(&self) -> VoiceResult<()> {
-        self.assistant_speaking.store(false, Ordering::SeqCst);
+        self.mark_assistant_finished();
         self.tts.stop()?;
         let _ = self.events_tx.send(LiveTalkerEvent::BargedIn);
         Ok(())
     }
 
     async fn close(&mut self) -> VoiceResult<()> {
-        self.assistant_speaking.store(false, Ordering::SeqCst);
+        self.mark_assistant_finished();
         let _ = self.tts.stop();
         if let Ok(mut guard) = self.state.lock() {
             guard.connected = false;

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    ApprovalState, ComputerMode, LiveTalkerProvider as ContractLiveProvider, Run, VoiceConfig,
+    ApprovalState, LiveTalkerProvider as ContractLiveProvider, Run, VoiceConfig,
 };
 use orbyn_voice::live::{LiveTalkerConfig, LiveTalkerProvider as VoiceLiveProvider, LiveToolSpec};
 use orbyn_voice::{FinalTranscript, VoiceEngineKind as PipelineEngineKind};
@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::app::Core;
 use crate::util::new_id;
 
+use super::live_computer::{execute_computer_act, execute_computer_draw};
 use super::types::LiveTalkerStartRequest;
 
 /// Builds the Talker tool catalog.
@@ -67,12 +68,14 @@ pub fn build_talker_tools(computer_use_enabled: bool) -> Vec<LiveToolSpec> {
             parameters: json!({
                 "type": "object",
                 "properties": {
+                    "command": { "type": "string", "description": "Instant local command line (e.g. 'scroll down', 'click @\"Submit\"')." },
+                    "commands": { "type": "array", "items": { "type": "string" } },
                     "app_id": { "type": "string" },
+                    "window_id": { "type": "number" },
                     "action": { "type": "string" },
                     "target": { "type": "string" },
                     "text": { "type": "string" }
-                },
-                "required": ["app_id", "action"]
+                }
             }),
         });
         tools.push(LiveToolSpec {
@@ -83,12 +86,14 @@ pub fn build_talker_tools(computer_use_enabled: bool) -> Vec<LiveToolSpec> {
             parameters: json!({
                 "type": "object",
                 "properties": {
+                    "app_id": { "type": "string" },
+                    "window_id": { "type": "number" },
                     "kind": { "type": "string" },
                     "label": { "type": "string" },
+                    "target": { "type": "string" },
                     "x": { "type": "number" },
                     "y": { "type": "number" }
-                },
-                "required": ["kind", "x", "y"]
+                }
             }),
         });
     }
@@ -126,18 +131,35 @@ pub fn build_live_config(
     }
 }
 
+fn resolve_scoped_thread<'a>(
+    default_thread_id: Option<&'a str>,
+    arguments: &'a Value,
+) -> std::result::Result<Option<&'a str>, Value> {
+    let requested = arguments
+        .get("thread_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    match (default_thread_id, requested) {
+        (Some(bound), Some(req)) if req != bound => Err(json!({
+            "ok": false,
+            "error": "Live Talker session is scoped to its active thread and cannot target another thread."
+        })),
+        (Some(bound), _) => Ok(Some(bound)),
+        (None, req) => Ok(req),
+    }
+}
+
 pub(super) async fn execute_talker_tool(
     core: &Arc<Core>,
     default_thread_id: Option<&str>,
     name: &str,
     arguments: &Value,
 ) -> Value {
-    let target_thread = arguments
-        .get("thread_id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .or(default_thread_id);
+    let target_thread = match resolve_scoped_thread(default_thread_id, arguments) {
+        Ok(thread_id) => thread_id,
+        Err(err_json) => return err_json,
+    };
 
     match name {
         "delegate_task" => {
@@ -177,7 +199,13 @@ pub(super) async fn execute_talker_tool(
         }
         "task_status" => build_task_status_json(core, target_thread),
         "stop_task" => {
-            let cancelled = cancel_active_runs(core, target_thread);
+            let Some(thread_id) = target_thread else {
+                return json!({
+                    "ok": false,
+                    "error": "No thread is bound to this live session; refusing to cancel unrelated runs."
+                });
+            };
+            let cancelled = cancel_active_runs(core, thread_id);
             let spoken = if cancelled.is_empty() {
                 "No active tasks were running.".to_owned()
             } else if cancelled.len() == 1 {
@@ -192,32 +220,17 @@ pub(super) async fn execute_talker_tool(
                 "spoken_summary": spoken,
             })
         }
-        "computer_act" | "computer_draw" => {
-            let enabled = core
-                .computer_use_config()
-                .is_ok_and(|cfg| cfg.enabled && cfg.mode != ComputerMode::Off);
-            if !enabled {
-                return json!({
-                    "ok": false,
-                    "error": "Computer Use is disabled. Enable Computer Use separately to use desktop tools."
-                });
-            }
-            json!({
-                "ok": true,
-                "gated": true,
-                "tool": name,
-                "spoken_summary": "Computer Use request queued through policy.",
-            })
-        }
+        "computer_act" => execute_computer_act(core, default_thread_id, arguments).await,
+        "computer_draw" => execute_computer_draw(core, default_thread_id, arguments).await,
         _ => json!({ "ok": false, "error": format!("Unknown Live Talker tool '{name}'.") }),
     }
 }
 
-pub(super) fn cancel_active_runs(core: &Core, thread_id: Option<&str>) -> Vec<String> {
+pub(super) fn cancel_active_runs(core: &Core, thread_id: &str) -> Vec<String> {
     let runs = core.store.active_runs().unwrap_or_default();
     let mut cancelled = Vec::new();
     for run in runs {
-        if thread_id.is_some_and(|tid| run.thread_id != tid) {
+        if run.thread_id != thread_id {
             continue;
         }
         if core.runs.cancel(&run.id).is_ok() {
@@ -228,28 +241,31 @@ pub(super) fn cancel_active_runs(core: &Core, thread_id: Option<&str>) -> Vec<St
 }
 
 fn build_task_status_json(core: &Core, thread_id: Option<&str>) -> Value {
+    let Some(tid) = thread_id else {
+        return json!({
+            "ok": true,
+            "active_count": 0,
+            "active_runs": [],
+            "pending_approvals": 0,
+            "latest_run": Value::Null,
+            "spoken_summary": "No thread is bound to this live session.",
+        });
+    };
     let active_runs: Vec<Run> = core
         .store
         .active_runs()
         .unwrap_or_default()
         .into_iter()
-        .filter(|run| thread_id.is_none_or(|tid| run.thread_id == tid))
+        .filter(|run| run.thread_id == tid)
         .collect();
-    let pending_approvals = match thread_id {
-        Some(tid) => core
-            .store
-            .approvals_for_thread(tid)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|a| a.state == ApprovalState::Pending)
-            .count(),
-        None => core
-            .store
-            .list_approvals(Some(ApprovalState::Pending))
-            .map(|items| items.len())
-            .unwrap_or(0),
-    };
-    let latest_run = thread_id.and_then(|tid| {
+    let pending_approvals = core
+        .store
+        .approvals_for_thread(tid)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| a.state == ApprovalState::Pending)
+        .count();
+    let latest_run = (|| {
         let map = core.store.threads_latest_runs(&[tid.to_owned()]).ok()?;
         let run_id = map.get(tid)?;
         let run = core.store.run(run_id).ok()?;
@@ -265,7 +281,7 @@ fn build_task_status_json(core: &Core, thread_id: Option<&str>) -> Value {
             "state": run.state,
             "latest_summary": reply,
         }))
-    });
+    })();
 
     let spoken_summary = if !active_runs.is_empty() {
         if pending_approvals > 0 {

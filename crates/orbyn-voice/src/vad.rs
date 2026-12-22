@@ -17,6 +17,9 @@ const SPEECH_BAND_RATIO_MIN: f32 = 0.45;
 const ADAPTIVE_SNR_MULTIPLIER: f32 = 2.2;
 /// Elevated threshold multiplier applied while assistant TTS playback is active (barge-in).
 const BARGE_IN_THRESHOLD_MULTIPLIER: f32 = 2.5;
+/// Upper cap on the elevated barge-in threshold so strong user speech remains mathematically
+/// reachable even at maximum tracked background noise floor.
+const BARGE_IN_THRESHOLD_MAX: f32 = 0.45;
 /// Exponential moving average smoothing factor for updating the adaptive background noise floor.
 const NOISE_FLOOR_EMA_ALPHA: f32 = 0.12;
 /// Upper clamp on the adaptive noise floor so sustained loud noise cannot permanently deafen VAD.
@@ -208,13 +211,14 @@ impl AdaptiveSpeechVad {
         self.noise_floor_rms
     }
 
-    /// Returns the effective speech-band RMS threshold, raised during TTS playback for barge-in.
+    /// Returns the effective speech-band RMS threshold, raised during TTS playback for barge-in
+    /// and capped at `0.45` so strong direct speech remains reachable at high noise floors.
     pub fn effective_threshold(&self, assistant_speaking: bool) -> f32 {
         let adaptive = self
             .base_threshold
             .max(self.noise_floor_rms * ADAPTIVE_SNR_MULTIPLIER);
         if assistant_speaking {
-            adaptive * BARGE_IN_THRESHOLD_MULTIPLIER
+            (adaptive * BARGE_IN_THRESHOLD_MULTIPLIER).min(BARGE_IN_THRESHOLD_MAX)
         } else {
             adaptive
         }
@@ -548,6 +552,22 @@ mod tests {
         assert!(
             vad.barge_in_detected(&loud_user_speech, true),
             "direct user speech over TTS must trigger barge-in"
+        );
+
+        // Even after sustained loud noise pushes noise floor up, barge-in threshold stays <= 0.45.
+        let loud_hiss = FakeAudioSource::sine_wave_ms(6500.0, 0.95, 160);
+        for i in 0..40 {
+            let _ = vad.process_frame(&loud_hiss, i * 160);
+        }
+        assert!(
+            vad.effective_threshold(true) <= 0.45 + f32::EPSILON,
+            "barge-in threshold must stay capped at <= 0.45, got {}",
+            vad.effective_threshold(true)
+        );
+        let strong_speech = FakeAudioSource::sine_wave_ms(500.0, 0.85, 160);
+        assert!(
+            vad.barge_in_detected(&strong_speech, true),
+            "strong speech must remain able to barge in even at max noise floor"
         );
     }
 }

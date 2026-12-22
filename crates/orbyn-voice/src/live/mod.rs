@@ -6,19 +6,16 @@ pub mod local_hybrid;
 pub mod openai;
 #[cfg(test)]
 mod tests;
+pub mod transport;
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::{broadcast, mpsc, watch};
-use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
+use tokio::sync::{broadcast, watch};
 use zeroize::Zeroizing;
 
 use crate::error::{VoiceError, VoiceResult};
@@ -26,6 +23,9 @@ use crate::error::{VoiceError, VoiceResult};
 pub use gemini::GeminiLiveBackend;
 pub use local_hybrid::LocalHybridBackend;
 pub use openai::OpenAiRealtimeBackend;
+pub use transport::{
+    LiveFrameSession, LiveFrameTransport, TungsteniteWsTransport, validate_live_ws_url,
+};
 
 pub(crate) const LIVE_EVENT_CHANNEL_CAPACITY: usize = 128;
 
@@ -210,129 +210,6 @@ pub trait LiveTalkerBackend: Send + Sync {
 
     /// Cleanly closes the live talker session and emits [`LiveTalkerEvent::Closed`].
     async fn close(&mut self) -> VoiceResult<()>;
-}
-
-/// Connected JSON text frame session used by WebSocket-backed Live Talker providers.
-#[async_trait]
-pub trait LiveFrameSession: Send + Sync {
-    async fn send_text_frame(&self, payload: String) -> VoiceResult<()>;
-    async fn close(&self) -> VoiceResult<()>;
-}
-
-/// Injectable WebSocket/frame transport factory so Gemini Live and OpenAI Realtime can run both
-/// against live WebSocket endpoints and deterministic in-memory test transports.
-#[async_trait]
-pub trait LiveFrameTransport: Send + Sync {
-    async fn connect(
-        &self,
-        url: &str,
-        headers: Vec<(String, String)>,
-    ) -> VoiceResult<(Box<dyn LiveFrameSession>, mpsc::UnboundedReceiver<String>)>;
-}
-
-struct TungsteniteFrameSession {
-    outbound_tx: mpsc::UnboundedSender<Option<String>>,
-}
-
-#[async_trait]
-impl LiveFrameSession for TungsteniteFrameSession {
-    async fn send_text_frame(&self, payload: String) -> VoiceResult<()> {
-        self.outbound_tx
-            .send(Some(payload))
-            .map_err(|_| VoiceError::Audio("live websocket outbound channel closed".to_owned()))
-    }
-
-    async fn close(&self) -> VoiceResult<()> {
-        let _ = self.outbound_tx.send(None);
-        Ok(())
-    }
-}
-
-/// Live WebSocket transport backed by workspace `tokio-tungstenite`.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct TungsteniteWsTransport;
-
-#[async_trait]
-impl LiveFrameTransport for TungsteniteWsTransport {
-    async fn connect(
-        &self,
-        url: &str,
-        headers: Vec<(String, String)>,
-    ) -> VoiceResult<(Box<dyn LiveFrameSession>, mpsc::UnboundedReceiver<String>)> {
-        let mut request =
-            url.into_client_request()
-                .map_err(|err| VoiceError::RuntimeUnavailable {
-                    engine: "live_websocket".to_owned(),
-                    detail: format!("invalid websocket request URL: {err}"),
-                })?;
-        for (name, value) in headers {
-            let header_name = HeaderName::from_bytes(name.as_bytes()).map_err(|err| {
-                VoiceError::RuntimeUnavailable {
-                    engine: "live_websocket".to_owned(),
-                    detail: format!("invalid websocket header name '{name}': {err}"),
-                }
-            })?;
-            let header_value =
-                HeaderValue::from_str(&value).map_err(|_| VoiceError::RuntimeUnavailable {
-                    engine: "live_websocket".to_owned(),
-                    detail: format!("invalid websocket header value for '{name}'"),
-                })?;
-            request.headers_mut().insert(header_name, header_value);
-        }
-
-        let (ws_stream, _resp) =
-            tokio_tungstenite::connect_async(request)
-                .await
-                .map_err(|err| VoiceError::RuntimeUnavailable {
-                    engine: "live_websocket".to_owned(),
-                    detail: format!("websocket connect failed: {err}"),
-                })?;
-        let (mut write, mut read) = ws_stream.split();
-        let (outbound_tx, mut outbound_rx) = mpsc::unbounded_channel::<Option<String>>();
-        let (inbound_tx, inbound_rx) = mpsc::unbounded_channel::<String>();
-
-        tokio::spawn(async move {
-            while let Some(item) = outbound_rx.recv().await {
-                match item {
-                    Some(text) => {
-                        if write.send(Message::Text(text.into())).await.is_err() {
-                            break;
-                        }
-                    }
-                    None => {
-                        let _ = write.send(Message::Close(None)).await;
-                        break;
-                    }
-                }
-            }
-        });
-
-        tokio::spawn(async move {
-            while let Some(frame) = read.next().await {
-                match frame {
-                    Ok(Message::Text(text)) => {
-                        if inbound_tx.send(text.to_string()).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(Message::Binary(bytes)) => {
-                        if let Ok(text) = String::from_utf8(bytes.to_vec())
-                            && inbound_tx.send(text).is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Ok(Message::Close(_)) | Err(_) => break,
-                    Ok(_) => {}
-                }
-            }
-        });
-
-        Ok((
-            Box::new(TungsteniteFrameSession { outbound_tx }),
-            inbound_rx,
-        ))
-    }
 }
 
 /// Recorded tool result observed by [`FakeLiveTalkerBackend`].

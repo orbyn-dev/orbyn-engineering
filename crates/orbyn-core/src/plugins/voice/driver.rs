@@ -251,9 +251,14 @@ pub(crate) fn bind_approval_announcements(
         if !voice.is_live_active() {
             return;
         }
-        let cfg = store.voice_config().ok();
+        let Ok(cfg) = store.voice_config() else {
+            return;
+        };
+        if !cfg.enabled {
+            return;
+        }
         voice.announce_live_event(
-            cfg.as_ref(),
+            Some(&cfg),
             super::LiveAnnouncement::ApprovalNeeded {
                 approval_id: approval_id.to_owned(),
                 thread_id: scope.thread_id.clone(),

@@ -6,19 +6,21 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast};
+use tokio::task::JoinHandle;
 
 use crate::error::{VoiceError, VoiceResult};
 
 use super::{
     LIVE_EVENT_CHANNEL_CAPACITY, LiveFrameSession, LiveFrameTransport, LiveTalkerBackend,
     LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, SecretApiKey, TungsteniteWsTransport,
-    is_stop_phrase, redact_secret,
+    is_stop_phrase, redact_secret, validate_live_ws_url,
 };
 
 /// Default Gemini Live bidirectional WebSocket endpoint (key is sent via header, never in URL).
@@ -27,13 +29,13 @@ pub const GEMINI_LIVE_WS_URL: &str = "wss://generativelanguage.googleapis.com/ws
 /// Default Gemini Live model identifier.
 pub const GEMINI_LIVE_DEFAULT_MODEL: &str = "models/gemini-2.0-flash-live-001";
 
-/// Builds the Gemini Live WebSocket URL (key-free so logs/diagnostics never contain secrets).
-pub fn build_endpoint_url(base_url: Option<&str>) -> String {
-    base_url
+/// Builds and validates the Gemini Live WebSocket URL (rejects non-loopback `ws://` and `?key=`).
+pub fn build_endpoint_url(base_url: Option<&str>) -> VoiceResult<String> {
+    let raw = base_url
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .unwrap_or(GEMINI_LIVE_WS_URL)
-        .to_owned()
+        .unwrap_or(GEMINI_LIVE_WS_URL);
+    validate_live_ws_url(raw)
 }
 
 /// Builds Gemini Live WebSocket upgrade auth headers using `x-goog-api-key`.
@@ -268,6 +270,8 @@ pub fn parse_server_message(raw: &str) -> VoiceResult<Vec<LiveTalkerEvent>> {
 struct GeminiSessionHandle {
     session: Box<dyn LiveFrameSession>,
     screen_frames_enabled: bool,
+    reader_task: JoinHandle<()>,
+    closed_emitted: Arc<AtomicBool>,
 }
 
 /// Gemini Live full-duplex talker backend.
@@ -304,9 +308,14 @@ impl GeminiLiveBackend {
         transport: Arc<dyn LiveFrameTransport>,
     ) -> Self {
         let (events_tx, _) = broadcast::channel(LIVE_EVENT_CHANNEL_CAPACITY);
+        let endpoint_url = endpoint_url
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(GEMINI_LIVE_WS_URL)
+            .to_owned();
         Self {
             api_key,
-            endpoint_url: build_endpoint_url(endpoint_url),
+            endpoint_url,
             model: model
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
@@ -359,10 +368,12 @@ impl LiveTalkerBackend for GeminiLiveBackend {
         &mut self,
         config: LiveTalkerConfig,
     ) -> VoiceResult<broadcast::Receiver<LiveTalkerEvent>> {
+        let validated_url =
+            build_endpoint_url(Some(&self.endpoint_url)).map_err(|err| self.scrub_error(err))?;
         let headers = build_auth_headers(&self.api_key);
         let (session, mut inbound_rx) = self
             .transport
-            .connect(&self.endpoint_url, headers)
+            .connect(&validated_url, headers)
             .await
             .map_err(|err| self.scrub_error(err))?;
 
@@ -373,20 +384,23 @@ impl LiveTalkerBackend for GeminiLiveBackend {
             .await
             .map_err(|err| self.scrub_error(err))?;
 
-        *self.active.lock().await = Some(GeminiSessionHandle {
-            session,
-            screen_frames_enabled: config.enable_screen_frames,
-        });
-
         let rx = self.events_tx.subscribe();
         let events_tx = self.events_tx.clone();
         let api_key = self.api_key.clone();
-        tokio::spawn(async move {
+        let closed_emitted = Arc::new(AtomicBool::new(false));
+        let reader_closed = Arc::clone(&closed_emitted);
+        let reader_task = tokio::spawn(async move {
             while let Some(raw) = inbound_rx.recv().await {
                 match parse_server_message(&raw) {
                     Ok(parsed) => {
                         for event in parsed {
-                            let _ = events_tx.send(event);
+                            let safe_event = match event {
+                                LiveTalkerEvent::Error { message } => LiveTalkerEvent::Error {
+                                    message: redact_secret(&message, &api_key),
+                                },
+                                other => other,
+                            };
+                            let _ = events_tx.send(safe_event);
                         }
                     }
                     Err(err) => {
@@ -396,7 +410,16 @@ impl LiveTalkerBackend for GeminiLiveBackend {
                     }
                 }
             }
-            let _ = events_tx.send(LiveTalkerEvent::Closed);
+            if !reader_closed.swap(true, Ordering::SeqCst) {
+                let _ = events_tx.send(LiveTalkerEvent::Closed);
+            }
+        });
+
+        *self.active.lock().await = Some(GeminiSessionHandle {
+            session,
+            screen_frames_enabled: config.enable_screen_frames,
+            reader_task,
+            closed_emitted,
         });
 
         Ok(rx)
@@ -440,9 +463,12 @@ impl LiveTalkerBackend for GeminiLiveBackend {
 
     async fn close(&mut self) -> VoiceResult<()> {
         if let Some(handle) = self.active.lock().await.take() {
+            handle.reader_task.abort();
             let _ = handle.session.close().await;
+            if !handle.closed_emitted.swap(true, Ordering::SeqCst) {
+                let _ = self.events_tx.send(LiveTalkerEvent::Closed);
+            }
         }
-        let _ = self.events_tx.send(LiveTalkerEvent::Closed);
         Ok(())
     }
 }

@@ -67,6 +67,7 @@ impl Default for LiveRuntimeState {
 /// Owns the active full-duplex Live Talker session, event loop, tool dispatch, and announcements.
 pub struct LiveTalkerController {
     state: Mutex<LiveRuntimeState>,
+    lifecycle: AsyncMutex<()>,
     events_tx: broadcast::Sender<LiveTalkerEvent>,
 }
 
@@ -81,6 +82,7 @@ impl LiveTalkerController {
         let (events_tx, _) = broadcast::channel(LIVE_CONTROLLER_EVENTS_CAP);
         Self {
             state: Mutex::new(LiveRuntimeState::default()),
+            lifecycle: AsyncMutex::new(()),
             events_tx,
         }
     }
@@ -148,7 +150,8 @@ impl LiveTalkerController {
         tts: Arc<dyn TtsEngine>,
         key_configured: bool,
     ) -> Result<LiveTalkerStatus> {
-        let _ = self.stop(&tts).await;
+        let _lifecycle_guard = self.lifecycle.lock().await;
+        let _ = self.stop_unlocked(&tts).await;
 
         let provider = from_voice_provider(backend.provider());
         let rx = backend
@@ -174,20 +177,34 @@ impl LiveTalkerController {
             Arc::clone(&tts),
         ));
 
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.active = true;
-        guard.session_id = Some(session_id.clone());
-        guard.provider = provider;
-        guard.thread_id = thread_id.clone();
-        guard.locale = locale.clone();
-        guard.tools = tool_names.clone();
-        guard.screen_frames_enabled = screen_frames_enabled;
-        guard.last_error = None;
-        guard.backend = Some(backend_slot);
-        guard.driver_task = Some(handle);
+        let (displaced_backend, displaced_task, last_announcement) = {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let displaced_backend = guard.backend.replace(backend_slot);
+            let displaced_task = guard.driver_task.replace(handle);
+            guard.active = true;
+            guard.session_id = Some(session_id.clone());
+            guard.provider = provider;
+            guard.thread_id = thread_id.clone();
+            guard.locale = locale.clone();
+            guard.tools = tool_names.clone();
+            guard.screen_frames_enabled = screen_frames_enabled;
+            guard.last_error = None;
+            (
+                displaced_backend,
+                displaced_task,
+                guard.last_announcement.clone(),
+            )
+        };
+        if let Some(prev) = displaced_backend {
+            let mut locked = prev.lock().await;
+            let _ = locked.close().await;
+        }
+        if let Some(task) = displaced_task {
+            task.abort();
+        }
 
         Ok(LiveTalkerStatus {
             active: true,
@@ -198,13 +215,18 @@ impl LiveTalkerController {
             tools: tool_names,
             screen_frames_enabled,
             key_configured,
-            last_announcement: guard.last_announcement.clone(),
+            last_announcement,
             error: None,
         })
     }
 
     /// Cleanly stops the active Live Talker session and halts TTS playback.
     pub async fn stop(&self, tts: &Arc<dyn TtsEngine>) -> LiveTalkerStopResponse {
+        let _lifecycle_guard = self.lifecycle.lock().await;
+        self.stop_unlocked(tts).await
+    }
+
+    async fn stop_unlocked(&self, tts: &Arc<dyn TtsEngine>) -> LiveTalkerStopResponse {
         let (stopped, session_id, backend, driver_task) = {
             let mut guard = self
                 .state
@@ -231,6 +253,37 @@ impl LiveTalkerController {
         LiveTalkerStopResponse {
             stopped,
             session_id,
+        }
+    }
+
+    /// Synchronously deactivates any active Live Talker session (used on non-async voice disable).
+    pub fn deactivate_now(&self, tts: &Arc<dyn TtsEngine>) {
+        let (backend, driver_task) = {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.active = false;
+            guard.session_id = None;
+            guard.screen_frames_enabled = false;
+            (guard.backend.take(), guard.driver_task.take())
+        };
+        if let Some(task) = driver_task {
+            task.abort();
+        }
+        let tts = Arc::clone(tts);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn_blocking(move || {
+                let _ = tts.stop();
+            });
+            if let Some(backend) = backend {
+                handle.spawn(async move {
+                    let mut locked = backend.lock().await;
+                    let _ = locked.close().await;
+                });
+            }
+        } else {
+            let _ = tts.stop();
         }
     }
 
@@ -318,8 +371,11 @@ async fn drive_live_events(
                                 let locked = backend.lock().await;
                                 let _ = locked.interrupt_playback().await;
                             }
-                            if let Some(core_arc) = core.as_ref().and_then(Weak::upgrade) {
-                                cancel_active_runs(&core_arc, default_thread_id.as_deref());
+                            if let (Some(tid), Some(core_arc)) = (
+                                default_thread_id.as_deref(),
+                                core.as_ref().and_then(Weak::upgrade),
+                            ) {
+                                cancel_active_runs(&core_arc, tid);
                             }
                         }
                     }
@@ -328,8 +384,11 @@ async fn drive_live_events(
                     }
                     LiveTalkerEvent::StoppedByVoice => {
                         let _ = tts.stop();
-                        if let Some(core_arc) = core.as_ref().and_then(Weak::upgrade) {
-                            cancel_active_runs(&core_arc, default_thread_id.as_deref());
+                        if let (Some(tid), Some(core_arc)) = (
+                            default_thread_id.as_deref(),
+                            core.as_ref().and_then(Weak::upgrade),
+                        ) {
+                            cancel_active_runs(&core_arc, tid);
                         }
                     }
                     LiveTalkerEvent::ToolCall {
@@ -399,6 +458,11 @@ impl VoiceService {
     /// Subscribes to Live Talker events emitted by the active session.
     pub fn subscribe_live(&self) -> broadcast::Receiver<LiveTalkerEvent> {
         self.inner.live.subscribe()
+    }
+
+    /// Synchronously deactivates any active Live Talker session (used on voice disable).
+    pub fn deactivate_live_now(&self) {
+        self.inner.live.deactivate_now(&self.inner.tts);
     }
 
     /// Injects a proactive completion, failure, or pending-approval update into the active
