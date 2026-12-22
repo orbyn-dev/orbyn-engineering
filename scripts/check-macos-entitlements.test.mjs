@@ -12,6 +12,7 @@ const macos = process.platform === "darwin";
 const JIT = "com.apple.security.cs.allow-jit";
 const MEMORY = "com.apple.security.cs.allow-unsigned-executable-memory";
 const LIBRARY = "com.apple.security.cs.disable-library-validation";
+const AUDIO_INPUT = "com.apple.security.device.audio-input";
 const DEBUG = "com.apple.security.get-task-allow";
 
 function plist(keys) {
@@ -49,7 +50,11 @@ function app(binaries, { runtime = false } = {}) {
     join(path, "Contents", "Info.plist"),
     `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleExecutable</key><string>orbyn-engineering</string><key>CFBundleIdentifier</key><string>test.orbyn.entitlements</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
   );
-  const seal = ["--force", "--sign", "-", ...(runtime ? ["--options", "runtime"] : []), path];
+  const seal = ["--force", "--sign", "-", ...(runtime ? ["--options", "runtime"] : [])];
+  if ((binaries["orbyn-engineering"] ?? []).length > 0) {
+    seal.push("--entitlements", join(directory, "orbyn-engineering.plist"));
+  }
+  seal.push(path);
   assert.equal(spawnSync("codesign", seal, { encoding: "utf8" }).status, 0);
   return { directory, path };
 }
@@ -67,10 +72,22 @@ function run(binaries, options, ...flags) {
   }
 }
 
-test("the host may carry its three entitlements and nothing else carries any", { skip: !macos }, () => {
-  const result = run({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], orbynd: [], orbyn: [], "orbyn-engineering": [] });
+test("the host may carry its three entitlements, the main app may carry audio-input, and nothing else carries any", { skip: !macos }, () => {
+  const result = run({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], orbynd: [], orbyn: [], "orbyn-engineering": [AUDIO_INPUT] });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Entitlements ok: 4 binaries/);
+});
+
+test("orbynd carrying audio-input fails", { skip: !macos }, () => {
+  const result = run({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], orbynd: [AUDIO_INPUT] });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /orbynd carries com\.apple\.security\.device\.audio-input, which is not allowed/);
+});
+
+test("the main app carrying a host entitlement fails", { skip: !macos }, () => {
+  const result = run({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], "orbyn-engineering": [AUDIO_INPUT, LIBRARY] });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /orbyn-engineering carries com\.apple\.security\.cs\.disable-library-validation, which is not allowed/);
 });
 
 const NATIVE = "Resources/sdk/node_modules/@cursor/sdk-darwin-arm64/bin/rg";

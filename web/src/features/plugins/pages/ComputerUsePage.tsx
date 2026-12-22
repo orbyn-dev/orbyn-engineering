@@ -10,7 +10,7 @@ import type {
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
-import type { PermissionPane } from "../state/permissionsBridge";
+import { subscribePermissionsUpdates, type PermissionPane } from "../state/permissionsBridge";
 import { usePluginsStore } from "../state/pluginsStore";
 import { ComputerHistorySection } from "../ui/ComputerHistorySection";
 import { PluginDetailChrome } from "../ui/PluginDetailChrome";
@@ -83,6 +83,8 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   const upsertGrant = usePluginsStore((state) => state.upsertGrant);
   const revokeGrant = usePluginsStore((state) => state.revokeGrant);
   const openPermissionPane = usePluginsStore((state) => state.openPermissionPane);
+  const refreshPermissions = usePluginsStore((state) => state.refreshPermissions);
+  const applyPermissionsUpdate = usePluginsStore((state) => state.applyPermissionsUpdate);
   const startPermissionPoll = usePluginsStore((state) => state.startPermissionPoll);
   const stopPermissionPoll = usePluginsStore((state) => state.stopPermissionPoll);
 
@@ -97,12 +99,26 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   const bundleInputId = useId();
   const nameInputId = useId();
 
+  const pollingPermissions = permissions?.polling === true;
+
   useEffect(() => {
     void loadComputerDetails();
+    const handleFocus = () => {
+      void refreshPermissions();
+    };
+    window.addEventListener("focus", handleFocus);
     return () => {
+      window.removeEventListener("focus", handleFocus);
       void stopPermissionPoll();
     };
-  }, [loadComputerDetails, stopPermissionPoll]);
+  }, [loadComputerDetails, refreshPermissions, stopPermissionPoll]);
+
+  useEffect(() => {
+    if (pollingPermissions) return;
+    return subscribePermissionsUpdates((status) => {
+      applyPermissionsUpdate(status);
+    });
+  }, [applyPermissionsUpdate, pollingPermissions]);
 
   const controlsDisabled = saving || !overviewLoaded;
 
@@ -227,11 +243,19 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
 
         {PERMISSION_PANES.map(({ pane, label, detail }) => {
           const granted = permissions ? permissions[pane] : false;
+          const showScreenRecordingRelaunchHint =
+            pane === "screen_recording" &&
+            desktopSupported &&
+            !granted &&
+            (permissions?.screen_recording_requires_relaunch ?? permissions?.platform === "macos");
           return (
             <div key={pane} className="plugins-perm-row">
               <div className="plugins-grant-meta">
                 <strong>{label}</strong>
                 <span>{detail}</span>
+                {showScreenRecordingRelaunchHint ? (
+                  <span>After turning it on in System Settings, quit and reopen Orbyn Engineering.</span>
+                ) : null}
               </div>
               <div className="plugins-grant-actions">
                 <StatusPill

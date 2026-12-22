@@ -5,7 +5,9 @@
 #   orbyn-engine-host (a Node single executable): may carry only allow-jit, allow-unsigned-executable-memory and
 #     disable-library-validation. V8 needs the first two to run; the third lets the injected Node runtime load its own
 #     code. Without them the host crashes at start (engine-host/README.md).
-#   every other Mach-O (orbynd, orbyn, the app executable, frameworks, and the native files of the engine SDKs under
+#   the main app executable (CFBundleExecutable): may carry only com.apple.security.device.audio-input so macOS
+#     hardened runtime permits Microphone TCC prompts and audio capture.
+#   every other Mach-O (orbynd, orbyn, frameworks, and the native files of the engine SDKs under
 #     Contents/Resources/sdk): no entitlement at all. Above all not
 #     get-task-allow or disable-library-validation, which would let a same-user process read orbynd's memory.
 #   get-task-allow: never, on any binary.
@@ -24,6 +26,8 @@ app="${1:-}"
 [ -d "$app" ] || { echo "usage: $0 [--release] <App.app>" >&2; exit 2; }
 
 host_allowed="com.apple.security.cs.allow-jit com.apple.security.cs.allow-unsigned-executable-memory com.apple.security.cs.disable-library-validation"
+app_allowed="com.apple.security.device.audio-input"
+main_executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist" 2>/dev/null || true)"
 failures=0
 checked=0
 
@@ -52,6 +56,8 @@ while IFS= read -r -d '' file; do
   allowed=""
   if [ "$name" = "orbyn-engine-host" ]; then
     allowed="$host_allowed"
+  elif [ -n "$main_executable" ] && [ "$file" = "$app/Contents/MacOS/$main_executable" ]; then
+    allowed="$app_allowed"
   fi
   while IFS= read -r key; do
     [ -n "$key" ] || continue

@@ -304,12 +304,16 @@ describe("pluginsStore and plugins mock API", () => {
     expect(initial.screen_recording).toBe(true);
 
     expect(await usePluginsStore.getState().openPermissionPane("accessibility")).toBe(true);
+    expect(invoke).toHaveBeenCalledWith("computer_permissions_start_poll", {
+      panes: ["accessibility"],
+    });
+    expect(usePluginsStore.getState().permissions?.polling).toBe(true);
 
     const polling = await usePluginsStore.getState().startPermissionPoll(["accessibility"]);
     expect(polling?.polling).toBe(true);
 
     // Simulate Tauri emitting all_granted=true -> updates store and automatically unlistens.
-    const listener = callbacks.get(1);
+    const listener = callbacks.get(nextCb - 1);
     expect(listener).toBeDefined();
     listener!({
       payload: {

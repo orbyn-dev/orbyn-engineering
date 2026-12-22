@@ -22,6 +22,8 @@ export interface PermissionsGuideStatus {
   polling: boolean;
   panes: PermissionPaneStatus[];
   detail?: string;
+  screen_recording_requires_relaunch?: boolean;
+  ad_hoc_signed?: boolean;
 }
 
 type TauriEventBridge = {
@@ -97,6 +99,10 @@ function parseDesktopStatus(raw: unknown): PermissionsGuideStatus | null {
     all_granted: allGranted,
     polling,
     panes: parsedPanes.length > 0 ? parsedPanes : buildPanes(accessibility, screenRecording, microphone),
+    ...(typeof raw.screen_recording_requires_relaunch === "boolean"
+      ? { screen_recording_requires_relaunch: raw.screen_recording_requires_relaunch }
+      : {}),
+    ...(typeof raw.ad_hoc_signed === "boolean" ? { ad_hoc_signed: raw.ad_hoc_signed } : {}),
   };
 }
 
