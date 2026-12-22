@@ -26,12 +26,10 @@ pub use types::{
 };
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use orbyn_contracts::{
-    ModelSelection, Run, VoiceConfig, VoiceEngineKind, VoiceInputMode, VoiceStatus,
-};
+use orbyn_contracts::{ModelSelection, Run, VoiceConfig, VoiceEngineKind, VoiceStatus};
 use orbyn_voice::asr::VoiceEngine;
 use orbyn_voice::asr::os_native::OsNativeBackend;
 use orbyn_voice::asr::sherpa::BuiltinSherpaBackend;
@@ -41,12 +39,15 @@ use orbyn_voice::session::VoiceSession;
 use orbyn_voice::tts::{OsNativeTts, TtsEngine};
 use orbyn_voice::vad::{SileroVad, VadDetector};
 use orbyn_voice::{
-    ActiveWindowContext, FinalTranscript, VoiceConfig as PipelineVoiceConfig,
-    VoiceEngineKind as PipelineEngineKind, VoiceEvent, VoiceTranscriptRouter, resolve_voice_engine,
+    ActiveWindowContext, FinalTranscript, VoiceConfig as PipelineVoiceConfig, VoiceEvent,
+    VoiceTranscriptRouter, resolve_voice_engine,
 };
 use tokio::sync::broadcast;
 
-use driver::{open_live_audio, spawn_driver};
+use driver::{
+    MuteAwareTts, contract_engine, open_live_audio, pipeline_engine, spawn_driver,
+    to_pipeline_config,
+};
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -74,6 +75,8 @@ pub(super) struct VoiceServiceInner {
     legacy_models_dir: PathBuf,
     app_resources_dir: Option<PathBuf>,
     tts: Arc<dyn TtsEngine>,
+    tts_muted: Arc<AtomicBool>,
+    tts_generation: Arc<AtomicU64>,
     pub(super) live: Arc<LiveTalkerController>,
     pub(super) events_tx: broadcast::Sender<VoiceStreamEvent>,
     pub(super) state: Mutex<VoiceRuntimeState>,
@@ -99,12 +102,21 @@ impl VoiceService {
         let app_resources_dir = std::env::var_os(APP_RESOURCES_DIR_ENV)
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
+        let tts_muted = Arc::new(AtomicBool::new(false));
+        let tts_generation = Arc::new(AtomicU64::new(0));
+        let guarded_tts: Arc<dyn TtsEngine> = Arc::new(MuteAwareTts::new(
+            tts,
+            Arc::clone(&tts_muted),
+            Arc::clone(&tts_generation),
+        ));
         Self {
             inner: Arc::new(VoiceServiceInner {
                 models_dir: data_dir.join("models").join("voice"),
                 legacy_models_dir: data_dir.join("voice-models"),
                 app_resources_dir,
-                tts,
+                tts: guarded_tts,
+                tts_muted,
+                tts_generation,
                 live: Arc::new(LiveTalkerController::new()),
                 events_tx,
                 state: Mutex::new(VoiceRuntimeState::default()),
@@ -112,10 +124,9 @@ impl VoiceService {
         }
     }
 
-    /// Speaks an assistant reply when `config.enabled && config.tts_replies`.
-    /// Offloads blocking OS TTS spawning off the Tokio runtime when called in an async context.
+    /// Speaks an assistant reply when `config.enabled && config.tts_replies` and not muted.
     pub fn speak_reply(&self, config: &VoiceConfig, text: &str) {
-        if !config.enabled || !config.tts_replies {
+        if !config.enabled || !config.tts_replies || self.is_tts_muted() {
             return;
         }
         let trimmed = text.trim();
@@ -123,20 +134,32 @@ impl VoiceService {
             return;
         }
         let tts = Arc::clone(&self.inner.tts);
+        let muted = Arc::clone(&self.inner.tts_muted);
+        let gen_counter = Arc::clone(&self.inner.tts_generation);
+        let expected_gen = gen_counter.load(Ordering::Acquire);
         let owned = trimmed.to_owned();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn_blocking(move || {
+                if muted.load(Ordering::Acquire)
+                    || gen_counter.load(Ordering::Acquire) != expected_gen
+                {
+                    return;
+                }
                 if let Err(err) = tts.speak(&owned, None) {
                     tracing::debug!(%err, "voice TTS reply playback skipped");
                 }
             });
-        } else if let Err(err) = tts.speak(&owned, None) {
+        } else if !muted.load(Ordering::Acquire)
+            && gen_counter.load(Ordering::Acquire) == expected_gen
+            && let Err(err) = tts.speak(&owned, None)
+        {
             tracing::debug!(%err, "voice TTS reply playback skipped");
         }
     }
 
     /// Immediately stops any in-progress TTS playback (offloaded off Tokio when async).
     pub fn stop_tts(&self) {
+        self.inner.tts_generation.fetch_add(1, Ordering::AcqRel);
         let tts = Arc::clone(&self.inner.tts);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn_blocking(move || {
@@ -147,6 +170,19 @@ impl VoiceService {
         } else if let Err(err) = tts.stop() {
             tracing::debug!(%err, "failed to stop active voice TTS playback");
         }
+    }
+
+    /// Sets transient runtime TTS mute state; muting also stops any active utterance.
+    pub fn set_tts_muted(&self, muted: bool) {
+        self.inner.tts_muted.store(muted, Ordering::Release);
+        if muted {
+            self.stop_tts();
+        }
+    }
+
+    /// Returns whether spoken assistant replies are currently muted at runtime.
+    pub fn is_tts_muted(&self) -> bool {
+        self.inner.tts_muted.load(Ordering::Acquire)
     }
 
     fn model_dir_resolver(&self) -> ModelDirResolver {
@@ -518,6 +554,16 @@ impl Core {
         self.voice.stop_tts();
     }
 
+    /// Sets transient runtime mute state for spoken assistant replies.
+    pub fn set_voice_tts_muted(&self, muted: bool) {
+        self.voice.set_tts_muted(muted);
+    }
+
+    /// Returns whether spoken assistant replies are currently muted at runtime.
+    pub fn is_voice_tts_muted(&self) -> bool {
+        self.voice.is_tts_muted()
+    }
+
     /// Routes a finalized voice transcript into a conversation thread / Chief of Staff turn.
     ///
     /// Strictly decoupled from `self.computer` and Computer Use settings.
@@ -546,42 +592,4 @@ impl Core {
         let run = self.runs.admit(thread_id, &payload.prompt, "user")?;
         Ok(Some(run))
     }
-}
-
-fn pipeline_engine(engine: VoiceEngineKind) -> PipelineEngineKind {
-    match engine {
-        VoiceEngineKind::BuiltinSherpa => PipelineEngineKind::BuiltinSherpa,
-        VoiceEngineKind::OsNative => PipelineEngineKind::OsNative,
-    }
-}
-
-fn contract_engine(engine: PipelineEngineKind) -> VoiceEngineKind {
-    match engine {
-        PipelineEngineKind::BuiltinSherpa | PipelineEngineKind::Fake => {
-            VoiceEngineKind::BuiltinSherpa
-        }
-        PipelineEngineKind::OsNative => VoiceEngineKind::OsNative,
-    }
-}
-
-fn to_pipeline_config(
-    config: &VoiceConfig,
-    locale: Option<&str>,
-    continuous_override: Option<bool>,
-    models_dir: &Path,
-) -> PipelineVoiceConfig {
-    let mut pipeline = PipelineVoiceConfig {
-        enabled: config.enabled,
-        engine: pipeline_engine(config.engine),
-        hotkey: config.hotkey.clone(),
-        floating_pill: config.floating_pill,
-        tts_replies: config.tts_replies,
-        continuous: continuous_override.unwrap_or(config.mode == VoiceInputMode::Continuous),
-        model_dir: Some(models_dir.to_path_buf()),
-        ..PipelineVoiceConfig::default()
-    };
-    if let Some(loc) = locale.map(str::trim).filter(|value| !value.is_empty()) {
-        pipeline.locale = loc.to_owned();
-    }
-    pipeline
 }

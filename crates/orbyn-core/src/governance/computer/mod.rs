@@ -324,9 +324,12 @@ impl ComputerGateway {
         let (thread_id, run_id, actor, is_run) = match &caller {
             Caller::Run(scope) => {
                 check_cancel()?;
-                let app_grant_allows = resolved.kind == ActionKind::Computer
-                    && initial.app_consent == Some("always_allow")
+                let read_only_computer = resolved.kind == ActionKind::Computer
+                    && policy::is_guide_only_action(&action.action)
                     && risk_tier.is_safe();
+                let app_grant_allows = resolved.kind == ActionKind::Computer
+                    && risk_tier.is_safe()
+                    && (read_only_computer || initial.app_consent == Some("always_allow"));
                 if let Verdict::Deny(reason) = self
                     .gate
                     .request_with_app_grant(scope, ask, app_grant_allows)

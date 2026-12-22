@@ -30,36 +30,40 @@ fn object_schema(properties: Value, required: Value) -> Value {
     })
 }
 
+fn read_only_tool(name: &str, description: &str, input_schema: Value) -> Value {
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": input_schema,
+        "annotations": { "readOnlyHint": true },
+    })
+}
+
 /// Returns the `computer_*` MCP tool definitions visible for `cfg`.
 pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
     if !cfg.enabled || cfg.mode == ComputerMode::Off {
         return Vec::new();
     }
     let mut tools = vec![
-        json!({
-            "name": "computer_list_apps",
-            "description": "List running desktop applications with icons and active state.",
-            "inputSchema": object_schema(json!({}), json!([])),
-        }),
-        json!({
-            "name": "computer_list_windows",
-            "description": "List open windows for a running desktop application.",
-            "inputSchema": object_schema(
-                json!({
-                    "app_id": { "type": "string" },
-                }),
-                json!(["app_id"]),
-            ),
-        }),
-        json!({
-            "name": "computer_list_displays",
-            "description": "List active desktop displays with bounds, main-display status, and scale factor.",
-            "inputSchema": object_schema(json!({}), json!([])),
-        }),
-        json!({
-            "name": "computer_observe_window",
-            "description": "Inspect a desktop window's normalized accessibility tree, OCR text, landmarks, and optional screenshot.",
-            "inputSchema": object_schema(
+        read_only_tool(
+            "computer_list_apps",
+            "List running desktop applications with icons and active state.",
+            object_schema(json!({}), json!([])),
+        ),
+        read_only_tool(
+            "computer_list_windows",
+            "List open windows for a running desktop application.",
+            object_schema(json!({ "app_id": { "type": "string" } }), json!(["app_id"])),
+        ),
+        read_only_tool(
+            "computer_list_displays",
+            "List active desktop displays with bounds, main-display status, and scale factor.",
+            object_schema(json!({}), json!([])),
+        ),
+        read_only_tool(
+            "computer_observe_window",
+            "Inspect a desktop window's normalized accessibility tree, OCR text, landmarks, and optional screenshot.",
+            object_schema(
                 json!({
                     "app_id": { "type": "string" },
                     "window_id": { "type": "integer" },
@@ -70,11 +74,11 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
                 }),
                 json!([]),
             ),
-        }),
-        json!({
-            "name": "computer_find",
-            "description": "Find a UI target by semantic description (e.g. \"Search button\", \"second result\", \"Settings tab\") via AX tree first and vision fallback if needed.",
-            "inputSchema": object_schema(
+        ),
+        read_only_tool(
+            "computer_find",
+            "Find a UI target by semantic description (e.g. \"Search button\", \"second result\", \"Settings tab\") via AX tree first and vision fallback if needed.",
+            object_schema(
                 json!({
                     "app_id": { "type": "string" },
                     "window_id": { "type": "integer" },
@@ -82,11 +86,11 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
                 }),
                 json!(["target"]),
             ),
-        }),
-        json!({
-            "name": "computer_screenshot",
-            "description": "Capture a PNG screenshot of a desktop display (default: main display) or a specific window.",
-            "inputSchema": object_schema(
+        ),
+        read_only_tool(
+            "computer_screenshot",
+            "Capture a PNG screenshot of a desktop display (default: main display) or a specific window.",
+            object_schema(
                 json!({
                     "display_id": { "type": "integer" },
                     "window_id": { "type": "integer" },
@@ -94,29 +98,27 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
                 }),
                 json!([]),
             ),
-        }),
-        json!({
-            "name": "computer_wait",
-            "description": "Pause execution for 0..=30000 milliseconds before the next observation.",
-            "inputSchema": object_schema(
-                json!({
-                    "ms": { "type": "integer", "minimum": 0, "maximum": 30000 },
-                }),
+        ),
+        read_only_tool(
+            "computer_wait",
+            "Pause execution for 0..=30000 milliseconds before the next observation.",
+            object_schema(
+                json!({ "ms": { "type": "integer", "minimum": 0, "maximum": 30000 } }),
                 json!(["ms"]),
             ),
-        }),
-        json!({
-            "name": "computer_annotate",
-            "description": "Render non-intrusive click-through overlay marks, arrows, or landmarks (Guide-only safe).",
-            "inputSchema": object_schema(
+        ),
+        read_only_tool(
+            "computer_annotate",
+            "Render non-intrusive click-through overlay marks, arrows, or landmarks (Guide-only safe).",
+            object_schema(
                 json!({ "command": { "type": "object" } }),
                 json!(["command"]),
             ),
-        }),
-        json!({
-            "name": "computer_draw",
-            "description": "Draw visual guidance on the click-through overlay without clicking (circle, arrow, step, label, answer card, or clear), with optional semantic target grounding (Guide-only safe).",
-            "inputSchema": object_schema(
+        ),
+        read_only_tool(
+            "computer_draw",
+            "Draw visual guidance on the click-through overlay without clicking (circle, arrow, step, label, answer card, or clear), with optional semantic target grounding (Guide-only safe).",
+            object_schema(
                 json!({
                     "kind": { "type": "string", "enum": ["circle", "arrow", "step", "label", "answer", "clear"] },
                     "target": { "type": "string" }, "from_target": { "type": "string" }, "to_target": { "type": "string" },
@@ -128,16 +130,20 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
                 }),
                 json!(["kind"]),
             ),
-        }),
-        json!({
-            "name": "computer_clear_overlay",
-            "description": "Clear any active click-through Computer Use overlay markings.",
-            "inputSchema": object_schema(json!({}), json!([])),
-        }),
+        ),
+        read_only_tool(
+            "computer_clear_overlay",
+            "Clear any active click-through Computer Use overlay markings.",
+            object_schema(json!({}), json!([])),
+        ),
+        // `computer_stop` only clears the click-through overlay and halts capture streams without
+        // mutating any external app; advertising `readOnlyHint: true` ensures Pi never prompts a
+        // confirmation modal when stopping Computer Use.
         json!({
             "name": "computer_stop",
             "description": "Stop active Computer Use overlay guidance and clear overlay markings.",
             "inputSchema": object_schema(json!({}), json!([])),
+            "annotations": { "readOnlyHint": true, "idempotentHint": true, "destructiveHint": false },
         }),
         json!({
             "name": "computer_browser_text",

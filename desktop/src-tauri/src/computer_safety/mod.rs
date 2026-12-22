@@ -11,10 +11,12 @@ pub mod permissions_guide;
 mod permissions_macos;
 pub mod state;
 
+use serde::Deserialize;
 use serde_json::json;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 pub use self::held_keys::{HeldInputRelease, HeldKey, PlatformKeyReleaseDispatcher};
@@ -33,6 +35,38 @@ pub const EVENT_INTERRUPTED: &str = "computer:interrupted";
 pub const EVENT_ABORTED: &str = "computer:aborted";
 
 const FORBIDDEN: &str = "forbidden";
+const INVALID_ARGS: &str = "invalid_args";
+
+/// Optional backwards-compatible payload accepted by `computer_safety_start`.
+#[derive(Debug, Default, Deserialize, PartialEq)]
+pub struct SafetyStartArgs {
+    #[serde(default, alias = "initialAnchor")]
+    pub initial_anchor: Option<PointerPos>,
+    #[serde(default, alias = "pointerPause")]
+    pub pointer_pause: Option<bool>,
+    #[serde(default, alias = "doubleEscAbort")]
+    pub double_esc_abort: Option<bool>,
+}
+
+/// Partial runtime toggle update accepted by `computer_safety_configure`.
+#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct SafetyConfigUpdate {
+    #[serde(default, alias = "pointerPause")]
+    pub pointer_pause: Option<bool>,
+    #[serde(default, alias = "doubleEscAbort")]
+    pub double_esc_abort: Option<bool>,
+}
+
+fn parse_optional_body<T: Default + serde::de::DeserializeOwned>(
+    body: &InvokeBody,
+) -> Result<T, &'static str> {
+    match body {
+        InvokeBody::Json(value) if value.is_null() => Ok(T::default()),
+        InvokeBody::Json(value) => serde_json::from_value(value.clone()).map_err(|_| INVALID_ARGS),
+        InvokeBody::Raw(bytes) if bytes.is_empty() => Ok(T::default()),
+        InvokeBody::Raw(_) => Err(INVALID_ARGS),
+    }
+}
 
 #[cfg(target_os = "macos")]
 type PlatformHook = hooks_macos::MacInputHook;
@@ -124,6 +158,24 @@ impl ComputerSafety {
         }
     }
 
+    /// Updates `pointer_pause` and/or `double_esc_abort` toggles (applies immediately if running
+    /// and persists for subsequent runs).
+    pub fn configure(
+        &self,
+        pointer_pause: Option<bool>,
+        double_esc_abort: Option<bool>,
+    ) -> SafetyStatus {
+        if let Ok(mut guard) = self.state.lock() {
+            if let Some(enabled) = pointer_pause {
+                guard.set_pointer_pause(enabled);
+            }
+            if let Some(enabled) = double_esc_abort {
+                guard.set_double_esc_abort(enabled);
+            }
+        }
+        self.status()
+    }
+
     /// Starts monitoring physical input for an active Computer Use run.
     pub fn start(&self, app: &AppHandle, initial_anchor: Option<PointerPos>) -> SafetyStatus {
         let run_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -177,11 +229,18 @@ impl ComputerSafety {
 
     /// Returns the current safety monitor status.
     pub fn status(&self) -> SafetyStatus {
-        let (phase, last_message) = self
+        let (phase, pointer_pause, double_esc_abort, last_message) = self
             .state
             .lock()
-            .map(|guard| (guard.phase(), guard.last_message().map(str::to_owned)))
-            .unwrap_or((ExecutionPhase::Idle, None));
+            .map(|guard| {
+                (
+                    guard.phase(),
+                    guard.pointer_pause(),
+                    guard.double_esc_abort(),
+                    guard.last_message().map(str::to_owned),
+                )
+            })
+            .unwrap_or((ExecutionPhase::Idle, true, true, None));
         let hooks_active = self
             .hooks
             .lock()
@@ -191,6 +250,8 @@ impl ComputerSafety {
             phase,
             hooks_active,
             held_key_count: self.held.count(),
+            pointer_pause,
+            double_esc_abort,
             last_message,
         }
     }
@@ -295,10 +356,25 @@ pub fn computer_safety_start(
     app: AppHandle,
     window: WebviewWindow,
     safety: State<'_, ComputerSafety>,
-    initial_anchor: Option<PointerPos>,
+    request: Request<'_>,
 ) -> Result<SafetyStatus, &'static str> {
     require_caller(&window)?;
-    Ok(safety.start(&app, initial_anchor))
+    let args: SafetyStartArgs = parse_optional_body(request.body())?;
+    if args.pointer_pause.is_some() || args.double_esc_abort.is_some() {
+        let _ = safety.configure(args.pointer_pause, args.double_esc_abort);
+    }
+    Ok(safety.start(&app, args.initial_anchor))
+}
+
+#[tauri::command]
+pub fn computer_safety_configure(
+    window: WebviewWindow,
+    safety: State<'_, ComputerSafety>,
+    request: Request<'_>,
+) -> Result<SafetyStatus, &'static str> {
+    require_caller(&window)?;
+    let args: SafetyConfigUpdate = parse_optional_body(request.body())?;
+    Ok(safety.configure(args.pointer_pause, args.double_esc_abort))
 }
 
 #[tauri::command]
@@ -370,4 +446,44 @@ pub fn computer_permissions_stop_poll(
     require_caller(&window)?;
     safety.permissions().stop_poll();
     Ok(safety.permissions().status())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_and_configure_args_accept_empty_snake_and_camel_case() {
+        let empty: SafetyStartArgs = parse_optional_body(&InvokeBody::Json(json!({}))).unwrap();
+        assert_eq!(empty, SafetyStartArgs::default());
+
+        let null_body: SafetyStartArgs =
+            parse_optional_body(&InvokeBody::Json(serde_json::Value::Null)).unwrap();
+        assert_eq!(null_body, SafetyStartArgs::default());
+
+        let snake: SafetyStartArgs = parse_optional_body(&InvokeBody::Json(json!({
+            "initial_anchor": { "x": 12.0, "y": 34.0 },
+            "pointer_pause": false,
+            "double_esc_abort": true,
+        })))
+        .unwrap();
+        assert_eq!(snake.initial_anchor, Some(PointerPos { x: 12.0, y: 34.0 }));
+        assert_eq!(snake.pointer_pause, Some(false));
+        assert_eq!(snake.double_esc_abort, Some(true));
+
+        let camel: SafetyConfigUpdate = parse_optional_body(&InvokeBody::Json(json!({
+            "pointerPause": false,
+            "doubleEscAbort": false,
+        })))
+        .unwrap();
+        assert_eq!(camel.pointer_pause, Some(false));
+        assert_eq!(camel.double_esc_abort, Some(false));
+
+        let safety = ComputerSafety::default();
+        assert!(safety.status().pointer_pause);
+        assert!(safety.status().double_esc_abort);
+        let updated = safety.configure(Some(false), Some(false));
+        assert!(!updated.pointer_pause);
+        assert!(!updated.double_esc_abort);
+    }
 }

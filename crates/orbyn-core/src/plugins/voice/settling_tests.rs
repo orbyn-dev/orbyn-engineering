@@ -229,4 +229,93 @@ fn voice_service_tts_speaks_only_when_enabled_and_stops_cleanly() {
 
     service.stop_tts();
     assert_eq!(fake_tts.stop_count(), 1);
+
+    // Runtime mute stops active playback and suppresses upcoming spoken replies until unmuted.
+    assert!(!service.is_tts_muted());
+    service.set_tts_muted(true);
+    assert!(service.is_tts_muted());
+    assert_eq!(fake_tts.stop_count(), 2);
+    service.speak_reply(&tts_on_cfg, "Suppressed while muted.");
+    assert_eq!(fake_tts.spoken_texts(), vec!["Build passed."]);
+
+    service.set_tts_muted(false);
+    assert!(!service.is_tts_muted());
+    service.speak_reply(&tts_on_cfg, "Resumed after unmute.");
+    assert_eq!(
+        fake_tts.spoken_texts(),
+        vec!["Build passed.", "Resumed after unmute."]
+    );
+}
+
+#[tokio::test]
+async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
+    use orbyn_voice::live::{FakeLiveTalkerBackend, LiveTalkerProvider as VoiceLiveProvider};
+
+    let dir = TempDir::new();
+    let fake_tts = Arc::new(orbyn_voice::tts::FakeTtsEngine::new());
+    let service = super::VoiceService::new_with_tts(&dir.path().join("data"), fake_tts.clone());
+    let (events_tx, _) = tokio::sync::broadcast::channel(16);
+    let (backend, _handle) = FakeLiveTalkerBackend::new(VoiceLiveProvider::GeminiLive);
+    let live = Arc::new(super::LiveTalkerController::new());
+    live.start_with_backend(
+        Box::new(backend),
+        orbyn_voice::live::LiveTalkerConfig::default(),
+        None,
+        None,
+        events_tx,
+        Arc::clone(&service.inner.tts),
+        true,
+    )
+    .await
+    .unwrap();
+
+    let cfg = VoiceConfig {
+        enabled: true,
+        tts_replies: true,
+        ..VoiceConfig::default()
+    };
+    let ev = |msg: &str| super::LiveAnnouncement::RunCompleted {
+        thread_id: "t1".into(),
+        run_id: "r1".into(),
+        summary: msg.into(),
+    };
+
+    // Muted: both LiveTalkerController::announce and direct wrapped TTS (used by LocalHybridBackend) stay silent.
+    service.set_tts_muted(true);
+    live.announce(
+        ev("Silent while muted"),
+        Some(&cfg),
+        &service.inner.tts,
+        &service.inner.tts_muted,
+        &service.inner.tts_generation,
+    );
+    service.inner.tts.speak("LocalHybrid muted", None).unwrap();
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    assert!(fake_tts.spoken_texts().is_empty());
+
+    // Unmuted: announcements and wrapped TTS speak normally.
+    service.set_tts_muted(false);
+    live.announce(
+        ev("Spoken after unmute"),
+        Some(&cfg),
+        &service.inner.tts,
+        &service.inner.tts_muted,
+        &service.inner.tts_generation,
+    );
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while fake_tts.spoken_texts().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("expected live announcement TTS after unmute");
+    assert!(
+        fake_tts
+            .spoken_texts()
+            .iter()
+            .any(|t| t.contains("Spoken after unmute"))
+    );
+    let _ = live.stop(&service.inner.tts).await;
 }

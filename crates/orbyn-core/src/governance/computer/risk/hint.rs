@@ -222,8 +222,10 @@ pub(in super::super) async fn resolve_element_label_hint(
     prefer_sidecar: bool,
 ) -> Option<String> {
     let command = action.action.strip_prefix("desktop.")?;
-    if !matches!(command, "pointer" | "ax-action")
-        || (prefer_sidecar && desktop::is_known(command))
+    if !matches!(
+        command,
+        "pointer" | "ax-action" | "type" | "set-value" | "key" | "press"
+    ) || (prefer_sidecar && desktop::is_known(command))
         || resolved_target.is_some_and(is_protected_resolved_target)
     {
         return None;
@@ -233,6 +235,7 @@ pub(in super::super) async fn resolve_element_label_hint(
     enum Lookup<'a> {
         SnapshotElement(&'a str, &'a str),
         Semantic(&'a str),
+        Focused,
     }
     let lookup = match command {
         "pointer" => {
@@ -253,26 +256,29 @@ pub(in super::super) async fn resolve_element_label_hint(
                 _ => Lookup::Semantic(opt_str(&action.args, "target")?),
             }
         }
+        "type" | "set-value" | "key" | "press" => Lookup::Focused,
         _ => return None,
     };
 
     let window_id = match resolved_target.and_then(|rt| rt.window_id) {
-        Some(wid) => wid,
-        None => {
-            let wid = native::resolve_window_id(driver, &action.target, &action.args)
-                .await
-                .ok()?;
-            let win_rt = native::resolve_window_target(driver, wid).await.ok()?;
-            if let Some(marker) = protected_window_marker(&win_rt) {
-                return Some(marker);
+        Some(wid) => Some(wid),
+        None => match native::resolve_window_id(driver, &action.target, &action.args).await {
+            Ok(wid) => {
+                let win_rt = native::resolve_window_target(driver, wid).await.ok()?;
+                if let Some(marker) = protected_window_marker(&win_rt) {
+                    return Some(marker);
+                }
+                Some(wid)
             }
-            wid
-        }
+            Err(_) if matches!(lookup, Lookup::Focused) => None,
+            Err(_) => return None,
+        },
     };
 
     match lookup {
-        Lookup::SnapshotElement(sid, eid) => snapshots.lookup_label(window_id, sid, eid),
+        Lookup::SnapshotElement(sid, eid) => snapshots.lookup_label(window_id?, sid, eid),
         Lookup::Semantic(semantic) => {
+            let window_id = window_id?;
             if let Some(cached) = snapshots.lookup_semantic_label(window_id, semantic) {
                 return Some(cached);
             }
@@ -286,5 +292,11 @@ pub(in super::super) async fn resolve_element_label_hint(
             snapshots.insert(obs.snapshot);
             label
         }
+        Lookup::Focused => driver
+            .focused_element(window_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|el| best_label_from_ax_element(&el)),
     }
 }

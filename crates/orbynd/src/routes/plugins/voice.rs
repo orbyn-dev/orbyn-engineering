@@ -81,9 +81,31 @@ pub(super) async fn voice_stop(
     Ok(Json(state.core.stop_voice_with_options_async(req).await))
 }
 
-pub(super) async fn voice_tts_stop(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    state.core.stop_voice_tts();
-    Ok(Json(serde_json::json!({ "stopped": true })))
+#[derive(Default, serde::Deserialize)]
+struct VoiceTtsStopRequest {
+    #[serde(default)]
+    muted: Option<bool>,
+}
+
+pub(super) async fn voice_tts_stop(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> ApiResult<impl IntoResponse> {
+    let req: VoiceTtsStopRequest = if body.iter().all(u8::is_ascii_whitespace) {
+        VoiceTtsStopRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|err| CoreError::Invalid(format!("Invalid voice TTS stop request: {err}")))?
+    };
+    match req.muted {
+        Some(true) => state.core.set_voice_tts_muted(true),
+        Some(false) => state.core.set_voice_tts_muted(false),
+        None => state.core.stop_voice_tts(),
+    }
+    Ok(Json(serde_json::json!({
+        "stopped": req.muted != Some(false),
+        "muted": state.core.is_voice_tts_muted(),
+    })))
 }
 
 pub(super) async fn voice_live_status(
@@ -162,15 +184,69 @@ async fn voice_tts_stop_returns_stopped_true() {
     .unwrap();
     let access = Arc::new(crate::Access::new("token", vec![], None));
     let state = AppState::new(Arc::new(core), access, false, None);
-    let response = voice_tts_stop(State(state)).await.into_response();
+    let response = voice_tts_stop(State(state.clone()), Bytes::new())
+        .await
+        .into_response();
     assert_eq!(response.status(), StatusCode::OK);
     let body = axum::body::to_bytes(response.into_body(), 4096)
         .await
         .unwrap();
-    assert_eq!(
-        serde_json::from_slice::<Value>(&body).unwrap()["stopped"],
-        true
-    );
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["stopped"], true);
+    assert_eq!(payload["muted"], false);
+
+    let muted_res = voice_tts_stop(
+        State(state.clone()),
+        Bytes::from_static(br#"{"muted":true}"#),
+    )
+    .await
+    .into_response();
+    assert_eq!(muted_res.status(), StatusCode::OK);
+    let muted_payload: Value = serde_json::from_slice(
+        &axum::body::to_bytes(muted_res.into_body(), 4096)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(muted_payload["stopped"], true);
+    assert_eq!(muted_payload["muted"], true);
+    assert!(state.core.is_voice_tts_muted());
+
+    let unmuted_res = voice_tts_stop(
+        State(state.clone()),
+        Bytes::from_static(br#"{"muted":false}"#),
+    )
+    .await
+    .into_response();
+    assert_eq!(unmuted_res.status(), StatusCode::OK);
+    let unmuted_payload: Value = serde_json::from_slice(
+        &axum::body::to_bytes(unmuted_res.into_body(), 4096)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(unmuted_payload["stopped"], false);
+    assert_eq!(unmuted_payload["muted"], false);
+    assert!(!state.core.is_voice_tts_muted());
+
+    // Whitespace-only body and empty JSON object `{}` preserve stop-only semantics without muting.
+    for empty_like in [Bytes::from_static(b"   \n\t "), Bytes::from_static(b"{}")] {
+        let res = voice_tts_stop(State(state.clone()), empty_like)
+            .await
+            .into_response();
+        assert_eq!(res.status(), StatusCode::OK);
+        let p: Value =
+            serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 4096).await.unwrap())
+                .unwrap();
+        assert_eq!(p["stopped"], true);
+        assert_eq!(p["muted"], false);
+    }
+
+    // Invalid JSON body fails cleanly with 400 Bad Request.
+    let bad = voice_tts_stop(State(state), Bytes::from_static(b"{not-json"))
+        .await
+        .into_response();
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
 }
 
 #[cfg(test)]

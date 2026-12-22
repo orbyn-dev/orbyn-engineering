@@ -39,6 +39,7 @@ fn main() {
         "computer_overlay_set_mode",
         "computer_overlay_state",
         "computer_safety_start",
+        "computer_safety_configure",
         "computer_safety_stop",
         "computer_safety_status",
         "computer_safety_panic_stop",

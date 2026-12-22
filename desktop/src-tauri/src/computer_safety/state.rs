@@ -64,12 +64,20 @@ impl PointerPos {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Serializable status returned by `computer_safety_status` and lifecycle commands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SafetyStatus {
     pub phase: ExecutionPhase,
     pub hooks_active: bool,
     pub held_key_count: usize,
+    #[serde(default = "default_true")]
+    pub pointer_pause: bool,
+    #[serde(default = "default_true")]
+    pub double_esc_abort: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_message: Option<String>,
 }
@@ -80,6 +88,8 @@ pub struct PhysicalInputMonitorState {
     phase: ExecutionPhase,
     anchor: Option<PointerPos>,
     last_esc_ms: Option<u64>,
+    pointer_pause: bool,
+    double_esc_abort: bool,
     pause_on_external_key: bool,
     synthetic_pointers: VecDeque<(PointerPos, u64)>,
     synthetic_keys: VecDeque<(u16, u64)>,
@@ -98,6 +108,8 @@ impl PhysicalInputMonitorState {
             phase: ExecutionPhase::Idle,
             anchor: None,
             last_esc_ms: None,
+            pointer_pause: true,
+            double_esc_abort: true,
             pause_on_external_key: true,
             synthetic_pointers: VecDeque::new(),
             synthetic_keys: VecDeque::new(),
@@ -111,6 +123,25 @@ impl PhysicalInputMonitorState {
 
     pub fn last_message(&self) -> Option<&str> {
         self.last_message.as_deref()
+    }
+
+    pub fn pointer_pause(&self) -> bool {
+        self.pointer_pause
+    }
+
+    pub fn double_esc_abort(&self) -> bool {
+        self.double_esc_abort
+    }
+
+    pub fn set_pointer_pause(&mut self, enabled: bool) {
+        self.pointer_pause = enabled;
+    }
+
+    pub fn set_double_esc_abort(&mut self, enabled: bool) {
+        self.double_esc_abort = enabled;
+        if !enabled {
+            self.last_esc_ms = None;
+        }
     }
 
     #[allow(dead_code)] // Integration API configured by the Computer Use driver.
@@ -198,6 +229,10 @@ impl PhysicalInputMonitorState {
             self.anchor = Some(pos);
             return None;
         }
+        if !self.pointer_pause {
+            self.anchor = Some(pos);
+            return None;
+        }
         let Some(anchor) = self.anchor else {
             self.anchor = Some(pos);
             return None;
@@ -220,15 +255,19 @@ impl PhysicalInputMonitorState {
         ) {
             return None;
         }
-        if let Some(prev) = self.last_esc_ms
-            && at_ms.saturating_sub(prev) <= DOUBLE_ESC_WINDOW_MS
-        {
-            self.phase = ExecutionPhase::Aborted;
+        if self.double_esc_abort {
+            if let Some(prev) = self.last_esc_ms
+                && at_ms.saturating_sub(prev) <= DOUBLE_ESC_WINDOW_MS
+            {
+                self.phase = ExecutionPhase::Aborted;
+                self.last_esc_ms = None;
+                self.last_message = Some("Aborted".to_owned());
+                return Some(SafetyEvent::Aborted);
+            }
+            self.last_esc_ms = Some(at_ms);
+        } else {
             self.last_esc_ms = None;
-            self.last_message = Some("Aborted".to_owned());
-            return Some(SafetyEvent::Aborted);
         }
-        self.last_esc_ms = Some(at_ms);
         Some(SafetyEvent::Interrupted)
     }
 
@@ -432,5 +471,62 @@ mod tests {
             state.on_pointer_move(PointerPos { x: 630.0, y: 400.0 }, 110),
             Some(SafetyEvent::PausedByHuman { .. })
         ));
+    }
+
+    #[test]
+    fn pointer_pause_toggle_controls_pointer_takeover_and_re_anchors_cleanly() {
+        let mut state = PhysicalInputMonitorState::new();
+        assert!(state.pointer_pause());
+        state.set_pointer_pause(false);
+        assert!(!state.pointer_pause());
+
+        state.start(Some(PointerPos { x: 10.0, y: 10.0 }));
+        assert_eq!(
+            state.on_pointer_move(PointerPos { x: 500.0, y: 400.0 }, 100),
+            None
+        );
+        assert_eq!(state.phase(), ExecutionPhase::Running);
+
+        // Re-enabling pointer_pause uses the updated cursor anchor rather than falsely tripping.
+        state.set_pointer_pause(true);
+        assert_eq!(
+            state.on_pointer_move(PointerPos { x: 505.0, y: 405.0 }, 110),
+            None
+        );
+        assert!(matches!(
+            state.on_pointer_move(PointerPos { x: 540.0, y: 400.0 }, 120),
+            Some(SafetyEvent::PausedByHuman { .. })
+        ));
+    }
+
+    #[test]
+    fn double_esc_abort_toggle_controls_panic_abort() {
+        let mut state = PhysicalInputMonitorState::new();
+        assert!(state.double_esc_abort());
+        state.set_double_esc_abort(false);
+        assert!(!state.double_esc_abort());
+
+        state.start(None);
+        assert_eq!(
+            state.on_key_press(53, true, 1_000),
+            Some(SafetyEvent::Interrupted)
+        );
+        assert_eq!(
+            state.on_key_press(53, true, 1_200),
+            Some(SafetyEvent::Interrupted)
+        );
+        assert_eq!(state.phase(), ExecutionPhase::Running);
+
+        // Re-enabling double_esc_abort starts fresh (previous Esc press was not latched).
+        state.set_double_esc_abort(true);
+        assert_eq!(
+            state.on_key_press(53, true, 1_300),
+            Some(SafetyEvent::Interrupted)
+        );
+        assert_eq!(
+            state.on_key_press(53, true, 1_500),
+            Some(SafetyEvent::Aborted)
+        );
+        assert_eq!(state.phase(), ExecutionPhase::Aborted);
     }
 }

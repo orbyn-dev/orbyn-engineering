@@ -18,11 +18,12 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use crate::DesktopDriver;
+use crate::normalize::make_snapshot_id;
 use crate::stream::{CapturedFrame, StreamConfig};
 use crate::types::{
-    AxAction, ComputerError, KeyAction, NativeApp, NativeDisplay, NativeWindow, ObserveOptions,
-    PasteOptions, PasteResult, PermissionDiagnostics, PointerAction, WindowObservation,
-    WindowScreenshot,
+    AxAction, AxElement, AxTreeSnapshot, ComputerError, KeyAction, NativeApp, NativeDisplay,
+    NativeWindow, ObserveOptions, PasteOptions, PasteResult, PermissionDiagnostics, PointerAction,
+    WindowObservation, WindowScreenshot,
 };
 
 #[derive(Debug, Clone)]
@@ -89,8 +90,20 @@ impl DesktopDriver for MacOsDriver {
         let cache = Arc::clone(&self.cache);
         run_blocking(move || {
             let window = apps::find_window_by_id(window_id)?;
-            let (snapshot, paths) =
-                ax::observe_ax_tree(&window, options.max_elements, options.max_depth)?;
+            let (snapshot, paths) = if options.max_elements == 0 {
+                (
+                    AxTreeSnapshot {
+                        snapshot_id: make_snapshot_id(),
+                        window_id: window.id,
+                        elements: Vec::new(),
+                        truncated: false,
+                        max_depth_reached: 0,
+                    },
+                    HashMap::new(),
+                )
+            } else {
+                ax::observe_ax_tree(&window, options.max_elements, options.max_depth)?
+            };
 
             let captured = if options.include_screenshot || options.include_ocr {
                 Some(capture::capture_window_png(window_id)?)
@@ -114,17 +127,19 @@ impl DesktopDriver for MacOsDriver {
                 None
             };
 
-            let mut guard = cache
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.by_window.insert(
-                window_id,
-                SnapshotEntry {
-                    snapshot_id: snapshot.snapshot_id.clone(),
-                    pid: window.pid,
-                    paths,
-                },
-            );
+            if options.max_elements > 0 {
+                let mut guard = cache
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.by_window.insert(
+                    window_id,
+                    SnapshotEntry {
+                        snapshot_id: snapshot.snapshot_id.clone(),
+                        pid: window.pid,
+                        paths,
+                    },
+                );
+            }
 
             Ok(WindowObservation {
                 window,
@@ -177,6 +192,7 @@ impl DesktopDriver for MacOsDriver {
 
     async fn pointer(&self, window_id: u64, action: PointerAction) -> Result<(), ComputerError> {
         run_blocking(move || {
+            input::require_accessibility_permission()?;
             let window = apps::find_window_by_id(window_id)?;
             input::activate_window(&window)?;
             input::perform_pointer(&window, &action)
@@ -186,6 +202,7 @@ impl DesktopDriver for MacOsDriver {
 
     async fn key(&self, window_id: u64, action: KeyAction) -> Result<(), ComputerError> {
         run_blocking(move || {
+            input::require_accessibility_permission()?;
             let window = apps::find_window_by_id(window_id)?;
             input::activate_window(&window)?;
             input::perform_key(&action)
@@ -201,6 +218,7 @@ impl DesktopDriver for MacOsDriver {
     ) -> Result<PasteResult, ComputerError> {
         let text = text.to_string();
         run_blocking(move || {
+            input::require_accessibility_permission()?;
             let window = apps::find_window_by_id(window_id)?;
             input::activate_window(&window)?;
             paste::safe_paste(&window, &text, &options)
@@ -230,6 +248,24 @@ impl DesktopDriver for MacOsDriver {
         display_id: Option<u32>,
     ) -> Result<WindowScreenshot, ComputerError> {
         run_blocking(move || capture::capture_display_png(display_id)).await
+    }
+
+    async fn capture_window(&self, window_id: u64) -> Result<WindowScreenshot, ComputerError> {
+        run_blocking(move || capture::capture_window_png(window_id)).await
+    }
+
+    async fn focused_element(
+        &self,
+        window_id: Option<u64>,
+    ) -> Result<Option<AxElement>, ComputerError> {
+        run_blocking(move || {
+            let pid = match window_id {
+                Some(wid) => Some(apps::find_window_by_id(wid)?.pid),
+                None => None,
+            };
+            ax::focused_element_metadata(pid)
+        })
+        .await
     }
 
     async fn stream_start(

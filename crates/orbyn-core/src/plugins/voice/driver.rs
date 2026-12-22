@@ -1,13 +1,55 @@
 //! Background session driver bridging blocking capture/ASR loops to async SSE broadcasts.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use orbyn_voice::audio::{AudioSource, CpalAudioSource};
+use orbyn_voice::tts::TtsEngine;
 use orbyn_voice::{VadState, VoiceEvent};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::{TranscriptRouteFn, VoiceServiceInner, VoiceStartRequest, VoiceStreamEvent};
+
+/// Wrapper around [`TtsEngine`] that honors runtime `tts_muted` across `VoiceService`,
+/// `LiveTalkerController`, and `LocalHybridBackend`, and bumps `tts_generation` on `stop()`.
+pub(super) struct MuteAwareTts {
+    inner: Arc<dyn TtsEngine>,
+    muted: Arc<AtomicBool>,
+    generation: Arc<AtomicU64>,
+}
+
+impl MuteAwareTts {
+    pub(super) fn new(
+        inner: Arc<dyn TtsEngine>,
+        muted: Arc<AtomicBool>,
+        generation: Arc<AtomicU64>,
+    ) -> Self {
+        Self {
+            inner,
+            muted,
+            generation,
+        }
+    }
+}
+
+impl TtsEngine for MuteAwareTts {
+    fn is_available(&self) -> bool {
+        self.inner.is_available()
+    }
+
+    fn speak(&self, text: &str, locale: Option<&str>) -> orbyn_voice::VoiceResult<()> {
+        if self.muted.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        self.inner.speak(text, locale)
+    }
+
+    fn stop(&self) -> orbyn_voice::VoiceResult<()> {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        self.inner.stop()
+    }
+}
 
 fn is_active_session(inner: &VoiceServiceInner, session_id: &str) -> bool {
     let state = inner
@@ -326,6 +368,7 @@ pub(crate) fn maybe_speak_completed_run(
 
     if state == orbyn_contracts::RunState::Completed
         && cfg.tts_replies
+        && !core.voice.is_tts_muted()
         && let Ok(Some(reply_text)) = core.store.run_assistant_reply(&run.thread_id, &run.id)
     {
         core.voice.speak_reply(&cfg, &reply_text);
@@ -350,4 +393,49 @@ fn is_background_thread(core: &crate::app::Core, thread_id: &str) -> bool {
         return true;
     }
     false
+}
+
+pub(super) fn pipeline_engine(
+    engine: orbyn_contracts::VoiceEngineKind,
+) -> orbyn_voice::VoiceEngineKind {
+    match engine {
+        orbyn_contracts::VoiceEngineKind::BuiltinSherpa => {
+            orbyn_voice::VoiceEngineKind::BuiltinSherpa
+        }
+        orbyn_contracts::VoiceEngineKind::OsNative => orbyn_voice::VoiceEngineKind::OsNative,
+    }
+}
+
+pub(super) fn contract_engine(
+    engine: orbyn_voice::VoiceEngineKind,
+) -> orbyn_contracts::VoiceEngineKind {
+    match engine {
+        orbyn_voice::VoiceEngineKind::BuiltinSherpa | orbyn_voice::VoiceEngineKind::Fake => {
+            orbyn_contracts::VoiceEngineKind::BuiltinSherpa
+        }
+        orbyn_voice::VoiceEngineKind::OsNative => orbyn_contracts::VoiceEngineKind::OsNative,
+    }
+}
+
+pub(super) fn to_pipeline_config(
+    config: &orbyn_contracts::VoiceConfig,
+    locale: Option<&str>,
+    continuous_override: Option<bool>,
+    models_dir: &std::path::Path,
+) -> orbyn_voice::VoiceConfig {
+    let mut pipeline = orbyn_voice::VoiceConfig {
+        enabled: config.enabled,
+        engine: pipeline_engine(config.engine),
+        hotkey: config.hotkey.clone(),
+        floating_pill: config.floating_pill,
+        tts_replies: config.tts_replies,
+        continuous: continuous_override
+            .unwrap_or(config.mode == orbyn_contracts::VoiceInputMode::Continuous),
+        model_dir: Some(models_dir.to_path_buf()),
+        ..orbyn_voice::VoiceConfig::default()
+    };
+    if let Some(loc) = locale.map(str::trim).filter(|value| !value.is_empty()) {
+        pipeline.locale = loc.to_owned();
+    }
+    pipeline
 }

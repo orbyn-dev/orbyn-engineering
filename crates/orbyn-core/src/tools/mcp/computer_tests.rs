@@ -76,7 +76,7 @@ fn sample_driver() -> Arc<FakeDesktopDriver> {
                 value: Some("super-secret-value".into()),
                 bounds: Some(NormalizedRect::new(100.0, 120.0, 250.0, 36.0)),
                 enabled: true,
-                focused: true,
+                focused: false,
                 is_secure: false,
                 actions: vec!["AXSetValue".into()],
                 depth: 1,

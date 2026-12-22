@@ -1,5 +1,6 @@
 //! Full-duplex Live Talker controller, event loop, and [`VoiceService`]/[`Core`] integration.
 
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use orbyn_contracts::{ComputerMode, LiveTalkerProvider as ContractLiveProvider, VoiceConfig};
@@ -294,6 +295,8 @@ impl LiveTalkerController {
         event: LiveAnnouncement,
         voice_cfg: Option<&VoiceConfig>,
         tts: &Arc<dyn TtsEngine>,
+        tts_muted: &Arc<AtomicBool>,
+        tts_generation: &Arc<AtomicU64>,
     ) {
         let spoken = event.format_spoken();
         let (backend, provider) = {
@@ -309,26 +312,34 @@ impl LiveTalkerController {
         };
 
         let speak_external_tts = provider != ContractLiveProvider::LocalHybrid
+            && !tts_muted.load(Ordering::Acquire)
             && voice_cfg.is_some_and(|cfg| cfg.enabled && cfg.tts_replies);
         let tts = Arc::clone(tts);
+        let muted = Arc::clone(tts_muted);
+        let gen_counter = Arc::clone(tts_generation);
+        let expected_gen = gen_counter.load(Ordering::Acquire);
 
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             if let Some(backend) = backend {
                 let text = spoken.clone();
                 handle.spawn(async move {
                     let locked = backend.lock().await;
-                    if let Err(err) = locked.send_text(&text).await {
-                        tracing::debug!(%err, "failed to inject live talker announcement");
-                    }
+                    let _ = locked.send_text(&text).await;
                 });
             }
             if speak_external_tts {
-                let text = spoken;
                 handle.spawn_blocking(move || {
-                    let _ = tts.speak(&text, None);
+                    if !muted.load(Ordering::Acquire)
+                        && gen_counter.load(Ordering::Acquire) == expected_gen
+                    {
+                        let _ = tts.speak(&spoken, None);
+                    }
                 });
             }
-        } else if speak_external_tts {
+        } else if speak_external_tts
+            && !muted.load(Ordering::Acquire)
+            && gen_counter.load(Ordering::Acquire) == expected_gen
+        {
             let _ = tts.speak(&spoken, None);
         }
     }
@@ -465,10 +476,11 @@ impl VoiceService {
         self.inner.live.deactivate_now(&self.inner.tts);
     }
 
-    /// Injects a proactive completion, failure, or pending-approval update into the active
-    /// Live Talker session (no-op when no Live Talker session is active).
+    /// Injects a proactive completion, failure, or pending-approval update into the active Live Talker session.
     pub fn announce_live_event(&self, config: Option<&VoiceConfig>, event: LiveAnnouncement) {
-        self.inner.live.announce(event, config, &self.inner.tts);
+        let i = &self.inner;
+        i.live
+            .announce(event, config, &i.tts, &i.tts_muted, &i.tts_generation);
     }
 }
 
@@ -575,16 +587,11 @@ impl Core {
     }
 
     fn live_provider_key_configured(&self, provider: ContractLiveProvider) -> bool {
-        match provider {
-            ContractLiveProvider::LocalHybrid => true,
-            ContractLiveProvider::GeminiLive => self
-                .credentials
-                .voice_live_key_saved("gemini_live")
-                .unwrap_or(false),
-            ContractLiveProvider::OpenAiRealtime => self
-                .credentials
-                .voice_live_key_saved("openai_realtime")
-                .unwrap_or(false),
-        }
+        let key = match provider {
+            ContractLiveProvider::LocalHybrid => return true,
+            ContractLiveProvider::GeminiLive => "gemini_live",
+            ContractLiveProvider::OpenAiRealtime => "openai_realtime",
+        };
+        self.credentials.voice_live_key_saved(key).unwrap_or(false)
     }
 }

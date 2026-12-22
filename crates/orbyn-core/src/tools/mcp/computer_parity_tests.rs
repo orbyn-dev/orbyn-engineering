@@ -433,3 +433,60 @@ async fn computer_find_and_semantic_target_dispatch_for_pointer_and_ax_action() 
     let blocked_find = call_tool(&w, "computer_find", json!({ "target": "Unlock button" })).await;
     assert_eq!(blocked_find["result"]["isError"], true, "{blocked_find}");
 }
+
+#[test]
+fn read_only_computer_tools_declare_mcp_read_only_hint_annotation() {
+    let cfg = ComputerUseConfig {
+        enabled: true,
+        mode: ComputerMode::Controlled,
+        ..Default::default()
+    };
+    let specs = computer_tool_specs(&cfg);
+    let find_spec = |name: &str| {
+        specs
+            .iter()
+            .find(|s| s["name"] == name)
+            .unwrap_or_else(|| panic!("missing spec {name}"))
+    };
+    for ro in [
+        "computer_list_apps",
+        "computer_list_windows",
+        "computer_list_displays",
+        "computer_observe_window",
+        "computer_screenshot",
+        "computer_find",
+        "computer_wait",
+        "computer_annotate",
+        "computer_draw",
+        "computer_clear_overlay",
+        "computer_stop",
+    ] {
+        assert_eq!(
+            find_spec(ro)["annotations"]["readOnlyHint"],
+            json!(true),
+            "{ro} must advertise readOnlyHint: true"
+        );
+    }
+    assert_eq!(
+        find_spec("computer_stop")["annotations"]["idempotentHint"],
+        json!(true)
+    );
+    assert_eq!(
+        find_spec("computer_stop")["annotations"]["destructiveHint"],
+        json!(false)
+    );
+    for mutating in [
+        "computer_ax_action",
+        "computer_pointer",
+        "computer_launch",
+        "computer_key",
+        "computer_type",
+        "computer_paste",
+        "computer_desktop",
+    ] {
+        assert!(
+            find_spec(mutating)["annotations"]["readOnlyHint"] != json!(true),
+            "{mutating} must not advertise readOnlyHint: true"
+        );
+    }
+}

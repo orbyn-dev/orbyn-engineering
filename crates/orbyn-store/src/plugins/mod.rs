@@ -373,15 +373,24 @@ impl Store {
         }
         let decision_wire = wire_name(req.decision)?;
         let updated_at = now();
-        self.commit(|tx, _| {
+        let saved = self.commit(|tx, _| {
             tx.execute(
                 "INSERT INTO computer_app_grants
                     (app_id, bundle_or_aumid, display_name, icon_data_url, decision, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(app_id) DO UPDATE SET
                      bundle_or_aumid = excluded.bundle_or_aumid,
-                     display_name = excluded.display_name,
-                     icon_data_url = excluded.icon_data_url,
+                     display_name = CASE
+                         WHEN lower(excluded.display_name) = lower(excluded.bundle_or_aumid)
+                              AND lower(computer_app_grants.display_name) <> lower(computer_app_grants.bundle_or_aumid)
+                         THEN computer_app_grants.display_name
+                         WHEN lower(excluded.display_name) = lower(excluded.app_id)
+                              AND lower(computer_app_grants.display_name) <> lower(computer_app_grants.app_id)
+                              AND lower(computer_app_grants.display_name) <> lower(computer_app_grants.bundle_or_aumid)
+                         THEN computer_app_grants.display_name
+                         ELSE excluded.display_name
+                     END,
+                     icon_data_url = COALESCE(excluded.icon_data_url, computer_app_grants.icon_data_url),
                      decision = excluded.decision,
                      updated_at = excluded.updated_at",
                 params![
@@ -392,6 +401,12 @@ impl Store {
                     decision_wire,
                     updated_at,
                 ],
+            )?;
+            let row = tx.query_row(
+                "SELECT app_id, bundle_or_aumid, display_name, icon_data_url, decision, updated_at
+                 FROM computer_app_grants WHERE app_id = ?1",
+                [app_id],
+                computer_app_grant_row,
             )?;
             insert_audit(
                 tx,
@@ -410,16 +425,9 @@ impl Store {
                     }),
                 },
             )?;
-            Ok(())
+            Ok(row)
         })?;
-        Ok(AppConsentGrant {
-            app_id: app_id.to_owned(),
-            bundle_or_aumid: bundle_or_aumid.to_owned(),
-            display_name: display_name.to_owned(),
-            icon_data_url: req.icon_data_url.clone(),
-            decision: req.decision,
-            updated_at,
-        })
+        Ok(saved)
     }
 
     /// Deletes one `allow_once` grant by exact primary key `app_id`, returning whether it existed.

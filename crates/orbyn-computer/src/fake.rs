@@ -233,6 +233,22 @@ impl DesktopDriver for FakeDesktopDriver {
             .ok_or(ComputerError::WindowNotFound(window_id))
     }
 
+    async fn focused_element(
+        &self,
+        window_id: Option<u64>,
+    ) -> Result<Option<AxElement>, ComputerError> {
+        let state = self.lock();
+        let wid = window_id.or_else(|| state.windows.iter().find(|w| w.is_focused).map(|w| w.id));
+        let el = wid.and_then(|id| state.window_elements.get(&id)?.iter().find(|e| e.focused));
+        Ok(el.cloned().map(|mut el| {
+            el.is_secure = el.is_secure
+                || is_secure_role(&el.role)
+                || el.subrole.as_deref().is_some_and(is_secure_role);
+            el.value = None;
+            el
+        }))
+    }
+
     async fn observe_window(
         &self,
         window_id: u64,

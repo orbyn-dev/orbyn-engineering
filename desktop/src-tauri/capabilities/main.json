@@ -36,6 +36,7 @@
     "allow-computer-overlay-set-mode",
     "allow-computer-overlay-state",
     "allow-computer-safety-start",
+    "allow-computer-safety-configure",
     "allow-computer-safety-stop",
     "allow-computer-safety-status",
     "allow-computer-safety-panic-stop",

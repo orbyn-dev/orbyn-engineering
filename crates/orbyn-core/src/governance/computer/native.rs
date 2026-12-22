@@ -4,9 +4,7 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use orbyn_computer::{
-    ComputerError, DesktopDriver, NativeApp, NativeWindow, ObserveOptions, PasteOptions,
-};
+use orbyn_computer::{ComputerError, DesktopDriver, NativeApp, NativeWindow, PasteOptions};
 use serde_json::{Value, json};
 
 use super::ResolvedTarget;
@@ -319,21 +317,7 @@ pub async fn perform_native(
                 || resolve_app_id(target, args).is_some()
             {
                 let window_id = resolve_window_id(driver, target, args).await?;
-                let obs = driver
-                    .observe_window(
-                        window_id,
-                        ObserveOptions {
-                            max_elements: 0,
-                            max_depth: 0,
-                            include_screenshot: true,
-                            include_ocr: false,
-                        },
-                    )
-                    .await
-                    .map_err(map_error)?;
-                obs.screenshot.ok_or_else(|| {
-                    CoreError::Computer(format!("No screenshot captured for window {window_id}."))
-                })?
+                driver.capture_window(window_id).await.map_err(map_error)?
             } else {
                 let display_id = opt_u64(args, "display_id")?
                     .map(|id| {
