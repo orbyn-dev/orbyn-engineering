@@ -110,8 +110,8 @@ pub(super) fn resolve_desktop_action(
     })
 }
 
-/// Pins the `window_id` resolved before policy checks onto the native command so
-/// `perform_native` observes/acts on the exact window that passed Layer 3 & Layer 4.
+/// Pins the `window_id` resolved before policy checks onto the native or draw command so
+/// execution observes/acts on the exact window that passed Layer 3 & Layer 4.
 pub(super) fn pin_resolved_window_id(
     resolved: &mut ResolvedAction,
     resolved_target: Option<&ResolvedTarget>,
@@ -119,17 +119,27 @@ pub(super) fn pin_resolved_window_id(
     let Some(window_id) = resolved_target.and_then(|rt| rt.window_id) else {
         return;
     };
-    let ComputerCommand::NativeDesktop { target, args, .. } = &mut resolved.command else {
-        return;
-    };
-    if args.get("window_id").is_some_and(|v| !v.is_null()) {
-        return;
-    }
-    if target.trim().is_empty() {
-        *target = window_id.to_string();
-    }
-    if let Some(obj) = args.as_object_mut() {
-        obj.insert("window_id".into(), json!(window_id));
+    match &mut resolved.command {
+        ComputerCommand::NativeDesktop { target, args, .. } => {
+            if args.get("window_id").is_some_and(|v| !v.is_null()) {
+                return;
+            }
+            if target.trim().is_empty() {
+                *target = window_id.to_string();
+            }
+            if let Some(obj) = args.as_object_mut() {
+                obj.insert("window_id".into(), json!(window_id));
+            }
+        }
+        ComputerCommand::DesktopOverlay { command, payload } if command == "overlay.draw" => {
+            if payload.get("window_id").is_some_and(|v| !v.is_null()) {
+                return;
+            }
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert("window_id".into(), json!(window_id));
+            }
+        }
+        _ => {}
     }
 }
 

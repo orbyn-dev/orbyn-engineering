@@ -15,6 +15,7 @@ const GUIDE_ONLY_TOOLS: &[&str] = &[
     "computer_screenshot",
     "computer_wait",
     "computer_annotate",
+    "computer_draw",
     "computer_clear_overlay",
     "computer_stop",
     "computer_browser_text",
@@ -110,6 +111,22 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
             "inputSchema": object_schema(
                 json!({ "command": { "type": "object" } }),
                 json!(["command"]),
+            ),
+        }),
+        json!({
+            "name": "computer_draw",
+            "description": "Draw visual guidance on the click-through overlay without clicking (circle, arrow, step, label, answer card, or clear), with optional semantic target grounding (Guide-only safe).",
+            "inputSchema": object_schema(
+                json!({
+                    "kind": { "type": "string", "enum": ["circle", "arrow", "step", "label", "answer", "clear"] },
+                    "target": { "type": "string" }, "from_target": { "type": "string" }, "to_target": { "type": "string" },
+                    "app_id": { "type": "string" }, "window_id": { "type": "integer" },
+                    "x": { "type": "number" }, "y": { "type": "number" }, "width": { "type": "number" }, "height": { "type": "number" }, "radius": { "type": "number" },
+                    "from_x": { "type": "number" }, "from_y": { "type": "number" }, "to_x": { "type": "number" }, "to_y": { "type": "number" },
+                    "step_number": { "type": "integer" }, "steps": { "type": "array", "items": { "type": "object" } },
+                    "label": { "type": "string" }, "title": { "type": "string" }, "body": { "type": "string" }, "text": { "type": "string" },
+                }),
+                json!(["kind"]),
             ),
         }),
         json!({
@@ -374,6 +391,13 @@ pub(super) fn computer_action(tool: &str, args: &Value) -> Option<ComputerAction
         "computer_annotate" => Some(ComputerAction {
             action: "overlay.annotate".into(),
             target: String::new(),
+            args: args.clone(),
+        }),
+        "computer_draw" => Some(ComputerAction {
+            action: "overlay.draw".into(),
+            target: non_empty_id(args, "window_id")
+                .or_else(|| non_empty("app_id"))
+                .unwrap_or_default(),
             args: args.clone(),
         }),
         "computer_clear_overlay" => Some(ComputerAction {

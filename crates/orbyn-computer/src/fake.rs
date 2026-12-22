@@ -7,6 +7,7 @@ use crate::DesktopDriver;
 use crate::normalize::{
     denormalize_point, is_secure_role, make_element_id, make_snapshot_id, redact_element_value,
 };
+use crate::stream::{CapturedFrame, FrameRing, StreamConfig};
 use crate::types::{
     AxAction, AxElement, AxTreeSnapshot, ComputerError, KeyAction, NativeApp, NativeDisplay,
     NativeWindow, ObserveOptions, OcrTextBox, PasteOptions, PasteResult, PermissionDiagnostics,
@@ -40,6 +41,11 @@ pub enum RecordedAction {
     LaunchApp {
         app_ref: String,
     },
+    StreamStart {
+        display_id: u32,
+        config: StreamConfig,
+    },
+    StreamStop,
 }
 
 #[derive(Debug, Clone)]
@@ -55,6 +61,9 @@ pub struct FakeState {
     pub display_screenshots: HashMap<u32, WindowScreenshot>,
     pub paste_outcome: PasteResult,
     pub recorded_actions: Vec<RecordedAction>,
+    pub stream_active: bool,
+    pub stream_display_id: Option<u32>,
+    pub stream_ring: Option<FrameRing>,
 }
 
 impl Default for FakeState {
@@ -76,6 +85,9 @@ impl Default for FakeState {
             display_screenshots: HashMap::new(),
             paste_outcome: PasteResult::Consumed { restored: true },
             recorded_actions: Vec::new(),
+            stream_active: false,
+            stream_display_id: None,
+            stream_ring: None,
         }
     }
 }
@@ -145,6 +157,15 @@ impl FakeDesktopDriver {
 
     pub fn clear_recorded_actions(&self) {
         self.lock().recorded_actions.clear();
+    }
+
+    pub fn is_stream_active(&self) -> bool {
+        self.lock().stream_active
+    }
+
+    pub fn push_stream_frame(&self, frame: CapturedFrame) -> Option<CapturedFrame> {
+        let ring = self.lock().stream_ring.clone()?;
+        ring.push_if_changed(frame)
     }
 
     fn lock(&self) -> MutexGuard<'_, FakeState> {
@@ -490,6 +511,65 @@ impl DesktopDriver for FakeDesktopDriver {
             width: display.bounds.width.max(1.0) as u32,
             height: display.bounds.height.max(1.0) as u32,
             scale_factor: display.scale_factor,
+        })
+    }
+
+    async fn stream_start(
+        &self,
+        display_id: Option<u32>,
+        config: StreamConfig,
+    ) -> Result<u32, ComputerError> {
+        let mut state = self.lock();
+        let resolved_id = match display_id {
+            Some(id) => id,
+            None => state
+                .displays
+                .iter()
+                .find(|d| d.is_main)
+                .or_else(|| state.displays.first())
+                .map(|d| d.id)
+                .unwrap_or(1),
+        };
+        let sanitized = config.sanitized();
+        state.stream_active = true;
+        state.stream_display_id = Some(resolved_id);
+        state.stream_ring = Some(FrameRing::new(
+            sanitized.ring_capacity,
+            sanitized.change_threshold,
+        ));
+        state.recorded_actions.push(RecordedAction::StreamStart {
+            display_id: resolved_id,
+            config: sanitized,
+        });
+        Ok(resolved_id)
+    }
+
+    async fn stream_stop(&self) -> Result<(), ComputerError> {
+        self.stop_stream_sync();
+        Ok(())
+    }
+
+    fn stop_stream_sync(&self) {
+        let mut state = self.lock();
+        if state.stream_active {
+            state.recorded_actions.push(RecordedAction::StreamStop);
+        }
+        state.stream_active = false;
+        state.stream_display_id = None;
+        state.stream_ring = None;
+    }
+
+    async fn stream_latest(
+        &self,
+        since_seq: Option<u64>,
+    ) -> Result<Option<CapturedFrame>, ComputerError> {
+        let ring = self.lock().stream_ring.clone();
+        let Some(ring) = ring else {
+            return Ok(None);
+        };
+        Ok(match since_seq {
+            Some(seq) => ring.latest_since(seq),
+            None => ring.latest(),
         })
     }
 }

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use crate::DesktopDriver;
+use crate::stream::{CapturedFrame, StreamConfig};
 use crate::types::{
     AxAction, ComputerError, KeyAction, NativeApp, NativeDisplay, NativeWindow, ObserveOptions,
     PasteOptions, PasteResult, PermissionDiagnostics, PermissionStatus, PointerAction,
@@ -234,5 +235,26 @@ impl DesktopDriver for WindowsDriver {
         Err(ComputerError::UnsupportedPlatform(
             "capture_display is not yet implemented on windows".to_string(),
         ))
+    }
+
+    async fn stream_start(
+        &self,
+        _display_id: Option<u32>,
+        _config: StreamConfig,
+    ) -> Result<u32, ComputerError> {
+        Err(ComputerError::UnsupportedPlatform(
+            "stream_start is not yet implemented on windows".to_string(),
+        ))
+    }
+
+    async fn stream_stop(&self) -> Result<(), ComputerError> {
+        Ok(())
+    }
+
+    async fn stream_latest(
+        &self,
+        _since_seq: Option<u64>,
+    ) -> Result<Option<CapturedFrame>, ComputerError> {
+        Ok(None)
     }
 }

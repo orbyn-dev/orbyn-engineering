@@ -3,6 +3,7 @@ use async_trait::async_trait;
 pub mod fake;
 pub mod normalize;
 pub mod screenshot;
+pub mod stream;
 pub mod types;
 
 #[cfg(target_os = "macos")]
@@ -12,6 +13,10 @@ pub mod macos;
 pub mod windows;
 
 pub use fake::{FakeDesktopDriver, FakeState, RecordedAction};
+pub use stream::{
+    CapturedFrame, FrameGate, FrameRing, StreamConfig, StreamStats, is_excluded_overlay_window,
+    is_excluded_stream_app, is_protected_stream_app,
+};
 pub use types::{
     AxAction, AxElement, AxTreeSnapshot, ComputerError, KeyAction, KeyModifier, NativeApp,
     NativeDisplay, NativeWindow, NormalizedRect, ObserveOptions, OcrTextBox, PasteOptions,
@@ -52,6 +57,38 @@ pub trait DesktopDriver: Send + Sync {
         &self,
         display_id: Option<u32>,
     ) -> Result<WindowScreenshot, ComputerError>;
+
+    /// Starts a bounded, change-gated continuous display capture stream and returns the resolved display ID.
+    async fn stream_start(
+        &self,
+        display_id: Option<u32>,
+        config: StreamConfig,
+    ) -> Result<u32, ComputerError> {
+        let _ = (display_id, config);
+        Err(ComputerError::UnsupportedPlatform(
+            "continuous display streaming is not supported by this driver".to_string(),
+        ))
+    }
+
+    /// Immediately stops any active continuous display capture stream.
+    async fn stream_stop(&self) -> Result<(), ComputerError> {
+        self.stop_stream_sync();
+        Ok(())
+    }
+
+    /// Synchronous best-effort hook to immediately halt any active capture stream
+    /// from non-async teardown / mode-disable paths.
+    fn stop_stream_sync(&self) {}
+
+    /// Returns the latest change-gated frame from the active capture stream, optionally
+    /// returning `None` when no frame newer than `since_seq` has been captured.
+    async fn stream_latest(
+        &self,
+        since_seq: Option<u64>,
+    ) -> Result<Option<CapturedFrame>, ComputerError> {
+        let _ = since_seq;
+        Ok(None)
+    }
 }
 
 /// Fallback driver used on platforms without a native desktop implementation.
@@ -141,6 +178,25 @@ impl DesktopDriver for UnsupportedDriver {
         &self,
         _display_id: Option<u32>,
     ) -> Result<WindowScreenshot, ComputerError> {
+        self.err()
+    }
+
+    async fn stream_start(
+        &self,
+        _display_id: Option<u32>,
+        _config: StreamConfig,
+    ) -> Result<u32, ComputerError> {
+        self.err()
+    }
+
+    async fn stream_stop(&self) -> Result<(), ComputerError> {
+        self.err()
+    }
+
+    async fn stream_latest(
+        &self,
+        _since_seq: Option<u64>,
+    ) -> Result<Option<CapturedFrame>, ComputerError> {
         self.err()
     }
 }

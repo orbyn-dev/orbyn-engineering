@@ -8,6 +8,7 @@ export {
   PRE_CLICK_RIPPLE_DURATION_MS,
   applyOverlayCommand,
   applyOverlayMode,
+  computeAnswerCardPos,
   computeArrowMidpoint,
   computeLabelPlacement,
   computeLandmarkBadgePos,
@@ -23,7 +24,9 @@ export {
 export type {
   DesktopOverlayCommand,
   LabelPlacement,
+  OverlayAnswerCard,
   OverlayArrow,
+  OverlayCircle,
   OverlayCommandEvent,
   OverlayLandmarkItem,
   OverlayMark,

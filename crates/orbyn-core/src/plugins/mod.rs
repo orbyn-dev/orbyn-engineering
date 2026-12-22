@@ -59,6 +59,9 @@ impl Core {
                 let next = apply_computer_use_toggle(computer_use, req)?;
                 let saved = self.store.save_computer_use_config(&next)?;
                 target.enabled = saved.enabled;
+                if !saved.enabled || saved.mode == ComputerMode::Off {
+                    self.stop_computer_stream_nonblocking();
+                }
                 self.shell.set_overlay_mode(saved.mode);
                 self.engines.end_warm();
             }
@@ -94,9 +97,23 @@ impl Core {
         self.store.computer_use_config()
     }
 
+    /// Offloads `stop_stream_sync()` onto a blocking thread when running inside Tokio so
+    /// native `SCStream::stop_capture()` never blocks an async worker thread.
+    fn stop_computer_stream_nonblocking(&self) {
+        let computer = std::sync::Arc::clone(&self.computer);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn_blocking(move || computer.stop_stream_sync());
+        } else {
+            computer.stop_stream_sync();
+        }
+    }
+
     /// Normalizes and persists the Computer Use configuration without touching voice state.
     pub fn set_computer_use_config(&self, config: ComputerUseConfig) -> Result<ComputerUseConfig> {
         let saved = self.store.save_computer_use_config(&config)?;
+        if !saved.enabled || saved.mode == ComputerMode::Off {
+            self.stop_computer_stream_nonblocking();
+        }
         self.shell.set_overlay_mode(saved.mode);
         self.engines.end_warm();
         Ok(saved)
@@ -260,7 +277,7 @@ pub(crate) fn computer_use_prompt_block_for(
             "Built-in `orbyn_engineering` MCP tools available in Guide-only mode: \
              `computer_list_apps`, `computer_list_windows`, `computer_list_displays`, \
              `computer_observe_window`, `computer_find`, `computer_screenshot`, `computer_wait`, \
-             `computer_annotate`, `computer_clear_overlay`, `computer_stop`, \
+             `computer_annotate`, `computer_draw`, `computer_clear_overlay`, `computer_stop`, \
              `computer_browser_text`, `computer_browser_screenshot` (read/inspect/annotate only).",
         ),
         ComputerMode::Controlled => (
@@ -268,7 +285,7 @@ pub(crate) fn computer_use_prompt_block_for(
             "Built-in `orbyn_engineering` MCP tools available in Controlled mode: \
              `computer_list_apps`, `computer_list_windows`, `computer_list_displays`, \
              `computer_observe_window`, `computer_find`, `computer_screenshot`, `computer_wait`, \
-             `computer_annotate`, `computer_clear_overlay`, `computer_stop`, \
+             `computer_annotate`, `computer_draw`, `computer_clear_overlay`, `computer_stop`, \
              `computer_browser_text`, `computer_browser_screenshot`, `computer_ax_action`, \
              `computer_pointer`, `computer_launch`, `computer_key`, `computer_type`, \
              `computer_paste`, `computer_browser_navigate`, `computer_browser_click`, \

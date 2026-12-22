@@ -3,4 +3,4 @@ import type { OverlayLandmark } from "./OverlayLandmark";
 import type { OverlayPoint } from "./OverlayPoint";
 import type { OverlayRect } from "./OverlayRect";
 
-export type DesktopOverlayCommand = { "kind": "mark", rect: OverlayRect, label?: string, } | { "kind": "arrow", from: OverlayPoint, to: OverlayPoint, label?: string, } | { "kind": "landmarks", items: Array<OverlayLandmark>, } | { "kind": "pre_click_ripple", x: number, y: number, } | { "kind": "clear" };
+export type DesktopOverlayCommand = { "kind": "mark", rect: OverlayRect, label?: string, } | { "kind": "circle", x: number, y: number, radius: number, label?: string, } | { "kind": "arrow", from: OverlayPoint, to: OverlayPoint, label?: string, } | { "kind": "landmarks", items: Array<OverlayLandmark>, } | { "kind": "answer_card", x: number, y: number, title?: string, body: string, } | { "kind": "pre_click_ripple", x: number, y: number, } | { "kind": "clear" };

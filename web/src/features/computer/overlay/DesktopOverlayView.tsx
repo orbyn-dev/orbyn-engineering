@@ -4,6 +4,7 @@ import {
   PRE_CLICK_RIPPLE_DURATION_MS,
   applyOverlayCommand,
   applyOverlayMode,
+  computeAnswerCardPos,
   computeArrowMidpoint,
   computeLabelPlacement,
   computeLandmarkBadgePos,
@@ -250,6 +251,63 @@ export function DesktopOverlayView({
                 {mark.label}
               </div>
             ) : null}
+          </div>
+        );
+      })}
+
+      {state.circles.map((circle) => {
+        const diameter = circle.radius * 2;
+        const boundingRect = {
+          x: circle.x - circle.radius,
+          y: circle.y - circle.radius,
+          width: diameter,
+          height: diameter,
+        };
+        const labelPos = circle.label
+          ? computeLabelPlacement(boundingRect, viewport, circle.label)
+          : null;
+        return (
+          <div key={`circle-${circle.id}`} data-testid="overlay-circle">
+            <div
+              className="computer-overlay-circle-ring"
+              style={{
+                left: boundingRect.x,
+                top: boundingRect.y,
+                width: diameter,
+                height: diameter,
+              }}
+            />
+            {circle.label && labelPos ? (
+              <div
+                className="computer-overlay-label-pill"
+                data-testid="overlay-circle-label"
+                data-placement={labelPos.placement}
+                style={{ left: labelPos.x, top: labelPos.y }}
+              >
+                {circle.label}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+
+      {state.answerCards.map((card) => {
+        const pos = computeAnswerCardPos({ x: card.x, y: card.y }, viewport);
+        return (
+          <div
+            key={`answer-card-${card.id}`}
+            className="computer-overlay-answer-card"
+            data-testid="overlay-answer-card"
+            style={{ left: pos.x, top: pos.y }}
+          >
+            {card.title ? (
+              <div className="computer-overlay-answer-title" data-testid="overlay-answer-title">
+                {card.title}
+              </div>
+            ) : null}
+            <div className="computer-overlay-answer-body" data-testid="overlay-answer-body">
+              {card.body}
+            </div>
           </div>
         );
       })}

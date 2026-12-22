@@ -9,13 +9,16 @@ mod cf;
 mod input;
 mod ocr;
 mod paste;
+pub mod stream;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
 use crate::DesktopDriver;
+use crate::stream::{CapturedFrame, StreamConfig};
 use crate::types::{
     AxAction, ComputerError, KeyAction, NativeApp, NativeDisplay, NativeWindow, ObserveOptions,
     PasteOptions, PasteResult, PermissionDiagnostics, PointerAction, WindowObservation,
@@ -39,6 +42,8 @@ struct SnapshotCache {
 #[derive(Debug, Clone, Default)]
 pub struct MacOsDriver {
     cache: Arc<Mutex<SnapshotCache>>,
+    active_stream: Arc<Mutex<Option<stream::MacOsFrameStream>>>,
+    stream_gen: Arc<AtomicU64>,
 }
 
 impl MacOsDriver {
@@ -226,6 +231,102 @@ impl DesktopDriver for MacOsDriver {
     ) -> Result<WindowScreenshot, ComputerError> {
         run_blocking(move || capture::capture_display_png(display_id)).await
     }
+
+    async fn stream_start(
+        &self,
+        display_id: Option<u32>,
+        config: StreamConfig,
+    ) -> Result<u32, ComputerError> {
+        let my_gen = self
+            .stream_gen
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
+        let slot = Arc::clone(&self.active_stream);
+        let gen_ref = Arc::clone(&self.stream_gen);
+        run_blocking(move || {
+            // Stop and drop any previously active stream strictly outside the mutex.
+            let prev = slot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
+            if let Some(old) = prev {
+                old.stop();
+                drop(old);
+            }
+            if gen_ref.load(Ordering::SeqCst) != my_gen {
+                return Err(ComputerError::PlatformError(
+                    "stream start cancelled by a concurrent stop or newer start".to_string(),
+                ));
+            }
+            let started = stream::MacOsFrameStream::start(display_id, config)?;
+            let resolved_id = started.display_id();
+            let displaced = {
+                let mut guard = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                if gen_ref.load(Ordering::SeqCst) != my_gen {
+                    drop(guard);
+                    started.stop();
+                    drop(started);
+                    return Err(ComputerError::PlatformError(
+                        "stream start cancelled by a concurrent stop or newer start".to_string(),
+                    ));
+                }
+                guard.replace(started)
+            };
+            if let Some(old) = displaced {
+                old.stop();
+                drop(old);
+            }
+            Ok(resolved_id)
+        })
+        .await
+    }
+
+    async fn stream_stop(&self) -> Result<(), ComputerError> {
+        self.stream_gen.fetch_add(1, Ordering::SeqCst);
+        let slot = Arc::clone(&self.active_stream);
+        run_blocking(move || {
+            let prev = slot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
+            if let Some(old) = prev {
+                old.stop();
+                drop(old);
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    fn stop_stream_sync(&self) {
+        self.stream_gen.fetch_add(1, Ordering::SeqCst);
+        let prev = self
+            .active_stream
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(old) = prev {
+            old.stop();
+            drop(old);
+        }
+    }
+
+    async fn stream_latest(
+        &self,
+        since_seq: Option<u64>,
+    ) -> Result<Option<CapturedFrame>, ComputerError> {
+        let guard = self
+            .active_stream
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(active) = guard.as_ref() else {
+            return Ok(None);
+        };
+        Ok(match since_seq {
+            Some(seq) => active.latest_since(seq),
+            None => active.latest(),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -237,5 +338,15 @@ mod tests {
         let driver = MacOsDriver::new();
         let diag = driver.permissions().await.expect("probe macOS permissions");
         assert!(diag.notes.iter().any(|n| n == "platform: macos"));
+    }
+
+    #[tokio::test]
+    async fn stop_bumps_stream_generation_to_invalidate_in_flight_starts() {
+        let driver = MacOsDriver::new();
+        assert_eq!(driver.stream_gen.load(Ordering::SeqCst), 0);
+        driver.stop_stream_sync();
+        assert_eq!(driver.stream_gen.load(Ordering::SeqCst), 1);
+        driver.stream_stop().await.expect("stream stop");
+        assert_eq!(driver.stream_gen.load(Ordering::SeqCst), 2);
     }
 }
