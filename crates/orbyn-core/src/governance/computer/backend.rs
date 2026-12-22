@@ -14,7 +14,7 @@ use super::cdp::{BrowserSession, LaunchOptions};
 use super::overlay::{self, draw};
 use super::policy::string_args;
 use super::{ComputerBackend, ComputerCommand, ResolvedAction, ResolvedTarget};
-use super::{cdp, desktop, native, resolver};
+use super::{cdp, desktop, native, resolver, risk};
 use crate::error::{CoreError, Result};
 use crate::host::shell::ShellBridge;
 
@@ -35,6 +35,7 @@ pub struct LocalBackend {
     browser: Mutex<Option<BrowserSession>>,
     shell: Option<Arc<ShellBridge>>,
     pub(super) vision_grounder: Arc<dyn resolver::VisionGrounder>,
+    snapshots: risk::hint::SnapshotCache,
 }
 
 impl LocalBackend {
@@ -50,6 +51,7 @@ impl LocalBackend {
             browser: Mutex::new(None),
             shell: None,
             vision_grounder: Arc::new(resolver::NoopVisionGrounder),
+            snapshots: risk::hint::SnapshotCache::default(),
         }
     }
 
@@ -205,6 +207,21 @@ impl ComputerBackend for LocalBackend {
         native::resolve_target(self.driver.as_ref(), command, &action.target, &action.args).await
     }
 
+    async fn resolve_target_label(
+        &self,
+        action: &ComputerAction,
+        resolved_target: Option<&ResolvedTarget>,
+    ) -> Result<Option<String>> {
+        Ok(risk::hint::resolve_element_label_hint(
+            self.driver.as_ref(),
+            &self.snapshots,
+            action,
+            resolved_target,
+            self.config.desktop_program.is_some(),
+        )
+        .await)
+    }
+
     async fn perform(&self, action: &ResolvedAction) -> Result<Value> {
         match &action.command {
             ComputerCommand::BrowserNavigate { url } => {
@@ -228,7 +245,7 @@ impl ComputerBackend for LocalBackend {
                 target,
                 args,
             } => {
-                native::perform_native(
+                let out = native::perform_native(
                     self.driver.as_ref(),
                     self.vision_grounder.as_ref(),
                     self.shell.as_ref(),
@@ -236,7 +253,9 @@ impl ComputerBackend for LocalBackend {
                     target,
                     args,
                 )
-                .await
+                .await?;
+                self.snapshots.record_native_output(command, &out);
+                Ok(out)
             }
             ComputerCommand::Desktop { command, args } => {
                 let sidecar = self

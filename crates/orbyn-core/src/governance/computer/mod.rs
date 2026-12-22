@@ -14,6 +14,7 @@ pub mod policy;
 mod policy_audit;
 mod redact;
 pub mod resolver;
+pub mod risk;
 
 #[cfg(test)]
 mod gateway_tests;
@@ -95,6 +96,15 @@ pub trait ComputerBackend: Send + Sync {
     /// Authoritatively resolves owning app/window metadata from the native driver
     /// prior to policy and consent evaluation.
     async fn resolve_target(&self, _action: &ComputerAction) -> Result<Option<ResolvedTarget>> {
+        Ok(None)
+    }
+
+    /// Resolves the target UI element's accessibility label/title prior to risk classification.
+    async fn resolve_target_label(
+        &self,
+        _action: &ComputerAction,
+        _resolved_target: Option<&ResolvedTarget>,
+    ) -> Result<Option<String>> {
         Ok(None)
     }
 
@@ -294,22 +304,29 @@ impl ComputerGateway {
             resolved_target.as_ref(),
             policy::GatePhase::PreApproval,
         )?;
-        let redacted_target = policy::redact_target(&action.action, &resolved.target);
-        let redacted_args = policy::redact_args(&action.action, &action.args);
-        let ask = policy::build_ask(
+        let label_hint =
+            if resolved.kind == ActionKind::Computer && initial.app_consent != Some("ask") {
+                self.backend
+                    .resolve_target_label(&action, resolved_target.as_ref())
+                    .await?
+            } else {
+                None
+            };
+        let (risk_tier, redacted_target, redacted_args, ask) = policy::prepare_action_ask(
+            &self.store,
+            &caller,
             &action,
             &resolved,
-            &redacted_target,
-            &redacted_args,
             resolved_target.as_ref(),
             initial.app_id.as_deref(),
-        );
-        let (thread_id, run_id, actor, gate_decision, _in_flight) = match &caller {
+            label_hint.as_deref(),
+        )?;
+        let (thread_id, run_id, actor, is_run) = match &caller {
             Caller::Run(scope) => {
                 check_cancel()?;
                 let app_grant_allows = resolved.kind == ActionKind::Computer
                     && initial.app_consent == Some("always_allow")
-                    && !policy::is_sensitive_computer_action(&action.action, &action.args);
+                    && risk_tier.is_safe();
                 if let Verdict::Deny(reason) = self
                     .gate
                     .request_with_app_grant(scope, ask, app_grant_allows)
@@ -317,49 +334,36 @@ impl ComputerGateway {
                 {
                     return Err(CoreError::PolicyDenied(reason));
                 }
-                // Register before the final gate check: pause writes disabled config first
-                // and then waits for in-flight actions, so an action that passes this check
-                // either finishes before pause confirms or sees the disabled config here.
-                let in_flight = self.begin_action();
-                let gate_decision = policy::check_computer_gate(
-                    &self.store,
-                    &caller,
-                    &action,
-                    &resolved,
-                    resolved_target.as_ref(),
-                )?;
-                if initial.consume_allow_once.is_some() && gate_decision.app_consent == Some("ask")
-                {
-                    return Err(CoreError::PolicyDenied(ALLOW_ONCE_REVOKED.into()));
-                }
                 (
                     scope.thread_id.clone(),
                     Some(scope.run_id.clone()),
                     format!("engine:{}", scope.engine),
-                    gate_decision,
-                    in_flight,
+                    true,
                 )
             }
             Caller::Direct { thread_id, actor } => {
                 check_cancel()?;
                 policy::check_direct(&self.store, thread_id, actor, &ask)?;
-                let in_flight = self.begin_action();
-                let gate_decision = policy::check_computer_gate(
-                    &self.store,
-                    &caller,
-                    &action,
-                    &resolved,
-                    resolved_target.as_ref(),
-                )?;
-                (
-                    (*thread_id).to_owned(),
-                    None,
-                    (*actor).to_owned(),
-                    gate_decision,
-                    in_flight,
-                )
+                ((*thread_id).to_owned(), None, (*actor).to_owned(), false)
             }
         };
+        // Register before the final gate check: pause writes disabled config first
+        // and then waits for in-flight actions, so an action that passes this check
+        // either finishes before pause confirms or sees the disabled config here.
+        let _in_flight = self.begin_action();
+        let gate_decision = policy::check_computer_gate(
+            &self.store,
+            &caller,
+            &action,
+            &resolved,
+            resolved_target.as_ref(),
+        )?;
+        if is_run
+            && initial.consume_allow_once.is_some()
+            && gate_decision.app_consent == Some("ask")
+        {
+            return Err(CoreError::PolicyDenied(ALLOW_ONCE_REVOKED.into()));
+        }
         check_cancel()?;
         if let Some(ref id) = gate_decision.consume_allow_once
             && !self.store.consume_allow_once_grant(id)?
