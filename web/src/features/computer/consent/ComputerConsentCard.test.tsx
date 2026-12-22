@@ -136,26 +136,34 @@ describe("ComputerConsentCard", () => {
     expect(await screen.findByText("Declined")).toBeVisible();
   });
 
-  it("handles Allow once by upserting allow_once grant then approving once", async () => {
+  it("handles Allow once by upserting allow_once grant before approving once", async () => {
     const user = userEvent.setup();
-    const upsert = vi.spyOn(api, "upsertComputerGrant").mockResolvedValue({
-      app_id: "figma",
-      bundle_or_aumid: "com.figma.Desktop",
-      display_name: "Figma",
-      icon_data_url: FIGMA_DATA_URL,
-      decision: "allow_once",
-      updated_at: "2026-12-16T10:21:00Z",
+    const order: string[] = [];
+    const upsert = vi.spyOn(api, "upsertComputerGrant").mockImplementation(async () => {
+      order.push("upsert");
+      return {
+        app_id: "figma",
+        bundle_or_aumid: "com.figma.Desktop",
+        display_name: "Figma",
+        icon_data_url: FIGMA_DATA_URL,
+        decision: "allow_once",
+        updated_at: "2026-12-16T10:21:00Z",
+      };
     });
-    const decide = vi.spyOn(api, "decideApproval").mockResolvedValue({
-      ...baseApproval,
-      state: "allowed",
-      decided_by: "you",
-      decided_at: "2026-12-16T10:21:00Z",
+    const decide = vi.spyOn(api, "decideApproval").mockImplementation(async () => {
+      order.push("decide");
+      return {
+        ...baseApproval,
+        state: "allowed",
+        decided_by: "you",
+        decided_at: "2026-12-16T10:21:00Z",
+      };
     });
 
     render(<ComputerConsentCard approval={baseApproval} />);
     await user.click(screen.getByRole("button", { name: "Allow once" }));
 
+    expect(order).toEqual(["upsert", "decide"]);
     expect(upsert).toHaveBeenCalledExactlyOnceWith({
       app_id: "figma",
       bundle_or_aumid: "com.figma.Desktop",
@@ -167,26 +175,34 @@ describe("ComputerConsentCard", () => {
     expect(useWorkspace.getState().receipts["ap-computer-1"]?.state).toBe("allowed");
   });
 
-  it("handles Always allow for app by upserting always_allow grant then deciding with remember=true", async () => {
+  it("handles Always allow for app by upserting always_allow grant before deciding with remember=true", async () => {
     const user = userEvent.setup();
-    const upsert = vi.spyOn(api, "upsertComputerGrant").mockResolvedValue({
-      app_id: "figma",
-      bundle_or_aumid: "com.figma.Desktop",
-      display_name: "Figma",
-      icon_data_url: FIGMA_DATA_URL,
-      decision: "always_allow",
-      updated_at: "2026-12-16T10:21:00Z",
+    const order: string[] = [];
+    const upsert = vi.spyOn(api, "upsertComputerGrant").mockImplementation(async () => {
+      order.push("upsert");
+      return {
+        app_id: "figma",
+        bundle_or_aumid: "com.figma.Desktop",
+        display_name: "Figma",
+        icon_data_url: FIGMA_DATA_URL,
+        decision: "always_allow",
+        updated_at: "2026-12-16T10:21:00Z",
+      };
     });
-    const decide = vi.spyOn(api, "decideApproval").mockResolvedValue({
-      ...baseApproval,
-      state: "allowed",
-      decided_by: "you",
-      decided_at: "2026-12-16T10:21:00Z",
+    const decide = vi.spyOn(api, "decideApproval").mockImplementation(async () => {
+      order.push("decide");
+      return {
+        ...baseApproval,
+        state: "allowed",
+        decided_by: "you",
+        decided_at: "2026-12-16T10:21:00Z",
+      };
     });
 
     render(<ComputerConsentCard approval={baseApproval} />);
     await user.click(screen.getByRole("button", { name: "Always allow for Figma" }));
 
+    expect(order).toEqual(["upsert", "decide"]);
     expect(upsert).toHaveBeenCalledExactlyOnceWith({
       app_id: "figma",
       bundle_or_aumid: "com.figma.Desktop",
@@ -265,7 +281,7 @@ describe("ComputerConsentCard", () => {
     expect(useWorkspace.getState().receipts["ap-computer-1"]?.state).toBe("allowed");
   });
 
-  it("calls decideApproval before upsertComputerGrant for always_allow and skips grant if decideApproval fails", async () => {
+  it("calls upsertComputerGrant before decideApproval for always_allow and skips approval if upsert fails", async () => {
     const user = userEvent.setup();
     const order: string[] = [];
     const decide = vi.spyOn(api, "decideApproval").mockImplementation(async () => {
@@ -290,18 +306,18 @@ describe("ComputerConsentCard", () => {
 
     const { unmount } = render(<ComputerConsentCard approval={baseApproval} />);
     await user.click(screen.getByRole("button", { name: "Always allow for Figma" }));
-    expect(order).toEqual(["decide", "upsert"]);
+    expect(order).toEqual(["upsert", "decide"]);
     unmount();
 
     order.length = 0;
-    decide.mockImplementationOnce(async () => {
-      order.push("decide");
+    upsert.mockImplementationOnce(async () => {
+      order.push("upsert");
       throw new ApiFailure("server_error", "Failed", 500);
     });
     render(<ComputerConsentCard approval={{ ...baseApproval, id: "ap-computer-2" }} />);
     await user.click(screen.getByRole("button", { name: "Always allow for Figma" }));
-    expect(order).toEqual(["decide"]);
-    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(["upsert"]);
+    expect(decide).toHaveBeenCalledTimes(1);
   });
 
   it("passes AbortSignal to listComputerGrants and falls back to target_app in detail", () => {

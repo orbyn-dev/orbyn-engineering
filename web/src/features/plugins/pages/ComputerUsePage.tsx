@@ -6,6 +6,7 @@ import type {
   ComputerMode,
   ComputerUseConfig,
   PluginDescriptor,
+  RunningDesktopApp,
 } from "../../../api/types";
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
@@ -52,12 +53,9 @@ const PERMISSION_PANES: readonly { pane: PermissionPane; label: string; detail: 
   },
 ];
 
-function GrantIcon({ grant }: { grant: AppConsentGrant }) {
-  const safeSrc =
-    grant.icon_data_url && grant.icon_data_url.startsWith("data:image/")
-      ? grant.icon_data_url
-      : null;
-  const monogram = (grant.display_name.trim().slice(0, 1) || "?").toUpperCase();
+function AppIcon({ iconDataUrl, name }: { iconDataUrl?: string | null; name: string }) {
+  const safeSrc = iconDataUrl && iconDataUrl.startsWith("data:image/") ? iconDataUrl : null;
+  const monogram = (name.trim().slice(0, 1) || "?").toUpperCase();
   return (
     <span className="plugins-grant-icon" aria-hidden>
       {safeSrc ? <img src={safeSrc} alt="" /> : monogram}
@@ -65,11 +63,16 @@ function GrantIcon({ grant }: { grant: AppConsentGrant }) {
   );
 }
 
+function GrantIcon({ grant }: { grant: AppConsentGrant }) {
+  return <AppIcon iconDataUrl={grant.icon_data_url} name={grant.display_name} />;
+}
+
 export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor | null }) {
   const config = usePluginsStore((state) => state.overview?.computer_use ?? DEFAULT_COMPUTER_USE);
   const overviewLoaded = usePluginsStore((state) => state.overview !== null);
   const permissions = usePluginsStore((state) => state.permissions);
   const grants = usePluginsStore((state) => state.grants);
+  const runningApps = usePluginsStore((state) => state.runningApps);
   const history = usePluginsStore((state) => state.history);
   const saving = usePluginsStore((state) => state.savingIds.computer_use === true);
   const savingGrants = usePluginsStore((state) => state.savingIds.computer_grants === true);
@@ -80,6 +83,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   const togglePlugin = usePluginsStore((state) => state.togglePlugin);
   const saveComputerConfig = usePluginsStore((state) => state.saveComputerConfig);
   const loadComputerDetails = usePluginsStore((state) => state.loadComputerDetails);
+  const loadRunningApps = usePluginsStore((state) => state.loadRunningApps);
   const upsertGrant = usePluginsStore((state) => state.upsertGrant);
   const revokeGrant = usePluginsStore((state) => state.revokeGrant);
   const openPermissionPane = usePluginsStore((state) => state.openPermissionPane);
@@ -159,6 +163,35 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
       if (latestError) setGrantServerError(latestError.message);
     }
   };
+
+  const handleGrantRunningApp = async (app: RunningDesktopApp) => {
+    setFormError(null);
+    setGrantServerError(null);
+    const safeIcon =
+      app.icon_data_url && app.icon_data_url.startsWith("data:image/")
+        ? app.icon_data_url
+        : undefined;
+    const saved = await upsertGrant({
+      app_id: app.id,
+      bundle_or_aumid: app.bundle_id ?? app.id,
+      display_name: app.name,
+      ...(safeIcon ? { icon_data_url: safeIcon } : {}),
+      decision: "always_allow",
+    });
+    if (!saved) {
+      const latestError = usePluginsStore.getState().error;
+      if (latestError) setGrantServerError(latestError.message);
+    }
+  };
+
+  const grantedKeys = new Set(
+    grants.flatMap((g) => [g.app_id.toLowerCase(), g.bundle_or_aumid.toLowerCase()]),
+  );
+  const availableRunningApps = runningApps.filter((app) => {
+    const idKey = app.id.toLowerCase();
+    const bundleKey = app.bundle_id?.toLowerCase();
+    return !grantedKeys.has(idKey) && (!bundleKey || !grantedKeys.has(bundleKey));
+  });
 
   const desktopSupported = permissions?.supported === true;
   const appIdInvalid = Boolean(formError && !appId.trim());
@@ -353,6 +386,44 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
             </div>
           ))
         )}
+
+        {availableRunningApps.length > 0 ? (
+          <div className="plugins-running-picker" aria-label="Running apps">
+            <div className="plugins-card-head">
+              <h3>Running apps</h3>
+              <Button
+                small
+                tone="quiet"
+                icon={<RefreshCw size={13} aria-hidden />}
+                onClick={() => void loadRunningApps()}
+              >
+                Refresh apps
+              </Button>
+            </div>
+            {availableRunningApps.map((app) => (
+              <div key={`${app.id}:${app.pid}`} className="plugins-grant-row">
+                <div className="plugins-grant-id">
+                  <AppIcon iconDataUrl={app.icon_data_url} name={app.name} />
+                  <div className="plugins-grant-meta">
+                    <strong>{app.name}</strong>
+                    <span className="plugins-mono">{app.bundle_id ?? app.id}</span>
+                  </div>
+                </div>
+                <div className="plugins-grant-actions">
+                  <Button
+                    small
+                    tone="primary"
+                    disabled={savingGrants}
+                    aria-label={`Allow ${app.name}`}
+                    onClick={() => void handleGrantRunningApp(app)}
+                  >
+                    Allow
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
 
         <form className="plugins-form-row" aria-label="Add app rule" onSubmit={handleAddRule}>
           <div className="plugins-field">

@@ -1,8 +1,9 @@
 //! 3-state MCP tool exposure gate and mapping for Computer Use tools.
 
-use orbyn_contracts::{ComputerAction, ComputerMode, ComputerUseConfig};
+use orbyn_contracts::{ComputerAction, ComputerMode, ComputerResult, ComputerUseConfig};
 use serde_json::{Map, Value, json};
 
+use super::results::{text_and_image_result, text_result};
 use super::{INVALID_PARAMS, METHOD_NOT_FOUND};
 
 const GUIDE_ONLY_TOOLS: &[&str] = &[
@@ -313,4 +314,121 @@ pub fn computer_action_for_config(
         ));
     }
     Ok(Some(action))
+}
+
+fn format_to_mime(format: Option<&str>) -> &'static str {
+    match format
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("jpeg" | "jpg" | "image/jpeg") => "image/jpeg",
+        Some("webp" | "image/webp") => "image/webp",
+        _ => "image/png",
+    }
+}
+
+/// Formats a `computer_*` tool result for MCP:
+/// - `computer_list_apps`: strips `icon_data_url` from the LLM payload to avoid token bloat.
+/// - `computer_observe_window`: lifts `screenshot.png_base64` into a real MCP `image` content block.
+/// - `computer_browser_screenshot`: lifts `data` into a real MCP `image` content block.
+pub(super) fn format_tool_result(tool: &str, mut result: ComputerResult) -> Value {
+    match tool {
+        "computer_list_apps" => {
+            if let Some(apps) = result.data.get_mut("apps").and_then(Value::as_array_mut) {
+                for app in apps {
+                    if let Some(obj) = app.as_object_mut() {
+                        obj.remove("icon_data_url");
+                    }
+                }
+            }
+            text_result(&json!(result).to_string(), false)
+        }
+        "computer_observe_window" => {
+            let image_block = result
+                .data
+                .get_mut("screenshot")
+                .and_then(Value::as_object_mut)
+                .and_then(|shot| {
+                    let data = shot.remove("png_base64").and_then(|v| match v {
+                        Value::String(s) if !s.trim().is_empty() => Some(s),
+                        _ => None,
+                    })?;
+                    let mime = shot
+                        .get("mime_type")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| "image/png".to_owned());
+                    Some((data, mime))
+                });
+            let text = json!(result).to_string();
+            match image_block {
+                Some((data, mime)) => text_and_image_result(&text, &data, &mime),
+                None => text_result(&text, false),
+            }
+        }
+        "computer_browser_screenshot" => {
+            let image_block = result.data.as_object_mut().and_then(|obj| {
+                let data = obj.remove("data").and_then(|v| match v {
+                    Value::String(s) if !s.trim().is_empty() => Some(s),
+                    _ => None,
+                })?;
+                let mime = format_to_mime(obj.get("format").and_then(Value::as_str));
+                Some((data, mime))
+            });
+            let text = json!(result).to_string();
+            match image_block {
+                Some((data, mime)) => text_and_image_result(&text, &data, mime),
+                None => text_result(&text, false),
+            }
+        }
+        _ => text_result(&json!(result).to_string(), false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browser_screenshot_and_jpeg_observe_format_as_real_mcp_image_blocks() {
+        let browser_res = format_tool_result(
+            "computer_browser_screenshot",
+            ComputerResult {
+                ok: true,
+                target: "https://example.com".into(),
+                data: json!({ "format": "png", "data": "iVBORw0KGgo=" }),
+            },
+        );
+        let blocks = browser_res["content"].as_array().unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["type"], "text");
+        assert!(!blocks[0]["text"].as_str().unwrap().contains("iVBORw0KGgo="));
+        assert_eq!(blocks[1]["type"], "image");
+        assert_eq!(blocks[1]["mimeType"], "image/png");
+        assert_eq!(blocks[1]["data"], "iVBORw0KGgo=");
+
+        let jpeg_res = format_tool_result(
+            "computer_observe_window",
+            ComputerResult {
+                ok: true,
+                target: "42".into(),
+                data: json!({
+                    "screenshot": {
+                        "png_base64": "/9j/4AAQ",
+                        "mime_type": "image/jpeg",
+                        "width": 1280,
+                        "height": 800,
+                        "scale_factor": 0.8
+                    }
+                }),
+            },
+        );
+        let jblocks = jpeg_res["content"].as_array().unwrap();
+        assert_eq!(jblocks.len(), 2);
+        assert!(!jblocks[0]["text"].as_str().unwrap().contains("/9j/4AAQ"));
+        assert_eq!(jblocks[1]["type"], "image");
+        assert_eq!(jblocks[1]["mimeType"], "image/jpeg");
+        assert_eq!(jblocks[1]["data"], "/9j/4AAQ");
+    }
 }

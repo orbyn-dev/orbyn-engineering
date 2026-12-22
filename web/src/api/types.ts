@@ -288,6 +288,15 @@ export type { ComputerHistoryEntry } from "../generated/ComputerHistoryEntry";
 export type { VoiceEngineKind } from "../generated/VoiceEngineKind";
 export type { VoiceConfig } from "../generated/VoiceConfig";
 export type { VoiceStatus } from "../generated/VoiceStatus";
+export interface RunningDesktopApp {
+  id: string;
+  name: string;
+  pid: number;
+  bundle_id?: string | null;
+  is_active: boolean;
+  icon_data_url?: string | null;
+}
+
 export type {
   VoiceStartRequest,
   VoiceStartResponse,

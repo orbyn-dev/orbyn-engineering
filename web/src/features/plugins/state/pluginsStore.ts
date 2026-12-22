@@ -7,6 +7,7 @@ import type {
   JsonValue,
   PluginDescriptor,
   PluginsOverview,
+  RunningDesktopApp,
   UpsertAppConsentGrantRequest,
   VoiceConfig,
   VoiceEngineKind,
@@ -39,6 +40,7 @@ export interface PluginsState {
   voiceConfig: VoiceConfig | null;
   computerConfig: ComputerUseConfig | null;
   grants: AppConsentGrant[];
+  runningApps: RunningDesktopApp[];
   history: ComputerHistoryEntry[];
   voiceStatus: VoiceStatus | null;
   voiceStatusError: ApiFailure | null;
@@ -51,6 +53,7 @@ export interface PluginsState {
   saveVoiceConfig(next: VoiceConfig): Promise<VoiceConfig | null>;
   saveComputerConfig(next: ComputerUseConfig): Promise<ComputerUseConfig | null>;
   loadComputerDetails(historyParams?: { thread_id?: string; limit?: number }): Promise<void>;
+  loadRunningApps(): Promise<void>;
   upsertGrant(req: UpsertAppConsentGrantRequest): Promise<AppConsentGrant | null>;
   revokeGrant(appId: string): Promise<boolean>;
   /** Latest call resolves to the status or null on failure; a superseded call resolves undefined. */
@@ -183,6 +186,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
   voiceConfig: null,
   computerConfig: null,
   grants: [],
+  runningApps: [],
   history: [],
   voiceStatus: null,
   voiceStatusError: null,
@@ -340,20 +344,33 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     const seq = ++computerDetailsSeq;
     const gSeq = grantsSeq;
     try {
-      const [grants, history, permissions] = await Promise.all([
+      const [grants, history, permissions, runningApps] = await Promise.all([
         api.listComputerGrants(),
         api.listComputerHistory(historyParams),
         readPermissionsGuideStatus(),
+        api.listComputerApps().catch(() => [] as RunningDesktopApp[]),
       ]);
       if (rSeq !== resetSeq || seq !== computerDetailsSeq) return;
       set((state) => ({
         ...(gSeq === grantsSeq ? { grants: sortGrants(grants) } : {}),
+        runningApps,
         history,
         permissions: state.permissions?.polling ? state.permissions : permissions,
       }));
     } catch (failure: unknown) {
       if (rSeq !== resetSeq || seq !== computerDetailsSeq) return;
       set({ error: toBridgeFailure(failure) });
+    }
+  },
+
+  async loadRunningApps() {
+    const rSeq = resetSeq;
+    try {
+      const runningApps = await api.listComputerApps();
+      if (rSeq !== resetSeq) return;
+      set({ runningApps });
+    } catch {
+      // Non-fatal on unsupported platforms or when desktop driver is unavailable.
     }
   },
 
@@ -526,6 +543,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
       voiceConfig: null,
       computerConfig: null,
       grants: [],
+      runningApps: [],
       history: [],
       voiceStatus: null,
       voiceStatusError: null,

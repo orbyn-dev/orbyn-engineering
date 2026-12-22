@@ -2,6 +2,7 @@ use async_trait::async_trait;
 
 pub mod fake;
 pub mod normalize;
+pub mod screenshot;
 pub mod types;
 
 #[cfg(target_os = "macos")]

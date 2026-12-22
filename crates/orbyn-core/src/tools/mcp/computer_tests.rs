@@ -367,22 +367,12 @@ async fn guide_only_allows_observe_annotate_stop_and_blocks_mutating_tools() {
     assert!(w.driver.recorded_actions().is_empty());
 
     let apps_payload = parse_tool_payload(&call_tool(&w, "computer_list_apps", json!({})).await);
-    assert_eq!(apps_payload["data"]["apps"][0]["id"], "com.apple.Safari");
-    assert!(
-        apps_payload["data"]["apps"][0]["icon_data_url"]
-            .as_str()
-            .unwrap()
-            .starts_with("data:image/png;base64,")
-    );
+    let app0 = &apps_payload["data"]["apps"][0];
+    assert!(app0["id"] == "com.apple.Safari" && app0.get("icon_data_url").is_none());
 
-    let obs_payload = parse_tool_payload(
-        &call_tool(
-            &w,
-            "computer_observe_window",
-            json!({ "app_id": "com.apple.Safari", "window_id": 42, "include_screenshot": true, "include_ocr": true }),
-        )
-        .await,
-    );
+    let obs_args = json!({ "app_id": "com.apple.Safari", "window_id": 42, "include_screenshot": true, "include_ocr": true });
+    let obs_resp = call_tool(&w, "computer_observe_window", obs_args).await;
+    let obs_payload = parse_tool_payload(&obs_resp);
     let elements = obs_payload["data"]["snapshot"]["elements"]
         .as_array()
         .unwrap();
@@ -390,8 +380,7 @@ async fn guide_only_allows_observe_annotate_stop_and_blocks_mutating_tools() {
         .iter()
         .find(|el| el["role"] == "AXSecureTextField")
         .unwrap();
-    assert_eq!(secure["is_secure"], true);
-    assert!(secure["value"].is_null(), "secure field must be redacted");
+    assert!(secure["is_secure"] == true && secure["value"].is_null());
     assert!(
         !obs_payload["data"]["snapshot"]["landmarks"]
             .as_array()
@@ -399,10 +388,13 @@ async fn guide_only_allows_observe_annotate_stop_and_blocks_mutating_tools() {
             .is_empty()
     );
     assert_eq!(obs_payload["data"]["ocr"][0]["text"], "Submit");
+    let shot = &obs_payload["data"]["screenshot"];
+    assert!(shot.get("png_base64").is_none() && shot["width"] == 1200 && shot["height"] == 800);
+    let blocks = obs_resp["result"]["content"].as_array().unwrap();
+    assert!(blocks.len() == 2 && blocks[0]["type"] == "text" && blocks[1]["type"] == "image");
     assert!(
-        obs_payload["data"]["screenshot"]["png_base64"]
-            .as_str()
-            .is_some()
+        blocks[1]["mimeType"] == "image/png"
+            && blocks[1]["data"].as_str().is_some_and(|s| !s.is_empty())
     );
 
     for cmd in [

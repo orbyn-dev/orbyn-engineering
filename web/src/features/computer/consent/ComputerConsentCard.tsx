@@ -163,8 +163,6 @@ export function ComputerConsentCard({
     setBusy(true);
     setError(null);
     try {
-      const decidedApproval = await api.decideApproval(resolved.id, allow, remember);
-      putReceipt(decidedApproval);
       if (allow && grantDecision && appId) {
         await api.upsertComputerGrant({
           app_id: appId,
@@ -174,6 +172,8 @@ export function ComputerConsentCard({
           decision: grantDecision,
         });
       }
+      const decidedApproval = await api.decideApproval(resolved.id, allow, remember);
+      putReceipt(decidedApproval);
     } catch (failure) {
       const known = toFailure(failure);
       if (known.code === "already_decided") {

@@ -576,8 +576,17 @@ async fn protected_targets_and_unconsented_mutating_actions_are_hard_denied() {
         ("desktop.type", "password=secret", argv("secret"), p),
         ("desktop.click", "@s1:e1", Value::Null, "app_id_required"),
         ("desktop.click", "@s1:e1", uc, "app_consent_missing"),
+        (
+            "desktop.observe-window",
+            "",
+            app("com.apple.localauthentication.uiagent"),
+            p,
+        ),
     ] {
         h.deny(act, t, args, reason).await;
     }
     assert_eq!(h.calls(), 0);
 }
+
+#[path = "consent_tests.rs"]
+mod consent_tests;

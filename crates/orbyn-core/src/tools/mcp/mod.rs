@@ -381,7 +381,7 @@ impl McpService {
                     return Err((METHOD_NOT_FOUND, format!("Unknown tool {other}.")));
                 };
                 match self.computer.act(Caller::Run(&binding.scope), action).await {
-                    Ok(result) => Ok(text_result(&json!(result).to_string(), false)),
+                    Ok(result) => Ok(computer::format_tool_result(other, result)),
                     Err(error) => Ok(text_result(&error.public_message(), true)),
                 }
             }
