@@ -480,3 +480,14 @@ it("uses the published teammate-first sidebar and narrow drawer values", () => {
   expect(css).toMatch(/\.sidebar-slim \.sidebar-search-trigger\s*\{\s*order:\s*2;\s*\}/s);
   expect(css).toMatch(/\.shell\[data-nav-mode="drawer"\] \.sidebar\s*\{[^}]*max-width:\s*82%;[^}]*box-shadow:\s*16px 0 48px #0002;/s);
 });
+it("centers narrow trailing indicators, aligns 2-line row-rest, and tightens nested teammate indent (#4535)", () => {
+  const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
+  expect(css).toMatch(/\.sidebar \.teammate-row\[data-nested\]\s*\{\s*padding-inline-start:\s*14px;\s*\}/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.row-rest\s*\{[^}]*min-height:\s*16px;[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;/s);
+  const narrowBlock = css.match(/@container teammate-row \(max-width: 200px\)\s*\{([\s\S]*?)\n\}/);
+  expect(narrowBlock).not.toBeNull();
+  const body = narrowBlock![1];
+  expect(body).toMatch(/\.sidebar \.teammate-row\s*\{\s*gap:\s*7px;\s*\}/);
+  expect(body).toMatch(/\.sidebar \.teammate-row \.sb-bot-face\s*\{\s*width:\s*20px;\s*height:\s*20px;\s*\}/);
+  expect(body).toMatch(/\.sidebar \.teammate-row \.row-trailing\s*\{\s*align-self:\s*center;\s*padding-top:\s*0;\s*\}/);
+});

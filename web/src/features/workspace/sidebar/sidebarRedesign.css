@@ -96,6 +96,7 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
   height: 16px;
 }
 .sidebar .thread-row[data-nested] { padding-inline-start: 22px; }
+.sidebar .teammate-row[data-nested] { padding-inline-start: 14px; }
 .sidebar-ws-disclosure .native-disclosure-head {
   min-height: 32px;
 }
@@ -394,13 +395,19 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
   white-space: nowrap;
 }
 .sidebar .teammate-row[aria-current="page"] .thread-row-name { font-weight: 650; }
-.sidebar .teammate-row .row-trailing { align-self: flex-start; padding-top: 2px; }
+.sidebar .teammate-row .row-trailing { align-self: flex-start; padding-top: 0; }
+.sidebar .teammate-row .row-rest { min-height: 16px; display: inline-flex; align-items: center; }
 .sidebar .teammate-row:has(.row-woke, .row-pin) .thread-row-body { flex-basis: calc(100% - 37px); }
 .sidebar .teammate-row:has(.row-woke, .row-pin) .thread-row-title { flex-basis: auto; padding-block: 0; }
 /* A very narrow sidebar keeps one-line rows for the title. */
 @container teammate-row (max-width: 200px) {
   .sidebar .teammate-row { min-height: 28px; padding-block: 4px; }
   .sidebar .teammate-row .thread-row-name { display: none; }
+  .sidebar .teammate-row { gap: 7px; }
+  .sidebar .teammate-row .sb-bot-face { width: 20px; height: 20px; }
+  .sidebar .teammate-row .sb-bot-face .bf-root,
+  .sidebar .teammate-row .sb-bot-face .bf-svg { width: 20px; height: 20px; }
+  .sidebar .teammate-row .row-trailing { align-self: center; padding-top: 0; }
 }
 /* Narrow drawer over the thread (ux-sidebar-calm-narrow, #3811). */
 .shell[data-nav-mode="drawer"] .sidebar {
