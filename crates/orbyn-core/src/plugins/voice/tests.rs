@@ -28,30 +28,42 @@ use crate::testing::TempDir;
 fn unavailable_live_recognizers_never_start_capture() {
     let dir = TempDir::new();
     let service = VoiceService::new(dir.path());
-    for engine in [VoiceEngineKind::BuiltinSherpa, VoiceEngineKind::OsNative] {
-        let cfg = VoiceConfig {
-            enabled: true,
-            engine,
-            ..VoiceConfig::default()
-        };
-        let status = service.status(&cfg);
-        assert!(!status.ready);
-        let reason = status.error.unwrap();
-        assert!(reason.contains("unavailable"));
+    let sherpa_cfg = VoiceConfig {
+        enabled: true,
+        engine: VoiceEngineKind::BuiltinSherpa,
+        ..VoiceConfig::default()
+    };
+    let sherpa_status = service.status(&sherpa_cfg);
+    assert!(!sherpa_status.ready && !sherpa_status.model_installed);
+    let reason = sherpa_status.error.expect("expected missing-model error");
+    assert!(reason.contains("missing required files"));
+    assert!(!reason.contains("unavailable in this build"));
+    assert!(
+        matches!(service.start(&sherpa_cfg, VoiceStartRequest::default(), None), Err(CoreError::Invalid(m)) if m == reason)
+    );
+    assert!(!service.status(&sherpa_cfg).listening);
+
+    let os_cfg = VoiceConfig {
+        enabled: true,
+        engine: VoiceEngineKind::OsNative,
+        ..VoiceConfig::default()
+    };
+    let os_status = service.status(&os_cfg);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let os_reason = os_status.error.expect("expected platform error");
+        assert!(!os_status.ready && os_reason.contains("not supported on this platform"));
         assert!(
-            matches!(service.start(&cfg, VoiceStartRequest::default(), None), Err(CoreError::Invalid(message)) if message == reason)
+            matches!(service.start(&os_cfg, VoiceStartRequest::default(), None), Err(CoreError::Invalid(m)) if m == os_reason)
         );
-        assert!(!service.status(&cfg).listening);
+        assert!(!service.status(&os_cfg).listening);
     }
+    #[cfg(target_os = "macos")]
+    assert_eq!(os_status.ready, os_status.error.is_none());
 
     let disabled = service.status(&VoiceConfig::default());
     assert!(!disabled.ready);
-    assert!(
-        disabled
-            .error
-            .as_deref()
-            .is_some_and(|reason| reason.contains("unavailable"))
-    );
+    assert!(disabled.error.unwrap().contains("missing required files"));
 }
 
 #[test]

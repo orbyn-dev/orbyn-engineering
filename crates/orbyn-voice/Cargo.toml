@@ -17,9 +17,7 @@ orbyn-host = { path = "../orbyn-host" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tempfile = "3"
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-
-[dev-dependencies]
-tempfile = "3"

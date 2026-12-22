@@ -1,12 +1,19 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::ffi::{CStr, CString};
+use std::path::{Path, PathBuf};
 
+use crate::asr::sherpa_ffi::{
+    SherpaDynamicLibrary, SherpaOnnxOnlineRecognizer, SherpaOnnxOnlineRecognizerConfig,
+    SherpaOnnxOnlineStream,
+};
 use crate::asr::{AsrStream, VoiceEngine};
 use crate::error::{VoiceError, VoiceResult};
 use crate::models::{
     ModelDirResolver, SHERPA_BILINGUAL_PACK_ID, SHERPA_EN_PACK_ID, VerifiedPack, VoiceModelManifest,
 };
-use crate::types::{AsrCapabilities, VoiceEngineKind};
+use crate::types::{
+    AsrCapabilities, FinalTranscript, PartialTranscript, TARGET_SAMPLE_RATE_HZ, VoiceEngineKind,
+};
 
 /// Environment variable pointing directly to `libsherpa-onnx-c-api.{dylib,so,dll}`.
 pub const SHERPA_LIB_ENV_VAR: &str = "ORBYN_SHERPA_ONNX_LIB";
@@ -20,6 +27,14 @@ pub const SHERPA_LIB_FILENAME: &str = "libsherpa-onnx-c-api.so";
 pub const SHERPA_LIB_FILENAME: &str = "sherpa-onnx-c-api.dll";
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub const SHERPA_LIB_FILENAME: &str = "libsherpa-onnx-c-api.so";
+
+/// Normalizes 16-bit signed PCM samples into floating-point samples in `[-1.0, 1.0)`.
+pub fn pcm16_to_f32(samples: &[i16]) -> Vec<f32> {
+    samples
+        .iter()
+        .map(|&sample| f32::from(sample) / 32_768.0)
+        .collect()
+}
 
 /// Verified on-disk paths for a Sherpa-ONNX streaming transducer pack.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,7 +139,9 @@ impl BuiltinSherpaBackend {
         ResolvedSherpaModelPaths::from_verified_pack(verified)
     }
 
-    /// Returns candidate filesystem paths searched for the Sherpa-ONNX C API shared library.
+    /// Returns trusted candidate paths searched for the Sherpa-ONNX C API shared library.
+    ///
+    /// Never searches writable or user-supplied model directories (`resolver.candidate_dirs()`).
     pub fn candidate_library_paths(&self) -> Vec<PathBuf> {
         let mut paths = Vec::new();
         let mut seen = HashSet::new();
@@ -138,60 +155,65 @@ impl BuiltinSherpaBackend {
             push_unique(PathBuf::from(env_path));
         }
 
-        for dir in self.resolver.candidate_dirs() {
-            push_unique(dir.join(SHERPA_LIB_FILENAME));
-        }
-
         if let Some(resources) = &self.app_resources_dir {
             push_unique(resources.join("lib").join(SHERPA_LIB_FILENAME));
         }
 
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            push_unique(dir.join(SHERPA_LIB_FILENAME));
+            push_unique(dir.join("lib").join(SHERPA_LIB_FILENAME));
+        }
+
+        push_unique(PathBuf::from(SHERPA_LIB_FILENAME));
+
         paths
     }
 
-    /// Attempts to locate and probe the Sherpa-ONNX C API dynamic library at runtime.
+    /// Attempts to locate and verify the Sherpa-ONNX C API dynamic library and its symbols.
     pub fn probe_runtime_library(&self) -> VoiceResult<PathBuf> {
         let candidates = self.candidate_library_paths();
+        let mut last_load_error: Option<VoiceError> = None;
+
         for candidate in &candidates {
-            if candidate.is_file() && can_dlopen_library(candidate) {
-                return Ok(candidate.clone());
+            let is_bare_name = candidate.parent().is_none_or(|p| p.as_os_str().is_empty());
+            if is_bare_name || candidate.is_file() {
+                match SherpaDynamicLibrary::load(candidate) {
+                    Ok(_lib) => return Ok(candidate.clone()),
+                    Err(err) => {
+                        if !is_bare_name {
+                            last_load_error = Some(err);
+                        }
+                    }
+                }
             }
+        }
+
+        if let Some(err) = last_load_error {
+            return Err(err);
         }
 
         Err(VoiceError::RuntimeUnavailable {
             engine: VoiceEngineKind::BuiltinSherpa.to_string(),
             detail: format!(
-                "shared library '{SHERPA_LIB_FILENAME}' was not found or could not be loaded \
+                "shared library '{SHERPA_LIB_FILENAME}' was not found \
                  (checked {candidates:?}; set {SHERPA_LIB_ENV_VAR} or install the bundled runtime)"
             ),
         })
     }
-}
 
-#[cfg(unix)]
-fn can_dlopen_library(path: &std::path::Path) -> bool {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-
-    let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
-        return false;
-    };
-    // SAFETY: `c_path` is a valid NUL-terminated path passed to POSIX `dlopen`.
-    // We immediately close the handle if loading succeeds, performing no symbol calls.
-    unsafe {
-        let handle = libc::dlopen(c_path.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
-        if handle.is_null() {
-            false
-        } else {
-            libc::dlclose(handle);
-            true
+    /// Returns `None` when verified model files and `libsherpa-onnx-c-api` (with required
+    /// C-API symbols) are present for `locale`, or an actionable error message otherwise.
+    pub fn availability_error(&self, locale: &str) -> Option<String> {
+        if let Err(err) = self.resolve_model_paths(locale) {
+            return Some(err.to_string());
         }
+        if let Err(err) = self.probe_runtime_library() {
+            return Some(err.to_string());
+        }
+        None
     }
-}
-
-#[cfg(not(unix))]
-fn can_dlopen_library(_path: &std::path::Path) -> bool {
-    false
 }
 
 impl VoiceEngine for BuiltinSherpaBackend {
@@ -217,172 +239,253 @@ impl VoiceEngine for BuiltinSherpaBackend {
     }
 
     fn is_available(&self) -> bool {
-        // Verified model files and a loadable shared library are necessary but not
-        // sufficient: availability must match whether a live stream can actually start.
-        self.start_stream("availability-probe", "en-US").is_ok()
+        self.availability_error("en-US").is_none()
     }
 
-    fn start_stream(&self, _session_id: &str, locale: &str) -> VoiceResult<Box<dyn AsrStream>> {
+    fn start_stream(&self, session_id: &str, locale: &str) -> VoiceResult<Box<dyn AsrStream>> {
         let models = self.resolve_model_paths(locale)?;
         let lib_path = self.probe_runtime_library()?;
+        let lib = SherpaDynamicLibrary::load(&lib_path)?;
+        let stream = BuiltinSherpaStream::new(session_id, locale, &models, lib)?;
+        Ok(Box::new(stream))
+    }
+}
 
-        // Models are verified and the C API library is loadable; FFI recognizer binding
-        // is intentionally deferred until the pinned sherpa-onnx C-API ABI is bundled.
-        Err(VoiceError::RuntimeUnavailable {
-            engine: VoiceEngineKind::BuiltinSherpa.to_string(),
-            detail: format!(
-                "verified pack '{}' ({}) and found runtime '{}', but native C-API stream \
-                 binding is not yet enabled in this build",
-                models.pack_id,
-                models.encoder.display(),
-                lib_path.display()
-            ),
+/// Live Sherpa-ONNX streaming recognizer session backed by `libsherpa-onnx-c-api`.
+pub struct BuiltinSherpaStream {
+    session_id: String,
+    locale: String,
+    sequence: u64,
+    last_timestamp_ms: u64,
+    last_text: String,
+    committed_segments: Vec<String>,
+    cancelled: bool,
+    stream: *const SherpaOnnxOnlineStream,
+    recognizer: *const SherpaOnnxOnlineRecognizer,
+    lib: SherpaDynamicLibrary,
+}
+
+// SAFETY: `BuiltinSherpaStream` owns its recognizer, stream, and library handle exclusively
+// and is only accessed through `&mut self` across thread boundaries.
+unsafe impl Send for BuiltinSherpaStream {}
+
+impl BuiltinSherpaStream {
+    fn new(
+        session_id: &str,
+        locale: &str,
+        models: &ResolvedSherpaModelPaths,
+        lib: SherpaDynamicLibrary,
+    ) -> VoiceResult<Self> {
+        let encoder = path_to_cstring(&models.encoder)?;
+        let decoder = path_to_cstring(&models.decoder)?;
+        let joiner = path_to_cstring(&models.joiner)?;
+        let tokens = path_to_cstring(&models.tokens)?;
+        let provider = CString::new("cpu").expect("static cstring");
+        let decoding_method = CString::new("greedy_search").expect("static cstring");
+        let empty = CString::new("").expect("static cstring");
+
+        let config = SherpaOnnxOnlineRecognizerConfig::transducer(
+            TARGET_SAMPLE_RATE_HZ as i32,
+            encoder.as_ptr(),
+            decoder.as_ptr(),
+            joiner.as_ptr(),
+            tokens.as_ptr(),
+            provider.as_ptr(),
+            decoding_method.as_ptr(),
+            empty.as_ptr(),
+        );
+
+        // SAFETY: All `CString` pointers in `config` live across `create_recognizer`.
+        let recognizer = unsafe { (lib.create_recognizer)(&config) };
+        if recognizer.is_null() {
+            return Err(VoiceError::Asr(format!(
+                "Sherpa-ONNX failed to initialize recognizer for pack '{}'",
+                models.pack_id
+            )));
+        }
+
+        // SAFETY: `recognizer` is non-null and valid.
+        let stream = unsafe { (lib.create_stream)(recognizer) };
+        if stream.is_null() {
+            // SAFETY: Clean up `recognizer` before returning so nothing leaks.
+            unsafe { (lib.destroy_recognizer)(recognizer) };
+            return Err(VoiceError::Asr(format!(
+                "Sherpa-ONNX failed to allocate online stream for pack '{}'",
+                models.pack_id
+            )));
+        }
+
+        Ok(Self {
+            session_id: session_id.to_owned(),
+            locale: locale.to_owned(),
+            sequence: 0,
+            last_timestamp_ms: 0,
+            last_text: String::new(),
+            committed_segments: Vec::new(),
+            cancelled: false,
+            stream,
+            recognizer,
+            lib,
         })
+    }
+
+    /// Feeds 16 kHz mono signed 16-bit PCM frames by normalizing to `f32` first.
+    pub fn push_pcm16(
+        &mut self,
+        samples: &[i16],
+        timestamp_ms: u64,
+    ) -> VoiceResult<Option<PartialTranscript>> {
+        let normalized = pcm16_to_f32(samples);
+        self.push_audio(&normalized, timestamp_ms)
+    }
+
+    fn decode_ready_frames(&self) {
+        // SAFETY: `self.recognizer` and `self.stream` are non-null until `Drop`.
+        while unsafe { (self.lib.is_stream_ready)(self.recognizer, self.stream) } != 0 {
+            unsafe { (self.lib.decode_stream)(self.recognizer, self.stream) };
+        }
+    }
+
+    fn read_stream_text(&self) -> String {
+        // SAFETY: `self.recognizer` and `self.stream` are valid; result is freed below.
+        let result_ptr = unsafe { (self.lib.get_result)(self.recognizer, self.stream) };
+        if result_ptr.is_null() {
+            return String::new();
+        }
+        let text = unsafe {
+            let text_ptr = (*result_ptr).text;
+            if text_ptr.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(text_ptr).to_string_lossy().trim().to_owned()
+            }
+        };
+        unsafe { (self.lib.destroy_result)(result_ptr) };
+        text
+    }
+
+    fn combine_text(&self, active_segment: &str) -> String {
+        let mut parts: Vec<&str> = self
+            .committed_segments
+            .iter()
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !active_segment.is_empty() {
+            parts.push(active_segment);
+        }
+        parts.join(" ")
+    }
+}
+
+impl Drop for BuiltinSherpaStream {
+    fn drop(&mut self) {
+        // SAFETY: Destroy stream before recognizer, and both before `self.lib` drops (`dlclose`).
+        unsafe {
+            if !self.stream.is_null() {
+                (self.lib.destroy_stream)(self.stream);
+                self.stream = std::ptr::null();
+            }
+            if !self.recognizer.is_null() {
+                (self.lib.destroy_recognizer)(self.recognizer);
+                self.recognizer = std::ptr::null();
+            }
+        }
+    }
+}
+
+impl AsrStream for BuiltinSherpaStream {
+    fn push_audio(
+        &mut self,
+        samples: &[f32],
+        timestamp_ms: u64,
+    ) -> VoiceResult<Option<PartialTranscript>> {
+        if self.cancelled || samples.is_empty() {
+            return Ok(None);
+        }
+        let count = i32::try_from(samples.len())
+            .map_err(|_| VoiceError::Asr("audio chunk exceeds Sherpa-ONNX frame limit".into()))?;
+        self.last_timestamp_ms = timestamp_ms;
+
+        // SAFETY: `samples` is valid for `count` `f32` elements and `self.stream` is live.
+        unsafe {
+            (self.lib.accept_waveform)(
+                self.stream,
+                TARGET_SAMPLE_RATE_HZ as i32,
+                samples.as_ptr(),
+                count,
+            );
+        }
+        self.decode_ready_frames();
+
+        let segment = self.read_stream_text();
+        let is_endpoint = unsafe { (self.lib.is_endpoint)(self.recognizer, self.stream) } != 0;
+        let combined = if is_endpoint {
+            if !segment.is_empty() {
+                self.committed_segments.push(segment);
+            }
+            unsafe { (self.lib.reset)(self.recognizer, self.stream) };
+            self.combine_text("")
+        } else {
+            self.combine_text(&segment)
+        };
+
+        if combined.is_empty() || (combined == self.last_text && !is_endpoint) {
+            return Ok(None);
+        }
+        self.last_text = combined.clone();
+        self.sequence += 1;
+        Ok(Some(PartialTranscript {
+            session_id: self.session_id.clone(),
+            sequence: self.sequence,
+            text: combined,
+            is_stable: is_endpoint,
+            elapsed_ms: timestamp_ms,
+        }))
+    }
+
+    fn finish(&mut self) -> VoiceResult<FinalTranscript> {
+        let text = if self.cancelled {
+            String::new()
+        } else {
+            // SAFETY: `self.stream` and `self.recognizer` are live until `Drop`.
+            unsafe { (self.lib.input_finished)(self.stream) };
+            self.decode_ready_frames();
+            let tail = self.read_stream_text();
+            self.combine_text(&tail)
+        };
+        Ok(FinalTranscript {
+            session_id: self.session_id.clone(),
+            text,
+            duration_ms: self.last_timestamp_ms,
+            engine: VoiceEngineKind::BuiltinSherpa,
+            locale: self.locale.clone(),
+        })
+    }
+
+    fn cancel(&mut self) {
+        self.cancelled = true;
+        if !self.stream.is_null() && !self.recognizer.is_null() {
+            // SAFETY: Both handles are valid until `Drop`.
+            unsafe { (self.lib.reset)(self.recognizer, self.stream) };
+        }
+    }
+}
+
+fn path_to_cstring(path: &Path) -> VoiceResult<CString> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| VoiceError::Asr(format!("path '{}' contains a NUL byte", path.display())))
+    }
+    #[cfg(not(unix))]
+    {
+        CString::new(path.to_string_lossy().as_bytes())
+            .map_err(|_| VoiceError::Asr(format!("path '{}' contains a NUL byte", path.display())))
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fs;
-
-    use sha2::{Digest, Sha256};
-    use tempfile::tempdir;
-
-    use super::*;
-    use crate::models::{VoiceModelFile, VoiceModelPack};
-
-    fn sha256_hex(bytes: &[u8]) -> String {
-        let digest = Sha256::digest(bytes);
-        digest.iter().map(|b| format!("{b:02x}")).collect()
-    }
-
-    fn synthetic_sherpa_manifest(pack_id: &str, dir: &std::path::Path) -> VoiceModelManifest {
-        let entries = [
-            ("encoder", "pack/encoder.int8.onnx", b"enc-bytes".as_slice()),
-            ("decoder", "pack/decoder.int8.onnx", b"dec-bytes".as_slice()),
-            ("joiner", "pack/joiner.int8.onnx", b"joi-bytes".as_slice()),
-            ("tokens", "pack/tokens.txt", b"<blk> 0\n".as_slice()),
-        ];
-
-        fs::create_dir_all(dir.join("pack")).expect("create pack subdir");
-        let files = entries
-            .iter()
-            .map(|(role, rel, bytes)| {
-                fs::write(dir.join(rel), bytes).expect("write model file");
-                VoiceModelFile {
-                    relative_path: (*rel).to_string(),
-                    role: (*role).to_string(),
-                    url: format!("https://example.invalid/{rel}"),
-                    size_bytes: bytes.len() as u64,
-                    sha256: sha256_hex(bytes),
-                }
-            })
-            .collect();
-
-        VoiceModelManifest {
-            schema_version: 1,
-            packs: vec![VoiceModelPack {
-                id: pack_id.to_string(),
-                name: "Synthetic Sherpa".to_string(),
-                description: "Test pack".to_string(),
-                required: true,
-                default: true,
-                approx_size_mb: 1,
-                release_url: "https://example.invalid/release".to_string(),
-                files,
-            }],
-        }
-    }
-
-    #[test]
-    fn selects_pack_id_from_locale() {
-        assert_eq!(
-            BuiltinSherpaBackend::pack_id_for_locale("en-US"),
-            SHERPA_EN_PACK_ID
-        );
-        assert_eq!(
-            BuiltinSherpaBackend::pack_id_for_locale("en"),
-            SHERPA_EN_PACK_ID
-        );
-        assert_eq!(
-            BuiltinSherpaBackend::pack_id_for_locale("zh-CN"),
-            SHERPA_BILINGUAL_PACK_ID
-        );
-        assert_eq!(
-            BuiltinSherpaBackend::pack_id_for_locale("ZH_tw"),
-            SHERPA_BILINGUAL_PACK_ID
-        );
-    }
-
-    #[test]
-    fn reports_expected_capabilities() {
-        let resolver = ModelDirResolver::with_overrides(None, None, None, None);
-        let backend = BuiltinSherpaBackend::new(resolver, None).expect("init backend");
-        let caps = backend.capabilities();
-
-        assert_eq!(caps.engine, VoiceEngineKind::BuiltinSherpa);
-        assert!(caps.streaming_partials);
-        assert!(caps.offline);
-        assert!(caps.requires_model_files);
-        assert!(caps.supported_locales.iter().any(|l| l == "en-US"));
-        assert!(caps.supported_locales.iter().any(|l| l == "zh-CN"));
-    }
-
-    #[test]
-    fn missing_models_returns_actionable_model_missing_error() {
-        let empty = tempdir().expect("tempdir");
-        let resolver =
-            ModelDirResolver::with_overrides(Some(empty.path().to_path_buf()), None, None, None);
-        let backend = BuiltinSherpaBackend::new(resolver, None).expect("init backend");
-
-        let err = backend
-            .resolve_model_paths("en-US")
-            .expect_err("empty dir should fail with ModelMissing");
-        match err {
-            VoiceError::ModelMissing {
-                pack_id,
-                missing_files,
-                searched_dirs,
-            } => {
-                assert_eq!(pack_id, SHERPA_EN_PACK_ID);
-                assert_eq!(missing_files.len(), 4);
-                assert_eq!(searched_dirs, vec![empty.path().to_path_buf()]);
-            }
-            other => panic!("expected ModelMissing, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn resolves_verified_sherpa_model_paths() {
-        let dir = tempdir().expect("tempdir");
-        let manifest = synthetic_sherpa_manifest(SHERPA_EN_PACK_ID, dir.path());
-        let resolver =
-            ModelDirResolver::with_overrides(Some(dir.path().to_path_buf()), None, None, None);
-        let backend = BuiltinSherpaBackend::with_manifest(manifest, resolver, None);
-
-        let resolved = backend
-            .resolve_model_paths("en-US")
-            .expect("synthetic pack should verify");
-        assert_eq!(resolved.pack_id, SHERPA_EN_PACK_ID);
-        assert!(resolved.encoder.ends_with("encoder.int8.onnx"));
-        assert!(resolved.decoder.ends_with("decoder.int8.onnx"));
-        assert!(resolved.joiner.ends_with("joiner.int8.onnx"));
-        assert!(resolved.tokens.ends_with("tokens.txt"));
-    }
-
-    #[test]
-    fn availability_reflects_start_stream_capability() {
-        let dir = tempdir().expect("tempdir");
-        let manifest = synthetic_sherpa_manifest(SHERPA_EN_PACK_ID, dir.path());
-        let resolver =
-            ModelDirResolver::with_overrides(Some(dir.path().to_path_buf()), None, None, None);
-        let backend = BuiltinSherpaBackend::with_manifest(manifest, resolver, None);
-
-        let can_start = backend.start_stream("availability-probe", "en-US").is_ok();
-        assert_eq!(backend.is_available(), can_start);
-        assert!(
-            !backend.is_available(),
-            "native C-API stream binding is still stubbed"
-        );
-    }
-}
+#[path = "sherpa_tests.rs"]
+mod tests;

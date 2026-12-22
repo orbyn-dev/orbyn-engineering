@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use orbyn_voice::asr::os_native::OsNativeBackend;
 use orbyn_voice::asr::sherpa::BuiltinSherpaBackend;
-use orbyn_voice::{ModelDirResolver, VoiceEngine, VoiceEngineKind, VoiceModelManifest};
+use orbyn_voice::{ModelDirResolver, VoiceEngineKind, VoiceModelManifest};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
@@ -202,31 +202,17 @@ impl DesktopVoiceState {
                     resource_dir.map(Path::to_path_buf),
                 ) {
                     Ok(backend) => {
-                        let available = backend.is_available();
-                        let err = if available {
-                            None
-                        } else if !model_installed {
-                            Some("Required voice model packs are not installed.".to_owned())
-                        } else {
-                            backend.probe_runtime_library().err().map(|e| e.to_string())
-                        };
-                        (available, err)
+                        let err = backend.availability_error("en-US");
+                        (err.is_none(), err)
                     }
                     Err(err) => (false, Some(err.to_string())),
                 }
             }
             VoiceEngineKind::OsNative => {
-                let backend = OsNativeBackend::new();
-                let available = backend.is_available();
-                let err = (!available).then(|| {
-                    format!(
-                        "OS-native speech recognition is unavailable on '{}'.",
-                        std::env::consts::OS
-                    )
-                });
-                (available, err)
+                let err = OsNativeBackend::new().availability_error();
+                (err.is_none(), err)
             }
-            VoiceEngineKind::Fake => (true, None),
+            VoiceEngineKind::Fake => (false, None),
         };
 
         let unavailable = desktop_stream_error(engine);
@@ -296,7 +282,29 @@ fn require_caller(window: &WebviewWindow) -> Result<(), String> {
 fn desktop_stream_error(engine: VoiceEngineKind) -> Option<&'static str> {
     match engine {
         VoiceEngineKind::Fake => Some("The test recognizer cannot capture live speech."),
-        _ => engine.live_stream_error(),
+        VoiceEngineKind::BuiltinSherpa | VoiceEngineKind::OsNative => None,
+    }
+}
+
+fn runtime_availability_error(
+    engine: VoiceEngineKind,
+    locale: &str,
+    explicit_model_dir: Option<PathBuf>,
+    resource_dir: Option<&Path>,
+) -> Option<String> {
+    if let Some(reason) = desktop_stream_error(engine) {
+        return Some(reason.to_owned());
+    }
+    match engine {
+        VoiceEngineKind::BuiltinSherpa => {
+            let resolver = build_resolver(explicit_model_dir, resource_dir);
+            match BuiltinSherpaBackend::new(resolver, resource_dir.map(Path::to_path_buf)) {
+                Ok(backend) => backend.availability_error(locale),
+                Err(err) => Some(err.to_string()),
+            }
+        }
+        VoiceEngineKind::OsNative => OsNativeBackend::new().availability_error(),
+        VoiceEngineKind::Fake => Some("The test recognizer cannot capture live speech.".to_owned()),
     }
 }
 
@@ -331,8 +339,13 @@ pub fn voice_start(
         .map(PathBuf::from);
     let resource_dir = app.path().resource_dir().ok();
 
-    if let Some(reason) = desktop_stream_error(engine) {
-        return Err(reason.to_owned());
+    if let Some(reason) = runtime_availability_error(
+        engine,
+        &locale,
+        explicit_model_dir.clone(),
+        resource_dir.as_deref(),
+    ) {
+        return Err(reason);
     }
     let (session_id, cancel_flag) = state.begin_session(engine)?;
     let inner = Arc::clone(&state.inner);
