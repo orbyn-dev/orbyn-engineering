@@ -60,6 +60,7 @@ impl Core {
                 let saved = self.store.save_computer_use_config(&next)?;
                 target.enabled = saved.enabled;
                 self.shell.set_overlay_mode(saved.mode);
+                self.engines.end_warm();
             }
             STREAMING_VOICE_ID => {
                 let next = apply_voice_toggle(voice, req)?;
@@ -94,7 +95,15 @@ impl Core {
     pub fn set_computer_use_config(&self, config: ComputerUseConfig) -> Result<ComputerUseConfig> {
         let saved = self.store.save_computer_use_config(&config)?;
         self.shell.set_overlay_mode(saved.mode);
+        self.engines.end_warm();
         Ok(saved)
+    }
+
+    /// Builds the `<computer_use>` prompt guidance block for the current persisted
+    /// Computer Use configuration, or `None` when disabled or `Off`.
+    pub(crate) fn computer_use_prompt_block(&self, for_chief_of_staff: bool) -> Option<String> {
+        let config = self.store.computer_use_config().ok()?;
+        computer_use_prompt_block_for(&config, for_chief_of_staff)
     }
 
     /// Reports OS permission capability status without spawning subprocesses.
@@ -203,6 +212,58 @@ impl Core {
         }
         Ok(plugins)
     }
+}
+
+/// Drops a standalone `<computer_use>` block if `crew_coordinator` already includes one.
+pub(crate) fn dedup_computer_use<'a>(
+    crew_coordinator: Option<&str>,
+    computer_use: Option<&'a str>,
+) -> Option<&'a str> {
+    computer_use.filter(|_| !crew_coordinator.is_some_and(|c| c.contains("<computer_use>")))
+}
+
+pub(crate) fn computer_use_prompt_block_for(
+    config: &ComputerUseConfig,
+    for_chief_of_staff: bool,
+) -> Option<String> {
+    if !config.enabled || config.mode == ComputerMode::Off {
+        return None;
+    }
+    let (mode_label, tools_line) = match config.mode {
+        ComputerMode::GuideOnly => (
+            "Guide-only (read desktop state, inspect windows, and draw click-through overlay annotations; physical input clicks and typing are disabled)",
+            "Built-in `orbyn_engineering` MCP tools available in Guide-only mode: \
+             `computer_list_apps`, `computer_observe_window`, `computer_annotate`, \
+             `computer_clear_overlay`, `computer_stop`, `computer_browser_text`, \
+             `computer_browser_screenshot` (read/inspect/annotate only).",
+        ),
+        ComputerMode::Controlled => (
+            "Controlled (full desktop and browser control subject to per-app consent and approvals)",
+            "Built-in `orbyn_engineering` MCP tools available in Controlled mode: \
+             `computer_list_apps`, `computer_observe_window`, `computer_annotate`, \
+             `computer_clear_overlay`, `computer_stop`, `computer_browser_text`, \
+             `computer_browser_screenshot`, `computer_ax_action`, `computer_pointer`, \
+             `computer_browser_navigate`, `computer_browser_click`, `computer_desktop`.",
+        ),
+        ComputerMode::Off => return None,
+    };
+    let mut block = format!(
+        "<computer_use>\nActive mode: {mode_label}\n\
+         {tools_line}\n\
+         Use these built-in `computer_*` MCP tools directly when Computer Use is needed—do not \
+         fall back to external/OS workarounds or ask the user to install anything.\n\
+         Priority 1 — Code, files, Git, tests, APIs: Always use normal code, terminal, MCP, and Crew tools; never drive a GUI for tasks a CLI or API can perform.\n\
+         Priority 2 — Localhost & web checks: Prefer headless/CDP browser tools over moving the physical cursor.\n\
+         Priority 3 — Native GUI apps & visual guidance: Use `computer_*` tools only when the user explicitly references a desktop app or visible screen, or when a task requires a GUI app with no CLI/API.\n"
+    );
+    if for_chief_of_staff {
+        block.push_str(
+            "Delegation rule: Delegated Crew bots are barred from calling `computer_*` tools; \
+             Chief of Staff must invoke `computer_*` tools directly instead of delegating computer-use actions.\n",
+        );
+    }
+    block.push_str("</computer_use>");
+    Some(block)
 }
 
 fn builtin_and_beta_plugins(

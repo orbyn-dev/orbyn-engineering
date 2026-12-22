@@ -62,6 +62,59 @@ pub(super) fn injects_crew_coordinator(kind: &RunKind) -> bool {
     matches!(kind, RunKind::Turn | RunKind::Goal(_))
 }
 
+impl RunManager {
+    /// Resolves Crew coordinator and solo `<computer_use>` turn contexts together.
+    pub(super) async fn turn_role_contexts(
+        &self,
+        crew: Option<&crate::Core>,
+        thread: &Thread,
+        (kind, prompt, selection): (&RunKind, &str, &[String]),
+    ) -> (Option<String>, Option<String>) {
+        let crew_context = if injects_crew_coordinator(kind) {
+            crate::Core::crew_ctx(crew, thread, prompt, selection).await
+        } else {
+            None
+        };
+        let computer_use =
+            self.turn_computer_use_context(crew, thread, kind, crew_context.as_deref());
+        (crew_context, computer_use)
+    }
+
+    /// Returns `<computer_use>` guidance for Solo / ordinary turns when Computer Use is
+    /// enabled and not already injected by `chief_of_staff_context`, omitting it on
+    /// delegated Crew worker / subagent threads and bare compaction runs.
+    pub(super) fn turn_computer_use_context(
+        &self,
+        crew: Option<&crate::Core>,
+        thread: &Thread,
+        kind: &RunKind,
+        crew_context: Option<&str>,
+    ) -> Option<String> {
+        if !injects_crew_coordinator(kind)
+            || crew.is_some_and(|c| c.is_crew_worker_thread(&thread.id))
+            || self
+                .store
+                .crew_task_for_worker(&thread.id)
+                .ok()
+                .flatten()
+                .is_some()
+            || thread.lifecycle.as_ref().is_some_and(|l| {
+                matches!(
+                    l.relation.as_deref(),
+                    Some("subagent") | Some("crew_worker")
+                )
+            })
+            || crew_context.is_some_and(|ctx| ctx.contains("<computer_use>"))
+        {
+            return None;
+        }
+        self.store
+            .computer_use_config()
+            .ok()
+            .and_then(|cfg| crate::plugins::computer_use_prompt_block_for(&cfg, false))
+    }
+}
+
 #[cfg(test)]
 mod reply_tests {
     use super::super::trackers::tail_chars_safely;

@@ -1,7 +1,6 @@
 use crate::store::SoloPlanStamp;
 
 use super::super::*;
-use super::helpers::injects_crew_coordinator;
 use super::{StartResult, StartedRun};
 
 impl RunManager {
@@ -212,11 +211,11 @@ impl RunManager {
         // What the engine reads is masked once, here, for every engine; the person's own
         // message, the queue and the timeline keep the text as typed. A `/goal` is kept as typed.
         let sent_prompt = self.mask_for_engine(&thread.project_id, &prompt)?;
-        let crew_context = if injects_crew_coordinator(&kind) {
-            crate::Core::crew_ctx(crew.as_deref(), thread, &sent_prompt, &route.selection).await
-        } else {
-            None
-        };
+        // Resolve Crew coordinator and Solo `<computer_use>` guidance together without duplication.
+        let turn_in = (&kind, sent_prompt.as_str(), route.selection.as_slice());
+        let (crew_context, cu) = self
+            .turn_role_contexts(crew.as_deref(), thread, turn_in)
+            .await;
         let target_root = target_root(&checkout).await;
         let branch = branch_name(&checkout).await;
         let checkout_rev = checkout_revision(&checkout).await;
@@ -236,6 +235,7 @@ impl RunManager {
             files: &files,
             handoff: handoff.as_deref(),
             crew_coordinator: crew_context.as_deref(),
+            computer_use: cu.as_deref(),
         };
         let mut context = if use_kernel_context {
             String::new()
