@@ -8,6 +8,7 @@ mod capture;
 mod cf;
 mod input;
 mod ocr;
+mod paste;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -16,8 +17,9 @@ use async_trait::async_trait;
 
 use crate::DesktopDriver;
 use crate::types::{
-    AxAction, ComputerError, KeyAction, NativeApp, NativeWindow, ObserveOptions, PasteOptions,
-    PasteResult, PermissionDiagnostics, PointerAction, WindowObservation,
+    AxAction, ComputerError, KeyAction, NativeApp, NativeDisplay, NativeWindow, ObserveOptions,
+    PasteOptions, PasteResult, PermissionDiagnostics, PointerAction, WindowObservation,
+    WindowScreenshot,
 };
 
 #[derive(Debug, Clone)]
@@ -171,6 +173,7 @@ impl DesktopDriver for MacOsDriver {
     async fn pointer(&self, window_id: u64, action: PointerAction) -> Result<(), ComputerError> {
         run_blocking(move || {
             let window = apps::find_window_by_id(window_id)?;
+            input::activate_window(&window)?;
             input::perform_pointer(&window, &action)
         })
         .await
@@ -195,7 +198,7 @@ impl DesktopDriver for MacOsDriver {
         run_blocking(move || {
             let window = apps::find_window_by_id(window_id)?;
             input::activate_window(&window)?;
-            input::safe_paste(&window, &text, &options)
+            paste::safe_paste(&window, &text, &options)
         })
         .await
     }
@@ -206,6 +209,22 @@ impl DesktopDriver for MacOsDriver {
             input::activate_window(&window)
         })
         .await
+    }
+
+    async fn launch_app(&self, app_ref: &str) -> Result<NativeApp, ComputerError> {
+        let app_ref = app_ref.to_string();
+        run_blocking(move || apps::launch_app(&app_ref)).await
+    }
+
+    async fn list_displays(&self) -> Result<Vec<NativeDisplay>, ComputerError> {
+        run_blocking(capture::list_displays).await
+    }
+
+    async fn capture_display(
+        &self,
+        display_id: Option<u32>,
+    ) -> Result<WindowScreenshot, ComputerError> {
+        run_blocking(move || capture::capture_display_png(display_id)).await
     }
 }
 

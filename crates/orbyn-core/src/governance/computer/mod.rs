@@ -6,6 +6,7 @@ mod browser_stderr;
 pub mod cdp;
 pub mod desktop;
 pub mod native;
+mod native_parse;
 mod overlay;
 pub mod policy;
 mod policy_audit;

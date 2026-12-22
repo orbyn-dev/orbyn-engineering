@@ -8,7 +8,11 @@ use super::{INVALID_PARAMS, METHOD_NOT_FOUND};
 
 const GUIDE_ONLY_TOOLS: &[&str] = &[
     "computer_list_apps",
+    "computer_list_windows",
+    "computer_list_displays",
     "computer_observe_window",
+    "computer_screenshot",
+    "computer_wait",
     "computer_annotate",
     "computer_clear_overlay",
     "computer_stop",
@@ -36,6 +40,21 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
             "inputSchema": object_schema(json!({}), json!([])),
         }),
         json!({
+            "name": "computer_list_windows",
+            "description": "List open windows for a running desktop application.",
+            "inputSchema": object_schema(
+                json!({
+                    "app_id": { "type": "string" },
+                }),
+                json!(["app_id"]),
+            ),
+        }),
+        json!({
+            "name": "computer_list_displays",
+            "description": "List active desktop displays with bounds, main-display status, and scale factor.",
+            "inputSchema": object_schema(json!({}), json!([])),
+        }),
+        json!({
             "name": "computer_observe_window",
             "description": "Inspect a desktop window's normalized accessibility tree, OCR text, landmarks, and optional screenshot.",
             "inputSchema": object_schema(
@@ -48,6 +67,28 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
                     "max_depth": { "type": "integer" },
                 }),
                 json!([]),
+            ),
+        }),
+        json!({
+            "name": "computer_screenshot",
+            "description": "Capture a PNG screenshot of a desktop display (default: main display) or a specific window.",
+            "inputSchema": object_schema(
+                json!({
+                    "display_id": { "type": "integer" },
+                    "window_id": { "type": "integer" },
+                    "app_id": { "type": "string" },
+                }),
+                json!([]),
+            ),
+        }),
+        json!({
+            "name": "computer_wait",
+            "description": "Pause execution for 0..=30000 milliseconds before the next observation.",
+            "inputSchema": object_schema(
+                json!({
+                    "ms": { "type": "integer", "minimum": 0, "maximum": 30000 },
+                }),
+                json!(["ms"]),
             ),
         }),
         json!({
@@ -135,6 +176,58 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
                         "delta_y": { "type": "number" },
                     }),
                     json!(["app_id", "window_id", "kind"]),
+                ),
+            }),
+            json!({
+                "name": "computer_launch",
+                "description": "Launch or activate a desktop application by bundle ID or name. Requires per-app consent.",
+                "inputSchema": object_schema(
+                    json!({
+                        "app_id": { "type": "string" },
+                    }),
+                    json!(["app_id"]),
+                ),
+            }),
+            json!({
+                "name": "computer_key",
+                "description": "Press a key or keyboard shortcut in a desktop window. Requires per-app consent.",
+                "inputSchema": object_schema(
+                    json!({
+                        "app_id": { "type": "string" },
+                        "window_id": { "type": "integer" },
+                        "key": { "type": "string" },
+                        "modifiers": { "type": "array", "items": { "type": "string" } },
+                    }),
+                    json!(["app_id", "window_id", "key"]),
+                ),
+            }),
+            json!({
+                "name": "computer_type",
+                "description": "Type Unicode text into a desktop window. Requires per-app consent.",
+                "inputSchema": object_schema(
+                    json!({
+                        "app_id": { "type": "string" },
+                        "window_id": { "type": "integer" },
+                        "text": { "type": "string" },
+                    }),
+                    json!(["app_id", "window_id", "text"]),
+                ),
+            }),
+            json!({
+                "name": "computer_paste",
+                "description": "Paste text into a desktop window via clipboard with safe clipboard restoration. Requires per-app consent.",
+                "inputSchema": object_schema(
+                    json!({
+                        "app_id": { "type": "string" },
+                        "window_id": { "type": "integer" },
+                        "text": { "type": "string" },
+                        "paste_read_timeout_ms": { "type": "integer" },
+                        "restore_clipboard": {
+                            "type": "boolean",
+                            "description": "Restore the previous clipboard after paste. Defaults to true.",
+                        },
+                    }),
+                    json!(["app_id", "window_id", "text"]),
                 ),
             }),
             json!({
@@ -227,11 +320,33 @@ pub(super) fn computer_action(tool: &str, args: &Value) -> Option<ComputerAction
             target: String::new(),
             args: Value::Null,
         }),
+        "computer_list_windows" => Some(ComputerAction {
+            action: "desktop.list-windows".into(),
+            target: non_empty("app_id").unwrap_or_default(),
+            args: args.clone(),
+        }),
+        "computer_list_displays" => Some(ComputerAction {
+            action: "desktop.list-displays".into(),
+            target: String::new(),
+            args: Value::Null,
+        }),
         "computer_observe_window" => Some(ComputerAction {
             action: "desktop.observe-window".into(),
             target: non_empty_id(args, "window_id")
                 .or_else(|| non_empty("app_id"))
                 .unwrap_or_default(),
+            args: args.clone(),
+        }),
+        "computer_screenshot" => Some(ComputerAction {
+            action: "desktop.screenshot".into(),
+            target: non_empty_id(args, "window_id")
+                .or_else(|| non_empty("app_id"))
+                .unwrap_or_default(),
+            args: args.clone(),
+        }),
+        "computer_wait" => Some(ComputerAction {
+            action: "desktop.wait".into(),
+            target: String::new(),
             args: args.clone(),
         }),
         "computer_annotate" => Some(ComputerAction {
@@ -258,6 +373,42 @@ pub(super) fn computer_action(tool: &str, args: &Value) -> Option<ComputerAction
         }),
         "computer_pointer" => Some(ComputerAction {
             action: "desktop.pointer".into(),
+            target: non_empty_id(args, "window_id")
+                .or_else(|| non_empty("app_id"))
+                .unwrap_or_default(),
+            args: args.clone(),
+        }),
+        "computer_launch" => Some(ComputerAction {
+            action: "desktop.launch".into(),
+            target: non_empty("app_id").unwrap_or_default(),
+            args: args.clone(),
+        }),
+        "computer_key" => {
+            let mut payload = args.as_object().cloned().unwrap_or_default();
+            payload
+                .entry("kind".to_owned())
+                .or_insert_with(|| Value::String("press_key".into()));
+            Some(ComputerAction {
+                action: "desktop.key".into(),
+                target: non_empty_id(args, "window_id")
+                    .or_else(|| non_empty("app_id"))
+                    .unwrap_or_default(),
+                args: Value::Object(payload),
+            })
+        }
+        "computer_type" => {
+            let mut payload = args.as_object().cloned().unwrap_or_default();
+            payload.insert("kind".to_owned(), Value::String("type_text".into()));
+            Some(ComputerAction {
+                action: "desktop.key".into(),
+                target: non_empty_id(args, "window_id")
+                    .or_else(|| non_empty("app_id"))
+                    .unwrap_or_default(),
+                args: Value::Object(payload),
+            })
+        }
+        "computer_paste" => Some(ComputerAction {
+            action: "desktop.paste".into(),
             target: non_empty_id(args, "window_id")
                 .or_else(|| non_empty("app_id"))
                 .unwrap_or_default(),

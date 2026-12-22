@@ -432,4 +432,49 @@ describe("ComputerControlBar", () => {
     });
     expect(updateConfig).toHaveBeenCalledTimes(1);
   });
+
+  it("starts and stops computer safety monitor when Controlled mode is enabled or disabled via config", async () => {
+    const tauri = installMockTauriControl();
+    const store = useComputerControlStore.getState();
+
+    // Guide-only does not start physical input takeover hooks.
+    store.syncConfig({
+      enabled: true,
+      mode: "guide_only",
+      pointer_pause: true,
+      double_esc_abort: true,
+    });
+    expect(tauri.invokeCalls.map((c) => c.command)).not.toContain("computer_safety_start");
+
+    // Enabling Controlled mode starts the native safety monitor.
+    store.syncConfig({
+      enabled: true,
+      mode: "controlled",
+      pointer_pause: true,
+      double_esc_abort: true,
+    });
+    expect(tauri.invokeCalls.map((c) => c.command)).toEqual(["computer_safety_start"]);
+
+    // Repeated sync while already Controlled is a no-op.
+    store.syncConfig({
+      enabled: true,
+      mode: "controlled",
+      pointer_pause: true,
+      double_esc_abort: true,
+    });
+    expect(tauri.invokeCalls.map((c) => c.command)).toEqual(["computer_safety_start"]);
+
+    // Turning Controlled mode off stops the safety monitor.
+    store.syncConfig({
+      enabled: false,
+      mode: "off",
+      pointer_pause: true,
+      double_esc_abort: true,
+    });
+    expect(tauri.invokeCalls.map((c) => c.command)).toEqual([
+      "computer_safety_start",
+      "computer_safety_stop",
+    ]);
+    tauri.cleanup();
+  });
 });

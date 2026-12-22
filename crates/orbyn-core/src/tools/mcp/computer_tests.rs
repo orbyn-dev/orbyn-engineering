@@ -11,7 +11,6 @@ use orbyn_contracts::{
 };
 use serde_json::{Value, json};
 
-use super::computer::{computer_action_for_config, computer_tool_specs};
 use super::{INVALID_PARAMS, METHOD_NOT_FOUND, McpBinding, McpService};
 use crate::conversation::questions::QuestionDesk;
 use crate::governance::approvals::{ApprovalGate, RunScope};
@@ -279,52 +278,6 @@ fn grant(w: &World, app_id: &str, decision: AppConsentDecision) {
 }
 
 #[tokio::test]
-async fn off_exposes_zero_computer_tools_and_rejects_calls() {
-    let w = world();
-    assert!(list_computer_tools(&w).await.is_empty());
-
-    let resp = call_tool(&w, "computer_list_apps", json!({})).await;
-    assert_eq!(resp["error"]["code"], METHOD_NOT_FOUND);
-    assert!(w.driver.recorded_actions().is_empty());
-
-    let cfg = ComputerUseConfig {
-        enabled: true,
-        mode: ComputerMode::Off,
-        ..Default::default()
-    };
-    assert!(computer_tool_specs(&cfg).is_empty());
-    assert_eq!(
-        computer_action_for_config(&cfg, "computer_desktop", &json!({}))
-            .unwrap_err()
-            .0,
-        METHOD_NOT_FOUND
-    );
-}
-
-#[test]
-fn desktop_schema_documents_the_clipboard_restore_tradeoff() {
-    let cfg = ComputerUseConfig {
-        enabled: true,
-        mode: ComputerMode::Controlled,
-        ..Default::default()
-    };
-    let specs = computer_tool_specs(&cfg);
-    let desktop = specs
-        .iter()
-        .find(|spec| spec["name"] == "computer_desktop")
-        .expect("computer_desktop spec");
-    let description = desktop["description"].as_str().unwrap_or_default();
-    assert!(description.contains("restore_clipboard"));
-    assert!(description.to_lowercase().contains("rich"));
-    let restore = &desktop["inputSchema"]["properties"]["restore_clipboard"];
-    assert_eq!(restore["type"], "boolean");
-    let help = restore["description"].as_str().unwrap_or_default();
-    assert!(help.contains("Defaults to true"));
-    assert!(help.contains("false"));
-    assert!(help.to_lowercase().contains("html"));
-}
-
-#[tokio::test]
 async fn guide_only_allows_observe_annotate_stop_and_blocks_mutating_tools() {
     let w = world();
     set_mode(&w, ComputerMode::GuideOnly);
@@ -333,7 +286,11 @@ async fn guide_only_allows_observe_annotate_stop_and_blocks_mutating_tools() {
         list_computer_tools(&w).await,
         vec![
             "computer_list_apps",
+            "computer_list_windows",
+            "computer_list_displays",
             "computer_observe_window",
+            "computer_screenshot",
+            "computer_wait",
             "computer_annotate",
             "computer_clear_overlay",
             "computer_stop",
@@ -350,6 +307,19 @@ async fn guide_only_allows_observe_annotate_stop_and_blocks_mutating_tools() {
         (
             "computer_pointer",
             json!({ "app_id": "com.apple.Safari", "window_id": 42, "kind": "click", "x": 100.0, "y": 100.0 }),
+        ),
+        ("computer_launch", json!({ "app_id": "com.apple.Safari" })),
+        (
+            "computer_key",
+            json!({ "app_id": "com.apple.Safari", "window_id": 42, "key": "Return" }),
+        ),
+        (
+            "computer_type",
+            json!({ "app_id": "com.apple.Safari", "window_id": 42, "text": "hello" }),
+        ),
+        (
+            "computer_paste",
+            json!({ "app_id": "com.apple.Safari", "window_id": 42, "text": "hello" }),
         ),
         (
             "computer_desktop",
@@ -431,7 +401,11 @@ async fn controlled_enforces_consent_blocks_protected_and_executes_native_action
         list_computer_tools(&w).await,
         vec![
             "computer_list_apps",
+            "computer_list_windows",
+            "computer_list_displays",
             "computer_observe_window",
+            "computer_screenshot",
+            "computer_wait",
             "computer_annotate",
             "computer_clear_overlay",
             "computer_stop",
@@ -439,6 +413,10 @@ async fn controlled_enforces_consent_blocks_protected_and_executes_native_action
             "computer_browser_screenshot",
             "computer_ax_action",
             "computer_pointer",
+            "computer_launch",
+            "computer_key",
+            "computer_type",
+            "computer_paste",
             "computer_browser_navigate",
             "computer_browser_click",
             "computer_desktop",
@@ -590,3 +568,6 @@ async fn controlled_enforces_consent_blocks_protected_and_executes_native_action
     let unknown = call_tool(&w, "computer_unknown", json!({})).await;
     assert_eq!(unknown["error"]["code"], METHOD_NOT_FOUND);
 }
+
+#[path = "computer_parity_tests.rs"]
+mod parity_tests;

@@ -23,6 +23,7 @@ const GUIDE_ONLY_ACTIONS: &[&str] = &[
     "desktop.screenshot",
     "desktop.status",
     "desktop.observe-window",
+    "desktop.wait",
     "overlay.annotate",
     "overlay.clear",
     "overlay.stop",
@@ -355,6 +356,10 @@ pub(super) fn resolved_target_matches(rt: &ResolvedTarget, caller_app_id: &str) 
             .bundle_id
             .as_deref()
             .is_some_and(|b| b.eq_ignore_ascii_case(caller_app_id))
+        || rt
+            .app_name
+            .as_deref()
+            .is_some_and(|n| n.eq_ignore_ascii_case(caller_app_id))
 }
 
 /// Enforces the 4-layer Computer Use / Browser gate before any approval prompt or backend effect.

@@ -1,14 +1,15 @@
-//! Running application discovery and window enumeration on macOS.
-//! Strictly read-only: never launches apps.
+//! Running application discovery, explicit app launch, and window enumeration on macOS.
 
 use std::collections::HashSet;
+use std::process::Command;
+use std::time::{Duration, Instant};
 
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
 use objc2::{ClassType, msg_send};
 use objc2_app_kit::{
-    NSApplicationActivationPolicy, NSBitmapImageFileType, NSBitmapImageRep,
-    NSBitmapImageRepPropertyKey, NSRunningApplication, NSWorkspace,
+    NSApplicationActivationOptions, NSApplicationActivationPolicy, NSBitmapImageFileType,
+    NSBitmapImageRep, NSBitmapImageRepPropertyKey, NSRunningApplication, NSWorkspace,
 };
 use objc2_foundation::NSDictionary;
 
@@ -272,4 +273,85 @@ pub fn find_window_by_id(window_id: u64) -> Result<NativeWindow, ComputerError> 
 
         Err(ComputerError::WindowNotFound(window_id))
     })
+}
+
+fn find_matching_app(apps: &[NativeApp], app_ref: &str) -> Option<NativeApp> {
+    apps.iter()
+        .find(|app| {
+            app.id.eq_ignore_ascii_case(app_ref)
+                || app
+                    .bundle_id
+                    .as_deref()
+                    .is_some_and(|b| b.eq_ignore_ascii_case(app_ref))
+                || app.name.eq_ignore_ascii_case(app_ref)
+        })
+        .cloned()
+}
+
+fn activate_pid(pid: u32) {
+    let Ok(pid_i32) = i32::try_from(pid) else {
+        return;
+    };
+    autoreleasepool(|_| {
+        // SAFETY: `NSRunningApplication` responds to `+runningApplicationWithProcessIdentifier:`.
+        let app: Option<Retained<NSRunningApplication>> = unsafe {
+            msg_send![NSRunningApplication::class(), runningApplicationWithProcessIdentifier: pid_i32]
+        };
+        if let Some(app) = app {
+            #[allow(deprecated)]
+            let _ = app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+        }
+    });
+}
+
+fn run_open(flag: &str, app_ref: &str) -> Result<bool, ComputerError> {
+    let mut cmd = Command::new("/usr/bin/open");
+    // Clear inherited environment so Orbyn tokens / ORBYN_* secrets never reach launched GUI apps.
+    cmd.env_clear();
+    for key in ["HOME", "USER", "LOGNAME", "PATH", "LANG", "TMPDIR"] {
+        if let Ok(val) = std::env::var(key) {
+            cmd.env(key, val);
+        }
+    }
+    let status = cmd.arg(flag).arg(app_ref).status().map_err(|err| {
+        ComputerError::PlatformError(format!("failed to invoke open {flag}: {err}"))
+    })?;
+    Ok(status.success())
+}
+
+/// Activates an already-running application matching `app_ref` (by `id`, `bundle_id`, or `name`),
+/// or launches it via `/usr/bin/open -b` (falling back to `/usr/bin/open -a`) and waits up to 5s
+/// for it to appear in `list_running_apps()`.
+pub fn launch_app(app_ref: &str) -> Result<NativeApp, ComputerError> {
+    let trimmed = app_ref.trim();
+    if trimmed.is_empty() {
+        return Err(ComputerError::InvalidInput(
+            "app_ref must not be empty".to_string(),
+        ));
+    }
+
+    if let Some(mut running) = find_matching_app(&list_running_apps()?, trimmed) {
+        activate_pid(running.pid);
+        running.is_active = true;
+        return Ok(running);
+    }
+
+    if !run_open("-b", trimmed)? && !run_open("-a", trimmed)? {
+        return Err(ComputerError::AppNotFound(trimmed.to_string()));
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(mut app) = find_matching_app(&list_running_apps()?, trimmed) {
+            activate_pid(app.pid);
+            app.is_active = true;
+            return Ok(app);
+        }
+        if Instant::now() >= deadline {
+            return Err(ComputerError::AppNotFound(format!(
+                "{trimmed} did not appear within 5s after launch"
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
