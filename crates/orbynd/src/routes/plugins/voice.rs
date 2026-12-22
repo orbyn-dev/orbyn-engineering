@@ -81,6 +81,11 @@ pub(super) async fn voice_stop(
     Ok(Json(state.core.stop_voice_with_options_async(req).await))
 }
 
+pub(super) async fn voice_tts_stop(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    state.core.stop_voice_tts();
+    Ok(Json(serde_json::json!({ "stopped": true })))
+}
+
 #[cfg(test)]
 #[tokio::test]
 async fn standalone_voice_stream_refuses_remote_and_sends_local_status() {
@@ -116,4 +121,30 @@ async fn standalone_voice_stream_refuses_remote_and_sends_local_status() {
         .unwrap()
         .unwrap();
     assert!(String::from_utf8_lossy(&first).contains("event: status"));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn voice_tts_stop_returns_stopped_true() {
+    use std::sync::Arc;
+
+    use axum::http::StatusCode;
+
+    let folder = crate::routes::fixture::TempDir::new("voice-tts-stop");
+    let core = Core::open(orbyn_core::CoreConfig::new(
+        folder.path().join("data"),
+        "http://127.0.0.1:1".into(),
+    ))
+    .unwrap();
+    let access = Arc::new(crate::Access::new("token", vec![], None));
+    let state = AppState::new(Arc::new(core), access, false, None);
+    let response = voice_tts_stop(State(state)).await.into_response();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["stopped"],
+        true
+    );
 }

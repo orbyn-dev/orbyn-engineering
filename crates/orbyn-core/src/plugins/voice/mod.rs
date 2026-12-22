@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use orbyn_contracts::{ModelSelection, Run, VoiceConfig, VoiceEngineKind, VoiceStatus};
+use orbyn_contracts::{
+    ModelSelection, Run, VoiceConfig, VoiceEngineKind, VoiceInputMode, VoiceStatus,
+};
 use orbyn_voice::asr::VoiceEngine;
 use orbyn_voice::asr::os_native::OsNativeBackend;
 use orbyn_voice::asr::sherpa::BuiltinSherpaBackend;
@@ -385,8 +387,12 @@ impl VoiceService {
         self.stop_tts();
         let ready = self.status(config).ready;
         let session_id = new_id();
-        let pipeline_cfg =
-            to_pipeline_config(config, req.locale.as_deref(), &self.inner.models_dir);
+        let pipeline_cfg = to_pipeline_config(
+            config,
+            req.locale.as_deref(),
+            req.continuous,
+            &self.inner.models_dir,
+        );
         let session = VoiceSession::new(session_id.clone(), pipeline_cfg.clone());
         let rx = session.subscribe();
         let finish_handle = session.finish_handle();
@@ -424,6 +430,7 @@ impl VoiceService {
             audio_level: 0.0,
             routed_thread_id: None,
             routed_turn_id: None,
+            utterance_seq: None,
             error: None,
         });
 
@@ -494,6 +501,11 @@ impl Core {
         self.voice.stop_with_options_async(req).await
     }
 
+    /// Immediately stops any active voice TTS reply playback (used for barge-in).
+    pub fn stop_voice_tts(&self) {
+        self.voice.stop_tts();
+    }
+
     /// Routes a finalized voice transcript into a conversation thread / Chief of Staff turn.
     ///
     /// Strictly decoupled from `self.computer` and Computer Use settings.
@@ -543,6 +555,7 @@ fn contract_engine(engine: PipelineEngineKind) -> VoiceEngineKind {
 fn to_pipeline_config(
     config: &VoiceConfig,
     locale: Option<&str>,
+    continuous_override: Option<bool>,
     models_dir: &Path,
 ) -> PipelineVoiceConfig {
     let mut pipeline = PipelineVoiceConfig {
@@ -551,6 +564,7 @@ fn to_pipeline_config(
         hotkey: config.hotkey.clone(),
         floating_pill: config.floating_pill,
         tts_replies: config.tts_replies,
+        continuous: continuous_override.unwrap_or(config.mode == VoiceInputMode::Continuous),
         model_dir: Some(models_dir.to_path_buf()),
         ..PipelineVoiceConfig::default()
     };

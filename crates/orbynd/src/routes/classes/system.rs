@@ -203,6 +203,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/voice/tts/stop",
+        "stopping active voice text-to-speech playback for barge-in",
+    ),
+    (
+        "POST",
         "/api/workspace/rollback",
         "rolls back the skills workspace",
     ),

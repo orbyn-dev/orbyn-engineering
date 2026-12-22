@@ -135,19 +135,12 @@ describe("Voice UI components", () => {
     expect(botImg).toHaveAttribute("data-state", "working");
 
     const windowChip = screen.getByRole("button", { name: /Include active window/i });
-    expect(windowChip).toBeDisabled();
-    expect(windowChip).toHaveAttribute(
-      "title",
-      "Enable Computer Use (Beta) in Plugins to attach active window context",
-    );
-
-    act(() => {
-      useVoiceStore.setState({ computerUseEnabled: true });
-    });
     expect(windowChip).toBeEnabled();
+    expect(windowChip).toHaveAttribute("title", "Attach active window context");
     await user.click(windowChip);
     expect(useVoiceStore.getState().includeActiveWindow).toBe(true);
     expect(windowChip).toHaveAttribute("aria-pressed", "true");
+    expect(windowChip).toHaveAttribute("title", "Active window context will be attached");
 
     await user.click(screen.getByRole("button", { name: "Pause" }));
     await act(async () => {
@@ -185,6 +178,7 @@ describe("Voice UI components", () => {
         floating_pill: true,
         tts_replies: false,
         include_active_window_default: false,
+        mode: "dictation",
       },
     });
     vi.spyOn(api, "voiceStatus").mockResolvedValue({
@@ -225,6 +219,7 @@ describe("Voice UI components", () => {
         floating_pill: true,
         tts_replies: false,
         include_active_window_default: false,
+        mode: "dictation",
       },
     });
     vi.spyOn(api, "voiceStatus").mockResolvedValue({
@@ -335,6 +330,7 @@ describe("Voice UI components", () => {
           floating_pill: true,
           tts_replies: false,
           include_active_window_default: false,
+          mode: "dictation",
         },
       })
       .mockResolvedValueOnce({
@@ -347,6 +343,7 @@ describe("Voice UI components", () => {
           floating_pill: true,
           tts_replies: false,
           include_active_window_default: false,
+          mode: "dictation",
         },
       });
     vi.spyOn(api, "voiceStatus").mockResolvedValue({
@@ -473,4 +470,44 @@ describe("Voice UI components", () => {
     expect(tray).toHaveTextContent(/Speech recognition needs setup/i);
   });
 
+  it("configures Push to talk mode on the native global hotkey when voice.mode is push_to_talk", async () => {
+    const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+      if (command === "voice_configure_hotkey") {
+        return { registered: true, hotkey: args?.hotkey ?? "", push_to_talk: Boolean(args?.pushToTalk) };
+      }
+      if (command === "voice_status") {
+        return { ready: true, listening: false, model_installed: true, engine: "os_native" };
+      }
+      return 1;
+    });
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+      invoke,
+      transformCallback: () => 1,
+      unregisterCallback: vi.fn(),
+    };
+    vi.spyOn(api, "pluginsOverview").mockResolvedValue({
+      plugins: [],
+      computer_use: { enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true },
+      voice: {
+        enabled: true,
+        engine: "os_native",
+        hotkey: "Option+Shift+Space",
+        floating_pill: true,
+        tts_replies: false,
+        include_active_window_default: false,
+        mode: "push_to_talk",
+      },
+    });
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+
+    render(<VoiceRuntime />);
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("voice_configure_hotkey", {
+        hotkey: "Option+Shift+Space",
+        pushToTalk: true,
+      }),
+    );
+
+    delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  });
 });

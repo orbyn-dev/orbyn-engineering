@@ -575,6 +575,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("PUT", "/api/voice/config"),
     ("POST", "/api/voice/start"),
     ("POST", "/api/voice/stop"),
+    ("POST", "/api/voice/tts/stop"),
     // Direct harness provider profiles and scoped effective model selection.
     ("POST", "/api/harness/profiles"),
     ("DELETE", "/api/harness/profiles/{id}"),

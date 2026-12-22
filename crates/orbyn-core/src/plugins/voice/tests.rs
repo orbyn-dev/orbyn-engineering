@@ -214,6 +214,7 @@ async fn voice_service_streams_partials_audio_level_and_final_with_fakes() {
                 active_window_id: Some("win-7".into()),
                 app_name: Some("Terminal".into()),
                 window_title: Some("orbyn".into()),
+                ..VoiceStartRequest::default()
             },
             audio,
             engine,

@@ -10,12 +10,17 @@ export type VoiceTranscriptEvent = VoiceTranscriptEventWire & {
   route_error?: string | null;
   routed_thread_id?: string | null;
   routed_turn_id?: string | null;
+  routed_prompt?: string | null;
+  utterance_seq?: number | null;
+  source?: "native" | "http";
 };
 
 /** Optional request payload for `POST /api/voice/start`. */
 export interface VoiceStartRequest {
   locale?: string;
   thread_id?: string;
+  continuous?: boolean;
+  include_active_window?: boolean;
   active_app_id?: string;
   active_window_id?: string;
   app_name?: string;
@@ -37,6 +42,8 @@ export interface VoiceStopResponse {
   session_id?: string | null;
   last_transcript?: string | null;
   routed_turn_id?: string | null;
+  routed_prompt?: string | null;
+  utterance_seq?: number | null;
 }
 
 export interface VoiceStreamHandlers {
@@ -112,6 +119,10 @@ function parseTranscriptFrame(raw: unknown): VoiceTranscriptEvent | null {
     ...(typeof raw.routed_turn_id === "string" || raw.routed_turn_id === null
       ? { routed_turn_id: raw.routed_turn_id }
       : {}),
+    ...(typeof raw.routed_prompt === "string" || raw.routed_prompt === null
+      ? { routed_prompt: raw.routed_prompt }
+      : {}),
+    ...(typeof raw.utterance_seq === "number" ? { utterance_seq: raw.utterance_seq } : {}),
   };
 }
 
@@ -220,6 +231,10 @@ export const voiceEndpoints = {
   /** Stops or cancels the currently active Streaming Voice session, if any. */
   voiceStop: (body?: { cancel?: boolean }) =>
     request<VoiceStopResponse>("POST", "/api/voice/stop", body),
+
+  /** Immediately stops any active OS TTS reply playback (used for barge-in). */
+  voiceStopTts: () =>
+    request<{ stopped: boolean }>("POST", "/api/voice/tts/stop", {}),
 
   /** Subscribes to the Streaming Voice status and transcript SSE stream. */
   subscribeVoiceStream,

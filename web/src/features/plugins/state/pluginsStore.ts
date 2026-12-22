@@ -120,6 +120,13 @@ function applyVoiceOptimistic(current: VoiceConfig, enabled: boolean, config?: J
     if (typeof config.include_active_window_default === "boolean") {
       next.include_active_window_default = config.include_active_window_default;
     }
+    if (
+      config.mode === "dictation" ||
+      config.mode === "push_to_talk" ||
+      config.mode === "continuous"
+    ) {
+      next.mode = config.mode;
+    }
   }
   return next;
 }

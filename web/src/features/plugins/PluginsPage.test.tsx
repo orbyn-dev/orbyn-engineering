@@ -132,20 +132,19 @@ describe("PluginsPage Hub", () => {
     expect(computerSwitch).not.toBeChecked();
   });
 
-  it("shows honest unavailable voice and computer controls with in-app shortcut validation", async () => {
+  it("shows wired voice mode, TTS, active window controls, and shortcut validation", async () => {
     const user = userEvent.setup();
     const view = render(<PluginsPage plugin="streaming_voice" />);
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
     expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
     expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0);
-    expect(screen.getByText(/Works only while an Orbyn window is focused/i)).toBeVisible();
-    expect(screen.getByText("Spoken replies (OS TTS)")).toBeVisible();
-    expect(screen.getByText("Include active window by default")).toBeVisible();
-    expect(screen.getByText(/read-aloud is not connected/i)).toBeVisible();
-    expect(screen.getByText(/active window capture is not wired/i)).toBeVisible();
-    expect(screen.queryByRole("switch", { name: "Spoken replies (OS TTS)" })).toBeNull();
-    expect(screen.queryByRole("switch", { name: "Include active window by default" })).toBeNull();
-    const shortcut = screen.getByLabelText("In-app shortcut");
+    expect(screen.getByText(/Works globally on desktop/i)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Voice mode" })).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Spoken replies (OS TTS)" })).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Include active window by default" })).toBeVisible();
+    expect(screen.getByText(/AVSpeechSynthesizer/i)).toBeVisible();
+    expect(screen.getByText(/password managers, Keychain, Passwords/i)).toBeVisible();
+    const shortcut = screen.getByLabelText("Global & in-app shortcut");
     await user.clear(shortcut);
     await user.type(shortcut, "Space");
     await user.click(screen.getByRole("button", { name: "Save shortcut" }));

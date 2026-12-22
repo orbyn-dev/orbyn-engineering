@@ -14,6 +14,7 @@ function pluginsOverviewPayload(voiceEnabled: boolean) {
       floating_pill: true,
       tts_replies: false,
       include_active_window_default: false,
+      mode: "dictation" as const,
     },
   };
 }

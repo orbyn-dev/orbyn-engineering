@@ -2,7 +2,7 @@
 
 use orbyn_contracts::{
     AppConsentGrant, ComputerMode, ComputerUseConfig, UpsertAppConsentGrantRequest, VoiceConfig,
-    VoiceEngineKind,
+    VoiceEngineKind, VoiceInputMode,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde_json::Value;
@@ -178,6 +178,12 @@ fn voice_from_row(row: StoredPluginState) -> VoiceConfig {
             .get("include_active_window_default")
             .and_then(Value::as_bool)
             .unwrap_or(defaults.include_active_window_default),
+        mode: row
+            .config_json
+            .get("mode")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<VoiceInputMode>(value).ok())
+            .unwrap_or(defaults.mode),
     }
 }
 

@@ -4,6 +4,7 @@ import { followTopic } from "../../../api/streamHub";
 import type {
   ComputerUseConfig,
   VoiceConfig,
+  VoiceInputMode,
   VoiceStartRequest,
   VoiceStartResponse,
   VoiceStatus,
@@ -34,6 +35,8 @@ export interface VoiceBootstrapSnapshot {
   voiceEnabled: boolean;
   floatingPillEnabled: boolean;
   hotkey: string;
+  voiceMode: VoiceInputMode;
+  ttsReplies: boolean;
   computerUseEnabled: boolean;
   includeActiveWindowDefault: boolean;
   modelReady: boolean;
@@ -189,10 +192,15 @@ function parseVoiceStopResponse(raw: unknown): VoiceStopResponse | null {
     session_id: typeof raw.session_id === "string" ? raw.session_id : null,
     last_transcript: typeof raw.last_transcript === "string" ? raw.last_transcript : null,
     routed_turn_id: typeof raw.routed_turn_id === "string" ? raw.routed_turn_id : null,
+    ...(typeof raw.routed_prompt === "string" ? { routed_prompt: raw.routed_prompt } : {}),
+    ...(typeof raw.utterance_seq === "number" ? { utterance_seq: raw.utterance_seq } : {}),
   };
 }
 
-function parseTranscriptEvent(raw: unknown): VoiceTranscriptEvent | null {
+function parseTranscriptEvent(
+  raw: unknown,
+  source?: "native" | "http",
+): VoiceTranscriptEvent | null {
   if (!isRecord(raw) || typeof raw.text !== "string") return null;
   return {
     session_id: typeof raw.session_id === "string" ? raw.session_id : "",
@@ -211,6 +219,11 @@ function parseTranscriptEvent(raw: unknown): VoiceTranscriptEvent | null {
     ...(typeof raw.routed_turn_id === "string" || raw.routed_turn_id === null
       ? { routed_turn_id: raw.routed_turn_id }
       : {}),
+    ...(typeof raw.routed_prompt === "string" || raw.routed_prompt === null
+      ? { routed_prompt: raw.routed_prompt }
+      : {}),
+    ...(typeof raw.utterance_seq === "number" ? { utterance_seq: raw.utterance_seq } : {}),
+    ...(source ? { source } : {}),
   };
 }
 
@@ -245,6 +258,16 @@ export async function readVoiceStatus(signal?: AbortSignal): Promise<VoiceStatus
   return api.voiceStatus(signal);
 }
 
+/** Stops any active `orbynd` TTS playback (fire-and-forget barge-in). */
+export async function stopVoiceTts(): Promise<void> {
+  if (typeof api.voiceStopTts !== "function") return;
+  try {
+    await api.voiceStopTts();
+  } catch {
+    // Non-fatal: TTS might not be speaking or service might be offline.
+  }
+}
+
 /** Starts Streaming Voice capture, using Tauri `voice_start` exclusively on desktop so TCC & SFSpeechRecognizer stay in-app. */
 export async function startVoiceSession(req: VoiceStartRequest = {}): Promise<VoiceStartResponse> {
   if (isNativeVoiceBridgeAvailable()) {
@@ -255,6 +278,9 @@ export async function startVoiceSession(req: VoiceStartRequest = {}): Promise<Vo
       throw new Error("Desktop voice bridge returned an invalid start response.");
     }
     activeCaptureOwner = parsed.listening ? "native" : null;
+    if (parsed.listening) {
+      void stopVoiceTts();
+    }
     return parsed;
   }
   const response = await api.voiceStart(req);
@@ -406,7 +432,7 @@ export function subscribeNativeVoiceTranscripts(
   handler: (event: VoiceTranscriptEvent) => void,
 ): () => void {
   return subscribeNativeEvent(VOICE_TRANSCRIPT_EVENT, (payload) => {
-    const parsed = parseTranscriptEvent(payload);
+    const parsed = parseTranscriptEvent(payload, "native");
     if (parsed) handler(parsed);
   });
 }
@@ -427,7 +453,7 @@ export function subscribeVoiceEvents(callbacks: VoiceStreamCallbacks): () => voi
             const status = parseVoiceStatus(frame.event);
             if (status) callbacks.onStatus?.(status);
           } else if (frame.kind === "transcript") {
-            const transcript = parseTranscriptEvent(frame.event);
+            const transcript = parseTranscriptEvent(frame.event, "http");
             if (transcript) callbacks.onTranscript?.(transcript);
           }
         }
@@ -494,6 +520,10 @@ export async function loadVoiceBootstrapSnapshot(
   const voiceEnabled = voiceConfig ? voiceConfig.enabled : false;
   const computerUseEnabled = computerConfig ? computerConfig.enabled : false;
   const hotkey = voiceConfig?.hotkey?.trim() || DEFAULT_VOICE_HOTKEY;
+  const voiceMode: VoiceInputMode =
+    voiceConfig?.mode === "push_to_talk" || voiceConfig?.mode === "continuous"
+      ? voiceConfig.mode
+      : "dictation";
 
   return {
     loaded,
@@ -501,8 +531,10 @@ export async function loadVoiceBootstrapSnapshot(
     voiceEnabled,
     floatingPillEnabled: voiceConfig ? voiceConfig.floating_pill : false,
     hotkey,
+    voiceMode,
+    ttsReplies: voiceConfig ? voiceConfig.tts_replies : false,
     computerUseEnabled,
-    includeActiveWindowDefault: computerUseEnabled && (voiceConfig?.include_active_window_default ?? false),
+    includeActiveWindowDefault: voiceConfig?.include_active_window_default ?? false,
     modelReady: status ? status.ready : false,
     status,
   };

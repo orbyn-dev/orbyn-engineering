@@ -14,16 +14,76 @@ pub trait TtsEngine: Send + Sync {
     fn stop(&self) -> VoiceResult<()>;
 }
 
+#[cfg(target_os = "macos")]
+mod macos_ffi {
+    use std::ffi::{CString, c_char, c_void};
+
+    unsafe extern "C" {
+        fn orbyn_macos_tts_create() -> *mut c_void;
+        fn orbyn_macos_tts_speak(
+            handle: *mut c_void,
+            text_utf8: *const c_char,
+            locale_utf8: *const c_char,
+            rate: f32,
+        ) -> bool;
+        fn orbyn_macos_tts_stop(handle: *mut c_void) -> bool;
+        fn orbyn_macos_tts_destroy(handle: *mut c_void);
+    }
+
+    pub(super) struct MacosTtsHandle(*mut c_void);
+
+    // SAFETY: The Objective-C `OrbynMacosTtsSynthesizer` guards all `AVSpeechSynthesizer` calls
+    // with an internal `NSLock`, and `OsNativeTts` serializes access behind a Rust `Mutex`.
+    unsafe impl Send for MacosTtsHandle {}
+
+    impl MacosTtsHandle {
+        pub(super) fn create() -> Option<Self> {
+            // SAFETY: `orbyn_macos_tts_create` returns an owned Objective-C handle or null.
+            let ptr = unsafe { orbyn_macos_tts_create() };
+            if ptr.is_null() { None } else { Some(Self(ptr)) }
+        }
+
+        pub(super) fn speak(&self, text: &str, locale: Option<&str>, rate: Option<f32>) -> bool {
+            let Ok(text_c) = CString::new(text) else {
+                return false;
+            };
+            let locale_c = locale
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .and_then(|v| CString::new(v).ok());
+            let locale_ptr = locale_c.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+            let raw_rate = rate.unwrap_or(-1.0);
+            // SAFETY: `self.0` is a valid live handle, and both C strings live across the call.
+            unsafe { orbyn_macos_tts_speak(self.0, text_c.as_ptr(), locale_ptr, raw_rate) }
+        }
+
+        pub(super) fn stop(&self) -> bool {
+            // SAFETY: `self.0` is a valid live handle.
+            unsafe { orbyn_macos_tts_stop(self.0) }
+        }
+    }
+
+    impl Drop for MacosTtsHandle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `self.0` was returned by `orbyn_macos_tts_create` and is destroyed once.
+                unsafe { orbyn_macos_tts_destroy(self.0) };
+                self.0 = std::ptr::null_mut();
+            }
+        }
+    }
+}
+
 /// OS-native text-to-speech engine.
 ///
 /// Off by default (controlled by `VoiceConfig.tts_replies`, which defaults to `false`).
-/// On macOS, spawns `/usr/bin/say` non-blockingly with environment scrubbing routed
-/// through `orbyn_host::child_env::for_tool`, keeping a handle so [`Self::stop`] or
-/// [`Drop`] cancels active playback cleanly.
+/// On macOS, uses an in-process `AVSpeechSynthesizer` bridge (`AVFoundation`) with zero
+/// subprocess spawning, respecting `locale` and optional speech rate while supporting
+/// immediate barge-in cancellation via [`Self::stop`].
 pub struct OsNativeTts {
     enabled: bool,
     #[cfg(target_os = "macos")]
-    active_child: Mutex<Option<std::process::Child>>,
+    handle: Mutex<Option<macos_ffi::MacosTtsHandle>>,
 }
 
 impl Default for OsNativeTts {
@@ -38,7 +98,7 @@ impl OsNativeTts {
         Self {
             enabled,
             #[cfg(target_os = "macos")]
-            active_child: Mutex::new(None),
+            handle: Mutex::new(None),
         }
     }
 
@@ -52,9 +112,66 @@ impl OsNativeTts {
         self.enabled
     }
 
-    #[cfg(target_os = "macos")]
-    fn say_binary_exists() -> bool {
-        std::path::Path::new("/usr/bin/say").is_file()
+    /// Speaks `text` non-blockingly using an optional BCP-47 `locale` hint and optional
+    /// `AVSpeechUtterance` speech `rate` (`None` uses the OS default speech rate).
+    pub fn speak_with_rate(
+        &self,
+        text: &str,
+        locale: Option<&str>,
+        rate: Option<f32>,
+    ) -> VoiceResult<()> {
+        if !self.enabled {
+            return Ok(());
+        }
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            let mut guard = self
+                .handle
+                .lock()
+                .map_err(|_| VoiceError::Tts("TTS state lock poisoned".to_string()))?;
+            if guard.is_none() {
+                let created = macos_ffi::MacosTtsHandle::create().ok_or_else(|| {
+                    VoiceError::RuntimeUnavailable {
+                        engine: "os_native_tts".to_string(),
+                        detail: "AVSpeechSynthesizer could not be initialized".to_string(),
+                    }
+                })?;
+                *guard = Some(created);
+            }
+            let handle = guard
+                .as_ref()
+                .ok_or_else(|| VoiceError::Tts("TTS synthesizer unavailable".to_string()))?;
+            if !handle.speak(trimmed, locale, rate) {
+                return Err(VoiceError::Tts(
+                    "AVSpeechSynthesizer rejected utterance".to_string(),
+                ));
+            }
+            Ok(())
+        }
+
+        #[cfg(windows)]
+        {
+            let _ = (locale, rate);
+            Err(VoiceError::RuntimeUnavailable {
+                engine: "os_native_tts".to_string(),
+                detail: "Windows SpeechSynthesis WinRT bridge is not yet enabled in this build"
+                    .to_string(),
+            })
+        }
+
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            let _ = (locale, rate);
+            Err(VoiceError::UnsupportedPlatform(format!(
+                "OS-native TTS is not supported on '{}'",
+                std::env::consts::OS
+            )))
+        }
     }
 }
 
@@ -65,7 +182,7 @@ impl TtsEngine for OsNativeTts {
         }
         #[cfg(target_os = "macos")]
         {
-            Self::say_binary_exists()
+            true
         }
         #[cfg(windows)]
         {
@@ -78,85 +195,18 @@ impl TtsEngine for OsNativeTts {
     }
 
     fn speak(&self, text: &str, locale: Option<&str>) -> VoiceResult<()> {
-        if !self.enabled {
-            return Ok(());
-        }
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            return Ok(());
-        }
-
-        #[cfg(target_os = "macos")]
-        {
-            use std::process::{Command, Stdio};
-
-            if !Self::say_binary_exists() {
-                return Err(VoiceError::RuntimeUnavailable {
-                    engine: "os_native_tts".to_string(),
-                    detail: "/usr/bin/say was not found".to_string(),
-                });
-            }
-
-            let mut guard = self
-                .active_child
-                .lock()
-                .map_err(|_| VoiceError::Tts("TTS state lock poisoned".to_string()))?;
-
-            // Cancel and reap any previous utterance while holding the lock so concurrent
-            // speak()/stop() calls cannot leak or orphan a child process.
-            if let Some(mut previous) = guard.take() {
-                let _ = previous.kill();
-                let _ = previous.wait();
-            }
-
-            let _ = locale;
-            let mut command = Command::new("/usr/bin/say");
-            orbyn_host::child_env::for_tool(&mut command);
-            command
-                .arg("--")
-                .arg(trimmed)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-
-            let child = command
-                .spawn()
-                .map_err(|err| VoiceError::Tts(format!("failed to spawn /usr/bin/say: {err}")))?;
-
-            *guard = Some(child);
-            Ok(())
-        }
-
-        #[cfg(windows)]
-        {
-            let _ = locale;
-            Err(VoiceError::RuntimeUnavailable {
-                engine: "os_native_tts".to_string(),
-                detail: "Windows SpeechSynthesis WinRT bridge is not yet enabled in this build"
-                    .to_string(),
-            })
-        }
-
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            let _ = locale;
-            Err(VoiceError::UnsupportedPlatform(format!(
-                "OS-native TTS is not supported on '{}'",
-                std::env::consts::OS
-            )))
-        }
+        self.speak_with_rate(text, locale, None)
     }
 
     fn stop(&self) -> VoiceResult<()> {
         #[cfg(target_os = "macos")]
         {
-            let mut guard = self
-                .active_child
+            let guard = self
+                .handle
                 .lock()
                 .map_err(|_| VoiceError::Tts("TTS state lock poisoned".to_string()))?;
-            if let Some(mut child) = guard.take() {
-                let _ = child.kill();
-                let _ = child.wait();
+            if let Some(handle) = guard.as_ref() {
+                let _ = handle.stop();
             }
         }
         Ok(())
@@ -251,7 +301,20 @@ mod tests {
         assert!(!tts.is_available());
         tts.speak("hello world", Some("en-US"))
             .expect("disabled TTS should be a no-op");
+        tts.speak_with_rate("hello world", Some("en-US"), Some(0.5))
+            .expect("disabled TTS with rate should be a no-op");
         tts.stop().expect("stop on disabled TTS should succeed");
+    }
+
+    #[test]
+    fn os_native_tts_enabled_handles_empty_text_and_stop() {
+        let tts = OsNativeTts::new(true);
+        assert!(tts.is_enabled());
+        #[cfg(target_os = "macos")]
+        assert!(tts.is_available());
+        tts.speak("   ", Some("en-US"))
+            .expect("whitespace text should be ignored");
+        tts.stop().expect("stop without active speech succeeds");
     }
 
     #[test]

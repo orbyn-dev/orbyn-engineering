@@ -1,6 +1,11 @@
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useState } from "react";
-import type { PluginDescriptor, VoiceConfig, VoiceEngineKind } from "../../../api/types";
+import type {
+  PluginDescriptor,
+  VoiceConfig,
+  VoiceEngineKind,
+  VoiceInputMode,
+} from "../../../api/types";
 import { validateVoiceHotkey } from "../../voice";
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
@@ -15,7 +20,26 @@ const DEFAULT_VOICE: VoiceConfig = {
   floating_pill: true,
   tts_replies: false,
   include_active_window_default: false,
+  mode: "dictation",
 };
+
+const MODE_OPTIONS: readonly { value: VoiceInputMode; label: string; description: string }[] = [
+  {
+    value: "dictation",
+    label: "Dictation",
+    description: "Press shortcut to start and automatically send when you pause.",
+  },
+  {
+    value: "push_to_talk",
+    label: "Push to talk",
+    description: "Hold the global shortcut to speak and release to send.",
+  },
+  {
+    value: "continuous",
+    label: "Continuous hands-free",
+    description: "Keep listening across utterances until you pause or stop.",
+  },
+];
 
 const ENGINE_OPTIONS: readonly { value: VoiceEngineKind; label: string; description: string }[] = [
   {
@@ -231,10 +255,23 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
       </section>
 
       <section className="plugins-detail-card" aria-label="Shortcut and behavior">
-        <h2>In-app shortcut &amp; capture behavior</h2>
+        <h2>Shortcut &amp; capture behavior</h2>
+        <div className="plugins-form-row">
+          <div className="plugins-field">
+            <label htmlFor="voice-mode-select">Voice mode</label>
+            <NativeSelect
+              id="voice-mode-select"
+              ariaLabel="Voice mode"
+              value={voice.mode ?? "dictation"}
+              disabled={controlsDisabled}
+              options={MODE_OPTIONS}
+              onChange={(next) => updateField({ mode: next as VoiceInputMode })}
+            />
+          </div>
+        </div>
         <form className="plugins-form-row" onSubmit={handleHotkeySubmit}>
           <div className="plugins-field">
-            <label htmlFor={hotkeyInputId}>In-app shortcut</label>
+            <label htmlFor={hotkeyInputId}>Global &amp; in-app shortcut</label>
             <input
               id={hotkeyInputId}
               className="mono"
@@ -255,8 +292,9 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
           </Button>
         </form>
         <p id={hotkeyHintId} className="field-hint">
-          Works only while an Orbyn window is focused. Use modifiers plus one key, such as
-          Option+Shift+Space or Command+Shift+V.
+          Works globally on desktop (including Push to talk press/release) and while an Orbyn
+          window is focused. Use modifiers plus one key, such as Option+Shift+Space or
+          Command+Shift+V.
         </p>
         {hotkeyError ? (
           <p className="field-error" role="alert">
@@ -276,22 +314,24 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
             />
           </div>
           <div className="setting-line">
-            <div className="setting-line-text">
-              <span className="setting-line-title">Spoken replies (OS TTS)</span>
-              <span className="setting-line-desc">
-                Unavailable — read-aloud is not connected to the speech pipeline yet.
-              </span>
-            </div>
-            <StatusPill tone="idle" label="Unavailable" />
+            <ToggleSwitch
+              className="pg-toggle-row"
+              label="Spoken replies (OS TTS)"
+              description="Read completed assistant replies aloud via in-process macOS AVSpeechSynthesizer. Speaking immediately interrupts playback."
+              checked={voice.tts_replies}
+              disabled={controlsDisabled}
+              onChange={(checked) => updateField({ tts_replies: checked })}
+            />
           </div>
           <div className="setting-line">
-            <div className="setting-line-text">
-              <span className="setting-line-title">Include active window by default</span>
-              <span className="setting-line-desc">
-                Unavailable — active window capture is not wired to voice sessions yet.
-              </span>
-            </div>
-            <StatusPill tone="idle" label="Unavailable" />
+            <ToggleSwitch
+              className="pg-toggle-row"
+              label="Include active window by default"
+              description="Attach the frontmost app and window name as context (password managers, Keychain, Passwords, and auth dialogs are always excluded)."
+              checked={voice.include_active_window_default}
+              disabled={controlsDisabled}
+              onChange={(checked) => updateField({ include_active_window_default: checked })}
+            />
           </div>
         </div>
       </section>

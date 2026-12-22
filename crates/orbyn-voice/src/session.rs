@@ -241,7 +241,63 @@ impl VoiceSession {
         }
     }
 
-    /// Synchronously drives a full utterance (`start` -> `step_chunk` loop -> `stop`).
+    /// Flushes the current utterance (`stream.finish()` -> `VoiceEvent::Final`), resets VAD,
+    /// and opens a fresh ASR stream on the same open audio capture without stopping audio.
+    ///
+    /// Used in continuous hands-free mode after [`StepOutcome::SpeechEnded`].
+    pub fn finish_utterance_and_continue(
+        &mut self,
+        engine: &dyn VoiceEngine,
+        vad: &mut dyn VadDetector,
+    ) -> VoiceResult<Option<FinalTranscript>> {
+        if self.state != VoiceSessionState::Listening {
+            return Err(VoiceError::InvalidState {
+                expected: "Listening",
+                actual: self.state,
+            });
+        }
+
+        self.set_state(VoiceSessionState::Processing);
+        vad.reset();
+        self.speech_seen = false;
+
+        let finalized = match self.stream.take() {
+            Some(mut stream) => match stream.finish() {
+                Ok(final_transcript) => {
+                    if !final_transcript.text.trim().is_empty() {
+                        self.emit(VoiceEvent::Final(final_transcript.clone()));
+                        Some(final_transcript)
+                    } else {
+                        None
+                    }
+                }
+                Err(err) => {
+                    self.fail(err.to_string());
+                    return Err(err);
+                }
+            },
+            None => None,
+        };
+
+        if self.cancelled.load(Ordering::SeqCst) || self.finish_requested.load(Ordering::SeqCst) {
+            self.set_state(VoiceSessionState::Idle);
+            return Ok(finalized);
+        }
+
+        match engine.start_stream(&self.session_id, &self.config.locale) {
+            Ok(next_stream) => {
+                self.stream = Some(next_stream);
+                self.set_state(VoiceSessionState::Listening);
+                Ok(finalized)
+            }
+            Err(err) => {
+                self.fail(err.to_string());
+                Err(err)
+            }
+        }
+    }
+
+    /// Synchronously drives a full utterance (or continuous loop when `config.continuous` is true).
     ///
     /// Returns `Ok(None)` if cancelled before finalization.
     pub fn run_to_completion(
@@ -251,13 +307,24 @@ impl VoiceSession {
         vad: &mut dyn VadDetector,
     ) -> VoiceResult<Option<FinalTranscript>> {
         self.start(engine)?;
+        let mut last_final: Option<FinalTranscript> = None;
 
         loop {
             match self.step_chunk(audio, vad)? {
                 StepOutcome::Continue => continue,
                 StepOutcome::Cancelled => return Ok(None),
+                StepOutcome::SpeechEnded if self.config.continuous => {
+                    if let Some(finalized) = self.finish_utterance_and_continue(engine, vad)? {
+                        last_final = Some(finalized);
+                    }
+                    if self.state != VoiceSessionState::Listening {
+                        audio.stop();
+                        return Ok(last_final);
+                    }
+                }
                 StepOutcome::SpeechEnded | StepOutcome::StreamEnded => {
-                    return self.stop(audio);
+                    let finalized = self.stop(audio)?;
+                    return Ok(finalized.or(last_final));
                 }
             }
         }
@@ -395,5 +462,54 @@ mod tests {
             }
         }
         assert!(saw_final);
+    }
+
+    #[test]
+    fn continuous_session_emits_multiple_finals_on_same_audio_source() {
+        let config = VoiceConfig {
+            continuous: true,
+            silence_hangover_ms: 320,
+            vad_threshold: 0.05,
+            ..VoiceConfig::default()
+        };
+        let mut session = VoiceSession::new("sess-cont-1", config.clone());
+        let mut rx = session.subscribe();
+        let engine = FakeAsrBackend::with_transcript("utterance text");
+
+        // Build two back-to-back utterances separated by trailing silence on one open audio stream.
+        let mut pcm = Vec::new();
+        pcm.extend(FakeAudioSource::silence_ms(160));
+        pcm.extend(FakeAudioSource::sine_wave_ms(440.0, 0.25, 320));
+        pcm.extend(FakeAudioSource::silence_ms(480));
+        pcm.extend(FakeAudioSource::sine_wave_ms(440.0, 0.25, 320));
+        pcm.extend(FakeAudioSource::silence_ms(480));
+
+        let mut audio = FakeAudioSource::from_16k_samples(pcm);
+        let mut vad = EnergyVad::from_config(&config);
+
+        let last = session
+            .run_to_completion(&engine, &mut audio, &mut vad)
+            .expect("continuous run")
+            .expect("final transcript");
+        assert_eq!(last.text, "utterance text");
+        assert_eq!(session.state(), VoiceSessionState::Idle);
+
+        let mut final_count = 0usize;
+        let mut listening_count = 0usize;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                VoiceEvent::Final(tx) if !tx.text.is_empty() => final_count += 1,
+                VoiceEvent::StateChanged {
+                    state: VoiceSessionState::Listening,
+                } => listening_count += 1,
+                _ => {}
+            }
+        }
+        // At least 2 Final utterances emitted on the single audio source, with Listening re-entered.
+        assert!(final_count >= 2, "expected >= 2 finals, got {final_count}");
+        assert!(
+            listening_count >= 3,
+            "expected Listening entered initially + after each utterance, got {listening_count}"
+        );
     }
 }

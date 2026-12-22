@@ -12,6 +12,16 @@ pub enum VoiceEngineKind {
 }
 }
 
+wire_enum! {
+#[derive(Default)]
+pub enum VoiceInputMode {
+    #[default]
+    Dictation,
+    PushToTalk,
+    Continuous,
+}
+}
+
 wire! {
 pub struct VoiceConfig {
     pub enabled: bool,
@@ -20,6 +30,8 @@ pub struct VoiceConfig {
     pub floating_pill: bool,
     pub tts_replies: bool,
     pub include_active_window_default: bool,
+    #[serde(default)]
+    pub mode: VoiceInputMode,
 }
 }
 
@@ -32,6 +44,7 @@ impl Default for VoiceConfig {
             floating_pill: true,
             tts_replies: false,
             include_active_window_default: false,
+            mode: VoiceInputMode::Dictation,
         }
     }
 }
@@ -79,6 +92,7 @@ mod tests {
         assert!(cfg.floating_pill);
         assert!(!cfg.tts_replies);
         assert!(!cfg.include_active_window_default);
+        assert_eq!(cfg.mode, VoiceInputMode::Dictation);
     }
 
     #[test]
@@ -90,10 +104,23 @@ mod tests {
             floating_pill: false,
             tts_replies: true,
             include_active_window_default: true,
+            mode: VoiceInputMode::Continuous,
         };
         let encoded = serde_json::to_string(&cfg).unwrap();
         let decoded: VoiceConfig = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, cfg);
+
+        // Backward compatibility: stored VoiceConfig JSON without `mode` defaults to Dictation.
+        let legacy_json = r#"{
+            "enabled": true,
+            "engine": "os_native",
+            "hotkey": "Option+Shift+Space",
+            "floating_pill": true,
+            "tts_replies": false,
+            "include_active_window_default": false
+        }"#;
+        let legacy_decoded: VoiceConfig = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(legacy_decoded.mode, VoiceInputMode::Dictation);
 
         let status = VoiceStatus {
             ready: true,
