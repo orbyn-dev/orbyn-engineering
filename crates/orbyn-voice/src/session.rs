@@ -35,6 +35,7 @@ pub struct VoiceSession {
     state: VoiceSessionState,
     events_tx: broadcast::Sender<VoiceEvent>,
     cancelled: Arc<AtomicBool>,
+    finish_requested: Arc<AtomicBool>,
     stream: Option<Box<dyn AsrStream>>,
     speech_seen: bool,
 }
@@ -49,6 +50,7 @@ impl VoiceSession {
             state: VoiceSessionState::Idle,
             events_tx,
             cancelled: Arc::new(AtomicBool::new(false)),
+            finish_requested: Arc::new(AtomicBool::new(false)),
             stream: None,
             speech_seen: false,
         }
@@ -74,6 +76,16 @@ impl VoiceSession {
         Arc::clone(&self.cancelled)
     }
 
+    /// Returns a cloneable graceful-finish handle usable from another task/thread.
+    pub fn finish_handle(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.finish_requested)
+    }
+
+    /// Requests graceful finalization of the active session (flushes ASR and emits `Final`).
+    pub fn request_finish(&self) {
+        self.finish_requested.store(true, Ordering::SeqCst);
+    }
+
     /// Requests cancellation of the active session.
     pub fn cancel(&mut self) {
         self.cancelled.store(true, Ordering::SeqCst);
@@ -85,6 +97,7 @@ impl VoiceSession {
     /// Resets the session back to [`VoiceSessionState::Idle`], clearing errors and cancellation.
     pub fn reset(&mut self) {
         self.cancelled.store(false, Ordering::SeqCst);
+        self.finish_requested.store(false, Ordering::SeqCst);
         if let Some(mut stream) = self.stream.take() {
             stream.cancel();
         }
@@ -104,6 +117,7 @@ impl VoiceSession {
         }
 
         self.cancelled.store(false, Ordering::SeqCst);
+        self.finish_requested.store(false, Ordering::SeqCst);
         self.speech_seen = false;
 
         match engine.start_stream(&self.session_id, &self.config.locale) {
@@ -139,6 +153,10 @@ impl VoiceSession {
             }
             self.set_state(VoiceSessionState::Idle);
             return Ok(StepOutcome::Cancelled);
+        }
+
+        if self.finish_requested.load(Ordering::SeqCst) {
+            return Ok(StepOutcome::StreamEnded);
         }
 
         let chunk_samples = self.config.chunk_samples();
@@ -341,5 +359,41 @@ mod tests {
             .expect("cancelled step");
         assert_eq!(outcome, StepOutcome::Cancelled);
         assert_eq!(session.state(), VoiceSessionState::Idle);
+    }
+
+    #[test]
+    fn session_graceful_finish_flushes_final_transcript() {
+        let config = VoiceConfig::default();
+        let mut session = VoiceSession::new("sess-test-3", config.clone());
+        let mut rx = session.subscribe();
+        let engine = FakeAsrBackend::with_transcript("hello from finish");
+        let mut audio = FakeAudioSource::speech_with_silence(0, 640, 640);
+        let mut vad = EnergyVad::from_config(&config);
+
+        session.start(&engine).expect("start");
+        let first = session.step_chunk(&mut audio, &mut vad).expect("chunk 1");
+        assert_eq!(first, StepOutcome::Continue);
+
+        session.request_finish();
+        let next = session
+            .step_chunk(&mut audio, &mut vad)
+            .expect("finish step");
+        assert_eq!(next, StepOutcome::StreamEnded);
+
+        let final_tx = session
+            .stop(&mut audio)
+            .expect("stop")
+            .expect("final transcript");
+        assert_eq!(final_tx.text, "hello from finish");
+        assert_eq!(session.state(), VoiceSessionState::Idle);
+
+        let mut saw_final = false;
+        while let Ok(ev) = rx.try_recv() {
+            if let VoiceEvent::Final(tx) = ev {
+                assert_eq!(tx.text, "hello from finish");
+                saw_final = true;
+            }
+        }
+        assert!(saw_final);
     }
 }

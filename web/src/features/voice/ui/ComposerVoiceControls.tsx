@@ -5,6 +5,8 @@ import { useVoiceStore } from "../state/voiceStore";
 import "./voice.css";
 
 const WAVE_BARS = [0, 1, 2, 3, 4] as const;
+const VOICE_SETUP_GUIDANCE =
+  "Speech recognition needs setup. Open Settings → Plugins → Streaming Voice to enable Apple Speech Recognition or install a local model.";
 
 export interface ComposerVoiceButtonProps {
   threadId?: string;
@@ -20,17 +22,35 @@ export function ComposerVoiceButton({ threadId, disabled, menu = false }: Compos
   const phase = useVoiceStore((state) => state.phase);
   const hotkey = useVoiceStore((state) => state.hotkey);
   const activeThreadId = useVoiceStore((state) => state.activeThreadId);
+  const error = useVoiceStore((state) => state.error);
   const toggleRecording = useVoiceStore((state) => state.toggleRecording);
+  const setError = useVoiceStore((state) => state.setError);
+  const setActiveThreadId = useVoiceStore((state) => state.setActiveThreadId);
   const personAllowed = canSendPersonKey();
 
-  if (!voiceEnabled || !modelReady) return null;
+  if (!voiceEnabled) return null;
 
+  const needsSetup = !modelReady;
   const isListening =
-    phase === "listening" && (!threadId || !activeThreadId || activeThreadId === threadId);
+    !needsSetup &&
+    phase === "listening" &&
+    (!threadId || !activeThreadId || activeThreadId === threadId);
   const isDisabled = Boolean(disabled) || !personAllowed;
   const title = !personAllowed
     ? "Open the desktop app to use Streaming Voice"
-    : `Talk to Chief of Staff (in-app shortcut: ${hotkey})`;
+    : needsSetup
+      ? "Set up Streaming Voice"
+      : `Talk to Chief of Staff (shortcut: ${hotkey})`;
+  const label = needsSetup ? "Set up Streaming Voice" : "Talk to Chief of Staff";
+
+  const handleClick = () => {
+    if (needsSetup) {
+      if (threadId) setActiveThreadId(threadId);
+      setError(error?.trim() ? error : VOICE_SETUP_GUIDANCE);
+      return;
+    }
+    void toggleRecording(threadId);
+  };
 
   if (menu) {
     return (
@@ -38,31 +58,29 @@ export function ComposerVoiceButton({ threadId, disabled, menu = false }: Compos
         type="button"
         role="menuitem"
         className="composer-plus-item"
-        aria-label="Talk to Chief of Staff"
+        aria-label={label}
         title={title}
         data-listening={isListening ? "true" : "false"}
+        data-setup-needed={needsSetup ? "true" : "false"}
         disabled={isDisabled}
-        onClick={() => {
-          void toggleRecording(threadId);
-        }}
+        onClick={handleClick}
       >
         {isListening ? <Square size={14} fill="currentColor" aria-hidden /> : <Mic size={17} aria-hidden />}
-        <span className="composer-plus-label">Talk to Chief of Staff</span>
+        <span className="composer-plus-label">{label}</span>
       </button>
     );
   }
 
   return (
     <IconButton
-      label="Talk to Chief of Staff"
+      label={label}
       pressed={isListening}
       title={title}
       className="voice-composer-btn"
       data-listening={isListening ? "true" : "false"}
+      data-setup-needed={needsSetup ? "true" : "false"}
       disabled={isDisabled}
-      onClick={() => {
-        void toggleRecording(threadId);
-      }}
+      onClick={handleClick}
     >
       {isListening ? <Square size={12} fill="currentColor" aria-hidden /> : <Mic size={16} aria-hidden />}
     </IconButton>
@@ -87,15 +105,17 @@ export function ComposerVoiceTray({ threadId }: ComposerVoiceTrayProps) {
   const dismissTray = useVoiceStore((state) => state.dismissTray);
 
   const matchesThread = !threadId || !activeThreadId || activeThreadId === threadId;
+  const hasSetupNotice = !modelReady && Boolean(error);
   const visible =
     matchesThread &&
     voiceEnabled &&
-    modelReady &&
-    (phase !== "idle" || Boolean(partialText) || Boolean(finalText) || Boolean(error));
+    (hasSetupNotice ||
+      (modelReady &&
+        (phase !== "idle" || Boolean(partialText) || Boolean(finalText) || Boolean(error))));
   if (!visible) return null;
 
   const hasSendableText = Boolean(partialText.trim() || finalText.trim());
-  const canSend = phase === "listening" || hasSendableText;
+  const canSend = modelReady && (phase === "listening" || hasSendableText);
   const primaryLabel = phase === "idle" ? "Send" : "Stop & send";
 
   return (
@@ -118,16 +138,18 @@ export function ComposerVoiceTray({ threadId }: ComposerVoiceTrayProps) {
         )}
       </div>
       <div className="voice-tray-actions">
-        <button
-          type="button"
-          className="voice-tray-btn voice-tray-btn-primary"
-          disabled={phase === "thinking" || !canSend}
-          onClick={() => {
-            void stopListening({ send: true });
-          }}
-        >
-          {primaryLabel}
-        </button>
+        {!hasSetupNotice && (
+          <button
+            type="button"
+            className="voice-tray-btn voice-tray-btn-primary"
+            disabled={phase === "thinking" || !canSend}
+            onClick={() => {
+              void stopListening({ send: true });
+            }}
+          >
+            {primaryLabel}
+          </button>
+        )}
         <button
           type="button"
           className="voice-tray-btn"

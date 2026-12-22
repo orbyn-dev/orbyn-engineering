@@ -296,15 +296,15 @@ impl CoreProcess {
         let mut command = Command::new(sidecar_path()?);
         crate::child_env::for_engine(&mut command);
         command
-            .args(["serve", "--parent-stdin"])
-            .arg("--ui-dir")
+            .args(["serve", "--parent-stdin", "--ui-dir"])
             .arg(resources.join("ui"))
             .arg("--library-bundle")
             .arg(resources.join("library"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(stderr)
-            .env("NO_COLOR", "1");
+            .env("NO_COLOR", "1")
+            .env("ORBYN_APP_RESOURCES_DIR", &resources);
         // The service starts its engine host from this path. With none, it keeps the Rust drivers.
         if let Some(host) = sidecar_path()?
             .parent()

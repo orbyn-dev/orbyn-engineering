@@ -49,6 +49,8 @@ fn main() {
         "voice_status",
         "voice_start",
         "voice_stop",
+        "voice_cancel",
+        "voice_configure_hotkey",
         "voice_list_models",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))

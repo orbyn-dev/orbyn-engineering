@@ -126,7 +126,7 @@ describe("Voice UI components", () => {
     const region = screen.getByRole("region", { name: "Chief of Staff Voice" });
     expect(region).toBeInTheDocument();
     expect(screen.getByText("Listening")).toBeVisible();
-    expect(screen.getByText("Option+Space")).toBeVisible();
+    expect(screen.getByText("Option+Shift+Space")).toBeVisible();
     expect(screen.getByText("Review open PRs")).toBeVisible();
 
     const botImg = screen.getByRole("img", { name: "Chief of Staff" });
@@ -446,6 +446,31 @@ describe("Voice UI components", () => {
     for (const unsupported of ["Return", "Up", "Down", "Left", "Right", "F01", "F25", "F0", "Banana"]) {
       expect(validateVoiceHotkey(`Option+${unsupported}`), unsupported).not.toBeNull();
     }
+  });
+
+  it("keeps the mic button visible in setup-needed state when enabled but not ready and opens guidance tray on click", async () => {
+    const user = userEvent.setup();
+    useVoiceStore.setState({
+      voiceEnabled: true,
+      modelReady: false,
+      error: null,
+    });
+
+    render(
+      <>
+        <ComposerVoiceButton threadId="t-setup" />
+        <ComposerVoiceTray threadId="t-setup" />
+      </>,
+    );
+
+    const micBtn = screen.getByRole("button", { name: "Set up Streaming Voice" });
+    expect(micBtn).toBeVisible();
+    expect(micBtn).toHaveAttribute("data-setup-needed", "true");
+
+    await user.click(micBtn);
+    const tray = screen.getByRole("status", { name: "Streaming Voice capture" });
+    expect(tray).toBeVisible();
+    expect(tray).toHaveTextContent(/Speech recognition needs setup/i);
   });
 
 });

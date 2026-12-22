@@ -71,7 +71,7 @@ impl Core {
 
         // Stop any active Streaming Voice capture before cancelling runs so live transcripts
         // cannot admit new turns while resetting.
-        let _ = self.voice.stop();
+        let _ = self.voice.cancel();
 
         // Cancel any active runs and wait briefly for them to settle.
         for run in self.store.active_runs()? {
@@ -93,7 +93,7 @@ impl Core {
         // restart capture or start new computer actions before `reset_in_place`, then stop
         // any live voice session and wait for in-flight computer actions to finish.
         self.store.save_voice_config(&VoiceConfig::default())?;
-        let _ = self.voice.stop();
+        let _ = self.voice.cancel();
         self.set_computer_use_config(ComputerUseConfig::default())?;
         self.computer.wait_for_idle().await;
 

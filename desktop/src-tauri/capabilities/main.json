@@ -46,6 +46,8 @@
     "allow-voice-status",
     "allow-voice-start",
     "allow-voice-stop",
+    "allow-voice-cancel",
+    "allow-voice-configure-hotkey",
     "allow-voice-list-models",
     "core:event:allow-listen",
     "core:event:allow-unlisten"

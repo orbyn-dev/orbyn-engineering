@@ -120,28 +120,7 @@ impl OsNativeBackend {
     pub fn availability_error(&self) -> Option<String> {
         #[cfg(target_os = "macos")]
         {
-            if !macos_bridge::has_speech_framework() {
-                return Some(
-                    VoiceError::RuntimeUnavailable {
-                        engine: VoiceEngineKind::OsNative.to_string(),
-                        detail: "macOS Speech.framework was not found on this system".to_string(),
-                    }
-                    .to_string(),
-                );
-            }
-            if macos_bridge::resolve_bridge_binary().is_none() {
-                return Some(
-                    VoiceError::RuntimeUnavailable {
-                        engine: VoiceEngineKind::OsNative.to_string(),
-                        detail: format!(
-                            "neither the 'orbyn-macos-speech' helper ({MACOS_SPEECH_HELPER_ENV_VAR}) \
-                             nor a 'swift' runtime was found"
-                        ),
-                    }
-                    .to_string(),
-                );
-            }
-            None
+            macos_bridge::availability_error("en-US")
         }
 
         #[cfg(windows)]

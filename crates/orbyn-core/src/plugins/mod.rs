@@ -67,7 +67,7 @@ impl Core {
                 let saved = self.store.save_voice_config(&next)?;
                 target.enabled = saved.enabled;
                 if !saved.enabled {
-                    let _ = self.voice.stop();
+                    let _ = self.voice.cancel();
                 }
             }
             _ => {
@@ -194,7 +194,7 @@ impl Core {
         config.hotkey = hotkey.to_owned();
         let saved = self.store.save_voice_config(&config)?;
         if !saved.enabled {
-            let _ = self.voice.stop();
+            let _ = self.voice.cancel();
         }
         Ok(saved)
     }

@@ -29,7 +29,11 @@ export interface VoiceState {
   bootstrap(threadId?: string): Promise<void>;
   subscribeStream(): () => void;
   startListening(threadId?: string): Promise<boolean>;
-  stopListening(opts?: { send?: boolean; onTranscriptFinal?: TranscriptFinalCallback }): Promise<boolean>;
+  stopListening(opts?: {
+    send?: boolean;
+    cancel?: boolean;
+    onTranscriptFinal?: TranscriptFinalCallback;
+  }): Promise<boolean>;
   toggleRecording(threadId?: string): Promise<boolean>;
   togglePill(threadId?: string): Promise<boolean>;
   pause(): Promise<void>;
@@ -39,6 +43,7 @@ export interface VoiceState {
   setActiveWindow(activeWindow: VoiceActiveWindow | null): void;
   setActiveThreadId(threadId: string | null): void;
   setPhase(phase: VoicePhase): void;
+  setError(error: string | null): void;
   setOnTranscriptFinal(callback: TranscriptFinalCallback | null): void;
   handleTranscriptEvent(event: VoiceTranscriptEvent): void;
   handleStatusEvent(status: VoiceStatus): void;

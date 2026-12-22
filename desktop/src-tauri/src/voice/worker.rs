@@ -23,6 +23,7 @@ pub(super) struct WorkerParams {
     pub app: AppHandle,
     pub inner: Arc<Mutex<VoiceRuntimeState>>,
     pub session_id: String,
+    pub finish_flag: Arc<AtomicBool>,
     pub cancel_flag: Arc<AtomicBool>,
     pub engine_kind: VoiceEngineKind,
     pub locale: String,
@@ -55,6 +56,7 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
         app,
         inner,
         session_id,
+        finish_flag,
         cancel_flag,
         engine_kind,
         locale,
@@ -196,6 +198,9 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
             session.cancel();
             audio.stop();
             break;
+        }
+        if finish_flag.load(Ordering::SeqCst) {
+            session.request_finish();
         }
         match session.step_chunk(&mut audio, &mut vad) {
             Ok(StepOutcome::Continue) => {

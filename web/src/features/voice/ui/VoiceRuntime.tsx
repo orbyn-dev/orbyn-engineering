@@ -1,6 +1,11 @@
 import { useEffect, useRef } from "react";
 import { canSendPersonKey } from "../../../api/personKey";
-import { DEFAULT_VOICE_HOTKEY, matchesVoiceHotkey } from "../api/voiceBridge";
+import {
+  DEFAULT_VOICE_HOTKEY,
+  configureNativeVoiceHotkey,
+  matchesVoiceHotkey,
+  subscribeNativeVoiceHotkey,
+} from "../api/voiceBridge";
 import { useVoiceStore } from "../state/voiceStore";
 
 export interface VoiceRuntimeProps {
@@ -11,6 +16,8 @@ export interface VoiceRuntimeProps {
 export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
   const bootstrap = useVoiceStore((state) => state.bootstrap);
   const subscribeStream = useVoiceStore((state) => state.subscribeStream);
+  const voiceEnabled = useVoiceStore((state) => state.voiceEnabled);
+  const hotkey = useVoiceStore((state) => state.hotkey);
   const threadIdRef = useRef(threadId);
   const hadThreadRef = useRef(false);
   threadIdRef.current = threadId;
@@ -25,8 +32,28 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
   }, [threadId]);
 
   useEffect(() => {
+    const nextHotkey = voiceEnabled ? hotkey || DEFAULT_VOICE_HOTKEY : "";
+    void configureNativeVoiceHotkey(nextHotkey, false);
+  }, [voiceEnabled, hotkey]);
+
+  useEffect(() => {
     void bootstrap(threadIdRef.current);
     const stopStream = subscribeStream();
+    const stopNativeHotkey = subscribeNativeVoiceHotkey((action) => {
+      const state = useVoiceStore.getState();
+      if (!state.voiceEnabled || !state.modelReady || !canSendPersonKey()) return;
+      if (action === "press") {
+        if (state.phase !== "listening") {
+          void state.startListening(threadIdRef.current);
+        }
+      } else if (action === "release") {
+        if (state.phase === "listening") {
+          void state.stopListening({ send: true });
+        }
+      } else {
+        void state.togglePill(threadIdRef.current);
+      }
+    });
 
     const onFocus = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
@@ -51,6 +78,7 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("orbyn:plugins-updated", onPluginsUpdated);
       window.removeEventListener("keydown", onKeyDown);
+      stopNativeHotkey();
       stopStream();
     };
   }, [bootstrap, subscribeStream]);

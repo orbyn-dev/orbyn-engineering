@@ -28,7 +28,7 @@ impl Default for VoiceConfig {
         Self {
             enabled: false,
             engine: VoiceEngineKind::BuiltinSherpa,
-            hotkey: "Option+Space".into(),
+            hotkey: "Option+Shift+Space".into(),
             floating_pill: true,
             tts_replies: false,
             include_active_window_default: false,
@@ -75,7 +75,7 @@ mod tests {
         let cfg = VoiceConfig::default();
         assert!(!cfg.enabled);
         assert_eq!(cfg.engine, VoiceEngineKind::BuiltinSherpa);
-        assert_eq!(cfg.hotkey, "Option+Space");
+        assert_eq!(cfg.hotkey, "Option+Shift+Space");
         assert!(cfg.floating_pill);
         assert!(!cfg.tts_replies);
         assert!(!cfg.include_active_window_default);

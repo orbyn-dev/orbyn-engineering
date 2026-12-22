@@ -1,10 +1,14 @@
 //! Streaming Voice runtime service, model availability probing, and transcript routing.
 
 mod driver;
+mod hotkey;
 #[cfg(test)]
 mod settling_tests;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use driver::maybe_speak_completed_run;
+pub(super) use hotkey::validate_voice_hotkey;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -19,10 +23,11 @@ use orbyn_voice::asr::sherpa::BuiltinSherpaBackend;
 use orbyn_voice::audio::AudioSource;
 use orbyn_voice::models::{ModelDirResolver, SHERPA_EN_PACK_ID, VoiceModelManifest};
 use orbyn_voice::session::VoiceSession;
+use orbyn_voice::tts::{OsNativeTts, TtsEngine};
 use orbyn_voice::vad::{SileroVad, VadDetector};
 use orbyn_voice::{
     ActiveWindowContext, FinalTranscript, VoiceConfig as PipelineVoiceConfig,
-    VoiceEngineKind as PipelineEngineKind, VoiceEvent, VoiceTranscriptRouter,
+    VoiceEngineKind as PipelineEngineKind, VoiceEvent, VoiceTranscriptRouter, resolve_voice_engine,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -35,6 +40,7 @@ use crate::util::new_id;
 
 const SHERPA_MODEL_NAME: &str = "sherpa-onnx-streaming-zipformer-en";
 const OS_NATIVE_MODEL_NAME: &str = "os-native-speech";
+const APP_RESOURCES_DIR_ENV: &str = "ORBYN_APP_RESOURCES_DIR";
 const STREAM_CHANNEL_CAPACITY: usize = 128;
 
 /// Optional request payload for `POST /api/voice/start`.
@@ -79,6 +85,13 @@ pub struct VoiceStartResponse {
     pub ready: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// Optional request payload for `POST /api/voice/stop`.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VoiceStopRequest {
+    #[serde(default)]
+    pub cancel: bool,
 }
 
 /// JSON response returned by `POST /api/voice/stop`.
@@ -127,6 +140,7 @@ pub type TranscriptRouteFn = Arc<
 pub(super) struct VoiceRuntimeState {
     pub(super) listening: bool,
     pub(super) session_id: Option<String>,
+    pub(super) finish_flag: Option<Arc<AtomicBool>>,
     pub(super) cancel_flag: Option<Arc<AtomicBool>>,
     pub(super) last_transcript: Option<String>,
     pub(super) last_error: Option<String>,
@@ -135,6 +149,8 @@ pub(super) struct VoiceRuntimeState {
 pub(super) struct VoiceServiceInner {
     models_dir: PathBuf,
     legacy_models_dir: PathBuf,
+    app_resources_dir: Option<PathBuf>,
+    tts: Arc<dyn TtsEngine>,
     pub(super) events_tx: broadcast::Sender<VoiceStreamEvent>,
     pub(super) state: Mutex<VoiceRuntimeState>,
 }
@@ -150,15 +166,54 @@ impl VoiceService {
     /// Creates a new [`VoiceService`] rooted at `data_dir/models/voice`
     /// (with Phase 0 fallback to `data_dir/voice-models`).
     pub fn new(data_dir: &Path) -> Self {
+        Self::new_with_tts(data_dir, Arc::new(OsNativeTts::new(true)))
+    }
+
+    /// Creates a [`VoiceService`] with an explicit [`TtsEngine`] implementation (for tests).
+    pub fn new_with_tts(data_dir: &Path, tts: Arc<dyn TtsEngine>) -> Self {
         let (events_tx, _) = broadcast::channel(STREAM_CHANNEL_CAPACITY);
+        let app_resources_dir = std::env::var_os(APP_RESOURCES_DIR_ENV)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
         Self {
             inner: Arc::new(VoiceServiceInner {
                 models_dir: data_dir.join("models").join("voice"),
                 legacy_models_dir: data_dir.join("voice-models"),
+                app_resources_dir,
+                tts,
                 events_tx,
                 state: Mutex::new(VoiceRuntimeState::default()),
             }),
         }
+    }
+
+    /// Speaks an assistant reply when `config.enabled && config.tts_replies`.
+    pub fn speak_reply(&self, config: &VoiceConfig, text: &str) {
+        if !config.enabled || !config.tts_replies {
+            return;
+        }
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Err(err) = self.inner.tts.speak(trimmed, None) {
+            tracing::debug!(%err, "voice TTS reply playback skipped");
+        }
+    }
+
+    /// Immediately stops any in-progress TTS playback.
+    pub fn stop_tts(&self) {
+        if let Err(err) = self.inner.tts.stop() {
+            tracing::debug!(%err, "failed to stop active voice TTS playback");
+        }
+    }
+
+    fn model_dir_resolver(&self) -> ModelDirResolver {
+        let mut resolver = ModelDirResolver::new(Some(self.inner.models_dir.clone()));
+        if let Some(dir) = self.inner.app_resources_dir.as_deref() {
+            resolver = resolver.with_app_resources_dir(dir);
+        }
+        resolver
     }
 
     /// Subscribes to live [`VoiceStreamEvent`]s emitted by active voice sessions.
@@ -168,15 +223,20 @@ impl VoiceService {
 
     /// Computes live readiness, model presence, and listening state.
     pub fn status(&self, config: &VoiceConfig) -> VoiceStatus {
-        let unavailable = self.backend_availability_error(config.engine, "en-US");
-        let (model_name, model_installed) = match config.engine {
+        let resolver = self.model_dir_resolver();
+        let resolution = resolve_voice_engine(
+            pipeline_engine(config.engine),
+            "en-US",
+            &resolver,
+            self.inner.app_resources_dir.as_deref(),
+        );
+        let effective_engine = contract_engine(resolution.engine);
+        let (model_name, model_installed) = match effective_engine {
             VoiceEngineKind::BuiltinSherpa => (
                 Some(SHERPA_MODEL_NAME.to_owned()),
                 self.is_sherpa_model_installed(),
             ),
-            VoiceEngineKind::OsNative => {
-                (Some(OS_NATIVE_MODEL_NAME.to_owned()), unavailable.is_none())
-            }
+            VoiceEngineKind::OsNative => (Some(OS_NATIVE_MODEL_NAME.to_owned()), resolution.ready),
         };
         let state = self
             .inner
@@ -184,43 +244,56 @@ impl VoiceService {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         VoiceStatus {
-            ready: config.enabled && model_installed && unavailable.is_none(),
-            engine: config.engine,
+            ready: config.enabled && model_installed && resolution.ready,
+            engine: effective_engine,
             model_installed,
             model_name,
             listening: state.listening,
-            error: state.last_error.clone().or(unavailable),
+            error: state.last_error.clone().or(resolution.error),
         }
     }
 
-    /// Starts a live streaming capture/ASR session using the configured backend.
+    /// Starts a live streaming capture/ASR session using the configured backend
+    /// (with automatic fallback chain `Configured -> DownloadedLocal -> AppleOnDevice -> NeedsSetup`).
     pub fn start(
         &self,
         config: &VoiceConfig,
         req: VoiceStartRequest,
         route_fn: Option<TranscriptRouteFn>,
     ) -> Result<VoiceStartResponse> {
-        if config.enabled {
-            let locale = req
-                .locale
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or("en-US");
-            if let Some(reason) = self.backend_availability_error(config.engine, locale) {
-                return Err(CoreError::Invalid(reason));
+        let locale = req
+            .locale
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("en-US");
+        let resolver = self.model_dir_resolver();
+        let resolved_engine = if config.enabled {
+            let resolution = resolve_voice_engine(
+                pipeline_engine(config.engine),
+                locale,
+                &resolver,
+                self.inner.app_resources_dir.as_deref(),
+            );
+            if !resolution.ready {
+                return Err(CoreError::Invalid(resolution.error.unwrap_or_else(|| {
+                    "No speech recognition engine is ready.".into()
+                })));
             }
-        }
+            contract_engine(resolution.engine)
+        } else {
+            config.engine
+        };
+
         let (session_id, pipeline_cfg, session, rx, ready) = self.prepare_session(config, &req)?;
         let inner = Arc::clone(&self.inner);
-        let engine_kind = config.engine;
-        let models_dir = self.inner.models_dir.clone();
+        let app_resources_dir = self.inner.app_resources_dir.clone();
 
         let run_blocking = move || -> std::result::Result<(), String> {
-            let resolver = ModelDirResolver::new(Some(models_dir));
-            let engine: Box<dyn VoiceEngine> = match engine_kind {
+            let engine: Box<dyn VoiceEngine> = match resolved_engine {
                 VoiceEngineKind::BuiltinSherpa => Box::new(
-                    BuiltinSherpaBackend::new(resolver, None).map_err(|err| err.to_string())?,
+                    BuiltinSherpaBackend::new(resolver, app_resources_dir)
+                        .map_err(|err| err.to_string())?,
                 ),
                 VoiceEngineKind::OsNative => Box::new(OsNativeBackend::new()),
             };
@@ -238,7 +311,7 @@ impl VoiceService {
         Ok(VoiceStartResponse {
             session_id,
             listening: true,
-            engine: config.engine,
+            engine: resolved_engine,
             ready,
             error: None,
         })
@@ -277,24 +350,49 @@ impl VoiceService {
         })
     }
 
-    /// Signals cancellation on the active session (if any) and returns the stop summary.
+    /// Requests graceful finalization of the active session (flushes ASR and emits `Final`).
     pub fn stop(&self) -> VoiceStopResponse {
+        self.stop_with_options(VoiceStopRequest { cancel: false })
+    }
+
+    /// Immediately cancels the active session without emitting a final transcript.
+    pub fn cancel(&self) -> VoiceStopResponse {
+        self.stop_with_options(VoiceStopRequest { cancel: true })
+    }
+
+    /// Stops or cancels the active session according to `req.cancel`.
+    pub fn stop_with_options(&self, req: VoiceStopRequest) -> VoiceStopResponse {
         let mut state = self
             .inner
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(flag) = state.cancel_flag.take() {
-            flag.store(true, Ordering::SeqCst);
-        }
         let stopped = state.listening || state.session_id.is_some();
-        state.listening = false;
-        let session_id = state.session_id.take();
-        let last_transcript = state.last_transcript.clone();
-        VoiceStopResponse {
-            stopped,
-            session_id,
-            last_transcript,
+        if req.cancel {
+            state.finish_flag = None;
+            if let Some(flag) = state.cancel_flag.take() {
+                flag.store(true, Ordering::SeqCst);
+            }
+            state.listening = false;
+            let session_id = state.session_id.take();
+            let last_transcript = state.last_transcript.clone();
+            VoiceStopResponse {
+                stopped,
+                session_id,
+                last_transcript,
+            }
+        } else {
+            if let Some(flag) = state.finish_flag.take() {
+                flag.store(true, Ordering::SeqCst);
+            }
+            state.listening = false;
+            let session_id = state.session_id.clone();
+            let last_transcript = state.last_transcript.clone();
+            VoiceStopResponse {
+                stopped,
+                session_id,
+                last_transcript,
+            }
         }
     }
 
@@ -315,12 +413,14 @@ impl VoiceService {
             ));
         }
 
+        self.stop_tts();
         let ready = self.status(config).ready;
         let session_id = new_id();
         let pipeline_cfg =
             to_pipeline_config(config, req.locale.as_deref(), &self.inner.models_dir);
         let session = VoiceSession::new(session_id.clone(), pipeline_cfg.clone());
         let rx = session.subscribe();
+        let finish_handle = session.finish_handle();
         let cancel_handle = session.cancel_handle();
 
         {
@@ -334,6 +434,7 @@ impl VoiceService {
             }
             state.listening = true;
             state.session_id = Some(session_id.clone());
+            state.finish_flag = Some(finish_handle);
             state.cancel_flag = Some(cancel_handle);
             state.last_error = None;
         }
@@ -354,19 +455,6 @@ impl VoiceService {
         Ok((session_id, pipeline_cfg, session, rx, ready))
     }
 
-    fn backend_availability_error(&self, engine: VoiceEngineKind, locale: &str) -> Option<String> {
-        match engine {
-            VoiceEngineKind::BuiltinSherpa => {
-                let resolver = ModelDirResolver::new(Some(self.inner.models_dir.clone()));
-                match BuiltinSherpaBackend::new(resolver, None) {
-                    Ok(backend) => backend.availability_error(locale),
-                    Err(err) => Some(err.to_string()),
-                }
-            }
-            VoiceEngineKind::OsNative => OsNativeBackend::new().availability_error(),
-        }
-    }
-
     fn is_sherpa_model_installed(&self) -> bool {
         if self
             .inner
@@ -376,7 +464,7 @@ impl VoiceService {
         {
             return true;
         }
-        let resolver = ModelDirResolver::new(Some(self.inner.models_dir.clone()));
+        let resolver = self.model_dir_resolver();
         VoiceModelManifest::load_embedded()
             .and_then(|manifest| manifest.resolve_pack(SHERPA_EN_PACK_ID, &resolver))
             .is_ok()
@@ -404,21 +492,26 @@ impl Core {
         match self.voice_config() {
             Ok(latest) if latest.enabled => Ok(started),
             Ok(_) => {
-                let _ = self.voice.stop();
+                let _ = self.voice.cancel();
                 Err(CoreError::Invalid(
                     "Streaming Voice is disabled in settings.".into(),
                 ))
             }
             Err(err) => {
-                let _ = self.voice.stop();
+                let _ = self.voice.cancel();
                 Err(err)
             }
         }
     }
 
-    /// Stops the currently active Streaming Voice session, if any.
+    /// Gracefully stops the currently active Streaming Voice session, if any.
     pub fn stop_voice(&self) -> VoiceStopResponse {
         self.voice.stop()
+    }
+
+    /// Stops or cancels the currently active Streaming Voice session according to `req`.
+    pub fn stop_voice_with_options(&self, req: VoiceStopRequest) -> VoiceStopResponse {
+        self.voice.stop_with_options(req)
     }
 
     /// Routes a finalized voice transcript into a conversation thread / Chief of Staff turn.
@@ -458,86 +551,13 @@ fn pipeline_engine(engine: VoiceEngineKind) -> PipelineEngineKind {
     }
 }
 
-pub(super) fn validate_voice_hotkey(hotkey: &str) -> std::result::Result<(), String> {
-    let trimmed = hotkey.trim();
-    if trimmed.is_empty() {
-        return Err("Voice hotkey must not be empty.".into());
-    }
-    let mut has_modifier = false;
-    let mut has_key = false;
-    for raw in trimmed.split('+') {
-        let part = raw.trim();
-        if part.is_empty() {
-            return Err("Voice shortcut must use modifiers and one key, like Option+Space.".into());
+fn contract_engine(engine: PipelineEngineKind) -> VoiceEngineKind {
+    match engine {
+        PipelineEngineKind::BuiltinSherpa | PipelineEngineKind::Fake => {
+            VoiceEngineKind::BuiltinSherpa
         }
-        let lower = part.to_ascii_lowercase();
-        if matches!(
-            lower.as_str(),
-            "option"
-                | "alt"
-                | "cmd"
-                | "command"
-                | "meta"
-                | "super"
-                | "ctrl"
-                | "control"
-                | "shift"
-                | "mod"
-        ) {
-            has_modifier = true;
-            continue;
-        }
-        if is_voice_hotkey_key(&lower) {
-            if has_key {
-                return Err("Voice shortcut must have exactly one key, like Option+Space.".into());
-            }
-            has_key = true;
-            continue;
-        }
-        return Err(format!(
-            "Voice shortcut key '{part}' is not supported. Use a letter, number, Space, Enter, Escape, or F1-F24."
-        ));
+        PipelineEngineKind::OsNative => VoiceEngineKind::OsNative,
     }
-    if !has_key {
-        return Err("Voice shortcut must include a key, like Option+Space.".into());
-    }
-    if !has_modifier {
-        return Err(
-            "Voice shortcut must include a modifier such as Option, Command, or Control.".into(),
-        );
-    }
-    Ok(())
-}
-
-fn is_voice_hotkey_key(part: &str) -> bool {
-    if part.len() == 1 {
-        return part.as_bytes()[0].is_ascii_alphanumeric();
-    }
-    if let Some(rest) = part.strip_prefix('f') {
-        let Ok(number) = rest.parse::<u8>() else {
-            return false;
-        };
-        return rest == number.to_string() && (1..=24).contains(&number);
-    }
-    matches!(
-        part,
-        "space"
-            | "esc"
-            | "escape"
-            | "enter"
-            | "tab"
-            | "backspace"
-            | "delete"
-            | "insert"
-            | "home"
-            | "end"
-            | "pageup"
-            | "pagedown"
-            | "arrowup"
-            | "arrowdown"
-            | "arrowleft"
-            | "arrowright"
-    )
 }
 
 fn to_pipeline_config(

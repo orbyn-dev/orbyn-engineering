@@ -4,8 +4,120 @@ mod os_native_macos;
 pub mod sherpa;
 mod sherpa_ffi;
 
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::asr::os_native::OsNativeBackend;
+use crate::asr::sherpa::BuiltinSherpaBackend;
 use crate::error::VoiceResult;
+use crate::models::ModelDirResolver;
 use crate::types::{AsrCapabilities, FinalTranscript, PartialTranscript, VoiceEngineKind};
+
+/// Which tier in the fallback chain satisfied ASR engine resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceEngineSource {
+    Configured,
+    DownloadedLocal,
+    AppleOnDevice,
+    NeedsSetup,
+}
+
+/// Result of resolving the active ASR engine through the fallback chain:
+/// `Configured -> DownloadedLocal -> AppleOnDevice -> NeedsSetup`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceEngineResolution {
+    pub engine: VoiceEngineKind,
+    pub source: VoiceEngineSource,
+    pub ready: bool,
+    pub error: Option<String>,
+}
+
+/// Pure probe-driven fallback resolver (`Configured -> DownloadedLocal -> AppleOnDevice -> NeedsSetup`).
+pub fn resolve_voice_engine_with_probes(
+    configured: VoiceEngineKind,
+    sherpa_error: Option<String>,
+    os_native_error: Option<String>,
+) -> VoiceEngineResolution {
+    match configured {
+        VoiceEngineKind::Fake => VoiceEngineResolution {
+            engine: VoiceEngineKind::Fake,
+            source: VoiceEngineSource::Configured,
+            ready: true,
+            error: None,
+        },
+        VoiceEngineKind::BuiltinSherpa => {
+            if sherpa_error.is_none() {
+                return VoiceEngineResolution {
+                    engine: VoiceEngineKind::BuiltinSherpa,
+                    source: VoiceEngineSource::Configured,
+                    ready: true,
+                    error: None,
+                };
+            }
+            if os_native_error.is_none() {
+                return VoiceEngineResolution {
+                    engine: VoiceEngineKind::OsNative,
+                    source: VoiceEngineSource::AppleOnDevice,
+                    ready: true,
+                    error: None,
+                };
+            }
+            VoiceEngineResolution {
+                engine: VoiceEngineKind::BuiltinSherpa,
+                source: VoiceEngineSource::NeedsSetup,
+                ready: false,
+                error: sherpa_error,
+            }
+        }
+        VoiceEngineKind::OsNative => {
+            if os_native_error.is_none() {
+                return VoiceEngineResolution {
+                    engine: VoiceEngineKind::OsNative,
+                    source: VoiceEngineSource::Configured,
+                    ready: true,
+                    error: None,
+                };
+            }
+            if sherpa_error.is_none() {
+                return VoiceEngineResolution {
+                    engine: VoiceEngineKind::BuiltinSherpa,
+                    source: VoiceEngineSource::DownloadedLocal,
+                    ready: true,
+                    error: None,
+                };
+            }
+            VoiceEngineResolution {
+                engine: VoiceEngineKind::OsNative,
+                source: VoiceEngineSource::NeedsSetup,
+                ready: false,
+                error: os_native_error,
+            }
+        }
+    }
+}
+
+/// Resolves the best available ASR engine following
+/// `Configured -> DownloadedLocal -> AppleOnDevice -> NeedsSetup`.
+pub fn resolve_voice_engine(
+    configured: VoiceEngineKind,
+    locale: &str,
+    resolver: &ModelDirResolver,
+    app_resources_dir: Option<&Path>,
+) -> VoiceEngineResolution {
+    if configured == VoiceEngineKind::Fake {
+        return resolve_voice_engine_with_probes(VoiceEngineKind::Fake, None, None);
+    }
+    let sherpa_error =
+        match BuiltinSherpaBackend::new(resolver.clone(), app_resources_dir.map(Path::to_path_buf))
+        {
+            Ok(backend) => backend.availability_error(locale),
+            Err(err) => Some(err.to_string()),
+        };
+    let os_native_error = OsNativeBackend::new().availability_error();
+    resolve_voice_engine_with_probes(configured, sherpa_error, os_native_error)
+}
 
 /// Stateful streaming speech-to-text recognizer handle for a single utterance.
 pub trait AsrStream: Send {
@@ -253,5 +365,42 @@ mod tests {
             Some("one two".to_string())
         );
         assert_eq!(stream.finalize().expect("final"), "one two three");
+    }
+
+    #[test]
+    fn resolve_voice_engine_follows_configured_local_apple_needs_setup_chain() {
+        let configured_sherpa =
+            resolve_voice_engine_with_probes(VoiceEngineKind::BuiltinSherpa, None, None);
+        assert_eq!(configured_sherpa.engine, VoiceEngineKind::BuiltinSherpa);
+        assert_eq!(configured_sherpa.source, VoiceEngineSource::Configured);
+        assert!(configured_sherpa.ready);
+
+        let fallback_apple = resolve_voice_engine_with_probes(
+            VoiceEngineKind::BuiltinSherpa,
+            Some("missing sherpa model".to_string()),
+            None,
+        );
+        assert_eq!(fallback_apple.engine, VoiceEngineKind::OsNative);
+        assert_eq!(fallback_apple.source, VoiceEngineSource::AppleOnDevice);
+        assert!(fallback_apple.ready);
+
+        let fallback_local = resolve_voice_engine_with_probes(
+            VoiceEngineKind::OsNative,
+            None,
+            Some("speech denied".to_string()),
+        );
+        assert_eq!(fallback_local.engine, VoiceEngineKind::BuiltinSherpa);
+        assert_eq!(fallback_local.source, VoiceEngineSource::DownloadedLocal);
+        assert!(fallback_local.ready);
+
+        let needs_setup = resolve_voice_engine_with_probes(
+            VoiceEngineKind::BuiltinSherpa,
+            Some("missing sherpa model".to_string()),
+            Some("speech denied".to_string()),
+        );
+        assert_eq!(needs_setup.engine, VoiceEngineKind::BuiltinSherpa);
+        assert_eq!(needs_setup.source, VoiceEngineSource::NeedsSetup);
+        assert!(!needs_setup.ready);
+        assert_eq!(needs_setup.error.as_deref(), Some("missing sherpa model"));
     }
 }

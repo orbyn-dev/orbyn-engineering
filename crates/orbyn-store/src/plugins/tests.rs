@@ -85,7 +85,7 @@ fn plugin_states_crud_and_typed_configs_stay_decoupled() {
     let default_voice = f.store.voice_config().unwrap();
     assert!(!default_voice.enabled);
     assert_eq!(default_voice.engine, VoiceEngineKind::BuiltinSherpa);
-    assert_eq!(default_voice.hotkey, "Option+Space");
+    assert_eq!(default_voice.hotkey, "Option+Shift+Space");
     assert!(default_voice.floating_pill);
     assert!(!default_voice.tts_replies);
     assert!(!default_voice.include_active_window_default);

@@ -16,7 +16,10 @@ import { parseRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 
 export const VOICE_TRANSCRIPT_EVENT = "orbyn://voice-transcript";
-export const DEFAULT_VOICE_HOTKEY = "Option+Space";
+export const VOICE_HOTKEY_EVENT = "orbyn://voice-hotkey";
+export const DEFAULT_VOICE_HOTKEY = "Option+Shift+Space";
+
+export type VoiceHotkeyAction = "toggle" | "press" | "release";
 
 export interface VoiceActiveWindow {
   active_app_id?: string;
@@ -228,66 +231,70 @@ async function invokeBridge(command: string, args?: Record<string, unknown>): Pr
   return Promise.resolve(internals.invoke.call(internals, command, args));
 }
 
-/** Reads voice readiness via `api.voiceStatus()`, falling back to Tauri `voice_status` only on transport failure. */
+/** Reads voice readiness, preferring Tauri `voice_status` when the desktop bridge is available. */
 export async function readVoiceStatus(signal?: AbortSignal): Promise<VoiceStatus> {
-  try {
-    return await api.voiceStatus(signal);
-  } catch (error) {
-    if (isTransportFailure(error) && isNativeVoiceBridgeAvailable()) {
-      try {
-        const parsed = parseVoiceStatus(await invokeBridge("voice_status"));
-        if (parsed) return parsed;
-      } catch {
-        // Surface the primary HTTP status error when native fallback also fails.
-      }
+  if (isNativeVoiceBridgeAvailable()) {
+    try {
+      const parsed = parseVoiceStatus(await invokeBridge("voice_status"));
+      if (parsed) return parsed;
+    } catch {
+      // Fall back to HTTP when native voice_status fails.
     }
-    throw error;
   }
+  return api.voiceStatus(signal);
 }
 
-/** Starts Streaming Voice capture via `api.voiceStart()`, falling back to Tauri `voice_start` only on transport failure. */
+/** Starts Streaming Voice capture, preferring Tauri `voice_start` on desktop so TCC & SFSpeechRecognizer stay in-app. */
 export async function startVoiceSession(req: VoiceStartRequest = {}): Promise<VoiceStartResponse> {
-  try {
-    const response = await api.voiceStart(req);
-    activeCaptureOwner = response.listening ? "http" : null;
-    return response;
-  } catch (error) {
-    if (isTransportFailure(error) && isNativeVoiceBridgeAvailable()) {
-      try {
-        const parsed = parseVoiceStartResponse(
-          await invokeBridge("voice_start", { options: req }),
-        );
-        if (parsed) {
-          activeCaptureOwner = parsed.listening ? "native" : null;
-          return parsed;
-        }
-      } catch {
-        // Surface the primary voiceStart error below when native fallback also fails.
+  if (isNativeVoiceBridgeAvailable()) {
+    try {
+      const parsed = parseVoiceStartResponse(
+        await invokeBridge("voice_start", { options: req }),
+      );
+      if (parsed) {
+        activeCaptureOwner = parsed.listening ? "native" : null;
+        return parsed;
       }
+    } catch {
+      // Fall back to HTTP when native voice_start fails.
     }
-    throw error;
   }
+  const response = await api.voiceStart(req);
+  activeCaptureOwner = response.listening ? "http" : null;
+  return response;
 }
 
-/** Stops Streaming Voice capture on whichever owner (`http` or `native`) started it. */
-export async function stopVoiceSession(): Promise<VoiceStopResponse> {
+/** Stops or cancels Streaming Voice capture on whichever owner (`native` or `http`) started it. */
+export async function stopVoiceSession(opts?: { cancel?: boolean }): Promise<VoiceStopResponse> {
+  const cancel = opts?.cancel === true;
+  const nativeCmd = cancel ? "voice_cancel" : "voice_stop";
   const owner = activeCaptureOwner;
-  if (owner === "native") {
+
+  if (owner === "native" || (owner === null && isNativeVoiceBridgeAvailable())) {
     activeCaptureOwner = null;
-    const parsed = parseVoiceStopResponse(await invokeBridge("voice_stop"));
-    if (parsed) return parsed;
-    throw new Error("Desktop voice bridge failed to stop capture.");
+    try {
+      const parsed = parseVoiceStopResponse(await invokeBridge(nativeCmd));
+      if (parsed) return parsed;
+    } catch (error) {
+      if (owner === "native") {
+        throw error;
+      }
+      // Fall back to HTTP if ownership was unknown and native stop failed.
+    }
+    if (owner === "native") {
+      throw new Error("Desktop voice bridge failed to stop capture.");
+    }
   }
 
   try {
-    const response = await api.voiceStop();
+    const response = await api.voiceStop({ cancel });
     activeCaptureOwner = null;
     return response;
   } catch (error) {
     activeCaptureOwner = null;
     if (isTransportFailure(error) && isNativeVoiceBridgeAvailable()) {
       try {
-        const parsed = parseVoiceStopResponse(await invokeBridge("voice_stop"));
+        const parsed = parseVoiceStopResponse(await invokeBridge(nativeCmd));
         if (parsed) return parsed;
       } catch {
         // Surface the primary voiceStop error below when native fallback also fails.
@@ -297,12 +304,22 @@ export async function stopVoiceSession(): Promise<VoiceStopResponse> {
   }
 }
 
-/**
- * Subscribes to `"orbyn://voice-transcript"` Tauri events via `__TAURI_INTERNALS__`
- * without importing `@tauri-apps/*`. Safely no-ops when running in browser or Vitest.
- */
-export function subscribeNativeVoiceTranscripts(
-  handler: (event: VoiceTranscriptEvent) => void,
+/** Configures the native desktop global voice hotkey (no-op outside Tauri). */
+export async function configureNativeVoiceHotkey(
+  hotkey: string,
+  pushToTalk = false,
+): Promise<void> {
+  if (!isNativeVoiceBridgeAvailable()) return;
+  try {
+    await invokeBridge("voice_configure_hotkey", { hotkey, pushToTalk });
+  } catch {
+    // Non-fatal: in-app keyboard shortcut remains active.
+  }
+}
+
+function subscribeNativeEvent(
+  eventName: string,
+  onPayload: (payload: unknown) => void,
 ): () => void {
   const internals = getBridge();
   const invoke = internals?.invoke;
@@ -317,8 +334,7 @@ export function subscribeNativeVoiceTranscripts(
 
   const callbackId = transform.call(internals, (message) => {
     if (disposed) return;
-    const parsed = parseTranscriptEvent(unwrapEventPayload(message));
-    if (parsed) handler(parsed);
+    onPayload(unwrapEventPayload(message));
   });
 
   const unregisterCallback = internals?.unregisterCallback;
@@ -338,7 +354,7 @@ export function subscribeNativeVoiceTranscripts(
     unregister();
     void Promise.resolve(
       invoke.call(internals, "plugin:event|unlisten", {
-        event: VOICE_TRANSCRIPT_EVENT,
+        event: eventName,
         eventId,
       }),
     ).catch(() => undefined);
@@ -346,32 +362,53 @@ export function subscribeNativeVoiceTranscripts(
 
   void Promise.resolve(
     invoke.call(internals, "plugin:event|listen", {
-      event: VOICE_TRANSCRIPT_EVENT,
+      event: eventName,
       target: { kind: "Any" },
       handler: callbackId,
     }),
   )
     .then((result) => {
       const eventId = typeof result === "number" ? result : callbackId;
-      if (disposed) {
-        detach(eventId);
-      } else {
-        resolvedEventId = eventId;
-      }
+      if (disposed) detach(eventId);
+      else resolvedEventId = eventId;
     })
-    .catch(() => {
-      unregister();
-    });
+    .catch(() => unregister());
 
   return () => {
     if (disposed) return;
     disposed = true;
-    if (resolvedEventId !== null) {
-      detach(resolvedEventId);
-    } else {
-      unregister();
-    }
+    if (resolvedEventId !== null) detach(resolvedEventId);
+    else unregister();
   };
+}
+
+/**
+ * Subscribes to `"orbyn://voice-hotkey"` Tauri events via `__TAURI_INTERNALS__`.
+ * Safely no-ops when running in browser or Vitest.
+ */
+export function subscribeNativeVoiceHotkey(
+  handler: (action: VoiceHotkeyAction) => void,
+): () => void {
+  return subscribeNativeEvent(VOICE_HOTKEY_EVENT, (payload) => {
+    if (!isRecord(payload)) return;
+    const action = payload.action;
+    if (action === "toggle" || action === "press" || action === "release") {
+      handler(action);
+    }
+  });
+}
+
+/**
+ * Subscribes to `"orbyn://voice-transcript"` Tauri events via `__TAURI_INTERNALS__`
+ * without importing `@tauri-apps/*`. Safely no-ops when running in browser or Vitest.
+ */
+export function subscribeNativeVoiceTranscripts(
+  handler: (event: VoiceTranscriptEvent) => void,
+): () => void {
+  return subscribeNativeEvent(VOICE_TRANSCRIPT_EVENT, (payload) => {
+    const parsed = parseTranscriptEvent(payload);
+    if (parsed) handler(parsed);
+  });
 }
 
 /** Share the window stream, keeping the standalone route for services without the voice topic. */

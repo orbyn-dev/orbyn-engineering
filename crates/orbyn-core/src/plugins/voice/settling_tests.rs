@@ -192,7 +192,41 @@ async fn stopping_or_disabling_mid_session_suppresses_stale_routing_and_broadcas
         .await
         .expect("timed out waiting for route_fn entry")
         .expect("route_entered dropped");
-    assert!(core.voice.stop().stopped);
+    assert!(core.voice.cancel().stopped);
     let _ = route_release_tx.send(());
     assert_no_final_broadcast(&mut events_rx2, &started2.session_id).await;
+}
+
+#[test]
+fn voice_service_tts_speaks_only_when_enabled_and_stops_cleanly() {
+    let dir = TempDir::new();
+    let fake_tts = Arc::new(orbyn_voice::tts::FakeTtsEngine::new());
+    let service = super::VoiceService::new_with_tts(&dir.path().join("data"), fake_tts.clone());
+
+    let disabled_cfg = VoiceConfig {
+        enabled: false,
+        tts_replies: true,
+        ..VoiceConfig::default()
+    };
+    service.speak_reply(&disabled_cfg, "should not speak");
+    assert!(fake_tts.spoken_texts().is_empty());
+
+    let tts_off_cfg = VoiceConfig {
+        enabled: true,
+        tts_replies: false,
+        ..VoiceConfig::default()
+    };
+    service.speak_reply(&tts_off_cfg, "still should not speak");
+    assert!(fake_tts.spoken_texts().is_empty());
+
+    let tts_on_cfg = VoiceConfig {
+        enabled: true,
+        tts_replies: true,
+        ..VoiceConfig::default()
+    };
+    service.speak_reply(&tts_on_cfg, "Build passed.");
+    assert_eq!(fake_tts.spoken_texts(), vec!["Build passed."]);
+
+    service.stop_tts();
+    assert_eq!(fake_tts.stop_count(), 1);
 }

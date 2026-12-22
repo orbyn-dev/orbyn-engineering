@@ -2909,6 +2909,7 @@ dependencies = [
 name = "orbyn-voice"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "cpal",
  "libc",
  "orbyn-host",
