@@ -393,21 +393,3 @@ export function goalPauseView(
 export function stopTaskConfirmCopy(): { title: string; body: string; keep: string; stop: string; danger: string } {
   return { title: STOP_TASK_CONFIRM_TITLE, body: STOP_TASK_CONFIRM_BODY, keep: STOP_TASK_KEEP_COPY, stop: STOP_TASK_STOP_COPY, danger: G4_STOP_COPY };
 }
-
-// Legend copy shared by Activity/Return rows, aligned with crates/orbyn-core/src/crew/policy_read.rs.
-export const ACTIVITY_RUN_LEGEND_LABEL = "Stop label legend";
-export const ACTIVITY_RUN_LEGEND_HEADING = "Stop labels and goal pause reasons";
-export const ACTIVITY_RUN_LEGEND_INTRO =
-  "Worker stop labels reflect the recorded cause when available. Stopped · Stopped by you is shown during the live session; after reload, a generic Stopped label is shown unless a specific stop cause was saved.";
-export const ACTIVITY_RUN_LEGEND_GOAL =
-  "Goal pause reasons show the recorded pause summary when present. A recognized cause also shows its label (Wake ceiling reached, No progress after corrective turn, Invalid plan, Attempt budget exhausted, Stale wait, or Missing wake condition), and a stall pause shows its matching stop label. Other pause reasons show only the recorded summary; no label is invented.";
-export const ACTIVITY_RUN_LEGEND_ENTRIES: readonly { label: string; note: string }[] = [
-  { label: "Stopped · turn budget", note: "Worker paused at the turn limit; the goal stays Active unless paused or stopped separately; Continue resets the turn counter for an explicit new turn window; no silent re-run." },
-  { label: "Stopped · repeated failure", note: "Worker stopped after repeated failures; the goal stays Active unless paused or stopped separately; existing changes are kept." },
-  { label: "Stopped · unacknowledged stall", note: "Worker stopped after an unacknowledged stall; no automatic retry or replacement." },
-  { label: "Stopped · write outcome unknown", note: "Worker stopped with an unknown write outcome; verify the checkout before retrying; nothing is marked verified." },
-  { label: "Stopped · stalled", note: "Worker stopped due to a stall when no more specific cause was recorded." },
-  { label: "Restart interrupted", note: "Worker was interrupted by an app restart and automatic resume is paused; a person must resume it." },
-  { label: "Failed", note: "Worker failed; recorded changes, checks and receipts are kept; no automatic retry or replacement." },
-  { label: "Goal paused", note: "Shows the recorded summary when available. Resume goal clears the pause summary and wakes the lead without resetting a task’s turn counter; Stop goal is final." },
-];

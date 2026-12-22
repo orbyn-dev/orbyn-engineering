@@ -26,11 +26,15 @@ describe("the gate off", () => {
 });
 
 describe("the gate on", () => {
-  it("shows Account and Settings when signed out", async () => {
+  it("omits Account and renders Settings directly in the footer when signed out", async () => {
     mock.reset("account");
-    render(<SidebarFoot route={{ name: "home" }} />);
-    expect(await screen.findByRole("link", { name: "Account" })).toHaveAttribute("href", "#/settings/account");
-    expect(await screen.findByRole("link", { name: "Settings" })).toBeVisible();
+    const { container } = render(<SidebarFoot route={{ name: "home" }} />);
+    const settings = await screen.findByRole("link", { name: "Settings" });
+    expect(settings).toBeVisible();
+    await waitFor(() => expect(mock.handle("GET", "/api/account").body).toMatchObject({ available: true }));
+    expect(screen.queryByRole("link", { name: "Account" })).toBeNull();
+    expect(container.querySelector(".sidebar-foot-row")).toBeNull();
+    expect(settings.parentElement).toHaveClass("sidebar-foot");
     expect(screen.queryByRole("button", { name: /Account and sync/ })).toBeNull();
   });
 });

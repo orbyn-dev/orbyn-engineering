@@ -176,39 +176,22 @@ describe("Order 5 S2 PR C run rows model", () => {
     expect(new Set(rows.map((row) => row.id)).size).toBe(rows.length);
   });
 
-  it("renders Activity run rows with actual worker BotFace roles, clean legend link and a11y", () => {
+  it("renders Activity run rows with actual worker BotFace roles, no stop label legend, and clean a11y", () => {
     const rows = buildActivityRunRows("p-app", [
       input({ threadId: "t-build", workers: [worker({ role: "builder", group: "waiting", status_label: "Paused", stop_code: "turn_budget", turns_used: 20 })] }),
       input({ threadId: "t-design", workers: [worker({ bot_id: "design", bot_name: "Designer", role: "designer", group: "settled", status_label: "Stopped", stop_code: "stopped" })] }),
       input({ threadId: "t-unknown", workers: [worker({ bot_id: "w-1", bot_name: "Helper", role: null, group: "settled", status_label: "Stopped", stop_code: "stopped" })] }),
       input({ threadId: "t-goal", workers: [], goal: goal({ state: "paused", summary: "Goal paused." }) }),
     ]);
-    const { container } = render(<ActivityRunRows rows={rows} projectId="p-app" />);
+    const { container } = render(<ActivityRunRows rows={rows} />);
     const list = screen.getByRole("list", { name: "Run state" });
     expect(within(list).getByText("Builder paused at the turn limit")).toBeVisible();
     expect(within(list).getAllByRole("link", { name: "Inspect" })[0]).toHaveAttribute("href", "#/threads/t-build");
     const faceRoles = Array.from(list.querySelectorAll(".bf-root")).map((el) => el.getAttribute("data-role"));
     expect(faceRoles).toEqual(["builder", "designer", "custom", "chief_of_staff"]);
-    const legendLink = screen.getByRole("link", { name: "Stop label legend" });
-    // Legend/link sit outside the role=list container (a11y tidy); rows stay listitems.
-    expect(within(list).queryByRole("link", { name: "Stop label legend" })).toBeNull();
-    expect(within(list).queryByText("Stop labels and goal pause reasons")).toBeNull();
-    expect(legendLink).toHaveAttribute("href", expect.stringContaining("#/crew/activity"));
-    const legend = document.getElementById("run-legend");
-    expect(legend).not.toBeNull();
-    expect(legend).not.toHaveAttribute("data-legend");
-    expect(legend).toHaveTextContent("Stop labels and goal pause reasons");
-    expect(legend).toHaveTextContent("Worker stop labels reflect the recorded cause when available.");
-    expect(legend).toHaveTextContent("Goal pause reasons show the recorded pause summary when present. A recognized cause also shows its label (Wake ceiling reached, No progress after corrective turn, Invalid plan, Attempt budget exhausted, Stale wait, or Missing wake condition), and a stall pause shows its matching stop label.");
-    expect(legend).toHaveTextContent("Worker paused at the turn limit; the goal stays Active unless paused or stopped separately; Continue resets the turn counter for an explicit new turn window; no silent re-run.");
-    expect(legend).toHaveTextContent("Restart interrupted");
-    expect(legend).toHaveTextContent("Worker was interrupted by an app restart and automatic resume is paused; a person must resume it.");
-    expect(legend).toHaveTextContent("Failed");
-    expect(legend).toHaveTextContent("Worker failed; recorded changes, checks and receipts are kept; no automatic retry or replacement.");
-    expect(legend).not.toHaveTextContent(/Partial legend|E1|E2|design-ahead|SessionWorker|task_turns_used|turns_used \+ step_count|paused_for_owner|retry_exhausted/);
-    legendLink.addEventListener("click", (event) => event.preventDefault());
-    legendLink.click();
-    expect(document.getElementById("run-legend")).toBe(legend);
+    expect(screen.queryByRole("link", { name: "Stop label legend" })).toBeNull();
+    expect(document.getElementById("run-legend")).toBeNull();
+    expect(screen.queryByText("Stop labels and goal pause reasons")).toBeNull();
     expect(auditA11y(container)).toEqual([]);
   });
 });

@@ -330,7 +330,7 @@ describe("rendered UI jargon regression (#3794)", () => {
         <WorkerRunDetail row={row} sessionPolicy={finite()} goalActive onContinue={() => {}} />
         <TodoRunStatus expanded name="Builder" worker={sw} policy={finite()} goalActive onContinue={() => {}} onStop={() => {}} />
         <DelegatedWorkSection view={{ delegated_work: { state: "work_remaining", running_workers: 1 } }} />
-        <ActivityRunRows rows={activityRows} projectId="p-app" />
+        <ActivityRunRows rows={activityRows} />
         <RunProofDetail detail={taskDetail()} run={runPage()} taskId="task-redirect" currentHead={taskDetail().row.id} briefDigest="2a9c1b2c" />
       </div>,
     );

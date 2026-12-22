@@ -360,7 +360,8 @@ test("keeps Search chats on the collapsed rail and returns from Archive to the o
   await expect(workspace).toHaveCSS("width", "260px");
   await workspace.getByRole("link", { name: "Archived chats" }).click();
   await expect(page).toHaveURL(/#\/archive$/);
-  await workspace.getByRole("link", { name: "Back to Chat" }).click();
+  await expect(workspace.getByRole("link", { name: "Back to Chat" })).toHaveCount(0);
+  await row(page, "Explain how the event log resumes").click();
   await expect(page).toHaveURL(/#\/threads\/t-done$/);
   await page.getByRole("button", { name: "Hide sidebar" }).click();
   const shortcuts = page.getByRole("navigation", { name: "Chat shortcuts" });

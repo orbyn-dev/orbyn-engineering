@@ -1,8 +1,6 @@
 import type { JSX } from "react";
 import { LinkButton } from "../../../../ui/controls";
 import { BotFace } from "../../bot-faces";
-import { routeHref } from "../../../../product/state/route";
-import { ACTIVITY_RUN_LEGEND_ENTRIES, ACTIVITY_RUN_LEGEND_GOAL, ACTIVITY_RUN_LEGEND_HEADING, ACTIVITY_RUN_LEGEND_INTRO, ACTIVITY_RUN_LEGEND_LABEL } from "../../shared/continuityCopy";
 import type { ActivityRunRow } from "./activityRunRowsModel";
 import "./activityRunRows.css";
 
@@ -23,37 +21,13 @@ function RunRow({ row }: { row: ActivityRunRow }): JSX.Element {
 }
 
 /** Activity run rows: stale/unknown absent facts produce no row. */
-export function ActivityRunRows({ rows, projectId }: { rows: readonly ActivityRunRow[]; projectId: string }): JSX.Element | null {
+export function ActivityRunRows({ rows }: { rows: readonly ActivityRunRow[] }): JSX.Element | null {
   if (rows.length === 0) return null;
   return (
     <div className="ch-run-wrap">
       <div className="ch-run-list" role="list" aria-label="Run state">
         {rows.map((row) => <RunRow key={row.id} row={row} />)}
       </div>
-      <div className="ch-run-foot">
-        <a
-          className="ch-run-legend-link"
-          href={routeHref({ name: "crew", tab: "activity", repo: projectId })}
-          onClick={(event) => {
-            event.preventDefault();
-            const target = document.getElementById("run-legend");
-            target?.scrollIntoView?.({ block: "nearest" });
-            target?.focus?.();
-          }}
-        >
-          {ACTIVITY_RUN_LEGEND_LABEL}
-        </a>
-      </div>
-      <section id="run-legend" className="ch-run-legend" tabIndex={-1} aria-label={ACTIVITY_RUN_LEGEND_HEADING}>
-        <h3>{ACTIVITY_RUN_LEGEND_HEADING}</h3>
-        <p>{ACTIVITY_RUN_LEGEND_INTRO}</p>
-        <p>{ACTIVITY_RUN_LEGEND_GOAL}</p>
-        <dl>
-          {ACTIVITY_RUN_LEGEND_ENTRIES.map((entry) => (
-            <div key={entry.label}><dt>{entry.label}</dt><dd>{entry.note}</dd></div>
-          ))}
-        </dl>
-      </section>
     </div>
   );
 }

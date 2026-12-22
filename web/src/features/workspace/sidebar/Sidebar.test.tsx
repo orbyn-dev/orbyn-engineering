@@ -222,8 +222,9 @@ it("does not count installed providers as active and hides a disabled account de
   expect(screen.queryByRole("link", { name: /active engine/ })).toBeNull();
   expect(screen.queryByRole("link", { name: "Account" })).toBeNull();
   expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings");
-  rerender(<Sidebar route={{ name: "pulls" }} returnTo={{ name: "thread", id: "frame-sb-a" }} />);
-  expect(screen.getByRole("link", { name: "Back to Chat" })).toHaveAttribute("href", "#/threads/frame-sb-a");
+  rerender(<Sidebar route={{ name: "pulls" }} />);
+  expect(screen.queryByRole("link", { name: "Back to Chat" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Back to project" })).toBeNull();
   expect(screen.getByText("Fix login redirect")).toBeVisible();
 });
 
@@ -265,9 +266,9 @@ it("preserves the chat list and its active filter when Reviews opens", async () 
   fireEvent.click(work);
   expect(work).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("href", "#/pulls");
-  rerender(<Sidebar route={{ name: "pulls" }} returnTo={{ name: "thread", id: running.id }} />);
+  rerender(<Sidebar route={{ name: "pulls" }} />);
   expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("aria-current", "page");
-  expect(screen.getByRole("link", { name: "Back to Chat" })).toHaveAttribute("href", "#/threads/frame-sb-run");
+  expect(screen.queryByRole("link", { name: "Back to Chat" })).toBeNull();
   for (const [name, href] of [["Usage", "#/usage"], ["Skills", "#/skills"], ["Memory", "#/memory"], ["Security review", "#/security-review"]]) {
     expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
   }
@@ -347,16 +348,16 @@ it("keeps search keyboard-accessible while the expanded tree is inert", async ()
   const view = render(<Sidebar route={{ name: "home" }} />);
   const tree = view.container.querySelector(".sidebar-scroll")!;
   tree.scrollTop = 80;
-  view.rerender(<Sidebar route={{ name: "tasks" }} inert returnTo={{ name: "thread", id: "frame-sb-a" }} />);
+  view.rerender(<Sidebar route={{ name: "tasks" }} inert />);
   const rail = screen.getByRole("navigation", { name: "Chat shortcuts" });
   const search = within(rail).getByRole("button", { name: "Search chats" });
   fireEvent.click(search);
   expect(useUi.getState().palette).toBe("root");
   act(() => useUi.getState().setPalette(null));
-  view.rerender(<Sidebar route={{ name: "archive" }} returnTo={{ name: "thread", id: "frame-sb-a" }} />);
+  view.rerender(<Sidebar route={{ name: "archive" }} />);
   expect(view.container.querySelector(".sidebar-scroll")).toBe(tree);
   expect(tree.scrollTop).toBe(80);
-  expect(screen.getByRole("link", { name: "Back to Chat" })).toHaveAttribute("href", "#/threads/frame-sb-a");
+  expect(screen.queryByRole("link", { name: "Back to Chat" })).toBeNull();
   await flushMicrotasks();
 });
 

@@ -170,8 +170,6 @@ export function Shell() {
   const overlay = route.name === "settings";
   const underneath = overlay ? behindSettings.current : route;
   if (!overlay) behindSettings.current = route;
-  const lastChat = useRef<PageRoute>({ name: "home" });
-  if (chatAddress(underneath) && underneath.name !== "archive") lastChat.current = underneath;
   useLayoutEffect(() => {
     if (nativeCode) setScreenOnPage(null);
   }, [nativeCode]);
@@ -263,10 +261,10 @@ export function Shell() {
         navDrawer ? (
           // Choosing a thread or page closes the drawer, even one already open.
           <div ref={phone ? sheetNav : undefined} className="sidebar-drawer" onClick={chooseInNav}>
-            <Sidebar route={underneath} returnTo={lastChat.current} inert={docked && !showNav} />
+            <Sidebar route={underneath} inert={docked && !showNav} />
           </div>
         ) : (
-          <Sidebar route={underneath} returnTo={lastChat.current} inert={docked && !showNav} />
+          <Sidebar route={underneath} inert={docked && !showNav} />
         )
       ) : null}
       <BackgroundAnnouncer />

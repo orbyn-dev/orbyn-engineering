@@ -2,11 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { CrewGoal } from "../../../../../generated/CrewGoal";
 import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
 import {
-  ACTIVITY_RUN_LEGEND_ENTRIES,
-  ACTIVITY_RUN_LEGEND_GOAL,
-  ACTIVITY_RUN_LEGEND_HEADING,
-  ACTIVITY_RUN_LEGEND_INTRO,
-  ACTIVITY_RUN_LEGEND_LABEL,
   CONTINUE_RESUME_COPY,
   STOP_RELOAD_CAVEAT,
   STOP_RELOAD_LIVE_CAVEAT,
@@ -165,38 +160,6 @@ describe("Order 5 S2 continuityCopy mappings", () => {
     expect(stopLabelOf(null, { statusLabel: "Some free text" })).toMatchObject({ label: "Stopped", liveHumanStop: false, code: null });
     expect(stopLabelOf(null)).toMatchObject({ label: "Stopped", liveHumanStop: false, code: null });
   });
-  it("exposes plain-English legend entries and goal-pause copy aligned with policy_read.rs", () => {
-    expect(ACTIVITY_RUN_LEGEND_LABEL).toBe("Stop label legend");
-    expect(ACTIVITY_RUN_LEGEND_HEADING).toBe("Stop labels and goal pause reasons");
-    expect(ACTIVITY_RUN_LEGEND_ENTRIES.map((entry) => entry.label)).toEqual([
-      "Stopped · turn budget",
-      "Stopped · repeated failure",
-      "Stopped · unacknowledged stall",
-      "Stopped · write outcome unknown",
-      "Stopped · stalled",
-      "Restart interrupted",
-      "Failed",
-      "Goal paused",
-    ]);
-    expect(ACTIVITY_RUN_LEGEND_INTRO).toContain("Stopped · Stopped by you");
-    // The goal stays Active only while it is actually active; it can be paused or stopped separately.
-    const turnBudget = ACTIVITY_RUN_LEGEND_ENTRIES.find((entry) => entry.label === "Stopped · turn budget");
-    expect(turnBudget?.note).toContain("goal stays Active unless paused or stopped separately");
-    expect(ACTIVITY_RUN_LEGEND_ENTRIES.find((entry) => entry.label === "Restart interrupted")?.note).toContain("automatic resume is paused");
-    expect(ACTIVITY_RUN_LEGEND_ENTRIES.find((entry) => entry.label === "Failed")?.note).toContain("no automatic retry or replacement");
-    // Must list the shipped goal pause labels from policy_read.rs and never claim deferred ones are shipped.
-    for (const shippedLabel of [
-      "Wake ceiling reached",
-      "No progress after corrective turn",
-      "Invalid plan",
-      "Attempt budget exhausted",
-      "Stale wait",
-      "Missing wake condition",
-    ]) {
-      expect(ACTIVITY_RUN_LEGEND_GOAL).toContain(shippedLabel);
-    }
-    expect(ACTIVITY_RUN_LEGEND_GOAL).not.toMatch(/paused_for_owner|retry_exhausted|Partial \/ deferred/);
-  });
   it("builds continue copy per surface with an explicit new window and no silent re-run", () => {
     const c = continueCopy("U2", 20);
     expect(c.label).toBe("Continue U2");
@@ -316,11 +279,6 @@ describe("Order 5 S2 continuityCopy mappings", () => {
       "bare Stopped",
     ];
     const samples = [
-      ACTIVITY_RUN_LEGEND_LABEL,
-      ACTIVITY_RUN_LEGEND_HEADING,
-      ACTIVITY_RUN_LEGEND_INTRO,
-      ACTIVITY_RUN_LEGEND_GOAL,
-      ...ACTIVITY_RUN_LEGEND_ENTRIES.flatMap((entry) => [entry.label, entry.note]),
       CONTINUE_RESUME_COPY,
       STOP_RELOAD_CAVEAT,
       STOP_RELOAD_LIVE_CAVEAT,
