@@ -1,10 +1,11 @@
-import { FileDiff, Info, Square } from "lucide-react";
+import { FileDiff, Info, MoreHorizontal, Square } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useConnectionKind } from "../../../product/state/connection";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
-import { Button, IconButton } from "../../../ui/controls";
+import { IconButton } from "../../../ui/controls";
+import { Menu, type MenuItem } from "../../../ui/Menu";
 import { BotFace, DEFAULT_BOT_FACE_STYLE, botAllStopKey, botStopKey, formatCrewModelLabel, resolveEffectiveRoles, toWireProvider, useCrewProfiles, usePendingStop } from "../../crew";
 import { addToChiefDraft } from "./direct/chiefDraft";
 import { quoteReplyToBot } from "./direct/directQuote";
@@ -31,7 +32,7 @@ import {
   botStatusLabelOf,
 } from "./botMapping";
 import { BotHelpersSection } from "./BotHelpersSection";
-import { AskChief } from "./AskChief";
+import { canAskChief, runAskChief } from "./AskChief";
 import { BotSessionTranscript } from "./BotSessionTranscript";
 import {
   isBotActiveState,
@@ -65,6 +66,7 @@ export function BotSessionPanel({
   const recipient = useState<DirectRecipient>("direct");
   const offline = useConnectionKind() !== null;
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [moreMenu, setMoreMenu] = useState<{ x: number; y: number; trigger?: HTMLElement } | null>(null);
   const [todoContinuing, setTodoContinuing] = useState(false);
   const [todoExpanded, setTodoExpanded] = useState(false);
   const profile = useCrewProfiles((state) => state.projects[projectId]);
@@ -116,6 +118,9 @@ export function BotSessionPanel({
     if (["side", "subagent", "crew"].includes(parent.lifecycle?.relation ?? "")) return false;
     return parent.project_id === projectId;
   });
+  const canAsk = useWorkspace((state) =>
+    canAskChief(state, resolvedThreadId, projectId, bot.worker_thread_id),
+  );
   // Context evidence is shown only for a trusted, non-imported, non-scratch parent thread.
   const parentThread = useWorkspace((state) => state.threads[parentId]);
   const evidenceAllowed = (session.view ? session.view.environment.trusted : true)
@@ -177,6 +182,7 @@ export function BotSessionPanel({
 
   useEffect(() => {
     setDetailsOpen(false);
+    setMoreMenu(null);
     setQuoteNotice(null);
   }, [resolvedThreadId, bot.bot_id]);
   const role = botFaceRoleOf(bot.role, bot.bot_id);
@@ -228,8 +234,6 @@ export function BotSessionPanel({
       : null;
   const waitingToStart = bot.state === "queued" || bot.state === "dormant";
   const contextFallback = waitingToStart ? "Waiting to start" : "Not reported yet";
-  const stripContextChip =
-    pct !== null ? `Context ${pct}%` : waitingToStart ? "Waiting to start" : null;
   const active = isBotActiveState(bot.state);
   const retired = bot.state === "retired";
   const continueTodo = () => {
@@ -252,6 +256,36 @@ export function BotSessionPanel({
   };
   const resolvedSubagents = subagents !== undefined ? subagents : (bot.subagents ?? null);
   const resolvedHelpers = helpers !== undefined ? helpers : bot.helpers;
+  const targetBotName = worker?.bot_name?.trim() || bot.bot_name;
+  const moreMenuItems: MenuItem[] = [
+    ...(transcript.lastAssistantText
+      ? [{
+        label: "Quote to Chief",
+        disabled: !canQuote,
+        title: canQuote ? "Quote the latest reply in your Chief draft" : "Parent chat unavailable",
+        onSelect: quoteToChief,
+      }]
+      : []),
+    ...(lastReply
+      ? [{
+        label: `Quote to ${targetBotName}`,
+        title: `Quote this reply in ${targetBotName}'s own direct draft`,
+        onSelect: quoteToThisBot,
+      }]
+      : []),
+    {
+      label: "Ask Chief of Staff",
+      disabled: !canAsk,
+      title: canAsk ? undefined : "Parent chat unavailable",
+      onSelect: () => runAskChief({
+        projectId,
+        threadId: resolvedThreadId,
+        label: bot.bot_name,
+        detail: bot.active_task_id ?? bot.last_summary ?? bot.status_label,
+        sourceId: bot.worker_thread_id,
+      }),
+    },
+  ];
 
   return (
     <div className="crew-bpanel" role="region" aria-label={`${bot.bot_name} bot session`}>
@@ -278,6 +312,22 @@ export function BotSessionPanel({
           <IconButton label="View diff" onClick={() => onViewDiff?.()}>
             <FileDiff size={15} aria-hidden />
           </IconButton>
+          <IconButton
+            label="More actions"
+            aria-haspopup="menu"
+            aria-expanded={moreMenu !== null}
+            pressed={moreMenu !== null}
+            onClick={(event) => {
+              if (moreMenu) {
+                setMoreMenu(null);
+                return;
+              }
+              const rect = event.currentTarget.getBoundingClientRect();
+              setMoreMenu({ x: rect.right, y: rect.bottom + 4, trigger: event.currentTarget });
+            }}
+          >
+            <MoreHorizontal size={15} aria-hidden />
+          </IconButton>
           {onStop && active && recipient[0] === "chief" ? (
             <IconButton
               label={"Stop " + bot.bot_name}
@@ -292,26 +342,17 @@ export function BotSessionPanel({
         </div>
       </div>
 
-      <div className="crew-dstrip" aria-label="Session summary">
-        <span className="crew-dstrip-chip">
-          {roleConfig ? (
-            <span className="crew-dstrip-model">
-              <ProviderLogo provider={roleConfig.provider} size={14} decorative />
-              <span>{formattedModel}</span>
-            </span>
-          ) : (
-            modelLabel
-          )}
-        </span>
-        <span className="crew-dstrip-sep" aria-hidden="true">·</span>
-        <span className="crew-dstrip-chip">{scopeLabel}</span>
-        {!detailsOpen && stripContextChip ? (
-          <>
-            <span className="crew-dstrip-sep" aria-hidden="true">·</span>
-            <span className="crew-dstrip-chip">{stripContextChip}</span>
-          </>
-        ) : null}
-      </div>
+      {moreMenu ? (
+        <Menu
+          x={moreMenu.x}
+          y={moreMenu.y}
+          origin="top left"
+          trigger={moreMenu.trigger}
+          label="Bot session actions"
+          items={moreMenuItems}
+          onClose={() => setMoreMenu(null)}
+        />
+      ) : null}
 
       <DirectStopNotice
         threadId={parentId}
@@ -381,6 +422,21 @@ export function BotSessionPanel({
           />
 
           <BotHelpersSection subagents={resolvedSubagents} helpers={resolvedHelpers} />
+
+          <ExplainPanel
+            botName={bot.bot_name}
+            items={transcript.items}
+            evidenceEvents={transcript.evidenceEvents}
+            entries={transcript.entries}
+            live={transcript.live}
+            cancelled={transcript.threadMeta?.last_run_state === "cancelled" || transcript.threadMeta?.last_run_state === "interrupted"}
+            trusted={evidenceAllowed}
+            workerThreadId={workerThreadId}
+            sessionContext={worker?.context ?? null}
+            contextRestore={workerRestore}
+            threadSkillInventory={threadSkillInventory}
+            questions={workerQuestions}
+          />
         </div>
       ) : null}
 
@@ -395,21 +451,6 @@ export function BotSessionPanel({
         fallbackToolCalls={transcript.fallbackToolCalls}
         fallbackSummary={transcript.fallbackSummary}
         fallbackError={transcript.fallbackError}
-      />
-
-      <ExplainPanel
-        botName={bot.bot_name}
-        items={transcript.items}
-        evidenceEvents={transcript.evidenceEvents}
-        entries={transcript.entries}
-        live={transcript.live}
-        cancelled={transcript.threadMeta?.last_run_state === "cancelled" || transcript.threadMeta?.last_run_state === "interrupted"}
-        trusted={evidenceAllowed}
-        workerThreadId={workerThreadId}
-        sessionContext={worker?.context ?? null}
-        contextRestore={workerRestore}
-        threadSkillInventory={threadSkillInventory}
-        questions={workerQuestions}
       />
 
       {todoSteps.length > 0 ? (
@@ -457,26 +498,6 @@ export function BotSessionPanel({
           </section>
         </div>
       ) : null}
-      <div className="crew-direct-footer-actions">
-        {transcript.lastAssistantText ? (
-          <Button small tone="quiet" disabled={!canQuote} title={canQuote ? "Quote the latest reply in your Chief draft" : "Parent chat unavailable"} onClick={quoteToChief}>
-            Quote to Chief
-          </Button>
-        ) : null}
-        {lastReply ? (
-          <Button
-            small
-            tone="quiet"
-            title={"Quote this reply in " + (worker?.bot_name?.trim() || bot.bot_name) + "'s own direct draft"}
-            onClick={quoteToThisBot}
-          >
-            Quote to {worker?.bot_name?.trim() || bot.bot_name}
-          </Button>
-        ) : null}
-        <AskChief projectId={projectId} threadId={resolvedThreadId} label={bot.bot_name}
-          detail={bot.active_task_id ?? bot.last_summary ?? bot.status_label} sourceId={bot.worker_thread_id}
-        />
-      </div>
       {quoteNotice ? <p className="crew-quote-error" role="alert">{quoteNotice}</p> : null}
     </div>
   );

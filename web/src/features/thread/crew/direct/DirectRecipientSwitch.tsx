@@ -2,10 +2,10 @@
 import { useRef, type KeyboardEvent } from "react";
 import type { DirectRecipient } from "./directModel";
 
-export function DirectRecipientSwitch({ recipient, botName, readOnly, onSelect }: {
+export function DirectRecipientSwitch({ recipient, botName, onSelect }: {
   recipient: DirectRecipient;
   botName: string;
-  readOnly: boolean;
+  readOnly?: boolean;
   onSelect(recipient: DirectRecipient): void;
 }) {
   const direct = useRef<HTMLButtonElement>(null);
@@ -23,7 +23,6 @@ export function DirectRecipientSwitch({ recipient, botName, readOnly, onSelect }
 
   return (
     <div className="crew-recipient" role="radiogroup" aria-label="Recipient for this message" onKeyDown={move}>
-      <span className="crew-recipient-label">Recipient</span>
       <button
         type="button"
         role="radio"
@@ -46,13 +45,6 @@ export function DirectRecipientSwitch({ recipient, botName, readOnly, onSelect }
       >
         Ask Chief about {botName}
       </button>
-      {!readOnly && (
-        <span className="crew-recipient-hint">
-          {recipient === "direct"
-            ? "The Chief won’t take a turn."
-            : "Enter adds this to your Chief draft with a reference to " + botName + ". Review it before sending."}
-        </span>
-      )}
     </div>
   );
 }

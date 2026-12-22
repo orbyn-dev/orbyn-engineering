@@ -481,7 +481,6 @@ export function DirectComposer({
                   disabledReason={attach.pickerDisabledReason}
                 />
               ) : null}
-              {!chief && <span className="crew-direct-hint">{model.statusLine}</span>}
               <span className="grow" />
               {!chief && model.canStop && onStop ? (
                 <button type="button" className="crew-direct-stop" disabled={offline || stopPending} onClick={() => onStop(botId)}>
@@ -509,7 +508,6 @@ export function DirectComposer({
               </Button>
             </div>
           </div>
-          {!chief && !steerBlocked && <div className="crew-direct-foot">{model.enterHint}</div>}
           {!chief && hasAttachments && (
             <p className="crew-direct-note">Files stay with this draft when you switch recipients.</p>
           )}
