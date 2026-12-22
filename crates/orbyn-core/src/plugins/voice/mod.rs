@@ -168,32 +168,28 @@ impl VoiceService {
 
     /// Computes live readiness, model presence, and listening state.
     pub fn status(&self, config: &VoiceConfig) -> VoiceStatus {
+        let unavailable = self.backend_availability_error(config.engine, "en-US");
         let (model_name, model_installed) = match config.engine {
             VoiceEngineKind::BuiltinSherpa => (
                 Some(SHERPA_MODEL_NAME.to_owned()),
                 self.is_sherpa_model_installed(),
             ),
-            VoiceEngineKind::OsNative => (
-                Some(OS_NATIVE_MODEL_NAME.to_owned()),
-                OsNativeBackend::new().is_available(),
-            ),
+            VoiceEngineKind::OsNative => {
+                (Some(OS_NATIVE_MODEL_NAME.to_owned()), unavailable.is_none())
+            }
         };
         let state = self
             .inner
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let unavailable = pipeline_engine(config.engine).live_stream_error();
         VoiceStatus {
             ready: config.enabled && model_installed && unavailable.is_none(),
             engine: config.engine,
             model_installed,
             model_name,
             listening: state.listening,
-            error: state
-                .last_error
-                .clone()
-                .or_else(|| unavailable.map(str::to_owned)),
+            error: state.last_error.clone().or(unavailable),
         }
     }
 
@@ -204,10 +200,16 @@ impl VoiceService {
         req: VoiceStartRequest,
         route_fn: Option<TranscriptRouteFn>,
     ) -> Result<VoiceStartResponse> {
-        if config.enabled
-            && let Some(reason) = pipeline_engine(config.engine).live_stream_error()
-        {
-            return Err(CoreError::Invalid(reason.to_owned()));
+        if config.enabled {
+            let locale = req
+                .locale
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("en-US");
+            if let Some(reason) = self.backend_availability_error(config.engine, locale) {
+                return Err(CoreError::Invalid(reason));
+            }
         }
         let (session_id, pipeline_cfg, session, rx, ready) = self.prepare_session(config, &req)?;
         let inner = Arc::clone(&self.inner);
@@ -350,6 +352,19 @@ impl VoiceService {
         });
 
         Ok((session_id, pipeline_cfg, session, rx, ready))
+    }
+
+    fn backend_availability_error(&self, engine: VoiceEngineKind, locale: &str) -> Option<String> {
+        match engine {
+            VoiceEngineKind::BuiltinSherpa => {
+                let resolver = ModelDirResolver::new(Some(self.inner.models_dir.clone()));
+                match BuiltinSherpaBackend::new(resolver, None) {
+                    Ok(backend) => backend.availability_error(locale),
+                    Err(err) => Some(err.to_string()),
+                }
+            }
+            VoiceEngineKind::OsNative => OsNativeBackend::new().availability_error(),
+        }
     }
 
     fn is_sherpa_model_installed(&self) -> bool {
