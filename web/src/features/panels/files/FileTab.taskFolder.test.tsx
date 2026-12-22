@@ -218,9 +218,10 @@ it("hides the duplicate file title and Read-only pill while a preview tab is loc
   useEditorSessions.getState().lock("thread-1", FILE, false);
 });
 
-it("labels the sidebar return link for a project view", () => {
-  render(<SidebarNav route={{ name: "pulls" }} returnTo={{ name: "project", projectId: "p-app" }} />);
-  expect(screen.getByRole("link", { name: "Back to project" })).toHaveAttribute("href", "#/projects/p-app");
+it("does not render a Back to Chat or Back to project link in SidebarNav", () => {
+  render(<SidebarNav route={{ name: "pulls" }} />);
+  expect(screen.queryByRole("link", { name: "Back to project" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Back to Chat" })).toBeNull();
 });
 
 it("puts a visible Exit Focus control in the title bar and returns focus to the composer", async () => {

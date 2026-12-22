@@ -428,7 +428,7 @@ function CrewActivityContent({
       )}
       {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={`steps-${project.id}`} project={project.id} />}
       {filter === "all" && !remote ? <ActivityProofRows rows={proofRows} /> : null}
-      {filter === "all" && !remote && project ? <ActivityRunRows rows={runRows} projectId={project.id} /> : null}
+      {filter === "all" && !remote && project ? <ActivityRunRows rows={runRows} /> : null}
       {filter === "all" && project && (
         <CrewGoalActivity
           projectId={project.id}

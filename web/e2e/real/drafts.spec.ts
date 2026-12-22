@@ -162,7 +162,7 @@ test("the project folder menu and pen button start a thread", async ({ page }) =
   await expect(page).toHaveURL(/#\/new\//);
   await page.goto(`${service.page}#/pulls`);
   await expect(folder).toHaveCount(0);
-  await page.getByRole("link", { name: "Back to Chat" }).click();
+  await page.getByRole("link", { name: "New chat" }).click();
   await folder.hover();
   await folder.getByRole("link", { name: /^New chat in / }).click();
   await expect(page).toHaveURL(/#\/new\//);

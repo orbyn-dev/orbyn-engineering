@@ -1,6 +1,6 @@
-import { SyncFooter, useAccountAvailable, useSignedInAccount } from "../../account";
+import { SyncFooter, useSignedInAccount } from "../../account";
 import { useLayoutWidth } from "../../../lib/useLayout";
-import { Activity, Archive, ArrowLeft, BriefcaseBusiness, CircleUserRound, Plus, Search, Settings } from "lucide-react";
+import { Activity, Archive, BriefcaseBusiness, Plus, Search, Settings } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { routeHref, type Route } from "../../../product/state/route";
 import { SidebarRail } from "../../../product/shell/SidebarRail";
@@ -74,11 +74,9 @@ function NavRow({
   );
 }
 
-export function SidebarNav({ route, returnTo }: { route: Route; returnTo?: Route; ledger?: boolean }) {
+export function SidebarNav({ route }: { route: Route; ledger?: boolean }) {
   const work = ["crew", "gate", "pulls", "issues", "tasks", "plugins", "usage", "skills", "memory", "security-review"].includes(route.name);
   const [open, setOpen] = useState(work);
-  const canReturn = !["home", "new", "project", "thread"].includes(route.name);
-  const returnLabel = returnTo?.name === "project" ? "Back to project" : "Back to Chat";
   useEffect(() => {
     if (work) setOpen(true);
   }, [work, route.name]);
@@ -88,7 +86,6 @@ export function SidebarNav({ route, returnTo }: { route: Route; returnTo?: Route
       <DisclosureRow title={<><BriefcaseBusiness size={16} aria-hidden />Work</>} open={open} onOpenChange={setOpen} className="sidebar-ws-disclosure">
         <div className="sidebar-ws-list"><SidebarWorkLinks route={route} /></div>
       </DisclosureRow>
-      {canReturn && returnTo ? <NavRow label={returnLabel} icon={<ArrowLeft size={16} aria-hidden />} route={returnTo} current={false} /> : null}
     </div>
   );
 }
@@ -167,7 +164,6 @@ export function SidebarProjectsHeader({
 
 export function SidebarFoot({ route }: { route: Route }) {
   const account = useSignedInAccount();
-  const accountAvailable = useAccountAvailable();
   const layout = useLayoutWidth();
   // Signed in, the footer shows the avatar, the sync status and the gear. In a narrow window the status
   // is one icon in the title bar and the footer keeps its plain Settings row.
@@ -181,10 +177,7 @@ export function SidebarFoot({ route }: { route: Route }) {
       {synced ? (
         <SyncFooter view={account.view} reload={account.reload} settingsCurrent={current} />
       ) : (
-        <div className="sidebar-foot-row">
-          {accountAvailable && <NavRow label="Account" icon={<CircleUserRound size={16} aria-hidden />} route={{ name: "settings", section: "account" }} current={route.name === "settings" && route.section === "account"} />}
-          <NavRow label="Settings" icon={<Settings size={16} aria-hidden />} route={{ name: "settings", section: null }} current={current} />
-        </div>
+        <NavRow label="Settings" icon={<Settings size={16} aria-hidden />} route={{ name: "settings", section: null }} current={current} />
       )}
     </div>
   );

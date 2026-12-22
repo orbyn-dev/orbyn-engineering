@@ -61,22 +61,21 @@ interface MenuState {
 
 interface SidebarProps {
   route: Route;
-  returnTo?: Route;
   inert?: boolean;
 }
 
-export const Sidebar = memo(function Sidebar({ route, returnTo = { name: "home" }, inert = false }: SidebarProps) {
+export const Sidebar = memo(function Sidebar({ route, inert = false }: SidebarProps) {
   return (
     <>
       <ProjectImageActivity.Provider value={!inert}>
-        <ChatSidebar route={route} returnTo={returnTo} inert={inert} />
+        <ChatSidebar route={route} inert={inert} />
       </ProjectImageActivity.Provider>
       {inert ? <SlimSidebar route={route} /> : null}
     </>
   );
 });
 
-function ChatSidebar({ route, inert, returnTo }: SidebarProps) {
+function ChatSidebar({ route, inert }: SidebarProps) {
   const waitingTerminals = useWaitingThreadIds();
   const jumpHeld = useJumpHeld();
   const projects = useWorkspace((state) => state.projects);
@@ -465,7 +464,7 @@ function ChatSidebar({ route, inert, returnTo }: SidebarProps) {
   return (
     <nav ref={nav} className="sidebar" aria-label="Workspace" aria-hidden={inert || undefined} inert={inert || undefined}>
       <SidebarTopBar route={route} onQuickJump={() => setPalette("root")} />
-      <SidebarNav route={route} returnTo={returnTo} />
+      <SidebarNav route={route} />
       <SidebarProjectsHeader
         activeOnly={activeOnly}
         onActiveOnlyChange={setActiveOnly}
