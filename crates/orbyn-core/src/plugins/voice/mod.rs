@@ -2,15 +2,22 @@
 
 mod driver;
 mod hotkey;
+mod live;
+#[cfg(test)]
+mod live_tests;
+mod live_tools;
 #[cfg(test)]
 mod settling_tests;
 #[cfg(test)]
 mod tests;
 mod types;
 
-pub(crate) use driver::maybe_speak_completed_run;
+pub(crate) use driver::{bind_approval_announcements, maybe_speak_completed_run};
 pub(super) use hotkey::validate_voice_hotkey;
+pub use live::LiveTalkerController;
+pub use live_tools::{build_live_config, build_talker_tools};
 pub use types::{
+    LiveAnnouncement, LiveTalkerStartRequest, LiveTalkerStatus, LiveTalkerStopResponse,
     TranscriptRouteFn, VoiceStartRequest, VoiceStartResponse, VoiceStopRequest, VoiceStopResponse,
     VoiceStreamEvent,
 };
@@ -64,6 +71,7 @@ pub(super) struct VoiceServiceInner {
     legacy_models_dir: PathBuf,
     app_resources_dir: Option<PathBuf>,
     tts: Arc<dyn TtsEngine>,
+    pub(super) live: Arc<LiveTalkerController>,
     pub(super) events_tx: broadcast::Sender<VoiceStreamEvent>,
     pub(super) state: Mutex<VoiceRuntimeState>,
 }
@@ -94,6 +102,7 @@ impl VoiceService {
                 legacy_models_dir: data_dir.join("voice-models"),
                 app_resources_dir,
                 tts,
+                live: Arc::new(LiveTalkerController::new()),
                 events_tx,
                 state: Mutex::new(VoiceRuntimeState::default()),
             }),

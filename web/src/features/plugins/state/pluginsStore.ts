@@ -127,6 +127,13 @@ function applyVoiceOptimistic(current: VoiceConfig, enabled: boolean, config?: J
     ) {
       next.mode = config.mode;
     }
+    if (
+      config.live_provider === "local_hybrid" ||
+      config.live_provider === "gemini_live" ||
+      config.live_provider === "openai_realtime"
+    ) {
+      next.live_provider = config.live_provider;
+    }
   }
   return next;
 }

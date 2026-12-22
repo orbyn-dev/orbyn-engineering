@@ -193,6 +193,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/voice/live/start",
+        "starting full-duplex live talker activates local microphone and spoken conversation",
+    ),
+    (
+        "POST",
+        "/api/voice/live/stop",
+        "stopping an active full-duplex live talker session",
+    ),
+    (
+        "POST",
         "/api/voice/start",
         "starting streaming voice capture activates the local microphone",
     ),

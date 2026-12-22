@@ -234,6 +234,7 @@ impl Core {
         ));
         let computer = Arc::new(ComputerGateway::new(store.clone(), gate.clone(), backend));
         let voice = Arc::new(crate::plugins::voice::VoiceService::new(&config.data_dir));
+        crate::plugins::voice::bind_approval_announcements(&gate, &voice, &store);
         let mcp = Arc::new(McpService::new(
             gate.clone(),
             questions.clone(),

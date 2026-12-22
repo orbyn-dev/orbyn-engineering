@@ -15,6 +15,7 @@ function pluginsOverviewPayload(voiceEnabled: boolean) {
       tts_replies: false,
       include_active_window_default: false,
       mode: "dictation" as const,
+      live_provider: "local_hybrid" as const,
     },
   };
 }

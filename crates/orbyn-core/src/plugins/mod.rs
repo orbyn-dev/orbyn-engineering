@@ -13,9 +13,10 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use orbyn_contracts::{
-    AppConsentGrant, ComputerHistoryEntry, ComputerMode, ComputerUseConfig, PluginDescriptor,
-    PluginGroup, PluginToggleRequest, PluginsOverview, PolicyEffect, SystemPermissionStatus,
-    UpsertAppConsentGrantRequest, VoiceConfig, VoiceEngineKind, VoiceInputMode, VoiceStatus,
+    AppConsentGrant, ComputerHistoryEntry, ComputerMode, ComputerUseConfig, LiveTalkerProvider,
+    PluginDescriptor, PluginGroup, PluginToggleRequest, PluginsOverview, PolicyEffect,
+    SystemPermissionStatus, UpsertAppConsentGrantRequest, VoiceConfig, VoiceEngineKind,
+    VoiceInputMode, VoiceStatus,
 };
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -487,6 +488,12 @@ fn apply_voice_toggle(mut next: VoiceConfig, req: PluginToggleRequest) -> Result
         if let Some(mode) = map.get("mode") {
             next.mode = serde_json::from_value::<VoiceInputMode>(mode.clone())
                 .map_err(|err| CoreError::Invalid(format!("Invalid voice mode: {err}")))?;
+        }
+        if let Some(live_provider) = map.get("live_provider") {
+            next.live_provider = serde_json::from_value::<LiveTalkerProvider>(
+                live_provider.clone(),
+            )
+            .map_err(|err| CoreError::Invalid(format!("Invalid voice live_provider: {err}")))?;
         }
     }
     let trimmed = next.hotkey.trim();

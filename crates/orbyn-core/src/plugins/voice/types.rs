@@ -4,11 +4,133 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use orbyn_contracts::VoiceEngineKind;
+use orbyn_contracts::{LiveTalkerProvider, VoiceEngineKind};
 use orbyn_voice::{ActiveWindowContext, FinalTranscript};
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
+
+const MAX_SPOKEN_SUMMARY_CHARS: usize = 180;
+
+/// Optional request payload for `POST /api/voice/live/start`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct LiveTalkerStartRequest {
+    #[serde(default)]
+    pub provider: Option<LiveTalkerProvider>,
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    #[serde(default)]
+    pub locale: Option<String>,
+    #[serde(default)]
+    pub voice_name: Option<String>,
+    #[serde(default)]
+    pub tts_rate: Option<f32>,
+    #[serde(default)]
+    pub enable_screen_frames: Option<bool>,
+}
+
+/// JSON response returned by `GET /api/voice/live/status` and `POST /api/voice/live/start`.
+///
+/// Never echoes or includes any API key or credential material.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveTalkerStatus {
+    pub active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub provider: LiveTalkerProvider,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    pub locale: String,
+    pub tools: Vec<String>,
+    pub screen_frames_enabled: bool,
+    pub key_configured: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_announcement: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// JSON response returned by `POST /api/voice/live/stop`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveTalkerStopResponse {
+    pub stopped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+}
+
+/// Concise proactive status announcement injected into an active Live Talker session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LiveAnnouncement {
+    RunCompleted {
+        thread_id: String,
+        run_id: String,
+        summary: String,
+    },
+    RunFailed {
+        thread_id: String,
+        run_id: String,
+        error: String,
+    },
+    ApprovalNeeded {
+        approval_id: String,
+        thread_id: String,
+        run_id: String,
+        actor: String,
+        summary: String,
+    },
+}
+
+impl LiveAnnouncement {
+    /// Renders a short, single-line spoken update suitable for TTS / Live Talker injection.
+    pub fn format_spoken(&self) -> String {
+        let raw = match self {
+            Self::RunCompleted { summary, .. } => {
+                let clean = collapse_ws(summary);
+                if clean.is_empty() {
+                    "Task completed.".to_owned()
+                } else {
+                    clean
+                }
+            }
+            Self::RunFailed { error, .. } => {
+                let clean = collapse_ws(error);
+                if clean.is_empty() {
+                    "A background run failed.".to_owned()
+                } else {
+                    format!("Run failed: {clean}")
+                }
+            }
+            Self::ApprovalNeeded { actor, summary, .. } => {
+                let who = collapse_ws(actor);
+                let what = collapse_ws(summary);
+                let subject = if who.is_empty() {
+                    "An agent".to_owned()
+                } else {
+                    who
+                };
+                if what.is_empty() {
+                    format!("{subject} needs your approval.")
+                } else {
+                    format!("{subject} wants approval to {what}")
+                }
+            }
+        };
+        if raw.chars().count() <= MAX_SPOKEN_SUMMARY_CHARS {
+            raw
+        } else {
+            let mut out: String = raw
+                .chars()
+                .take(MAX_SPOKEN_SUMMARY_CHARS.saturating_sub(1))
+                .collect();
+            out.push('…');
+            out
+        }
+    }
+}
+
+fn collapse_ws(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
 
 /// Optional request payload for `POST /api/voice/start`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

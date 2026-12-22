@@ -93,6 +93,10 @@ fn plugin_states_crud_and_typed_configs_stay_decoupled() {
         default_voice.mode,
         orbyn_contracts::VoiceInputMode::Dictation
     );
+    assert_eq!(
+        default_voice.live_provider,
+        orbyn_contracts::LiveTalkerProvider::LocalHybrid
+    );
 
     // Enabling Computer Use with mode=Off normalizes to GuideOnly and leaves Voice untouched.
     let saved_computer = f
@@ -126,6 +130,7 @@ fn plugin_states_crud_and_typed_configs_stay_decoupled() {
             tts_replies: true,
             include_active_window_default: true,
             mode: orbyn_contracts::VoiceInputMode::PushToTalk,
+            live_provider: orbyn_contracts::LiveTalkerProvider::GeminiLive,
         })
         .unwrap();
     assert_eq!(f.store.voice_config().unwrap(), saved_voice);

@@ -27,6 +27,9 @@ mod backend;
 mod bindings;
 mod env_sets;
 mod instance_secrets;
+mod voice_live;
+
+pub use voice_live::VOICE_LIVE_PROVIDERS;
 
 pub(crate) use app::engine_spawn_secret_from;
 

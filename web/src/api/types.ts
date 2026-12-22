@@ -286,6 +286,7 @@ export type { UpsertAppConsentGrantRequest } from "../generated/UpsertAppConsent
 export type { SystemPermissionStatus } from "../generated/SystemPermissionStatus";
 export type { ComputerHistoryEntry } from "../generated/ComputerHistoryEntry";
 export type { VoiceEngineKind } from "../generated/VoiceEngineKind";
+export type { LiveTalkerProvider } from "../generated/LiveTalkerProvider";
 export type { VoiceInputMode } from "../generated/VoiceInputMode";
 export type { VoiceConfig } from "../generated/VoiceConfig";
 export type { VoiceStatus } from "../generated/VoiceStatus";

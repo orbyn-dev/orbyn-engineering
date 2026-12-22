@@ -1,3 +1,4 @@
+import type { LiveTalkerProvider } from "../../generated/LiveTalkerProvider";
 import type { VoiceEngineKind } from "../../generated/VoiceEngineKind";
 import type { VoiceStatus } from "../../generated/VoiceStatus";
 import type { VoiceTranscriptEvent as VoiceTranscriptEventWire } from "../../generated/VoiceTranscriptEvent";
@@ -44,6 +45,36 @@ export interface VoiceStopResponse {
   routed_turn_id?: string | null;
   routed_prompt?: string | null;
   utterance_seq?: number | null;
+}
+
+/** Optional request payload for `POST /api/voice/live/start`. */
+export interface LiveTalkerStartRequest {
+  provider?: LiveTalkerProvider;
+  thread_id?: string;
+  locale?: string;
+  voice_name?: string;
+  tts_rate?: number;
+  enable_screen_frames?: boolean;
+}
+
+/** JSON response returned by `GET /api/voice/live/status` and `POST /api/voice/live/start`. */
+export interface LiveTalkerStatus {
+  active: boolean;
+  session_id?: string | null;
+  provider: LiveTalkerProvider;
+  thread_id?: string | null;
+  locale: string;
+  tools: string[];
+  screen_frames_enabled: boolean;
+  key_configured: boolean;
+  last_announcement?: string | null;
+  error?: string | null;
+}
+
+/** JSON response returned by `POST /api/voice/live/stop`. */
+export interface LiveTalkerStopResponse {
+  stopped: boolean;
+  session_id?: string | null;
 }
 
 export interface VoiceStreamHandlers {
@@ -235,6 +266,18 @@ export const voiceEndpoints = {
   /** Immediately stops any active OS TTS reply playback (used for barge-in). */
   voiceStopTts: () =>
     request<{ stopped: boolean }>("POST", "/api/voice/tts/stop", {}),
+
+  /** Reads full-duplex Live Talker status (never returns API keys). */
+  voiceLiveStatus: (signal?: AbortSignal) =>
+    request<LiveTalkerStatus>("GET", "/api/voice/live/status", undefined, signal),
+
+  /** Starts a full-duplex Live Talker session. */
+  voiceLiveStart: (body: LiveTalkerStartRequest = {}) =>
+    request<LiveTalkerStatus>("POST", "/api/voice/live/start", body),
+
+  /** Stops an active full-duplex Live Talker session. */
+  voiceLiveStop: () =>
+    request<LiveTalkerStopResponse>("POST", "/api/voice/live/stop", {}),
 
   /** Subscribes to the Streaming Voice status and transcript SSE stream. */
   subscribeVoiceStream,
