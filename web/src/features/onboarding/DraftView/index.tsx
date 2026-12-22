@@ -1,5 +1,5 @@
 import { recordUserPrompt } from "../../workspace";
-import { ComposerVoiceButton, ComposerVoiceTray } from "../../voice";
+import { ComposerVoiceButton, ComposerVoiceTray, LiveVoiceHeader } from "../../voice";
 import { useDraftModelDefaults } from "../useDraftModelDefaults";
 import { useDraftPreviewScope } from "../../../product/state/navigation/filePreview";
 import { useDraftCheckout } from "../useDraftCheckout";
@@ -417,6 +417,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                   />
                 ) : null}
                 {pasteGuard.hasPending ? <PasteKeyReview guard={pasteGuard} /> : null}
+                <LiveVoiceHeader />
                 <div className="composer-box">
                   {snapshot.capturing ? <SnapshotCapturingChip onCancel={snapshot.cancel} /> : null}
                   {snapShots.map((shot) => (

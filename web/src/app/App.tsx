@@ -15,6 +15,7 @@ import { upgradeToast } from "../product/state/healthToasts";
 import { SnapshotRuntime } from "../features/snapshot";
 import { LauncherRuntime, LauncherWindowHost, launcherWindowRoute } from "../features/launcher";
 import { DesktopOverlayView } from "../features/computer";
+import { LivePillView, isLivePillRoute } from "../features/live-pill";
 
 /** The sign-in screen is a boot screen as well as a page: it is fetched when a service asks for a key. */
 const SignIn = lazy(() => import("../features/onboarding").then((module) => ({ default: module.SignIn })));
@@ -102,11 +103,27 @@ const subscribeHash = (notify: () => void) => {
 };
 const readHash = () => window.location.hash;
 
+function LivePillHost() {
+  const theme = useUi((state) => state.theme);
+  useEffect(() => {
+    applyTheme(theme);
+    if (theme !== "system") return;
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    const follow = () => applyTheme("system");
+    query.addEventListener("change", follow);
+    return () => query.removeEventListener("change", follow);
+  }, [theme]);
+  return <LivePillView />;
+}
+
 /** A platform design screen (dev builds only) skips the boot and makes no request. */
 export function App() {
   const hash = useSyncExternalStore(subscribeHash, readHash);
   if (__ORBYN_PREVIEWS__ && hash.startsWith("#/preview/")) {
     return <DevPreviewHost hash={hash} fallback={<BootedApp />} />;
+  }
+  if (isLivePillRoute(hash)) {
+    return <LivePillHost />;
   }
   return <>
     {!matchPreviewWindowRoute(hash) && !launcherWindowRoute(hash) && !isComputerOverlayRoute(hash) ? <CodeQuitGuard /> : null}

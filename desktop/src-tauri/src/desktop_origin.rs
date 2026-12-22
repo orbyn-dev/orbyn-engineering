@@ -47,6 +47,12 @@ pub fn quick_launcher(service: &Url) -> Url {
     target
 }
 
+pub fn live_pill(service: &Url) -> Url {
+    let mut target = application(service);
+    target.set_fragment(Some("/live-pill"));
+    target
+}
+
 pub fn startup() -> Url {
     Url::parse(if cfg!(windows) {
         "http://orbyn-startup.localhost/index.html"
@@ -159,6 +165,12 @@ pub fn is_product_caller(label: &str, url: &Url) -> bool {
 /// may call the quick-launcher state/navigation commands.
 pub fn is_shell_surface_caller(label: &str, url: &Url) -> bool {
     (label == "main" || label == "menubar" || label == "quick-launcher") && is_application(url)
+}
+
+/// The bundled product document's main window and floating `live-pill` window may call the
+/// live-pill lifecycle commands and pill-scoped voice/safety controls.
+pub fn is_live_pill_caller(label: &str, url: &Url) -> bool {
+    (label == "main" || label == "live-pill") && is_application(url)
 }
 
 /// The startup commands (retry, show log, quit) belong only to the separate, static
@@ -400,6 +412,8 @@ mod tests {
             allow-computer-permissions-status allow-computer-permissions-stop-poll \
             allow-computer-safety-panic-stop allow-computer-safety-start \
             allow-computer-safety-status allow-computer-safety-stop allow-crew-presence \
+            allow-live-pill-hide allow-live-pill-set-bounds allow-live-pill-show \
+            allow-live-pill-state allow-live-pill-toggle \
             allow-menubar-action allow-person-key allow-pick-folder \
             allow-quick-launcher-configure allow-quick-launcher-hide allow-quick-launcher-open \
             allow-quick-launcher-setup allow-quick-launcher-state allow-quit-core \
@@ -436,7 +450,8 @@ mod tests {
             computer_safety::computer_permissions_open_pane \
             computer_safety::computer_permissions_start_poll \
             computer_safety::computer_permissions_stop_poll \
-            voice::voice_status voice::voice_start voice::voice_stop voice::voice_cancel voice::voice_configure_hotkey voice::voice_list_models"
+            voice::voice_status voice::voice_start voice::voice_stop voice::voice_cancel voice::voice_configure_hotkey voice::voice_list_models \
+            live_pill::live_pill_show live_pill::live_pill_hide live_pill::live_pill_toggle live_pill::live_pill_set_bounds live_pill::live_pill_state"
             .split_whitespace()
             .collect();
         assert_eq!(handlers, expected_handlers);
@@ -481,7 +496,8 @@ mod tests {
                 "main-macos",
                 "main-windows",
                 "shell-windows",
-                "computer-overlay"
+                "computer-overlay",
+                "live-pill"
             ])
         );
         let overlay_cap: serde_json::Value =
@@ -509,7 +525,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .map(|item| item.as_str().unwrap().to_string())
+            .map(|i| i.as_str().unwrap())
             .collect();
         shell_granted.sort();
         assert_eq!(
@@ -529,41 +545,13 @@ mod tests {
             let path = entry.unwrap().path();
             if path
                 .file_name()
-                .is_some_and(|name| name == "main.json" || name == "main-macos.json")
+                .is_some_and(|n| n == "main.json" || n == "main-macos.json")
             {
                 continue;
             }
             let text = std::fs::read_to_string(&path).unwrap();
-            for permission in [
-                "restart-core",
-                "show-core-log",
-                "quit-core",
-                "code-quit-guard",
-                "restart_core",
-                "show_core_log",
-                "quit_core",
-                "snapshot-state",
-                "snapshot-configure",
-                "snapshot-capture",
-                "snapshot-take",
-                "snapshot-discard",
-                "snapshot-setup",
-                "snapshot_state",
-                "snapshot_configure",
-                "snapshot_capture",
-                "snapshot_take",
-                "snapshot_discard",
-                "snapshot_setup",
-                "quick-launcher-configure",
-                "quick-launcher-setup",
-                "quick_launcher_configure",
-                "quick_launcher_setup",
-            ] {
-                assert!(
-                    !text.contains(permission),
-                    "{} grants {permission}",
-                    path.display()
-                );
+            for permission in "restart-core show-core-log quit-core code-quit-guard restart_core show_core_log quit_core snapshot-state snapshot-configure snapshot-capture snapshot-take snapshot-discard snapshot-setup snapshot_state snapshot_configure snapshot_capture snapshot_take snapshot_discard snapshot_setup quick-launcher-configure quick-launcher-setup quick_launcher_configure quick_launcher_setup".split_whitespace() {
+                assert!(!text.contains(permission), "{} grants {permission}", path.display());
             }
         }
         // The commands are listed in the build script, so no other capability file or
@@ -575,7 +563,8 @@ mod tests {
             snapshot_capture snapshot_take snapshot_discard snapshot_setup quick_launcher_state \
             quick_launcher_configure quick_launcher_setup quick_launcher_open quick_launcher_hide \
             menubar_action window_menu_run window_set_maximize_rect window_set_theme \
-            voice_status voice_start voice_stop voice_cancel voice_configure_hotkey voice_list_models"
+            voice_status voice_start voice_stop voice_cancel voice_configure_hotkey voice_list_models \
+            live_pill_show live_pill_hide live_pill_toggle live_pill_set_bounds live_pill_state"
             .split_whitespace()
         {
             assert!(build.contains(&format!("\"{command}\"")), "{command}");
@@ -653,5 +642,12 @@ mod tests {
         assert!(is_shell_surface_caller("quick-launcher", &launcher_url));
         assert!(!is_shell_surface_caller("preview-t1", &launcher_url));
         assert!(!is_shell_surface_caller("menubar", &startup()));
+        let pill_url = live_pill(&service);
+        assert_eq!(pill_url.fragment(), Some("/live-pill"));
+        assert!(is_live_pill_caller("main", &pill_url));
+        assert!(is_live_pill_caller("live-pill", &pill_url));
+        assert!(!is_live_pill_caller("preview-t1", &pill_url));
+        assert!(!is_live_pill_caller("menubar", &pill_url));
+        assert!(!is_live_pill_caller("live-pill", &startup()));
     }
 }

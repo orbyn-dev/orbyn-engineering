@@ -171,7 +171,7 @@ impl ComputerSafety {
         self.stop_hooks();
         self.held.release_all(&PlatformKeyReleaseDispatcher);
         crate::computer_overlay::clear_and_hide(app);
-        let _ = app.emit_to("main", EVENT_ABORTED, json!({}));
+        emit_safety_event(app, EVENT_ABORTED, json!({}));
         self.status()
     }
 
@@ -209,6 +209,11 @@ impl ComputerSafety {
     }
 }
 
+fn emit_safety_event(app: &AppHandle, event: &str, payload: serde_json::Value) {
+    let _ = app.emit_to("main", event, payload.clone());
+    let _ = app.emit_to(crate::live_pill::LIVE_PILL_WINDOW, event, payload);
+}
+
 fn handle_safety_event(
     app: &AppHandle,
     held: &HeldInputRelease,
@@ -230,10 +235,10 @@ fn handle_safety_event(
             {
                 hook.stop();
             }
-            let _ = app.emit_to("main", EVENT_PAUSED_BY_HUMAN, json!({ "message": message }));
+            emit_safety_event(app, EVENT_PAUSED_BY_HUMAN, json!({ "message": message }));
         }
         SafetyEvent::Interrupted => {
-            let _ = app.emit_to("main", EVENT_INTERRUPTED, json!({}));
+            emit_safety_event(app, EVENT_INTERRUPTED, json!({}));
         }
         SafetyEvent::Aborted => {
             held.release_all(&PlatformKeyReleaseDispatcher);
@@ -244,7 +249,7 @@ fn handle_safety_event(
                 hook.stop();
             }
             crate::computer_overlay::clear_and_hide(app);
-            let _ = app.emit_to("main", EVENT_ABORTED, json!({}));
+            emit_safety_event(app, EVENT_ABORTED, json!({}));
         }
     }
 }
@@ -276,6 +281,15 @@ fn require_caller(window: &WebviewWindow) -> Result<(), &'static str> {
     crate::presence::require_caller(window).map_err(|_| FORBIDDEN)
 }
 
+fn require_safety_surface_caller(window: &WebviewWindow) -> Result<(), &'static str> {
+    let url = window.url().map_err(|_| FORBIDDEN)?;
+    if crate::desktop_origin::is_live_pill_caller(window.label(), &url) {
+        Ok(())
+    } else {
+        Err(FORBIDDEN)
+    }
+}
+
 #[tauri::command]
 pub fn computer_safety_start(
     app: AppHandle,
@@ -292,7 +306,7 @@ pub fn computer_safety_stop(
     window: WebviewWindow,
     safety: State<'_, ComputerSafety>,
 ) -> Result<SafetyStatus, &'static str> {
-    require_caller(&window)?;
+    require_safety_surface_caller(&window)?;
     Ok(safety.stop())
 }
 
@@ -301,7 +315,7 @@ pub fn computer_safety_status(
     window: WebviewWindow,
     safety: State<'_, ComputerSafety>,
 ) -> Result<SafetyStatus, &'static str> {
-    require_caller(&window)?;
+    require_safety_surface_caller(&window)?;
     Ok(safety.status())
 }
 
@@ -311,7 +325,7 @@ pub fn computer_safety_panic_stop(
     window: WebviewWindow,
     safety: State<'_, ComputerSafety>,
 ) -> Result<SafetyStatus, &'static str> {
-    require_caller(&window)?;
+    require_safety_surface_caller(&window)?;
     Ok(safety.panic_stop(&app))
 }
 

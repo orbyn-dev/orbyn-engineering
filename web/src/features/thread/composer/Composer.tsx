@@ -1,4 +1,4 @@
-import { ComposerVoiceTray } from "../../voice";
+import { ComposerVoiceTray, LiveVoiceHeader } from "../../voice";
 import {
   useCallback,
   useEffect,
@@ -388,6 +388,7 @@ export function Composer({
             onDeleteStash={dropStash}
             onCloseStash={() => setStashOpen(false)}
           />
+          <LiveVoiceHeader threadId={thread.id} />
           <div className="composer-box" {...boxProps}>
             <SuggestionPopover
               listboxId={suggestions.suggestId}

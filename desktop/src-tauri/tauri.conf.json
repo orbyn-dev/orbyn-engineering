@@ -28,7 +28,8 @@
         "main-macos",
         "main-windows",
         "shell-windows",
-        "computer-overlay"
+        "computer-overlay",
+        "live-pill"
       ]
     }
   },

@@ -49,6 +49,11 @@
     "allow-voice-cancel",
     "allow-voice-configure-hotkey",
     "allow-voice-list-models",
+    "allow-live-pill-show",
+    "allow-live-pill-hide",
+    "allow-live-pill-toggle",
+    "allow-live-pill-set-bounds",
+    "allow-live-pill-state",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]
