@@ -387,20 +387,22 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
           ))
         )}
 
-        {availableRunningApps.length > 0 ? (
-          <div className="plugins-running-picker" aria-label="Running apps">
-            <div className="plugins-card-head">
-              <h3>Running apps</h3>
-              <Button
-                small
-                tone="quiet"
-                icon={<RefreshCw size={13} aria-hidden />}
-                onClick={() => void loadRunningApps()}
-              >
-                Refresh apps
-              </Button>
-            </div>
-            {availableRunningApps.map((app) => (
+        <div className="plugins-running-picker" aria-label="Running apps">
+          <div className="plugins-card-head">
+            <h3>Running apps</h3>
+            <Button
+              small
+              tone="quiet"
+              icon={<RefreshCw size={13} aria-hidden />}
+              onClick={() => void loadRunningApps()}
+            >
+              Refresh apps
+            </Button>
+          </div>
+          {availableRunningApps.length === 0 ? (
+            <p className="plugins-subtitle">No ungranted running apps found.</p>
+          ) : (
+            availableRunningApps.map((app) => (
               <div key={`${app.id}:${app.pid}`} className="plugins-grant-row">
                 <div className="plugins-grant-id">
                   <AppIcon iconDataUrl={app.icon_data_url} name={app.name} />
@@ -421,9 +423,9 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
                   </Button>
                 </div>
               </div>
-            ))}
-          </div>
-        ) : null}
+            ))
+          )}
+        </div>
 
         <form className="plugins-form-row" aria-label="Add app rule" onSubmit={handleAddRule}>
           <div className="plugins-field">

@@ -229,16 +229,14 @@ impl ComputerGateway {
         let (thread_id, run_id, actor, gate_decision, _in_flight) = match &caller {
             Caller::Run(scope) => {
                 check_cancel()?;
-                let skip_gate = resolved.kind == ActionKind::Computer
+                let app_grant_allows = resolved.kind == ActionKind::Computer
                     && initial.app_consent == Some("always_allow")
-                    && !policy::is_sensitive_computer_action(&action.action)
-                    && !policy::has_explicit_deny_rule(
-                        &self.store,
-                        ask.kind,
-                        &ask.target,
-                        &scope.engine,
-                    )?;
-                if !skip_gate && let Verdict::Deny(reason) = self.gate.request(scope, ask).await {
+                    && !policy::is_sensitive_computer_action(&action.action, &action.args);
+                if let Verdict::Deny(reason) = self
+                    .gate
+                    .request_with_app_grant(scope, ask, app_grant_allows)
+                    .await
+                {
                     return Err(CoreError::PolicyDenied(reason));
                 }
                 // Register before the final gate check: pause writes disabled config first

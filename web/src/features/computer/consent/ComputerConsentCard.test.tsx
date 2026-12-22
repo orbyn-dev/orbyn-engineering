@@ -320,6 +320,29 @@ describe("ComputerConsentCard", () => {
     expect(decide).toHaveBeenCalledTimes(1);
   });
 
+  it("surfaces a clear retry message when upsertComputerGrant succeeds but decideApproval fails", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "upsertComputerGrant").mockResolvedValue({
+      app_id: "figma",
+      bundle_or_aumid: "com.figma.Desktop",
+      display_name: "Figma",
+      decision: "always_allow",
+      updated_at: "2026-12-16T10:21:00Z",
+    });
+    vi.spyOn(api, "decideApproval").mockRejectedValue(
+      new ApiFailure("server_error", "Temporary timeout.", 503),
+    );
+
+    render(<ComputerConsentCard approval={baseApproval} />);
+    await user.click(screen.getByRole("button", { name: "Always allow for Figma" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Saved app permission, but could not submit approval: Temporary timeout\. Try again\./,
+    );
+    expect(useWorkspace.getState().receipts["ap-computer-1"]).toBeUndefined();
+    expect(screen.getByRole("button", { name: "Always allow for Figma" })).toBeEnabled();
+  });
+
   it("passes AbortSignal to listComputerGrants and falls back to target_app in detail", () => {
     let capturedSignal: AbortSignal | undefined;
     vi.spyOn(api, "listComputerGrants").mockImplementation((signal) => {

@@ -71,6 +71,7 @@ let stopPermissionsListener: (() => void) | null = null;
 let resetSeq = 0;
 let overviewSeq = 0;
 let computerDetailsSeq = 0;
+let runningAppsSeq = 0;
 let grantsSeq = 0;
 let voiceStatusSeq = 0;
 let voiceSaveSeq = 0;
@@ -342,6 +343,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
   async loadComputerDetails(historyParams) {
     const rSeq = resetSeq;
     const seq = ++computerDetailsSeq;
+    const raSeq = ++runningAppsSeq;
     const gSeq = grantsSeq;
     try {
       const [grants, history, permissions, runningApps] = await Promise.all([
@@ -353,7 +355,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
       if (rSeq !== resetSeq || seq !== computerDetailsSeq) return;
       set((state) => ({
         ...(gSeq === grantsSeq ? { grants: sortGrants(grants) } : {}),
-        runningApps,
+        ...(raSeq === runningAppsSeq ? { runningApps } : {}),
         history,
         permissions: state.permissions?.polling ? state.permissions : permissions,
       }));
@@ -365,9 +367,10 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
 
   async loadRunningApps() {
     const rSeq = resetSeq;
+    const raSeq = ++runningAppsSeq;
     try {
       const runningApps = await api.listComputerApps();
-      if (rSeq !== resetSeq) return;
+      if (rSeq !== resetSeq || raSeq !== runningAppsSeq) return;
       set({ runningApps });
     } catch {
       // Non-fatal on unsupported platforms or when desktop driver is unavailable.
@@ -529,6 +532,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     resetSeq += 1;
     overviewSeq += 1;
     computerDetailsSeq += 1;
+    runningAppsSeq += 1;
     grantsSeq += 1;
     voiceStatusSeq += 1;
     voiceSaveSeq += 1;

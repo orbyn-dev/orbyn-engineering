@@ -231,5 +231,7 @@ describe("ComputerUsePage running-app picker", () => {
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Allow Safari" })).toBeNull(),
     );
+    expect(screen.getByText("No ungranted running apps found.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Refresh apps" })).toBeVisible();
   });
 });

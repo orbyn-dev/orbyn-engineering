@@ -187,6 +187,42 @@ struct WaitingGuard<'a> {
     run: String,
 }
 
+impl ApprovalGate {
+    /// Wakes the waiters of approvals that `finish_run` expired.
+    pub fn settle(&self, approvals: &[Approval]) {
+        for approval in approvals {
+            self.wake(&approval.id, approval.state);
+        }
+    }
+
+    pub(super) fn keep_persistence(&self, id: &str, persistence: ApprovalPersistence) {
+        self.persistence_hints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.to_owned(), persistence);
+    }
+
+    pub(super) fn take_persistence(&self, id: &str) -> Option<ApprovalPersistence> {
+        self.persistence_hints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id)
+    }
+
+    pub(super) fn take_feedback(&self, id: &str) -> Option<String> {
+        self.feedback
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id)
+    }
+
+    pub(super) fn wake(&self, id: &str, state: ApprovalState) {
+        if let Some(sender) = self.lock().remove(id) {
+            let _ = sender.send(state);
+        }
+    }
+}
+
 impl Drop for WaitingGuard<'_> {
     fn drop(&mut self) {
         let mut waiting = self

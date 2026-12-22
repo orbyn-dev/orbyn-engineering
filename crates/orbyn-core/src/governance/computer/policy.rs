@@ -60,23 +60,9 @@ pub enum GatePhase {
 }
 
 /// Actions that still prompt the approval gate even when the app has an `AlwaysAllow` grant.
-pub(super) fn is_sensitive_computer_action(action: &str) -> bool {
-    matches!(
-        action,
-        "desktop.launch" | "desktop.close-app" | "desktop.type"
-    )
-}
-
-/// Returns `true` when an explicit `Deny` policy rule matches this action.
-pub(super) fn has_explicit_deny_rule(
-    store: &Store,
-    kind: ActionKind,
-    target: &str,
-    engine: &str,
-) -> Result<bool> {
-    let rules = store.list_rules()?;
-    let decision = rule_policy::evaluate(&rules, kind, target, engine);
-    Ok(decision.effect == PolicyEffect::Deny)
+pub(super) fn is_sensitive_computer_action(action: &str, args: &Value) -> bool {
+    matches!(action, "desktop.launch" | "desktop.close-app")
+        || is_text_entry_action(action, Some(args))
 }
 
 /// Outcome of the Computer Use gate prior to approval/execution.
