@@ -109,6 +109,39 @@ pub(super) fn parse_ax_action(args: &Value) -> Result<(String, AxAction)> {
     Ok((action_name.to_owned(), action))
 }
 
+/// Validates `pointer` kind and coordinate pairing before invoking semantic target grounding.
+pub(super) fn pointer_needs_target_grounding(args: &Value) -> Result<bool> {
+    let kind = opt_str(args, "kind")
+        .or_else(|| opt_str(args, "type"))
+        .or_else(|| opt_str(args, "action"))
+        .ok_or_else(|| CoreError::Invalid("pointer requires a `kind` field.".into()))?;
+    let lower = kind.to_ascii_lowercase();
+    if !matches!(
+        lower.as_str(),
+        "click"
+            | "double_click"
+            | "double-click"
+            | "right_click"
+            | "right-click"
+            | "hover"
+            | "move"
+            | "drag"
+            | "scroll"
+    ) {
+        return Err(CoreError::Invalid(format!(
+            "Unsupported pointer kind `{kind}`."
+        )));
+    }
+    let has_x = args.get("x").is_some_and(|v| !v.is_null());
+    let has_y = args.get("y").is_some_and(|v| !v.is_null());
+    if has_x != has_y {
+        return Err(CoreError::Invalid(
+            "pointer requires both `x` and `y`, or omit both when using `target`.".into(),
+        ));
+    }
+    Ok(lower != "drag" && !has_x && opt_str(args, "target").is_some())
+}
+
 pub(super) fn parse_pointer_action(args: &Value) -> Result<(String, PointerAction)> {
     let kind = opt_str(args, "kind")
         .or_else(|| opt_str(args, "type"))

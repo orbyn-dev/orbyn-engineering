@@ -1,12 +1,14 @@
 use orbyn_computer::{
-    KeyAction, KeyModifier, NativeDisplay, RecordedAction, Rect, WindowScreenshot,
+    AxAction, KeyAction, KeyModifier, NativeDisplay, PointerAction, PointerButton, RecordedAction,
+    Rect, WindowScreenshot,
 };
 use orbyn_contracts::{
-    AppConsentDecision, ComputerMode, ComputerUseConfig, UpsertAppConsentGrantRequest,
+    AppConsentDecision, ComputerMode, ComputerResult, ComputerUseConfig,
+    UpsertAppConsentGrantRequest,
 };
 use serde_json::json;
 
-use super::super::computer::{computer_action_for_config, computer_tool_specs};
+use super::super::computer::{computer_action_for_config, computer_tool_specs, format_tool_result};
 use super::{
     METHOD_NOT_FOUND, call_tool, list_computer_tools, parse_tool_payload, set_mode, world,
 };
@@ -228,4 +230,206 @@ async fn new_top_level_tools_dispatch_and_enforce_launch_policy_and_wait_bounds(
     let serialized = serde_json::to_string(&audit).unwrap();
     assert!(!serialized.contains("secret-typed-input"));
     assert!(!serialized.contains("secret-pasted-input"));
+}
+
+#[test]
+fn browser_screenshot_and_jpeg_observe_format_as_real_mcp_image_blocks() {
+    let browser_res = format_tool_result(
+        "computer_browser_screenshot",
+        ComputerResult {
+            ok: true,
+            target: "https://example.com".into(),
+            data: json!({ "format": "png", "data": "iVBORw0KGgo=" }),
+        },
+    );
+    let blocks = browser_res["content"].as_array().unwrap();
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks[0]["type"], "text");
+    assert!(!blocks[0]["text"].as_str().unwrap().contains("iVBORw0KGgo="));
+    assert_eq!(blocks[1]["type"], "image");
+    assert_eq!(blocks[1]["mimeType"], "image/png");
+    assert_eq!(blocks[1]["data"], "iVBORw0KGgo=");
+
+    let jpeg_res = format_tool_result(
+        "computer_observe_window",
+        ComputerResult {
+            ok: true,
+            target: "42".into(),
+            data: json!({
+                "screenshot": {
+                    "png_base64": "/9j/4AAQ",
+                    "mime_type": "image/jpeg",
+                    "width": 1280,
+                    "height": 800,
+                    "scale_factor": 0.8
+                }
+            }),
+        },
+    );
+    let jblocks = jpeg_res["content"].as_array().unwrap();
+    assert_eq!(jblocks.len(), 2);
+    assert!(!jblocks[0]["text"].as_str().unwrap().contains("/9j/4AAQ"));
+    assert_eq!(jblocks[1]["type"], "image");
+    assert_eq!(jblocks[1]["mimeType"], "image/jpeg");
+    assert_eq!(jblocks[1]["data"], "/9j/4AAQ");
+}
+
+#[tokio::test]
+async fn computer_find_and_semantic_target_dispatch_for_pointer_and_ax_action() {
+    let w = world();
+    set_mode(&w, ComputerMode::GuideOnly);
+
+    // Guide-only allows read-only `computer_find`, including active-window fallback when app/window omitted.
+    let found = parse_tool_payload(
+        &call_tool(
+            &w,
+            "computer_find",
+            json!({ "target": r#"@"Submit button""# }),
+        )
+        .await,
+    );
+    assert_eq!(found["data"]["found"], true);
+    assert_eq!(found["data"]["window_id"], 42);
+    assert_eq!(found["data"]["element_id"], "btn-submit");
+    assert_eq!(found["data"]["center_x"], 160.0);
+    assert_eq!(found["data"]["center_y"], 220.0);
+    assert_eq!(found["data"]["source"], "ax_tree");
+
+    let missing = parse_tool_payload(
+        &call_tool(
+            &w,
+            "computer_find",
+            json!({ "app_id": "com.apple.Safari", "window_id": 42, "target": "Nonexistent tab" }),
+        )
+        .await,
+    );
+    assert_eq!(missing["data"]["found"], false);
+    assert!(missing["data"]["match"].is_null());
+
+    // Switch to Controlled mode + grant Safari consent, then dispatch pointer & ax_action by semantic `target`.
+    set_mode(&w, ComputerMode::Controlled);
+    w.store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: "com.apple.Safari".into(),
+            display_name: "Safari".into(),
+            bundle_or_aumid: "com.apple.Safari".into(),
+            icon_data_url: None,
+            decision: AppConsentDecision::AlwaysAllow,
+        })
+        .unwrap();
+
+    let ptr = parse_tool_payload(
+        &call_tool(
+            &w,
+            "computer_pointer",
+            json!({
+                "app_id": "com.apple.Safari",
+                "window_id": 42,
+                "kind": "click",
+                "target": "Submit button"
+            }),
+        )
+        .await,
+    );
+    assert_eq!(ptr["data"]["ok"], true);
+    assert_eq!(ptr["data"]["resolved"]["element_id"], "btn-submit");
+    assert_eq!(ptr["data"]["resolved"]["center_x"], 160.0);
+    assert_eq!(ptr["data"]["resolved"]["center_y"], 220.0);
+
+    let ax = parse_tool_payload(
+        &call_tool(
+            &w,
+            "computer_ax_action",
+            json!({
+                "app_id": "com.apple.Safari",
+                "window_id": 42,
+                "action": "press",
+                "target": "Submit button"
+            }),
+        )
+        .await,
+    );
+    assert_eq!(ax["data"]["ok"], true);
+    assert_eq!(ax["data"]["element_id"], "btn-submit");
+    assert_eq!(ax["data"]["resolved"]["source"], "ax_tree");
+
+    let recorded = w.driver.recorded_actions();
+    assert_eq!(recorded.len(), 2, "{recorded:?}");
+    assert!(matches!(
+        &recorded[0],
+        RecordedAction::Pointer {
+            window_id: 42,
+            action: PointerAction::Click {
+                x,
+                y,
+                button: PointerButton::Left,
+                click_count: 1,
+            }
+        } if (*x - 160.0).abs() < f64::EPSILON && (*y - 220.0).abs() < f64::EPSILON
+    ));
+    assert!(matches!(
+        &recorded[1],
+        RecordedAction::Ax {
+            window_id: 42,
+            element_id,
+            action: AxAction::Press,
+            ..
+        } if element_id == "btn-submit"
+    ));
+
+    // Partial coordinates or invalid pointer kind with `target` are rejected cleanly before grounding.
+    let partial_xy = call_tool(
+        &w,
+        "computer_pointer",
+        json!({
+            "app_id": "com.apple.Safari",
+            "window_id": 42,
+            "kind": "click",
+            "x": 100.0,
+            "target": "Submit button"
+        }),
+    )
+    .await;
+    assert_eq!(partial_xy["result"]["isError"], true, "{partial_xy}");
+
+    let bad_kind = call_tool(
+        &w,
+        "computer_pointer",
+        json!({
+            "app_id": "com.apple.Safari",
+            "window_id": 42,
+            "kind": "warp",
+            "target": "Submit button"
+        }),
+    )
+    .await;
+    assert_eq!(bad_kind["result"]["isError"], true, "{bad_kind}");
+
+    // Windowless `computer_find` is blocked by Layer 3 when foreground app is protected.
+    {
+        let handle = w.driver.state_handle();
+        let mut st = handle.lock().unwrap();
+        for app in &mut st.apps {
+            app.is_active = false;
+        }
+        st.apps.push(orbyn_computer::NativeApp {
+            id: "com.1password.1password".into(),
+            name: "1Password".into(),
+            pid: 9999,
+            bundle_id: Some("com.1password.1password".into()),
+            icon_png: None,
+            is_active: true,
+        });
+        st.windows.push(orbyn_computer::NativeWindow {
+            id: 99,
+            app_id: "com.1password.1password".into(),
+            pid: 9999,
+            title: "1Password".into(),
+            bounds: Rect::new(0.0, 0.0, 800.0, 600.0),
+            is_focused: true,
+            is_minimized: false,
+        });
+    }
+    let blocked_find = call_tool(&w, "computer_find", json!({ "target": "Unlock button" })).await;
+    assert_eq!(blocked_find["result"]["isError"], true, "{blocked_find}");
 }

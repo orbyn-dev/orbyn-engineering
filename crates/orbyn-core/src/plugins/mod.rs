@@ -259,7 +259,7 @@ pub(crate) fn computer_use_prompt_block_for(
             "Guide-only (read desktop state, inspect windows, and draw click-through overlay annotations; physical input clicks and typing are disabled)",
             "Built-in `orbyn_engineering` MCP tools available in Guide-only mode: \
              `computer_list_apps`, `computer_list_windows`, `computer_list_displays`, \
-             `computer_observe_window`, `computer_screenshot`, `computer_wait`, \
+             `computer_observe_window`, `computer_find`, `computer_screenshot`, `computer_wait`, \
              `computer_annotate`, `computer_clear_overlay`, `computer_stop`, \
              `computer_browser_text`, `computer_browser_screenshot` (read/inspect/annotate only).",
         ),
@@ -267,7 +267,7 @@ pub(crate) fn computer_use_prompt_block_for(
             "Controlled (full desktop and browser control subject to per-app consent and approvals)",
             "Built-in `orbyn_engineering` MCP tools available in Controlled mode: \
              `computer_list_apps`, `computer_list_windows`, `computer_list_displays`, \
-             `computer_observe_window`, `computer_screenshot`, `computer_wait`, \
+             `computer_observe_window`, `computer_find`, `computer_screenshot`, `computer_wait`, \
              `computer_annotate`, `computer_clear_overlay`, `computer_stop`, \
              `computer_browser_text`, `computer_browser_screenshot`, `computer_ax_action`, \
              `computer_pointer`, `computer_launch`, `computer_key`, `computer_type`, \

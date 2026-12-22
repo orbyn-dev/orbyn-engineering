@@ -5,12 +5,14 @@
 mod browser_stderr;
 pub mod cdp;
 pub mod desktop;
+pub mod instant;
 pub mod native;
 mod native_parse;
 mod overlay;
 pub mod policy;
 mod policy_audit;
 mod redact;
+pub mod resolver;
 
 #[cfg(test)]
 mod gateway_tests;
@@ -44,6 +46,7 @@ pub struct ResolvedTarget {
     pub bundle_id: Option<String>,
     pub app_name: Option<String>,
     pub window_title: Option<String>,
+    pub window_id: Option<u64>,
 }
 
 /// A concrete action after its target is known.
@@ -100,6 +103,11 @@ pub trait ComputerBackend: Send + Sync {
         Ok(serde_json::json!([]))
     }
 
+    /// Resolves the currently active app id and focused window id for windowless instant commands.
+    async fn active_window_target(&self) -> Result<Option<(String, u64)>> {
+        Ok(None)
+    }
+
     fn status(&self) -> ComputerStatus;
 
     async fn shutdown(&self) {}
@@ -116,6 +124,7 @@ pub struct ComputerGateway {
     in_flight: AtomicUsize,
     /// Wakes waiters when `in_flight` reaches zero.
     idle: Notify,
+    instant_scroll: std::sync::Mutex<instant::InstantScrollMemory>,
 }
 
 /// Keeps an action counted until its dispatch and result audit finish.
@@ -132,6 +141,7 @@ impl Drop for InFlightGuard<'_> {
 }
 
 /// Who is acting. A run can wait for a person; a direct call cannot.
+#[derive(Clone, Copy)]
 pub enum Caller<'a> {
     Run(&'a RunScope),
     Direct { thread_id: &'a str, actor: &'a str },
@@ -149,6 +159,7 @@ impl ComputerGateway {
             backend,
             in_flight: AtomicUsize::new(0),
             idle: Notify::new(),
+            instant_scroll: std::sync::Mutex::new(instant::InstantScrollMemory::new()),
         }
     }
 
@@ -207,8 +218,9 @@ impl ComputerGateway {
                 .ok_or_else(|| CoreError::Internal("Computer action cancelled.".into()))
         };
         check_cancel()?;
-        let resolved = self.backend.resolve(&action).await?;
+        let mut resolved = self.backend.resolve(&action).await?;
         let resolved_target = self.backend.resolve_target(&action).await?;
+        desktop::pin_resolved_window_id(&mut resolved, resolved_target.as_ref());
         let initial = policy::check_computer_gate_phase(
             &self.store,
             &caller,
@@ -335,27 +347,35 @@ pub struct LocalBackend {
     native_available: bool,
     browser: Mutex<Option<BrowserSession>>,
     shell: Option<Arc<ShellBridge>>,
+    pub(super) vision_grounder: Arc<dyn resolver::VisionGrounder>,
 }
 
 impl LocalBackend {
-    pub fn new(config: ComputerConfig) -> Self {
-        Self {
-            config,
-            driver: Arc::from(orbyn_computer::native_driver()),
-            native_available: cfg!(any(target_os = "macos", windows)),
-            browser: Mutex::new(None),
-            shell: None,
-        }
-    }
-
-    pub fn with_driver(config: ComputerConfig, driver: Arc<dyn DesktopDriver>) -> Self {
+    fn build(
+        config: ComputerConfig,
+        driver: Arc<dyn DesktopDriver>,
+        native_available: bool,
+    ) -> Self {
         Self {
             config,
             driver,
-            native_available: true,
+            native_available,
             browser: Mutex::new(None),
             shell: None,
+            vision_grounder: Arc::new(resolver::NoopVisionGrounder),
         }
+    }
+
+    pub fn new(config: ComputerConfig) -> Self {
+        Self::build(
+            config,
+            Arc::from(orbyn_computer::native_driver()),
+            cfg!(any(target_os = "macos", windows)),
+        )
+    }
+
+    pub fn with_driver(config: ComputerConfig, driver: Arc<dyn DesktopDriver>) -> Self {
+        Self::build(config, driver, true)
     }
 
     /// Routes overlay drawing to the attached desktop shell, which must acknowledge it.
@@ -413,41 +433,12 @@ impl ComputerBackend for LocalBackend {
         let name = action.action.as_str();
         let args = string_args(&action.args);
         if let Some(command) = name.strip_prefix("desktop.") {
-            let is_native = native::is_native_command(command);
-            let is_sidecar = desktop::is_known(command);
-            if !is_native && !is_sidecar {
-                return Err(CoreError::Invalid(format!(
-                    "{command} is not a desktop action Orbyn offers."
-                )));
-            }
-            let trimmed_target = action.target.trim();
-            let target = format!("{command} {trimmed_target}").trim().to_owned();
-            if is_native && (self.config.desktop_program.is_none() || !is_sidecar) {
-                return Ok(ResolvedAction {
-                    kind: ActionKind::Computer,
-                    summary: format!("Desktop: {target}"),
-                    target,
-                    command: ComputerCommand::NativeDesktop {
-                        command: command.to_owned(),
-                        target: trimmed_target.to_owned(),
-                        args: action.args.clone(),
-                    },
-                });
-            }
-            let mut command_args = Vec::new();
-            if !trimmed_target.is_empty() {
-                command_args.push(trimmed_target.to_owned());
-            }
-            command_args.extend(args);
-            return Ok(ResolvedAction {
-                kind: ActionKind::Computer,
-                summary: format!("Desktop: {target}"),
-                target,
-                command: ComputerCommand::Desktop {
-                    command: command.to_owned(),
-                    args: command_args,
-                },
-            });
+            return desktop::resolve_desktop_action(
+                command,
+                action,
+                args,
+                self.config.desktop_program.is_some(),
+            );
         }
         let browser = |target: String, summary: String, command| ResolvedAction {
             kind: ActionKind::Browser,
@@ -516,7 +507,8 @@ impl ComputerBackend for LocalBackend {
         if !native::is_native_command(command) {
             return Ok(None);
         }
-        if self.config.desktop_program.is_some() && desktop::is_known(command) {
+        if command != "find" && self.config.desktop_program.is_some() && desktop::is_known(command)
+        {
             return Ok(None);
         }
         native::resolve_target(self.driver.as_ref(), command, &action.target, &action.args).await
@@ -544,7 +536,16 @@ impl ComputerBackend for LocalBackend {
                 command,
                 target,
                 args,
-            } => native::perform_native(self.driver.as_ref(), command, target, args).await,
+            } => {
+                native::perform_native(
+                    self.driver.as_ref(),
+                    self.vision_grounder.as_ref(),
+                    command,
+                    target,
+                    args,
+                )
+                .await
+            }
             ComputerCommand::Desktop { command, args } => {
                 let sidecar = self
                     .desktop()
@@ -559,6 +560,10 @@ impl ComputerBackend for LocalBackend {
 
     async fn list_apps(&self) -> Result<Value> {
         native::list_non_protected_apps(self.driver.as_ref()).await
+    }
+
+    async fn active_window_target(&self) -> Result<Option<(String, u64)>> {
+        native::active_window_target(self.driver.as_ref()).await
     }
 
     fn status(&self) -> ComputerStatus {
