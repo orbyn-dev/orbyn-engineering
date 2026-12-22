@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiFailure, NETWORK_ERROR, api } from "../../../api/client";
+import { api } from "../../../api/client";
 import * as hub from "../../../api/streamHub";
 import { DRAFT_KEY } from "../../../product/state/draftStore";
 import { useUi } from "../../../product/state/ui";
@@ -226,13 +226,22 @@ describe("useVoiceStore", () => {
     useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
 
     let capturedCallback: ((event: unknown) => void) | undefined;
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "voice_start") {
+        return { session_id: "vs-6", listening: true, engine: "os_native" };
+      }
+      if (command === "voice_stop" || command === "voice_cancel") {
+        return { stopped: true, session_id: "vs-6" };
+      }
+      return 7;
+    });
     (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
       transformCallback: (cb: (event: unknown) => void) => {
         capturedCallback = cb;
         return 7;
       },
       unregisterCallback: vi.fn(),
-      invoke: vi.fn().mockResolvedValue(7),
+      invoke,
     };
 
     const stopStream = useVoiceStore.getState().subscribeStream();
@@ -254,7 +263,8 @@ describe("useVoiceStore", () => {
     expect(useVoiceStore.getState().vadActive).toBe(true);
 
     await useVoiceStore.getState().togglePill();
-    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith("voice_cancel", undefined);
+    expect(stopSpy).not.toHaveBeenCalled();
     expect(useVoiceStore.getState().paused).toBe(true);
     expect(useVoiceStore.getState().phase).toBe("idle");
 
@@ -356,66 +366,66 @@ describe("useVoiceStore", () => {
     expect(useVoiceStore.getState().phase).toBe("idle");
   });
 
-  it("owns one capture source (no duplicate Tauri voice_start on HTTP success, { options } on transport fallback only)", async () => {
+  it("prefers Tauri native bridge on desktop, separates voice_stop vs voice_cancel, and falls back to HTTP on native failure", async () => {
     const invoke = vi.fn(async (command: string) => {
       if (command === "voice_start") {
-        return { session_id: "vs-native-1", listening: true, engine: "builtin_sherpa" };
+        return { session_id: "vs-native-1", listening: true, engine: "os_native" };
       }
-      if (command === "voice_stop") {
+      if (command === "voice_stop" || command === "voice_cancel") {
         return { stopped: true, session_id: "vs-native-1" };
       }
       if (command === "voice_status") {
-        return { ready: true, listening: false, model_installed: true, engine: "builtin_sherpa" };
+        return { ready: true, listening: false, model_installed: true, engine: "os_native" };
       }
       return null;
     });
     (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = { invoke };
 
     vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
-    vi.spyOn(api, "voiceStart").mockResolvedValueOnce({
+    const httpStart = vi.spyOn(api, "voiceStart").mockResolvedValue({
       session_id: "vs-http-1",
       listening: true,
       engine: "builtin_sherpa",
       ready: true,
       error: null,
     });
-    useVoiceStore.setState({ voiceEnabled: true });
-    const httpStop = vi.spyOn(api, "voiceStop").mockResolvedValueOnce({
+    const httpStop = vi.spyOn(api, "voiceStop").mockResolvedValue({
       stopped: true,
       session_id: "vs-http-1",
       last_transcript: null,
     });
+    const httpStatus = vi.spyOn(api, "voiceStatus").mockResolvedValue({
+      ready: true,
+      listening: false,
+      model_installed: true,
+      engine: "builtin_sherpa",
+    });
 
-    await useVoiceStore.getState().startListening("t-own");
-    expect(invoke).not.toHaveBeenCalledWith("voice_start", expect.anything());
-    await useVoiceStore.getState().stopListening({ send: false });
-    expect(httpStop).toHaveBeenCalledTimes(1);
-    expect(invoke).not.toHaveBeenCalledWith("voice_stop", expect.anything());
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
 
-    // HTTP 403 error must NOT fall back to Tauri native capture or status.
-    vi.spyOn(api, "voiceStatus").mockRejectedValueOnce(
-      new ApiFailure("forbidden", "Streaming Voice is disabled.", 403),
-    );
-    await expect(readVoiceStatus()).rejects.toThrow("Streaming Voice is disabled.");
-    expect(invoke).not.toHaveBeenCalledWith("voice_status", expect.anything());
+    const status = await readVoiceStatus();
+    expect(status.engine).toBe("os_native");
+    expect(invoke).toHaveBeenCalledWith("voice_status", undefined);
+    expect(httpStatus).not.toHaveBeenCalled();
 
-    vi.spyOn(api, "voiceStart").mockRejectedValueOnce(
-      new ApiFailure("forbidden", "Desktop required.", 403),
-    );
-    expect(await useVoiceStore.getState().startListening("t-own")).toBe(false);
-    expect(useVoiceStore.getState().error).toBe("Desktop required.");
-    expect(invoke).not.toHaveBeenCalledWith("voice_start", expect.anything());
-
-    // Transport failure falls back to Tauri { options: req } and stops only via native voice_stop.
-    vi.spyOn(api, "voiceStart").mockRejectedValueOnce(
-      new ApiFailure(NETWORK_ERROR, "Can't reach the Orbyn service.", 0),
-    );
+    // Native primary start + graceful stop ({ send: true } -> voice_stop).
     expect(await useVoiceStore.getState().startListening("t-own")).toBe(true);
     expect(invoke).toHaveBeenCalledWith("voice_start", { options: { thread_id: "t-own" } });
-
-    await useVoiceStore.getState().stopListening({ send: false });
+    expect(httpStart).not.toHaveBeenCalled();
+    await useVoiceStore.getState().stopListening({ send: true });
     expect(invoke).toHaveBeenCalledWith("voice_stop", undefined);
-    expect(httpStop).toHaveBeenCalledTimes(1);
+    expect(httpStop).not.toHaveBeenCalled();
+
+    // Native abort cancel ({ send: false } -> voice_cancel).
+    expect(await useVoiceStore.getState().startListening("t-own")).toBe(true);
+    await useVoiceStore.getState().stopListening({ send: false });
+    expect(invoke).toHaveBeenCalledWith("voice_cancel", undefined);
+
+    // Native start error must surface cleanly and NOT fall back to HTTP orbynd capture.
+    invoke.mockRejectedValueOnce(new Error("Speech Recognition permission denied."));
+    expect(await useVoiceStore.getState().startListening("t-own")).toBe(false);
+    expect(httpStart).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().error).toBe("Speech Recognition permission denied.");
   });
 
   it("ignores mismatched activeSessionId events and surfaces transcript runtime errors", () => {

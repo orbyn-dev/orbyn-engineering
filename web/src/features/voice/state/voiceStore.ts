@@ -252,7 +252,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
               if (stopAwaitingStart) {
                 pendingOrphanStop = true;
               } else {
-                await stopVoiceSession().catch(() => undefined);
+                await stopVoiceSession({ cancel: true }).catch(() => undefined);
               }
             }
             return false;
@@ -302,6 +302,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const myStopSeq = ++stopSeq;
       const before = get();
       const shouldSend = opts?.send === true;
+      const shouldCancel = opts?.cancel === true || !shouldSend;
 
       const stopToken = ++inFlightStopToken;
       const stopTask: Promise<boolean> = (async () => {
@@ -321,7 +322,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           }
 
           const stopped = needsDaemonStop
-            ? await stopVoiceSession()
+            ? await stopVoiceSession({ cancel: shouldCancel })
             : { stopped: false, session_id: null, last_transcript: null };
           if (rSeq !== resetSeq || myStartSeq !== startSeq || !get().voiceEnabled) return false;
 
@@ -351,10 +352,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           }
 
           const alreadyRoutedByServer =
-            latest.routedByServerSessionId !== null &&
-            (latest.routedByServerSessionId === "__active__" ||
-              !sessionId ||
-              latest.routedByServerSessionId === sessionId);
+            Boolean(stopped.routed_turn_id?.trim()) ||
+            (latest.routedByServerSessionId !== null &&
+              (latest.routedByServerSessionId === "__active__" ||
+                !sessionId ||
+                latest.routedByServerSessionId === sessionId));
 
           if (alreadyRoutedByServer || (sessionId && lastDispatchedSessionId === sessionId)) {
             set({
@@ -472,7 +474,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       }
       if (myStartSeq !== startSeq || !get().voiceEnabled) {
         if (needsDaemonStop) {
-          await stopVoiceSession().catch(() => undefined);
+          await stopVoiceSession({ cancel: true }).catch(() => undefined);
         }
         return;
       }
@@ -484,7 +486,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       });
       if (!needsDaemonStop) return;
       try {
-        await stopVoiceSession();
+        await stopVoiceSession({ cancel: true });
       } catch (failure: unknown) {
         if (rSeq !== resetSeq || myStartSeq !== startSeq || !get().voiceEnabled) return;
         set({ error: toVoiceErrorMessage(failure) });
@@ -501,7 +503,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         state.phase === "listening" ||
         state.activeSessionId !== null
       ) {
-        await get().stopListening({ send: false });
+        await get().stopListening({ send: false, cancel: true });
       }
       if (rSeq !== resetSeq) return;
       set({
@@ -525,7 +527,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         state.phase === "listening" ||
         state.activeSessionId !== null
       ) {
-        await get().stopListening({ send: false });
+        await get().stopListening({ send: false, cancel: true });
       }
       if (rSeq !== resetSeq) return;
       set({
@@ -555,6 +557,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
     setPhase(phase) {
       set({ phase });
+    },
+
+    setError(error) {
+      set({ error });
     },
 
     setOnTranscriptFinal(onTranscriptFinal) {

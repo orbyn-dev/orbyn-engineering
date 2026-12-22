@@ -137,7 +137,7 @@ impl Default for VoiceConfig {
             enabled: false,
             engine: VoiceEngineKind::BuiltinSherpa,
             locale: "en-US".to_string(),
-            hotkey: "Alt+Space".to_string(),
+            hotkey: "Option+Shift+Space".to_string(),
             floating_pill: true,
             tts_replies: false,
             chunk_ms: CHUNK_DURATION_MS,
@@ -176,7 +176,7 @@ mod tests {
         assert!(!cfg.enabled);
         assert_eq!(cfg.engine, VoiceEngineKind::BuiltinSherpa);
         assert_eq!(cfg.locale, "en-US");
-        assert_eq!(cfg.hotkey, "Alt+Space");
+        assert_eq!(cfg.hotkey, "Option+Shift+Space");
         assert!(cfg.floating_pill);
         assert!(!cfg.tts_replies);
         assert_eq!(cfg.chunk_ms, 160);

@@ -85,7 +85,7 @@ describe("Voice shell & composer integration", () => {
     expect(tray).toHaveTextContent("Check the failing tests");
   });
 
-  it("toggles voice pill and listening state on Option+Space via useGlobalKeys", async () => {
+  it("toggles voice pill and listening state on Option+Shift+Space via useGlobalKeys", async () => {
     vi.spyOn(api, "keybindings").mockResolvedValue({ path: "", rules: [], issues: [], conflicts: [] });
     vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
     const startSpy = vi.spyOn(api, "voiceStart").mockResolvedValue({
@@ -104,7 +104,7 @@ describe("Voice shell & composer integration", () => {
     render(<GlobalKeysHarness />);
 
     await act(async () => {
-      fireEvent.keyDown(document, { code: "Space", key: " ", altKey: true });
+      fireEvent.keyDown(document, { code: "Space", key: " ", altKey: true, shiftKey: true });
       await Promise.resolve();
     });
 
@@ -114,7 +114,7 @@ describe("Voice shell & composer integration", () => {
     expect(useVoiceStore.getState().activeThreadId).toBe(thread.id);
 
     await act(async () => {
-      fireEvent.keyDown(document, { code: "Space", key: " ", altKey: true });
+      fireEvent.keyDown(document, { code: "Space", key: " ", altKey: true, shiftKey: true });
       await Promise.resolve();
     });
 

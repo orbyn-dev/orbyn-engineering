@@ -10,7 +10,9 @@ pub mod tts;
 pub mod types;
 pub mod vad;
 
-pub use asr::{AsrStream, VoiceEngine};
+pub use asr::{
+    AsrStream, VoiceEngine, VoiceEngineResolution, VoiceEngineSource, resolve_voice_engine,
+};
 #[cfg(feature = "live-audio")]
 pub use audio::CpalAudioSource;
 pub use audio::{AudioSource, FakeAudioSource, resample_to_16k_mono};

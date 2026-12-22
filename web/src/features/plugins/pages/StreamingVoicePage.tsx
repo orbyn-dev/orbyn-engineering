@@ -11,7 +11,7 @@ import { PluginDetailChrome } from "../ui/PluginDetailChrome";
 const DEFAULT_VOICE: VoiceConfig = {
   enabled: false,
   engine: "builtin_sherpa",
-  hotkey: "Option+Space",
+  hotkey: "Option+Shift+Space",
   floating_pill: true,
   tts_replies: false,
   include_active_window_default: false,
@@ -243,7 +243,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
               disabled={controlsDisabled}
               aria-describedby={hotkeyHintId}
               aria-invalid={hotkeyError ? true : undefined}
-              placeholder="Option+Space"
+              placeholder="Option+Shift+Space"
               onChange={(event) => {
                 setHotkeyDraft(event.target.value);
                 if (hotkeyError) setHotkeyError(null);
@@ -256,7 +256,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
         </form>
         <p id={hotkeyHintId} className="field-hint">
           Works only while an Orbyn window is focused. Use modifiers plus one key, such as
-          Option+Space or Command+Shift+V.
+          Option+Shift+Space or Command+Shift+V.
         </p>
         {hotkeyError ? (
           <p className="field-error" role="alert">

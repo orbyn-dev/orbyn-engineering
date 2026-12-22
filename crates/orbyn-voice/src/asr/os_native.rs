@@ -118,34 +118,21 @@ impl OsNativeBackend {
     /// Returns `None` when OS speech recognition is ready on this platform,
     /// or a specific actionable error message otherwise.
     pub fn availability_error(&self) -> Option<String> {
+        self.availability_error_for_locale("en-US")
+    }
+
+    /// Returns `None` when OS speech recognition is ready for `locale` on this platform,
+    /// or a specific actionable error message otherwise.
+    pub fn availability_error_for_locale(&self, locale: &str) -> Option<String> {
         #[cfg(target_os = "macos")]
         {
-            if !macos_bridge::has_speech_framework() {
-                return Some(
-                    VoiceError::RuntimeUnavailable {
-                        engine: VoiceEngineKind::OsNative.to_string(),
-                        detail: "macOS Speech.framework was not found on this system".to_string(),
-                    }
-                    .to_string(),
-                );
-            }
-            if macos_bridge::resolve_bridge_binary().is_none() {
-                return Some(
-                    VoiceError::RuntimeUnavailable {
-                        engine: VoiceEngineKind::OsNative.to_string(),
-                        detail: format!(
-                            "neither the 'orbyn-macos-speech' helper ({MACOS_SPEECH_HELPER_ENV_VAR}) \
-                             nor a 'swift' runtime was found"
-                        ),
-                    }
-                    .to_string(),
-                );
-            }
-            None
+            let target = self.resolve_locale(locale).unwrap_or(locale);
+            macos_bridge::availability_error(target)
         }
 
         #[cfg(windows)]
         {
+            let _ = locale;
             Some(
                 VoiceError::RuntimeUnavailable {
                     engine: VoiceEngineKind::OsNative.to_string(),
@@ -159,6 +146,7 @@ impl OsNativeBackend {
 
         #[cfg(not(any(target_os = "macos", windows)))]
         {
+            let _ = locale;
             Some(
                 VoiceError::RuntimeUnavailable {
                     engine: VoiceEngineKind::OsNative.to_string(),

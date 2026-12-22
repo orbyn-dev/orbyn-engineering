@@ -36,6 +36,7 @@ export interface VoiceStopResponse {
   stopped: boolean;
   session_id?: string | null;
   last_transcript?: string | null;
+  routed_turn_id?: string | null;
 }
 
 export interface VoiceStreamHandlers {
@@ -216,8 +217,9 @@ export const voiceEndpoints = {
   voiceStart: (body: VoiceStartRequest = {}) =>
     request<VoiceStartResponse>("POST", "/api/voice/start", body),
 
-  /** Stops the currently active Streaming Voice session, if any. */
-  voiceStop: () => request<VoiceStopResponse>("POST", "/api/voice/stop"),
+  /** Stops or cancels the currently active Streaming Voice session, if any. */
+  voiceStop: (body?: { cancel?: boolean }) =>
+    request<VoiceStopResponse>("POST", "/api/voice/stop", body),
 
   /** Subscribes to the Streaming Voice status and transcript SSE stream. */
   subscribeVoiceStream,

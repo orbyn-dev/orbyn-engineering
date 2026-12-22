@@ -9,7 +9,7 @@ use axum::extract::State;
 use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::{Stream, StreamExt, stream};
-use orbyn_core::plugins::voice::VoiceStartRequest;
+use orbyn_core::plugins::voice::{VoiceStartRequest, VoiceStopRequest};
 use orbyn_core::{Core, CoreError};
 use serde_json::Value;
 use tokio::sync::broadcast::error::RecvError;
@@ -68,8 +68,17 @@ pub(super) async fn voice_start(
     Ok(Json(state.core.start_voice(req)?))
 }
 
-pub(super) async fn voice_stop(State(state): State<AppState>) -> impl IntoResponse {
-    Json(state.core.stop_voice())
+pub(super) async fn voice_stop(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> ApiResult<impl IntoResponse> {
+    let req: VoiceStopRequest = if body.is_empty() {
+        VoiceStopRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|err| CoreError::Invalid(format!("Invalid voice stop request: {err}")))?
+    };
+    Ok(Json(state.core.stop_voice_with_options_async(req).await))
 }
 
 #[cfg(test)]

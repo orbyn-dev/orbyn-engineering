@@ -1,0 +1,14 @@
+fn main() {
+    println!("cargo:rerun-if-changed=src/asr/macos_speech_bridge.m");
+
+    #[cfg(target_os = "macos")]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        cc::Build::new()
+            .file("src/asr/macos_speech_bridge.m")
+            .flag("-fobjc-arc")
+            .compile("orbyn_macos_speech");
+        println!("cargo:rustc-link-lib=framework=Speech");
+        println!("cargo:rustc-link-lib=framework=AVFoundation");
+        println!("cargo:rustc-link-lib=framework=Foundation");
+    }
+}

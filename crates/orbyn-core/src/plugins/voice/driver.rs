@@ -117,6 +117,15 @@ pub(super) fn spawn_driver<F>(
                     if !is_active_session(&inner, &session_id) {
                         continue;
                     }
+                    if let Some(turn_id) = routed_turn_id.as_ref() {
+                        let mut state = inner
+                            .state
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if state.session_id.as_deref() == Some(session_id.as_str()) {
+                            state.last_routed_turn_id = Some(turn_id.clone());
+                        }
+                    }
                     let _ = inner.events_tx.send(VoiceStreamEvent {
                         session_id: session_id.clone(),
                         text: final_tx.text,
@@ -203,7 +212,12 @@ pub(super) fn spawn_driver<F>(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.session_id.as_deref() == Some(session_id.as_str()) {
             state.listening = false;
+            state.session_id = None;
+            state.finish_flag = None;
             state.cancel_flag = None;
+            if let Some(notify) = state.done_notify.take() {
+                notify.notify_waiters();
+            }
         }
     });
 }
@@ -212,4 +226,42 @@ pub(super) fn open_live_audio() -> std::result::Result<Box<dyn AudioSource>, Str
     CpalAudioSource::start_default()
         .map(|src| Box::new(src) as Box<dyn AudioSource>)
         .map_err(|err| err.to_string())
+}
+
+/// Speaks the latest assistant reply for a completed user-facing run when `voice.enabled && voice.tts_replies`.
+pub(crate) fn maybe_speak_completed_run(
+    core_ref: &std::sync::OnceLock<std::sync::Weak<crate::app::Core>>,
+    state: orbyn_contracts::RunState,
+    run: &orbyn_contracts::Run,
+) {
+    if state == orbyn_contracts::RunState::Completed
+        && let Some(core) = core_ref.get().and_then(std::sync::Weak::upgrade)
+        && let Ok(cfg) = core.voice_config()
+        && cfg.enabled
+        && cfg.tts_replies
+        && !is_background_thread(&core, &run.thread_id)
+        && let Ok(Some(reply_text)) = core.store.run_assistant_reply(&run.thread_id, &run.id)
+    {
+        core.voice.speak_reply(&cfg, &reply_text);
+    }
+}
+
+fn is_background_thread(core: &crate::app::Core, thread_id: &str) -> bool {
+    if core
+        .store
+        .crew_task_for_worker(thread_id)
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        return true;
+    }
+    if let Ok(thread) = core.store.thread(thread_id)
+        && let Some(lifecycle) = thread.lifecycle.as_ref()
+        && let Some(relation) = lifecycle.relation.as_deref()
+        && !matches!(relation, "fork" | "side")
+    {
+        return true;
+    }
+    false
 }
