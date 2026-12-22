@@ -22,6 +22,17 @@ pub enum VoiceInputMode {
 }
 }
 
+wire_enum! {
+#[derive(Default)]
+pub enum LiveTalkerProvider {
+    #[default]
+    LocalHybrid,
+    GeminiLive,
+    #[serde(rename = "openai_realtime")]
+    OpenAiRealtime,
+}
+}
+
 wire! {
 pub struct VoiceConfig {
     pub enabled: bool,
@@ -32,6 +43,8 @@ pub struct VoiceConfig {
     pub include_active_window_default: bool,
     #[serde(default)]
     pub mode: VoiceInputMode,
+    #[serde(default)]
+    pub live_provider: LiveTalkerProvider,
 }
 }
 
@@ -45,6 +58,7 @@ impl Default for VoiceConfig {
             tts_replies: false,
             include_active_window_default: false,
             mode: VoiceInputMode::Dictation,
+            live_provider: LiveTalkerProvider::LocalHybrid,
         }
     }
 }
@@ -93,6 +107,7 @@ mod tests {
         assert!(!cfg.tts_replies);
         assert!(!cfg.include_active_window_default);
         assert_eq!(cfg.mode, VoiceInputMode::Dictation);
+        assert_eq!(cfg.live_provider, LiveTalkerProvider::LocalHybrid);
     }
 
     #[test]
@@ -105,12 +120,13 @@ mod tests {
             tts_replies: true,
             include_active_window_default: true,
             mode: VoiceInputMode::Continuous,
+            live_provider: LiveTalkerProvider::GeminiLive,
         };
         let encoded = serde_json::to_string(&cfg).unwrap();
         let decoded: VoiceConfig = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, cfg);
 
-        // Backward compatibility: stored VoiceConfig JSON without `mode` defaults to Dictation.
+        // Backward compatibility: stored VoiceConfig JSON without `mode` or `live_provider` defaults cleanly.
         let legacy_json = r#"{
             "enabled": true,
             "engine": "os_native",
@@ -121,6 +137,10 @@ mod tests {
         }"#;
         let legacy_decoded: VoiceConfig = serde_json::from_str(legacy_json).unwrap();
         assert_eq!(legacy_decoded.mode, VoiceInputMode::Dictation);
+        assert_eq!(
+            legacy_decoded.live_provider,
+            LiveTalkerProvider::LocalHybrid
+        );
 
         let status = VoiceStatus {
             ready: true,

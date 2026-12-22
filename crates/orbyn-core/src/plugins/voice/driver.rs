@@ -235,18 +235,97 @@ pub(super) fn open_live_audio() -> std::result::Result<Box<dyn AudioSource>, Str
         .map_err(|err| err.to_string())
 }
 
-/// Speaks the latest assistant reply for a completed user-facing run when `voice.enabled && voice.tts_replies`.
+/// Wires [`crate::governance::approvals::ApprovalGate`] pending approvals to proactive
+/// Live Talker announcements.
+pub(crate) fn bind_approval_announcements(
+    gate: &crate::governance::approvals::ApprovalGate,
+    voice: &Arc<super::VoiceService>,
+    store: &Arc<crate::store::Store>,
+) {
+    let voice_weak = Arc::downgrade(voice);
+    let store = Arc::clone(store);
+    gate.bind_pending_listener(Arc::new(move |approval_id, scope, ask| {
+        let Some(voice) = voice_weak.upgrade() else {
+            return;
+        };
+        if !voice.is_live_active() {
+            return;
+        }
+        let Ok(cfg) = store.voice_config() else {
+            return;
+        };
+        if !cfg.enabled {
+            return;
+        }
+        voice.announce_live_event(
+            Some(&cfg),
+            super::LiveAnnouncement::ApprovalNeeded {
+                approval_id: approval_id.to_owned(),
+                thread_id: scope.thread_id.clone(),
+                run_id: scope.run_id.clone(),
+                actor: scope.engine.clone(),
+                summary: ask.summary.clone(),
+            },
+        );
+    }));
+}
+
+/// Announces completed or failed user-facing runs into an active Live Talker session, and
+/// speaks completed assistant replies when Live Talker is inactive and `voice.enabled && voice.tts_replies`.
 pub(crate) fn maybe_speak_completed_run(
     core_ref: &std::sync::OnceLock<std::sync::Weak<crate::app::Core>>,
     state: orbyn_contracts::RunState,
     run: &orbyn_contracts::Run,
 ) {
+    let Some(core) = core_ref.get().and_then(std::sync::Weak::upgrade) else {
+        return;
+    };
+    let Ok(cfg) = core.voice_config() else {
+        return;
+    };
+    if !cfg.enabled || is_background_thread(&core, &run.thread_id) {
+        return;
+    }
+
+    if core.voice.is_live_active() {
+        match state {
+            orbyn_contracts::RunState::Completed => {
+                let summary = core
+                    .store
+                    .run_assistant_reply(&run.thread_id, &run.id)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| "Task completed.".to_owned());
+                core.voice.announce_live_event(
+                    Some(&cfg),
+                    super::LiveAnnouncement::RunCompleted {
+                        thread_id: run.thread_id.clone(),
+                        run_id: run.id.clone(),
+                        summary,
+                    },
+                );
+            }
+            orbyn_contracts::RunState::Failed => {
+                let error = run
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "Run failed.".to_owned());
+                core.voice.announce_live_event(
+                    Some(&cfg),
+                    super::LiveAnnouncement::RunFailed {
+                        thread_id: run.thread_id.clone(),
+                        run_id: run.id.clone(),
+                        error,
+                    },
+                );
+            }
+            _ => {}
+        }
+        return;
+    }
+
     if state == orbyn_contracts::RunState::Completed
-        && let Some(core) = core_ref.get().and_then(std::sync::Weak::upgrade)
-        && let Ok(cfg) = core.voice_config()
-        && cfg.enabled
         && cfg.tts_replies
-        && !is_background_thread(&core, &run.thread_id)
         && let Ok(Some(reply_text)) = core.store.run_assistant_reply(&run.thread_id, &run.id)
     {
         core.voice.speak_reply(&cfg, &reply_text);

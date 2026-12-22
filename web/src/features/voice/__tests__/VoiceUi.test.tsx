@@ -179,6 +179,7 @@ describe("Voice UI components", () => {
         tts_replies: false,
         include_active_window_default: false,
         mode: "dictation",
+        live_provider: "local_hybrid",
       },
     });
     vi.spyOn(api, "voiceStatus").mockResolvedValue({
@@ -220,6 +221,7 @@ describe("Voice UI components", () => {
         tts_replies: false,
         include_active_window_default: false,
         mode: "dictation",
+        live_provider: "local_hybrid",
       },
     });
     vi.spyOn(api, "voiceStatus").mockResolvedValue({
@@ -331,6 +333,7 @@ describe("Voice UI components", () => {
           tts_replies: false,
           include_active_window_default: false,
           mode: "dictation",
+          live_provider: "local_hybrid",
         },
       })
       .mockResolvedValueOnce({
@@ -344,6 +347,7 @@ describe("Voice UI components", () => {
           tts_replies: false,
           include_active_window_default: false,
           mode: "dictation",
+          live_provider: "local_hybrid",
         },
       });
     vi.spyOn(api, "voiceStatus").mockResolvedValue({
@@ -496,6 +500,7 @@ describe("Voice UI components", () => {
         tts_replies: false,
         include_active_window_default: false,
         mode: "push_to_talk",
+        live_provider: "local_hybrid",
       },
     });
     vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);

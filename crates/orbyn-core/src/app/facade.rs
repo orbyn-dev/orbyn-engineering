@@ -189,6 +189,7 @@ impl Core {
         self.terminals.close_all();
         self.code_terminals.close_all();
         self.previews.close_all();
+        self.stop_live_talker().await;
         self.computer.shutdown().await;
         crate::operations::telemetry_export::finish().await;
     }

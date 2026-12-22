@@ -21,6 +21,7 @@ impl ApprovalGate {
             store,
             review: std::sync::OnceLock::new(),
             lease: std::sync::OnceLock::new(),
+            on_pending: Mutex::new(None),
             waiters: Mutex::new(HashMap::new()),
             waiting_runs: Mutex::new(HashMap::new()),
             feedback: Mutex::new(HashMap::new()),
@@ -350,6 +351,14 @@ impl ApprovalGate {
             decision,
             via: current_via(),
         })?;
+        if let Some(listener) = self
+            .on_pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+        {
+            listener(&id, scope, &after_wait);
+        }
         on_wait(true);
         let _wait_notify = WaitNotifyGuard { on_wait };
         let outcome = match cancel {

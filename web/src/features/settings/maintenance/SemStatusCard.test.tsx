@@ -139,6 +139,7 @@ describe("SemStatusCard", () => {
           tts_replies: false,
           include_active_window_default: false,
           mode: "dictation",
+          live_provider: "local_hybrid",
         },
       },
     });

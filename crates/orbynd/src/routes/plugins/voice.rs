@@ -9,7 +9,7 @@ use axum::extract::State;
 use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::{Stream, StreamExt, stream};
-use orbyn_core::plugins::voice::{VoiceStartRequest, VoiceStopRequest};
+use orbyn_core::plugins::voice::{LiveTalkerStartRequest, VoiceStartRequest, VoiceStopRequest};
 use orbyn_core::{Core, CoreError};
 use serde_json::Value;
 use tokio::sync::broadcast::error::RecvError;
@@ -86,6 +86,30 @@ pub(super) async fn voice_tts_stop(State(state): State<AppState>) -> ApiResult<i
     Ok(Json(serde_json::json!({ "stopped": true })))
 }
 
+pub(super) async fn voice_live_status(
+    State(state): State<AppState>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.live_talker_status()?))
+}
+
+pub(super) async fn voice_live_start(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> ApiResult<impl IntoResponse> {
+    let req: LiveTalkerStartRequest = if body.is_empty() {
+        LiveTalkerStartRequest::default()
+    } else {
+        serde_json::from_slice(&body).map_err(|err| {
+            CoreError::Invalid(format!("Invalid live talker start request: {err}"))
+        })?
+    };
+    Ok(Json(state.core.start_live_talker(req).await?))
+}
+
+pub(super) async fn voice_live_stop(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.stop_live_talker().await))
+}
+
 #[cfg(test)]
 #[tokio::test]
 async fn standalone_voice_stream_refuses_remote_and_sends_local_status() {
@@ -147,4 +171,77 @@ async fn voice_tts_stop_returns_stopped_true() {
         serde_json::from_slice::<Value>(&body).unwrap()["stopped"],
         true
     );
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn voice_live_status_start_and_stop_routes_enforce_enabled_and_local_hybrid_default() {
+    use std::sync::Arc;
+
+    use axum::http::StatusCode;
+    use orbyn_contracts::{LiveTalkerProvider, VoiceConfig};
+
+    let folder = crate::routes::fixture::TempDir::new("voice-live-routes");
+    let core = Arc::new(
+        Core::open(orbyn_core::CoreConfig::new(
+            folder.path().join("data"),
+            "http://127.0.0.1:1".into(),
+        ))
+        .unwrap(),
+    );
+    let access = Arc::new(crate::Access::new("token", vec![], None));
+    let state = AppState::new(Arc::clone(&core), access, false, None);
+
+    // Status works while inactive and defaults to local_hybrid without Computer Use tools.
+    let status_res = voice_live_status(State(state.clone()))
+        .await
+        .into_response();
+    assert_eq!(status_res.status(), StatusCode::OK);
+    let status_json: Value = serde_json::from_slice(
+        &axum::body::to_bytes(status_res.into_body(), 4096)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(status_json["active"], false);
+    assert_eq!(status_json["provider"], "local_hybrid");
+    assert_eq!(status_json["key_configured"], true);
+
+    // Start fails with 400 when Streaming Voice is disabled.
+    let disabled_start = voice_live_start(State(state.clone()), Bytes::new())
+        .await
+        .into_response();
+    assert_eq!(disabled_start.status(), StatusCode::BAD_REQUEST);
+
+    // Enable Streaming Voice, start local_hybrid live talker, then stop cleanly.
+    core.set_voice_config(VoiceConfig {
+        enabled: true,
+        live_provider: LiveTalkerProvider::LocalHybrid,
+        ..VoiceConfig::default()
+    })
+    .unwrap();
+
+    let started = voice_live_start(State(state.clone()), Bytes::new())
+        .await
+        .into_response();
+    assert_eq!(started.status(), StatusCode::OK);
+    let started_json: Value = serde_json::from_slice(
+        &axum::body::to_bytes(started.into_body(), 4096)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(started_json["active"], true);
+    assert_eq!(started_json["provider"], "local_hybrid");
+    assert_eq!(started_json["screen_frames_enabled"], false);
+
+    let stopped = voice_live_stop(State(state)).await.into_response();
+    assert_eq!(stopped.status(), StatusCode::OK);
+    let stopped_json: Value = serde_json::from_slice(
+        &axum::body::to_bytes(stopped.into_body(), 4096)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(stopped_json["stopped"], true);
 }

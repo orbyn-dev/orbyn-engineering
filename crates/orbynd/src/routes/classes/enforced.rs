@@ -573,6 +573,8 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("PUT", "/api/computer/grants"),
     ("DELETE", "/api/computer/grants/{app_id}"),
     ("PUT", "/api/voice/config"),
+    ("POST", "/api/voice/live/start"),
+    ("POST", "/api/voice/live/stop"),
     ("POST", "/api/voice/start"),
     ("POST", "/api/voice/stop"),
     ("POST", "/api/voice/tts/stop"),

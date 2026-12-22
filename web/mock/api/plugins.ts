@@ -15,7 +15,12 @@ import type {
 import { validateVoiceHotkey } from "../../src/features/voice/api/voiceHotkey.ts";
 import { consentDemoGrants, consentDemoHistory } from "./consentDemo.ts";
 import { err, type MockResponse } from "./types.ts";
-import { createVoicePluginMock, type VoiceStreamFrame } from "./voicePlugin.ts";
+import {
+  createVoicePluginMock,
+  defaultVoiceConfig,
+  isLiveTalkerProvider,
+  type VoiceStreamFrame,
+} from "./voicePlugin.ts";
 
 export type { VoiceStreamFrame };
 
@@ -70,18 +75,6 @@ function defaultComputerUse(): ComputerUseConfig {
     mode: "off",
     pointer_pause: true,
     double_esc_abort: true,
-  };
-}
-
-function defaultVoice(): VoiceConfig {
-  return {
-    enabled: false,
-    engine: "builtin_sherpa",
-    hotkey: "Option+Space",
-    floating_pill: true,
-    tts_replies: false,
-    include_active_window_default: false,
-    mode: "dictation",
   };
 }
 
@@ -204,7 +197,7 @@ function normalizeComputerConfig(next: ComputerUseConfig): ComputerUseConfig {
 
 export function createPluginsMock() {
   let computerUse: ComputerUseConfig = defaultComputerUse();
-  let voice: VoiceConfig = defaultVoice();
+  let voice: VoiceConfig = defaultVoiceConfig();
   let overrides = new Map<string, boolean>();
   let pluginConfigs = new Map<string, Record<string, unknown>>();
   let grants = new Map<string, AppConsentGrant>();
@@ -218,7 +211,10 @@ export function createPluginsMock() {
   };
   let stampCounter = 0;
   let overviewError: string | null = null;
-  const voiceRuntime = createVoicePluginMock(() => voice);
+  const voiceRuntime = createVoicePluginMock(
+    () => voice,
+    () => computerUse.enabled && computerUse.mode !== "off",
+  );
 
   const nextUpdatedAt = () =>
     new Date(Date.UTC(2026, 11, 16, 12, 0, ++stampCounter)).toISOString();
@@ -236,7 +232,7 @@ export function createPluginsMock() {
 
   function reset(): void {
     computerUse = defaultComputerUse();
-    voice = defaultVoice();
+    voice = defaultVoiceConfig();
     overrides = new Map();
     pluginConfigs = new Map();
     grants = new Map();
@@ -353,6 +349,10 @@ export function createPluginsMock() {
             return err(400, "invalid_input", "Invalid voice mode.");
           }
           next.mode = configObj.mode as VoiceInputMode;
+        }
+        if (configObj.live_provider !== undefined) {
+          if (!isLiveTalkerProvider(configObj.live_provider)) return err(400, "invalid_input", "Invalid live_provider.");
+          next.live_provider = configObj.live_provider;
         }
       }
       const trimmedHotkey = next.hotkey.trim();
@@ -472,6 +472,9 @@ export function createPluginsMock() {
     ) {
       return err(400, "invalid_input", "Invalid Streaming Voice mode.");
     }
+    if (body.live_provider !== undefined && !isLiveTalkerProvider(body.live_provider)) {
+      return err(400, "invalid_input", "Invalid Streaming Voice live_provider.");
+    }
     voice = {
       enabled: body.enabled,
       engine: body.engine as VoiceEngineKind,
@@ -480,6 +483,7 @@ export function createPluginsMock() {
       tts_replies: body.tts_replies,
       include_active_window_default: body.include_active_window_default,
       mode: (body.mode as VoiceInputMode | undefined) ?? voice.mode,
+      live_provider: isLiveTalkerProvider(body.live_provider) ? body.live_provider : voice.live_provider,
     };
     return { status: 200, body: structuredClone(voice) };
   }
@@ -559,6 +563,9 @@ export function createPluginsMock() {
       }
       if (method === "POST" && seg[2] === "tts" && seg[3] === "stop" && seg.length === 4) {
         return { status: 200, body: { stopped: true } };
+      }
+      if (seg[2] === "live" && seg.length === 4) {
+        return voiceRuntime.handleLive(method, seg[3], body);
       }
       return null;
     }

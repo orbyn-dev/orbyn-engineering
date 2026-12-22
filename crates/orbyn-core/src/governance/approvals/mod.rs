@@ -159,10 +159,14 @@ pub trait ActionLease: Send + Sync {
 /// this instead of growing the gate and the store's pending list without bound.
 const MAX_WAITING_APPROVALS: usize = 32;
 
+/// Listener invoked right after a durable pending approval row is created for a person.
+pub type PendingApprovalListener = Arc<dyn Fn(&str, &RunScope, &ActionAsk) + Send + Sync>;
+
 pub struct ApprovalGate {
     store: Arc<Store>,
     review: std::sync::OnceLock<Arc<dyn ActionReview>>,
     lease: std::sync::OnceLock<Arc<dyn ActionLease>>,
+    on_pending: Mutex<Option<PendingApprovalListener>>,
     waiters: Mutex<HashMap<String, oneshot::Sender<ApprovalState>>>,
     /// Approvals currently waiting, counted per run.
     waiting_runs: Mutex<HashMap<String, usize>>,
@@ -188,6 +192,14 @@ struct WaitingGuard<'a> {
 }
 
 impl ApprovalGate {
+    /// Installs an optional listener notified whenever a durable pending approval is created.
+    pub fn bind_pending_listener(&self, listener: PendingApprovalListener) {
+        *self
+            .on_pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(listener);
+    }
+
     /// Wakes the waiters of approvals that `finish_run` expired.
     pub fn settle(&self, approvals: &[Approval]) {
         for approval in approvals {

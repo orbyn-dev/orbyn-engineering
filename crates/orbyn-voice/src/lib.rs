@@ -3,6 +3,7 @@
 pub mod asr;
 pub mod audio;
 pub mod error;
+pub mod live;
 pub mod models;
 pub mod router;
 pub mod session;
@@ -17,6 +18,11 @@ pub use asr::{
 pub use audio::CpalAudioSource;
 pub use audio::{AudioSource, FakeAudioSource, resample_to_16k_mono};
 pub use error::{VoiceError, VoiceResult};
+pub use live::{
+    FakeLiveTalkerBackend, FakeLiveTalkerHandle, GeminiLiveBackend, LiveTalkerBackend,
+    LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, LiveToolSpec, LocalHybridBackend,
+    OpenAiRealtimeBackend, SecretApiKey, is_stop_phrase, redact_secret,
+};
 pub use models::{ModelDirResolver, VoiceModelManifest};
 pub use router::{VoiceTranscriptRouter, is_protected_active_window, is_protected_voice_app};
 pub use session::{StepOutcome, VoiceSession};
@@ -26,4 +32,4 @@ pub use types::{
     FinalTranscript, PartialTranscript, TARGET_SAMPLE_RATE_HZ, VadState, VoiceConfig,
     VoiceEngineKind, VoiceEvent, VoiceSessionState, VoiceTurnPayload,
 };
-pub use vad::{EnergyVad, SileroVad, VadDecision, VadDetector};
+pub use vad::{AdaptiveSpeechVad, EnergyVad, SileroVad, VadDecision, VadDetector};

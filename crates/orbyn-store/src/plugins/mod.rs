@@ -1,8 +1,8 @@
 //! Durable plugin configuration states and computer-use per-app consent grants.
 
 use orbyn_contracts::{
-    AppConsentGrant, ComputerMode, ComputerUseConfig, UpsertAppConsentGrantRequest, VoiceConfig,
-    VoiceEngineKind, VoiceInputMode,
+    AppConsentGrant, ComputerMode, ComputerUseConfig, LiveTalkerProvider,
+    UpsertAppConsentGrantRequest, VoiceConfig, VoiceEngineKind, VoiceInputMode,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde_json::Value;
@@ -184,6 +184,12 @@ fn voice_from_row(row: StoredPluginState) -> VoiceConfig {
             .cloned()
             .and_then(|value| serde_json::from_value::<VoiceInputMode>(value).ok())
             .unwrap_or(defaults.mode),
+        live_provider: row
+            .config_json
+            .get("live_provider")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<LiveTalkerProvider>(value).ok())
+            .unwrap_or(defaults.live_provider),
     }
 }
 

@@ -21,6 +21,7 @@ const DEFAULT_VOICE: VoiceConfig = {
   tts_replies: false,
   include_active_window_default: false,
   mode: "dictation",
+  live_provider: "local_hybrid",
 };
 
 const MODE_OPTIONS: readonly { value: VoiceInputMode; label: string; description: string }[] = [
