@@ -304,10 +304,8 @@ fn snapshot_cache_caps_at_16_windows_and_evicts_oldest() {
 async fn find_populates_cache_and_cache_miss_plus_bogus_element_id_fail_closed() {
     let h = HardeningHarness::new(true);
     let sf = |action: &str, mut args: Value| {
-        if let Some(obj) = args.as_object_mut() {
-            obj.insert("app_id".into(), json!("com.apple.Safari"));
-            obj.insert("window_id".into(), json!(42));
-        }
+        args["app_id"] = json!("com.apple.Safari");
+        args["window_id"] = json!(42);
         req(action, "42", args)
     };
 
@@ -494,4 +492,99 @@ async fn unconsented_app_skips_ax_scrape_and_protected_window_blocks_before_obse
         classify_computer_action(&click, Some(&app_only_rt), hint.as_deref()).is_forbidden(),
         "protected window title must classify as Forbidden, got hint={hint:?}"
     );
+}
+
+#[tokio::test]
+async fn focused_element_verification_governs_type_return_and_set_value_fail_closed() {
+    let h = HardeningHarness::new(true);
+    let sf = |action: &str, mut args: Value| {
+        args["app_id"] = json!("com.apple.Safari");
+        args["window_id"] = json!(42);
+        req(action, "42", args)
+    };
+    let mk_focus = |id: &str, role: &str, title: Option<&str>, is_secure: bool| {
+        let mut el = ax_elem(id, role, title, 80.0);
+        el.focused = true;
+        el.is_secure = is_secure;
+        el
+    };
+    let key_pair = |spoof: Option<(&str, &str)>| {
+        let mk = |mut args: Value| {
+            if let Some((sid, eid)) = spoof {
+                args["snapshot_id"] = json!(sid);
+                args["element_id"] = json!(eid);
+            }
+            sf("desktop.key", args)
+        };
+        [
+            mk(json!({ "kind": "type_text", "text": "hi" })),
+            mk(json!({ "kind": "press_key", "key": "Return" })),
+        ]
+    };
+    let no_pending = || h.store.pending_for_thread(&h.scope.thread_id).unwrap();
+    let assert_risky = |act: ComputerAction, case: &'static str| {
+        let h = &h;
+        async move {
+            let task = h.spawn(act);
+            let pending = h.pending(1).await;
+            assert_eq!(pending[0].detail["risk_tier"], "risky", "case {case}");
+            h.gate
+                .decide(&pending[0].id, false, false, "person")
+                .unwrap();
+            assert!(task.await.unwrap().is_err(), "case {case}");
+        }
+    };
+
+    // (a) Verified non-sensitive focused field ("Address and Search") auto-runs type & Return.
+    let url_focused = mk_focus("e-url", "AXTextField", Some("Address and Search"), false);
+    h.driver.set_window_elements(42, vec![url_focused]);
+    for act in key_pair(None) {
+        h.gateway.act(Caller::Run(&h.scope), act).await.unwrap();
+    }
+    assert!(no_pending().is_empty());
+    assert_eq!(h.driver.recorded_actions().len(), 2);
+
+    // Cache harmless `(cached_sid, "e-url")` in SnapshotCache to test spoof-resistance below.
+    let find = sf("desktop.find", json!({ "target": "Address and Search" }));
+    let found = h.gateway.act(Caller::Run(&h.scope), find).await.unwrap();
+    let cached_sid = found.data["snapshot_id"].as_str().unwrap().to_owned();
+    assert_eq!(found.data["element_id"].as_str(), Some("e-url"));
+    let spoof = Some((cached_sid.as_str(), "e-url"));
+    let url_unfocused = || ax_elem("e-url", "AXTextField", Some("Address and Search"), 80.0);
+
+    // (b) Focused AXSecureTextField hard-blocks as Forbidden even with spoofed harmless snapshot ref.
+    let pw = mk_focus("e-pw", "AXSecureTextField", None, true);
+    h.driver.set_window_elements(42, vec![url_unfocused(), pw]);
+    for act in key_pair(None).into_iter().chain(key_pair(spoof)) {
+        let err = h.gateway.act(Caller::Run(&h.scope), act).await.unwrap_err();
+        assert!(matches!(err, crate::error::CoreError::PolicyDenied(_)));
+    }
+    assert!(no_pending().is_empty());
+
+    // (c) Focused "Pay $50" (plain + spoofed snapshot ref), "CVV", unlabeled, and none -> Risky.
+    let pay = mk_focus("e1", "AXButton", Some("Pay $50"), false);
+    h.driver.set_window_elements(42, vec![url_unfocused(), pay]);
+    for act in key_pair(None).into_iter().chain(key_pair(spoof)) {
+        assert_risky(act, "Pay $50").await;
+    }
+    let cvv = mk_focus("e2", "AXTextField", Some("CVV"), false);
+    let blank = mk_focus("e3", "AXTextField", None, false);
+    for (case, elems) in [
+        ("CVV", vec![cvv]),
+        ("unlabeled", vec![blank]),
+        ("none", vec![]),
+    ] {
+        h.driver.set_window_elements(42, elems);
+        for act in key_pair(None) {
+            assert_risky(act, case).await;
+        }
+    }
+
+    // (d) Semantic `set_value` whose target cannot be resolved fails closed to Risky.
+    h.driver.set_window_elements(42, Vec::new());
+    let set_val = sf(
+        "desktop.ax-action",
+        json!({ "action": "set_value", "target": "Missing input", "text": "abc" }),
+    );
+    assert_risky(set_val, "unresolved set_value").await;
 }

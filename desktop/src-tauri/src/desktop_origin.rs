@@ -415,7 +415,7 @@ mod tests {
             allow-computer-overlay-set-mode allow-computer-overlay-state \
             allow-computer-permissions-open-pane allow-computer-permissions-start-poll \
             allow-computer-permissions-status allow-computer-permissions-stop-poll \
-            allow-computer-safety-panic-stop allow-computer-safety-start \
+            allow-computer-safety-configure allow-computer-safety-panic-stop allow-computer-safety-start \
             allow-computer-safety-status allow-computer-safety-stop allow-crew-presence \
             allow-live-pill-hide allow-live-pill-set-bounds allow-live-pill-show \
             allow-live-pill-state allow-live-pill-sync allow-live-pill-toggle \
@@ -448,7 +448,7 @@ mod tests {
             window_frame::window_menu_run window_frame::window_set_maximize_rect \
             chrome::window_set_theme computer_overlay::computer_overlay_dispatch \
             computer_overlay::computer_overlay_clear computer_overlay::computer_overlay_set_mode \
-            computer_overlay::computer_overlay_state computer_safety::computer_safety_start \
+            computer_overlay::computer_overlay_state computer_safety::computer_safety_start computer_safety::computer_safety_configure \
             computer_safety::computer_safety_stop computer_safety::computer_safety_status \
             computer_safety::computer_safety_panic_stop \
             computer_safety::computer_permissions_status \

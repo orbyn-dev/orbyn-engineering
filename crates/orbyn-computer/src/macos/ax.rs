@@ -427,3 +427,52 @@ pub fn read_focused_element_value(pid: u32) -> Option<String> {
     }
     copy_attribute_named(&focused, "AXValue").and_then(|v| cf_to_string(&v))
 }
+
+/// Inspects the currently focused UI element's accessibility metadata (`role`, `subrole`,
+/// `title`, `label`) without ever reading `AXValue`. Returns `Ok(None)` when Accessibility is
+/// unavailable or no element is focused so callers can fail closed cleanly.
+pub fn focused_element_metadata(pid: Option<u32>) -> Result<Option<AxElement>, ComputerError> {
+    if !accessibility_granted() {
+        return Ok(None);
+    }
+    bound_messaging_timeout();
+    let root = match pid {
+        Some(pid) => create_app_element(pid)?,
+        None => {
+            // SAFETY: `AXUIElementCreateSystemWide` takes no arguments and returns a +1 CF object.
+            let Some(sys) = Cf::owned(unsafe { AXUIElementCreateSystemWide() }) else {
+                return Ok(None);
+            };
+            sys
+        }
+    };
+    let Some(focused) = copy_attribute_named(&root, "AXFocusedUIElement") else {
+        return Ok(None);
+    };
+    let role = copy_attribute_named(&focused, "AXRole")
+        .and_then(|v| cf_to_string(&v))
+        .unwrap_or_else(|| "AXUnknown".to_string());
+    let subrole = copy_attribute_named(&focused, "AXSubrole").and_then(|v| cf_to_string(&v));
+    let title = copy_attribute_named(&focused, "AXTitle")
+        .and_then(|v| cf_to_string(&v))
+        .filter(|s| !s.is_empty());
+    let label = copy_attribute_named(&focused, "AXDescription")
+        .and_then(|v| cf_to_string(&v))
+        .filter(|s| !s.is_empty());
+    let is_secure = is_secure_role(&role) || subrole.as_deref().is_some_and(is_secure_role);
+    Ok(Some(AxElement {
+        element_id: String::new(),
+        role,
+        subrole,
+        title,
+        label,
+        value: None,
+        bounds: None,
+        enabled: true,
+        focused: true,
+        is_secure,
+        actions: Vec::new(),
+        depth: 0,
+        children: Vec::new(),
+    }))
+}

@@ -114,3 +114,40 @@ async fn computer_use_toggle_and_config_update_invalidate_warm_engines() {
     assert!(!core.engines.has_warm("thread-config"));
     assert_eq!(revoked.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn computer_permissions_reflects_reported_shell_facts_and_native_fallback() {
+    let dir = TempDir::new();
+    let core = open_core(&dir);
+
+    let initial = core.computer_permissions().await;
+    assert_eq!(initial.platform, std::env::consts::OS);
+    assert!(!initial.microphone);
+    if let Ok(diag) = orbyn_computer::native_driver().permissions().await {
+        let expected = crate::governance::computer::native::permissions_to_contract(&diag);
+        assert_eq!(initial, expected);
+    } else {
+        assert!(!initial.accessibility && !initial.screen_recording && initial.detail.is_some());
+    }
+
+    assert!(core.shell.on_line(
+        r#"{"type":"shell_facts","permissions":[{"id":"accessibility","granted":true},{"id":"screen_recording","granted":false},{"id":"microphone","granted":true}]}"#
+    ));
+    let reported = core.computer_permissions().await;
+    assert!(reported.accessibility && !reported.screen_recording && reported.microphone);
+    assert!(reported.detail.is_none());
+}
+
+#[test]
+fn computer_use_prompt_is_server_name_agnostic() {
+    for mode in [ComputerMode::GuideOnly, ComputerMode::Controlled] {
+        let cfg = ComputerUseConfig {
+            enabled: true,
+            mode,
+            ..Default::default()
+        };
+        let block = super::computer_use_prompt_block_for(&cfg, false).unwrap();
+        assert!(!block.contains("orbyn_engineering"), "{block}");
+        assert!(block.contains("`computer_*`"), "{block}");
+    }
+}

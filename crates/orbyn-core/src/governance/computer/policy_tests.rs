@@ -448,11 +448,7 @@ async fn desktop_type_plain_target_redacts_ask_and_audit() {
     );
 
     let h = setup(ComputerMode::Controlled, false);
-    h.grant(
-        "notes",
-        "com.example.Notes",
-        AppConsentDecision::AlwaysAllow,
-    );
+    h.grant("notes", "com.example.Notes", AppConsentDecision::AllowOnce);
     let task = h.spawn(
         "desktop.type",
         "@s1:e2",
@@ -545,7 +541,7 @@ async fn allow_once_double_consume_and_revocation_during_wait_fail_closed() {
     assert_eq!(h.calls(), 1);
 
     h.grant("rev", "com.rev.App", D::AlwaysAllow);
-    let t3 = h.spawn("desktop.launch", "com.rev.App", Value::Null);
+    let t3 = h.spawn("desktop.close-app", "com.rev.App", Value::Null);
     let p3 = h.pending(1).await.pop().unwrap();
     h.grant("rev", "com.rev.App", D::Deny);
     h.gate.decide(&p3.id, true, false, "person").unwrap();

@@ -479,3 +479,81 @@ fn computer_app_grants_purge_allow_once_and_keep_always_allow_across_restart() {
     );
     assert_eq!(reopened.list_computer_app_grants().unwrap(), vec![always]);
 }
+
+#[test]
+fn upsert_computer_app_grant_preserves_icon_and_friendly_display_name_on_conflict() {
+    let f = fixture();
+    let icon_v1 = "data:image/png;base64,AAAA".to_owned();
+    let icon_v2 = "data:image/png;base64,BBBB".to_owned();
+
+    let created = f
+        .store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: "com.apple.Safari".into(),
+            bundle_or_aumid: "com.apple.Safari".into(),
+            display_name: "Safari".into(),
+            icon_data_url: Some(icon_v1.clone()),
+            decision: AppConsentDecision::AllowOnce,
+        })
+        .unwrap();
+    assert_eq!(created.display_name, "Safari");
+    assert_eq!(created.icon_data_url.as_deref(), Some(icon_v1.as_str()));
+
+    // Updating with icon_data_url=None and bundle-ID display_name preserves icon & friendly name.
+    let updated = f
+        .store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: "com.apple.Safari".into(),
+            bundle_or_aumid: "com.apple.Safari".into(),
+            display_name: "com.apple.Safari".into(),
+            icon_data_url: None,
+            decision: AppConsentDecision::AlwaysAllow,
+        })
+        .unwrap();
+    assert_eq!(updated.decision, AppConsentDecision::AlwaysAllow);
+    assert_eq!(updated.display_name, "Safari");
+    assert_eq!(updated.icon_data_url.as_deref(), Some(icon_v1.as_str()));
+    assert_eq!(
+        f.store.get_computer_app_grant("com.apple.Safari").unwrap(),
+        Some(updated)
+    );
+
+    // Explicit new friendly name and explicit new icon do update cleanly.
+    let renamed = f
+        .store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: "com.apple.Safari".into(),
+            bundle_or_aumid: "com.apple.Safari".into(),
+            display_name: "Safari Technology Preview".into(),
+            icon_data_url: Some(icon_v2.clone()),
+            decision: AppConsentDecision::Deny,
+        })
+        .unwrap();
+    assert_eq!(renamed.display_name, "Safari Technology Preview");
+    assert_eq!(renamed.icon_data_url.as_deref(), Some(icon_v2.as_str()));
+    assert_eq!(renamed.decision, AppConsentDecision::Deny);
+
+    // Distinct app_id-shaped display_name also preserves an existing friendly name.
+    let custom = f
+        .store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: "app-custom-1".into(),
+            bundle_or_aumid: "com.example.Custom".into(),
+            display_name: "My Custom App".into(),
+            icon_data_url: None,
+            decision: AppConsentDecision::AllowOnce,
+        })
+        .unwrap();
+    assert_eq!(custom.display_name, "My Custom App");
+    let custom_updated = f
+        .store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: "app-custom-1".into(),
+            bundle_or_aumid: "com.example.Custom".into(),
+            display_name: "app-custom-1".into(),
+            icon_data_url: None,
+            decision: AppConsentDecision::AlwaysAllow,
+        })
+        .unwrap();
+    assert_eq!(custom_updated.display_name, "My Custom App");
+}

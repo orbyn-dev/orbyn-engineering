@@ -229,27 +229,27 @@ fn safe_read_only_navigation_scroll_and_shortcuts() {
         req("desktop.status", "", Value::Null),
         req("desktop.activate-window", "42", Value::Null),
         req("desktop.focus-window", "42", Value::Null),
-        req(
-            "desktop.ax-action",
-            "42",
-            json!({ "action": "focus", "element_id": "e1" }),
-        ),
-        req(
-            "desktop.pointer",
-            "42",
-            json!({ "kind": "scroll", "delta_y": -360.0 }),
-        ),
-        req(
-            "desktop.pointer",
-            "42",
-            json!({ "kind": "hover", "x": 100.0, "y": 100.0 }),
-        ),
-        req(
-            "desktop.pointer",
-            "42",
-            json!({ "kind": "move", "x": 100.0, "y": 100.0 }),
-        ),
+        req("desktop.ax-action", "42", json!({ "action": "focus" })),
+        req("desktop.pointer", "42", json!({ "kind": "scroll" })),
+        req("desktop.pointer", "42", json!({ "kind": "hover" })),
+        req("desktop.launch", "com.apple.Safari", Value::Null),
+        req("desktop.pointer", "42", json!({ "kind": "move" })),
     ];
+    let verified_inputs = [
+        req("desktop.type", "", json!({ "text": "hello" })),
+        req("desktop.set-value", "", json!({ "value": "hello" })),
+        key_press("Return", &[]),
+        key_press("enter", &[]),
+        req("desktop.key", "42", json!({ "kind": "type_text" })),
+        req("desktop.ax-action", "42", json!({ "action": "set_value" })),
+    ];
+    for action in verified_inputs {
+        assert_eq!(
+            classify_computer_action(&action, Some(&rt), Some("Address and Search")),
+            ActionRiskTier::Safe
+        );
+        assert!(classify_computer_action(&action, Some(&rt), None).is_risky());
+    }
     for action in safe_actions {
         assert_eq!(
             classify_computer_action(&action, Some(&rt), None),
@@ -334,31 +334,29 @@ fn risky_clicks_match_whole_words_and_avoid_false_positives() {
 }
 
 #[test]
-fn risky_shortcuts_text_entry_and_app_lifecycle() {
+fn risky_shortcuts_clipboard_destructive_and_app_lifecycle() {
     let rt = safari_target();
     let risky_cases = [
-        req("desktop.launch", "com.apple.Safari", Value::Null),
         req("desktop.close-app", "com.apple.Safari", Value::Null),
         key_press("q", &["cmd"]),
         key_press("F4", &["alt"]),
         key_press("backspace", &["cmd"]),
         key_press("delete", &["cmd"]),
+        key_press("delete", &["shift"]),
         key_press("enter", &["cmd"]),
         key_press("enter", &["ctrl"]),
-        key_press("Return", &[]),
+        key_press("v", &["cmd"]),
         req(
             "desktop.key",
             "42",
-            json!({ "kind": "type_text", "text": "hello" }),
+            json!({ "kind": "press_key", "key": "Return", "target": "Send message" }),
         ),
         req("desktop.paste", "42", json!({ "text": "hello" })),
-        req("desktop.type", "", json!({ "text": "hello" })),
-        req("desktop.set-value", "", json!({ "value": "hello" })),
         req("desktop.clipboard-set", "", json!({ "text": "hello" })),
         req(
             "desktop.ax-action",
             "42",
-            json!({ "action": "set_value", "element_id": "e1", "text": "hello" }),
+            json!({ "snapshot_id": "s-uncached", "action": "set_value", "element_id": "e1", "text": "hello" }),
         ),
     ];
     for action in risky_cases {
@@ -366,6 +364,16 @@ fn risky_shortcuts_text_entry_and_app_lifecycle() {
         assert!(
             tier.is_risky(),
             "expected Risky for {action:?}, got {tier:?}"
+        );
+    }
+    // Plain Return & text entry fail closed on risky/payment/secret labels and missing hints.
+    const RISKY_FIELDS: &str = "Pay $50|CVV|CVC|Card number|Credit card|Debit card|PIN|SSN|\
+        Routing number|IBAN|API key|api_key|Access token|Client secret";
+    for risky_field in RISKY_FIELDS.split('|') {
+        assert!(
+            classify_computer_action(&key_press("Return", &[]), Some(&rt), Some(risky_field))
+                .is_risky(),
+            "expected Risky for `{risky_field}`"
         );
     }
 }

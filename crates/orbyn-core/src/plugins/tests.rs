@@ -321,8 +321,8 @@ fn list_computer_history_redacts_sensitive_targets() {
     assert!(!entry.target.contains(&long_secret));
 }
 
-#[test]
-fn validation_and_sub_apis_work_as_specified() {
+#[tokio::test]
+async fn validation_and_sub_apis_work_as_specified() {
     let dir = TempDir::new();
     let core = test_core(&dir);
 
@@ -413,10 +413,8 @@ fn validation_and_sub_apis_work_as_specified() {
             .enabled
     );
 
-    // Permissions return without subprocesses.
-    let perms = core.computer_permissions();
-    assert!(!perms.accessibility);
-    assert!(!perms.screen_recording);
+    // Permissions probe natively or fall back without spawning subprocesses.
+    let perms = core.computer_permissions().await;
     assert!(!perms.microphone);
     assert_eq!(perms.platform, std::env::consts::OS);
 

@@ -111,6 +111,18 @@ async fn disabling_control_while_approval_is_pending_prevents_dispatch() {
             ..Default::default()
         })
         .unwrap();
+    f.store
+        .add_rule(
+            &CreatePolicyRule {
+                effect: PolicyEffect::Ask,
+                kind: ActionKind::Computer,
+                pattern: "*".into(),
+                engine: None,
+                note: None,
+            },
+            "person",
+        )
+        .unwrap();
     let (gw, scope) = (f.gateway, f.scope.clone());
     let acting = tokio::spawn(async move {
         gw.act(
@@ -172,24 +184,6 @@ async fn pause_barrier_waits_for_in_flight_dispatch_and_blocks_new_actions() {
 
     let (gw, scope) = (gateway.clone(), base.scope.clone());
     let first = tokio::spawn(async move { gw.act(Caller::Run(&scope), list_apps()).await });
-    let approval = tokio::time::timeout(Duration::from_secs(3), async {
-        loop {
-            if let Some(found) = base
-                .store
-                .pending_for_thread(&base.scope.thread_id)
-                .unwrap()
-                .pop()
-            {
-                break found;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
-    base.gate
-        .decide(&approval.id, true, false, "person")
-        .unwrap();
     // Wait until the action has passed its final gate and is dispatching via the backend.
     tokio::time::timeout(Duration::from_secs(3), backend.started.notified())
         .await

@@ -75,10 +75,11 @@ const PROTECTED_CREDENTIAL_TOKENS: &str =
 const PROTECTED_CREDENTIAL_PHRASES: &str = "one time password|one time code|verification code|\
     security code|auth code|two factor|secure text field";
 const RISKY_LABEL_PHRASES: &str = "place order|confirm payment|sign out|log out|check out";
+const RISKY_FIELD_PHRASES: &str = "card number|credit card|debit card|api key";
 
 const RISKY_LABEL_VERBS: &str = "send delete remove trash erase destroy buy purchase pay \
     checkout transfer wire publish merge deploy submit post uninstall format reset revoke \
-    approve grant signout logout";
+    approve grant signout logout cvv cvc pin ssn routing iban token secret";
 
 fn list_has(space_list: &str, needle: &str) -> bool {
     space_list.split_ascii_whitespace().any(|w| w == needle)
@@ -178,6 +179,11 @@ pub(super) fn match_risky_label(raw: &str) -> Option<&'static str> {
                     .split_ascii_whitespace()
                     .find(|&v| v == tok.as_str())
             })
+        })
+        .or_else(|| {
+            RISKY_FIELD_PHRASES
+                .split('|')
+                .find(|phrase| contains_token_phrase(&tokens, phrase))
         })
 }
 
@@ -321,7 +327,7 @@ struct ParsedChord {
 
 const RISKY_QUIT_CHORDS: &str = "cmd+q alt+f4 cmd+w ctrl+w ctrl+f4";
 const RISKY_DELETE_CHORDS: &str = "cmd+backspace cmd+delete ctrl+backspace ctrl+delete shift+delete cmd+shift+delete delete backspace";
-const RISKY_SUBMIT_CHORDS: &str = "enter cmd+enter ctrl+enter shift+enter alt+enter";
+const RISKY_SUBMIT_CHORDS: &str = "cmd+enter ctrl+enter shift+enter alt+enter";
 const RISKY_EDIT_CHORDS: &str = "cmd+v ctrl+v cmd+shift+v ctrl+shift+v cmd+x ctrl+x cmd+s ctrl+s";
 
 const SAFE_UNMOD_KEYS: &str = "tab pageup pagedown up down left right home end escape f5";
@@ -449,19 +455,48 @@ fn parse_key_chord(action: &ComputerAction) -> Option<ParsedChord> {
     (!chord.key.is_empty()).then_some(chord)
 }
 
-fn classify_key_action(action: &ComputerAction) -> ActionRiskTier {
+fn classify_verified_input(
+    action: &ComputerAction,
+    rt: Option<&ResolvedTarget>,
+    hint: Option<&str>,
+    missing: &'static str,
+) -> ActionRiskTier {
+    if hint.map(str::trim).is_none_or(str::is_empty) {
+        return risky(missing);
+    }
+    classify_click_like_target(action, rt, hint, false)
+}
+
+fn classify_key_action(
+    action: &ComputerAction,
+    rt: Option<&ResolvedTarget>,
+    hint: Option<&str>,
+) -> ActionRiskTier {
     let kind = action_kind_arg(&action.args);
     let is_text_typing = matches!(kind.as_deref(), Some("type_text" | "type"))
         || (kind.is_none()
             && opt_str(&action.args, "key").is_none()
             && action.args.get("text").and_then(Value::as_str).is_some());
     if is_text_typing {
-        return risky("Risky action: text entry requires confirmation");
+        return classify_verified_input(
+            action,
+            rt,
+            hint,
+            "Risky action: text entry target could not be verified",
+        );
     }
     let Some(parsed) = parse_key_chord(action) else {
         return risky("Risky action: unrecognized keyboard input requires confirmation");
     };
     let chord = parsed.display();
+    if chord == "enter" {
+        return classify_verified_input(
+            action,
+            rt,
+            hint,
+            "Risky action: Return/Enter target could not be verified",
+        );
+    }
     for (list, suffix) in [
         (RISKY_QUIT_CHORDS, "closes or quits the app"),
         (RISKY_DELETE_CHORDS, "deletes content"),
@@ -502,17 +537,22 @@ pub fn classify_computer_action(
     if list_has(SIDECAR_CLICK_ACTIONS, name) {
         return classify_click_like_target(action, resolved_target, target_label_hint, true);
     }
+    const UNVERIFIED_TEXT: &str = "Risky action: text entry target could not be verified";
+    const UNVERIFIED_AX: &str = "Risky action: accessibility element label could not be verified";
     match name {
-        "desktop.launch" => risky("Risky action: launching an application requires confirmation"),
-        "desktop.close-app" => risky("Risky action: closing an application requires confirmation"),
-        "desktop.type" | "desktop.paste" | "desktop.set-value" => {
-            risky("Risky action: text entry requires confirmation")
+        "desktop.launch" => ActionRiskTier::Safe,
+        "desktop.type" | "desktop.set-value" => {
+            classify_verified_input(action, resolved_target, target_label_hint, UNVERIFIED_TEXT)
         }
+        "desktop.close-app" => risky("Risky action: closing an application requires confirmation"),
+        "desktop.paste" => risky("Risky action: clipboard paste requires confirmation"),
         "desktop.clipboard-set" | "desktop.clipboard-clear" | "desktop.clipboard-get" => {
             risky("Risky action: clipboard access requires confirmation")
         }
         "desktop.clear" => risky("Risky action: clearing content requires confirmation"),
-        "desktop.key" | "desktop.press" => classify_key_action(action),
+        "desktop.key" | "desktop.press" => {
+            classify_key_action(action, resolved_target, target_label_hint)
+        }
         "desktop.pointer" => match action_kind_arg(&action.args).as_deref() {
             Some("scroll" | "move" | "hover") => ActionRiskTier::Safe,
             Some(
@@ -525,7 +565,7 @@ pub fn classify_computer_action(
             .as_deref()
         {
             Some("set_value" | "set-value") => {
-                risky("Risky action: text entry requires confirmation")
+                classify_verified_input(action, resolved_target, target_label_hint, UNVERIFIED_AX)
             }
             Some("focus" | "raise" | "scroll_to_visible" | "scroll-to-visible") => {
                 ActionRiskTier::Safe
@@ -541,9 +581,7 @@ pub fn classify_computer_action(
                         .or_else(|| opt_str(&action.args, "element_ref"))
                         .is_some();
                 if has_snap_ref && target_label_hint.is_none() {
-                    return risky(
-                        "Risky action: accessibility element label could not be verified",
-                    );
+                    return risky(UNVERIFIED_AX);
                 }
                 ActionRiskTier::Safe
             }

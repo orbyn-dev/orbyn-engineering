@@ -58,6 +58,33 @@ pub trait DesktopDriver: Send + Sync {
         display_id: Option<u32>,
     ) -> Result<WindowScreenshot, ComputerError>;
 
+    /// Captures a single window's screenshot without requiring an accessibility tree walk.
+    async fn capture_window(&self, window_id: u64) -> Result<WindowScreenshot, ComputerError> {
+        let obs = self
+            .observe_window(
+                window_id,
+                ObserveOptions {
+                    max_elements: 0,
+                    max_depth: 0,
+                    include_screenshot: true,
+                    include_ocr: false,
+                },
+            )
+            .await?;
+        obs.screenshot.ok_or_else(|| {
+            ComputerError::PlatformError(format!("no screenshot captured for window {window_id}"))
+        })
+    }
+
+    /// Inspects the currently focused UI element's accessibility metadata (`role`, `subrole`,
+    /// `title`, `label`) without reading `AXValue`, for pre-action risk/secure-field checks.
+    async fn focused_element(
+        &self,
+        _window_id: Option<u64>,
+    ) -> Result<Option<AxElement>, ComputerError> {
+        Ok(None)
+    }
+
     /// Starts a bounded, change-gated continuous display capture stream and returns the resolved display ID.
     async fn stream_start(
         &self,

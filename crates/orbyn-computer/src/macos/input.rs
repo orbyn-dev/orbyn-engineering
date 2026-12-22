@@ -138,8 +138,23 @@ fn post_mouse_event(
     Ok(())
 }
 
+fn check_accessibility(granted: bool) -> Result<(), ComputerError> {
+    if !granted {
+        return Err(ComputerError::PermissionDenied {
+            permission: "accessibility".to_string(),
+            detail: "macOS Accessibility permission is not granted. Enable Accessibility (and Device Control / Data Access if prompted) in System Settings > Privacy & Security so pointer and keyboard input is not silently dropped.".to_string(),
+        });
+    }
+    Ok(())
+}
+
+pub(super) fn require_accessibility_permission() -> Result<(), ComputerError> {
+    check_accessibility(super::cf::accessibility_granted())
+}
+
 /// Executes a normalized `0..=1000` pointer action against `window`.
 pub fn perform_pointer(window: &NativeWindow, action: &PointerAction) -> Result<(), ComputerError> {
+    require_accessibility_permission()?;
     match *action {
         PointerAction::Move { x, y } => {
             let (sx, sy) = denormalize_point(x, y, window.bounds)?;
@@ -382,6 +397,7 @@ pub(super) fn post_key_event(
 
 /// Executes a keyboard action via CoreGraphics `CGEvent`.
 pub fn perform_key(action: &KeyAction) -> Result<(), ComputerError> {
+    require_accessibility_permission()?;
     match action {
         KeyAction::Press { key, modifiers } => {
             let code = key_name_to_keycode(key)
@@ -496,5 +512,19 @@ mod tests {
             unsafe { CGEventGetIntegerValueField(event.as_ptr(), K_CG_EVENT_SOURCE_USER_DATA) };
         assert_eq!(read_back, ORBYN_SYNTHETIC_EVENT_TAG);
         assert_eq!(&ORBYN_SYNTHETIC_EVENT_TAG.to_be_bytes(), b"ORBYNSYN");
+    }
+
+    #[test]
+    fn accessibility_guard_rejects_untrusted_process_with_clear_permission_error() {
+        assert!(check_accessibility(true).is_ok());
+        let err = check_accessibility(false).unwrap_err();
+        match err {
+            ComputerError::PermissionDenied { permission, detail } => {
+                assert_eq!(permission, "accessibility");
+                assert!(detail.contains("Accessibility"), "{detail}");
+                assert!(detail.contains("Device Control"), "{detail}");
+            }
+            other => panic!("expected PermissionDenied, got {other:?}"),
+        }
     }
 }

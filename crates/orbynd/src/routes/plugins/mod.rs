@@ -82,7 +82,7 @@ async fn set_computer_config(
 }
 
 async fn computer_permissions(State(state): State<AppState>) -> impl IntoResponse {
-    Json(state.core.computer_permissions())
+    Json(state.core.computer_permissions().await)
 }
 
 async fn list_computer_apps(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {

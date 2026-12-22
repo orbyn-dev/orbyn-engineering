@@ -128,28 +128,36 @@ impl Core {
         computer_use_prompt_block_for(&config, for_chief_of_staff)
     }
 
-    /// Reports OS permission capability status from the desktop shell's reported facts
-    /// without spawning subprocesses.
-    pub fn computer_permissions(&self) -> SystemPermissionStatus {
+    /// Reports OS permission capability status from the desktop shell's reported facts,
+    /// falling back to `orbyn_computer::native_driver().permissions()` when shell facts
+    /// have not been reported.
+    pub async fn computer_permissions(&self) -> SystemPermissionStatus {
         let shell = self.shell.status();
         let permissions = &shell.facts.permissions;
-        let lookup = |id: &str| {
-            permissions
-                .iter()
-                .find(|entry| entry.id == id)
-                .is_some_and(|entry| entry.granted)
-        };
-        let detail = if permissions.is_empty() {
-            Some("OS permission status is queried by the desktop shell.".to_owned())
-        } else {
-            None
-        };
+        if !permissions.is_empty() {
+            let lookup = |id: &str| {
+                permissions
+                    .iter()
+                    .find(|entry| entry.id == id)
+                    .is_some_and(|entry| entry.granted)
+            };
+            return SystemPermissionStatus {
+                accessibility: lookup("accessibility"),
+                screen_recording: lookup("screen_recording"),
+                microphone: lookup("microphone"),
+                platform: std::env::consts::OS.to_owned(),
+                detail: None,
+            };
+        }
+        if let Ok(diag) = orbyn_computer::native_driver().permissions().await {
+            return crate::governance::computer::native::permissions_to_contract(&diag);
+        }
         SystemPermissionStatus {
-            accessibility: lookup("accessibility"),
-            screen_recording: lookup("screen_recording"),
-            microphone: lookup("microphone"),
+            accessibility: false,
+            screen_recording: false,
+            microphone: false,
             platform: std::env::consts::OS.to_owned(),
-            detail,
+            detail: Some("OS permission status is queried by the desktop shell.".to_owned()),
         }
     }
 
@@ -276,34 +284,33 @@ pub(crate) fn computer_use_prompt_block_for(
     }
     let (mode_label, tools_line) = match config.mode {
         ComputerMode::GuideOnly => (
-            "Guide-only (read desktop state, inspect windows, and draw click-through overlay annotations; physical input clicks and typing are disabled)",
-            "Built-in `orbyn_engineering` MCP tools available in Guide-only mode: \
-             `computer_list_apps`, `computer_list_windows`, `computer_list_displays`, \
-             `computer_observe_window`, `computer_find`, `computer_screenshot`, `computer_wait`, \
-             `computer_annotate`, `computer_draw`, `computer_clear_overlay`, `computer_stop`, \
-             `computer_browser_text`, `computer_browser_screenshot` (read/inspect/annotate only).",
+            "Guide-only (observe desktop/windows and draw click-through overlay guidance; clicks and typing disabled)",
+            "Available `computer_*` MCP tools: `computer_list_apps`, `computer_list_windows`, \
+             `computer_list_displays`, `computer_observe_window`, `computer_find`, \
+             `computer_screenshot`, `computer_wait`, `computer_annotate`, `computer_draw`, \
+             `computer_clear_overlay`, `computer_stop`, `computer_browser_text`, \
+             `computer_browser_screenshot`.",
         ),
         ComputerMode::Controlled => (
-            "Controlled (full desktop and browser control subject to per-app consent and approvals)",
-            "Built-in `orbyn_engineering` MCP tools available in Controlled mode: \
-             `computer_list_apps`, `computer_list_windows`, `computer_list_displays`, \
-             `computer_observe_window`, `computer_find`, `computer_screenshot`, `computer_wait`, \
-             `computer_annotate`, `computer_draw`, `computer_clear_overlay`, `computer_stop`, \
-             `computer_browser_text`, `computer_browser_screenshot`, `computer_ax_action`, \
-             `computer_pointer`, `computer_launch`, `computer_key`, `computer_type`, \
-             `computer_paste`, `computer_browser_navigate`, `computer_browser_click`, \
-             `computer_desktop`.",
+            "Controlled (desktop and browser control with per-app consent and safety checks)",
+            "Available `computer_*` MCP tools: `computer_list_apps`, `computer_list_windows`, \
+             `computer_list_displays`, `computer_observe_window`, `computer_find`, \
+             `computer_screenshot`, `computer_wait`, `computer_annotate`, `computer_draw`, \
+             `computer_clear_overlay`, `computer_stop`, `computer_browser_text`, \
+             `computer_browser_screenshot`, `computer_ax_action`, `computer_pointer`, \
+             `computer_launch`, `computer_key`, `computer_type`, `computer_paste`, \
+             `computer_browser_navigate`, `computer_browser_click`, `computer_desktop`.",
         ),
         ComputerMode::Off => return None,
     };
     let mut block = format!(
         "<computer_use>\nActive mode: {mode_label}\n\
          {tools_line}\n\
-         Use these built-in `computer_*` MCP tools directly when Computer Use is needed—do not \
-         fall back to external/OS workarounds or ask the user to install anything.\n\
-         Priority 1 — Code, files, Git, tests, APIs: Always use normal code, terminal, MCP, and Crew tools; never drive a GUI for tasks a CLI or API can perform.\n\
-         Priority 2 — Localhost & web checks: Prefer headless/CDP browser tools over moving the physical cursor.\n\
-         Priority 3 — Native GUI apps & visual guidance: Use `computer_*` tools only when the user explicitly references a desktop app or visible screen, or when a task requires a GUI app with no CLI/API.\n"
+         Call these `computer_*` MCP tools directly when GUI observation or control is needed—do not \
+         fall back to OS scripting workarounds or ask the user to install anything.\n\
+         Priority 1 — Code, files, Git, tests, APIs: Use code, terminal, MCP, and Crew tools; never drive a GUI when a CLI or API works.\n\
+         Priority 2 — Localhost & web checks: Prefer headless/CDP browser tools over physical cursor input.\n\
+         Priority 3 — Native GUI apps & visual guidance: Use `computer_*` tools when the user references a desktop app or visible screen, or a task requires a GUI.\n"
     );
     if for_chief_of_staff {
         block.push_str(
@@ -555,35 +562,4 @@ pub(crate) fn redact_history_target(target: &str, display_redactor: &Redactor) -
     sensitive_assignment_regex()
         .replace_all(&display_scrubbed, "${1}[redacted]")
         .into_owned()
-}
-
-#[cfg(test)]
-mod permissions_facts_tests {
-    use crate::CoreConfig;
-    use crate::app::Core;
-    use crate::testing::TempDir;
-
-    #[test]
-    fn computer_permissions_reflects_reported_shell_facts() {
-        let dir = TempDir::new();
-        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
-        config.engines.lookup_latest = false;
-        let core = Core::open(config).unwrap();
-
-        let initial = core.computer_permissions();
-        assert!(!initial.accessibility);
-        assert!(!initial.screen_recording);
-        assert!(!initial.microphone);
-        assert!(initial.detail.is_some());
-
-        assert!(core.shell.on_line(
-            r#"{"type":"shell_facts","permissions":[{"id":"accessibility","granted":true},{"id":"screen_recording","granted":false},{"id":"microphone","granted":true}]}"#
-        ));
-
-        let reported = core.computer_permissions();
-        assert!(reported.accessibility);
-        assert!(!reported.screen_recording);
-        assert!(reported.microphone);
-        assert!(reported.detail.is_none());
-    }
 }
