@@ -12,8 +12,9 @@ use async_trait::async_trait;
 
 use crate::DesktopDriver;
 use crate::types::{
-    AxAction, ComputerError, KeyAction, NativeApp, NativeWindow, ObserveOptions, PasteOptions,
-    PasteResult, PermissionDiagnostics, PermissionStatus, PointerAction, WindowObservation,
+    AxAction, ComputerError, KeyAction, NativeApp, NativeDisplay, NativeWindow, ObserveOptions,
+    PasteOptions, PasteResult, PermissionDiagnostics, PermissionStatus, PointerAction,
+    WindowObservation, WindowScreenshot,
 };
 
 #[derive(Debug, Default)]
@@ -212,5 +213,26 @@ impl DesktopDriver for WindowsDriver {
             input::activate_window(&window)
         })
         .await
+    }
+
+    async fn launch_app(&self, _app_ref: &str) -> Result<NativeApp, ComputerError> {
+        Err(ComputerError::UnsupportedPlatform(
+            "launch_app is not yet implemented on windows".to_string(),
+        ))
+    }
+
+    async fn list_displays(&self) -> Result<Vec<NativeDisplay>, ComputerError> {
+        Err(ComputerError::UnsupportedPlatform(
+            "list_displays is not yet implemented on windows".to_string(),
+        ))
+    }
+
+    async fn capture_display(
+        &self,
+        _display_id: Option<u32>,
+    ) -> Result<WindowScreenshot, ComputerError> {
+        Err(ComputerError::UnsupportedPlatform(
+            "capture_display is not yet implemented on windows".to_string(),
+        ))
     }
 }

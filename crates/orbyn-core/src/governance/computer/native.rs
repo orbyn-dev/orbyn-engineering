@@ -3,14 +3,17 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use orbyn_computer::{
-    AxAction, ComputerError, DesktopDriver, KeyAction, KeyModifier, NativeApp, NativeWindow,
-    ObserveOptions, PasteOptions, PermissionDiagnostics, PermissionStatus, PointerAction,
-    PointerButton, WindowObservation,
+    ComputerError, DesktopDriver, NativeApp, NativeWindow, ObserveOptions, PasteOptions,
+    PermissionDiagnostics, PermissionStatus, WindowObservation,
 };
 use orbyn_contracts::SystemPermissionStatus;
 use serde_json::{Value, json};
 
 use super::ResolvedTarget;
+use super::native_parse::{
+    opt_str, opt_u64, parse_ax_action, parse_key_action, parse_observe_options,
+    parse_pointer_action,
+};
 pub use super::overlay::validate_overlay_command;
 use crate::error::{CoreError, Result};
 
@@ -18,7 +21,11 @@ const NATIVE_COMMANDS: &[&str] = &[
     "status",
     "list-apps",
     "list-windows",
+    "list-displays",
     "observe-window",
+    "screenshot",
+    "launch",
+    "wait",
     "ax-action",
     "pointer",
     "key",
@@ -223,66 +230,62 @@ pub async fn resolve_target(
                 window_title: None,
             }))
         }
+        "launch" => {
+            let Some(app_ref) = resolve_app_id(target, args) else {
+                return Ok(None);
+            };
+            let apps = driver.list_apps().await.map_err(map_error)?;
+            if let Some(app) = find_app_by_ref(&apps, &app_ref) {
+                return Ok(Some(ResolvedTarget {
+                    app_id: app.id.clone(),
+                    bundle_id: app.bundle_id.clone(),
+                    app_name: Some(app.name.clone()),
+                    window_title: None,
+                }));
+            }
+            Ok(Some(ResolvedTarget {
+                app_id: app_ref.clone(),
+                bundle_id: app_ref.contains('.').then(|| app_ref.clone()),
+                app_name: Some(app_ref),
+                window_title: None,
+            }))
+        }
+        "screenshot" => {
+            if let Some(window_id) = explicit_window_id(target, args)? {
+                let win = driver.resolve_window(window_id).await.map_err(map_error)?;
+                let apps = driver.list_apps().await.ok().unwrap_or_default();
+                let app = find_app_for_window(&apps, &win);
+                let app_id = app
+                    .map(|a| a.id.clone())
+                    .filter(|id| !id.trim().is_empty())
+                    .unwrap_or_else(|| win.app_id.clone());
+                return Ok(Some(ResolvedTarget {
+                    app_id,
+                    bundle_id: app.and_then(|a| a.bundle_id.clone()),
+                    app_name: app.map(|a| a.name.clone()),
+                    window_title: (!win.title.trim().is_empty()).then_some(win.title),
+                }));
+            }
+            if let Some(app_ref) = resolve_app_id(target, args) {
+                let apps = driver.list_apps().await.map_err(map_error)?;
+                return Ok(find_app_by_ref(&apps, &app_ref).map(|app| ResolvedTarget {
+                    app_id: app.id.clone(),
+                    bundle_id: app.bundle_id.clone(),
+                    app_name: Some(app.name.clone()),
+                    window_title: None,
+                }));
+            }
+            Ok(None)
+        }
         _ => Ok(None),
     }
 }
 
-fn opt_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
-    args.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
-
-fn opt_u64(args: &Value, key: &str) -> Result<Option<u64>> {
-    match args.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Number(n)) => n
-            .as_u64()
-            .map(Some)
-            .ok_or_else(|| CoreError::Invalid(format!("{key} must be a non-negative integer."))),
-        Some(Value::String(s)) => {
-            let trimmed = s.trim();
-            if trimmed.is_empty() {
-                return Ok(None);
-            }
-            trimmed
-                .parse::<u64>()
-                .map(Some)
-                .map_err(|_| CoreError::Invalid(format!("{key} must be an integer window id.")))
-        }
-        _ => Err(CoreError::Invalid(format!("{key} must be an integer."))),
-    }
-}
-
-fn req_f64(args: &Value, key: &str) -> Result<f64> {
-    let val = args
-        .get(key)
-        .and_then(Value::as_f64)
-        .ok_or_else(|| CoreError::Invalid(format!("Missing numeric field {key}.")))?;
-    if !val.is_finite() {
-        return Err(CoreError::Invalid(format!("Field {key} must be finite.")));
-    }
-    Ok(val)
-}
-
-fn opt_f64(args: &Value, key: &str, default: f64) -> Result<f64> {
-    match args.get(key) {
-        None | Some(Value::Null) => Ok(default),
-        Some(v) => {
-            let val = v
-                .as_f64()
-                .ok_or_else(|| CoreError::Invalid(format!("Field {key} must be numeric.")))?;
-            if !val.is_finite() {
-                return Err(CoreError::Invalid(format!("Field {key} must be finite.")));
-            }
-            Ok(val)
-        }
-    }
-}
-
 fn resolve_app_id(target: &str, args: &Value) -> Option<String> {
-    if let Some(id) = opt_str(args, "app_id").or_else(|| opt_str(args, "bundle_or_aumid")) {
+    if let Some(id) = opt_str(args, "app_id")
+        .or_else(|| opt_str(args, "bundle_or_aumid"))
+        .or_else(|| opt_str(args, "app"))
+    {
         return Some(id.to_owned());
     }
     let trimmed = target.trim();
@@ -321,172 +324,6 @@ async fn resolve_window_id(driver: &dyn DesktopDriver, target: &str, args: &Valu
     ))
 }
 
-fn parse_observe_options(args: &Value) -> ObserveOptions {
-    let mut opts = ObserveOptions::default();
-    if let Some(v) = args.get("include_screenshot").and_then(Value::as_bool) {
-        opts.include_screenshot = v;
-    }
-    if let Some(v) = args.get("include_ocr").and_then(Value::as_bool) {
-        opts.include_ocr = v;
-    }
-    if let Some(v) = args.get("max_elements").and_then(Value::as_u64) {
-        opts.max_elements = v as usize;
-    }
-    if let Some(v) = args.get("max_depth").and_then(Value::as_u64) {
-        opts.max_depth = v as usize;
-    }
-    opts
-}
-
-fn parse_ax_action(args: &Value) -> Result<(String, AxAction)> {
-    let action_name = opt_str(args, "action")
-        .ok_or_else(|| CoreError::Invalid("ax-action requires an `action` field.".into()))?;
-    let action = match action_name.to_ascii_lowercase().as_str() {
-        "press" | "confirm" => AxAction::Press,
-        "set_value" | "set-value" => {
-            let value = args
-                .get("text")
-                .or_else(|| args.get("value"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    CoreError::Invalid("ax-action `set_value` requires a `text` field.".into())
-                })?
-                .to_owned();
-            AxAction::SetValue { value }
-        }
-        "focus" => AxAction::Focus,
-        "raise" => AxAction::Raise,
-        "show_menu" | "show-menu" => AxAction::ShowMenu,
-        "increment" => AxAction::Increment,
-        "decrement" => AxAction::Decrement,
-        "scroll_to_visible" | "scroll-to-visible" => AxAction::ScrollToVisible,
-        other => {
-            return Err(CoreError::Invalid(format!(
-                "Unsupported ax-action `{other}`."
-            )));
-        }
-    };
-    Ok((action_name.to_owned(), action))
-}
-
-fn parse_pointer_action(args: &Value) -> Result<(String, PointerAction)> {
-    let kind = opt_str(args, "kind")
-        .or_else(|| opt_str(args, "type"))
-        .or_else(|| opt_str(args, "action"))
-        .ok_or_else(|| CoreError::Invalid("pointer requires a `kind` field.".into()))?;
-    let action = match kind.to_ascii_lowercase().as_str() {
-        "click" => PointerAction::Click {
-            x: req_f64(args, "x")?,
-            y: req_f64(args, "y")?,
-            button: PointerButton::Left,
-            click_count: 1,
-        },
-        "double_click" | "double-click" => PointerAction::Click {
-            x: req_f64(args, "x")?,
-            y: req_f64(args, "y")?,
-            button: PointerButton::Left,
-            click_count: 2,
-        },
-        "right_click" | "right-click" => PointerAction::Click {
-            x: req_f64(args, "x")?,
-            y: req_f64(args, "y")?,
-            button: PointerButton::Right,
-            click_count: 1,
-        },
-        "hover" | "move" => PointerAction::Move {
-            x: req_f64(args, "x")?,
-            y: req_f64(args, "y")?,
-        },
-        "drag" => PointerAction::Drag {
-            from_x: req_f64(args, "from_x")?,
-            from_y: req_f64(args, "from_y")?,
-            to_x: req_f64(args, "to_x")?,
-            to_y: req_f64(args, "to_y")?,
-            button: PointerButton::Left,
-        },
-        "scroll" => PointerAction::Scroll {
-            x: opt_f64(args, "x", 500.0)?,
-            y: opt_f64(args, "y", 500.0)?,
-            delta_x: opt_f64(args, "delta_x", 0.0)?,
-            delta_y: opt_f64(args, "delta_y", 0.0)?,
-        },
-        other => {
-            return Err(CoreError::Invalid(format!(
-                "Unsupported pointer kind `{other}`."
-            )));
-        }
-    };
-    Ok((kind.to_owned(), action))
-}
-
-fn parse_modifiers(args: &Value) -> Result<Vec<KeyModifier>> {
-    let Some(items) = args.get("modifiers").and_then(Value::as_array) else {
-        return Ok(Vec::new());
-    };
-    let mut out = Vec::with_capacity(items.len());
-    for item in items {
-        let raw = item
-            .as_str()
-            .ok_or_else(|| CoreError::Invalid("Key modifier must be a string.".into()))?;
-        let modifier = match raw.to_ascii_lowercase().as_str() {
-            "shift" => KeyModifier::Shift,
-            "control" | "ctrl" => KeyModifier::Control,
-            "alt" | "option" => KeyModifier::Alt,
-            "meta" | "cmd" | "command" | "super" => KeyModifier::Meta,
-            other => {
-                return Err(CoreError::Invalid(format!(
-                    "Unsupported key modifier `{other}`."
-                )));
-            }
-        };
-        out.push(modifier);
-    }
-    Ok(out)
-}
-
-fn parse_key_action(args: &Value) -> Result<KeyAction> {
-    let kind = opt_str(args, "kind")
-        .or_else(|| opt_str(args, "type"))
-        .or_else(|| opt_str(args, "action"));
-    match kind.map(str::to_ascii_lowercase).as_deref() {
-        Some("press_key" | "press") => {
-            let key = opt_str(args, "key")
-                .ok_or_else(|| CoreError::Invalid("key press requires a `key` field.".into()))?
-                .to_owned();
-            let modifiers = parse_modifiers(args)?;
-            Ok(KeyAction::Press { key, modifiers })
-        }
-        Some("type_text" | "type") => {
-            let text = args
-                .get("text")
-                .and_then(Value::as_str)
-                .ok_or_else(|| CoreError::Invalid("key type_text requires a `text` field.".into()))?
-                .to_owned();
-            Ok(KeyAction::TypeText { text })
-        }
-        None => {
-            if let Some(key) = opt_str(args, "key") {
-                let modifiers = parse_modifiers(args)?;
-                Ok(KeyAction::Press {
-                    key: key.to_owned(),
-                    modifiers,
-                })
-            } else if let Some(text) = args.get("text").and_then(Value::as_str) {
-                Ok(KeyAction::TypeText {
-                    text: text.to_owned(),
-                })
-            } else {
-                Err(CoreError::Invalid(
-                    "key action requires either `key` or `text`.".into(),
-                ))
-            }
-        }
-        Some(other) => Err(CoreError::Invalid(format!(
-            "Unsupported key action `{other}`."
-        ))),
-    }
-}
-
 pub async fn perform_native(
     driver: &dyn DesktopDriver,
     command: &str,
@@ -511,6 +348,75 @@ pub async fn perform_native(
                 .ok_or_else(|| CoreError::Invalid("list-windows requires an app_id.".into()))?;
             let windows = driver.list_windows(&app_id).await.map_err(map_error)?;
             Ok(json!({ "windows": windows }))
+        }
+        "list-displays" => {
+            let displays = driver.list_displays().await.map_err(map_error)?;
+            Ok(json!({ "displays": displays }))
+        }
+        "launch" => {
+            let app_ref = resolve_app_id(target, args)
+                .ok_or_else(|| CoreError::Invalid("launch requires an app_id.".into()))?;
+            let app = driver.launch_app(&app_ref).await.map_err(map_error)?;
+            Ok(json!({
+                "ok": true,
+                "app": app_to_json(&app),
+            }))
+        }
+        "screenshot" => {
+            let screenshot = if explicit_window_id(target, args)?.is_some()
+                || resolve_app_id(target, args).is_some()
+            {
+                let window_id = resolve_window_id(driver, target, args).await?;
+                let obs = driver
+                    .observe_window(
+                        window_id,
+                        ObserveOptions {
+                            max_elements: 0,
+                            max_depth: 0,
+                            include_screenshot: true,
+                            include_ocr: false,
+                        },
+                    )
+                    .await
+                    .map_err(map_error)?;
+                obs.screenshot.ok_or_else(|| {
+                    CoreError::Computer(format!("No screenshot captured for window {window_id}."))
+                })?
+            } else {
+                let display_id = opt_u64(args, "display_id")?
+                    .map(|id| {
+                        u32::try_from(id)
+                            .map_err(|_| CoreError::Invalid("display_id must fit in u32.".into()))
+                    })
+                    .transpose()?;
+                driver
+                    .capture_display(display_id)
+                    .await
+                    .map_err(map_error)?
+            };
+            Ok(json!({
+                "png_base64": STANDARD.encode(&screenshot.png_bytes),
+                "mime_type": orbyn_computer::screenshot::detect_mime_type(&screenshot.png_bytes),
+                "width": screenshot.width,
+                "height": screenshot.height,
+                "scale_factor": screenshot.scale_factor,
+            }))
+        }
+        "wait" => {
+            let ms = opt_u64(args, "ms")?
+                .or(opt_u64(args, "duration_ms")?)
+                .or_else(|| target.trim().parse::<u64>().ok())
+                .unwrap_or(500);
+            if ms > 30_000 {
+                return Err(CoreError::Invalid(
+                    "wait duration must be between 0 and 30000 ms.".into(),
+                ));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+            Ok(json!({
+                "ok": true,
+                "waited_ms": ms,
+            }))
         }
         "observe-window" => {
             let window_id = resolve_window_id(driver, target, args).await?;

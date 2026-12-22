@@ -419,9 +419,10 @@ async fn extract_app_id_and_local_overlay_resolution() {
         .unwrap();
     assert_eq!(
         ws.command,
-        ComputerCommand::Desktop {
+        ComputerCommand::NativeDesktop {
             command: "launch".into(),
-            args: vec!["com.apple.Safari".into()],
+            target: String::new(),
+            args: json!(["com.apple.Safari"]),
         }
     );
 }

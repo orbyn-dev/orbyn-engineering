@@ -149,6 +149,10 @@ SPAWN_EXCEPTIONS = {
         3,
         "the fake engine binary used by tests, never shipped: the ACP bridge it starts and the one tool call it makes (acp.rs), and the stand-in `git` (main.rs) that forwards its arguments to the real Git named by ORBYN_FAKE_GIT_REAL; none takes user text",
     ),
+    "crates/orbyn-computer/src/macos/apps.rs": (
+        1,
+        "leaf crate without orbyn-host dependency; invokes /usr/bin/open with env_clear() and minimal safe POSIX vars (HOME/USER/LOGNAME/PATH/LANG/TMPDIR) so no ORBYN_* or account secrets reach launched GUI apps",
+    ),
 }
 
 

@@ -14,9 +14,9 @@ pub mod windows;
 pub use fake::{FakeDesktopDriver, FakeState, RecordedAction};
 pub use types::{
     AxAction, AxElement, AxTreeSnapshot, ComputerError, KeyAction, KeyModifier, NativeApp,
-    NativeWindow, NormalizedRect, ObserveOptions, OcrTextBox, PasteOptions, PasteResult,
-    PermissionDiagnostics, PermissionStatus, PointerAction, PointerButton, Rect, WindowObservation,
-    WindowScreenshot,
+    NativeDisplay, NativeWindow, NormalizedRect, ObserveOptions, OcrTextBox, PasteOptions,
+    PasteResult, PermissionDiagnostics, PermissionStatus, PointerAction, PointerButton, Rect,
+    WindowObservation, WindowScreenshot,
 };
 
 #[async_trait]
@@ -46,6 +46,12 @@ pub trait DesktopDriver: Send + Sync {
         options: PasteOptions,
     ) -> Result<PasteResult, ComputerError>;
     async fn activate_window(&self, window_id: u64) -> Result<(), ComputerError>;
+    async fn launch_app(&self, app_ref: &str) -> Result<NativeApp, ComputerError>;
+    async fn list_displays(&self) -> Result<Vec<NativeDisplay>, ComputerError>;
+    async fn capture_display(
+        &self,
+        display_id: Option<u32>,
+    ) -> Result<WindowScreenshot, ComputerError>;
 }
 
 /// Fallback driver used on platforms without a native desktop implementation.
@@ -120,6 +126,21 @@ impl DesktopDriver for UnsupportedDriver {
     }
 
     async fn activate_window(&self, _window_id: u64) -> Result<(), ComputerError> {
+        self.err()
+    }
+
+    async fn launch_app(&self, _app_ref: &str) -> Result<NativeApp, ComputerError> {
+        self.err()
+    }
+
+    async fn list_displays(&self) -> Result<Vec<NativeDisplay>, ComputerError> {
+        self.err()
+    }
+
+    async fn capture_display(
+        &self,
+        _display_id: Option<u32>,
+    ) -> Result<WindowScreenshot, ComputerError> {
         self.err()
     }
 }

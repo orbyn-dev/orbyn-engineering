@@ -221,6 +221,9 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
 
   syncConfig(config) {
     mutationSeq += 1;
+    const prev = get();
+    const wasControlled = prev.config.enabled && prev.config.mode === "controlled";
+    const isControlled = config.enabled && config.mode === "controlled";
     set((state) => {
       const mode: ComputerMode = config.enabled
         ? config.mode
@@ -235,6 +238,9 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
         visible: computeVisible(config, !config.enabled && state.pausedByHuman, state.activeAppName),
       };
     });
+    if (!isControlled && wasControlled) {
+      void invokeBridge("computer_safety_stop");
+    }
   },
 
   setActiveApp(app) {
