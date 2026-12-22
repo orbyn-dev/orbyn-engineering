@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::ResolvedTarget;
 use super::native_parse::{
     opt_str, opt_u64, parse_ax_action, parse_key_action, parse_observe_options,
-    parse_pointer_action,
+    parse_pointer_action, pointer_needs_target_grounding,
 };
 pub use super::overlay::validate_overlay_command;
 use super::resolver::{self, VisionGrounder};
@@ -226,6 +226,7 @@ async fn resolve_window_target(
         bundle_id: app.and_then(|a| a.bundle_id.clone()),
         app_name: app.map(|a| a.name.clone()),
         window_title: (!win.title.trim().is_empty()).then_some(win.title),
+        window_id: Some(window_id),
     })
 }
 
@@ -235,6 +236,7 @@ fn app_resolved_target(app: &NativeApp) -> ResolvedTarget {
         bundle_id: app.bundle_id.clone(),
         app_name: Some(app.name.clone()),
         window_title: None,
+        window_id: None,
     }
 }
 
@@ -282,6 +284,7 @@ pub async fn resolve_target(
                 bundle_id: app_ref.contains('.').then(|| app_ref.clone()),
                 app_name: Some(app_ref),
                 window_title: None,
+                window_id: None,
             }))
         }
         _ => Ok(None),
@@ -439,18 +442,9 @@ pub async fn perform_native(
             let semantic_target = opt_str(args, "target").ok_or_else(|| {
                 CoreError::Invalid("find requires a `target` description.".into())
             })?;
-            let window_id = if explicit_window_id(target, args)?.is_some()
-                || resolve_app_id(target, args).is_some()
-            {
-                resolve_window_id(driver, target, args).await?
-            } else {
-                active_window_target(driver)
-                    .await?
-                    .map(|(_, wid)| wid)
-                    .ok_or_else(|| {
-                        CoreError::Computer("No active desktop window found to search.".into())
-                    })?
-            };
+            // Windowless `find` pins its resolved `window_id` before policy evaluation;
+            // never re-query the active window here to prevent Layer 3 TOCTOU bypass.
+            let window_id = resolve_window_id(driver, target, args).await?;
             let hit =
                 resolver::resolve_target_in_window(driver, vision, window_id, semantic_target)
                     .await?;
@@ -483,14 +477,18 @@ pub async fn perform_native(
                                 .into(),
                         )
                     })?;
-                    let hit =
-                        resolver::resolve_target_in_window(driver, vision, window_id, semantic)
-                            .await?
-                            .ok_or_else(|| {
-                                CoreError::Computer(format!(
-                                    "Could not find target `{semantic}` in window {window_id}."
-                                ))
-                            })?;
+                    let hit = resolver::resolve_target_in_window(
+                        driver,
+                        &resolver::NoopVisionGrounder,
+                        window_id,
+                        semantic,
+                    )
+                    .await?
+                    .ok_or_else(|| {
+                        CoreError::Computer(format!(
+                            "Could not find target `{semantic}` in window {window_id}."
+                        ))
+                    })?;
                     let (Some(sid), Some(eid)) = (hit.snapshot_id.clone(), hit.element_id.clone())
                     else {
                         return Err(CoreError::Computer(format!(
@@ -515,10 +513,11 @@ pub async fn perform_native(
         }
         "pointer" => {
             let window_id = resolve_window_id(driver, target, args).await?;
-            let has_coords = args.get("x").is_some_and(|v| !v.is_null())
-                && args.get("y").is_some_and(|v| !v.is_null());
             let mut resolved_hit = None;
-            let effective_args = if !has_coords && let Some(semantic) = opt_str(args, "target") {
+            let effective_args = if pointer_needs_target_grounding(args)? {
+                let semantic = opt_str(args, "target").ok_or_else(|| {
+                    CoreError::Invalid("pointer requires coordinates or a `target`.".into())
+                })?;
                 let hit = resolver::resolve_target_in_window(driver, vision, window_id, semantic)
                     .await?
                     .ok_or_else(|| {

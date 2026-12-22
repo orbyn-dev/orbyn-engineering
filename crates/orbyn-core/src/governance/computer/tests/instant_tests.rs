@@ -153,25 +153,33 @@ impl GatewayHarness {
 fn scroll_variants_and_polite_prefixes_parse_deterministically() {
     let mem = InstantScrollMemory::new();
     let now = Instant::now();
-    let cases = [
-        ("scroll up", 5.0),
-        ("scroll down", -5.0),
-        ("please scroll down 8", -8.0),
-        ("hey orbyn scroll up three", 3.0),
-        ("can you scroll down a little", -2.0),
-        ("hey orbyn please scroll up a lot.", 15.0),
-        ("scroll down page", -12.0),
-        ("scroll up half page", 6.0),
-        ("scroll down 2 pages", -24.0),
-        ("scroll up 100", 50.0),
+    let mac_cases = [
+        ("scroll up", 360.0),
+        ("scroll down", -360.0),
+        ("please scroll down 8", -960.0),
+        ("hey orbyn scroll up three", 360.0),
+        ("can you scroll down a little", -120.0),
+        ("hey orbyn please scroll up a lot.", 1080.0),
+        ("scroll down page", -720.0),
+        ("scroll up half page", 360.0),
+        ("scroll down 2 pages", -1440.0),
+        ("scroll up 100", 4800.0),
     ];
-    for (phrase, expected_delta) in cases {
+    for (phrase, expected_delta) in mac_cases {
         let plan = match_instant_command(phrase, &mem, InstantPlatform::MacOs, now)
-            .unwrap_or_else(|| panic!("expected match for `{phrase}`"));
+            .unwrap_or_else(|| panic!("expected macOS match for `{phrase}`"));
         assert_eq!(plan.kind, InstantCommandKind::Scroll, "{phrase}");
-        assert_eq!(plan.actions.len(), 1);
         assert_eq!(plan.actions[0].action, "desktop.pointer");
-        assert_eq!(plan.actions[0].args["kind"], "scroll");
+        assert_eq!(plan.actions[0].args["delta_y"], expected_delta, "{phrase}");
+    }
+    for (phrase, expected_delta) in [
+        ("scroll down", -5.0),
+        ("scroll down a little", -2.0),
+        ("scroll down page", -12.0),
+        ("scroll up 100", 50.0),
+    ] {
+        let plan = match_instant_command(phrase, &mem, InstantPlatform::Other, now)
+            .unwrap_or_else(|| panic!("expected non-macOS match for `{phrase}`"));
         assert_eq!(plan.actions[0].args["delta_y"], expected_delta, "{phrase}");
     }
 }
@@ -181,26 +189,26 @@ fn scroll_repeat_memory_respects_15_second_window() {
     let t0 = Instant::now();
     let mut mem = InstantScrollMemory::new();
 
-    // Without prior scroll, repeat commands do not trigger.
     for phrase in ["again", "a little more", "another page"] {
         assert!(match_instant_command(phrase, &mem, InstantPlatform::MacOs, t0).is_none());
     }
 
-    mem.record(ScrollDirection::Down, -8.0, t0);
-
+    mem.record(ScrollDirection::Down, -480.0, t0);
     let within = t0 + Duration::from_secs(14);
     let again = match_instant_command("again", &mem, InstantPlatform::MacOs, within).unwrap();
     assert_eq!(again.kind, InstantCommandKind::ScrollRepeat);
-    assert_eq!(again.actions[0].args["delta_y"], -8.0);
+    assert_eq!(again.actions[0].args["delta_y"], -480.0);
 
     let little =
         match_instant_command("a little more", &mem, InstantPlatform::MacOs, within).unwrap();
-    assert_eq!(little.actions[0].args["delta_y"], -2.0);
+    assert_eq!(little.actions[0].args["delta_y"], -120.0);
+    let little_other =
+        match_instant_command("a little more", &mem, InstantPlatform::Other, within).unwrap();
+    assert_eq!(little_other.actions[0].args["delta_y"], -2.0);
 
     let page = match_instant_command("another page", &mem, InstantPlatform::MacOs, within).unwrap();
-    assert_eq!(page.actions[0].args["delta_y"], -12.0);
+    assert_eq!(page.actions[0].args["delta_y"], -720.0);
 
-    // Exact 15s boundary still matches; 16s expires.
     let at_boundary = t0 + SCROLL_REPEAT_WINDOW;
     assert!(match_instant_command("again", &mem, InstantPlatform::MacOs, at_boundary).is_some());
 
@@ -278,6 +286,10 @@ fn open_press_click_and_type_match_valid_inputs_and_reject_unsafe_ones() {
         "open /Applications/Safari.app",
         "open ../etc/passwd",
         "open C:\\Windows\\cmd.exe",
+        "open the browser",
+        "open my inbox",
+        "open new window",
+        "open a terminal",
         "open",
     ] {
         assert!(
@@ -316,41 +328,35 @@ fn open_press_click_and_type_match_valid_inputs_and_reject_unsafe_ones() {
     assert_eq!(typed.kind, InstantCommandKind::TypeText);
     assert_eq!(typed.actions[0].args["kind"], "type_text");
     assert_eq!(typed.actions[0].args["text"], "Hello World");
+
+    // `type` preserves trailing `.` and `"please"` inside the typed payload.
+    let typed_please = match_instant_command(
+        "please type hello please",
+        &mem,
+        InstantPlatform::MacOs,
+        now,
+    )
+    .unwrap();
+    assert_eq!(typed_please.actions[0].args["text"], "hello please");
+    let typed_dot = match_instant_command("type v1.0.", &mem, InstantPlatform::MacOs, now).unwrap();
+    assert_eq!(typed_dot.actions[0].args["text"], "v1.0.");
 }
 
 #[test]
 fn anti_false_positive_guard_rejects_tasky_and_punctuated_phrases() {
     let mem = InstantScrollMemory::new();
     let now = Instant::now();
-
-    let rejected = [
-        "open Safari and search for Rust",
-        "scroll down then click",
-        "click in Safari",
-        "type hello into search",
-        "click on Submit",
-        "go back to home",
-        "open Notes with draft",
-        "find for budget",
-        "scroll down from top",
-        "click at center",
-        "type about us",
-        "scroll down after loading",
-        "undo before saving",
-        "scroll down until bottom",
-        "click so it opens",
-        "click that button",
-        "open which app",
-        "reload if needed",
-        "zoom in on the chart",
-        "scroll down, click",
-        "open Safari; reload",
-        "type note: hello",
-        "click now!",
-        "can you scroll down?",
-        "scroll down. click.",
-    ];
-    for phrase in rejected {
+    let rejected = "\
+open Safari and search for Rust|open Safari or Chrome|type table of contents|\
+scroll down but stop|click when ready|scroll down while reading|find where error|\
+click also submit|open via terminal|find using regex|scroll down then click|\
+click in Safari|type hello into search|click on Submit|go back to home|\
+open Notes with draft|find for budget|scroll down from top|click at center|\
+type about us|scroll down after loading|undo before saving|scroll down until bottom|\
+click so it opens|click that button|open which app|reload if needed|\
+zoom in on the chart|scroll down, click|open Safari; reload|type note: hello|\
+click now!|can you scroll down?|scroll down. click.";
+    for phrase in rejected.split('|') {
         assert!(
             match_instant_command(phrase, &mem, InstantPlatform::MacOs, now).is_none(),
             "`{phrase}` must return None and fall through to LLM"
@@ -494,14 +500,14 @@ async fn try_execute_instant_enforces_4_layer_policy_and_audits_via_fake_driver(
         RecordedAction::Pointer {
             window_id: 42,
             action: PointerAction::Scroll { delta_y, .. }
-        } if (*delta_y - (-4.0)).abs() < f64::EPSILON
+        } if (*delta_y - (-480.0)).abs() < f64::EPSILON
     ));
     assert!(matches!(
         &recorded[1],
         RecordedAction::Pointer {
             window_id: 42,
             action: PointerAction::Scroll { delta_y, .. }
-        } if (*delta_y - (-2.0)).abs() < f64::EPSILON
+        } if (*delta_y - (-120.0)).abs() < f64::EPSILON
     ));
     assert!(matches!(
         &recorded[2],
@@ -537,4 +543,48 @@ async fn try_execute_instant_enforces_4_layer_policy_and_audits_via_fake_driver(
         !serialized.contains("top-secret-val"),
         "typed text leaked into audit log"
     );
+}
+
+#[tokio::test]
+async fn foreground_protected_app_blocks_instant_scroll_click_and_shortcuts() {
+    let h = GatewayHarness::new(ComputerMode::Controlled);
+    h.grant("com.apple.Safari", AppConsentDecision::AlwaysAllow);
+    // Switch foreground active window to protected password manager (1Password).
+    {
+        let handle = h.driver.state_handle();
+        let mut st = handle.lock().unwrap();
+        for app in &mut st.apps {
+            app.is_active = false;
+        }
+        st.apps.push(NativeApp {
+            id: "com.1password.1password".into(),
+            name: "1Password".into(),
+            pid: 9999,
+            bundle_id: Some("com.1password.1password".into()),
+            icon_png: None,
+            is_active: true,
+        });
+        st.windows.push(NativeWindow {
+            id: 99,
+            app_id: "com.1password.1password".into(),
+            pid: 9999,
+            title: "1Password Vault".into(),
+            bounds: Rect::new(0.0, 0.0, 800.0, 600.0),
+            is_focused: true,
+            is_minimized: false,
+        });
+    }
+    let t0 = Instant::now();
+    for phrase in ["scroll down", "click", "new tab"] {
+        let err = h
+            .gateway
+            .try_execute_instant_at(&h.scope, phrase, InstantPlatform::MacOs, t0)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, crate::error::CoreError::PolicyDenied(_)),
+            "`{phrase}` must be PolicyDenied on protected foreground app, got {err:?}"
+        );
+    }
+    assert!(h.driver.recorded_actions().is_empty());
 }

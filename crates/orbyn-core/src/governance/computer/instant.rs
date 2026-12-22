@@ -16,24 +16,21 @@ use crate::governance::approvals::RunScope;
 /// Repeat-scroll commands (`again`, `a little more`, `another page`) stay active for 15 seconds.
 pub const SCROLL_REPEAT_WINDOW: Duration = Duration::from_secs(15);
 
-const SCROLL_DEFAULT: f64 = 5.0;
-const SCROLL_A_LITTLE: f64 = 2.0;
-const SCROLL_HALF_PAGE: f64 = 6.0;
-const SCROLL_PAGE: f64 = 12.0;
-const SCROLL_A_LOT: f64 = 15.0;
 const MAX_SCROLL_UNITS: u32 = 50;
 const MAX_SCROLL_PAGES: u32 = 10;
 const MAX_APP_NAME_LEN: usize = 80;
 const MAX_APP_NAME_WORDS: usize = 4;
 const MAX_TYPE_TEXT_LEN: usize = 200;
 const POLITE_PREFIXES: &[&str] = &["hey orbyn", "can you", "please"];
+const OPEN_DETERMINERS: &[&str] = &["the", "my", "this", "that", "a", "an", "new", "some"];
 const TASKY_WORDS: &[&str] = &[
-    "and", "then", "in", "into", "on", "to", "with", "for", "from", "at", "about", "after",
-    "before", "until", "so", "that", "which", "if",
+    "and", "or", "of", "but", "then", "in", "into", "on", "to", "with", "for", "from", "at",
+    "about", "after", "before", "until", "so", "that", "which", "if", "when", "while", "where",
+    "also", "via", "using",
 ];
 const SENTENCE_PUNCTUATION: &[char] = &[',', ';', ':', '!', '?'];
 
-/// Host OS keyboard shortcut convention for instant commands.
+/// Host OS keyboard shortcut & scroll-unit convention for instant commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InstantPlatform {
     MacOs,
@@ -53,6 +50,14 @@ impl InstantPlatform {
         match self {
             Self::MacOs => "cmd",
             Self::Other => "ctrl",
+        }
+    }
+
+    /// `[unit, little, default, half_page, page, lot, cap]` in pixels on macOS or wheel notches elsewhere.
+    fn scroll_profile(self) -> [f64; 7] {
+        match self {
+            Self::MacOs => [120.0, 120.0, 360.0, 360.0, 720.0, 1080.0, 4800.0],
+            Self::Other => [1.0, 2.0, 5.0, 6.0, 12.0, 15.0, 120.0],
         }
     }
 }
@@ -176,8 +181,8 @@ pub fn match_instant_command(
     }
     let normalized = lower_words.join(" ");
 
-    match_scroll(&lower_words)
-        .or_else(|| match_scroll_repeat(&normalized, scroll_memory, now))
+    match_scroll(&lower_words, platform)
+        .or_else(|| match_scroll_repeat(&normalized, scroll_memory, platform, now))
         .or_else(|| match_shortcut(&normalized, platform))
         .or_else(|| match_click(&normalized))
         .or_else(|| match_open_app(&cleaned))
@@ -186,18 +191,13 @@ pub fn match_instant_command(
 }
 
 /// Strips optional polite prefixes and rejects multi-step / tasky / punctuated prompts.
+/// Preserves trailing `.` and `"please"` inside `type <text>` payloads.
 fn strip_and_guard(phrase: &str) -> Option<String> {
     if phrase.contains(['\n', '\r', '\0']) {
         return None;
     }
     let mut text = phrase.trim();
     if text.is_empty() {
-        return None;
-    }
-    if let Some(stripped) = text.strip_suffix('.') {
-        text = stripped.trim_end();
-    }
-    if text.contains(". ") || text.ends_with('.') {
         return None;
     }
 
@@ -213,13 +213,25 @@ fn strip_and_guard(phrase: &str) -> Option<String> {
         text = text[prefix.len()..].trim_start();
     }
 
-    let lower_after = text.to_ascii_lowercase();
-    if let Some(before) = lower_after.strip_suffix("please")
-        && before.ends_with(char::is_whitespace)
-    {
-        text = text[..before.len()].trim_end();
+    let is_type_cmd = strip_leading_verb(text, "type").is_some();
+    if !is_type_cmd {
+        if let Some(stripped) = text.strip_suffix('.') {
+            text = stripped.trim_end();
+        }
+        if text.ends_with('.') {
+            return None;
+        }
+        let lower_after = text.to_ascii_lowercase();
+        if let Some(before) = lower_after.strip_suffix("please")
+            && before.ends_with(char::is_whitespace)
+        {
+            text = text[..before.len()].trim_end();
+        }
     }
-    if text.is_empty() || text.chars().any(|ch| SENTENCE_PUNCTUATION.contains(&ch)) {
+    if text.is_empty()
+        || text.contains(". ")
+        || text.chars().any(|ch| SENTENCE_PUNCTUATION.contains(&ch))
+    {
         return None;
     }
 
@@ -260,7 +272,7 @@ fn scroll_action(delta_y: f64) -> ComputerAction {
     }
 }
 
-fn match_scroll(words: &[&str]) -> Option<InstantCommandPlan> {
+fn match_scroll(words: &[&str], platform: InstantPlatform) -> Option<InstantCommandPlan> {
     if words.first().copied() != Some("scroll") {
         return None;
     }
@@ -269,15 +281,16 @@ fn match_scroll(words: &[&str]) -> Option<InstantCommandPlan> {
         "down" => (ScrollDirection::Down, "down"),
         _ => return None,
     };
+    let [unit, little, default, half_page, page, lot, cap] = platform.scroll_profile();
     let magnitude = match &words[2..] {
-        [] => SCROLL_DEFAULT,
-        ["a", "little"] => SCROLL_A_LITTLE,
-        ["a", "lot"] => SCROLL_A_LOT,
-        ["page"] | ["a", "page"] => SCROLL_PAGE,
-        ["half", "page"] | ["half", "a", "page"] => SCROLL_HALF_PAGE,
-        [count] => f64::from(parse_small_count(count)?.min(MAX_SCROLL_UNITS)),
+        [] => default,
+        ["a", "little"] => little,
+        ["a", "lot"] => lot,
+        ["page"] | ["a", "page"] => page,
+        ["half", "page"] | ["half", "a", "page"] => half_page,
+        [count] => (f64::from(parse_small_count(count)?.min(MAX_SCROLL_UNITS)) * unit).min(cap),
         [count, "page" | "pages"] => {
-            f64::from(parse_small_count(count)?.min(MAX_SCROLL_PAGES)) * SCROLL_PAGE
+            (f64::from(parse_small_count(count)?.min(MAX_SCROLL_PAGES)) * page).min(cap)
         }
         _ => return None,
     };
@@ -293,19 +306,15 @@ fn match_scroll(words: &[&str]) -> Option<InstantCommandPlan> {
 fn match_scroll_repeat(
     normalized: &str,
     memory: &InstantScrollMemory,
+    platform: InstantPlatform,
     now: Instant,
 ) -> Option<InstantCommandPlan> {
     let entry = memory.recent(now)?;
+    let [_, little, _, _, page, _, _] = platform.scroll_profile();
     let (label, delta_y) = match normalized {
         "again" => ("Repeat scroll", entry.delta_y),
-        "a little more" => (
-            "Scroll a little more",
-            entry.direction.signed_delta(SCROLL_A_LITTLE),
-        ),
-        "another page" => (
-            "Scroll another page",
-            entry.direction.signed_delta(SCROLL_PAGE),
-        ),
+        "a little more" => ("Scroll a little more", entry.direction.signed_delta(little)),
+        "another page" => ("Scroll another page", entry.direction.signed_delta(page)),
         _ => return None,
     };
     Some(single_plan(
@@ -383,6 +392,7 @@ fn is_valid_app_name(app: &str) -> bool {
     let words: Vec<&str> = trimmed.split_whitespace().collect();
     !words.is_empty()
         && words.len() <= MAX_APP_NAME_WORDS
+        && !OPEN_DETERMINERS.contains(&words[0].to_ascii_lowercase().as_str())
         && !words.iter().any(|w| w.starts_with('-'))
         && trimmed
             .chars()
@@ -531,9 +541,6 @@ fn attach_active_target(action: &mut ComputerAction, app_id: &str, window_id: u6
 impl ComputerGateway {
     /// Tries to match and execute a zero-LLM instant local command through the full
     /// 4-layer Computer Use governance, consent, approval, and audit gate.
-    ///
-    /// Returns `Ok(None)` when `phrase` does not match the strict instant grammar so
-    /// the caller can route it to the LLM.
     pub async fn try_execute_instant<'a>(
         &self,
         caller: impl Into<Caller<'a>>,
@@ -551,17 +558,14 @@ impl ComputerGateway {
         platform: InstantPlatform,
         now: Instant,
     ) -> Result<Option<InstantExecution>> {
-        let plan = {
-            let memory = self
-                .instant_scroll
+        let lock = || {
+            self.instant_scroll
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            match_instant_command(phrase, &memory, platform, now)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
         };
-        let Some(plan) = plan else {
+        let Some(plan) = ({ match_instant_command(phrase, &lock(), platform, now) }) else {
             return Ok(None);
         };
-
         let caller = caller.into();
         let needs_active_window = plan
             .actions
@@ -572,7 +576,6 @@ impl ComputerGateway {
         } else {
             None
         };
-
         let mut results = Vec::with_capacity(plan.actions.len());
         for mut action in plan.actions.clone() {
             if let Some((ref app_id, window_id)) = active_target {
@@ -580,15 +583,9 @@ impl ComputerGateway {
             }
             results.push(self.act(caller, action).await?);
         }
-
         if let Some((direction, delta_y)) = plan.scroll_update {
-            let mut memory = self
-                .instant_scroll
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            memory.record(direction, delta_y, now);
+            lock().record(direction, delta_y, now);
         }
-
         Ok(Some(InstantExecution { plan, results }))
     }
 }

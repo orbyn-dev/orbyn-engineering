@@ -284,8 +284,84 @@ fn resolves_fuzzy_labels_and_never_matches_secure_values() {
     let partial = resolve_in_ax_tree(&snap, "Serch button").expect("fuzzy Search");
     assert_eq!(partial.element_id.as_deref(), Some("btn-search"));
 
-    // Secure field's value must never be scored.
+    // Secure fields must be completely excluded even when `is_secure` flag is false or queried by role/title.
     assert!(resolve_in_ax_tree(&snap, "hunter2-secret").is_none());
+    assert!(resolve_in_ax_tree(&snap, "Passphrase field").is_none());
+
+    let unflagged_secure = elem(
+        "pw-unflagged",
+        "AXSecureTextField",
+        Some("Passphrase"),
+        None,
+        NormalizedRect::new(100.0, 100.0, 200.0, 36.0),
+    );
+    let snap_fields = snapshot(vec![
+        elem(
+            "field-1",
+            "AXTextField",
+            Some("Email"),
+            None,
+            NormalizedRect::new(100.0, 50.0, 200.0, 36.0),
+        ),
+        unflagged_secure,
+        elem(
+            "field-2",
+            "AXTextField",
+            Some("Username"),
+            None,
+            NormalizedRect::new(100.0, 200.0, 200.0, 36.0),
+        ),
+    ]);
+    assert!(resolve_in_ax_tree(&snap_fields, "Passphrase field").is_none());
+    let second_field =
+        resolve_in_ax_tree(&snap_fields, "second field").expect("second non-secure field");
+    assert_eq!(second_field.element_id.as_deref(), Some("field-2"));
+}
+
+#[test]
+fn rejects_non_finite_offscreen_bounds_and_single_char_false_matches() {
+    let snap = snapshot(vec![
+        elem(
+            "btn-nan",
+            "AXButton",
+            Some("Save"),
+            None,
+            NormalizedRect::new(f64::NAN, 100.0, 80.0, 30.0),
+        ),
+        elem(
+            "btn-inf",
+            "AXButton",
+            Some("Save"),
+            None,
+            NormalizedRect::new(100.0, 100.0, f64::INFINITY, 30.0),
+        ),
+        elem(
+            "btn-offscreen-left",
+            "AXButton",
+            Some("Save"),
+            None,
+            NormalizedRect::new(-200.0, 100.0, 50.0, 30.0),
+        ),
+        elem(
+            "btn-offscreen-right",
+            "AXButton",
+            Some("Save"),
+            None,
+            NormalizedRect::new(1200.0, 100.0, 50.0, 30.0),
+        ),
+        elem(
+            "btn-single-s",
+            "AXButton",
+            Some("S"),
+            None,
+            NormalizedRect::new(100.0, 100.0, 40.0, 40.0),
+        ),
+    ]);
+
+    assert!(resolve_in_ax_tree(&snap, "Save button").is_none());
+    assert!(resolve_in_ax_tree(&snap, "Settings button").is_none());
+    let exact_s = resolve_in_ax_tree(&snap, "S button").expect("exact S still matches");
+    assert_eq!(exact_s.element_id.as_deref(), Some("btn-single-s"));
 }
 
 #[tokio::test]

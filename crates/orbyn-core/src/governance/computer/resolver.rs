@@ -10,6 +10,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use orbyn_computer::normalize::is_secure_role;
 use orbyn_computer::{AxElement, AxTreeSnapshot, DesktopDriver, NormalizedRect, ObserveOptions};
 use serde::{Deserialize, Serialize};
 
@@ -217,78 +218,64 @@ pub fn parse_semantic_target(raw: &str) -> Option<ParsedTarget> {
     })
 }
 
+fn is_secure_element(el: &AxElement) -> bool {
+    el.is_secure || is_secure_role(&el.role) || el.subrole.as_deref().is_some_and(is_secure_role)
+}
+
+fn is_visible_bounds(b: NormalizedRect) -> bool {
+    b.x.is_finite()
+        && b.y.is_finite()
+        && b.width.is_finite()
+        && b.height.is_finite()
+        && b.width > 0.0
+        && b.height > 0.0
+        && (b.x + b.width).min(1000.0) > b.x.max(0.0)
+        && (b.y + b.height).min(1000.0) > b.y.max(0.0)
+}
+
+const BUTTON_ROLES: &str = "axbutton button axpopupbutton axmenubutton splitbutton";
+const FIELD_ROLES: &str = "axtextfield axtextarea axsearchfield axcombobox edit document combobox textfield textarea searchfield input";
+const LINK_ROLES: &str = "axlink hyperlink link";
+const TAB_ROLES: &str = "axtab tabitem tab";
+const MENU_ROLES: &str = "axmenu axmenuitem axmenubaritem axpopupbutton menu menuitem";
+const CHECKBOX_ROLES: &str = "axcheckbox checkbox axradiobutton radiobutton axswitch switch";
+const ITEM_ROLES: &str = "axlink hyperlink axrow axcell axmenuitem axbutton button menuitem listitem dataitem treeitem axgroup";
+
+fn has_role(roles: &str, role: &str) -> bool {
+    roles.split(' ').any(|entry| entry == role)
+}
+
 fn role_matches(el: &AxElement, target_role: TargetRole) -> bool {
     let role = el.role.to_ascii_lowercase();
+    let r = role.as_str();
     let subrole = el
         .subrole
         .as_deref()
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     match target_role {
-        TargetRole::Button => matches!(
-            role.as_str(),
-            "axbutton" | "button" | "axpopupbutton" | "axmenubutton" | "splitbutton"
-        ),
-        TargetRole::Field => {
-            matches!(
-                role.as_str(),
-                "axtextfield"
-                    | "axsecuretextfield"
-                    | "axtextarea"
-                    | "axsearchfield"
-                    | "axcombobox"
-                    | "edit"
-                    | "document"
-                    | "combobox"
-                    | "textfield"
-                    | "textarea"
-                    | "searchfield"
-                    | "input"
-            ) || subrole == "axsearchfield"
-        }
-        TargetRole::Link => matches!(role.as_str(), "axlink" | "hyperlink" | "link"),
+        TargetRole::Button => has_role(BUTTON_ROLES, r),
+        TargetRole::Field => has_role(FIELD_ROLES, r) || subrole == "axsearchfield",
+        TargetRole::Link => has_role(LINK_ROLES, r),
         TargetRole::Tab => {
-            matches!(role.as_str(), "axtab" | "tabitem" | "tab")
-                || (role == "axradiobutton" && subrole == "axtabbutton")
+            has_role(TAB_ROLES, r) || (r == "axradiobutton" && subrole == "axtabbutton")
         }
-        TargetRole::Menu => matches!(
-            role.as_str(),
-            "axmenu" | "axmenuitem" | "axmenubaritem" | "axpopupbutton" | "menu" | "menuitem"
-        ),
-        TargetRole::Checkbox => matches!(
-            role.as_str(),
-            "axcheckbox" | "checkbox" | "axradiobutton" | "radiobutton" | "axswitch" | "switch"
-        ),
-        TargetRole::Item => matches!(
-            role.as_str(),
-            "axlink"
-                | "hyperlink"
-                | "axrow"
-                | "axcell"
-                | "axmenuitem"
-                | "axbutton"
-                | "button"
-                | "menuitem"
-                | "listitem"
-                | "dataitem"
-                | "treeitem"
-                | "axgroup"
-        ),
+        TargetRole::Menu => has_role(MENU_ROLES, r),
+        TargetRole::Checkbox => has_role(CHECKBOX_ROLES, r),
+        TargetRole::Item => has_role(ITEM_ROLES, r),
     }
 }
 
 fn is_interactive(el: &AxElement) -> bool {
-    !el.actions.is_empty()
-        || [
-            TargetRole::Button,
-            TargetRole::Field,
-            TargetRole::Link,
-            TargetRole::Tab,
-            TargetRole::Menu,
-            TargetRole::Checkbox,
-        ]
-        .into_iter()
-        .any(|role| role_matches(el, role))
+    const ROLES: &[TargetRole] = &[
+        TargetRole::Button,
+        TargetRole::Field,
+        TargetRole::Link,
+        TargetRole::Tab,
+        TargetRole::Menu,
+        TargetRole::Checkbox,
+    ];
+    !el.actions.is_empty() || ROLES.iter().any(|&role| role_matches(el, role))
 }
 
 fn levenshtein_distance(a: &str, b: &str) -> usize {
@@ -317,14 +304,21 @@ fn token_similarity(query: &str, candidate: &str) -> f32 {
     if query == candidate {
         return 1.0;
     }
-    if query.len() >= 3 && (candidate.starts_with(query) || query.starts_with(candidate)) {
+    if query.len() >= 3
+        && candidate.len() >= 3
+        && (candidate.starts_with(query) || query.starts_with(candidate))
+    {
         return 0.85;
     }
-    if query.len() >= 4 && (candidate.contains(query) || query.contains(candidate)) {
+    if query.len() >= 4
+        && candidate.len() >= 4
+        && (candidate.contains(query) || query.contains(candidate))
+    {
         return 0.72;
     }
     let max_len = query.len().max(candidate.len());
-    if max_len >= 4 {
+    let min_len = query.len().min(candidate.len());
+    if max_len >= 4 && min_len >= 3 {
         let dist = levenshtein_distance(query, candidate);
         let max_dist = if max_len >= 7 { 2 } else { 1 };
         if dist <= max_dist {
@@ -344,11 +338,13 @@ fn score_text_against_tokens(field: &str, query_tokens: &[String]) -> f32 {
     if field_joined == query_joined {
         return 1.0;
     }
-    if field_joined.starts_with(&query_joined) {
-        return 0.90;
-    }
-    if field_joined.contains(&query_joined) {
-        return 0.82;
+    if query_joined.len() >= 3 && field_joined.len() >= 3 {
+        if field_joined.starts_with(&query_joined) {
+            return 0.90;
+        }
+        if field_joined.contains(&query_joined) {
+            return 0.82;
+        }
     }
     let total: f32 = query_tokens
         .iter()
@@ -375,7 +371,7 @@ fn element_text_score(el: &AxElement, query_tokens: &[String]) -> f32 {
     if let Some(ref label) = el.label {
         best = best.max(score_text_against_tokens(label, query_tokens));
     }
-    if !el.is_secure
+    if !is_secure_element(el)
         && let Some(ref value) = el.value
     {
         best = best.max(score_text_against_tokens(value, query_tokens) * 0.92);
@@ -411,10 +407,10 @@ fn collect_candidates<'a>(
 ) -> Vec<ScoredCandidate<'a>> {
     let mut out = Vec::new();
     for el in elements {
-        let Some(bounds) = el
-            .bounds
-            .filter(|b| el.enabled && b.width > 0.0 && b.height > 0.0)
-        else {
+        if !el.enabled || is_secure_element(el) {
+            continue;
+        }
+        let Some(bounds) = el.bounds.filter(|&b| is_visible_bounds(b)) else {
             continue;
         };
         let score = if query_tokens.is_empty() {
@@ -458,7 +454,7 @@ fn to_resolved_target(
         .title
         .clone()
         .or_else(|| el.label.clone())
-        .or_else(|| (!el.is_secure).then(|| el.value.clone()).flatten());
+        .or_else(|| (!is_secure_element(el)).then(|| el.value.clone()).flatten());
     ResolvedUiTarget {
         window_id: snapshot.window_id,
         snapshot_id: Some(snapshot.snapshot_id.clone()),

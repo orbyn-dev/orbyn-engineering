@@ -46,6 +46,7 @@ pub struct ResolvedTarget {
     pub bundle_id: Option<String>,
     pub app_name: Option<String>,
     pub window_title: Option<String>,
+    pub window_id: Option<u64>,
 }
 
 /// A concrete action after its target is known.
@@ -217,8 +218,9 @@ impl ComputerGateway {
                 .ok_or_else(|| CoreError::Internal("Computer action cancelled.".into()))
         };
         check_cancel()?;
-        let resolved = self.backend.resolve(&action).await?;
+        let mut resolved = self.backend.resolve(&action).await?;
         let resolved_target = self.backend.resolve_target(&action).await?;
+        desktop::pin_resolved_window_id(&mut resolved, resolved_target.as_ref());
         let initial = policy::check_computer_gate_phase(
             &self.store,
             &caller,
@@ -505,7 +507,8 @@ impl ComputerBackend for LocalBackend {
         if !native::is_native_command(command) {
             return Ok(None);
         }
-        if self.config.desktop_program.is_some() && desktop::is_known(command) {
+        if command != "find" && self.config.desktop_program.is_some() && desktop::is_known(command)
+        {
             return Ok(None);
         }
         native::resolve_target(self.driver.as_ref(), command, &action.target, &action.args).await

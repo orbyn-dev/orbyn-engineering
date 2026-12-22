@@ -376,4 +376,60 @@ async fn computer_find_and_semantic_target_dispatch_for_pointer_and_ax_action() 
             ..
         } if element_id == "btn-submit"
     ));
+
+    // Partial coordinates or invalid pointer kind with `target` are rejected cleanly before grounding.
+    let partial_xy = call_tool(
+        &w,
+        "computer_pointer",
+        json!({
+            "app_id": "com.apple.Safari",
+            "window_id": 42,
+            "kind": "click",
+            "x": 100.0,
+            "target": "Submit button"
+        }),
+    )
+    .await;
+    assert_eq!(partial_xy["result"]["isError"], true, "{partial_xy}");
+
+    let bad_kind = call_tool(
+        &w,
+        "computer_pointer",
+        json!({
+            "app_id": "com.apple.Safari",
+            "window_id": 42,
+            "kind": "warp",
+            "target": "Submit button"
+        }),
+    )
+    .await;
+    assert_eq!(bad_kind["result"]["isError"], true, "{bad_kind}");
+
+    // Windowless `computer_find` is blocked by Layer 3 when foreground app is protected.
+    {
+        let handle = w.driver.state_handle();
+        let mut st = handle.lock().unwrap();
+        for app in &mut st.apps {
+            app.is_active = false;
+        }
+        st.apps.push(orbyn_computer::NativeApp {
+            id: "com.1password.1password".into(),
+            name: "1Password".into(),
+            pid: 9999,
+            bundle_id: Some("com.1password.1password".into()),
+            icon_png: None,
+            is_active: true,
+        });
+        st.windows.push(orbyn_computer::NativeWindow {
+            id: 99,
+            app_id: "com.1password.1password".into(),
+            pid: 9999,
+            title: "1Password".into(),
+            bounds: Rect::new(0.0, 0.0, 800.0, 600.0),
+            is_focused: true,
+            is_minimized: false,
+        });
+    }
+    let blocked_find = call_tool(&w, "computer_find", json!({ "target": "Unlock button" })).await;
+    assert_eq!(blocked_find["result"]["isError"], true, "{blocked_find}");
 }
