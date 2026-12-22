@@ -129,10 +129,9 @@ describe("BotSessionPanel execution view", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(10);
     expect(within(list).getAllByRole("listitem")[0]).toHaveTextContent("Read the dialog code and keyboard fixture");
 
-    // Worker-session statistics live in Details, not in a second footer block.
-    expect(await screen.findByText("Context 51%")).toBeVisible();
+    // Worker-session statistics and Explain execution live in Details, not in always-on bars.
     await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
-    expect(screen.getByRole("progressbar", { name: "Context usage" })).toHaveAttribute("aria-valuenow", "51");
+    expect(await screen.findByRole("progressbar", { name: "Context usage" })).toHaveAttribute("aria-valuenow", "51");
     expect(screen.queryByText("Context 51%")).toBeNull();
     expect(screen.queryByText(/Context occupancy|Not reported yet/)).toBeNull();
     expect(screen.getByText("Cumulative 5,800,000 tokens")).toBeInTheDocument();

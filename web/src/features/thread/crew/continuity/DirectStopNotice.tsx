@@ -71,20 +71,28 @@ export function DirectStopNotice({
       className="cng-stopnote"
       role="status"
       aria-label="Stopped bot"
+      data-run-state={label.tone === "danger" ? "failed-changes-kept" : "stopped-changes-kept"}
       data-stop-label={label.code ?? (label.liveHumanStop ? "stopped_by_you" : "stopped")}
       data-stop-caveat={caveat ? "true" : "false"}
     >
-      <strong>{heading}</strong>
-      <p>
-        <b>Stop label:</b> {label.label}
-        {caveat ? <small> ({caveat})</small> : null}
-      </p>
-      <p>{stopBody}</p>
-      <p>{policyLine}</p>
-      <p className="cng-stopnote-readings">
-        Last activity {lastActivity} · Context {context} · Cumulative usage {tokens}
-      </p>
-      <p className="cng-stopnote-muted">Worker-session readings; never parent or attempt totals. Replacement attempts are never used automatically.</p>
+      <details className="cng-stopnote-details">
+        <summary className="cng-stopnote-summary">
+          <strong>{heading}</strong>
+          <span className="cng-stopnote-toggle">Details</span>
+        </summary>
+        <div className="cng-stopnote-body">
+          <p>
+            <b>Stop label:</b> {label.label}
+            {caveat ? <small> ({caveat})</small> : null}
+          </p>
+          <p>{stopBody}</p>
+          <p>{policyLine}</p>
+          <p className="cng-stopnote-readings">
+            Last activity {lastActivity} · Context {context} · Cumulative usage {tokens}
+          </p>
+          <p className="cng-stopnote-muted">Worker-session readings; never parent or attempt totals. Replacement attempts are never used automatically.</p>
+        </div>
+      </details>
     </section>
   );
 }

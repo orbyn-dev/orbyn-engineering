@@ -134,12 +134,13 @@ describe("Quote to {bot} in a direct bot pane", () => {
     useUi.setState({ panelOpen: true, panelTab: "bot:U2", drafts: { "thread-main": "Chief draft stays" } });
     render(<BotSessionPanel bot={makeBot("executing")} threadId="thread-main" projectId="proj-1" />);
     emitReply();
-    const quoteButton = await screen.findByRole("button", { name: "Quote to U2" });
-    expect(quoteButton).toBeVisible();
-    expect(screen.getByRole("button", { name: "Quote to Chief" })).toBeVisible();
     // The existing direct draft is shown word for word and the composer is focused only after the quote click.
     await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("Existing typed text stays"));
     expect(screen.getByRole("textbox")).not.toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    const quoteButton = await screen.findByRole("menuitem", { name: "Quote to U2" });
+    expect(quoteButton).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "Quote to Chief" })).toBeVisible();
     await user.click(quoteButton);
 
     const quote = getDirectQuote(quoteKey);
@@ -173,10 +174,11 @@ describe("Quote to {bot} in a direct bot pane", () => {
     setDirectDraft(draftKey, "Existing typed text stays");
     render(<BotSessionPanel bot={makeBot("retired")} threadId="thread-main" projectId="proj-1" />);
     emitReply();
-    const quoteButton = await screen.findByRole("button", { name: "Quote to U2" });
     // A retired session has no direct composer; its read-only state is already honest.
     expect(screen.getByText(/Retired · read-only/)).toBeVisible();
     expect(screen.queryByRole("textbox")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    const quoteButton = await screen.findByRole("menuitem", { name: "Quote to U2" });
     await user.click(quoteButton);
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent(

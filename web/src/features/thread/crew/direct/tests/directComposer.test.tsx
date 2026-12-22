@@ -153,13 +153,12 @@ describe("DirectComposer", () => {
     const { user, onSent } = setup();
     expect(screen.getByRole("radio", { name: "Message U2 directly" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("radio", { name: "Ask Chief about U2" })).toHaveAttribute("aria-checked", "false");
-    expect(screen.getByText("The Chief won’t take a turn.")).toBeInTheDocument();
+    expect(screen.queryByText("The Chief won’t take a turn.")).toBeNull();
     expect(screen.queryByText(/Files stay with this draft/)).toBeNull();
     expect(textbox()).toHaveAccessibleName("Message U2");
     await user.type(textbox(), "hello U2");
 
     await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
-    expect(screen.getByText("Enter adds this to your Chief draft with a reference to U2. Review it before sending.")).toBeInTheDocument();
     expect(screen.queryByText("The Chief won’t take a turn.")).toBeNull();
     expect(screen.queryByText("Your message starts a new session.")).toBeNull();
     expect(textbox()).toHaveAccessibleName("Ask Chief about U2");
@@ -233,7 +232,7 @@ describe("DirectComposer", () => {
     const { user, onStop } = setup({ botState: "executing", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
     expect(screen.getByRole("button", { name: "Steer U2" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Queue for U2" })).toBeInTheDocument();
-    expect(screen.getByText("Press Enter to steer U2.")).toBeInTheDocument();
+    expect(screen.queryByText("Press Enter to steer U2.")).toBeNull();
     await user.type(textbox(), "keep Escape returning focus");
     expect(screen.getByRole("button", { name: "Steer U2" })).toBeEnabled();
     await user.keyboard("{Enter}");

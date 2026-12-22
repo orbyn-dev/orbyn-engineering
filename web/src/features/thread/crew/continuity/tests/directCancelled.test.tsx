@@ -19,13 +19,21 @@ const worker = {
 };
 afterEach(() => clearLiveHumanStopsForTest());
 describe("Order 5 S2 direct stopped labels", () => {
-  it("shows the live human-stop label with the reload caveat, policy and worker readings", () => {
+  it("shows the live human-stop label with the reload caveat, policy and worker readings inside collapsible Details", () => {
     markLiveHumanStop("t1", "u2");
-    render(<DirectStopNotice threadId="t1" botId="u2" statusLabel="Retired" policy={continuous()} worker={worker} contextPercent={51} />);
+    const { container } = render(<DirectStopNotice threadId="t1" botId="u2" statusLabel="Retired" policy={continuous()} worker={worker} contextPercent={51} />);
     const note = screen.getByRole("status", { name: "Stopped bot" });
+    expect(note).toHaveAttribute("data-run-state", "stopped-changes-kept");
     expect(note).toHaveAttribute("data-stop-label", "stopped_by_you");
     expect(note).toHaveAttribute("data-stop-caveat", "true");
     expect(note).toHaveTextContent("Stopped · Changes kept");
+    const details = container.querySelector("details.cng-stopnote-details") as HTMLDetailsElement | null;
+    expect(details).not.toBeNull();
+    expect(details?.open).toBe(false);
+    expect(auditA11y(container)).toEqual([]);
+    fireEvent.click(screen.getByText("Details"));
+    expect(details?.open).toBe(true);
+    expect(auditA11y(container)).toEqual([]);
     expect(note).toHaveTextContent("Stop label: Stopped · Stopped by you");
     expect(note).toHaveTextContent("shown during the live session; after reload, a generic Stopped label is shown unless a specific stop cause was saved");
     expect(note).not.toHaveTextContent(/live copy|closed cause|bare Stopped/);

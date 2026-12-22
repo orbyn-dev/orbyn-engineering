@@ -77,13 +77,19 @@ describe("Interactive BotSessionPanel", () => {
 
     const panel = screen.getByRole("region", { name: "Builder bot session" });
     expect(container.querySelector(".crew-drawer-scrim")).toBeNull();
-    expect(within(panel).getByRole("radio", { name: "Message Builder directly" })).toHaveAttribute("aria-checked", "true"); expect(within(panel).getByRole("radio", { name: "Ask Chief about Builder" })).toHaveAttribute("aria-checked", "false");
-    expect(within(panel).getByRole("textbox", { name: "Message Builder" })).toBeInTheDocument(); expect(within(panel).getByRole("button", {name: "Ask Chief of Staff"})).toBeDisabled();
+    expect(within(panel).getByRole("radio", { name: "Message Builder directly" })).toHaveAttribute("aria-checked", "true");
+    expect(within(panel).getByRole("radio", { name: "Ask Chief about Builder" })).toHaveAttribute("aria-checked", "false");
+    expect(within(panel).getByRole("textbox", { name: "Message Builder" })).toBeInTheDocument();
     expect(within(panel).queryByRole("button", { name: "Close drawer" })).toBeNull();
+    expect(container.querySelector(".crew-dstrip")).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /Explain execution/ })).toBeNull();
+
+    await user.click(within(panel).getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: "Ask Chief of Staff" })).toBeDisabled();
+    await user.keyboard("{Escape}");
 
     const infoBtn = within(panel).getByRole("button", { name: "Toggle session details" });
     expect(infoBtn).toHaveAttribute("aria-expanded", "false");
-    expect(within(panel).getByText("Context 55%")).toBeInTheDocument();
     expect(within(panel).queryByRole("progressbar")).toBeNull();
 
     await user.click(infoBtn);
@@ -92,10 +98,12 @@ describe("Interactive BotSessionPanel", () => {
       "aria-valuenow",
       "55",
     );
+    expect(within(panel).getByRole("button", { name: /Explain execution/ })).toBeInTheDocument();
 
     await user.click(infoBtn);
     expect(infoBtn).toHaveAttribute("aria-expanded", "false");
     expect(within(panel).queryByRole("progressbar")).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /Explain execution/ })).toBeNull();
 
     // Stop button is rendered while executing.
     const stopBtn = within(panel).getByRole("button", { name: "Stop Builder" });
@@ -137,12 +145,11 @@ describe("Interactive BotSessionPanel", () => {
     );
 
     const panel = screen.getByRole("region", { name: "Builder bot session" });
-    expect(within(panel).getByText("Waiting to start")).toBeInTheDocument();
     expect(within(panel).queryByText("12%")).toBeNull();
     expect(within(panel).queryByText("42%")).toBeNull();
-    expect(
-      within(panel).getByText("Queued behind 2 tasks."),
-    ).toBeInTheDocument();
+    expect(within(panel).getByText("Queued behind 2 tasks.")).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+    expect(within(panel).getByText("Waiting to start")).toBeInTheDocument();
 
     rerender(
       <BotSessionPanel
@@ -287,6 +294,7 @@ describe("Interactive BotSessionPanel", () => {
     expect(threadSpy).toHaveBeenCalledWith("worker-t-1", expect.any(AbortSignal));
     expect(followSpy).toHaveBeenCalledWith("worker-t-1", expect.any(Object));
 
+    fireEvent.click(screen.getByRole("button", { name: "Toggle session details" }));
     await waitFor(() => {
       expect(screen.getByText("wt/worker-branch")).toBeInTheDocument();
     });
@@ -787,7 +795,7 @@ describe("Interactive BotSessionPanel", () => {
     expect(within(log).getByText("Working…")).toBeInTheDocument();
   });
 
-  it("renders 14px ProviderLogo in .crew-dstrip and expanded .crew-ddetails when roleConfig is present", async () => {
+  it("renders 14px ProviderLogo in expanded .crew-ddetails without an always-on .crew-dstrip", async () => {
     const user = userEvent.setup();
     const prevProjects = crewFeature.useCrewProfiles.getState().projects;
     crewFeature.useCrewProfiles.setState((state) => ({
@@ -820,11 +828,7 @@ describe("Interactive BotSessionPanel", () => {
         />,
       );
 
-      const stripLogo = container.querySelector(".crew-dstrip .crew-dstrip-model svg.provider-logo");
-      expect(stripLogo).toHaveAttribute("data-provider", "codex");
-      expect(stripLogo).toHaveAttribute("width", "14");
-      expect(stripLogo).toHaveAttribute("height", "14");
-      expect(container.querySelector(".crew-dstrip-model")).toHaveTextContent("gpt-5.2-codex");
+      expect(container.querySelector(".crew-dstrip")).toBeNull();
 
       const panel = screen.getByRole("region", { name: "Builder bot session" });
       await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
@@ -911,10 +915,6 @@ describe("Interactive BotSessionPanel", () => {
         />,
       );
 
-      const stripModel = container.querySelector(".crew-dstrip-model");
-      expect(stripModel?.textContent).toBe("Default");
-      expect(stripModel?.textContent).not.toBe("default");
-
       const panel = screen.getByRole("region", { name: "Builder bot session" });
       await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
 
@@ -930,7 +930,6 @@ describe("Interactive BotSessionPanel", () => {
         />,
       );
 
-      expect(container.querySelector(".crew-dstrip-model")?.textContent).toBe("GPT-5.2 Codex");
       expect(container.querySelector(".crew-dmeta-model")?.textContent).toBe("GPT-5.2 Codex · Codex");
     } finally {
       crewFeature.useCrewProfiles.setState({ projects: prevProjects });
@@ -971,17 +970,15 @@ describe("Interactive BotSessionPanel", () => {
         />,
       );
 
-      const stripLogo = container.querySelector(".crew-dstrip .crew-dstrip-model svg.provider-logo");
-      expect(stripLogo).toHaveAttribute("data-provider", "deepseek");
-      expect(stripLogo).toHaveAttribute("width", "14");
-      expect(stripLogo).toHaveAttribute("height", "14");
-      expect(container.querySelector(".crew-dstrip-model")).toHaveTextContent("deepseek-reasoner");
+      expect(container.querySelector(".crew-dstrip")).toBeNull();
 
       const panel = screen.getByRole("region", { name: "Builder bot session" });
       await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
 
       const detailLogo = container.querySelector(".crew-ddetails .crew-dmeta-model svg.provider-logo");
       expect(detailLogo).toHaveAttribute("data-provider", "deepseek");
+      expect(detailLogo).toHaveAttribute("width", "14");
+      expect(detailLogo).toHaveAttribute("height", "14");
       expect(container.querySelector(".crew-dmeta-model")).toHaveTextContent("deepseek-reasoner · DeepSeek");
     } finally {
       crewFeature.useCrewProfiles.setState({ projects: prevProjects });
