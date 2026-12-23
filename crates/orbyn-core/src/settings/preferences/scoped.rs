@@ -111,10 +111,6 @@ pub(super) fn resolved_views_from_file(
                 .and_then(|file| {
                     let contents = file.file.as_ref()?;
                     let value = match definition.key {
-                        "default_thread_env_mode" => contents
-                            .default_thread_env_mode
-                            .as_ref()
-                            .map(|value| json!(value)),
                         "worktree_submodules" => contents
                             .worktree_submodules
                             .as_ref()

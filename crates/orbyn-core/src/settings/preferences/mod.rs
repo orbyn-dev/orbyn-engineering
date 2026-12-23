@@ -98,7 +98,6 @@ const QUIT: &[&str] = &["direct", "hold", "double_press"];
 const NAMING: &[&str] = &["static", "semantic", "custom"];
 const ENV_MODE: &[&str] = &["local", "worktree"];
 const MERGE: &[&str] = &["", "merge", "squash", "rebase"];
-const IDLE: &[&str] = &["on_return", "before_cache_expiry", "never"];
 
 const DEFINITIONS: &[Definition] = defs![
     "response_streaming_mode" Kind::OneOf(STREAMING), "paragraph", false;
@@ -153,7 +152,6 @@ const DEFINITIONS: &[Definition] = defs![
     "review_guide_instructions" Kind::Text, "", true;
     "review_guide_model" Kind::Text, "", true;
     "pull_request_merge_method" Kind::OneOf(MERGE), "", true;
-    "idle_compaction" Kind::OneOf(IDLE), "never", false;
     "snooze_limited_threads" Kind::Bool, false, false;
     "auto_resume_limited_threads" Kind::Bool, false, false;
     "background_activity_profile" Kind::OneOf(BACKGROUND), "balanced", false;
@@ -163,6 +161,7 @@ const DEFINITIONS: &[Definition] = defs![
     "default_theme_set_at" Kind::Number, 0, false;
     "environment_icon" Kind::OneOf(ENVIRONMENT_ICONS), "", false;
     "observability" Kind::Object, {}, false;
+    // Runtime cleanup reads global `storage_cleanup` only; `project: true` preserves legacy project rows & isolation tests.
     "storage_cleanup" Kind::Object, {}, true;
     "worktree_cleanup" Kind::Object, {}, true;
     "favorite_models" Kind::List, [], false;

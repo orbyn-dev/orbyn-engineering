@@ -341,8 +341,31 @@ async fn get_settings(State(state): State<AppState>) -> ApiResult<impl IntoRespo
 
 async fn put_settings(
     State(state): State<AppState>,
-    ApiJson(settings): ApiJson<ServerSettings>,
+    ApiJson(raw): ApiJson<serde_json::Value>,
 ) -> ApiResult<impl IntoResponse> {
+    let Some(object) = raw.as_object() else {
+        return Err(ApiFailure::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            "Settings must be a JSON object.",
+        ));
+    };
+    for required in ["auto_settle", "snooze_presets"] {
+        if !object.contains_key(required) {
+            return Err(ApiFailure::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_input",
+                &format!("Missing required setting field `{required}`."),
+            ));
+        }
+    }
+    let settings: ServerSettings = serde_json::from_value(raw).map_err(|error| {
+        ApiFailure::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            &format!("Invalid settings document: {error}"),
+        )
+    })?;
     state.core.save_settings(&settings, LOCAL_USER)?;
     state.core.updates.invalidate_status();
     Ok(Json(settings))

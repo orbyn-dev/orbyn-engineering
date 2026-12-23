@@ -298,7 +298,7 @@ The other 33 keys are not synced in v1, so 11 + 31 + 33 = 75 (matching the 64 no
 | `remove_agent_credits_on_merge`, `orbyn_coauthor_attribution`, `pull_request_merge_method`, `review_guides_enabled`, `review_guide_model` | Project and forge defaults; held back with project defaults |
 | `project_title_instructions`, `review_guide_instructions`, `source_control_writing_style` | Free-text prompts; wait for the prompts record |
 | `enable_provider_update_checks`, `continue_threads_after_update`, `warm_next_turn`, `preview_profiles` | Per-computer behaviour or local browser data |
-| `idle_compaction`, `snooze_limited_threads`, `auto_resume_limited_threads`, `task_skip_near_limit`, `poll_pull_requests` | Thread and polling behaviour; not requested for v1 |
+| `snooze_limited_threads`, `auto_resume_limited_threads`, `task_skip_near_limit`, `poll_pull_requests` | Thread and polling behaviour; not requested for v1 |
 | `context_recovery_host_trigger` | Opt-in automatic host-triggered compaction; a local project/runtime decision |
 | `provider_account_defaults`, `provider_executable_overrides`, `provider_model_favorites`, `provider_role_defaults` | Service-owned provider defaults, executable overrides and per-account model favourites; local to this device |
 | `crew_digest` | The daily digest's send time; a notification schedule stays on this device |
