@@ -139,7 +139,7 @@ it("keeps an unsupported machine unavailable until an explicit local selection",
   await user.click(screen.getByRole("menuitemradio", { name: "orbyn-engineering-app" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Project scope: orbyn-engineering-app" })).toBeEnabled());
   expect(window.location.hash).not.toContain("machine=");
-  expect(window.location.hash).toContain("#/settings/source-control/branch-prefix?tab=worktrees&project=");
+  expect(window.location.hash).toContain("#/settings/providers/branch-prefix?tab=worktrees&project=");
 });
 
 it("names a physical checkout without marking its whole logical group selected", async () => {
@@ -165,10 +165,10 @@ it("does not label a missing physical checkout as its logical group", async () =
 });
 
 it("shows the scope line on all project-scoped sections so overrides stay switchable", async () => {
-  expect([...SCOPE_LINE_SECTIONS]).toEqual(["providers", "chat", "projects", "source-control"]);
+  expect([...SCOPE_LINE_SECTIONS]).toEqual(["providers"]);
 
   const user = userEvent.setup();
-  window.location.hash = "#/settings/source-control?project=mock%3Ap-app&checkout=p-app";
+  window.location.hash = "#/settings/providers?project=mock%3Ap-app&checkout=p-app";
   render(<HarnessWithSection />);
   expect(await screen.findByRole("button", { name: "Project scope: orbyn-engineering-app" })).toBeEnabled();
   expect(screen.getByText("Applying settings for")).toBeVisible();
@@ -178,7 +178,7 @@ it("shows the scope line on all project-scoped sections so overrides stay switch
   await user.click(screen.getByRole("menuitemradio", { name: "All projects" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Project scope: All projects" })).toBeEnabled());
   expect(screen.getByTestId("query")).toHaveTextContent("{}");
-  expect(window.location.hash).toBe("#/settings/source-control");
+  expect(window.location.hash).toBe("#/settings/providers");
 });
 
 it("global-only sections ignore sticky project selection and treat effective scope as all_projects", async () => {

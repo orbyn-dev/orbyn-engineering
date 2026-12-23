@@ -18,7 +18,7 @@ it("s-search: finds a specific label regardless of word order and excludes deskt
   expect(searchSettings("command line tool", false)).toEqual([]);
   expect(searchSettings("command line tool", true)).toHaveLength(1);
   expect(searchSettings("  ", true)).toEqual([]);
-  expect(searchSettings("context window indicator", false).map((item) => item.section)).toEqual(["chat"]);
+  expect(searchSettings("context window indicator", false).map((item) => item.section)).toEqual(["general"]);
   expect(searchSettings("Accessibility", true, new Set(["cli"]))).toEqual([]);
   expect(searchSettings("Accessibility", true, new Set(["accessibility"]))).toHaveLength(1);
   expect(searchSettings("App updates", true, new Set()).map((item) => item.id)).toEqual(["maintenance-app-update-mode"]);
@@ -52,12 +52,12 @@ it("navigates from an exact result to an asynchronously loaded row", async () =>
   }
   render(<Harness />);
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Branch prefix");
-  await user.click(screen.getByRole("option", { name: "Branch prefix · Git & Pull Requests" }));
+  await user.click(screen.getByRole("option", { name: "Branch prefix · Providers & Models" }));
   const control = await screen.findByRole("textbox", { name: "Branch prefix" });
   await waitFor(() => expect(control.closest(".setting-line")).toHaveFocus());
   await user.clear(screen.getByRole("combobox", { name: "Search settings" }));
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "unmatched setting");
-  expect(screen.getByRole("status")).toHaveTextContent("No settings found");
+  expect(within(screen.getByRole("listbox", { name: "Search results" })).getByRole("status")).toHaveTextContent("No settings found");
 });
 
 it("finds settings using plain-English keywords without adding false matches", () => {
@@ -85,7 +85,7 @@ it("auto-expands the Advanced disclosure in Crew when navigating from search to 
   }
   render(<Harness />);
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Crew turn budget");
-  await user.click(screen.getByRole("option", { name: "Crew turn budget · Crew" }));
+  await user.click(screen.getByRole("option", { name: "Crew turn budget · Crew & Bots" }));
   const row = await waitFor(() => {
     const element = document.getElementById("crew-turn-budget");
     expect(element).not.toBeNull();
@@ -101,14 +101,14 @@ it("auto-expands the Advanced disclosure in Crew when navigating from search to 
 it("matches PR as an initialism, shows the full path and highlights the selected row without editing it", async () => {
   const user = userEvent.setup();
   installMockFetch();
-  window.location.hash = "#/settings/source-control";
-  render(<SettingsPage section="source-control" onClose={() => undefined} />);
+  window.location.hash = "#/settings/providers";
+  render(<SettingsPage section="providers" onClose={() => undefined} />);
   const search = screen.getByRole("combobox", { name: "Search settings" });
   await user.type(search, "PR");
   const results = within(screen.getByLabelText("Search results"));
   expect(results.queryByText("Project grouping")).toBeNull();
-  const link = results.getByRole("option", { name: "Open pull request links here · Git & Pull Requests" });
-  expect(link).toHaveTextContent("Workspace & AI › Git & Pull Requests");
+  const link = results.getByRole("option", { name: "Open pull request links here · Providers & Models" });
+  expect(link).toHaveTextContent("Settings › Providers & Models");
   const row = document.getElementById("source-control-open-pull-request-links-here")!;
   const original = row.querySelector('[aria-checked="true"]');
   await user.click(link);
@@ -120,18 +120,17 @@ it("matches PR as an initialism, shows the full path and highlights the selected
   expect(row).not.toHaveAttribute("data-anchored");
 });
 
-it("finds Keybindings by shortcut and only offers the bot destination when Crew is on", async () => {
+it("finds System & Shortcuts by shortcut and Crew & Bots by bot", async () => {
   const user = userEvent.setup();
   installMockFetch();
-  useConnection.setState({ crewPreview: false });
   render(<SettingsPage section="general" onClose={() => undefined} />);
   const search = screen.getByRole("combobox", { name: "Search settings" });
   await user.type(search, "shortcut");
-  expect(within(screen.getByLabelText("Search results")).getByRole("option", { name: "Keybindings" })).toBeVisible();
+  expect(within(screen.getByLabelText("Search results")).getByRole("option", { name: "System & Shortcuts" })).toBeVisible();
   await user.keyboard("{Escape}");
   expect(search).toHaveValue("");
   await user.type(search, "bot");
-  expect(within(screen.getByLabelText("Search results")).queryByRole("option", { name: "Crew" })).toBeNull();
+  expect(within(screen.getByLabelText("Search results")).getByRole("option", { name: "Crew & Bots" })).toBeVisible();
 });
 
 it("indexes Crew rows including Free disk space Crew needs under crew and keeps the turn budget in General", () => {
@@ -156,10 +155,9 @@ it("indexes Crew rows including Free disk space Crew needs under crew and keeps 
   expect(searchSettings("Free disk space Crew needs", false).map(item => item.section)).toEqual(["crew"]);
 });
 
-it("hides Crew settings search results in SettingsPage while Crew Preview is off", async () => {
+it("keeps Crew settings searchable in SettingsPage across the 7-tab navigation", async () => {
   const user = userEvent.setup();
   installMockFetch();
-  useConnection.setState({ crewPreview: false });
   window.location.hash = "#/settings/general";
   function Harness() {
     const route = useRoute();
@@ -167,10 +165,7 @@ it("hides Crew settings search results in SettingsPage while Crew Preview is off
   }
   render(<Harness />);
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Max parallel bots");
-  expect(screen.getByRole("status")).toHaveTextContent("No settings found");
-  await user.clear(screen.getByRole("combobox", { name: "Search settings" }));
-  await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Crew turn budget");
-  expect(screen.getByRole("status")).toHaveTextContent("No settings found");
+  expect(screen.getByRole("option", { name: "Max parallel bots · Crew & Bots" })).toBeVisible();
 });
 
 it("indexes the missing settings keywords and drops the removed idle-compaction row", () => {
@@ -231,7 +226,7 @@ it("opens Settings → Crew and auto-expands CrewAdvancedGroup when picking an A
   }
   render(<Harness />);
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Max parallel bots");
-  await user.click(screen.getByRole("option", { name: "Max parallel bots · Crew" }));
+  await user.click(screen.getByRole("option", { name: "Max parallel bots · Crew & Bots" }));
   const row = await waitFor(() => {
     const element = document.getElementById("crew-max-parallel-bots");
     expect(element).not.toBeNull();
@@ -245,10 +240,10 @@ it("opens Settings → Crew and auto-expands CrewAdvancedGroup when picking an A
 });
 
 it.each([
-  ["Poll pull requests", "Poll pull requests in the background · Git & Pull Requests", "source-control-poll-pull-requests"],
+  ["Poll pull requests", "Poll pull requests in the background · Providers & Models", "source-control-poll-pull-requests"],
   ["Prefer saved logins", "Prefer saved logins · Providers & Models", "providers-prefer-saved-login"],
-  ["Device notifications", "Device notifications · Crew", "crew-device-notifications"],
-  ["Delete settled worktrees", "Delete settled worktrees · Git & Pull Requests", "source-control-delete-settled-worktrees"],
+  ["Device notifications", "Device notifications · Crew & Bots", "crew-device-notifications"],
+  ["Delete settled worktrees", "Delete settled worktrees · Providers & Models", "source-control-delete-settled-worktrees"],
 ])("search result for %s lands on its row anchor", async (query, linkName, id) => {
   const user = userEvent.setup();
   installMockFetch();
@@ -275,27 +270,21 @@ it.each([
   if (toggle) expect(toggle).toHaveAttribute("aria-expanded", "true");
 });
 
-it("offers agent and bot aliases only while Crew is available", async () => {
+it("offers agent and bot aliases for Crew & Bots", async () => {
   const user = userEvent.setup();
   installMockFetch();
-  useConnection.setState({ crewPreview: true });
   await useWorkspace.getState().refreshEngines();
   window.location.hash = "#/settings/general";
-  const view = render(<SettingsPage section="general" onClose={() => undefined} />);
+  render(<SettingsPage section="general" onClose={() => undefined} />);
   const search = screen.getByRole("combobox", { name: "Search settings" });
   for (const term of ["agent", "agents", "bots"]) {
     await user.clear(search);
     await user.type(search, term);
-    expect(within(screen.getByLabelText("Search results")).getByRole("option", { name: "Crew" })).toBeVisible();
+    expect(within(screen.getByLabelText("Search results")).getByRole("option", { name: "Crew & Bots" })).toBeVisible();
   }
   await user.clear(search);
   await user.type(search, "agent animations");
-  expect(screen.getByRole("option", { name: "Bot face animations · Crew" })).toHaveAttribute("href", "#/settings/crew");
-  view.unmount();
-  useConnection.setState({ crewPreview: false });
-  render(<SettingsPage section="general" onClose={() => undefined} />);
-  await user.type(screen.getByRole("combobox", { name: "Search settings" }), "agents");
-  expect(within(screen.getByLabelText("Search results")).queryByRole("option", { name: "Crew" })).toBeNull();
+  expect(screen.getByRole("option", { name: "Bot face animations · Crew & Bots" })).toHaveAttribute("href", "#/settings/crew");
 });
 
 it("keeps Crew usable while explaining an unknown nested path", async () => {
@@ -304,7 +293,7 @@ it("keeps Crew usable while explaining an unknown nested path", async () => {
   window.location.hash = "#/settings/crew/retired-view";
   render(<SettingsPage section="crew" onClose={() => undefined} />);
   expect(await screen.findByText(/This Crew page is unavailable/)).toBeVisible();
-  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Crew");
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Crew & Bots");
 });
 
 it.each([
@@ -333,7 +322,7 @@ it("focuses top-level Contrast and auto-expands Fonts & code size when navigatin
   }
   render(<Harness />);
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Contrast");
-  await user.click(screen.getByRole("option", { name: "Contrast · Appearance" }));
+  await user.click(screen.getByRole("option", { name: "Contrast · General" }));
   const contrastRow = await waitFor(() => {
     const element = document.getElementById("appearance-contrast");
     expect(element).not.toBeNull();
@@ -342,7 +331,7 @@ it("focuses top-level Contrast and auto-expands Fonts & code size when navigatin
   await waitFor(() => expect(contrastRow).toHaveFocus());
 
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Interface font");
-  await user.click(screen.getByRole("option", { name: "Interface font · Appearance" }));
+  await user.click(screen.getByRole("option", { name: "Interface font · General" }));
   const fontRow = await waitFor(() => {
     const element = document.getElementById("appearance-interface-font");
     expect(element).not.toBeNull();
@@ -365,7 +354,7 @@ it("auto-expands Advanced in Chat & Threads when navigating from search to Recov
   }
   render(<Harness />);
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Recover context automatically");
-  await user.click(screen.getByRole("option", { name: "Recover context automatically · Chat & Threads" }));
+  await user.click(screen.getByRole("option", { name: "Recover context automatically · General" }));
   const row = await waitFor(() => {
     const element = document.getElementById("chat-recover-context");
     expect(element).not.toBeNull();
@@ -388,7 +377,7 @@ it("auto-expands Automatic worktree cleanup and switches to Worktrees tab when n
   }
   render(<Harness />);
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Automatic worktree cleanup");
-  await user.click(screen.getByRole("option", { name: "Automatic worktree cleanup · Git & Pull Requests" }));
+  await user.click(screen.getByRole("option", { name: "Automatic worktree cleanup · Providers & Models" }));
   const target = await waitFor(() => {
     const element = document.getElementById("source-control-automatic-worktree-cleanup");
     expect(element).not.toBeNull();
@@ -449,7 +438,7 @@ it("resolves renamed section aliases and updated General/Projects/Keybindings se
   const search = screen.getByRole("combobox", { name: "Search settings" });
 
   await user.type(search, "secrets");
-  expect(within(screen.getByRole("listbox", { name: "Search results" })).getByRole("option", { name: "Privacy & Redaction" })).toHaveAttribute("href", "#/settings/secrets");
+  expect(within(screen.getByRole("listbox", { name: "Search results" })).getByRole("option", { name: "Vault" })).toHaveAttribute("href", "#/settings/secrets");
 
   await user.clear(search);
   await user.type(search, "engines");

@@ -1,11 +1,7 @@
-import { act, render, screen, within, waitFor } from "@testing-library/react";
+import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AccountView } from "../../generated/AccountView";
-import { writeKept } from "../../lib/keptData";
-import { useConnection } from "../../product/state/connection";
 import { installMockFetch } from "../../test-support";
-import { holdFetch } from "../../wire.test-support";
 import { SettingsPage } from "./SettingsPage";
 
 beforeEach(() => {
@@ -13,22 +9,15 @@ beforeEach(() => {
   window.location.hash = "";
 });
 
-const flushMicrotasks = async () => {
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
-};
-
 const crumbs = () => screen.getByRole("navigation", { name: "Breadcrumb" });
 
 describe("the Settings breadcrumb (K55)", () => {
   it("omits the breadcrumb on a top-level page and keeps the section navigation landmark", async () => {
     render(<SettingsPage section="chat" onClose={() => undefined} />);
-    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("Chat & Threads");
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("General");
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
-    // The section list keeps its own landmark and its own current page.
     expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Chat & Threads" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
   });
 
   it("is a reachable link by keyboard on a sub-page and goes to the first page", async () => {
@@ -45,16 +34,16 @@ describe("the Settings breadcrumb (K55)", () => {
     render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Breadcrumb" });
     expect(within(nav).getByRole("link", { name: "Settings" })).toBeVisible();
-    expect(within(nav).getByRole("link", { name: "Appearance" })).toHaveAttribute("href", "#/settings/appearance");
+    expect(within(nav).getByRole("link", { name: "General" })).toHaveAttribute("href", "#/settings/general");
     expect(within(nav).getByText("Theme editor")).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("link", { name: /^Back to/ })).toBeNull();
   });
 
-  it("leaves a sub-page through the breadcrumb link back to Appearance", async () => {
+  it("leaves a sub-page through the breadcrumb link back to General", async () => {
     const user = userEvent.setup();
     render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
-    await user.click(within(crumbs()).getByRole("link", { name: "Appearance" }));
-    expect(window.location.hash).toBe("#/settings/appearance");
+    await user.click(within(crumbs()).getByRole("link", { name: "General" }));
+    expect(window.location.hash).toBe("#/settings/general");
   });
 
   it("swaps the breadcrumb for a back link on a sub-page at <= 640 px, and keeps the full breadcrumb at >= 641 px", async () => {
@@ -72,8 +61,8 @@ describe("the Settings breadcrumb (K55)", () => {
       for (const width of [375, 599, 640]) {
         observeWidth(width);
         const { unmount } = render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
-        const back = await screen.findByRole("link", { name: "Back to Appearance" });
-        expect(back).toHaveAttribute("href", "#/settings/appearance");
+        const back = await screen.findByRole("link", { name: "Back to General" });
+        expect(back).toHaveAttribute("href", "#/settings/general");
         expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
         unmount();
       }
@@ -82,7 +71,7 @@ describe("the Settings breadcrumb (K55)", () => {
         const { unmount } = render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
         const nav = await screen.findByRole("navigation", { name: "Breadcrumb" });
         expect(within(nav).getByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings/general");
-        expect(within(nav).getByRole("link", { name: "Appearance" })).toHaveAttribute("href", "#/settings/appearance");
+        expect(within(nav).getByRole("link", { name: "General" })).toHaveAttribute("href", "#/settings/general");
         expect(within(nav).getByText("Theme editor")).toHaveAttribute("aria-current", "page");
         expect(screen.queryByRole("link", { name: /^Back to/ })).toBeNull();
         unmount();
@@ -126,137 +115,21 @@ describe("an address Settings does not have (K55)", () => {
   });
 });
 
-describe("an address naming a page that is off on this device (pb-k55-gated)", () => {
-  it("opens General with a note that says the page is off, not that it does not exist", async () => {
-    render(<SettingsPage section="crew" onClose={() => undefined} />);
-    const note = await screen.findByRole("status");
-    expect(note).toHaveTextContent("That page is off on this device: “Crew”. Showing General instead.");
-    expect(screen.queryByText(/There is no setting called/)).toBeNull();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("General");
-    expect(screen.queryByRole("link", { name: "Crew" })).toBeNull();
-  });
+describe("consolidated Crew & System pages render directly without legacy gate notes", () => {
+  it("opens Crew & Bots directly and maps legacy account links to System & Shortcuts", async () => {
+    const { unmount } = render(<SettingsPage section="crew" onClose={() => undefined} />);
+    expect(await screen.findByRole("link", { name: "Crew & Bots" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByText(/off on this device/)).toBeNull();
+    unmount();
 
-  it("says the same for Account while sign-in is off, and Dismiss only closes the note", async () => {
-    const user = userEvent.setup();
-    installMockFetch();
-    // The note waits for this mount own read, so the read has to answer before it may draw.
-    const account = holdFetch("GET", "/api/account");
     render(<SettingsPage section="account" onClose={() => undefined} />);
-    await waitFor(() => expect(account.signals.length).toBeGreaterThan(0));
-    await act(async () => {
-      account.release();
-      await flushMicrotasks();
-    });
-    expect(await screen.findByRole("status")).toHaveTextContent("That page is off on this device: “Account & Sync”.");
-    await user.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(screen.queryByText(/That page is off/)).toBeNull();
-    expect(screen.getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("link", { name: "System & Shortcuts" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByText(/off on this device/)).toBeNull();
   });
 
   it("shows no note for a page that is on", async () => {
     render(<SettingsPage section="chat" onClose={() => undefined} />);
     await screen.findByRole("heading", { level: 1 });
-    expect(screen.queryByText(/off on this device/)).toBeNull();
-  });
-
-  it("holds the Crew note until the connection info answers, then shows it", async () => {
-    installMockFetch();
-    // The app's start-time read has not answered: the Crew flag is still its false start value.
-    useConnection.setState({ remote: false, crewPreview: false });
-    const info = holdFetch("GET", "/api/info");
-    render(<SettingsPage section="crew" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
-    await waitFor(() => expect(info.signals.length).toBeGreaterThan(0));
-    // Nothing says the page is off while the connection info is in flight.
-    expect(screen.queryByText(/off on this device/)).toBeNull();
-    expect(screen.queryByText(/There is no setting called/)).toBeNull();
-    await act(async () => {
-      info.release();
-      await flushMicrotasks();
-    });
-    // It answered Crew is off: the note says so, once.
-    expect(await screen.findByText(/off on this device/)).toHaveTextContent("That page is off on this device: “Crew”.");
-  });
-
-  it("holds the Account note until the account read answers", async () => {
-    installMockFetch();
-    const account = holdFetch("GET", "/api/account");
-    render(<SettingsPage section="account" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
-    await waitFor(() => expect(account.signals.length).toBeGreaterThan(0));
-    // Nothing says the page is off while the account read is in flight: its gate may be on.
-    expect(screen.queryByText(/off on this device/)).toBeNull();
-    expect(screen.queryByText(/There is no setting called/)).toBeNull();
-    // The read was only held for that check; letting it answer leaves no read in flight for the next test.
-    await act(async () => {
-      account.release();
-      await flushMicrotasks();
-    });
-  });
-
-  it("shows the Account note once the account read answers the gate is off", async () => {
-    installMockFetch();
-    // The default mock has the sign-in gate off: the read answers `available: false` and only then may the note draw.
-    const account = holdFetch("GET", "/api/account");
-    render(<SettingsPage section="account" onClose={() => undefined} />);
-    await waitFor(() => expect(account.signals.length).toBeGreaterThan(0));
-    expect(screen.queryByText(/off on this device/)).toBeNull();
-    await act(async () => {
-      account.release();
-      await flushMicrotasks();
-    });
-    expect(await screen.findByText(/off on this device/)).toHaveTextContent("That page is off on this device: “Account & Sync”.");
-  });
-
-  it("does not draw the Account note from a kept answer a previous mount left", async () => {
-    const mock = installMockFetch();
-    // A previous visit's read answered and `useAsync` kept it for a revisit: a mount starts `ready` with this answer and
-    // only then reads again. What it keeps says the gate is off, so nothing here may be called off before its own read.
-    writeKept("account", mock.handle("GET", "/api/account").body as AccountView);
-    const account = holdFetch("GET", "/api/account");
-    render(<SettingsPage section="account" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
-    await waitFor(() => expect(account.signals.length).toBeGreaterThan(0));
-    expect(screen.queryByText(/off on this device/)).toBeNull();
-    expect(screen.queryByText(/There is no setting called/)).toBeNull();
-    // Its own read answers the same fact: only now may the note say the page is off.
-    await act(async () => {
-      account.release();
-      await flushMicrotasks();
-    });
-    expect(await screen.findByText(/off on this device/)).toHaveTextContent("That page is off on this device: “Account & Sync”.");
-  });
-
-  it("keeps the Account note hidden when its own read fails, even with a kept answer", async () => {
-    const mock = installMockFetch();
-    writeKept("account", mock.handle("GET", "/api/account").body as AccountView);
-    mock.fail("/api/account", 1, 503, "account_offline");
-    render(<SettingsPage section="account" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
-    const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === "/api/account").length;
-    await waitFor(() => expect(reads()).toBeGreaterThan(0));
-    await act(async () => { await flushMicrotasks(); });
-    // Unknown is not off: a failed read draws no note, and an answer kept before this mount may not stand in for it.
-    expect(screen.queryByText(/off on this device/)).toBeNull();
-  });
-
-  it("never calls a Crew page off when the connection info says Crew is on, even before the flag catches up", async () => {
-    const mock = installMockFetch();
-    mock.reset("crew");
-    // What the app's flag holds until its start-time read answers, while the service is in fact running Crew Preview.
-    useConnection.setState({ remote: false, crewPreview: false });
-    const info = holdFetch("GET", "/api/info");
-    render(<SettingsPage section="crew" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
-    await waitFor(() => expect(info.signals.length).toBeGreaterThan(0));
-    expect(screen.queryByText(/off on this device/)).toBeNull();
-    await act(async () => {
-      info.release();
-      await flushMicrotasks();
-    });
-    // The answer says Crew is on: no note, in or after the loading state. Only the flag (the app's own read) draws the page.
-    expect(screen.queryByText(/off on this device/)).toBeNull();
-    await act(async () => { await flushMicrotasks(); });
     expect(screen.queryByText(/off on this device/)).toBeNull();
   });
 });
@@ -265,6 +138,6 @@ it("keeps the explicit machine and checkout in both theme editor ancestor links"
   const scope = "?machine=away&project=mock%3Ap-app&checkout=p-app";
   window.location.hash = "#/settings/appearance/theme-editor" + scope;
   render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
-  await waitFor(() => expect(within(crumbs()).getByRole("link", { name: "Appearance" })).toHaveAttribute("href", "#/settings/appearance" + scope));
+  await waitFor(() => expect(within(crumbs()).getByRole("link", { name: "General" })).toHaveAttribute("href", "#/settings/general" + scope));
   expect(within(crumbs()).getByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings/general" + scope);
 });

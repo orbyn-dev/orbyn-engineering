@@ -17,22 +17,23 @@ async function search(text: string) {
 }
 
 describe("Settings in the command palette", () => {
-  it("lists the Settings pages for the word settings, not only for a page's own name", async () => {
+  it("lists the consolidated 7 Settings pages for the word settings", async () => {
     await search("sett");
     expect(await screen.findByText("Settings")).toBeVisible();
     expect(screen.getByRole("button", { name: "General" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Keybindings" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Settings · System & Shortcuts" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Settings · Vault" })).toBeVisible();
   });
 
-  it("still finds a page by its own name, and keeps the Settings group first for that word", async () => {
+  it("finds System & Shortcuts by the keybindings alias", async () => {
     await search("keybindings");
-    expect(await screen.findByRole("button", { name: "Keybindings" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Settings · System & Shortcuts" })).toBeVisible();
     expect(screen.getByText("Settings")).toBeVisible();
   });
 
-  it("opens the page it lists when the row is picked", async () => {
+  it("opens the consolidated page when the row is picked", async () => {
     const user = await search("sett");
-    await user.click(await screen.findByRole("button", { name: "Keybindings" }));
-    expect(window.location.hash).toBe("#/settings/keybindings");
+    await user.click(await screen.findByRole("button", { name: "Settings · System & Shortcuts" }));
+    expect(window.location.hash).toBe("#/settings/maintenance");
   });
 });

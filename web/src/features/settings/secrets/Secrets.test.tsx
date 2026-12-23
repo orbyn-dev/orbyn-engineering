@@ -78,12 +78,12 @@ describe("Settings › Secrets", () => {
     expect(within(region).getByText("Crew and settings records. Masked values can’t be revealed.")).toBeVisible();
   });
 
-  it("is a Settings category under Privacy & System and finds its rows in search", async () => {
+  it("is the Vault Settings tab and finds its rows in search", async () => {
     const user = userEvent.setup();
     render(<SettingsPage section="secrets" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "Privacy & Redaction" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("link", { name: "Vault" })).toHaveAttribute("aria-current", "page");
     await user.type(screen.getByRole("combobox", { name: "Search settings" }), "agents read");
-    expect(await screen.findByRole("option", { name: "Projects with redaction off · Privacy & Redaction" })).toBeVisible();
+    expect(await screen.findByRole("option", { name: "Projects with redaction off · Vault" })).toBeVisible();
   });
 
   it("opens a disclosure when settings search reveals a row inside it", async () => {

@@ -14,7 +14,7 @@ const TABS: readonly { id: SourceControlTab; label: string }[] = [
 
 export function SourceControlSection({ initialTab }: { initialTab?: SourceControlTab } = {}) {
   const route = useRoute();
-  const isSourceControlRoute = route.name === "settings" && route.section === "source-control";
+  const isSourceControlRoute = route.name === "settings" && (route.section === "providers" || route.section === "source-control");
   const routeTab = isSourceControlRoute ? route.tab : undefined;
   const routeRow = isSourceControlRoute ? route.row : undefined;
   const [activeTab, setActiveTab] = useState<SourceControlTab>(initialTab ?? routeTab ?? "git-prs");
@@ -36,10 +36,10 @@ export function SourceControlSection({ initialTab }: { initialTab?: SourceContro
 
   const selectTab = useCallback((next: SourceControlTab, syncRoute = true) => {
     setActiveTab(next);
-    if (syncRoute && route.name === "settings" && route.section === "source-control") {
+    if (syncRoute && route.name === "settings" && (route.section === "providers" || route.section === "source-control")) {
       navigate({
         name: "settings",
-        section: "source-control",
+        section: route.section,
         ...(next === "git-prs" ? {} : { tab: next }),
       });
     }

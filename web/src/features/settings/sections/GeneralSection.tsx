@@ -2,18 +2,28 @@ import { settingsLabel } from "../settingsSearch";
 import { api } from "../api";
 import { useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
+import { NativeSelect } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
+import { AppearanceSection } from "../pages/Appearance";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
-import { DesktopApp } from "./DesktopApp";
 import { PreferenceGroups } from "../rows/PreferenceRows";
+import { ChatSection } from "./ChatSection";
 import { Toggle } from "./parts";
 import { WelcomeStepsRows } from "./WelcomeStepsRows";
 import { ACTIVITY_PROFILE_DESCRIPTION, BackgroundPauseStatus, useBackgroundPause } from "./BackgroundPauseBlock";
+
+const LANGUAGE_OPTIONS = [
+  { value: "system", label: "Auto (System)" }, { value: "en", label: "English" }, { value: "es", label: "Español" },
+  { value: "fr", label: "Français" }, { value: "de", label: "Deutsch" }, { value: "ja", label: "日本語" },
+  { value: "zh", label: "中文 (简体)" }, { value: "vi", label: "Tiếng Việt" }, { value: "ko", label: "한국어" },
+] as const;
 
 export function GeneralSection() {
   const notifications = useUi((state) => state.threadNotifications);
   const inApp = useUi((state) => state.inAppNotifications);
   const taskRunNotifications = useUi((state) => state.taskRunNotifications);
+  const language = useUi((state) => state.language);
+  const launchAtLogin = useUi((state) => state.launchAtLogin);
   const setPrefs = useUi((state) => state.setPrefs);
   const sound = useUi((state) => state.threadSound);
   // ⌘Q is the macOS desktop app's key, so its confirmation is the only row drawn there.
@@ -24,6 +34,13 @@ export function GeneralSection() {
   return (
     <>
       <WelcomeStepsRows />
+      <AppearanceSection />
+      <SettingGroup title="Language & startup">
+        <SettingRow settingId="general-language" title={settingsLabel("general-language")} description="Saved preference for voice & upcoming localized labels.">
+          <NativeSelect ariaLabel="Language" value={language} options={LANGUAGE_OPTIONS} onChange={(next) => setPrefs({ language: next })} />
+        </SettingRow>
+        <Toggle title={settingsLabel("general-launch-at-login")} description="Saved desktop startup preference." on={launchAtLogin} set={(on) => setPrefs({ launchAtLogin: on })} />
+      </SettingGroup>
       <SettingGroup title="Notifications">
         <SettingRow title={settingsLabel("general-thread-notifications")} description="When a thread finishes, fails or needs you">
           <Segmented
@@ -92,7 +109,7 @@ export function GeneralSection() {
         },
       ] }]} />
       <BackgroundPauseStatus state={background} />
-      <DesktopApp />
+      <ChatSection hideAccessControls />
     </>
   );
 }

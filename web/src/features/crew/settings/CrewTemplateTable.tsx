@@ -29,6 +29,7 @@ export interface CrewTemplateTableProps {
   liveModelsFor: (provider: string) => readonly ModelInfo[] | undefined;
   onUpdateRole: (id: string, patch: Partial<CrewRoleConfig>) => void;
   onRemoveRole: (id: string) => void;
+  onEditRole?: (id: string) => void;
   selectionViews?: Readonly<Record<string, BotSelectionView>>;
   selectionEfforts?: CrewSelectionEffortOverrides;
   onEffortChange?: (id: string, effortId: string | null) => void;
@@ -41,6 +42,7 @@ export function CrewTemplateTable({
   liveModelsFor,
   onUpdateRole,
   onRemoveRole,
+  onEditRole,
   selectionViews,
   selectionEfforts,
   onEffortChange,
@@ -187,6 +189,16 @@ export function CrewTemplateTable({
 
             <div className="crew-template-cell" role="cell" data-align="end" data-label="Enabled">
               <div className="crew-role-end-controls">
+                {onEditRole ? (
+                  <NativeButton
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Edit ${roleLabel}`}
+                    onClick={() => onEditRole(roleEntry.id)}
+                  >
+                    Edit
+                  </NativeButton>
+                ) : null}
                 <ToggleSwitch
                   className="crew-table-toggle"
                   label={`Enable ${roleLabel}`}

@@ -256,7 +256,7 @@
 
 .crew-template-row {
   display: grid;
-  grid-template-columns: minmax(112px, 1.1fr) minmax(144px, 1.35fr) minmax(76px, 0.72fr) 68px 46px;
+  grid-template-columns: minmax(112px, 1.1fr) minmax(144px, 1.35fr) minmax(76px, 0.72fr) 68px 96px;
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -267,8 +267,8 @@
 }
 
 .crew-template-table[data-has-removable="true"] .crew-template-row {
-  grid-template-columns: minmax(112px, 1.1fr) minmax(144px, 1.35fr) minmax(76px, 0.72fr) 68px 116px;
-  min-width: 556px;
+  grid-template-columns: minmax(112px, 1.1fr) minmax(144px, 1.35fr) minmax(76px, 0.72fr) 68px 164px;
+  min-width: 604px;
 }
 
 .crew-template-head {

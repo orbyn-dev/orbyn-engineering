@@ -1,6 +1,7 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../mock/api";
+import { parseRoute } from "../../product/state/route";
 import { installMockFetch } from "../../test-support";
 import { SettingsPage } from "./SettingsPage";
 
@@ -9,36 +10,23 @@ beforeEach(() => {
   mock = installMockFetch();
 });
 
-describe("the Account category in Settings", () => {
-  it("settings-account-gate-off: hides Account from the Settings list while accounts are off and shows General with no disabled item", async () => {
+describe("Account & Sync inside consolidated Settings", () => {
+  it("keeps Account & Sync out of the top-level 7-tab sidebar and hides the Account block when gate is off", async () => {
     render(<SettingsPage section={null} onClose={() => undefined} />);
     const general = await screen.findByRole("link", { name: "General" });
     expect(general).toBeVisible();
     expect(general).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("link", { name: "Account & Sync" })).toBeNull();
-    expect(screen.queryByText("Account & Sync")).toBeNull();
     expect(screen.queryByText("Applies to this computer")).toBeNull();
     expect(await screen.findByText("Quit confirmation")).toBeVisible();
     expect(screen.getByText("Thread notifications")).toBeVisible();
     expect(screen.getByText("In-app toasts", { selector: ".setting-line-title" })).toBeVisible();
-    expect(screen.queryByText("Open at launch")).toBeNull();
-    expect(screen.queryByText("Send anonymous crash reports")).toBeNull();
   });
 
-  it("goes to General when the address names Account and the gate is off", async () => {
-    render(<SettingsPage section="account" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
-  });
-
-  it("opens Account from its group while the gate is on without outbound eject links or Labs", async () => {
+  it("aliases legacy #/settings/account to System & Shortcuts and renders Account & Sync when gate is on", async () => {
+    expect(parseRoute("#/settings/account")).toEqual({ name: "settings", section: "maintenance" });
     mock.reset("account");
-    render(<SettingsPage section={null} onClose={() => undefined} />);
-    await waitFor(() => expect(screen.getByRole("link", { name: "Account & Sync" })).toHaveAttribute("href", "#/settings/account"));
-    const group = screen.getByRole("group", { name: "Privacy & System" });
-    expect(within(group).getAllByRole("link").map((link) => link.textContent)).toEqual([
-      "Privacy & Redaction",
-      "Account & Sync",
-      "System & About",
-    ]);
+    render(<SettingsPage section="maintenance" onClose={() => undefined} />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Account & sync" })).toBeVisible());
   });
 });

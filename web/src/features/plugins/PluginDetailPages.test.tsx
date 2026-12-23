@@ -329,7 +329,6 @@ describe("Plugin detail pages", () => {
   });
 
   it("renders consolidated Built-in and Labs detail pages", async () => {
-    const user = userEvent.setup();
     useWorkspace.setState({
       engines: {
         data: [
@@ -376,14 +375,15 @@ describe("Plugin detail pages", () => {
     expect(await screen.findByRole("table", { name: "Device tools" })).toBeVisible();
     devices.unmount();
 
-    useUi.getState().setPrefs({ contextMeter: false });
     render(<PluginsPage plugin="labs" />);
     expect(await screen.findByRole("heading", { name: "Labs" })).toBeVisible();
     await waitForOverviewSettled();
-    const ctxSwitch = screen.getByRole("switch", { name: "Context window indicator" });
-    expect(ctxSwitch).not.toBeChecked();
-    await user.click(ctxSwitch);
-    expect(useUi.getState().contextMeter).toBe(true);
+    // Duplicate Context window indicator toggle was removed from Labs; it lives in Settings → General.
+    expect(screen.queryByRole("switch", { name: "Context window indicator" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open General settings" })).toHaveAttribute(
+      "href",
+      "#/settings/general/context-window-indicator",
+    );
   });
 
   it("renders Installed & External pages (MCP, Connectors, Provider Plugins)", async () => {

@@ -119,13 +119,13 @@ it("keeps Storage & retention and TelemetryForm visible and enabled when navigat
   expect(screen.queryByText(/Choose one environment to configure its telemetry exports/)).toBeNull();
 });
 
-it("ignores the project selection after navigating from Projects to System & About", async () => {
+it("ignores the project selection after navigating from Providers & Models to System & Shortcuts", async () => {
   const user = userEvent.setup();
   mock.reset("default");
-  window.location.hash = "#/settings/projects?project=mock%3Ap-app&checkout=p-app";
+  window.location.hash = "#/settings/providers?project=mock%3Ap-app&checkout=p-app";
   render(<RoutedSettings />);
   expect(await screen.findByRole("button", { name: "Project scope: orbyn-engineering-app" })).toBeEnabled();
-  await user.click(within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("link", { name: "System & About" }));
+  await user.click(within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("link", { name: "System & Shortcuts" }));
   expect(await screen.findByRole("heading", { name: "Storage & retention" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /^Project scope:/ })).toBeNull();
   expect(screen.getByRole("spinbutton", { name: "Delete old browser artifacts in days" })).toBeEnabled();
@@ -134,10 +134,10 @@ it("ignores the project selection after navigating from Projects to System & Abo
   expect(screen.getByRole("textbox", { name: "Traces endpoint" })).toBeEnabled();
 });
 
-it("redirects retired #/settings/about and #/settings/about/triage routes to System & About", async () => {
+it("redirects retired #/settings/about and #/settings/about/triage routes to System & Shortcuts", async () => {
   window.location.hash = "#/settings/about/triage";
   render(<RoutedSettings />);
-  expect(await screen.findByRole("heading", { level: 1, name: "System & About" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { level: 1, name: "System & Shortcuts" })).toBeInTheDocument();
   await waitFor(() => expect(window.location.hash).toBe("#/settings/maintenance/triage"));
   expect(await screen.findByRole("button", { name: "Start triage" })).toBeVisible();
 });

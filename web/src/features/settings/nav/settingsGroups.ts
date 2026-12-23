@@ -1,39 +1,37 @@
 import {
-  Archive, Bot, Brain, ChartColumn, CircleUserRound, Clock, Cpu, Folder, GitBranch,
-  Keyboard, MessageSquare, Palette, Puzzle, Shield, SlidersHorizontal, Sparkles, Wrench, type LucideIcon,
+  Archive, Bot, Brain, ChartColumn, Clock, Cpu, KeyRound, Puzzle,
+  ShieldCheck, SlidersHorizontal, Sparkles, Wallet, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { SettingsSection } from "../../../product/state/route";
 
 type Group = { label: string; icon: LucideIcon; sections: SettingsSection[] };
 
-/** The three clusters in order, each with its pages in order. */
+/** The 7 calm top-level Settings sections in order (design frame: overhaul-settings-vault-bot). */
 export const groups: Group[] = [
-  { label: "Preferences", icon: SlidersHorizontal, sections: ["general", "appearance", "keybindings"] },
-  { label: "Workspace & AI", icon: Folder, sections: ["chat", "providers", "projects", "source-control", "crew"] },
-  { label: "Privacy & System", icon: Shield, sections: ["secrets", "account", "maintenance"] },
+  {
+    label: "Settings",
+    icon: SlidersHorizontal,
+    sections: ["general", "crew", "providers", "safety", "secrets", "budgets", "maintenance"],
+  },
 ];
 
 /** Pages outside Settings surfaced under "Open" in Settings search. */
 export const destinations = [
-  { name: "skills", label: "Skills", group: "Workspace & AI", keywords: "library commands", icon: Sparkles },
-  { name: "memory", label: "Memory", group: "Workspace & AI", keywords: "notes saved context", icon: Brain },
-  { name: "usage", label: "Usage", group: "Privacy & System", keywords: "limits quota costs", icon: ChartColumn },
-  { name: "tasks", label: "Scheduled tasks", group: "Workspace & AI", keywords: "schedule work tasks jobs defaults", icon: Clock },
-  { name: "archive", label: "Archive", group: "Workspace & AI", keywords: "history restore archived conversations", icon: Archive },
-  { name: "plugins", label: "Plugins", group: "Workspace & AI", keywords: "voice computer use snap shot mcp connectors tools browser labs sem code mode beta", icon: Puzzle },
+  { name: "skills", label: "Skills", group: "Workspace", keywords: "library commands", icon: Sparkles },
+  { name: "memory", label: "Memory", group: "Workspace", keywords: "notes saved context", icon: Brain },
+  { name: "usage", label: "Usage", group: "Analytics", keywords: "limits quota costs", icon: ChartColumn },
+  { name: "tasks", label: "Scheduled tasks", group: "Workspace", keywords: "schedule work tasks jobs defaults routines", icon: Clock },
+  { name: "archive", label: "Archive", group: "Workspace", keywords: "history restore archived conversations", icon: Archive },
+  { name: "plugins", label: "Plugins", group: "Workspace", keywords: "voice computer use snap shot mcp connectors tools browser labs sem code mode beta", icon: Puzzle },
 ] as const;
 
 /** Each page's icon in the side panel: one family, one stroke, no icon twice. */
 export const sectionIcons: Record<SettingsSection, LucideIcon> = {
   general: SlidersHorizontal,
-  appearance: Palette,
-  keybindings: Keyboard,
-  chat: MessageSquare,
-  projects: Folder,
-  "source-control": GitBranch,
   crew: Bot,
   providers: Cpu,
-  secrets: Shield,
-  account: CircleUserRound,
+  safety: ShieldCheck,
+  secrets: KeyRound,
+  budgets: Wallet,
   maintenance: Wrench,
 };

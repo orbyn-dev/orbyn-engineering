@@ -98,6 +98,12 @@ export const defaults: Prefs = {
   snapshotFlash: true,
   snapshotAnimations: true,
   snapshotExcludedApps: [],
+  language: "system",
+  launchAtLogin: false,
+  pointAndChatTipDismissed: false,
+  spendCaps: { dailyCapUsd: null, monthlyCapUsd: 50, alertAtPercent: 80, pauseCrewAtLimit: false },
+  customMcpServers: [],
+  botCustomizations: {},
 };
 
 export const layoutDefaults: ThreadLayout = {

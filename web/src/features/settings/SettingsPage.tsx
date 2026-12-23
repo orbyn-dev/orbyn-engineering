@@ -1,12 +1,12 @@
 import { SCOPE_LINE_SECTIONS, SettingsScopeProvider } from "./rows/SettingsScopeContext";
 import { ScopeSentence } from "./rows/ScopeSentence";
 import { SettingRowIds } from "./rows/SettingRow";
-import { settingsLink } from "./settingsLink";
+import { rowKeyForSettingId, settingsLink } from "./settingsLink";
 import { SETTINGS, searchSettings, settingSearchId } from "./settingsSearch";
 import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
-import { navigate, redirect, routeHref, useRoute, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
+import { LEGACY_SETTINGS_HASH_RE, canonicalSettingsSection, navigate, redirect, routeHref, useRoute, type AnySettingsSection, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
 import { ArrowLeft, ArrowUpRight, ChevronRight, PanelLeft, Search, X } from "lucide-react";
 import { Component, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNarrowPage } from "./useNarrowPage";
@@ -17,33 +17,27 @@ import { SettingsSubPageContext, SUBPAGES } from "./subPage";
 import { SidebarRail } from "../../product/shell/SidebarRail";
 import { useUi } from "../../product/state/ui";
 import { NativeButton } from "../../ui/native";
-import { useAccountGate } from "../account";
-import { useCrewFlag } from "../crew";
 import { resolveSettingsSectionPanel } from "./registry/settingsPanelRegistry";
 
 export const labels: Record<SettingsSection, string> = {
   general: "General",
-  account: "Account & Sync",
-  appearance: "Appearance",
-  chat: "Chat & Threads",
-  keybindings: "Keybindings",
+  crew: "Crew & Bots",
   providers: "Providers & Models",
-  projects: "Projects",
-  "source-control": "Git & Pull Requests",
-  crew: "Crew",
-  secrets: "Privacy & Redaction",
-  maintenance: "System & About",
+  safety: "Permissions & Safety",
+  secrets: "Vault",
+  budgets: "Usage & Budgets",
+  maintenance: "System & Shortcuts",
 };
 
 const groupOf = new Map(groups.flatMap(({ label, sections }) => sections.map((section) => [section, label] as const)));
 const aliases: Partial<Record<SettingsSection, readonly string[]>> = {
-  "source-control": ["pr", "prs", "git", "diff", "diffs", "worktree", "worktrees", "source control"],
-  keybindings: ["shortcut", "shortcuts", "keyboard shortcuts"],
-  providers: ["providers", "models", "engines", "ai", "warm next turn", "warm the next turn", "prewarm"],
-  crew: ["bot", "bots", "agent", "agents"],
-  secrets: ["secrets", "secret", "redaction", "masking", "privacy"],
-  account: ["account", "sync", "sign in", "login"],
-  maintenance: ["about", "maintenance", "system", "updates", "version", "licences", "licenses"],
+  general: ["appearance", "theme", "chat", "threads", "notifications", "language", "startup"],
+  crew: ["crew", "bot", "bots", "agent", "agents", "team"],
+  providers: ["providers", "models", "engines", "ai", "mcp", "pr", "prs", "git", "diff", "diffs", "worktree", "worktrees", "source control"],
+  safety: ["permissions", "safety", "guardrails", "computer use", "tcc", "blocklist"],
+  secrets: ["vault", "secrets", "secret", "redaction", "masking", "privacy"],
+  budgets: ["usage", "budget", "budgets", "spend", "cost", "caps", "limits"],
+  maintenance: ["about", "maintenance", "system", "updates", "version", "licences", "licenses", "shortcut", "shortcuts", "keybindings", "keyboard shortcuts", "projects", "account", "sync"],
 };
 
 /** Per-section error boundary: shows an unavailable fallback without unmounting SettingsPage. */
@@ -63,12 +57,16 @@ export class SettingsPanelBoundary extends Component<
 }
 
 /** Settings fill the main area of the frame: every page under its group heading on the left, the open page on the right. */
-export function SettingsPage({ section, sub = null, unknown, row, onClose }: { section: SettingsSection | null; sub?: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
-  return <SettingsScopeProvider section={section ?? "general"}><SettingsPageContent section={section} sub={sub} unknown={unknown} row={row} onClose={onClose} /></SettingsScopeProvider>;
+export function SettingsPage({ section, sub = null, unknown, row, onClose }: { section: AnySettingsSection | null; sub?: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
+  const normalized = section ? canonicalSettingsSection(section) : null;
+  return <SettingsScopeProvider section={normalized ?? "general"}><SettingsPageContent section={normalized} sub={sub} unknown={unknown} row={row} onClose={onClose} /></SettingsScopeProvider>;
 }
 
-/** The rows an address can name: `chat/word-wrap` is the row `chat-word-wrap`. A Map, so a key such as `constructor` finds nothing. */
-const ADDRESS_ROWS = new Map<string, string>(SETTINGS.flatMap((item) => (item.id.startsWith(`${item.section}-`) ? [[`${item.section}/${item.id.slice(item.section.length + 1)}`, item.id] as [string, string]] : [])));
+/** The rows an address can name: `general/word-wrap` is the row `chat-word-wrap`. A Map, so a key such as `constructor` finds nothing. */
+const ADDRESS_ROWS = new Map<string, string>(SETTINGS.flatMap((item) => {
+  const rowKey = rowKeyForSettingId(item.id);
+  return rowKey ? [[`${item.section}/${rowKey}`, item.id] as [string, string]] : [];
+}));
 
 /** A page name from an address, as the note shows it: plain text, shortened. */
 const shown = (name: string) => (name.length > 40 ? `${name.slice(0, 40)}…` : name);
@@ -76,7 +74,7 @@ const shown = (name: string) => (name.length > 40 ? `${name.slice(0, 40)}…` : 
 function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }: { section: SettingsSection | null; sub: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
   const route = useRoute();
   useEffect(() => {
-    if (route.name === "settings" && /^#\/settings\/(?:about(?:\/|\?|$)|connections(?:\/|\?|$)|diffs(?:\/|\?|$)|worktrees(?:\/|\?|$)|threads(?:\/|\?|$)|chat\/(?:while-a-turn-runs-enter|warm-next-turn)(?:\/|\?|$)|general\/poll-pull-requests(?:\/|\?|$)|appearance\/(?:default-theme|environment-icon)(?:\/|\?|$)|labs\/(?:multiline-rows|context-window-indicator)(?:\/|\?|$))/.test(window.location.hash)) {
+    if (route.name === "settings" && LEGACY_SETTINGS_HASH_RE.test(window.location.hash)) {
       redirect(route);
     }
   }, [route]);
@@ -100,31 +98,14 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   const shell = useAsync("settings-search-shell", (signal, how) => api.shell(signal, how.force), { keep: true });
   // A row that exists only on macOS is left out of search elsewhere, so a result never lands on a missing row.
   const info = useAsync("environment-identity", (signal) => api.info(signal));
-  // The Account category exists only while the sign-in gate is on: no dead entry, nothing disabled-looking.
-  const account = useAccountGate();
-  const accountOn = account.on;
-  // The Account branch's own read answers `available`. Its flag is false until that read answers, so before the answer
-  // that false is not yet a fact and the note waits: a gate that is on would flash an off Account. The same read settles
-  // it; what is drawn stays the flag's to decide. A failed read stays unknown, so it draws no note either.
-  const accountOffKnown = account.known && !accountOn;
-  // Crew is Preview: its category exists only while the service says Crew is on.
-  const crewOn = useCrewFlag();
-  // This page reads the same connection info the Crew flag comes from. The flag is false until the app's start-time read
-  // answers; before this read answers too, that false is not yet a fact, so the note waits: a Crew that is on would flash it.
-  // Once this read answers it settles the note; what is drawn stays the flag's to decide.
-  const crewOffKnown = info.status === "ready" && info.data.crew_preview !== true;
-  // A page that is off on this device opens General with a note that says so (a page that does not exist has its own note).
-  const off = (section === "account" && !accountOn) || (section === "crew" && !crewOn);
-  const current = off ? "general" : (section ?? "general");
-  // Neither flag is off until its read has answered, so the note waits for that answer rather than flashing a page that is on.
-  const offKnown = section === "crew" ? crewOffKnown : section === "account" ? accountOffKnown : false;
-  const unavailableRow = !off && section && addressRow && !ADDRESS_ROWS.has(`${section}/${addressRow}`);
-  const unavailableCrew = !off && section === "crew" && route.name === "settings" && route.unknownCrewPage;
+  const current: SettingsSection = section ?? "general";
+  const unavailableRow = Boolean(section && addressRow && !ADDRESS_ROWS.has(`${section}/${addressRow}`));
+  const unavailableCrew = section === "crew" && route.name === "settings" && route.unknownCrewPage;
   const note = unknown !== undefined
     ? { key: `unknown:${unknown}`, text: `There is no setting called “${shown(unknown)}” in this app. Showing General instead.` }
-    : unavailableRow ? { key: `row:${section}:${addressRow}`, text: `This setting is unavailable. Showing ${labels[section]} instead.` }
+    : unavailableRow && section ? { key: `row:${section}:${addressRow}`, text: `This setting is unavailable. Showing ${labels[section]} instead.` }
     : unavailableCrew ? { key: "crew-page", text: "This Crew page is unavailable. Showing its parent page instead." }
-    : off && section && offKnown ? { key: `off:${section}`, text: `That page is off on this device: “${shown(labels[section])}”. Showing General instead.` } : null;
+    : null;
   const { Component: View } = resolveSettingsSectionPanel(current);
   // A sub-page belongs to its own page only.
   const open = sub && SUBPAGES[sub].parent === current ? sub : null;
@@ -193,7 +174,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   }, [onClose, narrow, navOpen, closeNav]);
 
   const term = query.normalize("NFKC").trim().toLocaleLowerCase();
-  const visible = (entry: SettingsSection) => (entry !== "account" || accountOn) && (entry !== "crew" || crewOn);
+  const visible = (_entry: SettingsSection) => true;
   const destinationResults = destinations.filter(item =>
     [item.label, item.keywords].some(label => label.toLocaleLowerCase().includes(term)));
   const sectionResults = groups.flatMap((group) => group.sections).filter((entry) =>
@@ -207,9 +188,8 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     for (const permission of shell.data?.facts?.permissions ?? []) {
       if (permission.id === "accessibility" || permission.id === "screen_recording") available.add(permission.id);
     }
-    return searchSettings(query, shell.data?.attached === true, available, info.data?.platform === "macos")
-      .filter((item) => (item.section !== "account" || accountOn) && (item.section !== "crew" || crewOn));
-  }, [query, shell.data, info.data, accountOn, crewOn]);
+    return searchSettings(query, shell.data?.attached === true, available, info.data?.platform === "macos");
+  }, [query, shell.data, info.data]);
 
   // An address that names a row on the open page: reveal it, and ring it until the next click or key.
   useEffect(() => {
@@ -275,7 +255,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     if (searching || (narrow && !navOpen)) return;
     const nav = ref.current?.querySelector<HTMLElement>(".settings-nav");
     nav?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest" });
-  }, [current, searching, narrow, navOpen, accountOn, crewOn]);
+  }, [current, searching, narrow, navOpen]);
 
   useEffect(() => {
     const scroller = ref.current?.querySelector<HTMLElement>(".settings-scroll");

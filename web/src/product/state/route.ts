@@ -1,25 +1,33 @@
 import { useSyncExternalStore } from "react";
 import { deferNavigation, navigationSnapshot } from "./navigationGuard";
 import type { ProjectSettingsSelection } from "../../generated/ProjectSettingsSelection";
+import {
+  LEGACY_SETTINGS_HASH_RE,
+  ROW_KEY,
+  SETTINGS_SECTIONS,
+  SOURCE_CONTROL_TABS,
+  canonicalSettingsSection,
+  resolveLegacySettingsRoute,
+  type AnySettingsSection,
+  type LegacySettingsSection,
+  type SettingsSection,
+  type SourceControlTab,
+} from "./routing/settingsRouteAliases";
 
-export const SETTINGS_SECTIONS = ["general", "account", "appearance", "chat", "keybindings", "providers", "projects", "source-control", "crew", "secrets", "maintenance"] as const;
-export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
-export const SOURCE_CONTROL_TABS = ["git-prs", "worktrees", "forges"] as const;
-export type SourceControlTab = (typeof SOURCE_CONTROL_TABS)[number];
-const RETIRED_GIT_ROWS: Record<string, string> = {
-  "remove-agent-credits-on-merge": "coauthor-attribution", naming: "branch-naming",
-  "automatic-cleanup": "automatic-worktree-cleanup", "delete-settled": "delete-settled-worktrees",
-  "guide-instructions": "review-guides", "guide-model": "review-guides",
+export {
+  LEGACY_SETTINGS_HASH_RE,
+  SETTINGS_SECTIONS,
+  SOURCE_CONTROL_TABS,
+  canonicalSettingsSection,
+  type AnySettingsSection,
+  type LegacySettingsSection,
+  type SettingsSection,
+  type SourceControlTab,
 };
-const RETIRED_ABOUT_ROWS = new Map<string, string>([["triage", "triage"], ["app-update-mode", "app-update-mode"]]);
-const DROPPED_THREAD_ROWS = new Set(["group-by-project", "add-a-preset", "text-generators", "continue-after-update"]);
-const RETIRED_THREAD_ROWS = new Map<string, string>([["title-instructions", "name-new-threads"]]);
 
-/** Active pages inside a Settings page, keyed by parent section. Retired `#/settings/appearance/theme-editor` redirects to Appearance. */
-const SETTINGS_SUBPAGES = new Map<SettingsSection, readonly string[]>();
+/** Active pages inside a Settings page, keyed by parent section. Retired `#/settings/appearance/theme-editor` redirects to General. */
+const SETTINGS_SUBPAGES = new Map<AnySettingsSection, readonly string[]>();
 export type SettingsSubPage = "theme-editor";
-/** What a row key in an address may be: lower-case words joined by hyphens, short. Anything else names no row. */
-const ROW_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** The Crew home tabs shown in the simplified 3-tab Crew view. */
 export const CREW_HOME_TABS = ["team", "activity", "inbox"] as const;
@@ -60,7 +68,7 @@ export type Route =
   | { name: "trust"; projectId: string; threadId: string | null }
   | {
       name: "settings";
-      section: SettingsSection | null;
+      section: AnySettingsSection | null;
       /** Inner tab on Git & Pull Requests (`#/settings/source-control?tab=worktrees`). */
       tab?: SourceControlTab;
       /** A page inside the section (the Theme editor in Appearance). */
@@ -256,7 +264,7 @@ export function routeHref(route: Route): string {
         : route.section && route.sub && SETTINGS_SUBPAGES.get(route.section)?.includes(route.sub) ? `${base}/${route.sub}`
         : route.section && route.section !== "crew" && route.row && ROW_KEY.test(route.row) ? `${base}/${route.row}` : base;
       const params = new URLSearchParams();
-      if (route.section === "source-control" && route.tab && route.tab !== "git-prs") params.set("tab", route.tab);
+      if ((route.section === "providers" || route.section === "source-control") && route.tab && route.tab !== "git-prs") params.set("tab", route.tab);
       if (route.machine !== undefined) params.set("machine", route.machine);
       if (route.selection?.kind === "project_group" || route.selection?.kind === "checkout") params.set("project", route.selection.group_key);
       if (route.selection?.kind === "checkout") params.set("checkout", route.selection.project_id);
@@ -413,43 +421,17 @@ export function parseRoute(hash: string): Route {
     case "issues":
       return first && second && third ? { name: "issues", tracker: first, scope: second, key: third } : { name: "issues" };
     case "settings": {
-      if (first === "archive") return { name: "archive" };
-      if (first === "connections") return { name: "settings", section: "maintenance" };
-      if (first === "about") {
-        const mapped = second && ROW_KEY.test(second) ? RETIRED_ABOUT_ROWS.get(second) : undefined;
-        return { name: "settings", section: "maintenance", ...(mapped ? { row: mapped } : {}) };
-      }
-      if (first === "appearance" && (second === "default-theme" || second === "environment-icon")) return { name: "settings", section: "maintenance", row: second };
-      if (first === "tools") return { name: "plugins", plugin: second === "streaming-voice" ? "streaming_voice" : second === "computer-use" ? "computer_use" : "mcp" };
-      if (first === "browser") return { name: "plugins", plugin: "browser" };
-      if (first === "tasks") return { name: "tasks", ...(params.has("task") ? { task: params.get("task") ?? "", ...(params.get("edit") === "1" ? { edit: true } : {}) } : {}) };
-      if (first === "labs") {
-        if (second === "multiline-rows") return { name: "settings", section: "appearance", row: "wrap-titles" };
-        if (second === "context-window-indicator") return { name: "settings", section: "chat", row: "context-window-indicator" };
-        return { name: "plugins", plugin: "labs" };
-      }
       // Presence matters: stale and empty IDs remain explicit instead of widening scope.
       const selection: ProjectSettingsSelection | undefined = params.has("checkout")
         ? { kind: "checkout", group_key: params.get("project") ?? "", project_id: params.get("checkout") ?? "" }
         : params.has("project") ? { kind: "project_group", group_key: params.get("project") ?? "" } : undefined;
       const machineProp = params.has("machine") ? { machine: params.get("machine") ?? "" } : {};
-      if (first === "diffs" || first === "worktrees") {
-        const mapped = second && ROW_KEY.test(second) ? (RETIRED_GIT_ROWS[second] ?? second) : undefined;
-        const dropped = first === "diffs" && (second === "diff-view" || second === "ignore-whitespace-changes");
-        return { name: "settings", section: "source-control", ...(first === "worktrees" ? { tab: "worktrees" as const } : {}), ...(mapped && !dropped ? { row: mapped } : {}), ...(selection ? { selection } : {}), ...machineProp };
-      }
-      if (first === "general" && second === "poll-pull-requests") return { name: "settings", section: "source-control", row: "poll-pull-requests", ...(selection ? { selection } : {}), ...machineProp };
-      if (first === "threads") {
-        const mapped = second && ROW_KEY.test(second) && !DROPPED_THREAD_ROWS.has(second) ? (RETIRED_THREAD_ROWS.get(second) ?? second) : undefined;
-        return { name: "settings", section: "chat", ...(mapped ? { row: mapped } : {}), ...(selection ? { selection } : {}), ...machineProp };
-      }
-      if (first === "chat" && second === "while-a-turn-runs-enter") return { name: "settings", section: "chat", row: "enter-while-running", ...(selection ? { selection } : {}), ...machineProp };
-      if (first === "chat" && second === "warm-next-turn") return { name: "settings", section: "providers", ...(selection ? { selection } : {}), ...machineProp };
-      const retiredThemeEditor = first === "appearance" && second === "theme-editor";
+      const legacyMatch = resolveLegacySettingsRoute(first, second, params, selection, machineProp);
+      if (legacyMatch) return legacyMatch;
       const section = SETTINGS_SECTIONS.find((entry) => entry === first) ?? null;
-      const tab = section === "source-control" ? SOURCE_CONTROL_TABS.find((entry) => entry === params.get("tab")) : undefined;
-      const sub = !retiredThemeEditor && section && second ? SETTINGS_SUBPAGES.get(section)?.find((entry) => entry === second) : undefined;
-      const row = retiredThemeEditor ? undefined : section && section !== "crew" && !sub && second && ROW_KEY.test(second) ? second : undefined;
+      const tab = section === "providers" ? SOURCE_CONTROL_TABS.find((entry) => entry === params.get("tab")) : undefined;
+      const sub = section && second ? SETTINGS_SUBPAGES.get(section)?.find((entry) => entry === second) : undefined;
+      const row = section && section !== "crew" && !sub && second && ROW_KEY.test(second) ? second : undefined;
       return {
         name: "settings",
         section,
