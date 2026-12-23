@@ -122,6 +122,7 @@ pub struct SherpaOnnxOnlineRecognizerResult {
 
 impl SherpaOnnxOnlineRecognizerConfig {
     /// Builds a standard 16 kHz greedy-search Zipformer transducer recognizer config.
+    #[allow(clippy::too_many_arguments)]
     pub fn transducer(
         sample_rate: i32,
         encoder: *const c_char,

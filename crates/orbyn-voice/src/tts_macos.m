@@ -4,133 +4,218 @@
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
-@interface OrbynMacosTtsSynthesizer : NSObject
-@property (nonatomic, strong) NSLock *lock;
+typedef void (*OrbynMacosTtsCompletionCallback)(uint64_t generation, bool cancelled, void *ctx);
+
+@interface OrbynMacosTtsSynthesizer : NSObject <AVSpeechSynthesizerDelegate>
+@property (nonatomic, strong) NSCondition *cond;
 @property (nonatomic, strong) AVSpeechSynthesizer *synthesizer;
+@property (nonatomic, strong, nullable) AVSpeechUtterance *currentUtterance;
+@property (nonatomic, assign) BOOL speakingActive;
+@property (nonatomic, assign) uint64_t utteranceGeneration;
+@property (nonatomic, assign) BOOL detached;
+@property (nonatomic, assign) NSUInteger inFlightCallbacks;
+@property (nonatomic, assign) OrbynMacosTtsCompletionCallback completionCallback;
+@property (nonatomic, assign) void *completionCtx;
 @end
 
 @implementation OrbynMacosTtsSynthesizer
 
 - (instancetype)init {
-    self = [super init];
-    if (self) {
-        _lock = [[NSLock alloc] init];
+    if ((self = [super init])) {
+        _cond = [[NSCondition alloc] init];
         _synthesizer = [[AVSpeechSynthesizer alloc] init];
+        _synthesizer.delegate = self;
     }
     return self;
 }
 
+- (void)invokeCallback:(OrbynMacosTtsCompletionCallback)cb
+            generation:(uint64_t)gen
+             cancelled:(BOOL)cancelled
+                   ctx:(void *)ctx {
+    if (cb == NULL) return;
+    cb(gen, cancelled ? true : false, ctx);
+    [self.cond lock];
+    if (self.inFlightCallbacks > 0) self.inFlightCallbacks -= 1;
+    if (self.inFlightCallbacks == 0) [self.cond broadcast];
+    [self.cond unlock];
+}
+
+- (void)notifyCompletionForUtterance:(AVSpeechUtterance *)utterance cancelled:(BOOL)cancelled {
+    OrbynMacosTtsCompletionCallback cb = NULL;
+    void *ctx = NULL;
+    uint64_t gen = 0;
+
+    [self.cond lock];
+    if (utterance != nil && self.currentUtterance == utterance) {
+        self.speakingActive = NO;
+        self.currentUtterance = nil;
+        gen = self.utteranceGeneration;
+        if (!self.detached && self.completionCallback != NULL) {
+            cb = self.completionCallback;
+            ctx = self.completionCtx;
+            self.inFlightCallbacks += 1;
+        }
+    }
+    [self.cond unlock];
+    [self invokeCallback:cb generation:gen cancelled:cancelled ctx:ctx];
+}
+
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didFinishSpeechUtterance:(AVSpeechUtterance *)utterance {
+    (void)synthesizer;
+    [self notifyCompletionForUtterance:utterance cancelled:NO];
+}
+
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didCancelSpeechUtterance:(AVSpeechUtterance *)utterance {
+    (void)synthesizer;
+    [self notifyCompletionForUtterance:utterance cancelled:YES];
+}
+
 @end
+
+static AVSpeechSynthesisVoice *orbyn_resolve_voice(const char *voice_utf8, const char *locale_utf8) {
+    if (voice_utf8 != NULL && voice_utf8[0] != '\0') {
+        NSString *req = [NSString stringWithUTF8String:voice_utf8];
+        if (req.length > 0 && [req caseInsensitiveCompare:@"system"] != NSOrderedSame) {
+            AVSpeechSynthesisVoice *byId = [AVSpeechSynthesisVoice voiceWithIdentifier:req];
+            if (byId != nil) return byId;
+            for (AVSpeechSynthesisVoice *v in [AVSpeechSynthesisVoice speechVoices]) {
+                if ([v.name caseInsensitiveCompare:req] == NSOrderedSame) return v;
+            }
+        }
+    }
+    if (locale_utf8 != NULL && locale_utf8[0] != '\0') {
+        NSString *lang = [NSString stringWithUTF8String:locale_utf8];
+        if (lang.length > 0 && [lang caseInsensitiveCompare:@"auto"] != NSOrderedSame) {
+            return [AVSpeechSynthesisVoice voiceWithLanguage:lang];
+        }
+    }
+    return nil;
+}
 
 void *orbyn_macos_tts_create(void) {
     @autoreleasepool {
         OrbynMacosTtsSynthesizer *holder = [[OrbynMacosTtsSynthesizer alloc] init];
-        if (holder == nil || holder.synthesizer == nil) {
-            return NULL;
+        return (holder && holder.synthesizer) ? (__bridge_retained void *)holder : NULL;
+    }
+}
+
+void orbyn_macos_tts_set_completion_callback(void *handle, OrbynMacosTtsCompletionCallback cb, void *ctx) {
+    if (handle == NULL) return;
+    @autoreleasepool {
+        OrbynMacosTtsSynthesizer *holder = (__bridge OrbynMacosTtsSynthesizer *)handle;
+        [holder.cond lock];
+        if (!holder.detached) {
+            holder.completionCallback = cb;
+            holder.completionCtx = ctx;
         }
-        return (__bridge_retained void *)holder;
+        [holder.cond unlock];
     }
 }
 
 bool orbyn_macos_tts_speak(
-    void *handle,
-    const char *text_utf8,
-    const char *locale_utf8,
-    float rate
+    void *handle, const char *text_utf8, const char *locale_utf8, const char *voice_utf8, float rate_mul
 ) {
-    if (handle == NULL || text_utf8 == NULL || text_utf8[0] == '\0') {
-        return false;
-    }
+    if (handle == NULL || text_utf8 == NULL || text_utf8[0] == '\0') return false;
     @autoreleasepool {
         OrbynMacosTtsSynthesizer *holder = (__bridge OrbynMacosTtsSynthesizer *)handle;
         NSString *text = [NSString stringWithUTF8String:text_utf8];
-        if (text == nil || text.length == 0) {
-            return false;
-        }
-
+        if (text.length == 0) return false;
         AVSpeechUtterance *utterance = [AVSpeechUtterance speechUtteranceWithString:text];
-        if (utterance == nil) {
-            return false;
-        }
-
-        if (locale_utf8 != NULL && locale_utf8[0] != '\0') {
-            NSString *lang = [NSString stringWithUTF8String:locale_utf8];
-            if (lang != nil && lang.length > 0) {
-                AVSpeechSynthesisVoice *voice = [AVSpeechSynthesisVoice voiceWithLanguage:lang];
-                if (voice != nil) {
-                    utterance.voice = voice;
-                }
-            }
-        }
-
-        if (isnan(rate) || rate < 0.0f) {
+        if (utterance == nil) return false;
+        AVSpeechSynthesisVoice *voice = orbyn_resolve_voice(voice_utf8, locale_utf8);
+        if (voice != nil) utterance.voice = voice;
+        if (isnan(rate_mul) || rate_mul <= 0.0f) {
             utterance.rate = AVSpeechUtteranceDefaultSpeechRate;
-        } else if (rate < AVSpeechUtteranceMinimumSpeechRate) {
-            utterance.rate = AVSpeechUtteranceMinimumSpeechRate;
-        } else if (rate > AVSpeechUtteranceMaximumSpeechRate) {
-            utterance.rate = AVSpeechUtteranceMaximumSpeechRate;
         } else {
-            utterance.rate = rate;
+            float mapped = AVSpeechUtteranceDefaultSpeechRate * fminf(1.50f, fmaxf(0.75f, rate_mul));
+            utterance.rate = fminf(AVSpeechUtteranceMaximumSpeechRate, fmaxf(AVSpeechUtteranceMinimumSpeechRate, mapped));
         }
 
-        [holder.lock lock];
+        [holder.cond lock];
         AVSpeechSynthesizer *synth = holder.synthesizer;
-        if (synth == nil) {
-            [holder.lock unlock];
+        if (synth == nil || holder.detached) {
+            [holder.cond unlock];
             return false;
         }
+        holder.utteranceGeneration += 1;
+        holder.currentUtterance = utterance;
+        holder.speakingActive = YES;
+        [holder.cond unlock];
+
+        // Call stop/speak OUTSIDE holder.cond so synchronous delegate callbacks never self-deadlock.
         if (synth.isSpeaking || synth.isPaused) {
             [synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
         }
         [synth speakUtterance:utterance];
-        [holder.lock unlock];
         return true;
     }
 }
 
 bool orbyn_macos_tts_stop(void *handle) {
-    if (handle == NULL) {
-        return true;
-    }
+    if (handle == NULL) return true;
     @autoreleasepool {
         OrbynMacosTtsSynthesizer *holder = (__bridge OrbynMacosTtsSynthesizer *)handle;
-        [holder.lock lock];
+        OrbynMacosTtsCompletionCallback cb = NULL;
+        void *ctx = NULL;
+        uint64_t gen = 0;
+
+        [holder.cond lock];
         AVSpeechSynthesizer *synth = holder.synthesizer;
+        BOOL wasSpeaking = holder.speakingActive;
+        holder.speakingActive = NO;
+        holder.currentUtterance = nil;
+        holder.utteranceGeneration += 1;
+        gen = holder.utteranceGeneration;
+        if (wasSpeaking && !holder.detached && holder.completionCallback != NULL) {
+            cb = holder.completionCallback;
+            ctx = holder.completionCtx;
+            holder.inFlightCallbacks += 1;
+        }
+        [holder.cond unlock];
+
         if (synth != nil && (synth.isSpeaking || synth.isPaused)) {
             [synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
         }
-        [holder.lock unlock];
+        [holder invokeCallback:cb generation:gen cancelled:YES ctx:ctx];
         return true;
     }
 }
 
 bool orbyn_macos_tts_is_speaking(void *handle) {
-    if (handle == NULL) {
-        return false;
-    }
+    if (handle == NULL) return false;
     @autoreleasepool {
         OrbynMacosTtsSynthesizer *holder = (__bridge OrbynMacosTtsSynthesizer *)handle;
-        [holder.lock lock];
-        BOOL speaking = holder.synthesizer != nil && holder.synthesizer.isSpeaking;
-        [holder.lock unlock];
-        return speaking ? true : false;
+        [holder.cond lock];
+        BOOL active = holder.speakingActive;
+        AVSpeechSynthesizer *synth = holder.synthesizer;
+        [holder.cond unlock];
+        return (active || (synth != nil && synth.isSpeaking)) ? true : false;
     }
 }
 
 void orbyn_macos_tts_destroy(void *handle) {
-    if (handle == NULL) {
-        return;
-    }
+    if (handle == NULL) return;
     @autoreleasepool {
-        OrbynMacosTtsSynthesizer *holder =
-            (__bridge_transfer OrbynMacosTtsSynthesizer *)handle;
-        [holder.lock lock];
+        OrbynMacosTtsSynthesizer *holder = (__bridge_transfer OrbynMacosTtsSynthesizer *)handle;
+        [holder.cond lock];
+        holder.detached = YES;
+        holder.completionCallback = NULL;
+        holder.completionCtx = NULL;
+        holder.speakingActive = NO;
+        holder.currentUtterance = nil;
         AVSpeechSynthesizer *synth = holder.synthesizer;
+        holder.synthesizer = nil;
+        while (holder.inFlightCallbacks > 0) {
+            [holder.cond wait];
+        }
+        [holder.cond unlock];
+
         if (synth != nil) {
+            synth.delegate = nil;
             [synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
         }
-        holder.synthesizer = nil;
-        [holder.lock unlock];
     }
 }

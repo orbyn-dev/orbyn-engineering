@@ -3,7 +3,7 @@ use std::f32::consts::TAU;
 use crate::error::VoiceResult;
 use crate::types::{AudioFrame, TARGET_SAMPLE_RATE_HZ};
 
-/// Streaming PCM audio source consumed by [`crate::session::VoiceSession`].
+/// Streaming PCM audio source consumed by [`crate::session::VoiceSession`] and live talker capture.
 pub trait AudioSource: Send {
     /// Sample rate of frames returned by [`Self::read_chunk`].
     fn sample_rate_hz(&self) -> u32;
@@ -13,9 +13,18 @@ pub trait AudioSource: Send {
     /// Returns `Ok(None)` when the stream has ended or been stopped.
     fn read_chunk(&mut self, max_samples: usize) -> VoiceResult<Option<AudioFrame>>;
 
+    /// Returns `true` when the underlying capture pipeline provides hardware acoustic echo
+    /// cancellation (e.g. macOS `AVAudioEngine` `VoiceProcessingIO`).
+    fn has_hardware_aec(&self) -> bool {
+        false
+    }
+
     /// Stops capture and releases any underlying audio device resources.
     fn stop(&mut self);
 }
+
+/// Canonical alias emphasizing input capture semantics alongside [`crate::playback::AudioOutputSink`].
+pub use AudioSource as AudioInputSource;
 
 /// Downmixes interleaved multi-channel PCM and linearly resamples it to 16 kHz mono.
 pub fn resample_to_16k_mono(interleaved: &[f32], channels: usize, from_rate_hz: u32) -> Vec<f32> {
@@ -289,7 +298,9 @@ mod live {
             }
 
             let target = max_samples.max(1);
-            let deadline = Instant::now() + Duration::from_millis(250);
+            let frame_ms = ((target as u64) * 1_000) / (TARGET_SAMPLE_RATE_HZ as u64);
+            let wait_ms = (frame_ms.saturating_add(30)).clamp(45, 250);
+            let deadline = Instant::now() + Duration::from_millis(wait_ms);
             let mut out = Vec::with_capacity(target);
 
             while out.len() < target && !self.stopped {
@@ -337,6 +348,43 @@ mod live {
 
 #[cfg(feature = "live-audio")]
 pub use live::CpalAudioSource;
+
+#[cfg(target_os = "macos")]
+#[path = "audio_aec.rs"]
+mod macos_aec;
+
+#[cfg(target_os = "macos")]
+pub use macos_aec::MacosVoiceProcessingAudioSource;
+
+/// Opens the best available live microphone source for full-duplex streaming:
+/// - macOS: tries `AVAudioEngine` `VoiceProcessingIO` hardware AEC first, falling back to `cpal`.
+/// - Windows/Linux: uses `CpalAudioSource::start_default()`.
+pub fn open_default_live_input() -> VoiceResult<Box<dyn AudioSource>> {
+    #[cfg(target_os = "macos")]
+    {
+        match MacosVoiceProcessingAudioSource::start_default() {
+            Ok(src) => return Ok(Box::new(src)),
+            Err(err) => {
+                tracing::debug!(
+                    %err,
+                    "macOS VoiceProcessingIO AEC unavailable; falling back to cpal input"
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "live-audio")]
+    {
+        CpalAudioSource::start_default().map(|src| Box::new(src) as Box<dyn AudioSource>)
+    }
+
+    #[cfg(not(feature = "live-audio"))]
+    {
+        Err(crate::error::VoiceError::Audio(
+            "live-audio feature is disabled".to_owned(),
+        ))
+    }
+}
 
 #[cfg(test)]
 mod tests {

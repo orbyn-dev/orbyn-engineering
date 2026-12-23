@@ -83,18 +83,39 @@ pub fn encode_session_update(config: &LiveTalkerConfig) -> Value {
         })
         .collect();
 
+    let mut transcription = json!({ "model": "whisper-1" });
+    if let Some(locale) = crate::tts::normalize_locale_hint(Some(&config.locale))
+        && let Some(primary_lang) = locale
+            .split(['-', '_'])
+            .next()
+            .filter(|part| !part.is_empty())
+    {
+        transcription["language"] = json!(primary_lang.to_ascii_lowercase());
+    }
+
+    let mut turn_detection = json!({ "type": "server_vad" });
+    if let Some(silence_ms) = config.turn_end_silence_ms {
+        turn_detection["silence_duration_ms"] =
+            json!(crate::vad::clamp_turn_end_silence_ms(silence_ms));
+    }
+
+    let mut session = json!({
+        "modalities": ["audio", "text"],
+        "instructions": config.system_prompt,
+        "voice": voice,
+        "input_audio_format": "pcm16",
+        "output_audio_format": "pcm16",
+        "input_audio_transcription": transcription,
+        "turn_detection": turn_detection,
+        "tools": tools,
+    });
+    if let Some(rate) = config.tts_rate {
+        session["speed"] = json!(crate::tts::clamp_tts_rate(rate));
+    }
+
     json!({
         "type": "session.update",
-        "session": {
-            "modalities": ["audio", "text"],
-            "instructions": config.system_prompt,
-            "voice": voice,
-            "input_audio_format": "pcm16",
-            "output_audio_format": "pcm16",
-            "input_audio_transcription": { "model": "whisper-1" },
-            "turn_detection": { "type": "server_vad" },
-            "tools": tools,
-        }
+        "session": session,
     })
 }
 

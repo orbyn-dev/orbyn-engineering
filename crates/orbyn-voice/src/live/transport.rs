@@ -92,9 +92,11 @@ pub trait LiveFrameTransport: Send + Sync {
     ) -> VoiceResult<(Box<dyn LiveFrameSession>, mpsc::UnboundedReceiver<String>)>;
 }
 
+type WsTaskPair = (Option<JoinHandle<()>>, Option<JoinHandle<()>>);
+
 struct TungsteniteFrameSession {
     outbound_tx: mpsc::UnboundedSender<Option<String>>,
-    tasks: Mutex<(Option<JoinHandle<()>>, Option<JoinHandle<()>>)>,
+    tasks: Mutex<WsTaskPair>,
 }
 
 impl TungsteniteFrameSession {
