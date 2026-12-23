@@ -5,23 +5,18 @@ import type { ProjectSettingsSelection } from "../../generated/ProjectSettingsSe
 export const SETTINGS_SECTIONS = [
   "general",
   "account",
-  "connections",
   "appearance",
   "chat",
   "diffs",
   "keybindings",
   "providers",
-  "tools",
   "threads",
-  "tasks",
   "projects",
   "source-control",
   "worktrees",
-  "browser",
   "crew",
   "secrets",
   "maintenance",
-  "labs",
   "about",
 ] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
@@ -273,9 +268,6 @@ export function routeHref(route: Route): string {
     case "issues":
       return route.tracker !== undefined && route.scope !== undefined && route.key !== undefined ? `#/issues/${enc(route.tracker)}/${enc(route.scope)}/${enc(route.key)}` : "#/issues";
     case "settings": {
-      if (route.section === "tasks" && route.task !== undefined) {
-        return routeHref({ name: "tasks", task: route.task, edit: route.edit });
-      }
       const base = route.section ? `#/settings/${route.section}` : "#/settings";
       const path = route.section === "crew" && route.crewPage ? `${base}/${CREW_PAGE_PATH[route.crewPage]}`
         : route.section && route.sub && SETTINGS_SUBPAGES.get(route.section)?.includes(route.sub) ? `${base}/${route.sub}`
@@ -438,18 +430,29 @@ export function parseRoute(hash: string): Route {
       return first && second && third ? { name: "issues", tracker: first, scope: second, key: third } : { name: "issues" };
     case "settings": {
       if (first === "archive") return { name: "archive" };
-      if (first === "tasks" && params.has("task")) {
-        return { name: "tasks", task: params.get("task") ?? "", ...(params.get("edit") === "1" ? { edit: true } : {}) };
+      if (first === "connections") return { name: "settings", section: "maintenance" };
+      if (first === "tools") {
+        if (second === "streaming-voice") return { name: "plugins", plugin: "streaming_voice" };
+        if (second === "computer-use") return { name: "plugins", plugin: "computer_use" };
+        return { name: "plugins", plugin: "mcp" };
+      }
+      if (first === "browser") return { name: "plugins", plugin: "browser" };
+      if (first === "tasks") {
+        return { name: "tasks", ...(params.has("task") ? { task: params.get("task") ?? "", ...(params.get("edit") === "1" ? { edit: true } : {}) } : {}) };
+      }
+      if (first === "labs") {
+        if (second === "multiline-rows") return { name: "settings", section: "appearance", row: "wrap-titles" };
+        if (second === "context-window-indicator") return { name: "settings", section: "chat", row: "context-window-indicator" };
+        return { name: "plugins", plugin: "labs" };
       }
       // Presence matters: stale and empty IDs remain explicit instead of widening scope.
       const selection: ProjectSettingsSelection | undefined = params.has("checkout")
         ? { kind: "checkout", group_key: params.get("project") ?? "", project_id: params.get("checkout") ?? "" }
         : params.has("project") ? { kind: "project_group", group_key: params.get("project") ?? "" } : undefined;
       const retiredThemeEditor = first === "appearance" && second === "theme-editor";
-      const movedSidebar = first === "labs" && second === "multiline-rows";
-      const section = movedSidebar ? "appearance" : SETTINGS_SECTIONS.find((entry) => entry === first) ?? null;
+      const section = SETTINGS_SECTIONS.find((entry) => entry === first) ?? null;
       const sub = !retiredThemeEditor && section && second ? SETTINGS_SUBPAGES.get(section)?.find((entry) => entry === second) : undefined;
-      const row = movedSidebar ? "wrap-titles" : retiredThemeEditor ? undefined : section && section !== "crew" && !sub && second && ROW_KEY.test(second) ? second : undefined;
+      const row = retiredThemeEditor ? undefined : section && section !== "crew" && !sub && second && ROW_KEY.test(second) ? second : undefined;
       return {
         name: "settings",
         section,

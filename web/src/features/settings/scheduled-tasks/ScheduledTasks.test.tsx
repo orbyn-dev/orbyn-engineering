@@ -8,7 +8,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { useModelStore } from "../../../product/state/modelStore";
 import { wireWrites } from "../../../wire.test-support";
 import { installMockFetch } from "../../../test-support";
-import { ScheduledTaskDefaults, ScheduledTasksPage } from "./ScheduledTasks";
+import { ScheduledTasksPage } from "./ScheduledTasks";
 import * as settingsApi from "../api";
 import { cadence, nextFiring } from "./scheduleTime";
 
@@ -292,19 +292,6 @@ it("s-x-task-history-empty: says so when a task has no runs yet", async () => {
   await openIncomingHook();
   expect(await screen.findByText("No runs yet.")).toBeVisible();
   expect(screen.getByText("Runs appear here once the task has run.")).toBeVisible();
-});
-
-it("s-tasks: shows the two task defaults on the settings page, with Run while closed gone", async () => {
-  ready();
-  window.location.hash = "#/settings/tasks";
-  installMockFetch();
-  render(<ScheduledTaskDefaults />);
-  expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
-  expect(screen.queryByRole("table", { name: "Tasks" })).toBeNull();
-  expect(await screen.findByRole("switch", { name: "Skip a run when a limit is near" })).toBeVisible();
-  expect(screen.getByText("Waits when Codex’s usage window reaches 90%+. Applies to scheduled and follow-up runs.")).toBeVisible();
-  expect(screen.getByRole("switch", { name: "Notify when a run finishes or fails" })).toBeChecked();
-  expect(screen.queryByText(/while closed/i)).toBeNull();
 });
 
 /** Opens New scheduled task from the task list the mock serves. */

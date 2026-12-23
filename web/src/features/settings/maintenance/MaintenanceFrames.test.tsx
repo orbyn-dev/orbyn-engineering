@@ -74,9 +74,9 @@ it("s-maintenance: Maintenance keeps App updates, Storage & cleanup, and Danger 
     screen.getByRole("button", { name: "Diagnostics & processes" }),
     screen.getByRole("button", { name: "OpenTelemetry export" }),
     screen.getByRole("button", { name: "Skills library" }),
-    screen.getByRole("button", { name: "Semantic Code (sem)" }),
     screen.getByRole("heading", { name: "Danger zone" }),
   ];
+  expect(screen.queryByRole("button", { name: "Semantic Code (sem)" })).toBeNull();
   expect(await screen.findByText("Delete old browser artifacts")).toBeVisible();
   expect(screen.getByText("Delete old rotated logs")).toBeVisible();
   expect(screen.getByRole("button", { name: "Check for updates" })).toBeVisible();
@@ -93,11 +93,7 @@ it("s-maintenance: Maintenance keeps App updates, Storage & cleanup, and Danger 
   const card = await screen.findByRole("group", { name: "Service" });
   expect(within(card).getByText("Running · 0.42.1")).toBeVisible();
   expect(screen.getByRole("button", { name: "Repair database" })).toBeVisible();
-
-  const semToggle = screen.getByRole("button", { name: "Semantic Code (sem)" });
-  expect(semToggle).toHaveAttribute("aria-expanded", "false");
-  document.getElementById("maintenance-sem-status")?.dispatchEvent(new Event("reveal-setting", { bubbles: true }));
-  await waitFor(() => expect(semToggle).toHaveAttribute("aria-expanded", "true"));
+  expect(screen.getByText("Device network")).toBeVisible();
 });
 
 it("keeps Retention, CrewDiskGuard, and TelemetryForm visible and enabled when navigating from a selected project", async () => {

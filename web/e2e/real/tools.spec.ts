@@ -49,13 +49,15 @@ test("a thread that has not run says the row fills in once the engine has run", 
   await expect(page.getByText("No tools reported for this run")).toBeVisible();
 });
 
-test("Settings › Tools and connectors has one tab per engine and says what Codex does not report", async ({ page }) => {
+test("Plugins › MCP Servers lists per-engine tool inspections and #/settings/tools redirects there", async ({ page }) => {
   await page.goto(`${service.page}#/settings/tools`);
-  await expect(page.getByRole("tab", { name: "Claude Code" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("region", { name: "Connectors" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
-  await page.getByRole("tab", { name: "Codex" }).click();
-  await expect(page.getByText("Codex doesn’t report its built-in tools.")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Built-in" })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Connectors" }).getByText("GitHub")).toBeVisible();
+  await expect(page).toHaveURL(/#\/plugins\/mcp$/);
+  await expect(page.getByRole("heading", { name: "MCP Servers" })).toBeVisible();
+  const claude = page.getByRole("region", { name: "Claude Code MCP & tools" });
+  await expect(claude.getByRole("region", { name: "Connectors" })).toBeVisible();
+  await expect(claude.getByRole("button", { name: "Refresh" })).toBeVisible();
+  const codex = page.getByRole("region", { name: "Codex MCP & tools" });
+  await expect(codex.getByText("Codex doesn’t report its built-in tools.")).toBeVisible();
+  await expect(codex.getByRole("region", { name: "Built-in" })).toHaveCount(0);
+  await expect(codex.getByRole("region", { name: "Connectors" }).getByText("GitHub")).toBeVisible();
 });

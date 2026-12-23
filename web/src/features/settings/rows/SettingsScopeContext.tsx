@@ -8,8 +8,8 @@ import { navigate, useRoute, type SettingsSection } from "../../../product/state
 
 // Device and global-only pages deliberately edit this client's/environment's defaults and ignore project selection.
 export const DEVICE_SETTINGS_SECTIONS: ReadonlySet<SettingsSection> = new Set([
-  "general", "account", "connections", "appearance", "chat", "keybindings",
-  "tools", "tasks", "browser", "crew", "secrets", "maintenance", "labs", "about",
+  "general", "account", "appearance", "chat", "keybindings",
+  "crew", "secrets", "maintenance", "about",
 ]);
 
 /** Pages that show the scope line under the title (Applying settings for a project on a device). */

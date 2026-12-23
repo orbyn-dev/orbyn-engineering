@@ -3,24 +3,19 @@ import type { SettingsSection } from "../../../product/state/route";
 import { AccountSection } from "../../account";
 import { CrewSettingsSection } from "../../crew";
 import { createCompiledPanelRegistry, type CompiledPanelEntry } from "../../plugins";
-import { BrowserProfilesSection } from "../browser/BrowserProfiles";
-import { ConnectionsSection } from "../connections/ConnectionsSection";
 import { MaintenanceSection } from "../maintenance/Maintenance";
 import { AppearanceSection } from "../pages/Appearance";
 import { KeybindingsSection } from "../pages/Keybindings";
 import { ThreadsSection } from "../pages/Threads";
 import { ProjectsSection } from "../projects/Projects";
 import { ProvidersSection } from "../providers/Providers";
-import { ScheduledTaskDefaults } from "../scheduled-tasks/ScheduledTasks";
 import { SecretsSection } from "../secrets/SecretsSection";
 import { AboutSection } from "../sections/AboutSection";
 import { ChatSection } from "../sections/ChatSection";
 import { DiffsSection } from "../sections/DiffsSection";
 import { GeneralSection } from "../sections/GeneralSection";
-import { LabsSection } from "../sections/LabsSection";
 import { SourceControlSection } from "../sections/SourceControlSection";
 import { WorktreesSection } from "../sections/WorktreesSection";
-import { ToolsConnectorsSection } from "../tools-connectors/ToolsConnectors";
 
 export type SettingsPanelComponent = ComponentType<Record<string, never>>;
 
@@ -30,21 +25,16 @@ type SettingsPanelEntry = CompiledPanelEntry<SettingsSection, Record<string, nev
 export const SETTINGS_PANELS: readonly SettingsPanelEntry[] = Object.freeze([
   { id: "general", Component: GeneralSection },
   { id: "account", Component: AccountSection },
-  { id: "connections", Component: ConnectionsSection },
   { id: "appearance", Component: AppearanceSection },
   { id: "chat", Component: ChatSection },
   { id: "diffs", Component: DiffsSection },
-  { id: "tasks", Component: ScheduledTaskDefaults },
   { id: "source-control", Component: SourceControlSection },
   { id: "worktrees", Component: WorktreesSection },
-  { id: "browser", Component: BrowserProfilesSection },
   { id: "crew", Component: CrewSettingsSection },
   { id: "secrets", Component: SecretsSection },
-  { id: "labs", Component: LabsSection },
   { id: "about", Component: AboutSection },
   { id: "keybindings", Component: KeybindingsSection },
   { id: "providers", Component: ProvidersSection },
-  { id: "tools", Component: ToolsConnectorsSection },
   { id: "threads", Component: ThreadsSection },
   { id: "projects", Component: ProjectsSection },
   { id: "maintenance", Component: MaintenanceSection },

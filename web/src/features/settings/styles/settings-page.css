@@ -579,5 +579,4 @@ p.settings-scope {
   .settings-nav a[aria-current="page"] { font-weight: 550; }
   /* The list clips what it scrolls, so the focus ring is drawn inside the row. */
   .settings-nav a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-  .settings-leaves { margin-left: auto; }
 }

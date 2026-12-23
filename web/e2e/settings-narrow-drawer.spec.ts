@@ -125,9 +125,9 @@ test("desktop settings navigation remains vertical", async ({ page }) => {
 test("the wide panel draws its headings and rows at the designed sizes, and keeps the open page in view", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 600 });
   await page.goto("/__mock/scenario/default");
-  await page.goto("/#/settings/labs");
+  await page.goto("/#/settings/maintenance");
   const nav = page.getByRole("navigation", { name: "Settings sections" });
-  const open = nav.getByRole("link", { name: "Labs" });
+  const open = nav.getByRole("link", { name: "Maintenance" });
   await expect(open).toHaveAttribute("aria-current", "page");
   // The list is taller than this window, so it scrolls itself while Return to workspace and Search stay put.
   await expect(open).toBeInViewport({ ratio: 1 });
