@@ -123,7 +123,7 @@ export function ChatSection() {
               },
               {
                 key: "project_title_instructions",
-                title: settingsLabel("chat-title-instructions"),
+                title: "Title instructions",
                 description: "How a thread’s name is written",
                 multiline: true,
                 showWhen: (valueOf) => valueOf("auto_thread_titles") !== false,
@@ -147,7 +147,10 @@ export function ChatSection() {
                 key: "auto_settle_keep_pull_requests",
                 title: settingsLabel("chat-keep-pull-requests"),
                 description: "Never settle a thread whose pull request is still open",
-                disabledWhen: (valueOf) => valueOf("auto_settle_after_days") == null,
+                disabledWhen: (rowOf) => {
+                  const settle = rowOf("auto_settle_after_days");
+                  return Boolean(settle && (!settle.mixed ? settle.value == null : settle.members.every((member) => member.view.value == null)));
+                },
               },
               {
                 key: "snooze_limited_threads",

@@ -158,8 +158,9 @@ export function scopedPreferences(ctx: MockContext, scope: ProjectScopesQuery, k
           view: { ...environment, value: overrideSet ? (ctx.preferenceOverrides[id]?.[key] ?? null) : environment.value,
             source: overrideSet ? "project" : environment.source } };
       });
-      const value = members.length > 0 ? members[0]!.view.value : environment.value;
-      return { key, value, mixed: members.some((member) => JSON.stringify(member.view.value) !== JSON.stringify(value)),
+      const rawValue = members.length > 0 ? members[0]!.view.value : environment.value;
+      const mixed = members.some((member) => JSON.stringify(member.view.value) !== JSON.stringify(rawValue));
+      return { key, value: mixed ? null : rawValue, mixed,
         default: fallback, project_scoped: projectPreferenceKeys.has(key), revision: JSON.stringify([environment, members]), environment, members,
         overrides: ctx.projects.filter((project) => Object.hasOwn(ctx.preferenceOverrides[project.id] ?? {}, key)).map((project) => ({
           project_id: project.id, name: project.name, value: ctx.preferenceOverrides[project.id]?.[key] ?? null,
@@ -182,8 +183,12 @@ export function refusedForProject(ctx: MockContext, keys: string[]): string | nu
 export function writePreferences(ctx: MockContext, projectId: string | null, values: Record<string, JsonValue>) {
     const target = projectId === null ? ctx.preferenceValues : (ctx.preferenceOverrides[projectId] ??= {});
     for (const [key, value] of Object.entries(values)) {
+      if (value === null) {
+        delete target[key];
+        continue;
+      }
       const kept = target[key];
-      target[key] = value !== null && typeof value === "object" && !Array.isArray(value) && kept !== null && typeof kept === "object" && !Array.isArray(kept)
+      target[key] = typeof value === "object" && !Array.isArray(value) && kept !== null && typeof kept === "object" && !Array.isArray(kept)
         ? { ...kept, ...value } : value;
     }
   }

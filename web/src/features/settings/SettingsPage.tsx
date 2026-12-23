@@ -40,6 +40,7 @@ const groupOf = new Map(groups.flatMap(({ label, sections }) => sections.map((se
 const aliases: Partial<Record<SettingsSection, readonly string[]>> = {
   "source-control": ["pr", "prs", "git", "diff", "diffs", "worktree", "worktrees", "source control"],
   keybindings: ["shortcut", "shortcuts", "keyboard shortcuts"],
+  providers: ["warm next turn", "warm the next turn", "prewarm"],
   crew: ["bot", "bots", "agent", "agents"],
 };
 

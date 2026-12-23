@@ -277,8 +277,9 @@ describe("routes", () => {
     for (const dropped of ["group-by-project", "add-a-preset", "text-generators", "continue-after-update"]) {
       expect(parseRoute(`#/settings/threads/${dropped}`)).toEqual({ name: "settings", section: "chat" });
     }
+    expect(parseRoute("#/settings/threads/title-instructions")).toEqual({ name: "settings", section: "chat", row: "name-new-threads" });
     expect(parseRoute("#/settings/chat/while-a-turn-runs-enter")).toEqual({ name: "settings", section: "chat", row: "enter-while-running" });
-    expect(parseRoute("#/settings/chat/warm-next-turn")).toEqual({ name: "settings", section: "providers", row: "warm-next-turn" });
+    expect(parseRoute("#/settings/chat/warm-next-turn")).toEqual({ name: "settings", section: "providers" });
   });
 
   it("redirects retired diffs and worktrees routes to Git & Pull Requests while preserving scope and rows", () => {

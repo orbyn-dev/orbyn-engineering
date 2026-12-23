@@ -12,6 +12,7 @@ const RETIRED_GIT_ROWS: Record<string, string> = {
   "guide-instructions": "review-guides", "guide-model": "review-guides",
 };
 const DROPPED_THREAD_ROWS = new Set(["group-by-project", "add-a-preset", "text-generators", "continue-after-update"]);
+const RETIRED_THREAD_ROWS: Record<string, string> = { "title-instructions": "name-new-threads" };
 
 /** Active pages inside a Settings page, keyed by parent section. Retired `#/settings/appearance/theme-editor` redirects to Appearance. */
 const SETTINGS_SUBPAGES = new Map<SettingsSection, readonly string[]>();
@@ -439,11 +440,11 @@ export function parseRoute(hash: string): Route {
       }
       if (first === "general" && second === "poll-pull-requests") return { name: "settings", section: "source-control", row: "poll-pull-requests", ...(selection ? { selection } : {}), ...machineProp };
       if (first === "threads") {
-        const mapped = second && ROW_KEY.test(second) && !DROPPED_THREAD_ROWS.has(second) ? second : undefined;
+        const mapped = second && ROW_KEY.test(second) && !DROPPED_THREAD_ROWS.has(second) ? (RETIRED_THREAD_ROWS[second] ?? second) : undefined;
         return { name: "settings", section: "chat", ...(mapped ? { row: mapped } : {}), ...(selection ? { selection } : {}), ...machineProp };
       }
       if (first === "chat" && second === "while-a-turn-runs-enter") return { name: "settings", section: "chat", row: "enter-while-running", ...(selection ? { selection } : {}), ...machineProp };
-      if (first === "chat" && second === "warm-next-turn") return { name: "settings", section: "providers", row: "warm-next-turn", ...(selection ? { selection } : {}), ...machineProp };
+      if (first === "chat" && second === "warm-next-turn") return { name: "settings", section: "providers", ...(selection ? { selection } : {}), ...machineProp };
       const retiredThemeEditor = first === "appearance" && second === "theme-editor";
       const section = SETTINGS_SECTIONS.find((entry) => entry === first) ?? null;
       const tab = section === "source-control" ? SOURCE_CONTROL_TABS.find((entry) => entry === params.get("tab")) : undefined;

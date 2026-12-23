@@ -96,9 +96,10 @@ export function ScopedRows({ groups, query, inheritance }: {
       {group.rows.map((row) => {
         const value = result.rows.find((entry) => entry.key === row.key);
         if (!value) return null;
-        const valueOf = (key: string) => result.rows.find((entry) => entry.key === key)?.value;
+        const rowOf = (key: string) => result.rows.find((entry) => entry.key === key);
+        const valueOf = (key: string) => rowOf(key)?.value;
         if (row.showWhen && !row.showWhen(valueOf)) return null;
-        const rowDisabled = row.disabledWhen ? row.disabledWhen(valueOf) : false;
+        const rowDisabled = row.disabledWhen ? row.disabledWhen(rowOf) : false;
         const hasOverride = value.members.some((member) => member.view.source === "project");
         const description = row.describe?.(valueOf) ?? row.description;
         const status = feedback?.key === row.key ? feedback : null;

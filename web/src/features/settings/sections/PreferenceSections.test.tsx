@@ -103,6 +103,29 @@ it("gates Title instructions behind Name new threads automatically and disables 
   expect(screen.getByRole("switch", { name: "Keep threads with open pull requests" }).closest(".setting-line")).toHaveAttribute("data-muted", "true");
 });
 
+it("keeps Keep threads with open pull requests enabled for a mixed [3, 7] project group and disables it when all members are Never", async () => {
+  mock.groupProjects(["p-app", "p-site"]);
+  mock.handle("PUT", "/api/projects/p-app/preferences", { values: { auto_settle_after_days: 3 } });
+  mock.handle("PUT", "/api/projects/p-site/preferences", { values: { auto_settle_after_days: 7 } });
+  window.location.hash = `#/settings/chat?project=${encodeURIComponent("mock:group:p-app+p-site")}`;
+
+  const first = render(<SettingsScopeProvider section="chat"><ChatSection /></SettingsScopeProvider>);
+  const settle = await screen.findByRole("button", { name: "Settle idle threads" });
+  expect(settle).toHaveTextContent("Mixed");
+  const keepPrs = screen.getByRole("switch", { name: "Keep threads with open pull requests" });
+  expect(keepPrs).toBeEnabled();
+  expect(keepPrs.closest(".setting-line")).not.toHaveAttribute("data-muted");
+  first.unmount();
+
+  // When both members in the group have auto_settle_after_days === null ("Never"), the row is disabled and muted.
+  const user = userEvent.setup();
+  render(<SettingsScopeProvider section="chat"><ChatSection /></SettingsScopeProvider>);
+  await user.click(await screen.findByRole("button", { name: "Settle idle threads" }));
+  await user.click(screen.getByRole("option", { name: "Never" }));
+  await waitFor(() => expect(screen.getByRole("switch", { name: "Keep threads with open pull requests" })).toBeDisabled());
+  expect(screen.getByRole("switch", { name: "Keep threads with open pull requests" }).closest(".setting-line")).toHaveAttribute("data-muted", "true");
+});
+
 it("keeps Open Changes, Recover context automatically, and Import history under Advanced without retired controls", async () => {
   const user = userEvent.setup();
   render(<SettingsScopeProvider section="chat"><ChatSection /></SettingsScopeProvider>);

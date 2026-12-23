@@ -184,7 +184,7 @@ it("indexes the missing settings keywords and drops the removed idle-compaction 
     ["guide model", "source-control-review-guides"],
     ["guide instructions", "source-control-review-guides"],
     ["saved login", "general-prefer-saved-login"],
-    ["warm next turn", "providers-warm-next-turn"],
+    ["title instructions", "chat-name-new-threads"],
     ["context window indicator", "chat-context-window-indicator"],
     ["app updates", "about-app-update-mode"],
     ["recover context", "chat-recover-context"],
@@ -193,6 +193,7 @@ it("indexes the missing settings keywords and drops the removed idle-compaction 
   for (const [query, id] of expected) {
     expect(searchSettings(query, false).map((item) => item.id), query).toContain(id);
   }
+  expect(searchSettings("warm next turn", false)).toEqual([]);
   for (const retired of [
     "Compact idle threads",
     "Diff view",
