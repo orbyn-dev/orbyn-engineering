@@ -4,9 +4,9 @@
 
 /* One-shot reactions are separate from the six durable states. Pass 618 timings, easing and
    bounds come from tokens/orbyn-native-feel-tokens.json motion.botReactions. */
-.bf-root[data-state="waiting"] .bf-eyes { transform: translateY(-2px); }
+.bf-root[data-state="waiting"] .bf-eyes { transform: translateY(-1.2px); }
 .bf-smile { opacity: 0; }
-.bf-root:is([data-size="16"], [data-size="24"], [data-compact="true"]) * { animation: none !important; }
+.bb-eyes-happy { opacity: 0; }
 :is(.bf-root, .bf-pill):is([data-offscreen], [data-background]) *,
 .main-view[hidden] :is(.bf-root, .bf-pill, .crew-spin-sm, .crew-bskel-line) *,
 .main-view[hidden] :is(.crew-spin-sm, .crew-bskel-line) { animation-play-state: paused !important; }
@@ -17,9 +17,11 @@
 .bf-root[data-reaction="building"] { --bf-rx-duration: 480ms; --bf-rx-ease: cubic-bezier(0.4, 0, 0.2, 1); }
 .bf-root[data-reaction="waiting"] { --bf-rx-duration: 350ms; --bf-rx-ease: cubic-bezier(0.22, 1, 0.36, 1); }
 .bf-root[data-reaction="handoff"] { --bf-rx-duration: 420ms; --bf-rx-ease: cubic-bezier(0.22, 1, 0.36, 1); }
-.bf-root[data-reaction="verified"] { --bf-rx-duration: 450ms; --bf-rx-ease: cubic-bezier(0.22, 1, 0.36, 1); }
+.bf-root[data-reaction="verified"] { --bf-rx-duration: 700ms; --bf-rx-ease: cubic-bezier(0.22, 1, 0.36, 1); }
 .bf-root[data-reaction="failure"] { --bf-rx-duration: 180ms; --bf-rx-ease: ease-out; }
 .bf-root[data-anim-mode="expressive"][data-reaction] { --bf-rx-amp: 1.45; }
+.bf-root[data-compact="true"][data-reaction] { --bf-rx-amp: 0.72; }
+.bf-root[data-compact="true"][data-anim-mode="expressive"][data-reaction] { --bf-rx-amp: 0.9; }
 /* Reading leans 2 degrees subtle, 4 degrees expressive, and shifts 2 px either way (Pass 619). */
 .bf-root[data-anim-mode="expressive"][data-reaction="reading"] { --bf-rx-lean: 4deg; }
 
@@ -92,19 +94,20 @@
   0%, 38%, 100% { transform: scale(1); }
   62%, 76% { transform: scale(1.14); }
 }
-/* Verified success: one small hop with smiling eyes and a smile arc. */
+/* Verified success: happy ^ ^ smiling arches + spring pop (~700ms), then calm settle back to idle. */
 @keyframes bf-rx-verified {
   0%, 100% { transform: none; }
-  38% { transform: translateY(calc(-4px * var(--bf-rx-amp, 1))); }
-  66% { transform: translateY(0); }
+  32% { transform: translateY(calc(-3.5px * var(--bf-rx-amp, 1))) scale(1.06); }
+  58% { transform: translateY(0.5px) scale(0.98); }
+  78% { transform: translateY(-0.5px) scale(1.01); }
 }
 @keyframes bf-rx-verified-eyes {
   0%, 100% { transform: none; }
-  28%, 72% { transform: scaleY(0.5) translateY(1px); }
+  24%, 76% { transform: translateY(-0.8px) scale(1.04); }
 }
 @keyframes bf-rx-verified-smile {
-  0%, 18% { opacity: 0; }
-  32%, 78% { opacity: 1; }
+  0%, 12% { opacity: 0; }
+  22%, 82% { opacity: 1; }
   100% { opacity: 0; }
 }
 /* Failure, quota or lost connection: one quiet 2 px settle; the recovery action carries the message. */
@@ -133,9 +136,11 @@
   .bf-root[data-reaction="handoff"][data-reaction-side="sender"][data-reaction-direction="down"] .bf-eyes { animation: bf-rx-handoff-send-down-eyes var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
   .bf-root[data-reaction="handoff"][data-reaction-side="recipient"] .bf-head { animation: bf-rx-handoff-receive var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
   .bf-root[data-reaction="handoff"][data-reaction-side="recipient"] .bf-eyes { animation: bf-rx-handoff-receive-eyes var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
-  .bf-root[data-reaction="verified"] .bf-head { animation: bf-rx-verified var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
+  .bf-root:not([data-face-style])[data-reaction="verified"] .bf-head { animation: bf-rx-verified var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
   .bf-root[data-reaction="verified"] .bf-eyes { animation: bf-rx-verified-eyes var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
   .bf-root[data-reaction="verified"] .bf-smile { animation: bf-rx-verified-smile var(--bf-rx-duration) var(--bf-rx-ease) both; }
+  .bf-root[data-reaction="verified"] .bb-eyes-open { opacity: 0; }
+  .bf-root[data-reaction="verified"] .bb-eyes-happy { opacity: 1; }
   .bf-root[data-reaction="failure"] .bf-head { animation: bf-rx-failure var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
   .bf-root[data-anim-mode="expressive"][data-reaction="assigned"] .bf-halo,
   .bf-root[data-anim-mode="expressive"][data-reaction="reading"] .bf-halo,
@@ -153,6 +158,8 @@
 .bf-root[data-reaction-static="reading"] .bf-head { transform: rotate(4deg) translateX(2px); }
 .bf-root[data-reaction-static="building"] .bf-eyes { transform: translateY(1px) scaleY(0.8); }
 .bf-root[data-reaction-static="waiting"] .bf-eyes { transform: translateY(-4.5px) scaleY(1.18); }
-.bf-root[data-reaction-static="verified"] .bf-eyes { transform: scaleY(0.5) translateY(1px); }
+.bf-root[data-reaction-static="verified"] .bf-eyes { transform: translateY(-0.5px); }
+.bf-root[data-reaction-static="verified"] .bb-eyes-open { opacity: 0; }
+.bf-root[data-reaction-static="verified"] .bb-eyes-happy { opacity: 1; }
 .bf-root[data-reaction-static="verified"] .bf-smile { opacity: 1; }
 

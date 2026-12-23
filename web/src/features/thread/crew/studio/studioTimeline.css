@@ -333,6 +333,11 @@ article.crew-rcard[data-studio-dispatch="true"] .studio-bot-mention {
   height: 18px;
 }
 
+/* LiveBotActivityLine already renders .studio-live-dots right beside the 16px face. */
+.studio-live-face .bf-think-dots {
+  display: none;
+}
+
 .studio-live-dots {
   display: inline-flex;
   align-items: center;
@@ -387,12 +392,18 @@ article.crew-rcard[data-studio-dispatch="true"] .studio-bot-mention {
 .studio-live-copy {
   flex: 1 1 160px;
   min-width: 0;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .studio-live-copy strong {
   font-weight: 600;
   color: var(--color-text);
+}
+
+.studio-live-action {
+  color: var(--color-textSoft);
 }
 
 .studio-live-elapsed {
@@ -419,6 +430,47 @@ article.crew-rcard[data-studio-dispatch="true"] .studio-bot-mention {
   .studio-live-dots[data-animated="true"] i:nth-child(3) {
     animation-delay: 0.36s;
   }
+
+  /* Calm left-to-right luminance shimmer sweep using AA-safe Light/Dark/Dim tokens. */
+  .studio-live-shimmer[data-shimmer="true"] {
+    background-image: linear-gradient(
+      110deg,
+      var(--color-textSoft) 0%,
+      var(--color-textSoft) 36%,
+      var(--color-text) 50%,
+      var(--color-textSoft) 64%,
+      var(--color-textSoft) 100%
+    );
+    background-size: 240% 100%;
+    background-position: 120% 0;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: studio-live-shimmer-sweep 2.2s linear infinite;
+  }
+
+  .studio-live-line[data-live-state="waiting"][data-animated="true"] .studio-status-warn {
+    animation: studio-warn-pulse 1.9s var(--m-io) infinite;
+  }
+}
+
+@keyframes studio-live-shimmer-sweep {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}
+
+@keyframes studio-warn-pulse {
+  0%,
+  100% {
+    opacity: 0.84;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 @keyframes studio-live-dot-pulse {
@@ -435,8 +487,28 @@ article.crew-rcard[data-studio-dispatch="true"] .studio-bot-mention {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .studio-live-dots i {
+  .studio-live-dots i,
+  .studio-live-shimmer,
+  .studio-status-warn {
     animation: none;
+  }
+
+  .studio-live-shimmer {
+    background-image: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    color: var(--color-textSoft);
+  }
+}
+
+@media (forced-colors: active) {
+  .studio-live-shimmer,
+  .studio-live-shimmer[data-shimmer="true"] {
+    animation: none;
+    background-image: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    color: CanvasText;
   }
 }
 

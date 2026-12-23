@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { consumeBotReaction, reactionFitsState, resolveBotReaction } from "./reactions";
 import type { BotReaction, BotState } from "./types";
 
@@ -111,4 +111,69 @@ export function useFaceMotion(
   }, [enabled, stateFits, key, kind, side, direction, durationMs, staticWhenStill]);
 
   return root;
+}
+
+/**
+ * Derives one-shot reactions from live durable state transitions (never on initial mount/hydration).
+ * Celebrates "verified" only on explicit completion evidence (e.g. `lastRunState === "completed"`),
+ * never on config-load `thinking -> idle`, cancellation, or failed sends.
+ */
+export function useBotStateReaction(
+  seedId: string,
+  state: BotState,
+  options?: { lastRunState?: string | null; activeRunId?: string | null; verified?: boolean },
+): BotReaction | undefined {
+  const lastRunState = options?.lastRunState ?? null;
+  const activeRunId = options?.activeRunId ?? null;
+  const verified = options?.verified === true;
+  const prevRef = useRef<{ seedId: string; state: BotState; runId: string | null } | null>(null);
+  const seqRef = useRef(0);
+  const [reaction, setReaction] = useState<BotReaction | undefined>(undefined);
+
+  useEffect(() => {
+    const prev = prevRef.current;
+    prevRef.current = { seedId, state, runId: activeRunId };
+    if (!prev || prev.seedId !== seedId) {
+      setReaction(undefined);
+      return;
+    }
+    if (prev.state === state && prev.runId === activeRunId) return;
+
+    const wasLive =
+      prev.state === "working" ||
+      prev.state === "thinking" ||
+      prev.state === "compacting" ||
+      prev.state === "waiting";
+    const nextSeq = ++seqRef.current;
+
+    if (state === "idle" && wasLive && (lastRunState === "completed" || verified)) {
+      setReaction({
+        id: JSON.stringify(["state-verified", seedId, prev.runId ?? "", nextSeq]),
+        kind: "verified",
+      });
+      return;
+    }
+    if (state === "waiting" && prev.state !== "waiting") {
+      setReaction({
+        id: JSON.stringify(["state-waiting", seedId, activeRunId ?? "", nextSeq]),
+        kind: "waiting",
+      });
+      return;
+    }
+    if (state === "failed" && prev.state !== "failed") {
+      setReaction({
+        id: JSON.stringify(["state-failure", seedId, prev.runId ?? activeRunId ?? "", nextSeq]),
+        kind: "failure",
+      });
+      return;
+    }
+    if (state === "working" && (prev.state === "idle" || (activeRunId && activeRunId !== prev.runId))) {
+      setReaction({
+        id: JSON.stringify(["state-assigned", seedId, activeRunId ?? "", nextSeq]),
+        kind: "assigned",
+      });
+    }
+  }, [seedId, state, lastRunState, activeRunId, verified]);
+
+  return reaction;
 }

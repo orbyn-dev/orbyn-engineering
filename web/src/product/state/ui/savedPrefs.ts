@@ -349,9 +349,9 @@ export function savedPrefs(): Partial<Prefs> {
     crewNotificationTriggers: cleanCrewNotificationTriggers(saved.crewNotificationTriggers),
     botAnimations: saved.botAnimations !== false,
     botAnimMode:
-      saved.botAnimMode === "expressive" || saved.botAnimMode === "off"
+      saved.botAnimMode === "subtle" || saved.botAnimMode === "expressive" || saved.botAnimMode === "off"
         ? saved.botAnimMode
-        : "subtle",
+        : defaults.botAnimMode,
     botFaceStyle: isBotFaceStyle(saved.botFaceStyle) ? saved.botFaceStyle : defaults.botFaceStyle,
   };
 }

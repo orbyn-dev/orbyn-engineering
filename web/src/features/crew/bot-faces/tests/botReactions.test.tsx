@@ -49,7 +49,7 @@ describe("Playful bot reactions", () => {
     ["waiting", "waiting", undefined, 350],
     ["handoff", "idle", "sender", 420],
     ["handoff", "idle", "recipient", 420],
-    ["verified", "idle", undefined, 450],
+    ["verified", "idle", undefined, 700],
     ["failure", "failed", undefined, 180],
   ] as const;
 
@@ -116,14 +116,21 @@ describe("Playful bot reactions", () => {
     }
   });
 
-  it("keeps small icons still with no static pose", () => {
+  it("plays compact micro-reactions on 16px and 24px faces and keeps static pose under Off", () => {
     for (const size of [16, 24] as const) {
       const view = render(<BotFace role="builder" size={size} state="working" reaction={{ id: `small-${size}`, kind: "assigned" }} />);
       const face = view.container.querySelector(".bf-root")!;
-      expect(face).not.toHaveAttribute("data-reaction");
-      expect(face).not.toHaveAttribute("data-reaction-static");
+      expect(face).toHaveAttribute("data-compact", "true");
+      expect(face).toHaveAttribute("data-animated", "true");
+      expect(face).toHaveAttribute("data-reaction", "assigned");
       view.unmount();
     }
+    useUi.setState({ botAnimations: false, botAnimMode: "off" });
+    const offView = render(<BotFace role="builder" size={16} state="idle" reaction={{ id: "small-off-verified", kind: "verified" }} />);
+    const offFace = offView.container.querySelector(".bf-root")!;
+    expect(offFace).not.toHaveAttribute("data-reaction");
+    expect(offFace).toHaveAttribute("data-reaction-static", "verified");
+    offView.unmount();
   });
 
   it("keeps expressive amplitude and identity, and falls back to Off static alternatives", () => {

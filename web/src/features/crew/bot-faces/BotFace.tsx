@@ -18,6 +18,7 @@ import {
 export const BotFace = memo(function BotFace({
   role,
   faceStyle,
+  sunglasses,
   state = "idle",
   size = 40,
   color,
@@ -37,7 +38,7 @@ export const BotFace = memo(function BotFace({
   const resolvedStyle = faceStyle ?? defaultBotFaceStyle ?? DEFAULT_BOT_FACE_STYLE;
   const compact = size <= 24;
   const showHalo = halo ?? size >= 24;
-  const isAnimated = (animated ?? (botAnimations && botAnimMode !== "off")) && !compact;
+  const isAnimated = animated ?? (botAnimations && botAnimMode !== "off");
   const resolvedAnimMode: BotAnimMode = !isAnimated
     ? "off"
     : animMode ?? (botAnimMode === "expressive" ? "expressive" : "subtle");
@@ -47,10 +48,10 @@ export const BotFace = memo(function BotFace({
   const resolvedReaction = resolveBotReaction(reaction);
   const faceReaction = resolvedReaction && reaction ? { ...reaction, kind: resolvedReaction.kind } : undefined;
   const root = useFaceMotion(
-    isAnimated && resolvedAnimMode !== "off" && size > 24,
+    isAnimated && resolvedAnimMode !== "off",
     state,
     reaction,
-    size > 24,
+    true,
   );
   const meta = role === "custom" ? null : ROLE_META[role];
   const headFill = color ?? (meta ? meta.colorVar : "var(--color-primary)");
@@ -95,10 +96,21 @@ export const BotFace = memo(function BotFace({
               color,
               variant,
               reaction: faceReaction,
+              sunglasses,
             })}
           </g>
         </svg>
       </span>
+      {state === "thinking" ? (
+        <span className="bf-think-dots" data-thinking-dots="true" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
+      ) : null}
+      {state === "failed" ? (
+        <span className="bf-fail-dot" data-failed-dot="true" aria-hidden="true" />
+      ) : null}
     </span>
   );
 });

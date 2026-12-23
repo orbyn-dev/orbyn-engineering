@@ -59,7 +59,7 @@ export function renderBotMentions(text: string, keyPrefix = "bm"): ReactNode {
     out.push(
       <span key={chipKey} className="studio-bot-mention" data-handoff-chip={role}>
         <span className="studio-bot-mention-face" aria-hidden="true">
-          <BotFace role={role} size={16} halo={false} animated={false} phaseSeed={role} />
+          <BotFace role={role} size={16} halo={false} phaseSeed={role} />
         </span>
         <span className="studio-bot-mention-label">@{roleToken}</span>
       </span>,

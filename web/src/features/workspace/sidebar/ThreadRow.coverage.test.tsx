@@ -450,4 +450,38 @@ describe("parent thread Chief of Staff identity with delegated bots", () => {
       expect(document.getElementById("thread-row-details-t1")).toHaveTextContent(expectedDetail);
     }
   });
+
+  it("wires live verified reaction onto sidebar Chief of Staff rows when a run completes and staggers phase per thread", () => {
+    const run = { id: "r-live", thread_id: "t-chief-a", state: "running" as const, error: null, started_at: "2026-01-01T00:00:00Z", ended_at: null };
+    const { container, rerender, actions } = row(baseThread({ id: "t-chief-a", active_run: run }));
+    const face = container.querySelector(".sb-bot-face .bf-root")!;
+    expect(face).toHaveAttribute("data-state", "working");
+    expect(face).not.toHaveAttribute("data-reaction");
+    const phaseA = face.getAttribute("style");
+
+    rerender(
+      <ul>
+        <ThreadRow
+          thread={baseThread({ id: "t-chief-a", active_run: null, last_run_state: "completed" })}
+          section="active"
+          selected={false}
+          compact={false}
+          multiline={false}
+          multiSelected={false}
+          focusable={true}
+          dragging={false}
+          highlighted={false}
+          verb={null}
+          actions={actions}
+        />
+      </ul>,
+    );
+    expect(face).toHaveAttribute("data-state", "idle");
+    expect(face).toHaveAttribute("data-reaction", "verified");
+    expect(container.querySelector('.bb-eyes-happy[data-eye-mark="happy"]')).not.toBeNull();
+
+    const other = row(baseThread({ id: "t-chief-b" }));
+    const phaseB = other.container.querySelector(".sb-bot-face .bf-root")?.getAttribute("style");
+    expect(phaseB).not.toBe(phaseA);
+  });
 });

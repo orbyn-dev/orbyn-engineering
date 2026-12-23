@@ -12,7 +12,7 @@ import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { DisclosureRow, NativeButton } from "../../../ui/native";
 import { UpdatePill } from "../app-chrome/Updates";
-import { BotFace, CrewNavRow, resolveConfiguredFaceStyle, useCrewProfiles } from "../../crew";
+import { BotFace, CrewNavRow, resolveConfiguredFaceStyle, useBotStateReaction, useCrewProfiles, type BotFaceStyle, type BotState } from "../../crew";
 import { SidebarWorkLinks } from "./contributions/sidebarWorkContributions";
 import { undoLabel, undoLatest, useUndoNotice } from "./threadUndo";
 import { deriveChiefState, isCrewSubagentThread, isNestedSubagentThread, useThreadBots } from "./threadBots";
@@ -93,6 +93,33 @@ export function SidebarNav({ route }: { route: Route; ledger?: boolean }) {
   );
 }
 
+function SlimChiefFace({
+  threadId,
+  faceStyle,
+  state,
+  lastRunState,
+  activeRunId,
+}: {
+  threadId: string;
+  faceStyle: BotFaceStyle;
+  state: BotState;
+  lastRunState?: string | null;
+  activeRunId?: string | null;
+}) {
+  const reaction = useBotStateReaction(threadId, state, { lastRunState, activeRunId });
+  return (
+    <BotFace
+      role="chief_of_staff"
+      faceStyle={faceStyle}
+      phaseSeed={threadId}
+      state={state}
+      reaction={reaction}
+      size={28}
+      halo={false}
+    />
+  );
+}
+
 /** Keep the expanded tree mounted and inert so its scroll and filters survive. */
 export function SlimSidebar({ route }: { route: Route }) {
   const setPalette = useUi((state) => state.setPalette);
@@ -125,7 +152,13 @@ export function SlimSidebar({ route }: { route: Route }) {
               aria-label={thread.title}
               title={thread.title}
               aria-current={thread.id === activeId ? "page" : undefined}>
-              <BotFace role="chief_of_staff" faceStyle={faceStyle} state={state} size={28} halo={false} />
+              <SlimChiefFace
+                threadId={thread.id}
+                faceStyle={faceStyle}
+                state={state}
+                lastRunState={thread.last_run_state}
+                activeRunId={thread.active_run?.id ?? null}
+              />
             </a>
           );
         })}

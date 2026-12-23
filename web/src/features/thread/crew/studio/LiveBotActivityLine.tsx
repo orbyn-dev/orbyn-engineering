@@ -145,7 +145,14 @@ export function LiveBotActivityLine({ bots }: LiveBotActivityLineProps) {
         <i />
       </span>
       <span className="studio-live-copy">
-        <strong>{primary.bot_name}</strong> {waiting ? actionCopy : `is ${actionCopy}`}
+        <strong>{primary.bot_name}</strong>{" "}
+        {waiting ? (
+          <span className="studio-live-action">{actionCopy}</span>
+        ) : (
+          <span className="studio-live-action studio-live-shimmer" data-shimmer={animated ? "true" : "false"}>
+            is {actionCopy}
+          </span>
+        )}
         {elapsedText ? (
           <>
             <span aria-hidden="true"> · </span>

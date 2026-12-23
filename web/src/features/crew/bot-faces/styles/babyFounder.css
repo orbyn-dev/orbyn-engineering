@@ -10,6 +10,7 @@
   --bb-mochi-stroke: #18181b;
   --bb-blush: #ff8598;
   --bb-hair: #16161a;
+  --bb-eye: #18181b;
   --bb-shades: #0a0a0d;
   --bb-shades-rim: #0a0a0d;
   --bb-rivet: #e4e4e7;
@@ -64,11 +65,101 @@
   overflow: visible;
 }
 
+/* Subtle hover micro-tilt (±2deg) across avatars, sidebar rows, and @Bot chips. */
+.bf-root[data-animated="true"] .bf-head {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bf-root[data-animated="true"]:not([data-state="failed"]):hover .bf-head,
+.teammate-row:hover .bf-root[data-animated="true"]:not([data-state="failed"]) .bf-head,
+.sidebar-rail-face:hover .bf-root[data-animated="true"]:not([data-state="failed"]) .bf-head,
+.studio-bot-mention:hover .bf-root[data-animated="true"]:not([data-state="failed"]) .bf-head,
+.crew-delrow:hover .bf-root[data-animated="true"]:not([data-state="failed"]) .bf-head {
+  transform: rotate(-2deg) scale(1.04);
+}
+
+.bf-root[data-animated="true"][data-role="builder"]:not([data-state="failed"]):hover .bf-head,
+.bf-root[data-animated="true"][data-role="reviewer"]:not([data-state="failed"]):hover .bf-head,
+.studio-bot-mention:hover .bf-root[data-animated="true"][data-role="builder"] .bf-head,
+.studio-bot-mention:hover .bf-root[data-animated="true"][data-role="reviewer"] .bf-head {
+  transform: rotate(2deg) scale(1.04);
+}
+
+/* Thinking 3-dot morph badge & crisp failed red dot (pure tokens, zero layout shift). */
+.bf-think-dots {
+  position: absolute;
+  bottom: -2px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1.5px 3.5px;
+  border-radius: 999px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-borderStrong);
+  pointer-events: none;
+}
+
+.bf-think-dots i {
+  display: block;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--bf-color);
+  opacity: 0.45;
+}
+
+.bf-root[data-compact="true"] .bf-think-dots {
+  gap: 1.5px;
+  padding: 1px 2px;
+}
+
+.bf-root[data-compact="true"] .bf-think-dots i {
+  width: 2px;
+  height: 2px;
+}
+
+.bf-fail-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  z-index: 2;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-danger);
+  box-shadow: 0 0 0 1.5px var(--color-surface);
+  pointer-events: none;
+}
+
+.bf-root[data-compact="true"] .bf-fail-dot {
+  width: 5px;
+  height: 5px;
+}
+
+.teammate-row:has(.status-dot.tone-danger) .bf-fail-dot {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .teammate-row:has(.bf-root[data-animated="true"][data-state="waiting"]) .status-dot.tone-warn {
+    animation: bf-halo-wait 1.9s ease-in-out infinite;
+  }
+}
+
 .bb-head,
 .bb-shades,
 .bb-sprout,
 .bb-glint {
   transform-box: view-box;
+}
+
+.bb-eyes,
+.bb-eye {
+  transform-box: fill-box;
+  transform-origin: center;
 }
 
 .bb-head {
@@ -87,25 +178,32 @@
   opacity: 0.78;
 }
 
-/* Override geometric BotFace .bf-head / .bf-eyes loops when Baby-Founder style is active. */
-.bf-root[data-face-style] .bf-head,
-.bf-root[data-face-style][data-animated="true"][data-state="compacting"] .bf-head,
-.bf-root[data-face-style][data-animated="true"][data-state="working"][data-activity="run"] .bf-head {
-  animation: none;
-}
-
-.bf-root[data-face-style]:not([data-reaction]) .bf-eyes.bb-shades {
-  animation: none;
-  transform-box: view-box;
-  transform-origin: 32px 33px;
-}
-
 .bf-root[data-face-style][data-state="thinking"]:not([data-reaction]) .bf-eyes.bb-shades {
   transform: translateY(-1.5px) rotate(-3deg);
 }
 
 .bf-root[data-face-style][data-state="waiting"]:not([data-reaction]) .bf-eyes.bb-shades {
   transform: translateY(-1.5px);
+}
+
+/* Natural ~140ms blink every 4.2–6.0s with deterministic per-bot phase stagger. */
+@keyframes bb-eye-blink {
+  0%, 93.5%, 96.5%, 100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.1);
+  }
+}
+
+/* Inline 16px working face gently glances right toward its shimmering tool activity label. */
+@keyframes bb-eye-glance-right {
+  0%, 100% {
+    transform: translateX(1.8px);
+  }
+  50% {
+    transform: translateX(2.6px) translateY(-0.3px);
+  }
 }
 
 @keyframes bb-squish-idle {
@@ -237,45 +335,69 @@
   --bb-compact-s: 0.9;
 }
 
-/* Idle faces stay calm and still without infinite squish/wiggle loops; @keyframes remain defined for inventory checks. */
+/* Crisp micro-amplitude tuning for 16px–24px compact avatars so sidebar rows and inline chips feel alive without clipping. */
+.bf-root[data-face-style][data-animated="true"][data-compact="true"] {
+  --bb-tilt-a: -2.2deg;
+  --bb-tilt-b: 2deg;
+  --bb-hop-y: -1.2px;
+  --bb-hop-sx: 1.018;
+  --bb-hop-sy: 0.982;
+  --bb-hop-air-sx: 0.985;
+  --bb-hop-air-sy: 1.02;
+  --bb-wave-y: -1.1px;
+  --bb-wave-y2: -0.6px;
+  --bb-wave-a: -2deg;
+  --bb-wave-b: 2deg;
+  --bb-compact-s: 0.95;
+}
+
+/* Idle faces stay calm on head/sprout while open eyes blink naturally with per-bot phase stagger. */
 .bf-root[data-face-style][data-state="idle"] :is(.bb-head, .bb-sprout) {
   animation: none;
 }
 
-.bf-root[data-face-style][data-animated="true"][data-state="thinking"] .bb-head {
+.bf-root[data-face-style][data-animated="true"][data-state="idle"]:not([data-reaction]) .bb-eye {
+  animation: bb-eye-blink calc(4.2s + var(--bf-phase, 0) * 0.5s) ease-in-out calc(var(--bf-phase, 0) * -1.1s) infinite;
+}
+
+.bf-root[data-face-style][data-animated="true"][data-state="thinking"]:not([data-reaction]) .bb-head {
   animation: bb-think-tilt calc(var(--bb-speed) * (2.2s + var(--bf-phase, 0) * 0.16s)) ease-in-out 400ms infinite;
 }
 
-.bf-root[data-face-style][data-animated="true"][data-state="working"] .bb-head {
+.bf-root[data-face-style][data-animated="true"][data-state="working"]:not([data-reaction]) .bb-head {
   animation: bb-hop calc(var(--bb-speed) * (1.1s + var(--bf-phase, 0) * 0.12s)) var(--bb-ease-bounce) 400ms infinite;
 }
 
-.bf-root[data-face-style][data-animated="true"][data-state="working"] .bb-glint {
+.bf-root[data-face-style][data-animated="true"][data-size="16"][data-state="working"]:not([data-reaction]) .bb-eyes,
+.studio-live-face .bf-root[data-face-style][data-animated="true"][data-state="working"]:not([data-reaction]) .bb-eyes {
+  animation: bb-eye-glance-right calc(var(--bb-speed) * 1.6s) ease-in-out infinite;
+}
+
+.bf-root[data-face-style][data-animated="true"][data-state="working"]:not([data-reaction]) .bb-glint {
   animation: bb-glint-sweep calc(var(--bb-speed) * (1.2s + var(--bf-phase, 0) * 0.12s)) ease-in-out 400ms infinite;
 }
 
-.bf-root[data-face-style][data-animated="true"][data-state="compacting"] .bb-head {
+.bf-root[data-face-style][data-animated="true"][data-state="compacting"]:not([data-reaction]) .bb-head {
   animation: bb-compact calc(var(--bb-speed) * (1.8s + var(--bf-phase, 0) * 0.14s)) ease-in-out 400ms infinite;
 }
 
-.bf-root[data-face-style][data-animated="true"][data-state="waiting"] .bb-head {
+.bf-root[data-face-style][data-animated="true"][data-state="waiting"]:not([data-reaction]) .bb-head {
   animation: bb-wave calc(var(--bb-speed) * (1.5s + var(--bf-phase, 0) * 0.14s)) ease-in-out 400ms infinite;
 }
 
-.bf-root[data-face-style][data-animated="true"][data-reaction="success"] .bb-head {
-  animation: bb-celebrate 0.48s var(--bb-ease-bounce);
+.bf-root[data-face-style][data-animated="true"][data-reaction="verified"] .bb-head {
+  animation: bb-celebrate 700ms var(--bb-ease-bounce);
 }
 
-/* Strictly halt motion on static sizes (<= 24 px), disabled states, failed state, offscreen/background, and reduced motion. */
-.bf-root[data-animated="false"] :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades),
-.bf-root[data-anim-mode="off"] :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades),
-.bf-root[data-state="failed"] :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades),
-.bf-root:is([data-size="16"], [data-size="24"], [data-compact="true"]) :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades) {
+/* Strictly halt motion on disabled states, failed state, offscreen/background, and reduced motion. */
+.bf-root[data-animated="false"] :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades, .bb-eyes, .bb-eye),
+.bf-root[data-anim-mode="off"] :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades, .bb-eyes, .bb-eye),
+.bf-root[data-state="failed"] :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades, .bb-eyes, .bb-eye) {
   animation: none !important;
 }
 
-.bf-root:is([data-offscreen], [data-background]) :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades),
-.main-view[hidden] .bf-root :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades) {
+.bf-root:is([data-offscreen], [data-background]) :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades, .bb-eyes, .bb-eye),
+.main-view[hidden] .bf-root :is(.bb-head, .bb-sprout, .bb-glint, .bb-shades, .bb-eyes, .bb-eye) {
   animation-play-state: paused !important;
 }
 

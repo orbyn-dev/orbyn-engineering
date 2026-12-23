@@ -31,7 +31,7 @@ describe("BotFacesPreview", () => {
     expect(container.querySelector('[data-reaction="handoff"][data-reaction-side="sender"][data-reaction-direction="right"]')).toBeInTheDocument();
     expect(container.querySelector('[data-reaction="handoff"][data-reaction-side="sender"][data-reaction-direction="down"]')).toBeInTheDocument();
     expect(container.querySelectorAll("[data-bot-load-face] [data-reaction]")).toHaveLength(20);
-    expect(container.querySelectorAll(".bfp-mini [data-reaction], .bfp-mini [data-reaction-static]")).toHaveLength(0);
+    expect(container.querySelectorAll(".bfp-mini [data-reaction]")).toHaveLength(8);
     fireEvent.click(screen.getByRole("radio", { name: "Off" }));
     expect(container.querySelector("[data-reaction]")).toBeNull();
     // The static cards keep their Off alternative while the replay event is held.
