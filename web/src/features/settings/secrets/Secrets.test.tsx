@@ -49,17 +49,21 @@ describe("Settings › Secrets", () => {
     expect(screen.getByRole("button", { name: "Add pattern" })).toBeVisible();
     expect(screen.queryByRole("table", { name: "Your patterns" })).toBeNull();
     await user.click(screen.getByText(/^Built-in formats \(\d+ on\)$/));
-    expect(screen.getByText(/They apply to terminal blocks and to what agents read/)).toBeVisible();
+    expect(screen.getByText("They apply to terminal blocks and to what agents read.")).toBeVisible();
+    expect(screen.queryByText(/Crew uses every format/)).toBeNull();
     for (const format of view().formats) expect(row(format.label)).toBeChecked();
     expect(screen.getByText("Environment values named like a secret", { selector: ".setting-line-title" })).toBeVisible();
   });
 
   it("shows the compact Crew ledger lock note only when Crew is enabled", async () => {
+    const user = userEvent.setup();
     useConnection.setState({ crewPreview: true });
     await open();
     expect(screen.getByText("Crew ledger and Crew objects always block all recognised formats in every project.")).toBeVisible();
     expect(screen.queryByRole("switch", { name: /Crew ledger/ })).toBeNull();
     expect(screen.getByText(/Applies to Crew ledger reads \(including old rows\), agent inputs, and terminal blocks/)).toBeVisible();
+    await user.click(screen.getByText(/^Built-in formats \(\d+ on\)$/));
+    expect(screen.getByText(/Crew uses every format whatever is set here\./)).toBeVisible();
   });
 
   it("recent redaction log omits the duplicate inner heading while preserving its accessible group name and tightened description", async () => {

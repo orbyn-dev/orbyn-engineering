@@ -55,7 +55,8 @@ export function ProjectIconSetting({ query, catalog, members, projectName, disab
 }) {
   const [dialog, setDialog] = useState<{ baseline: ReturnType<typeof observed>; current: ProjectIconOverride | null; rebase: boolean; reloadSource: ProjectScopeCatalog | null } | null>(null);
   const [imageDialog, setImageDialog] = useState<{ baseline: ReturnType<typeof observed>; input: ProjectImagePickerScope; projectName: string } | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLElement } | null>(null);
+  const closingByTrigger = useRef(false);
   const [saving, setSaving] = useState(false);
   const [committed, setCommitted] = useState<{ source: ProjectScopeCatalog; projects: Project[] } | null>(null);
   const mounted = useRef(true);
@@ -163,9 +164,17 @@ export function ProjectIconSetting({ query, catalog, members, projectName, disab
           aria-expanded={menu !== null}
           disabled={!writable || saving}
           icon={<ChevronDown size={13} aria-hidden />}
+          onPointerDown={() => {
+            closingByTrigger.current = menu !== null;
+          }}
           onClick={(event) => {
-            const box = event.currentTarget.getBoundingClientRect();
-            setMenu((previous) => (previous ? null : { x: box.left, y: box.bottom + 4 }));
+            if (closingByTrigger.current) {
+              closingByTrigger.current = false;
+              return;
+            }
+            const trigger = event.currentTarget;
+            const box = trigger.getBoundingClientRect();
+            setMenu((previous) => (previous ? null : { x: box.left, y: box.bottom + 4, trigger }));
           }}
         >
           Change icon…
@@ -177,6 +186,7 @@ export function ProjectIconSetting({ query, catalog, members, projectName, disab
         <Menu
           x={menu.x}
           y={menu.y}
+          trigger={menu.trigger}
           label="Change project icon"
           onClose={() => setMenu(null)}
           items={[

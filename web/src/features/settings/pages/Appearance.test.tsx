@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { MOTION } from "../../../lib/motion";
 import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
 import { AppearanceSection } from "./Appearance";
@@ -81,6 +82,7 @@ it("exposes Interface scale, Contrast, and Reduce motion at top level and remove
 
   const reduceMotion = screen.getByRole("switch", { name: "Reduce motion" });
   expect(reduceMotion).not.toBeChecked();
+  expect(screen.getByText("Turns off panel slide animations.")).toBeVisible();
   await user.click(reduceMotion);
   expect(useUi.getState().panelAnimationMs).toBe(0);
   await user.click(reduceMotion);
@@ -131,4 +133,20 @@ it("tucks fonts, chat/code/terminal sizes, and environment settings inside Fonts
 
   expect(screen.queryByRole("radiogroup", { name: "Environment identification" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Edit…" })).toBeNull();
+});
+
+it("restores MOTION.slow when Reduce motion starts on, and keeps preset chips tab-reachable for unknown presets", async () => {
+  const user = userEvent.setup();
+  useUi.setState({ panelAnimationMs: 0, theme: "dark", darkPreset: "retired-preset" });
+  render(<AppearanceSection />);
+
+  const darkPresets = screen.getByRole("radiogroup", { name: "Dark theme" });
+  const radios = within(darkPresets).getAllByRole("radio");
+  expect(radios[0]).toHaveAttribute("tabindex", "0");
+  expect(radios.slice(1).every((radio) => radio.getAttribute("tabindex") === "-1")).toBe(true);
+
+  const reduceMotion = screen.getByRole("switch", { name: "Reduce motion" });
+  expect(reduceMotion).toBeChecked();
+  await user.click(reduceMotion);
+  expect(useUi.getState().panelAnimationMs).toBe(MOTION.slow);
 });

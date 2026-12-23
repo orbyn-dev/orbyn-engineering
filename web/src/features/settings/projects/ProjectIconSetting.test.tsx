@@ -196,3 +196,13 @@ it("disables icon changes for a checkout without a usable metadata revision", as
     projectName="One" disabled={false} loading={false} reload={view.reload} />);
   expect(screen.getByRole("button", { name: "Change icon…" })).toBeEnabled();
 });
+
+it("closes the icon menu cleanly when clicking Change icon… again", async () => {
+  mount();
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", { name: "Change icon…" });
+  await user.click(trigger);
+  expect(await screen.findByRole("menu", { name: "Change project icon" })).toBeVisible();
+  await user.click(trigger);
+  await waitFor(() => expect(screen.queryByRole("menu", { name: "Change project icon" })).toBeNull());
+});

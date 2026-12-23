@@ -173,7 +173,14 @@ export function SecretsSection() {
 
       <RevealDetails>
         <summary>Built-in formats ({enabledFormats} on)</summary>
-        <SettingGroup title="Recognised formats" description="They apply to terminal blocks and to what agents read. Crew uses every format whatever is set here.">
+        <SettingGroup
+          title="Recognised formats"
+          description={
+            crewOn
+              ? "They apply to terminal blocks and to what agents read. Crew uses every format whatever is set here."
+              : "They apply to terminal blocks and to what agents read."
+          }
+        >
           {settings.formats.map((format) => (
             <SettingRow key={format.id} title={format.label} description={format.example}>
               <ToggleSwitch

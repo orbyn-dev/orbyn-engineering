@@ -172,8 +172,10 @@ export function KeybindingsSection() {
       setError(null);
       pushToast("Reset all shortcuts to defaults");
     } catch (failure: unknown) {
-      if (latest) view.setData(latest);
-      setError(toFailure(failure).message);
+      if (latest) {
+        view.setData(latest);
+        runHandlers("keybindings.reload");
+      }
       throw failure;
     }
   };
@@ -301,9 +303,8 @@ export function KeybindingsSection() {
               onClose={() => setResettingAll(false)}
             >
               <p>
-                {customCount === 1
-                  ? "1 custom shortcut will return to its default."
-                  : `${customCount} custom shortcuts will return to their defaults.`}
+                Reset your custom shortcuts to their defaults? This restores{" "}
+                {customCount === 1 ? "1 changed shortcut" : `${customCount} changed shortcuts`} (and any removed in this session); edit keybindings.json for shortcuts removed earlier.
               </p>
             </ConfirmDialog>
           ) : null}
