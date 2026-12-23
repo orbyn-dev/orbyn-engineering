@@ -5,10 +5,10 @@ import type { MockApi } from "../../../../../mock/api";
 import { useConnection } from "../../../../product/state/connection";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
-import { wire, wireWrites } from "../../../../wire.test-support";
+import { wireWrites } from "../../../../wire.test-support";
 import { ProvidersSection } from "../Providers";
 
-/** provider-behavior, provider-behavior-stale: live requested/sent/confirmed readback, account-default writes, role defaults. */
+/** Account default behavior readback and writes inside Advanced; RoleDefaults and NativePolicySection are retired from provider tabs. */
 let mock: MockApi;
 beforeEach(async () => {
   mock = installMockFetch();
@@ -22,12 +22,12 @@ afterEach(() => {
 });
 
 const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name }));
-  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  return screen.findByRole("heading", { level: 2, name });
 };
 const openTab = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(await screen.findByRole("tab", { name }));
+  await user.click(await screen.findByRole("tab", { name: name === "Behavior" ? "Advanced" : name }));
   return screen.findByRole("tabpanel");
 };
 const writes = () => wireWrites().filter((call) => !call.path.endsWith("/preferences/query"));
@@ -133,104 +133,43 @@ describe("behavior readback and account defaults", () => {
     expect(screen.queryByText("Account default updated")).toBeNull();
   });
 
-  it("provider-behavior: project role defaults are listed, saved with the provider selection record, previewed as a layer and removed", async () => {
+  it("does not render retired RoleDefaults or NativePolicySection inside the provider Advanced tab", async () => {
     mock.reset("providers");
     await useWorkspace.getState().refreshEngines();
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openProvider(user, "Claude Code");
-    await openTab(user, "Behavior");
-    await user.click(await screen.findByText("Resolution details", { selector: "summary" }));
-    await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
-    const roles = await screen.findByRole("table", { name: "Project role defaults" });
-    expect(within(roles).getByText("reviewer", { selector: "b" })).toBeVisible();
-    expect(within(roles).getByText(/opus-4\.6 · high/)).toBeVisible();
-
-    // Preview the project-role layer for reviewer: it replaces the account default's effort and model.
-    await user.selectOptions(screen.getByRole("combobox", { name: "Layer preview role" }), "reviewer");
-    await waitFor(() => expect(wire().some((call) => call.path.includes("/behavior?") && call.path.includes("role=reviewer"))).toBe(true));
-    const reviewerDetails = (await screen.findByText("Resolution details", { selector: "summary" })).closest("details")!;
-    if (!reviewerDetails.open) await user.click(within(reviewerDetails).getByText("Resolution details", { selector: "summary" }));
-    const layers = await screen.findByRole("table", { name: "Selection layers" });
-    const layerRow = (name: string) => within(layers).getByText(name, { selector: "b" }).closest("tr") as HTMLElement;
-    await waitFor(() => expect(within(layerRow("Project role")).getByText("Applied")).toBeVisible());
-    expect(within(layerRow("Account default")).getByText("Not applied")).toBeVisible();
-    expect(within(layerRow("Project role")).getByText(/opus-4\.6 · high/)).toBeVisible();
-
-    // Save a role default: PUT with a version-2 selection record naming the provider.
-    await user.type(screen.getByLabelText("Role slug"), "builder");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Role default model" }), "opus-4.6");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Role default effort" }), "high");
-    await user.click(screen.getByRole("button", { name: "Save role default" }));
-    await waitFor(() => expect(screen.getByText("Role default saved for builder.")).toBeVisible());
-    const save = writes().find((call) => call.method === "PUT" && call.path === "/api/projects/p-app/behavior/role-defaults/builder");
-    expect(save?.body).toEqual({ selection: { version: 2, provider: "claude", model: "opus-4.6", effort: { id: "high" }, options: {} } });
-    const after = await screen.findByRole("table", { name: "Project role defaults" });
-    expect(within(after).getByText("builder", { selector: "b" })).toBeVisible();
-
-    // A bad role slug is refused before any request.
-    await user.type(screen.getByLabelText("Role slug"), "Bad Role");
-    await user.click(screen.getByRole("button", { name: "Save role default" }));
-    expect(await screen.findByText("A role is lowercase letters, digits, - or _, at most 32 characters.")).toBeVisible();
-    expect(writes().filter((call) => call.path.includes("/role-defaults/"))).toHaveLength(1);
-
-    // Remove the seeded reviewer role.
-    await user.click(screen.getByRole("button", { name: "Remove role default reviewer" }));
-    await waitFor(() => expect(screen.getByText("Role default removed for reviewer.")).toBeVisible());
-    expect(writes().some((call) => call.method === "DELETE" && call.path === "/api/projects/p-app/behavior/role-defaults/reviewer")).toBe(true);
+    await openTab(user, "Advanced");
+    await screen.findByRole("heading", { name: "Account default" });
+    expect(screen.queryByRole("table", { name: "Project role defaults" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Permissions & MCP" })).toBeNull();
   });
 
-  it("provider-role-defaults: the applied role's row reads Replacement required only when the role layer is applied and its saved choice is unavailable", async () => {
-    mock.reset("providers-role-defaults");
+  it("shows Warm the next turn in Claude Code's Advanced tab only and saves warm_next_turn", async () => {
+    mock.reset("providers");
     await useWorkspace.getState().refreshEngines();
     const user = userEvent.setup();
     render(<ProvidersSection />);
-    await openProvider(user, "Pi");
-    await openTab(user, "Behavior");
-    await user.click(await screen.findByText("Resolution details", { selector: "summary" }));
-    await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
-    await screen.findByRole("table", { name: "Project role defaults" });
-    // Re-query after each layer change: the behavior read reloads and the section remounts.
-    const table = () => screen.getByRole("table", { name: "Project role defaults" });
-    const row = (name: string) => within(table()).getByText(name, { selector: "b" }).closest("tr") as HTMLElement;
-    // The three Pi role defaults preserve their saved selections; nothing is applied until a layer preview role is chosen.
-    expect(within(row("reviewer")).getByText("example/atlas-coder-2 · high")).toBeVisible();
-    expect(within(row("builder")).getByText("example/atlas-coder-2 · max")).toBeVisible();
-    expect(within(row("chief")).getByText("example/atlas-coder-2 · low")).toBeVisible();
-    expect(within(row("builder")).queryByText("Replacement required")).toBeNull();
-    expect(within(row("reviewer")).queryByText("Layer preview")).toBeNull();
 
-    // Previewing builder applies the project-role layer; its saved Max is no longer offered, so the row reads Replacement required.
-    const preview = screen.getByRole("combobox", { name: "Layer preview role" });
-    await user.selectOptions(preview, "builder");
-    expect(await within(row("builder")).findByText("Replacement required")).toBeVisible();
-    expect(within(row("builder")).getByText("Layer preview")).toBeVisible();
-    expect(within(row("reviewer")).queryByText("Replacement required")).toBeNull();
-    expect(screen.getByText("Saved choice Max isn’t offered for example/atlas-coder-2")).toBeVisible();
-    const openDetails = async () => {
-      const details = (await screen.findByText("Resolution details", { selector: "summary" })).closest("details")!;
-      if (!details.open) await user.click(within(details).getByText("Resolution details", { selector: "summary" }));
-    };
-    await openDetails();
-    const layerRow = (name: string) => within(screen.getByRole("table", { name: "Selection layers" })).getByText(name, { selector: "b" }).closest("tr") as HTMLElement;
-    await waitFor(() => expect(within(layerRow("Project role")).getByText("Applied")).toBeVisible());
-    expect(within(layerRow("Account default")).getByText("Not applied")).toBeVisible();
-    expect(wire().some((call) => call.path.includes("behavior?") && call.path.includes("role=builder"))).toBe(true);
+    await openProvider(user, "Claude Code");
+    await openTab(user, "Advanced");
+    const toggle = await screen.findByRole("switch", { name: "Warm the next turn" });
+    expect(toggle).toBeVisible();
+    await user.click(toggle);
+    await waitFor(() =>
+      expect(writes()).toContainEqual(
+        expect.objectContaining({
+          method: "PUT",
+          path: "/api/settings/preferences",
+          body: expect.objectContaining({ edits: { warm_next_turn: { op: "set", value: true } } }),
+        }),
+      ),
+    );
 
-    // Previewing reviewer applies a role whose High is offered: no Replacement required and no warning. The behavior read
-    // remounts the section, so the preview select is queried fresh each time.
-    await user.selectOptions(screen.getByRole("combobox", { name: "Layer preview role" }), "reviewer");
-    await waitFor(() => expect(within(row("reviewer")).getByText("Layer preview")).toBeVisible());
-    await waitFor(() => expect(screen.queryByText(/Saved choice Max isn’t offered/)).toBeNull());
-    expect(within(row("reviewer")).queryByText("Replacement required")).toBeNull();
-    expect(within(row("builder")).queryByText("Replacement required")).toBeNull();
-
-    // With no preview role the layer is not applied: the account default's Max is still unavailable, but no role row is marked.
-    await user.selectOptions(screen.getByRole("combobox", { name: "Layer preview role" }), "");
-    await waitFor(() => expect(screen.getByText("Saved choice Max isn’t offered for example/atlas-coder-2")).toBeVisible());
-    expect(within(row("builder")).queryByText("Replacement required")).toBeNull();
-    expect(within(row("reviewer")).queryByText("Layer preview")).toBeNull();
-    await openDetails();
-    await waitFor(() => expect(within(layerRow("Project role")).getByText("Not applied")).toBeVisible());
+    await user.click(screen.getByRole("button", { name: "All providers" }));
+    await openProvider(user, "Codex");
+    await openTab(user, "Advanced");
+    await screen.findByRole("heading", { name: "Account default" });
+    expect(screen.queryByRole("switch", { name: "Warm the next turn" })).toBeNull();
   });
 });

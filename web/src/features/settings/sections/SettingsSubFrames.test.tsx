@@ -6,8 +6,8 @@ import { installMockFetch } from "../../../test-support";
 import { AppearanceSection } from "../pages/Appearance";
 import { ACTIVITY_PROFILE_DESCRIPTION } from "./BackgroundPauseBlock";
 import { ChatSection } from "./ChatSection";
-import { DiffsSection } from "./DiffsSection";
 import { GeneralSection } from "./GeneralSection";
+import { GitPrsTab } from "./source-control/GitPrsTab";
 
 /** The sub-frames of the Settings sections (frames s-diffs, s-x-diffs-more, s-x-chat-*, s-x-appearance-*, s-x-general-*). */
 beforeEach(() => {
@@ -17,32 +17,34 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it("s-diffs: Diff view, Ignore whitespace changes and Merge method draw as the design shows, and the planned rows are left out", async () => {
+it("s-diffs: Git & PRs renders Merge method, background PR polling, and omits removed diff panel duplicates and planned rows", async () => {
   useUi.getState().setPrefs({ diffLayout: "stacked", diffIgnoreWhitespace: false });
-  render(<DiffsSection />);
-  const view = screen.getByRole("radiogroup", { name: "Diff view" });
-  expect(within(view).getByRole("radio", { name: "Unified" })).toBeChecked();
-  expect(within(view).getByRole("radio", { name: "Split" })).toBeVisible();
-  expect(screen.getByRole("switch", { name: "Ignore whitespace changes" })).not.toBeChecked();
+  render(<GitPrsTab />);
   const merge = await screen.findByRole("button", { name: "Merge method" });
   await waitFor(() => expect(merge).toHaveTextContent("Squash"));
+  expect(screen.getByRole("switch", { name: "Poll pull requests in the background" })).toBeVisible();
+  expect(screen.queryByRole("radiogroup", { name: "Diff view" })).toBeNull();
+  expect(screen.queryByRole("switch", { name: "Ignore whitespace changes" })).toBeNull();
   // Word-level highlights, Pull request title and body, and Delete the branch after merge are Planned in the design: the app has none of them.
   expect(screen.queryByText("Word-level highlights")).toBeNull();
   expect(screen.queryByText("Pull request title and body")).toBeNull();
   expect(screen.queryByText("Delete the branch after merge")).toBeNull();
 });
 
-it("s-x-diffs-more: the pull request link choice, credit stripping and the review guide rows carry the design's words", async () => {
+it("s-x-diffs-more: pull request links show This device, Agent attribution is unified, and Review guides gates its details", async () => {
   const user = userEvent.setup();
-  render(<DiffsSection />);
+  render(<GitPrsTab />);
   const links = screen.getByRole("radiogroup", { name: "Open pull request links here" });
   expect(within(links).getByRole("radio", { name: "In the app" })).toBeVisible();
   expect(within(links).getByRole("radio", { name: "On the host" })).toBeVisible();
   expect(screen.getByText("In the Pull requests page, or on the host")).toBeVisible();
-  expect(await screen.findByText("Remove agent credits on merge", { selector: ".setting-line-title" })).toBeVisible();
-  expect(screen.getByText("Strips agent credit lines from the merged commit message")).toBeVisible();
+  expect(screen.getByText("This device")).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Agent attribution" })).toBeVisible();
+  expect(screen.queryByText("Remove agent credits on merge")).toBeNull();
   expect(screen.getByRole("heading", { name: "Review guides" })).toBeVisible();
   expect(screen.getByText("An agent writes a walkthrough for each pull request")).toBeVisible();
+  expect(screen.queryByText("Guide instructions")).toBeNull();
+  expect(screen.queryByText("Guide model")).toBeNull();
   await user.click(screen.getByRole("switch", { name: "Review guides" }));
   expect(await screen.findByText("Guide instructions")).toBeVisible();
   expect(screen.getByText("What the guide should cover")).toBeVisible();

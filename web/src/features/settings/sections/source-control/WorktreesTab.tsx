@@ -1,11 +1,10 @@
-import { settingsLabel } from "../settingsSearch";
 import { useEffect, useState } from "react";
-import { Segmented } from "../../../ui/Segmented";
-import { SettingGroup, SettingRow } from "../rows/SettingRow";
-import { AdvancedGroup } from "../rows/AdvancedGroup";
-import { PreferenceGroups } from "../rows/PreferenceRows";
-import { DeleteWorktreesRow } from "../maintenance/DeleteWorktrees";
-import { WorktreeCleanup } from "../maintenance/WorktreeCleanup";
+import { Segmented } from "../../../../ui/Segmented";
+import { DeleteWorktreesRow } from "../../maintenance/DeleteWorktrees";
+import { WorktreeCleanup } from "../../maintenance/WorktreeCleanup";
+import { AdvancedGroup } from "../../rows/AdvancedGroup";
+import { PreferenceGroups } from "../../rows/PreferenceRows";
+import { settingsLabel } from "../../settingsSearch";
 
 const NAMING_MODES = [
   { value: "static", label: "Static", description: "The prefix plus a fixed name." },
@@ -23,27 +22,40 @@ function BranchPrefix({ value, save, disabled, mixed }: { value: string; save(ne
   const [draft, setDraft] = useState(value);
   useEffect(() => { setDraft(value); }, [value]);
   const clean = draft.trim().replace(/\/+$/, "");
-  return <input aria-label="Branch prefix" className="mono" spellCheck={false} disabled={disabled} value={draft} placeholder={mixed ? "Mixed" : undefined}
-    onChange={(event) => setDraft(event.target.value)}
-    onBlur={() => { if (clean !== value) save(clean); }}
-    onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} />;
+  return (
+    <input
+      aria-label="Branch prefix"
+      className="mono"
+      spellCheck={false}
+      disabled={disabled}
+      value={draft}
+      placeholder={mixed ? "Mixed" : undefined}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => { if (clean !== value) save(clean); }}
+      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }}
+    />
+  );
 }
 
-export function WorktreesSection() {
+export function WorktreesTab() {
   return (
     <>
-      <SettingGroup>
-        <SettingRow title="Worktree folder" description="Next to each project"><span className="mono set-muted">&lt;project&gt;-wt/&lt;purpose&gt;</span></SettingRow>
-      </SettingGroup>
+      <p className="setting-group-desc">
+        Worktrees live next to each project at <code className="mono">&lt;project&gt;-wt/&lt;purpose&gt;</code>.
+      </p>
       <PreferenceGroups
         groups={[
           {
             title: "",
             rows: [
-              { key: "new_worktrees_start_from_origin", title: settingsLabel("worktrees-start-from-origin"), description: "Base new worktrees on the remote branch, not the local one" },
+              {
+                key: "new_worktrees_start_from_origin",
+                title: settingsLabel("source-control-start-from-origin"),
+                description: "Base new worktrees on the remote branch, not the local one",
+              },
               {
                 key: "worktree_submodules",
-                title: settingsLabel("worktrees-submodules"),
+                title: settingsLabel("source-control-submodules"),
                 description: "Initialise submodules in each new worktree",
                 options: [
                   { value: "recursive", label: "Recursive" },
@@ -53,21 +65,28 @@ export function WorktreesSection() {
               },
               {
                 key: "branch_naming_mode",
-                title: settingsLabel("worktrees-naming"),
+                title: settingsLabel("source-control-branch-naming"),
                 describe: (valueOf) => NAMING_MODES.find((mode) => mode.value === valueOf("branch_naming_mode"))?.description,
                 render: (value, save) => <BranchNaming value={String(value ?? "")} save={save} />,
               },
               {
                 key: "branch_name_prefix",
-                title: settingsLabel("worktrees-branch-prefix"),
+                title: settingsLabel("source-control-branch-prefix"),
+                handlesMixed: true,
                 describe: (valueOf) => {
                   const prefix = String(valueOf("branch_name_prefix") ?? "").trim().replace(/\/+$/, "");
                   return `Added in front of every branch Orbyn creates. A / is added after the prefix${prefix ? `, so ${prefix} gives ${prefix}/fix-login` : ""}.`;
                 },
                 render: (value, save, control) => <BranchPrefix value={String(value ?? "")} save={save} disabled={control.disabled} mixed={control.mixed} />,
               },
-              { key: "branch_name_instructions", title: settingsLabel("worktrees-branch-name-instructions"), description: "Extra guidance for the names Orbyn generates", multiline: true, placeholder: "Optional. For example: keep names under 40 characters.",
-                showWhen: (valueOf) => valueOf("branch_naming_mode") === "custom" },
+              {
+                key: "branch_name_instructions",
+                title: settingsLabel("source-control-branch-name-instructions"),
+                description: "Extra guidance for the names Orbyn generates",
+                multiline: true,
+                placeholder: "Optional. For example: keep names under 40 characters.",
+                showWhen: (valueOf) => valueOf("branch_naming_mode") === "custom",
+              },
             ],
           },
         ]}

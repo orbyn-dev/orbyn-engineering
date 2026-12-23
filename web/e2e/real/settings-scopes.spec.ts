@@ -41,7 +41,7 @@ test("logical project settings resolve Mixed and reset explicit overrides throug
     type Preference = { key: string; value: unknown; source: string };
     const pref = async (id: string, key: string) => (await service.api<Preference[]>("GET", `/api/preferences?project_id=${id}`)).find((entry) => entry.key === key);
     await page.getByRole("searchbox", { name: "Search settings" }).fill("Branch prefix");
-    await page.getByRole("link", { name: "Branch prefix · Worktrees", exact: true }).click();
+    await page.getByRole("link", { name: "Branch prefix · Git & Pull Requests", exact: true }).click();
     expect(page.url()).toContain(`project=${encodeURIComponent(group!.key)}`);
     const prefix = page.getByRole("textbox", { name: "Branch prefix", exact: true });
     await expect(prefix).toHaveAttribute("placeholder", "Mixed");
@@ -58,7 +58,7 @@ test("logical project settings resolve Mixed and reset explicit overrides throug
     await expect(page.getByRole("menuitemradio", { name: "All projects", exact: true })).toHaveAttribute("aria-checked", "false");
     await page.keyboard.press("Escape");
     await page.getByRole("searchbox", { name: "Search settings" }).fill("Branch prefix");
-    await page.getByRole("link", { name: "Branch prefix · Worktrees", exact: true }).click();
+    await page.getByRole("link", { name: "Branch prefix · Git & Pull Requests", exact: true }).click();
     await expect(prefix).toHaveValue("shared");
     await prefix.fill("one-only"); await prefix.press("Tab");
     await expect.poll(async () => (await pref(one.id, "branch_name_prefix"))?.value).toBe("one-only");
@@ -85,7 +85,7 @@ test("logical project settings resolve Mixed and reset explicit overrides throug
     await page.unroute(preferenceQuery, captureBranchPreferences);
     const branch = branchResult!.rows.find((entry) => entry.key === "branch_name_prefix");
     expect([one.id, two.id].every((id) => branch?.overrides.some((entry) => entry.project_id === id))).toBe(true);
-    const row = page.locator("#worktrees-branch-prefix");
+    const row = page.locator("#source-control-branch-prefix");
     await row.getByRole("button", { name: "Default", exact: true }).click();
     await expect(row.getByText("Overridden by", { exact: true })).toBeVisible();
     await row.getByRole("button", { name: "Reset all", exact: true }).click();

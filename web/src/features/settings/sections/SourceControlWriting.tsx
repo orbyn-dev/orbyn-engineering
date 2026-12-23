@@ -84,12 +84,15 @@ export function WritingStyleControl({
           ) : null}
         </div>
       </SettingRow>
-      <SettingRow title="Follow change request templates">
+      <SettingRow
+        title={settingsLabel("source-control-pr-templates")}
+        description="Fill pull request or merge request templates from the repository when present"
+      >
         {mixed ? (
           <button
             type="button"
             role="switch"
-            aria-label="Follow change request templates"
+            aria-label={settingsLabel("source-control-pr-templates")}
             aria-checked="mixed"
             disabled={disabled}
             className="native-toggle-track"
@@ -103,7 +106,7 @@ export function WritingStyleControl({
             checked={style.follow_templates}
             disabled={disabled}
             onChange={(checked) => change({ ...style, follow_templates: checked })}
-            label="Follow change request templates"
+            label={settingsLabel("source-control-pr-templates")}
             className="setting-toggle-bare"
           />
         )}

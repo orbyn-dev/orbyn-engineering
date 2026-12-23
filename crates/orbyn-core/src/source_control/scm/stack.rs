@@ -9,7 +9,7 @@ use orbyn_contracts::{
     CheckoutPull, MergePull, PullBulkResult, PullCheckout, PullRequest, PullStack, StackAction,
     Thread, WorkOnPull,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub(super) fn pull_ref(forge: Forge) -> &'static str {
@@ -45,6 +45,110 @@ pub(super) fn stack_of(pulls: &[PullRequest], number: u64) -> Option<PullStack> 
     Some(PullStack { layers, position })
 }
 
+/// Validates that `layers` forms a single acyclic, ready-to-merge pull request chain
+/// and returns it in strict base-first merge order.
+pub fn plan_ordered_stack_merge(layers: &[PullRequest]) -> Result<Vec<PullRequest>> {
+    if layers.is_empty() {
+        return Err(CoreError::Invalid("Pull request stack is empty.".into()));
+    }
+
+    let mut seen_numbers = HashSet::with_capacity(layers.len());
+    let mut by_head: HashMap<&str, &PullRequest> = HashMap::with_capacity(layers.len());
+
+    for pull in layers {
+        let head = pull.head.trim();
+        let base = pull.base.trim();
+        if head.is_empty() || base.is_empty() {
+            return Err(CoreError::Invalid(format!(
+                "Pull request #{} is missing a branch name.",
+                pull.number
+            )));
+        }
+        if head == base {
+            return Err(CoreError::Invalid(format!(
+                "Pull request #{} targets its own head branch.",
+                pull.number
+            )));
+        }
+        if !seen_numbers.insert(pull.number) {
+            return Err(CoreError::Invalid(format!(
+                "Pull request #{} appears more than once in the stack.",
+                pull.number
+            )));
+        }
+        if by_head.insert(head, pull).is_some() {
+            return Err(CoreError::Invalid(format!(
+                "Duplicate head branch '{head}' in pull request stack."
+            )));
+        }
+        if pull.state != "open" {
+            return Err(CoreError::Invalid(format!(
+                "Pull request #{} is {} and cannot be merged in stack order.",
+                pull.number, pull.state
+            )));
+        }
+        if pull.draft {
+            return Err(CoreError::Invalid(format!(
+                "Pull request #{} is a draft and cannot be merged in stack order.",
+                pull.number
+            )));
+        }
+    }
+
+    let mut children_by_base: HashMap<&str, Vec<&PullRequest>> = HashMap::new();
+    let mut roots: Vec<&PullRequest> = Vec::new();
+
+    for pull in layers {
+        let base = pull.base.trim();
+        if by_head.contains_key(base) {
+            let children = children_by_base.entry(base).or_default();
+            children.push(pull);
+            if children.len() > 1 {
+                return Err(CoreError::Invalid(format!(
+                    "Pull request stack branches at '{base}' and cannot be merged in a single order."
+                )));
+            }
+        } else {
+            roots.push(pull);
+        }
+    }
+
+    if roots.is_empty() {
+        return Err(CoreError::Invalid(
+            "Pull request stack contains a cycle.".into(),
+        ));
+    }
+    if roots.len() > 1 {
+        return Err(CoreError::Invalid(
+            "Pull request stack has a missing base link.".into(),
+        ));
+    }
+
+    let mut ordered = Vec::with_capacity(layers.len());
+    let mut visited = HashSet::with_capacity(layers.len());
+    let mut current = Some(roots[0]);
+
+    while let Some(pull) = current {
+        if !visited.insert(pull.number) {
+            return Err(CoreError::Invalid(
+                "Pull request stack contains a cycle.".into(),
+            ));
+        }
+        ordered.push(pull.clone());
+        current = children_by_base
+            .get(pull.head.trim())
+            .and_then(|children| children.first().copied());
+    }
+
+    if ordered.len() != layers.len() {
+        return Err(CoreError::Invalid(
+            "Pull request stack contains a cycle or missing base link.".into(),
+        ));
+    }
+
+    Ok(ordered)
+}
+
 impl Core {
     /// The chain of open pull requests through `number`: each layer's base is the
     /// head of the one below it.
@@ -70,8 +174,13 @@ impl Core {
             return Err(CoreError::Invalid("Choose merge or rebase.".into()));
         }
         let stack = self.pull_stack(project_id, number, true).await?;
+        let layers = if action.action == "merge" {
+            plan_ordered_stack_merge(&stack.layers)?
+        } else {
+            stack.layers
+        };
         let mut results = Vec::new();
-        for layer in &stack.layers {
+        for layer in &layers {
             let outcome = if action.action == "merge" {
                 let options = MergePull {
                     method: action.method.clone().unwrap_or_else(|| "merge".to_owned()),
@@ -229,5 +338,121 @@ impl Core {
         };
         self.store.link_pull(&thread.id, &repo, &pull)?;
         Ok(thread)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plan_ordered_stack_merge;
+    use orbyn_contracts::PullRequest;
+
+    fn sample_pull(number: u64, head: &str, base: &str) -> PullRequest {
+        PullRequest {
+            number,
+            title: format!("PR #{number}"),
+            url: format!("https://github.com/acme/repo/pull/{number}"),
+            state: "open".into(),
+            head: head.into(),
+            base: base.into(),
+            author: None,
+            draft: false,
+            updated_at: None,
+            labels: Vec::new(),
+            review_state: None,
+            checks_state: None,
+            checks: None,
+        }
+    }
+
+    #[test]
+    fn ordered_merge_plan_sorts_valid_stack_base_first() {
+        let layers = [
+            sample_pull(30, "feat/c", "feat/b"),
+            sample_pull(10, "feat/a", "main"),
+            sample_pull(20, "feat/b", "feat/a"),
+        ];
+        let planned = plan_ordered_stack_merge(&layers).expect("valid stack should plan");
+        let numbers: Vec<u64> = planned.iter().map(|pull| pull.number).collect();
+        assert_eq!(numbers, [10, 20, 30]);
+    }
+
+    #[test]
+    fn ordered_merge_plan_rejects_empty_stack() {
+        let err = plan_ordered_stack_merge(&[]).unwrap_err();
+        assert!(err.public_message().contains("empty"));
+    }
+
+    #[test]
+    fn ordered_merge_plan_rejects_cycles() {
+        let direct_cycle = [
+            sample_pull(1, "feat/a", "feat/b"),
+            sample_pull(2, "feat/b", "feat/a"),
+        ];
+        assert!(
+            plan_ordered_stack_merge(&direct_cycle)
+                .unwrap_err()
+                .public_message()
+                .contains("cycle")
+        );
+
+        let detached_cycle = [
+            sample_pull(1, "feat/a", "main"),
+            sample_pull(2, "feat/b", "feat/c"),
+            sample_pull(3, "feat/c", "feat/b"),
+        ];
+        assert!(
+            plan_ordered_stack_merge(&detached_cycle)
+                .unwrap_err()
+                .public_message()
+                .contains("cycle")
+        );
+
+        let self_cycle = [sample_pull(1, "feat/a", "feat/a")];
+        assert!(
+            plan_ordered_stack_merge(&self_cycle)
+                .unwrap_err()
+                .public_message()
+                .contains("own head branch")
+        );
+    }
+
+    #[test]
+    fn ordered_merge_plan_rejects_draft_and_non_open_pulls() {
+        let mut draft = sample_pull(2, "feat/b", "feat/a");
+        draft.draft = true;
+        let err = plan_ordered_stack_merge(&[sample_pull(1, "feat/a", "main"), draft]).unwrap_err();
+        assert!(err.public_message().contains("draft"));
+
+        let mut closed = sample_pull(1, "feat/a", "main");
+        closed.state = "closed".into();
+        let err =
+            plan_ordered_stack_merge(&[closed, sample_pull(2, "feat/b", "feat/a")]).unwrap_err();
+        assert!(err.public_message().contains("closed"));
+    }
+
+    #[test]
+    fn ordered_merge_plan_rejects_missing_base_links_and_branches() {
+        let disconnected = [
+            sample_pull(1, "feat/a", "main"),
+            sample_pull(3, "feat/c", "feat/b"),
+        ];
+        assert!(
+            plan_ordered_stack_merge(&disconnected)
+                .unwrap_err()
+                .public_message()
+                .contains("missing base link")
+        );
+
+        let branching = [
+            sample_pull(1, "feat/a", "main"),
+            sample_pull(2, "feat/b1", "feat/a"),
+            sample_pull(3, "feat/b2", "feat/a"),
+        ];
+        assert!(
+            plan_ordered_stack_merge(&branching)
+                .unwrap_err()
+                .public_message()
+                .contains("branches")
+        );
     }
 }

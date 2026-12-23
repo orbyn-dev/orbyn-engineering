@@ -20,9 +20,9 @@ afterEach(() => {
 });
 
 const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name }));
-  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  return screen.findByRole("heading", { level: 2, name });
 };
 
 async function show(scenario: string, provider: string, ids: string[]) {

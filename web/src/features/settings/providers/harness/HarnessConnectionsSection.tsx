@@ -18,6 +18,7 @@ import {
   PROTOCOL_LABELS,
   VERIFICATION_BADGES,
   formatHarnessError,
+  matchesHarnessProfile,
 } from "./harnessPresets";
 import "./harnessConnections.css";
 
@@ -29,6 +30,16 @@ interface ProbeFeedback {
 
 export interface HarnessConnectionsSectionProps {
   offline?: boolean;
+  /** Compact framing when hosted inside a disclosure or Add provider. */
+  embedded?: boolean;
+  /** Preloaded profiles from a parent wrapper (skips duplicate initial read). */
+  initialProfiles?: ManagedProviderProfile[];
+  /** Skip self-fetching while a parent is loading profiles on our behalf. */
+  skipInitialLoad?: boolean;
+  /** Optional search text to filter displayed profile cards. */
+  filterQuery?: string;
+  /** Called after commit whenever the profile list changes so parent wrappers stay in sync. */
+  onProfilesChange?(profiles: ManagedProviderProfile[]): void;
 }
 
 function summarizeProbeResult(result: ProfileConnectionTestResult): ProbeFeedback {
@@ -48,10 +59,17 @@ function summarizeProbeResult(result: ProfileConnectionTestResult): ProbeFeedbac
   return { tone: "ok", summary: parts.join(" · "), detail: `Route: ${result.final_request_url}` };
 }
 
-export function HarnessConnectionsSection({ offline = false }: HarnessConnectionsSectionProps) {
+export function HarnessConnectionsSection({
+  offline = false,
+  embedded = false,
+  initialProfiles,
+  skipInitialLoad = false,
+  filterQuery = "",
+  onProfilesChange,
+}: HarnessConnectionsSectionProps) {
   const headingId = useId();
-  const [profiles, setProfiles] = useState<ManagedProviderProfile[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [profiles, setProfiles] = useState<ManagedProviderProfile[]>(() => initialProfiles ?? []);
+  const [loading, setLoading] = useState(initialProfiles === undefined && !skipInitialLoad);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [formState, setFormState] = useState<
@@ -93,6 +111,24 @@ export function HarnessConnectionsSection({ offline = false }: HarnessConnection
     setFormState({ mode: "closed" });
   };
 
+  const onProfilesChangeRef = useRef(onProfilesChange);
+  onProfilesChangeRef.current = onProfilesChange;
+  const syncedProfilesRef = useRef<ManagedProviderProfile[] | undefined>(initialProfiles ?? profiles);
+
+  useEffect(() => {
+    if (initialProfiles === undefined || initialProfiles === syncedProfilesRef.current) return;
+    syncedProfilesRef.current = initialProfiles;
+    setProfiles(initialProfiles);
+    setLoading(false);
+    setLoadError(null);
+  }, [initialProfiles]);
+
+  useEffect(() => {
+    if (profiles === syncedProfilesRef.current) return;
+    syncedProfilesRef.current = profiles;
+    onProfilesChangeRef.current?.(profiles);
+  }, [profiles]);
+
   const loadProfiles = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setLoadError(null);
@@ -107,10 +143,11 @@ export function HarnessConnectionsSection({ offline = false }: HarnessConnection
   }, []);
 
   useEffect(() => {
+    if (initialProfiles !== undefined || skipInitialLoad) return;
     const controller = new AbortController();
     void loadProfiles(controller.signal);
     return () => controller.abort();
-  }, [loadProfiles]);
+  }, [loadProfiles, initialProfiles, skipInitialLoad]);
 
   const handleSaveProfile = async (spec: UpsertProfileSpec) => {
     setSaving(true);
@@ -190,9 +227,11 @@ export function HarnessConnectionsSection({ offline = false }: HarnessConnection
   };
 
   const existingProfileIds = profiles.map((p) => p.profile_id);
+  const filterNeedle = filterQuery.trim().toLowerCase();
+  const visibleProfiles = filterNeedle ? profiles.filter((p) => matchesHarnessProfile(p, filterNeedle)) : profiles;
 
   return (
-    <section className="harness-section" aria-labelledby={headingId}>
+    <section className={embedded ? "harness-section harness-section-embedded" : "harness-section"} aria-labelledby={headingId}>
       <div className="harness-header">
         <div className="harness-header-copy">
           <h3 id={headingId} className="harness-title">Direct harness connections</h3>
@@ -240,15 +279,19 @@ export function HarnessConnectionsSection({ offline = false }: HarnessConnection
         />
       ) : null}
 
-      {loading ? (
+      {loading || skipInitialLoad ? (
         <p className="harness-subtitle" role="status">Loading direct harness connections…</p>
       ) : profiles.length === 0 ? (
         <p className="harness-subtitle">
           No direct harness connections yet. Add a named or custom endpoint to configure models and verify capabilities.
         </p>
+      ) : visibleProfiles.length === 0 ? (
+        <p className="harness-subtitle">
+          No saved direct connections match “{filterQuery.trim()}”.
+        </p>
       ) : (
         <div className="harness-list" role="list" aria-label="Direct harness connection profiles">
-          {profiles.map((profile) => {
+          {visibleProfiles.map((profile) => {
             const verification = VERIFICATION_BADGES[profile.verification];
             const isProbing = probingId === profile.profile_id;
             const isBusy = busyId === profile.profile_id;

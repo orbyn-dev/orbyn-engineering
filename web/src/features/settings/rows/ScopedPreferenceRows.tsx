@@ -146,8 +146,8 @@ export function ScopedRows({ groups, query, inheritance }: {
 function ValueControl({ row, value, save, control }: { row: PreferenceRow; value: ScopedPreferenceRow; control: PreferenceControl; save(value: unknown): void }) {
   const touched = useRef(false);
   if (row.render) return <div onChangeCapture={() => { touched.current = true; }}>
-    {value.mixed ? <span>Mixed</span> : null}
-    {row.render(value.value, (next) => { if (!value.mixed || touched.current) save(next); }, control)}
+    {value.mixed && !row.handlesMixed ? <span>Mixed</span> : null}
+    {row.render(value.value, (next) => { touched.current = true; save(next); }, control)}
   </div>;
   if (row.options && row.segmented && !value.mixed) return <Segmented label={row.title} value={row.shown ? row.shown(value.value) : String(value.value ?? "")} options={row.options}
     onChange={(next) => save(row.parse ? row.parse(next) : next)} />;

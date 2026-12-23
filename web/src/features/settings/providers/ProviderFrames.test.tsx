@@ -56,21 +56,20 @@ it("s-providers: lists each provider with its version and status, an Edit on ins
   expect(within(goose_).getByText("Signed out")).toBeVisible();
 });
 
-it("s-providers: the page has Add provider, Recheck, Agent history import, and the ACP registry row", async () => {
+it("s-providers: the page has Add provider, Recheck, and focused Advanced globals without moved duplicates", async () => {
   const user = userEvent.setup();
   useWorkspace.setState({ engines: { data: [engine({}), engine({ id: "codex", name: "Codex", version: "0.166.0" })], error: null, loading: false } });
   render(<ProvidersSection />);
   expect(await screen.findByRole("button", { name: "Add provider" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Add engine" })).toBeNull();
+  expect(screen.queryByText("Direct harness connections")).toBeNull();
   const actions = document.querySelector("[data-pw-index-actions]") as HTMLElement;
   expect(within(actions).getByRole("button", { name: "Recheck" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: /^Advanced/ }));
-  expect(screen.getByText("Agent history import")).toBeVisible();
-  expect(screen.getByText("Import past local agent sessions without changing original files.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Import…" })).toBeVisible();
-  expect(screen.getByText("ACP registry")).toBeVisible();
-  expect(screen.getByText("Install extra agents that support the Agent Client Protocol.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Browse" })).toBeVisible();
+  expect(await screen.findByRole("switch", { name: "Check providers for updates" })).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Prefer saved logins" })).toBeVisible();
+  expect(screen.queryByText("Agent history import")).toBeNull();
+  expect(screen.queryByText("ACP registry")).toBeNull();
 });
 
 it("s-x-provider-states: while the engines are read the list says it is loading", () => {
@@ -79,13 +78,14 @@ it("s-x-provider-states: while the engines are read the list says it is loading"
   expect(screen.getByRole("status")).toHaveTextContent("Loading providers");
 });
 
-it("s-x-provider-states: with no engines the list says No providers yet and offers Add provider and the ACP registry", async () => {
+it("s-x-provider-states: with no engines the list says No providers yet and offers Add provider as the single entry point", async () => {
   useWorkspace.setState({ engines: { data: [], error: null, loading: false } });
   render(<ProvidersSection />);
   expect(await screen.findByRole("heading", { name: "No providers yet" })).toBeVisible();
   expect(screen.getByText("Add an agent installation to start threads.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Add provider" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "ACP registry" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "ACP registry" })).toBeNull();
+  expect(screen.queryByText("Direct harness connections")).toBeNull();
 });
 
 it("s-x-provider-states: offline, the list says the versions are from the last check and offers Check again, and keeps its rows", async () => {

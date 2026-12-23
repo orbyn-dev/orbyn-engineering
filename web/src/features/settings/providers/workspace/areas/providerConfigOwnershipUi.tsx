@@ -153,7 +153,7 @@ export function ConfigOwnershipEditBox({
         <p>
           {readOnly
             ? `Read-only here: every managed key is non-editable in this view${own.locksUnknown ? " while admin requirements are unreadable" : ""}.`
-            : "Only Orbyn-managed keys are shown; every other key, table and comment stays untouched and is never echoed here. Clear a value to remove that key from the profile."}
+            : "Only Orbyn-managed keys are shown; other keys and comments stay untouched, and clearing a value removes it from the profile."}
         </p>
         <div className="pw-config-fields">
           {view.managed_keys.map((entry) => {

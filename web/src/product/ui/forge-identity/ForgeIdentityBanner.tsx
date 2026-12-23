@@ -172,7 +172,7 @@ export function ForgeIdentityBanner({
 
   const handleManage = () => {
     onManageAccounts?.();
-    navigate({ name: "settings", section: "source-control" });
+    navigate({ name: "settings", section: "source-control", tab: "forges" });
   };
 
   if (loading && !resolved) {

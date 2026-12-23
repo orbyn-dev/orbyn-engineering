@@ -103,7 +103,7 @@ describe("ForgeIdentityBanner", () => {
 
     await user.click(screen.getByRole("button", { name: "Manage accounts" }));
     expect(onManageAccounts).toHaveBeenCalledOnce();
-    expect(window.location.hash).toBe("#/settings/source-control");
+    expect(window.location.hash).toBe("#/settings/source-control?tab=forges");
   });
 
   it("fails closed while loading and on fetch error, with Retry recovery", async () => {

@@ -481,11 +481,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
           </div>
           <Callout title="Recover the prior version" tone="warn">
             <p>
-              A refused write leaves the profile as it was. A successful write or reset captures one private snapshot of the exact replaced
-              bytes for 7 days, and Restore previous version is enabled when that snapshot matches the current profile generation. Restore
-              re-reads the profile first, stops without writing if the file changed on disk, validates the snapshot and writes atomically;
-              it always asks for your confirmation on this device and never runs automatically. A snapshot for an
-              older generation is dropped when the file changes outside Orbyn.
+              Each successful write keeps a 7-day private snapshot. Restore checks the current file first and asks to confirm; the snapshot is dropped if the file is edited outside Orbyn.
             </p>
           </Callout>
         </>

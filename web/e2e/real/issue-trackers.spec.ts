@@ -47,7 +47,7 @@ test("the trackers route lists every tracker and GitHub is connected through gh"
 });
 
 test("Settings › Source control draws the Issue trackers group and the Hosts table, whose only controls are each host’s More menu", async ({ page }) => {
-  await page.goto(`${service.page}#/settings/source-control`);
+  await page.goto(`${service.page}#/settings/source-control?tab=forges`);
   await expect(page.getByText("Issue trackers", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
   const trackers = page.getByRole("table", { name: "Issue trackers" });
   await expect(trackers).toBeVisible();
@@ -66,18 +66,13 @@ test("Settings › Source control draws the Issue trackers group and the Hosts t
   await page.reload();
   await expect(trackers.getByRole("row").filter({ hasText: "GitHub" })).toContainText("o/r");
 
-  // F3: Settings › Source control is the writing style, the Automatic pull preference and a Hosts table with a Rescan button.
-  await expect(page.getByLabel("Source control writing style")).toBeVisible();
-  await expect(page.getByRole("switch", { name: "Automatically pull" })).toBeVisible();
+  // Hosts table and Rescan live on Forges & Accounts; Writing style and Automatically pull live on Git & PRs.
   const hosts = page.getByRole("table", { name: "Hosts" });
   await expect(hosts).toBeVisible();
   await expect(hosts.getByRole("row").filter({ hasText: "GitHub" })).toContainText("Signed in");
   // Signed in is the stand-in's own answer: the probe ran it (version and sign-in questions) rather than only finding it.
   expect(service.ghCalls()).toEqual(expect.arrayContaining([["--version"], ["auth", "status"]]));
   await expect(page.getByRole("button", { name: "Rescan" })).toBeVisible();
-  // The page's switches belong to preferences (Automatically pull). A host row carries no switch, checkbox, radio or account
-  // picker; turning a host off or on is its More menu ("Turn off", "Rescan") or the Turn on button of an off row.
-  expect(await page.getByRole("switch").count()).toBeGreaterThan(0);
   await expect(hosts.getByRole("switch")).toHaveCount(0);
   const buttons = hosts.getByRole("button");
   const count = await buttons.count();
@@ -86,6 +81,11 @@ test("Settings › Source control draws the Issue trackers group and the Hosts t
   await expect(hosts.getByRole("combobox")).toHaveCount(0);
   await expect(hosts.getByRole("checkbox")).toHaveCount(0);
   await expect(hosts.getByRole("radio")).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "Git & PRs" }).click();
+  await expect(page.getByLabel("Source control writing style")).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Automatically pull" })).toBeVisible();
+  expect(await page.getByRole("switch").count()).toBeGreaterThan(0);
 });
 
 test("connect and disconnect are the real Person routes, and a stored scope comes back on the row", async () => {

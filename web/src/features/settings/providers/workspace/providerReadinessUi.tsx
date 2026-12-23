@@ -99,7 +99,7 @@ export function stageDetail(stage: ReadinessStage, engine: EngineStatus, record:
   const detail = stage.detail?.trim();
   if (stage.step === "authenticated" && stage.status === "failed" && familyOf(engine) === "deepseek"
     && (!detail || detail === "The engine is signed out.")) {
-    return "Failed · Check your API key in Connections.";
+    return "Failed · Check your API key in Account & Connection.";
   }
   if (detail) return `${stageWord[stage.status]} · ${detail}`;
   return stage.status === "not_checked" ? "Not checked." : `${stageWord[stage.status]}.`;

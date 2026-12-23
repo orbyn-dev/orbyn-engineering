@@ -8,6 +8,7 @@ import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
+import { settingsLabel } from "../settingsSearch";
 
 /** The row and its dialog act on worktrees only: the preview and the run both name this kind. */
 const KINDS = ["worktree"];
@@ -112,9 +113,18 @@ export function DeleteWorktreesRow() {
     if (opened && running === null && failed !== null) { setOpened(false); setError(failed); }
   }, [opened, running, failed]);
   useEffect(() => { if (line === null && running === null) setOpened(false); }, [line, running]);
-  // The first read failed and nothing was kept: say so, with a way to read again, where the row would be.
-  if (!data && failed !== null) return <SettingGroup><p className="field-error" role="alert">{failed} <Button small onClick={reload}>Retry</Button></p></SettingGroup>;
-  if ((!data || line === null) && running === null && !error) return null;
+  const title = settingsLabel("source-control-delete-settled-worktrees");
+  // The first read failed and nothing was kept: keep the row anchor present and offer Retry.
+  if (!data && failed !== null) {
+    return (
+      <SettingGroup>
+        <SettingRow title={title} description="Couldn’t check settled worktrees.">
+          <Button small tone="danger" disabled>Delete…</Button>
+        </SettingRow>
+        <p className="field-error" role="alert">{failed} <Button small onClick={reload}>Retry</Button></p>
+      </SettingGroup>
+    );
+  }
   const open = () => { setError(null); setOpened(true); void reload(); };
   const confirming = running === null && opened && preview.status === "ready" && !preview.refreshing;
   // As Delete old files now? does: the dialog closes, a failure shows in the group, and the preview is read again.
@@ -134,10 +144,11 @@ export function DeleteWorktreesRow() {
       preview.reload();
     }
   };
+  const emptyDescription = preview.status === "loading" && !data ? "Checking settled worktrees…" : "No settled worktrees to delete.";
   return <SettingGroup>
-    {line !== null ? <SettingRow title="Delete settled worktrees" description={line}>
-      <Button small tone="danger" disabled={opened && !confirming && running === null} onClick={open}>Delete…</Button>
-    </SettingRow> : null}
+    <SettingRow title={title} description={line ?? emptyDescription}>
+      <Button small tone="danger" disabled={line === null || (opened && !confirming && running === null)} onClick={open}>Delete…</Button>
+    </SettingRow>
     {running !== null ? <DeleteWorktreesDialog preview={running} onClose={() => setOpened(false)} onConfirm={run} />
       : confirming && data ? <DeleteWorktreesDialog preview={data} onClose={() => setOpened(false)} onConfirm={run} /> : null}
     {error ? <p className="field-error" role="alert">{error}</p> : null}
