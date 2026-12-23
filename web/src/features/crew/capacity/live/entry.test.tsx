@@ -27,7 +27,7 @@ describe("Settings › Crew › Review capacity, reached from the app", () => {
     useConnection.setState({ crewPreview: true });
     const user = userEvent.setup();
     render(<SettingsPage section="crew" onClose={() => undefined} />);
-    await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, turn limits/ }));
+    await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, budgets/ }));
     expect(screen.queryByRole("region", { name: "Review capacity" })).toBeNull();
     expect(crewReads()).toHaveLength(0);
   });

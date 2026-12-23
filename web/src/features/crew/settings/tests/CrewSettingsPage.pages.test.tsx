@@ -94,8 +94,8 @@ describe("Crew settings read protection", () => {
     const advanced = () => screen.getByRole("button", { name: "Advanced" });
     await waitFor(() => expect(advanced()).toBeEnabled());
     await user.click(advanced());
-    await user.click(screen.getByRole("button", { name: "Turn limit per task" }));
-    const option = screen.getByRole("option", { name: "60 turns" });
+    await user.click(screen.getByRole("button", { name: "Clean up bot worktrees" }));
+    const option = screen.getByRole("option", { name: "Manually" });
     let rejectRead!: (error: Error) => void;
     const pending = new Promise<channel.CrewGlobalSettings>((_, reject) => { rejectRead = reject; });
     vi.spyOn(channel, "getCrewSettings").mockReturnValueOnce(pending);

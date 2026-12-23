@@ -123,7 +123,7 @@ export function ThreadView({ id }: { id: string }) {
   const connection = useConnectionKind();
   const crewChannel = useThreadCrewChannel(id);
   const { stopBot: stopCrewBot, stopAll: stopCrewAll, bots: crewBots, refresh: refreshCrewChannel } = crewChannel;
-  // Pass 642: only a running Continuous policy asks before a human stop; Finite/fallback/unknown keep
+  // A running Continuous policy asks before a human stop; absent/unknown policies keep
   // the existing direct stop. The hook records the in-session human observation when a stop runs.
   const { pendingStop, requestStopBot, requestStopAll, clearPendingStop } = useCrewStopQueue({
     threadId: id,

@@ -143,7 +143,6 @@ it("indexes Crew rows including Free disk space Crew needs under crew and keeps 
     ["Default team template", "crew-default-team-template"],
     ["Per-project teams", "crew-per-project-teams"],
     ["Max parallel bots", "crew-max-parallel-bots"],
-    ["Turn limit per task", "crew-turn-limit-per-task"],
     ["Clean up bot worktrees", "crew-clean-up-bot-worktrees"],
     ["Review capacity", "crew-review-capacity"],
     ["Use lessons", "crew-use-lessons"],
@@ -176,7 +175,6 @@ it("hides Crew settings search results in SettingsPage while Crew Preview is off
 
 it("indexes the missing settings keywords and drops the removed idle-compaction row", () => {
   const expected: readonly [string, string][] = [
-    ["execution policy", "crew-execution-policy"],
     ["wake ceiling", "crew-chief-wake-ceiling"],
     ["default model", "projects-default-model"],
     ["fallback model", "projects-fallback-model"],
@@ -213,6 +211,9 @@ it("indexes the missing settings keywords and drops the removed idle-compaction 
     "Group threads by project",
     "Add a preset",
     "Text generators",
+    "Turn limit per task",
+    "Execution policy",
+    "Finite",
   ]) {
     expect(searchSettings(retired, false), retired).toEqual([]);
   }

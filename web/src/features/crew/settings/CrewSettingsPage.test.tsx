@@ -245,7 +245,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(within(table).getAllByRole("row").slice(1)).toHaveLength(5);
   });
 
-  it("toggles Advanced and updates Max parallel bots, Turn limit, and Clean up bot worktrees", async () => {
+  it("toggles Advanced and updates Max parallel bots and Clean up bot worktrees", async () => {
     const user = userEvent.setup();
     render(<CrewSettingsPage />);
 
@@ -260,9 +260,8 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     await user.click(screen.getByRole("button", { name: "Decrease max parallel bots" }));
     expect(useCrewProfiles.getState().global.maxParallelBots).toBe(3);
 
-    await user.click(screen.getByRole("button", { name: "Turn limit per task" }));
-    await user.click(screen.getByRole("option", { name: "60 turns" }));
-    expect(useCrewProfiles.getState().global.turnLimit).toBe(60);
+    expect(screen.queryByRole("button", { name: "Turn limit per task" })).toBeNull();
+    expect(document.getElementById("crew-turn-limit-per-task")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Clean up bot worktrees" }));
     await user.click(screen.getByRole("option", { name: "Manually" }));
@@ -278,7 +277,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     await user.click(screen.getByRole("button", { name: "Advanced" }));
 
     expect(screen.getByRole("group", { name: "Max parallel bots" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Turn limit per task" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Turn limit per task" })).toBeNull();
     expect(screen.getByRole("button", { name: "Clean up bot worktrees" })).toBeVisible();
     expect(screen.queryByText("Sub-bot delegation")).toBeNull();
     expect(screen.queryByText("1 level (Chief of Staff only)")).toBeNull();
@@ -580,7 +579,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(appProfile?.roles.find((r) => r.id === "review")?.enabled).toBe(false);
     expect(useCrewProfiles.getState().global.defaultThreadMode).toBe("team");
 
-    // Select p-web and edit via sibling handlers (maxParallelBots, turnLimit, cleanup, updateRole, addRole, removeRole).
+    // Select p-web and edit via sibling handlers (maxParallelBots, cleanup, updateRole, addRole, removeRole).
     await user.click(scopeSelect); await user.click(screen.getByRole("option", { name: "orbyn-web" }));
     await user.click(screen.getByRole("button", { name: "Advanced" }));
     await user.click(screen.getByRole("button", { name: "Increase max parallel bots" }));
@@ -593,7 +592,6 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     });
     expect(useCrewProfiles.getState().projects["p-web"]?.roles.find((r) => r.id === "review")?.enabled).toBe(false);
 
-    await user.click(screen.getByRole("button", { name: "Turn limit per task" })); await user.click(screen.getByRole("option", { name: "24 turns" }));
     await user.click(screen.getByRole("button", { name: "Clean up bot worktrees" })); await user.click(screen.getByRole("option", { name: "When task finishes" }));
     await user.click(screen.getByRole("switch", { name: "Enable Builder" }));
     await user.click(screen.getByRole("button", { name: "New role type" })); await user.click(screen.getByRole("option", { name: "Designer" }));
@@ -602,7 +600,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const webAfterAdd = useCrewProfiles.getState().projects["p-web"];
     expect(webAfterAdd).toMatchObject({
       maxParallelBots: 6,
-      turnLimit: 24,
+      turnLimit: 60,
       worktreeCleanup: "on_complete",
     });
     expect(webAfterAdd?.roles.find((r) => r.id === "build")?.enabled).toBe(false);
