@@ -94,6 +94,7 @@
   height: 32px;
   margin: 4px 0 8px;
   padding: 0 10px;
+  border: 1px solid var(--color-borderStrong);
   border-radius: var(--radius-9);
   background: var(--color-sunken);
   color: var(--color-muted);
@@ -101,6 +102,7 @@
 .set-find > svg {
   color: var(--color-faint);
 }
+.settings-main .set-find input,
 .set-find input {
   flex: 1;
   min-width: 0;

@@ -50,7 +50,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   "thread.archive": "Archive thread",
   "thread.copyReference": "Copy thread reference",
   "thread.editQueuedMessage": "Edit queued message",
-  "thread.new": "New thread",
+  "thread.new": "New thread (legacy)",
   "thread.jump.1": "Go to thread 1",
   "thread.jump.2": "Go to thread 2",
   "thread.jump.3": "Go to thread 3",

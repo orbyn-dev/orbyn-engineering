@@ -171,3 +171,63 @@
   .crew-workflow-links { justify-content: flex-start; }
   .crew-workflow-row-actions { gap: 4px; }
 }
+
+/* Inline conversational workflow change preview card (#4575). */
+.crew-wf-change-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: 12px;
+}
+.crew-wf-change-head { display: flex; flex-direction: column; gap: 3px; }
+.crew-wf-change-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.crew-wf-change-title { font-weight: 600; color: var(--color-text); }
+.crew-wf-change-badge,
+.crew-wf-change-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm, 6px);
+  font-size: 11px;
+  border: 1px solid var(--color-border);
+  color: var(--color-muted);
+}
+.crew-wf-change-status.is-applied { color: var(--color-green); border-color: color-mix(in srgb, var(--color-green) 40%, var(--color-border)); }
+.crew-wf-change-status.is-rejected,
+.crew-wf-change-status.is-expired { color: var(--color-muted); }
+.crew-wf-change-meta,
+.crew-wf-change-reason,
+.crew-wf-change-terminal { margin: 0; color: var(--color-muted); font-size: 11.5px; line-height: 1.4; }
+.crew-wf-change-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--color-rowHover, transparent);
+}
+.crew-wf-change-diff-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.crew-wf-change-field { color: var(--color-muted); font-size: 11.5px; }
+.crew-wf-change-values { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.crew-wf-change-before { color: var(--color-muted); text-decoration: line-through; }
+.crew-wf-change-arrow { color: var(--color-muted); }
+.crew-wf-change-after { color: var(--color-text); font-weight: 600; }
+.crew-wf-change-error {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--color-dangerBorder);
+  color: var(--color-danger);
+  font-size: 11.5px;
+}
+.crew-wf-change-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

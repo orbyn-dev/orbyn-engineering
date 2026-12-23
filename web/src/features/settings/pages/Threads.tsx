@@ -1,11 +1,10 @@
 import { settingsLabel } from "../settingsSearch";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api } from "../api";
 import type { ServerSettings } from "../../../api/types";
 import type { SnoozePreset } from "../../../generated/SnoozePreset";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
-import { NativeSelect } from "../../../ui/native";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { useUi } from "../../../product/state/ui";
@@ -25,86 +24,6 @@ const AFTER_DAYS: { value: number | null; label: string }[] = [
 
 const MAX_PRESETS = 8;
 const MAX_MINUTES = 30 * 24 * 60;
-const HANDOFF_TOKEN_MIN = 1024;
-const HANDOFF_TOKEN_MAX = 64_000;
-const HANDOFF_TOKEN_DEFAULT = 16_000;
-const HANDOFF_TOKEN_PRESETS: readonly { value: string; label: string }[] = [
-  { value: "1024", label: "1K" },
-  { value: "4000", label: "4K" },
-  { value: "8000", label: "8K" },
-  { value: "16000", label: "16K (default)" },
-  { value: "32000", label: "32K" },
-  { value: "64000", label: "64K" },
-];
-
-function HandoffTokenBudgetControl({
-  value,
-  save,
-  disabled,
-}: {
-  value: unknown;
-  save(next: number): void;
-  disabled: boolean;
-}) {
-  const stored = typeof value === "number" && Number.isFinite(value)
-    ? Math.min(HANDOFF_TOKEN_MAX, Math.max(HANDOFF_TOKEN_MIN, Math.round(value)))
-    : HANDOFF_TOKEN_DEFAULT;
-  const [draft, setDraft] = useState(String(stored));
-  useEffect(() => { setDraft(String(stored)); }, [stored]);
-
-  const matchedPreset = HANDOFF_TOKEN_PRESETS.find((preset) => Number(preset.value) === stored)?.value;
-  const selectOptions = matchedPreset
-    ? [...HANDOFF_TOKEN_PRESETS]
-    : [...HANDOFF_TOKEN_PRESETS, { value: String(stored), label: `${stored.toLocaleString()} (custom)` }];
-
-  const commitDraft = () => {
-    const text = draft.trim();
-    const typed = Number(text);
-    if (text === "" || !Number.isFinite(typed)) {
-      setDraft(String(stored));
-      return;
-    }
-    const clamped = Math.min(HANDOFF_TOKEN_MAX, Math.max(HANDOFF_TOKEN_MIN, Math.round(typed)));
-    setDraft(String(clamped));
-    if (clamped !== value) save(clamped);
-  };
-
-  return (
-    <span className="unit-field">
-      <NativeSelect
-        ariaLabel="Handoff token budget preset"
-        value={String(stored)}
-        disabled={disabled}
-        options={selectOptions}
-        onChange={(next) => {
-          const num = Number(next);
-          if (!Number.isFinite(num)) return;
-          const clamped = Math.min(HANDOFF_TOKEN_MAX, Math.max(HANDOFF_TOKEN_MIN, Math.round(num)));
-          setDraft(String(clamped));
-          if (clamped !== value) save(clamped);
-        }}
-      />
-      <input
-        type="number"
-        min={HANDOFF_TOKEN_MIN}
-        max={HANDOFF_TOKEN_MAX}
-        step={1}
-        aria-label={settingsLabel("threads-handoff-token-budget")}
-        disabled={disabled}
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commitDraft}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            commitDraft();
-          }
-        }}
-      />
-      <span className="t3">tokens</span>
-    </span>
-  );
-}
 
 /** The choices a thread's Snooze menu offers, in this order. */
 const lengthText = (minutes: number) =>
@@ -222,17 +141,6 @@ export function ThreadsSection() {
       ] }, { title: "Context", rows: [
         { key: "context_recovery_host_trigger", title: settingsLabel("threads-recover-context"),
           description: "Compact a finished thread automatically when the host finds its context nearly full" },
-        { key: "context_handoff_token_cap", title: settingsLabel("threads-handoff-token-budget"),
-          description: "Token budget carried forward when switching engines, forking, or rotating sessions (1K–64K)",
-          render: (value, save, control) => (
-            <HandoffTokenBudgetControl
-              value={value}
-              save={save}
-              disabled={control.disabled}
-            />
-          ) },
-        { key: "context_handoff_auto_rotate", title: settingsLabel("threads-handoff-auto-rotate"),
-          description: "Start a fresh session automatically with a structured handoff when the context window fills up" },
       ] }]} />
       <TextGenerators />
       <SnoozePresets

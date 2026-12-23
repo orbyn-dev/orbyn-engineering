@@ -211,6 +211,19 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/routines/{routine_id}/link"),
     ("DELETE", "/api/crew/projects/{id}/routines/{routine_id}"),
     ("DELETE", "/api/crew/projects/{id}/workflows/{workflow_id}"),
+    ("POST", "/api/crew/projects/{id}/workflow-changes/preview"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/apply",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/reject",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/undo",
+    ),
     ("POST", "/api/crew/projects/{id}/maintenance/features"),
     (
         "POST",
