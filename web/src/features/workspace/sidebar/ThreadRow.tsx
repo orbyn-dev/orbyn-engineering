@@ -246,13 +246,9 @@ export const ThreadRow = memo(function ThreadRow({
   const status = useRowStatus(thread);
   const globalProfile = useCrewProfiles((state) => state.global);
   const projectProfile = useCrewProfiles((state) => state.projects[thread.project_id]);
-  const primary = bots.find((bot) => bot.state === "working" || bot.state === "waiting" || bot.state === "failed") ?? bots[0];
-  const teammateRole = primary?.role ?? "chief_of_staff";
-  const teammateName = primary?.name ?? "Chief of Staff";
-  const faceStyle = primary?.faceStyle ?? resolveConfiguredFaceStyle(globalProfile, projectProfile, teammateRole, primary?.id);
+  const faceStyle = resolveConfiguredFaceStyle(globalProfile, projectProfile, "chief_of_staff");
   const hasBots = bots.length > 0;
   const chiefState = deriveChiefState(thread, bots);
-  const faceState = primary?.state ?? chiefState;
   const delegatedStatus =
     hasBots && (chiefState === "waiting" || chiefState === "failed") && chiefState !== mapThreadToBotState(thread)
       ? chiefState === "waiting"
@@ -528,11 +524,11 @@ export const ThreadRow = memo(function ThreadRow({
         }}
       >
         <span className="sb-bot-face" aria-hidden="true">
-          <BotFace role={teammateRole} faceStyle={faceStyle} size={28} state={faceState} halo={false} color={primary?.color} />
+          <BotFace role="chief_of_staff" faceStyle={faceStyle} size={28} state={chiefState} halo={false} />
         </span>
         <span className="thread-row-body">
           {title}
-          <span className="thread-row-name">{teammateName}</span>
+          <span className="thread-row-name">Chief of Staff</span>
         </span>
         {wokeMark}
         {pinMark}
