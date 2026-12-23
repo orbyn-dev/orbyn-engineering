@@ -18,6 +18,7 @@ import {
   type PermissionPane,
 } from "../state/permissionsBridge";
 import { hasActivePermissionPollListener, usePluginsStore } from "../state/pluginsStore";
+import { ComputerHelperRow } from "../ui/ComputerHelperRow";
 import { ComputerHistorySection } from "../ui/ComputerHistorySection";
 import { PluginDetailChrome } from "../ui/PluginDetailChrome";
 import { formatAppDisplayName, resolveGrantDisplay } from "./computerUseAppFormat";
@@ -88,6 +89,8 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   const history = usePluginsStore((state) => state.history);
   const saving = usePluginsStore((state) => state.savingIds.computer_use === true);
   const savingGrants = usePluginsStore((state) => state.savingIds.computer_grants === true);
+  const restartingHelper = usePluginsStore((state) => state.savingIds.computer_helper === true);
+  const helperRestartError = usePluginsStore((state) => state.helperRestartError);
   const savingIds = usePluginsStore((state) => state.savingIds);
   const storeError = usePluginsStore((state) => state.error);
 
@@ -100,6 +103,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   const revokeGrant = usePluginsStore((state) => state.revokeGrant);
   const openPermissionPane = usePluginsStore((state) => state.openPermissionPane);
   const refreshPermissions = usePluginsStore((state) => state.refreshPermissions);
+  const restartHelper = usePluginsStore((state) => state.restartHelper);
   const applyPermissionsUpdate = usePluginsStore((state) => state.applyPermissionsUpdate);
   const startPermissionPoll = usePluginsStore((state) => state.startPermissionPoll);
   const stopPermissionPoll = usePluginsStore((state) => state.stopPermissionPoll);
@@ -141,7 +145,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   const handleSafetyToggle = (patch: Partial<Pick<ComputerUseConfig, "pointer_pause" | "double_esc_abort">>) => {
     const next = { ...config, ...patch };
     void saveComputerConfig(next).then((saved) => {
-      if (saved) {
+      if (saved && usePluginsStore.getState().permissions?.helper_installed !== true) {
         void computerSafetyConfigure({
           pointerPause: saved.pointer_pause,
           doubleEscAbort: saved.double_esc_abort,
@@ -218,6 +222,8 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   });
 
   const desktopSupported = permissions?.supported === true;
+  const helperInstalled = permissions?.helper_installed === true;
+  const showHelperRow = helperInstalled;
   const isDesktop = desktopSupported || isPermissionsBridgeAvailable();
   const hasMissingRequiredPermission =
     permissions !== null && (!permissions.accessibility || !permissions.screen_recording);
@@ -321,13 +327,26 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
             data-testid="ad-hoc-signing-banner"
           >
             <span>
-              This local build is ad-hoc signed, so macOS resets Privacy &amp; Security trust on
-              rebuild. Remove (<code>−</code>) and re-add (<code>+</code>) Orbyn Engineering in{" "}
+              {helperInstalled
+                ? "This local build of Orbyn Computer Use.app is ad-hoc signed, so macOS resets Privacy & Security trust on rebuild. Remove ("
+                : "This local build is ad-hoc signed, so macOS resets Privacy & Security trust on rebuild. Remove ("}
+              <code>−</code>) and re-add (<code>+</code>){" "}
+              {helperInstalled ? "Orbyn Computer Use.app" : "Orbyn Engineering"} in{" "}
               <strong>System Settings → Privacy &amp; Security → Device Control and Data Access</strong>{" "}
               (macOS 27+) or Accessibility &amp; Screen Recording, or sign with a local dev
               certificate (<code>scripts/macos/make-dev-signing-cert.sh</code>).
             </span>
           </div>
+        ) : null}
+
+        {showHelperRow ? (
+          <ComputerHelperRow
+            running={permissions?.helper_running === true}
+            bundlePath={permissions?.helper_bundle_path}
+            restarting={restartingHelper}
+            error={helperRestartError?.message ?? null}
+            onRestart={() => void restartHelper()}
+          />
         ) : null}
 
         {PERMISSION_PANES.map(({ pane, label, detail }) => {
@@ -343,7 +362,11 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
                 <strong>{label}</strong>
                 <span>{detail}</span>
                 {showScreenRecordingRelaunchHint ? (
-                  <span>After turning it on in System Settings, quit and reopen Orbyn Engineering.</span>
+                  <span>
+                    {helperInstalled
+                      ? "After turning it on for Orbyn Computer Use.app in System Settings, click Restart helper above."
+                      : "After turning it on in System Settings, quit and reopen Orbyn Engineering."}
+                  </span>
                 ) : null}
               </div>
               <div className="plugins-grant-actions">

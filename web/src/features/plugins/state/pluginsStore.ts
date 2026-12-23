@@ -1,8 +1,8 @@
 import { create } from "zustand";
 import type {
   AppConsentGrant,
+  ComputerHelperRestartResult,
   ComputerHistoryEntry,
-  ComputerMode,
   ComputerUseConfig,
   JsonValue,
   PluginDescriptor,
@@ -10,23 +10,32 @@ import type {
   RunningDesktopApp,
   UpsertAppConsentGrantRequest,
   VoiceConfig,
-  VoiceEngineKind,
   VoiceStatus,
 } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
+import { setComputerSafetyHelperOwned } from "../../computer";
 import { ApiFailure, api } from "../api";
 import {
   openPermissionPane as openPermissionPaneBridge,
   readPermissionsGuideStatus,
+  resetPermissionsBridge,
   startPermissionsPoll,
   stopPermissionsPoll,
   subscribePermissionsUpdates,
   type PermissionPane,
   type PermissionsGuideStatus,
 } from "./permissionsBridge";
+import {
+  COMPUTER_USE_ID,
+  STREAMING_VOICE_ID,
+  applyComputerOptimistic,
+  applyVoiceOptimistic,
+  clearSaving,
+  reconcileOverview,
+  sortGrants,
+  updatePluginList,
+} from "./pluginsStoreHelpers";
 
-const COMPUTER_USE_ID = "computer_use";
-const STREAMING_VOICE_ID = "streaming_voice";
 export const PLUGINS_UPDATED_EVENT = "orbyn:plugins-updated";
 
 function notifyPluginsUpdated(): void {
@@ -45,6 +54,7 @@ export interface PluginsState {
   voiceStatus: VoiceStatus | null;
   voiceStatusError: ApiFailure | null;
   permissions: PermissionsGuideStatus | null;
+  helperRestartError: ApiFailure | null;
   loading: boolean;
   savingIds: Record<string, boolean>;
   error: ApiFailure | null;
@@ -60,6 +70,7 @@ export interface PluginsState {
   loadVoiceStatus(): Promise<VoiceStatus | null | undefined>;
   openPermissionPane(pane: PermissionPane): Promise<boolean>;
   refreshPermissions(): Promise<PermissionsGuideStatus | null>;
+  restartHelper(): Promise<ComputerHelperRestartResult | null>;
   applyPermissionsUpdate(status: PermissionsGuideStatus): void;
   startPermissionPoll(panes?: PermissionPane[]): Promise<PermissionsGuideStatus | null>;
   stopPermissionPoll(): Promise<void>;
@@ -80,10 +91,6 @@ let pollSeq = 0;
 let permissionsSeq = 0;
 const toggleSeqById = new Map<string, number>();
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function toBridgeFailure(failure: unknown): ApiFailure {
   if (failure instanceof ApiFailure) return failure;
   if (failure instanceof Error) {
@@ -95,67 +102,8 @@ function toBridgeFailure(failure: unknown): ApiFailure {
   return toFailure(failure);
 }
 
-function normalizeComputerConfig(next: ComputerUseConfig): ComputerUseConfig {
-  if (!next.enabled) return { ...next, mode: "off" };
-  return next.mode === "off" ? { ...next, mode: "guide_only" } : next;
-}
-
-function applyComputerOptimistic(current: ComputerUseConfig, enabled: boolean, config?: JsonValue): ComputerUseConfig {
-  const next: ComputerUseConfig = { ...current, enabled };
-  if (isRecord(config)) {
-    if (config.mode === "off" || config.mode === "guide_only" || config.mode === "controlled") next.mode = config.mode as ComputerMode;
-    if (typeof config.pointer_pause === "boolean") next.pointer_pause = config.pointer_pause;
-    if (typeof config.double_esc_abort === "boolean") next.double_esc_abort = config.double_esc_abort;
-  }
-  return normalizeComputerConfig(next);
-}
-
-function applyVoiceOptimistic(current: VoiceConfig, enabled: boolean, config?: JsonValue): VoiceConfig {
-  const next: VoiceConfig = { ...current, enabled };
-  if (isRecord(config)) {
-    if (config.engine === "builtin_sherpa" || config.engine === "os_native") next.engine = config.engine as VoiceEngineKind;
-    if (typeof config.hotkey === "string" && config.hotkey.trim()) next.hotkey = config.hotkey.trim();
-    if (typeof config.floating_pill === "boolean") next.floating_pill = config.floating_pill;
-    if (typeof config.tts_replies === "boolean") next.tts_replies = config.tts_replies;
-    if (typeof config.include_active_window_default === "boolean") {
-      next.include_active_window_default = config.include_active_window_default;
-    }
-    if (
-      config.mode === "dictation" ||
-      config.mode === "push_to_talk" ||
-      config.mode === "continuous"
-    ) {
-      next.mode = config.mode;
-    }
-    if (
-      config.live_provider === "local_hybrid" ||
-      config.live_provider === "gemini_live" ||
-      config.live_provider === "openai_realtime"
-    ) {
-      next.live_provider = config.live_provider;
-    }
-  }
-  return next;
-}
-
-function sortGrants(grants: AppConsentGrant[]): AppConsentGrant[] {
-  return [...grants].sort(
-    (a, b) => a.display_name.localeCompare(b.display_name, undefined, { sensitivity: "base" }) || a.app_id.localeCompare(b.app_id),
-  );
-}
-
-function updatePluginList(
-  plugins: PluginDescriptor[],
-  id: string,
-  patch: Partial<PluginDescriptor> | PluginDescriptor,
-): PluginDescriptor[] {
-  return plugins.map((plugin) => (plugin.id === id ? { ...plugin, ...patch } : plugin));
-}
-
-function clearSaving(savingIds: Record<string, boolean>, key: string): Record<string, boolean> {
-  const next = { ...savingIds };
-  delete next[key];
-  return next;
+function syncHelperSafety(status: PermissionsGuideStatus | null): void {
+  setComputerSafetyHelperOwned(status?.helper_installed === true);
 }
 
 function clearPollSubscription(): void {
@@ -168,19 +116,6 @@ function clearPollSubscription(): void {
 /** Whether the store's own permissions poll listener is currently subscribed to live updates. */
 export function hasActivePermissionPollListener(): boolean {
   return stopPermissionsListener !== null;
-}
-
-function reconcileOverview(
-  fetched: PluginsOverview,
-  voiceOverride: VoiceConfig | null,
-  computerOverride: ComputerUseConfig | null,
-): PluginsOverview {
-  const voice = voiceOverride ?? fetched.voice;
-  const computer_use = computerOverride ?? fetched.computer_use;
-  let plugins = fetched.plugins;
-  if (voiceOverride) plugins = updatePluginList(plugins, STREAMING_VOICE_ID, { enabled: voiceOverride.enabled });
-  if (computerOverride) plugins = updatePluginList(plugins, COMPUTER_USE_ID, { enabled: computerOverride.enabled });
-  return { plugins, computer_use, voice };
 }
 
 function applyScopedUpdate(
@@ -211,6 +146,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
   voiceStatus: null,
   voiceStatusError: null,
   permissions: null,
+  helperRestartError: null,
   loading: false,
   savingIds: {},
   error: null,
@@ -364,6 +300,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     const seq = ++computerDetailsSeq;
     const raSeq = ++runningAppsSeq;
     const gSeq = grantsSeq;
+    const pSeq = permissionsSeq;
     try {
       const [grants, history, permissions, runningApps] = await Promise.all([
         api.listComputerGrants(),
@@ -372,11 +309,13 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
         api.listComputerApps().catch(() => [] as RunningDesktopApp[]),
       ]);
       if (rSeq !== resetSeq || seq !== computerDetailsSeq) return;
+      const applyPermissions = pSeq === permissionsSeq;
+      if (applyPermissions) syncHelperSafety(permissions);
       set(() => ({
         ...(gSeq === grantsSeq ? { grants: sortGrants(grants) } : {}),
         ...(raSeq === runningAppsSeq ? { runningApps } : {}),
+        ...(applyPermissions ? { permissions } : {}),
         history,
-        permissions,
       }));
     } catch (failure: unknown) {
       if (rSeq !== resetSeq || seq !== computerDetailsSeq) return;
@@ -477,16 +416,56 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     try {
       const status = await readPermissionsGuideStatus();
       if (rSeq !== resetSeq || seq !== permissionsSeq) return null;
-      set({ permissions: status });
-      if (!status.polling || status.all_granted) clearPollSubscription();
-      return status;
+      const helperRequiredGranted =
+        status.helper_installed === true && status.accessibility && status.screen_recording;
+      const done = status.all_granted || helperRequiredGranted;
+      const nextStatus = done && status.polling ? { ...status, polling: false } : status;
+      syncHelperSafety(nextStatus);
+      set({ permissions: nextStatus });
+      if (done && status.polling) {
+        clearPollSubscription();
+        void stopPermissionsPoll().catch(() => undefined);
+      } else if (!nextStatus.polling || done) {
+        clearPollSubscription();
+      }
+      return nextStatus;
     } catch {
+      return null;
+    }
+  },
+
+  async restartHelper() {
+    const rSeq = resetSeq;
+    set((state) => ({
+      savingIds: { ...state.savingIds, computer_helper: true },
+      helperRestartError: null,
+    }));
+    try {
+      const result = await api.restartComputerHelper();
+      if (rSeq !== resetSeq) return null;
+      await get().refreshPermissions();
+      if (rSeq !== resetSeq) return null;
+      const errText = result.error?.trim() || null;
+      set((state) => ({
+        savingIds: clearSaving(state.savingIds, "computer_helper"),
+        helperRestartError: errText ? new ApiFailure("helper_restart", errText, 0) : null,
+      }));
+      return result;
+    } catch (failure: unknown) {
+      if (rSeq !== resetSeq) return null;
+      await get().refreshPermissions();
+      if (rSeq !== resetSeq) return null;
+      set((state) => ({
+        savingIds: clearSaving(state.savingIds, "computer_helper"),
+        helperRestartError: toFailure(failure),
+      }));
       return null;
     }
   },
 
   applyPermissionsUpdate(status) {
     permissionsSeq += 1;
+    syncHelperSafety(status);
     set({ permissions: status });
   },
 
@@ -498,6 +477,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     const localUnlisten = subscribePermissionsUpdates((status) => {
       if (rSeq !== resetSeq || seq !== pollSeq) return;
       permissionsSeq += 1;
+      syncHelperSafety(status);
       set({ permissions: status });
       if (!status.polling || status.all_granted) clearPollSubscription();
     });
@@ -510,6 +490,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
         return get().permissions;
       }
       permissionsSeq += 1;
+      syncHelperSafety(status);
       set({ permissions: status });
       if (!status.polling || status.all_granted) clearPollSubscription();
       return status;
@@ -554,6 +535,8 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     toggleSeqById.clear();
     overviewInflight = null;
     clearPollSubscription();
+    resetPermissionsBridge();
+    syncHelperSafety(null);
     set({
       overview: null,
       voiceConfig: null,
@@ -564,6 +547,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
       voiceStatus: null,
       voiceStatusError: null,
       permissions: null,
+      helperRestartError: null,
       loading: false,
       savingIds: {},
       error: null,

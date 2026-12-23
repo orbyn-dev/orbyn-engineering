@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
+import { resetPluginsStore, usePluginsStore } from "../../plugins";
 import { ComputerControlBar } from "./ComputerControlBar";
 import {
   COMPUTER_ABORTED_EVENT,
@@ -82,6 +83,7 @@ function installMockTauriControl(): MockTauriControlEnv {
 
 describe("ComputerControlBar", () => {
   beforeEach(() => {
+    resetPluginsStore();
     resetComputerControlStore();
     vi.spyOn(api, "computerConfig").mockResolvedValue({
       enabled: false,
@@ -93,6 +95,7 @@ describe("ComputerControlBar", () => {
 
   afterEach(() => {
     cleanup();
+    resetPluginsStore();
     resetComputerControlStore();
     vi.restoreAllMocks();
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
@@ -545,6 +548,45 @@ describe("ComputerControlBar", () => {
     store.setActiveApp({ appName: "Finder", appId: "com.apple.finder" });
     await Promise.resolve();
     expect(retryCalls).toEqual(["computer_safety_start", "computer_safety_start"]);
+    tauri.cleanup();
+  });
+
+  it("skips duplicate Tauri computer_safety_start and configure when Orbyn Computer Use.app helper is installed", async () => {
+    const tauri = installMockTauriControl();
+    vi.spyOn(api, "updateComputerConfig").mockImplementation(async (cfg) => cfg);
+    usePluginsStore.getState().applyPermissionsUpdate({
+      supported: true,
+      platform: "macos",
+      accessibility: true,
+      screen_recording: true,
+      microphone: true,
+      all_granted: true,
+      polling: false,
+      panes: [],
+      helper_installed: true,
+      helper_running: true,
+      helper_bundle_id: "com.orbyn.computer-use",
+    });
+
+    const store = useComputerControlStore.getState();
+    store.syncConfig({
+      enabled: true,
+      mode: "controlled",
+      pointer_pause: true,
+      double_esc_abort: true,
+    });
+    store.setActiveApp({ appName: "Safari", appId: "com.apple.Safari" });
+    store.syncConfig({
+      enabled: true,
+      mode: "controlled",
+      pointer_pause: false,
+      double_esc_abort: true,
+    });
+    await store.pause("User pause");
+    await store.resume();
+
+    expect(tauri.invokeCalls.map((c) => c.command)).not.toContain("computer_safety_start");
+    expect(tauri.invokeCalls.map((c) => c.command)).not.toContain("computer_safety_configure");
     tauri.cleanup();
   });
 });

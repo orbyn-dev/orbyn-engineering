@@ -299,6 +299,19 @@ export interface RunningDesktopApp {
   icon_data_url?: string | null;
 }
 
+export type ComputerPermissionPane = "accessibility" | "screen_recording" | "microphone";
+
+export interface ComputerHelperRestartResult {
+  installed: boolean;
+  staged?: boolean;
+  running: boolean;
+  pid?: number | null;
+  bundle_id?: string | null;
+  bundle_path?: string | null;
+  ad_hoc_signed?: boolean | null;
+  error?: string | null;
+}
+
 export type {
   VoiceStartRequest,
   VoiceStartResponse,
