@@ -11,6 +11,7 @@ import { lessonsApi } from "../lessons/api";
 import { SettingLine } from "./CrewSettingsControls";
 
 const CREW_PREF_KEYS = ["crew_turn_budget", "crew_min_free_gb"] as const;
+type SaveError = { message: string; conflict: boolean };
 
 function mergeRows(
   prev: ScopedPreferencesResult | null,
@@ -35,18 +36,19 @@ export function CrewAdvancedLimits({
   fallbackRepoId?: string;
 }) {
   const [prefs, setPrefs] = useState<ScopedPreferencesResult | null>(null);
+  const [prefsLoading, setPrefsLoading] = useState(false);
   const [prefsError, setPrefsError] = useState<string | null>(null);
   const [prefsReload, setPrefsReload] = useState(0);
 
   const [budgetDraft, setBudgetDraft] = useState("");
   const [budgetSaving, setBudgetSaving] = useState(false);
   const [budgetStatus, setBudgetStatus] = useState<"saved" | null>(null);
-  const [budgetError, setBudgetError] = useState<string | null>(null);
+  const [budgetError, setBudgetError] = useState<SaveError | null>(null);
 
   const [diskDraft, setDiskDraft] = useState("");
   const [diskSaving, setDiskSaving] = useState(false);
   const [diskStatus, setDiskStatus] = useState<"saved" | null>(null);
-  const [diskError, setDiskError] = useState<string | null>(null);
+  const [diskError, setDiskError] = useState<SaveError | null>(null);
 
   const [lessonsState, setLessonsState] = useState<"idle" | "loading" | "missing" | "error" | "ready">("idle");
   const [useLessons, setUseLessons] = useState(false);
@@ -57,7 +59,12 @@ export function CrewAdvancedLimits({
   useEffect(() => {
     if (!active) return;
     const abort = new AbortController();
+    setPrefsLoading(true);
     setPrefsError(null);
+    setBudgetError(null);
+    setBudgetStatus(null);
+    setDiskError(null);
+    setDiskStatus(null);
     void queryPreferences({ scope: {}, keys: [...CREW_PREF_KEYS] }, abort.signal).then(
       (result) => {
         if (abort.signal.aborted) return;
@@ -66,10 +73,12 @@ export function CrewAdvancedLimits({
         const disk = result.rows.find((row) => row.key === "crew_min_free_gb")?.value;
         setBudgetDraft(String(typeof budget === "number" && Number.isFinite(budget) ? budget : 0));
         setDiskDraft(String(typeof disk === "number" && disk > 0 ? disk : 5));
+        setPrefsLoading(false);
       },
       (error: unknown) => {
         if (abort.signal.aborted) return;
         setPrefsError(toFailure(error).message);
+        setPrefsLoading(false);
       },
     );
     return () => abort.abort();
@@ -112,12 +121,16 @@ export function CrewAdvancedLimits({
   const diskGb = Number(diskDraft);
   const diskValid = Number.isInteger(diskGb) && diskGb >= 1 && diskGb <= 500;
 
+  const reloadPrefs = useCallback(() => setPrefsReload((count) => count + 1), []);
+
   const commitBudget = useCallback(async () => {
-    if (!prefs || !budgetRow || budgetSaving) return;
+    if (!prefs || !budgetRow || budgetSaving || prefsLoading) return;
     const text = budgetDraft.trim();
     const typed = Number(text);
     if (text === "" || !Number.isFinite(typed) || !Number.isInteger(typed) || typed < 0) {
       setBudgetDraft(String(budgetStored));
+      setBudgetError(null);
+      setBudgetStatus(null);
       return;
     }
     setBudgetDraft(String(typed));
@@ -139,14 +152,15 @@ export function CrewAdvancedLimits({
       setBudgetStatus("saved");
       useUi.getState().bumpPreferencesRevision();
     } catch (error) {
-      setBudgetError(toFailure(error).message);
+      const failure = toFailure(error);
+      setBudgetError({ message: failure.message, conflict: failure.status === 409 });
     } finally {
       setBudgetSaving(false);
     }
-  }, [prefs, budgetRow, budgetSaving, budgetDraft, budgetStored]);
+  }, [prefs, budgetRow, budgetSaving, prefsLoading, budgetDraft, budgetStored]);
 
   const commitDisk = useCallback(async () => {
-    if (!prefs || !diskRow || diskSaving || !diskValid || diskGb === diskCurrent) return;
+    if (!prefs || !diskRow || diskSaving || prefsLoading || !diskValid || diskGb === diskCurrent) return;
     setDiskSaving(true);
     setDiskStatus(null);
     setDiskError(null);
@@ -161,11 +175,12 @@ export function CrewAdvancedLimits({
       setDiskStatus("saved");
       useUi.getState().bumpPreferencesRevision();
     } catch (error) {
-      setDiskError(toFailure(error).message);
+      const failure = toFailure(error);
+      setDiskError({ message: failure.message, conflict: failure.status === 409 });
     } finally {
       setDiskSaving(false);
     }
-  }, [prefs, diskRow, diskSaving, diskValid, diskGb, diskCurrent]);
+  }, [prefs, diskRow, diskSaving, prefsLoading, diskValid, diskGb, diskCurrent]);
 
   const toggleLessons = useCallback(async (next: boolean) => {
     if (!projectId || lessonsSaving) return;
@@ -210,7 +225,7 @@ export function CrewAdvancedLimits({
               step={1}
               aria-label="Crew turn budget"
               value={budgetDraft}
-              disabled={!budgetRow || budgetSaving}
+              disabled={!budgetRow || budgetSaving || prefsLoading}
               onChange={(event) => {
                 setBudgetDraft(event.target.value);
                 setBudgetStatus(null);
@@ -226,7 +241,16 @@ export function CrewAdvancedLimits({
             <span className="crew-unit">turns</span>
           </span>
           {budgetStatus === "saved" ? <span role="status" className="crew-setting-desc">Saved</span> : null}
-          {budgetError ? <span role="alert" className="field-error">{budgetError}</span> : null}
+          {budgetError ? (
+            <span role="alert" className="field-error">
+              {budgetError.message}{" "}
+              {budgetError.conflict ? (
+                <NativeButton variant="ghost" size="sm" disabled={prefsLoading} onClick={reloadPrefs}>Reload</NativeButton>
+              ) : (
+                <NativeButton variant="ghost" size="sm" disabled={budgetSaving} onClick={() => void commitBudget()}>Retry</NativeButton>
+              )}
+            </span>
+          ) : null}
         </div>
       </SettingLine>
 
@@ -253,7 +277,7 @@ export function CrewAdvancedLimits({
               step={1}
               required
               value={diskDraft}
-              disabled={!diskRow || diskSaving}
+              disabled={!diskRow || diskSaving || prefsLoading}
               aria-invalid={diskRow ? !diskValid : undefined}
               onChange={(event) => {
                 setDiskDraft(event.target.value);
@@ -261,12 +285,21 @@ export function CrewAdvancedLimits({
               }}
             />
             <span className="crew-unit">GB</span>
-            <NativeButton type="submit" size="sm" disabled={!diskRow || !diskValid || diskGb === diskCurrent || diskSaving}>
+            <NativeButton type="submit" size="sm" disabled={!diskRow || !diskValid || diskGb === diskCurrent || diskSaving || prefsLoading}>
               Save
             </NativeButton>
           </form>
           {diskStatus === "saved" ? <span role="status" className="crew-setting-desc">Saved</span> : null}
-          {diskError ? <span role="alert" className="field-error">{diskError}</span> : null}
+          {diskError ? (
+            <span role="alert" className="field-error">
+              {diskError.message}{" "}
+              {diskError.conflict ? (
+                <NativeButton variant="ghost" size="sm" disabled={prefsLoading} onClick={reloadPrefs}>Reload</NativeButton>
+              ) : (
+                <NativeButton variant="ghost" size="sm" disabled={diskSaving} onClick={() => void commitDisk()}>Retry</NativeButton>
+              )}
+            </span>
+          ) : null}
         </div>
       </SettingLine>
 

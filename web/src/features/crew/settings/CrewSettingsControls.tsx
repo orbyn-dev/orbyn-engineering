@@ -390,6 +390,11 @@ export function CrewProjectsSummary({
   }
   const summary = parts.join(" · ");
   const firstSetup = unconfigured[0] ?? needsSetup[0];
+  const firstSetupLabel = firstSetup
+    ? needsSetup.length > 1
+      ? `${firstSetup.meta.ctaLabel === "Re-scan" ? "Re-scan" : firstSetup.meta.ctaLabel === "Review setup" ? "Review" : "Set up"} ${firstSetup.project.name}`
+      : firstSetup.meta.ctaLabel
+    : null;
 
   return (
     <section ref={rootRef} id="crew-per-project-teams" tabIndex={-1} className="crew-adv" aria-label="Per-project teams">
@@ -405,13 +410,14 @@ export function CrewProjectsSummary({
           <span className="crew-adv-label">Per-project teams</span>
           <span className="crew-adv-summary">{summary}</span>
         </button>
-        {firstSetup ? (
+        {firstSetup && firstSetupLabel ? (
           <LinkButton
             tone={firstSetup.meta.primary ? "primary" : undefined}
             small
+            title={firstSetup.project.name}
             href={routeHref({ name: "crew", tab: "setup", repo: firstSetup.project.id })}
           >
-            {firstSetup.meta.ctaLabel}
+            {firstSetupLabel}
           </LinkButton>
         ) : null}
       </div>
