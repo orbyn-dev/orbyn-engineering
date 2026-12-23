@@ -11,7 +11,6 @@ export type CrewPlace =
   | { page: "escapes"; project?: string }
   | { page: "possible"; project?: string }
   | { page: "escape-dashboard"; project?: string }
-  | { page: "escape-settings" }
   | { page: "escape"; id: string }
   | { page: "oracle"; project?: string }
   | { page: "oracle-report"; project?: string; id?: string }

@@ -56,33 +56,18 @@ function stubWidth(width: number) {
 
 const tab = (name: RegExp | string) => screen.getByRole("tab", { name });
 
-describe("the log's Settings link", () => {
-  it("opens the escape settings, and draws at the full width, in a 640 px window and in the 320 px panel", async () => {
-    for (const draw of [() => undefined, () => stubWidth(600)]) {
-      draw();
-      const view = render(<LiveEscapes view="log" />);
-      expect(await screen.findByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings/crew/escapes/settings");
-      view.unmount();
-    }
-    render(<LiveEscapes view="log" panel />);
-    expect(await screen.findByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings/crew/escapes/settings");
-    expect(screen.getByRole("link", { name: "Coverage" })).toBeInTheDocument();
-  });
-
-  it("sits after Coverage and before the project chip, and the possible list has it too", async () => {
+describe("the log's header links", () => {
+  it("shows Coverage on the log, omits the retired Settings link, and writes nothing", async () => {
     const view = render(<LiveEscapes view="log" />);
-    const links = await screen.findAllByRole("link", { name: /Coverage|Settings/ });
-    expect(links.map((link) => link.textContent)).toEqual(["Coverage", "Settings"]);
-    view.unmount();
-    render(<LiveEscapes view="possible" />);
-    expect(await screen.findByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings/crew/escapes/settings");
-    expect(screen.queryByRole("link", { name: "Coverage" })).toBeNull();
-  });
-
-  it("only links: nothing is written by drawing the header", async () => {
-    render(<LiveEscapes view="log" />);
-    await screen.findByRole("tablist", { name: "Escape log views" });
+    expect(await screen.findByRole("link", { name: "Coverage" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
     expect(posts(calls)).toEqual([]);
+    view.unmount();
+
+    render(<LiveEscapes view="possible" />);
+    await screen.findByRole("tablist", { name: "Escape log views" });
+    expect(screen.queryByRole("link", { name: "Coverage" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
   });
 });
 
@@ -150,7 +135,7 @@ describe("the tab strip: All escapes, Possible N and Report", () => {
     render(<LiveEscapes view="possible" panel />);
     expect(await screen.findByRole("tab", { name: "Possible 2" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: "Open in Crew" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
     expect(screen.getAllByText(/Confirm$/).length).toBeGreaterThan(0);
   });
 });

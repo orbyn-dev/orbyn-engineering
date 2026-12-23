@@ -20,7 +20,6 @@ export interface ModelsAreaProps {
   matrix: MatrixEntry | null;
   onOpenConnections(): void;
   onOpenBehavior(): void;
-  onOpenShared(): void;
 }
 
 function effortText(model: ModelInfo | null): { values: string; note: string; advertised: string | null } {

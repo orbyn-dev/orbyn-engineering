@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import type { Project } from "../../../../api/types";
 import type { EscapeLog } from "../../../../generated/EscapeLog";
 import type { AsyncState } from "../../../../lib/useAsync";
@@ -15,20 +14,6 @@ export type LogVariant = "full" | "window" | "panel";
 
 /** The tab selected in the strip: the log, the possible list or the report page. */
 export type LogTab = "all" | "possible" | "report";
-
-/** The header link of the escape pages: an underlined word and a chevron, as the Coverage link is. Opening it reads another page and sends nothing. */
-function HeaderLink({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <a
-      className="cx-t10r"
-      href={href}
-      style={{ marginLeft: "0", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: "2px", color: "inherit" }}
-    >
-      <span style={{ textDecoration: "underline", textUnderlineOffset: "2px" }}>{children}</span>
-      <Ic n="right" sm />
-    </a>
-  );
-}
 
 /**
  * The way back above the title where the page has no breadcrumb (the 640 px window and the 320 px panel; Crew Designs v371).
@@ -139,15 +124,9 @@ export function LogHead({
   /** The Coverage link sits on the log only. */
   coverage: boolean;
 }) {
-  const href = useCrewHref();
   const log = read.status === "ready" ? read.data : null;
   // The links sit before the project chip, so neither moves when the window picker changes.
-  const links = (
-    <>
-      {coverage ? <CoverageLink project={project} from="escapes" /> : null}
-      <HeaderLink href={href({ page: "escape-settings" })}>Settings</HeaderLink>
-    </>
-  );
+  const links = coverage ? <CoverageLink project={project} from="escapes" /> : null;
   const chip = <ProjectChip name={name} projects={projects} current={project} onPick={onPick} />;
   const windowSeg = log ? <span className="cx-cwseg"><span className="cx-on">Last {log.window_days} days</span></span> : null;
   return (
@@ -164,7 +143,7 @@ export function LogHead({
           </span>
         ) : null}
       </div>
-      {variant === "panel" ? <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>{links}</div> : null}
+      {variant === "panel" && links ? <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>{links}</div> : null}
       {variant === "window" ? (
         <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
           {links}

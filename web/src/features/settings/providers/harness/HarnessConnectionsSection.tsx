@@ -11,7 +11,6 @@ import {
 } from "../../../../api/endpoints/harness";
 import { NativeButton, StatusPill } from "../../../../ui/native";
 import { SettingsBanner } from "../../rows/SettingsBanner";
-import { EffectiveModelPanel } from "./EffectiveModelPanel";
 import { HarnessProfileForm } from "./HarnessProfileForm";
 import {
   AUTH_MODE_LABELS,
@@ -361,8 +360,6 @@ export function HarnessConnectionsSection({ offline = false }: HarnessConnection
           })}
         </div>
       )}
-
-      <EffectiveModelPanel profiles={profiles} offline={offline} />
     </section>
   );
 }

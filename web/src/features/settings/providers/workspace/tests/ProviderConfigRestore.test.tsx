@@ -51,7 +51,7 @@ describe("Restore previous version", () => {
     await openTab(user, "Config");
     // Orbyn-only defaults leaves provider files untouched: snapshot metadata is read-only and Restore waits for Edit supported profile.
     expect(await screen.findByText(`Snapshot written ${SEED_TIME} · sha256:${SHORT} · restores over generation sha256:codex-7f3a`)).toBeVisible();
-    expect(screen.getByText("Person-only · local-only · choose Edit supported profile")).toBeVisible();
+    expect(screen.getByText("Available on this device · choose Edit supported profile")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Restore previous version" })).toBeNull();
     expect(screen.queryByText("Previous version · snapshot available")).toBeNull();
     // Nothing happens by itself: no restore and no write on load.
@@ -61,7 +61,7 @@ describe("Restore previous version", () => {
     // Choosing Edit supported profile offers the snapshot and its Restore action; Cancel keeps the unsent edit and sends no request.
     await user.click(screen.getByRole("radio", { name: /Edit supported profile/ }));
     expect(await screen.findByText("Previous version · snapshot available")).toBeVisible();
-    expect(screen.getByText(`Person-only · local-only · confirm names ${SEED_TIME} · enabled`)).toBeVisible();
+    expect(screen.getByText(`Requires confirmation on this device · snapshot from ${SEED_TIME}`)).toBeVisible();
     expect(screen.getByRole("button", { name: "Restore previous version" })).toBeEnabled();
     const model = await screen.findByRole("textbox", { name: "Model value" });
     await user.clear(model);
@@ -70,7 +70,7 @@ describe("Restore previous version", () => {
     const dialog = await screen.findByRole("dialog", { name: `Restore the version from ${SEED_TIME}?` });
     expect(dialog).toHaveTextContent(`The current profile (~/.codex/config.toml) will be replaced by the snapshot taken at ${SEED_TIME}`);
     expect(dialog).toHaveTextContent(`sha256 ${SHORT}`);
-    expect(dialog).toHaveTextContent("sends generation sha256:codex-7f3a as expected_generation");
+    expect(dialog).toHaveTextContent("matches version sha256:codex-7f3a before writing");
     expect(dialog).toHaveTextContent("Nothing runs automatically");
     expect(restoreRequests()).toEqual([]);
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));

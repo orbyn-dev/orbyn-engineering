@@ -326,7 +326,7 @@ describe("config ownership and conflict", () => {
     expect(screen.getByText("This is the shared Codex config used by Codex connections without their own isolated home. Edits here can change those other connections.")).toBeVisible();
     expect(screen.getByText("Yes — edits are refused; all managed keys are non-editable")).toBeVisible();
     expect(screen.getByText("Unknown — admin requirements exist but could not be read")).toBeVisible();
-    expect(screen.getByText("409 config_read_only / config_locks_unknown — nothing is written")).toBeVisible();
+    expect(screen.getByText("Blocked — admin requirements could not be read; nothing is written")).toBeVisible();
     expect(screen.getByText("Not applied while admin requirements are unreadable")).toBeVisible();
     expect(screen.getByText("Cloud-managed or macOS MDM requirements", { selector: "b" })).toBeVisible();
     expect(screen.queryByText("No local admin file")).toBeNull();
@@ -341,7 +341,7 @@ describe("config ownership and conflict", () => {
     expect(screen.getByRole("textbox", { name: "Reasoning effort value" })).toBeDisabled();
     expect(document.querySelector("[data-config-key=\"model\"]")).toHaveAttribute("data-editable", "false");
     expect(document.querySelector("[data-config-key=\"model_reasoning_effort\"]")).toHaveAttribute("data-editable", "false");
-    expect(screen.getByText(/Read-only here: every managed key is non-editable/)).toBeVisible();
+    expect(screen.getByText(/Read-only here: every managed key is non-editable in this view/)).toBeVisible();
     expect(writes()).toEqual([]);
   });
 
@@ -359,7 +359,7 @@ describe("config ownership and conflict", () => {
     expect(screen.getByText("No — this connection's own Codex home could not be isolated")).toBeVisible();
     expect(screen.getByText("None reported")).toBeVisible();
     expect(screen.getByText("Yes — edits are refused; all managed keys are non-editable")).toBeVisible();
-    expect(screen.getByText("409 config_read_only — nothing is written")).toBeVisible();
+    expect(screen.getByText("Blocked — read-only shared config; nothing is written")).toBeVisible();
     expect(screen.queryByText("Isolated Codex home", { selector: "b" })).toBeNull();
     expect(screen.queryByText("No local admin file")).toBeNull();
     expect(screen.queryByRole("radio")).toBeNull();

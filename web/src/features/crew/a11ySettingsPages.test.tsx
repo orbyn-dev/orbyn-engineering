@@ -19,13 +19,11 @@ beforeAll(async () => {
 
 const PAGES: [string, Scenario][] = [
   ["areas?repo=p-app", "crew"],
-  ["areas/thresholds?repo=p-app", "crew"],
   ["capacity?repo=p-app", "crew-capacity"],
   ["capacity/coverage?repo=p-app", "crew-capacity"],
   ["dashboard?repo=p-app", "crew"],
   ["escapes?repo=p-app", "crew-escapes"],
   ["escapes/possible?repo=p-app", "crew-escapes"],
-  ["escapes/settings", "crew-escapes"],
   ["escapes/detail?id=esc-1", "crew-escapes"],
   ["lessons?repo=p-app", "crew-lessons"],
   ["lessons/lesson?repo=p-app&id=les-returnto", "crew-lessons"],

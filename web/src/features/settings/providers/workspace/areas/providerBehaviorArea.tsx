@@ -26,8 +26,6 @@ export interface BehaviorAreaProps {
   record: ReadinessRecord | null;
   onOpenModels(): void;
   onRefreshModels(accountId: string): void;
-  onOpenShared(): void;
-  onOpenStates(): void;
   onOpenConfig(): void;
 }
 
@@ -45,7 +43,7 @@ const LAYER_LABEL: Record<string, string> = {
   harness_default: "Harness default",
 };
 
-export function BehaviorArea({ engine, engines, instances, matrix, record, onOpenModels, onRefreshModels, onOpenShared, onOpenStates, onOpenConfig }: BehaviorAreaProps) {
+export function BehaviorArea({ engine, engines, instances, matrix, record, onOpenModels, onRefreshModels, onOpenConfig }: BehaviorAreaProps) {
   const family = familyOf(engine);
   const instanceEngines = engines.filter((entry) => entry.instance_of === family);
   const showBase = instanceEngines.length === 0 || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
@@ -110,7 +108,6 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const badLabel = firstBad ? labelOf(firstBad.value, badLabels) : "";
   const savedMissingTitle = firstBad ? (firstBad.option === "model" ? `Saved model ${badLabel} isn’t in the model list` : `Saved choice ${badLabel} isn’t offered for ${modelLabel}`) : "";
   const isVariant = effectiveMatrix?.reasoning.kind === "named_variant";
-  const variantValue = isVariant ? (reasoningRow?.invalidSaved ?? (reasoningRow?.requestedRaw && !reasoningRow.offeredIds.includes(reasoningRow.requestedRaw) ? reasoningRow.requestedRaw : "") ?? "") : "";
   const missing = effectiveMatrix?.missing ?? [];
   // The role table marks the applied role when the behavior view reports its saved selection as unavailable.
   const projectRoleLayer = view?.layers.find((layer) => layer.layer === "project_role");
@@ -410,22 +407,6 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
             </div>
           </details>
 
-          {isVariant ? (
-            <>
-              <div className="pw-inline-form">
-                <label className="pw-field">
-                  <span>Custom variant ID</span>
-                  <input value={variantValue} readOnly placeholder="team-review" aria-describedby="pw-variant-note" />
-                </label>
-                <NativeButton size="sm" variant="primary" disabled aria-describedby="pw-variant-note">Save variant</NativeButton>
-                <NativeButton size="sm" disabled aria-describedby="pw-variant-note">Remove custom variant</NativeButton>
-              </div>
-              <p className="pw-muted" id="pw-variant-note">
-                Custom variant IDs are preserved and shown, and an endpoint may ignore one. This model’s offered variants are listed below; the
-                account-default editor can save only offered variants, so a custom variant saved outside the list stays read-only here until replaced.
-              </p>
-            </>
-          ) : null}
           {family === "antigravity" ? (
             <>
               <Callout title="A CLI command is not an ACP option" tone="warn">
@@ -529,10 +510,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
               </div>
               <Callout
                 title="A pair change re-reads the map"
-                actions={<>
-                  <NativeButton size="sm" onClick={() => onRefreshModels(account.id)}>Recheck thinking map</NativeButton>
-                  <NativeButton size="sm" onClick={onOpenShared}>Connection binding</NativeButton>
-                </>}
+                actions={<NativeButton size="sm" onClick={() => onRefreshModels(account.id)}>Recheck thinking map</NativeButton>}
               >
                 <p>
                   Changing the provider or model re-reads the offered thinking values before anything is sent. A saved choice that the new pair does
@@ -541,11 +519,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
               </Callout>
             </>
           ) : null}
-          <Callout
-            title="Only provider-native controls appear"
-            tone="warn"
-            actions={<NativeButton size="sm" onClick={onOpenStates}>Readiness states</NativeButton>}
-          >
+          <Callout title="Only provider-native controls appear" tone="warn">
             <p>
               Effort is a provider-native enumeration. A thinking toggle, numeric budget, variant or service tier appears only where the model
               declares it. Permissions, MCP and tool controls appear only when the provider supports them. Not offered by this adapter:{" "}

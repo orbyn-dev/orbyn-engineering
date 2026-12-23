@@ -25,12 +25,10 @@ export interface ConfigAreaProps {
   engine: EngineStatus;
   engines: readonly EngineStatus[];
   matrix: MatrixEntry | null;
-  onOpenStates(): void;
-  onOpenShared(): void;
 }
 
 
-export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: ConfigAreaProps) {
+export function ConfigArea({ engine, engines }: ConfigAreaProps) {
   const family = familyOf(engine);
   const isCodex = family === "codex";
   // Antigravity's `/config` path is its own setup route (auth method, project, location); profile ownership is not served there.
@@ -306,7 +304,6 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
     );
   }
 
-  const openNote = "Opening a file in an editor isn't available from this service yet; the profile path is shown above.";
   const unsupported = view.unsupported;
   const changedKeys = conflict ? (conflict.reset ? view.managed_keys.map((entry) => entry.key) : conflict.pending.map((edit) => edit.key)) : [];
   const own = configOwnership ?? configOwnershipOf(view, isCodex);
@@ -356,10 +353,8 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
             )}
           </Callout>
           <div className="pw-controls">
-            <NativeButton size="sm" variant="primary" disabled aria-describedby="pw-config-open-note">Open profile file</NativeButton>
             <NativeButton size="sm" disabled>Preview changes</NativeButton>
             <NativeButton size="sm" disabled>Reset to Orbyn defaults</NativeButton>
-            <span className="pw-muted" id="pw-config-open-note">{openNote}</span>
           </div>
         </>
       ) : readOnly ? null : (
@@ -429,7 +424,6 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
           pendingCount={pendingCount}
           mcpPendingCount={mcpEdits.length}
           mcpBlocked={mcpError !== null}
-          openNote={openNote}
           errors={validation}
           onDraft={(key, value) => { setDrafts({ ...drafts, [key]: value }); if (preview) clearPreview(); }}
           onPreview={() => void runPreview()}
@@ -481,7 +475,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
             <NativeButton size="sm" disabled={busy !== null} onClick={discardPreview}>Discard preview</NativeButton>
             <span className="pw-muted">
               {view.previous
-                ? "Restore is Person-only and local-only; confirmation names the snapshot time; a stale generation returns 409 config_conflict and writes nothing."
+                ? "Restore requires your confirmation on this device and never overwrites a file that changed since it was read."
                 : "No snapshot matches this profile generation; a snapshot from an older generation is dropped when the file changes outside Orbyn."}
             </span>
           </div>
@@ -489,8 +483,8 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
             <p>
               A refused write leaves the profile as it was. A successful write or reset captures one private snapshot of the exact replaced
               bytes for 7 days, and Restore previous version is enabled when that snapshot matches the current profile generation. Restore
-              re-reads the profile first, refuses a stale generation with 409 config_conflict, validates the snapshot and writes atomically;
-              it is Person-only and local-only, asks for confirmation naming the snapshot time, and never runs automatically. A snapshot for an
+              re-reads the profile first, stops without writing if the file changed on disk, validates the snapshot and writes atomically;
+              it always asks for your confirmation on this device and never runs automatically. A snapshot for an
               older generation is dropped when the file changes outside Orbyn.
             </p>
           </Callout>
@@ -555,7 +549,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
         </>
       ) : null}
 
-      <ConfigRulesCallouts onOpenStates={onOpenStates} onOpenShared={onOpenShared} />
+      <ConfigRulesCallouts />
 
       {confirmRestore ? (
         <RestoreConfirmDialog

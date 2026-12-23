@@ -46,15 +46,13 @@ export interface ProviderPageProps {
   onAddProvider(): void;
   onEditInstance(id: string): void;
   onAddAccount(driver: string): void;
-  onOpenStates(): void;
-  onOpenShared(id?: string): void;
   onGone(): void;
 }
 
 export function ProviderPage(props: ProviderPageProps) {
   const {
     engines, engine, instances, store, offline, tab, signInToken, initialDialog, onTab, headingRef, onAddProvider, onEditInstance, onAddAccount,
-    onOpenStates, onOpenShared, onGone,
+    onGone,
   } = props;
   const { record, checking, error: readinessError, refresh } = useReadiness(engine);
   const { entry } = useEngineCapabilities(engine.id);
@@ -200,8 +198,6 @@ export function ProviderPage(props: ProviderPageProps) {
             onSignIn={signIn}
             onLocate={() => setDialog("locate")}
             onAddProvider={onAddProvider}
-            onOpenStates={onOpenStates}
-            onOpenShared={() => onOpenShared(engine.id)}
           />
         ) : null}
         {tab === "Runtime" ? (
@@ -220,8 +216,6 @@ export function ProviderPage(props: ProviderPageProps) {
             onEditInstance={onEditInstance}
             onAddAccount={onAddAccount}
             onAddProvider={onAddProvider}
-            onOpenShared={() => onOpenShared(engine.id)}
-            onOpenStates={onOpenStates}
           />
         ) : null}
         {tab === "Models" ? (
@@ -232,7 +226,6 @@ export function ProviderPage(props: ProviderPageProps) {
             matrix={entry}
             onOpenConnections={() => onTab("Connections")}
             onOpenBehavior={() => onTab("Behavior")}
-            onOpenShared={() => onOpenShared(engine.id)}
           />
         ) : null}
         {tab === "Behavior" ? (
@@ -244,13 +237,11 @@ export function ProviderPage(props: ProviderPageProps) {
             record={record}
             onOpenModels={() => onTab("Models")}
             onRefreshModels={(accountId) => void refreshModels(accountId)}
-            onOpenShared={() => onOpenShared(engine.id)}
-            onOpenStates={onOpenStates}
             onOpenConfig={() => onTab("Config")}
           />
         ) : null}
         {tab === "Config" ? (
-          <ConfigArea engine={engine} engines={engines} matrix={entry} onOpenStates={onOpenStates} onOpenShared={() => onOpenShared(engine.id)} />
+          <ConfigArea engine={engine} engines={engines} matrix={entry} />
         ) : null}
         {tab === "Usage" ? (
           <UsageArea engine={engine} matrix={entry} record={record} usage={usage} />

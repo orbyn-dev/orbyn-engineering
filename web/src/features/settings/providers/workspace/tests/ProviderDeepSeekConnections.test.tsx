@@ -89,8 +89,6 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
         onEditInstance={() => undefined}
         onAddAccount={() => undefined}
         onAddProvider={() => undefined}
-        onOpenShared={() => undefined}
-        onOpenStates={() => undefined}
       />,
     );
 
@@ -158,8 +156,6 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
         onEditInstance={() => undefined}
         onAddAccount={onAddAccount}
         onAddProvider={() => undefined}
-        onOpenShared={() => undefined}
-        onOpenStates={() => undefined}
       />,
     );
 
@@ -194,8 +190,6 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
         onEditInstance={() => undefined}
         onAddAccount={onAddAccount}
         onAddProvider={() => undefined}
-        onOpenShared={() => undefined}
-        onOpenStates={() => undefined}
       />,
     );
 
