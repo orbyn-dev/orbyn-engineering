@@ -48,3 +48,10 @@ it("reads turn and draft contexts", () => {
   expect(commandLabel("thread.jump.3")).toBe("Go to thread 3");
   expect(commandLabel("usage.period.week")).toBe("Show usage by week");
 });
+
+it("gives every command a distinct label, including chat.new vs thread.new", () => {
+  const labels = Object.values(COMMAND_LABELS);
+  expect(new Set(labels).size).toBe(labels.length);
+  expect(commandLabel("chat.new")).toBe("New thread");
+  expect(commandLabel("thread.new")).toBe("New thread (legacy)");
+});

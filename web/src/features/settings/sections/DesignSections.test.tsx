@@ -90,12 +90,13 @@ it("leads the About card with the 40 px mark tile, not a lettered placeholder", 
   expect(container.querySelector(".set-card img")).toBeNull();
 });
 
-it("s-about: lists the five About rows the design draws, and the orbyn.dev link, with no platform line", async () => {
+it("s-about: lists the About rows and the orbyn.dev link, without a duplicate update-checks toggle or platform line", async () => {
   useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
   render(<AboutSection />);
   expect(await screen.findByText(/^Orbyn Engineering/)).toBeVisible();
   expect(screen.queryByText(/^Platform /)).toBeNull();
-  expect(screen.getByText("Check for updates automatically", { selector: ".setting-line-title" })).toBeVisible();
+  expect(screen.queryByText("Check for updates automatically")).toBeNull();
+  expect(screen.getByRole("radiogroup", { name: "Install app updates" })).toBeVisible();
   expect(screen.getByText("Agent CLIs")).toBeVisible();
   expect(screen.getByText("Open-source licences")).toBeVisible();
   expect(screen.getByText("Website, documentation and release notes")).toBeVisible();
@@ -245,7 +246,7 @@ it("says why triage couldn't start and opens no draft", async () => {
   expect(useUi.getState().drafts[DRAFT_KEY]).toBeUndefined();
 });
 
-it("s-x-about: About draws the card with the version, Platform, Check for updates automatically, Agent CLIs with Check, Triage a problem, Open-source licences and orbyn.dev, in that order", async () => {
+it("s-x-about: About draws the card with the version, Install app updates, Platform, Agent CLIs with Check, Triage a problem, Open-source licences and orbyn.dev, in that order", async () => {
   mock.patchInfo({ platform: "macos" });
   useWorkspace.setState({ engines: { data: [engine({}), engine({ id: "codex", name: "Codex", version: "0.166.0" })], error: null, loading: false } });
   const { container } = render(<AboutSection />);
@@ -254,12 +255,12 @@ it("s-x-about: About draws the card with the version, Platform, Check for update
   const titles = lines.map((line) => line.querySelector(".setting-line-title, [class*='title']")?.textContent ?? line.textContent ?? "");
   const at = (text: string) => lines.findIndex((line) => line.textContent?.startsWith(text));
   expect(at("Platform")).toBeGreaterThanOrEqual(0);
-  const order = ["Platform", "Check for updates automatically", "Agent CLIs", "Triage a problem", "Open-source licences", "orbyn.dev"].map(at);
+  const order = ["Install app updates", "Platform", "Agent CLIs", "Triage a problem", "Open-source licences", "orbyn.dev"].map(at);
   expect(order.every((index) => index >= 0), titles.join(" | ")).toBe(true);
   expect([...order].sort((a, b) => a - b)).toEqual(order);
   expect(lines[at("Platform")]).toHaveTextContent("macOS");
   expect(screen.getByText(/^Orbyn Engineering /)).toBeVisible();
-  expect(screen.getByRole("switch", { name: /Check for updates automatically/ })).toBeInTheDocument();
+  expect(screen.queryByRole("switch", { name: /Check for updates automatically/ })).toBeNull();
   expect(screen.getByText("Claude Code 2.1.318 · Codex 0.166.0")).toBeVisible();
   expect(screen.getByRole("button", { name: "Check" })).toBeVisible();
   expect(screen.getByText("Opens a support draft for this version. Review it before sending.")).toBeVisible();

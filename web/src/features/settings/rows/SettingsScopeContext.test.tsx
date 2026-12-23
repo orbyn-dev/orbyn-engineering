@@ -195,3 +195,36 @@ it("global-only sections ignore sticky project selection and treat effective sco
     unmount();
   }
 });
+
+it("does not fetch /api/settings/project-scopes on device-only pages while project-scoped pages still fetch normally", async () => {
+  const projectScopesCalls = () => vi.mocked(fetch).mock.calls
+    .filter(([url]) => String(url) === "/api/settings/project-scopes");
+
+  for (const section of ["general", "appearance", "maintenance", "about"] as const) {
+    vi.mocked(fetch).mockClear();
+    window.location.hash = `#/settings/${section}`;
+    const { unmount } = render(
+      <SettingsScopeProvider section={section}>
+        <GlobalProbe />
+      </SettingsScopeProvider>,
+    );
+    expect(screen.getByTestId("global-active")).toHaveTextContent("false");
+    expect(screen.getByTestId("global-kind")).toHaveTextContent("all_projects");
+    expect(projectScopesCalls()).toHaveLength(0);
+    unmount();
+  }
+
+  for (const section of ["threads", "projects"] as const) {
+    vi.mocked(fetch).mockClear();
+    window.location.hash = `#/settings/${section}`;
+    const { unmount } = render(
+      <SettingsScopeProvider section={section}>
+        <GlobalProbe />
+      </SettingsScopeProvider>,
+    );
+    await waitFor(() => expect(projectScopesCalls().length).toBeGreaterThanOrEqual(1));
+    await waitFor(() => expect(screen.getByTestId("global-kind")).toHaveTextContent("all_projects"));
+    expect(screen.getByTestId("global-active")).toHaveTextContent("true");
+    unmount();
+  }
+});

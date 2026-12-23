@@ -123,14 +123,14 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
   return (
     <tr>
       <th scope="row" className="pw-row-provider">{rowButton}</th>
-      <td>{runtimeCell(engine, record)}</td>
-      <td>
+      <td data-label="Runtime">{runtimeCell(engine, record)}</td>
+      <td data-label="Readiness">
         <TonePill tone={status.tone} label={status.label} />
         {limited && record ? <small className="pw-cell-note">Limited support</small> : null}
       </td>
-      <td>{account.map((line, index) => <span key={index} className="pw-account-line" title={line}>{line}</span>)}</td>
-      <td><b>{model.main}</b><small>{model.small}</small></td>
-      <td>
+      <td data-label="Account">{account.map((line, index) => <span key={index} className="pw-account-line" title={line}>{line}</span>)}</td>
+      <td data-label="Default model"><b>{model.main}</b><small>{model.small}</small></td>
+      <td data-label="In use">
         {engine ? (
           <ToggleSwitch
             checked={!inUse.off.includes(engine.id)}

@@ -66,11 +66,11 @@ export function LocalCommandRow({ instance, engine, offline, epoch, store, inUse
           </ConfirmDialog>
         ) : null}
       </th>
-      <td>{engine?.version ?? "—"}</td>
-      <td><TonePill tone={status.tone} label={status.label} /></td>
-      <td>—</td>
-      <td>—</td>
-      <td>
+      <td data-label="Runtime">{engine?.version ?? "—"}</td>
+      <td data-label="Readiness"><TonePill tone={status.tone} label={status.label} /></td>
+      <td data-label="Account">—</td>
+      <td data-label="Default model">—</td>
+      <td data-label="In use">
         {!instance.enabled || !engine || !row ? "—" : off == null ? "Mixed" : (
           <ToggleSwitch
             checked={!off}

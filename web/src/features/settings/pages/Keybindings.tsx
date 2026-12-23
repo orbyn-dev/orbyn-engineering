@@ -69,7 +69,8 @@ export function KeybindingsSection() {
   // The service stops listing a removed built-in key, so the page keeps the rows it unbound itself, where they were, until the page is left.
   const [unbound, setUnbound] = useState<{ rule: KeybindingViewRule; at: number }[]>([]);
   const menuIsUnbound = menu ? unbound.some((one) => sameRow(one.rule, menu.rule)) : false;
-  const menuReset = menuIsUnbound ? menu?.rule.key : menu && isCustom(menu.rule) ? menu.rule.default_keys?.[0] || undefined : undefined;
+  const menuDefaultKey = menu ? (menu.rule.default_keys?.[0] || (!isCustom(menu.rule) ? menu.rule.key : undefined)) : undefined;
+  const menuReset = menuIsUnbound ? menuDefaultKey : menu && isCustom(menu.rule) ? menu.rule.default_keys?.[0] || undefined : undefined;
 
   const resetToDefault = (rule: KeybindingViewRule) => {
     const previous = rule.key;
@@ -94,11 +95,13 @@ export function KeybindingsSection() {
     );
   };
 
-  /** Unbinds a built-in key. The service stops listing a removed default, so the Undo on the toast is the way back; no confirm. */
+  /** Unbinds a shortcut (built-in or custom). The service stops listing a removed rule, so the Undo on the toast is the way back; no confirm. */
   const removeShortcut = (rule: KeybindingViewRule) => {
     const label = commandLabel(rule.command);
     const at = view.data?.rules.findIndex((one) => sameRow(one, rule)) ?? -1;
-    saveKeybinding({ key: rule.key, command: rule.command, when: rule.when, remove: true }).then(
+    // When removing a custom override of a built-in shortcut, suppress the built-in default too so it doesn't reappear.
+    const key = isCustom(rule) && rule.default_keys?.[0] ? rule.default_keys[0] : rule.key;
+    saveKeybinding({ key, command: rule.command, when: rule.when, remove: true }).then(
       (next) => {
         view.setData(next);
         runHandlers("keybindings.reload");
@@ -134,6 +137,7 @@ export function KeybindingsSection() {
       (next) => {
         view.setData(next);
         runHandlers("keybindings.reload");
+        setUnbound((now) => now.filter((one) => !sameRow(one.rule, { command, when })));
       },
       (failure: unknown) => setError(toFailure(failure).message),
     );
@@ -187,6 +191,7 @@ export function KeybindingsSection() {
                 .filter((rule) => !rule.remove && `${commandLabel(rule.command)} ${rule.command} ${whenPhrase(rule.when)} ${rule.key}`.toLowerCase().includes(filter.toLowerCase()))
                 .map((rule) => {
                   const off = unbound.some((one) => sameRow(one.rule, rule)) && !view.data.rules.some((one) => sameRow(one, rule));
+                  const defaultKey = rule.default_keys?.[0] || (!isCustom(rule) ? rule.key : undefined);
                   const id = `${rule.command}:${rule.key}:${rule.when ?? ""}`;
                   const clash = off ? undefined : view.data.conflicts.find((conflict) => sameKey(conflict.key, rule.key) && ((conflict.when ?? "") === (rule.when ?? "") || !rule.when?.trim()) && conflict.commands.includes(rule.command));
                   return (
@@ -196,7 +201,7 @@ export function KeybindingsSection() {
                       <span role="cell">
                         {editing === id ? <button type="button" className="btn btn-small" ref={captureRef}
                           onKeyDown={(event) => capture(event, rule.command, rule.when)} onBlur={() => setEditing(null)}>Press keys…</button>
-                          : off ? <span className="kb-shortcut"><span className="t3">Not set</span><small className="t3">Default: {formatShortcut(rule.key)}</small></span>
+                          : off ? <span className="kb-shortcut"><span className="t3">Not set</span>{defaultKey ? <small className="t3">Default: {formatShortcut(defaultKey)}</small> : null}</span>
                           : <span className="kb-shortcut">
                               <span className="keycaps" aria-label={formatShortcut(rule.key)}>{keyCaps(rule.key).map((cap, at) => <span key={at} className={clash ? "kc warn" : "kc"} aria-hidden>{cap}</span>)}</span>
                               {isCustom(rule) ? <StatusPill tone="idle" label="Custom" /> : null}
@@ -229,7 +234,7 @@ export function KeybindingsSection() {
               items={[{
                 label: "Copy id",
                 onSelect: () => void navigator.clipboard?.writeText(menu.rule.command).then(() => pushToast(`Copied ${menu.rule.command}`)),
-              }, ...(isCustom(menu.rule) || menuIsUnbound ? [] : [{
+              }, ...(menuIsUnbound ? [] : [{
                 label: "Remove shortcut",
                 onSelect: () => removeShortcut(menu.rule),
               }]), {
@@ -239,7 +244,7 @@ export function KeybindingsSection() {
                 shortcut: menuReset === undefined ? undefined : formatShortcut(menuReset),
                 onSelect: () => {
                   if (menuReset === undefined) return;
-                  if (menuIsUnbound) putBack(menu.rule);
+                  if (menuIsUnbound) putBack({ ...menu.rule, key: menuReset });
                   else resetToDefault(menu.rule);
                 },
               }]}
