@@ -23,7 +23,6 @@ export const SETTINGS_SECTIONS = [
   "maintenance",
   "labs",
   "about",
-  "archive",
 ] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
@@ -274,7 +273,6 @@ export function routeHref(route: Route): string {
     case "issues":
       return route.tracker !== undefined && route.scope !== undefined && route.key !== undefined ? `#/issues/${enc(route.tracker)}/${enc(route.scope)}/${enc(route.key)}` : "#/issues";
     case "settings": {
-      if (route.section === "archive") return "#/archive";
       if (route.section === "tasks" && route.task !== undefined) {
         return routeHref({ name: "tasks", task: route.task, edit: route.edit });
       }

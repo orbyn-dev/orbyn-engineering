@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import * as settingsApi from "../api";
 import { installMockFetch } from "../../../test-support";
-import { ScheduledTasksSection } from "./ScheduledTasks";
+import { ScheduledTasksPage } from "./ScheduledTasks";
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -19,7 +19,7 @@ it.each([false, true])("keeps a pending manual request across navigation (acknow
     if (lost) throw new Error("Disconnected");
   }).mockResolvedValue(undefined);
   const runs = vi.spyOn(api, "taskRuns").mockResolvedValue([]);
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   await user.click(await screen.findByRole("button", { name: "Run now" }));
   await user.click(screen.getByRole("button", { name: "Scheduled tasks" }));
   await user.click(await screen.findByRole("button", { name: "Open Incoming hook" }));
@@ -49,7 +49,7 @@ it("refreshes the task list if the acknowledgement arrives after leaving the det
   const list = vi.spyOn(settingsApi, "listScheduledTasks");
   let release!: () => void;
   vi.spyOn(api, "runTask").mockReturnValue(new Promise<void>((resolve) => { release = resolve; }));
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   await user.click(await screen.findByRole("button", { name: "Run now" }));
   await user.click(screen.getByRole("button", { name: "Scheduled tasks" }));
   await screen.findByRole("button", { name: "Open Daily review" });

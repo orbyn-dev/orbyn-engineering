@@ -275,7 +275,6 @@ describe("routes", () => {
     });
     expect(parseRoute("#/settings/labs/multiline-rows")).toEqual({ name: "settings", section: "appearance", row: "wrap-titles" });
     expect(parseRoute("#/settings/archive")).toEqual({ name: "archive" });
-    expect(routeHref({ name: "settings", section: "archive" })).toBe("#/archive");
   });
 
   it("reads a page inside a page, and keeps an unknown page name as data, never as a lookup key", () => {

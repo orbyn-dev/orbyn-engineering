@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../mock/api";
 import type { EngineStatus, EngineTools } from "../../api/types";
 import { installMockFetch } from "../../test-support";
-import { ProviderDetail } from "../settings/providers/ProviderDetail";
+import { RuntimeExtras } from "../settings/providers/workspace/providerRuntimeExtras";
 import { ToolsList } from "../tools/ToolsList";
 
 const engine = (patch: Partial<EngineStatus> = {}): EngineStatus =>
@@ -17,22 +17,19 @@ beforeEach(() => {
 });
 
 describe("Settings › Providers › an engine", () => {
-  it("has a Code Mode group between the engine's facts and its models, without the Planned pill once the service answers", async () => {
-    render(<ProviderDetail engine={engine()} store={store as never} onBack={() => undefined} onEdit={() => undefined} />);
+  it("has a Code Mode group without the Planned pill once the service answers", async () => {
+    render(<RuntimeExtras engine={engine()} store={store as never} onRecheck={() => undefined} onRemoved={() => undefined} />);
     const toggle = await screen.findByRole("switch", { name: "Use Code Mode" });
     await waitFor(() => expect(toggle).toBeEnabled());
     const heads = [...document.querySelectorAll(".set-grp")].map((node) => node.textContent ?? "");
     const code = heads.findIndex((text) => text.startsWith("Code Mode"));
     expect(code).toBeGreaterThanOrEqual(0);
     expect(heads[code]).not.toContain("Planned");
-    const models = heads.indexOf("Models");
-    if (models >= 0) expect(code).toBeLessThan(models);
   });
 
   it("draws no Code Mode group and no error when the service does not offer Code Mode (every route 404)", async () => {
     mock.codeMode.setOffered(false);
-    render(<ProviderDetail engine={engine()} store={store as never} onBack={() => undefined} onEdit={() => undefined} />);
-    await screen.findByRole("button", { name: "Add custom model" });
+    render(<RuntimeExtras engine={engine()} store={store as never} onRecheck={() => undefined} onRemoved={() => undefined} />);
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -46,7 +43,7 @@ describe("Settings › Providers › an engine", () => {
   });
 
   it("has no Code Mode group for an engine that is not installed", () => {
-    render(<ProviderDetail engine={engine({ installed: false, path: null, version: null })} store={store as never} onBack={() => undefined} onEdit={() => undefined} />);
+    render(<RuntimeExtras engine={engine({ installed: false, path: null, version: null })} store={store as never} onRecheck={() => undefined} onRemoved={() => undefined} />);
     expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
   });
 });

@@ -6,8 +6,10 @@ import type { MockApi } from "../../../../mock/api";
 import type { EngineStatus } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
-import { ProviderDetail } from "../providers/ProviderDetail";
 import { ProvidersSection } from "../providers/Providers";
+import { RuntimeExtras } from "../providers/workspace/providerRuntimeExtras";
+import { EngineHostBanner } from "./HostCard";
+import { KeyStorageRow } from "./KeyStorage";
 import { setEngineHostApi } from "../../enginehost";
 
 const store = { raw: [], instances: [], disabled: false, error: null, conflict: false, save: () => undefined, reload: () => undefined };
@@ -38,16 +40,30 @@ it("shows the Engine host and API key storage groups at the end of the Providers
   expect(await screen.findByRole("table", { name: "API key storage" })).toBeVisible();
 });
 
-it("shows a provider's host banner, API key row and Engine host card on its detail page", async () => {
+it("shows a provider's host banner, API key row and Engine host card on its runtime page", async () => {
   setEngineHostApi(createEngineHostMock());
-  render(<ProviderDetail engine={engine("codex")} store={store as never} onBack={() => undefined} onEdit={() => undefined} />);
+  const codex = engine("codex");
+  render(
+    <>
+      <EngineHostBanner engineId="codex" />
+      <RuntimeExtras engine={codex} store={store as never} onRecheck={() => undefined} onRemoved={() => undefined} />
+      <KeyStorageRow engineId={codex.id} />
+    </>,
+  );
   expect(await screen.findByRole("group", { name: "Engine host" })).toBeVisible();
   expect(screen.getAllByRole("alert").some((alert) => /Codex engine host stopped at/.test(alert.textContent ?? ""))).toBe(true);
   expect(await screen.findByText("Orbyn stores nothing; Codex keeps its own sign-in.")).toBeVisible();
 });
 
-it("changes nothing on a detail page while no host is reported", () => {
-  render(<ProviderDetail engine={engine("codex")} store={store as never} onBack={() => undefined} onEdit={() => undefined} />);
+it("changes nothing on a runtime page while no host is reported", () => {
+  const codex = engine("codex");
+  render(
+    <>
+      <EngineHostBanner engineId="codex" />
+      <RuntimeExtras engine={codex} store={store as never} onRecheck={() => undefined} onRemoved={() => undefined} />
+      <KeyStorageRow engineId={codex.id} />
+    </>,
+  );
   expect(screen.queryByRole("group", { name: "Engine host" })).toBeNull();
   expect(screen.queryByText("API key storage")).toBeNull();
 });
@@ -59,7 +75,7 @@ it("resolves a named engine instance to its family host card and banner, and let
   setEngineHostApi(hostMock);
   const instance = { ...engine("opencode"), id: "opencode:work", instance_of: "opencode", name: "OpenCode Work" } as EngineStatus;
   const withInstance = { ...store, instances: [{ id: "opencode:work" }], raw: [{ id: "opencode:work" }] };
-  render(<ProviderDetail engine={instance} store={withInstance as never} onBack={() => undefined} onEdit={() => undefined} />);
+  render(<RuntimeExtras engine={instance} store={withInstance as never} onRecheck={() => undefined} onRemoved={() => undefined} />);
   const card = await screen.findByRole("group", { name: "Engine host" });
   const start = within(card).getByRole("button", { name: "Start" });
   expect(start).toBeVisible();

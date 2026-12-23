@@ -456,7 +456,8 @@ function LastRun({ task }: { task: ScheduledTask }) {
     </span>
   );
 }
-function TasksView({ page }: { page: boolean }) {
+/** Scheduled tasks as a page of their own, reached from the sidebar. */
+export function ScheduledTasksPage() {
   const tasks = useTaskList();
   const [creating, setCreating] = useState(false);
   const offline = useConnectionKind() !== null;
@@ -467,8 +468,7 @@ function TasksView({ page }: { page: boolean }) {
   const linkedId = selection?.task;
   const openTask = linkedId === undefined ? undefined : tasks.data?.find((task) => task.id === linkedId);
   const select = (task?: string, edit?: boolean) => {
-    if (!page) navigate({ name: "settings", section: "tasks", task, edit });
-    else if (linkedId !== undefined) redirect({ name: "tasks", task, edit });
+    if (linkedId !== undefined) redirect({ name: "tasks", task, edit });
     else navigate({ name: "tasks", task, edit });
   };
   const closeEditor = (deleted = false) => {
@@ -494,21 +494,11 @@ function TasksView({ page }: { page: boolean }) {
     <TaskView key={openTask.id} task={openTask} onBack={() => select()} onEdit={() => select(openTask.id, true)} />
   ) : (
     <>
-      {page ? (
-        <PageBar actions={empty ? undefined : newTask}>
-          <h1 tabIndex={-1} data-page-title>
-            Scheduled tasks
-          </h1>
-        </PageBar>
-      ) : (
-        <>
-          <ScheduledTaskDefaults />
-          <div className="tasks-head">
-            <p className="set-grp">Tasks</p>
-            {empty ? null : newTask}
-          </div>
-        </>
-      )}
+      <PageBar actions={empty ? undefined : newTask}>
+        <h1 tabIndex={-1} data-page-title>
+          Scheduled tasks
+        </h1>
+      </PageBar>
       <div className="tasks-body">
         {offline ? <p className="banner" role="status"><CloudOff size={14} aria-hidden />You're offline. New task is unavailable.</p> : null}
         {tasks.status === "loading" ? (
@@ -571,7 +561,6 @@ function TasksView({ page }: { page: boolean }) {
   const editing = selection?.edit && openTask ? openTask : null;
   const dialog = editing || (creating && linkedId === undefined)
     ? <TaskDialog key={editing ? `edit:${editing.id}` : "new"} task={editing} onClose={closeEditor} onSaved={tasks.reload} /> : null;
-  if (!page) return <>{content}{dialog}</>;
   const body = <div className="tasks-page">{content}{dialog}</div>;
   return openTask && tasks.data ? (
     <div className="schedule-detail">
@@ -579,12 +568,4 @@ function TasksView({ page }: { page: boolean }) {
       {body}
     </div>
   ) : body;
-}
-/** Scheduled tasks as a section of Settings. */
-export function ScheduledTasksSection() {
-  return <TasksView page={false} />;
-}
-/** Scheduled tasks as a page of their own, reached from the sidebar. */
-export function ScheduledTasksPage() {
-  return <TasksView page />;
 }

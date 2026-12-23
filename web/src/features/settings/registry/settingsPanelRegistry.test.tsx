@@ -32,7 +32,6 @@ const ALL_SECTIONS: readonly SettingsSection[] = [
   "maintenance",
   "labs",
   "about",
-  "archive",
 ];
 
 async function settleAsyncRender() {

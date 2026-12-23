@@ -1,6 +1,5 @@
-import { createElement, type ComponentType } from "react";
-import { routeHref, type SettingsSection } from "../../../product/state/route";
-import { LinkButton } from "../../../ui/controls";
+import type { ComponentType } from "react";
+import type { SettingsSection } from "../../../product/state/route";
 import { AccountSection } from "../../account";
 import { CrewSettingsSection } from "../../crew";
 import { createCompiledPanelRegistry, type CompiledPanelEntry } from "../../plugins";
@@ -12,7 +11,6 @@ import { KeybindingsSection } from "../pages/Keybindings";
 import { ThreadsSection } from "../pages/Threads";
 import { ProjectsSection } from "../projects/Projects";
 import { ProvidersSection } from "../providers/Providers";
-import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { ScheduledTaskDefaults } from "../scheduled-tasks/ScheduledTasks";
 import { SecretsSection } from "../secrets/SecretsSection";
 import { AboutSection } from "../sections/AboutSection";
@@ -25,21 +23,6 @@ import { WorktreesSection } from "../sections/WorktreesSection";
 import { ToolsConnectorsSection } from "../tools-connectors/ToolsConnectors";
 
 export type SettingsPanelComponent = ComponentType<Record<string, never>>;
-
-function ArchiveSettingsLink() {
-  return createElement(
-    SettingGroup,
-    null,
-    createElement(
-      SettingRow,
-      {
-        title: "Archived chats",
-        description: "View, restore, or permanently delete archived conversations.",
-      },
-      createElement(LinkButton, { href: routeHref({ name: "archive" }) }, "Open archive"),
-    ),
-  );
-}
 
 type SettingsPanelEntry = CompiledPanelEntry<SettingsSection, Record<string, never>>;
 
@@ -59,7 +42,6 @@ export const SETTINGS_PANELS: readonly SettingsPanelEntry[] = Object.freeze([
   { id: "secrets", Component: SecretsSection },
   { id: "labs", Component: LabsSection },
   { id: "about", Component: AboutSection },
-  { id: "archive", Component: ArchiveSettingsLink },
   { id: "keybindings", Component: KeybindingsSection },
   { id: "providers", Component: ProvidersSection },
   { id: "tools", Component: ToolsConnectorsSection },

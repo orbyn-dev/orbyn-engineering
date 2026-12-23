@@ -8,7 +8,7 @@ import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { wireWrites } from "../../../wire.test-support";
-import { ScheduledTasksSection } from "./ScheduledTasks";
+import { ScheduledTasksPage } from "./ScheduledTasks";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -22,7 +22,7 @@ async function openHistory() {
   });
   window.location.hash = "#/settings/tasks?task=task-hook";
   installMockFetch();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   return screen.findByRole("table", { name: "Runs" });
 }
 

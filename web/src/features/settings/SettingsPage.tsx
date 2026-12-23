@@ -43,7 +43,6 @@ export const labels: Record<SettingsSection, string> = {
   maintenance: "Maintenance",
   labs: "Labs",
   about: "About",
-  archive: "Archive",
 };
 
 const groupOf = new Map(groups.flatMap(({ label, sections }) => sections.map((section) => [section, label] as const)));
