@@ -48,6 +48,8 @@ export interface BotSessionTranscriptState {
   items: readonly ThreadItem[];
   /** Service-attested context and compaction events seen on this worker's thread. */
   evidenceEvents: readonly WireThreadEvent[];
+  /** Raw worker prompts keyed by timeline item key, for opt-in "Inspect prompt" disclosure. */
+  rawPrompts: Readonly<Record<string, string>>;
 }
 
 /** Custom events that explain execution (context assembly and compaction checkpoints). */
@@ -121,13 +123,9 @@ export function clearBotTranscriptCacheForTest(): void {
   evidenceCache.clear();
 }
 
-const DELEGATION_PREAMBLE_RE = /^You are Crew bot\b[\s\S]*?\n\s*Task:\s*\n/i;
-const BOILERPLATE_SUMMARY_RE = /^(?:user:\s*|You are Crew bot\b)/i;
-
-/** Strips internal Crew delegation boilerplate so user messages show only the delegated task text. */
-export function stripDelegationPreamble(text: string): string {
-  return text.replace(DELEGATION_PREAMBLE_RE, "").trim();
-}
+import { parseWorkerPrompt, stripDelegationPreamble } from "./workerPromptFormat";
+export { parseWorkerPrompt, stripDelegationPreamble } from "./workerPromptFormat";
+const BOILERPLATE_SUMMARY_RE = /^(?:user:\s*|You are Crew bot\b|<crew-worker-brief\b)/i;
 
 function isGenuineAssistantSummary(
   summary: string,
@@ -344,13 +342,16 @@ export function useBotSessionTranscript(
     setOptimistic((prev) => [...prev, { id, text: trimmed }]);
   }, []);
 
-  const timelineItems = useMemo(() => {
+  const { timelineItems, rawPrompts } = useMemo(() => {
     const out: ThreadItem[] = [];
+    const prompts: Record<string, string> = {};
     for (const item of log.items) {
       if (item.kind === "message") {
         if (item.role === "user") {
-          const cleaned = stripDelegationPreamble(item.text);
+          const parsed = parseWorkerPrompt(item.text);
+          const cleaned = parsed.task || (parsed.rawPrompt ? "Delegated task" : "");
           if (!cleaned && item.done) continue;
+          if (parsed.rawPrompt) prompts[item.key] = parsed.rawPrompt;
           out.push(cleaned === item.text ? item : { ...item, text: cleaned });
         } else {
           if (!item.text.trim() && item.done) continue;
@@ -391,7 +392,7 @@ export function useBotSessionTranscript(
         out.push(optimisticItem);
       }
     }
-    return out;
+    return { timelineItems: out, rawPrompts: prompts };
   }, [log.items, optimistic, bot.bot_id, bot.bot_name]);
 
   const rawActiveRunId = threadMeta?.active_run?.id ?? null;
@@ -485,5 +486,6 @@ export function useBotSessionTranscript(
     planSteps,
     lastAssistantText,
     turnCount,
+    rawPrompts,
   };
 }

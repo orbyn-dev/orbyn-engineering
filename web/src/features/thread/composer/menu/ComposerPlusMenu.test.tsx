@@ -89,7 +89,7 @@ describe("composer + menu", () => {
     const plus = screen.getByRole("button", { name: "Composer actions" });
     await user.click(plus);
     await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("menuitem", { name: /^Model/ })).toHaveFocus();
+    expect(screen.getByRole("menuitem", { name: /^Point and Chat/ })).toHaveFocus();
     await user.keyboard("{ArrowUp}");
     expect(screen.getByRole("menuitem", { name: "Attach files" })).toHaveFocus();
     await user.keyboard("{Escape}");

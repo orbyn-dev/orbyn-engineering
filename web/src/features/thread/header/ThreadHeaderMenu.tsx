@@ -1,13 +1,16 @@
-import { Archive, ArchiveRestore, Brain, CircleCheck, Clock, Copy, Download, Ellipsis, FileText, Info, ListChecks, Pencil, SquareTerminal, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Brain, CircleCheck, Clock, Copy, Download, Ellipsis, EyeOff, FileText, Info, ListChecks, Network, Pencil, Shield, SquareTerminal, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useCrewFlag } from "../../crew";
+import { FamilyPanel } from "../../family";
 import { SessionPlanDialog } from "../session-plan/SessionPlanDialog";
 import { api } from "../api";
+import { SCREEN_SHARE_PRIVACY_SHORTCUT, useScreenSharePrivacy } from "../../../lib/privacy/screenSharePrivacy";
 import { useAsync } from "../../../lib/useAsync";
+import { formatShortcut } from "../../../product/shell/shortcuts";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { Thread } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
-import { ConfirmDialog } from "../../../ui/Dialog";
+import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
 import { IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
@@ -48,9 +51,12 @@ export function ThreadHeaderMenu({
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [session, setSession] = useState(false);
+  const [linkedOpen, setLinkedOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const crewPreview = useCrewFlag();
+  const { enabled: privacyMode, toggle: togglePrivacyMode } = useScreenSharePrivacy();
+  const privacyShortcut = formatShortcut(SCREEN_SHARE_PRIVACY_SHORTCUT);
   const sessionLabel = crewPreview ? "Session plan" : "Session";
   const threads = useWorkspace((state) => state.threads);
   const button = useRef<HTMLDivElement>(null);
@@ -69,9 +75,18 @@ export function ThreadHeaderMenu({
     const leading: MenuItem[] = [
       { label: sessionLabel, icon: icon(crewPreview ? FileText : ListChecks), onSelect: () => setSession(true),
         content: sessionHint ? <span className="session-follow-menu">{sessionLabel}<small>{sessionHint}</small></span> : undefined },
+      { label: "Linked threads", icon: icon(Network), onSelect: () => setLinkedOpen(true) },
       ...(onToggleDetails ? [{ label: "Details", icon: icon(Info), onSelect: onToggleDetails }] : []),
       ...(onToggleTerminal ? [{ label: "Terminal", icon: icon(SquareTerminal), onSelect: onToggleTerminal }] : []),
       ...(onOpenMemory ? [{ label: "Memory", icon: icon(Brain), onSelect: onOpenMemory }] : []),
+      {
+        label: "Screen-sharing privacy mode",
+        icon: icon(privacyMode ? EyeOff : Shield),
+        checkbox: true,
+        selected: privacyMode,
+        shortcut: privacyShortcut,
+        onSelect: () => togglePrivacyMode(),
+      },
     ];
     return [
       ...leading,
@@ -124,6 +139,11 @@ export function ThreadHeaderMenu({
       </IconButton>
       <Presence>{menu ? <Menu {...menu} label="Thread menu" items={buildItems()} onClose={() => setMenu(null)} /> : null}</Presence>
       {session ? <SessionPlanDialog key={thread.id} threadId={thread.id} bots={bots} onClose={() => setSession(false)} /> : null}
+      {linkedOpen ? (
+        <Dialog title="Linked threads" onClose={() => setLinkedOpen(false)}>
+          <FamilyPanel thread={thread} />
+        </Dialog>
+      ) : null}
       {renaming ? <RenameThreadDialog thread={thread} onClose={() => setRenaming(false)} /> : null}
       {deleting ? (
         <ConfirmDialog

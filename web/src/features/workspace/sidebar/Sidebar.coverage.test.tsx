@@ -325,17 +325,17 @@ describe("folders and Ledger", () => {
 });
 
 describe("quick jump and toolbar layout", () => {
-  it("keeps Work collapsed, with one project filter and no file-tree switch", async () => {
+  it("keeps Tools & Apps collapsed, with one project filter and no file-tree switch", async () => {
     load([thread("t1", "Fix login"), thread("t2", "Add search")]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
     expect(screen.getByRole("button", { name: "Search chats" })).toBeVisible();
     expect(screen.getByRole("link", { name: "New chat" })).toHaveAttribute("href", "#/new");
-    const work = screen.getByRole("button", { name: "Work" });
-    expect(work).toHaveAttribute("aria-expanded", "false");
+    const tools = screen.getByRole("button", { name: "Tools & Apps" });
+    expect(tools).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("link", { name: "Scheduled" })).toBeNull();
-    await user.click(work);
-    expect(work).toHaveAttribute("aria-expanded", "true");
+    await user.click(tools);
+    expect(tools).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("link", { name: "Scheduled" })).toHaveAttribute("href", "#/tasks");
     expect(screen.getByRole("button", { name: "Active chats only" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByRole("button", { name: "Toggle project files" })).toBeNull();

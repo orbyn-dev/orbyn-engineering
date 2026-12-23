@@ -29,6 +29,7 @@ import { useCrewGoalEntry } from "../crew/useCrewGoalEntry";
 import { HarnessStatusStrip } from "../harness/HarnessStatusStrip";
 import { useHarnessChatStatus } from "../harness/harnessStatus";
 import { ComposerBar } from "./ComposerBar";
+import { ROUTINE_PROMPT_TEMPLATE } from "./menu/composerQuickActions";
 import { ComposerContext } from "./ComposerContext";
 import { ComposerField } from "./ComposerField";
 import {
@@ -545,6 +546,10 @@ export function Composer({
               setStashOpen={setStashOpen}
               pickModel={controls.pickModel}
               stop={stop}
+              onCreateRoutine={() => {
+                setDraft(thread.id, ROUTINE_PROMPT_TEMPLATE);
+                field.current?.focus();
+              }}
               optionalActions={
                 <ComposerActionContributions
                   props={actionProps}

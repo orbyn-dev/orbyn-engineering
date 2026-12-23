@@ -436,7 +436,6 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     useConnection.setState({ crewPreview: true });
     view.rerender(<Sidebar route={{ name: "home" }} />);
     expect(screen.queryByRole("link", { name: /Set up team/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Work" }));
     expect(screen.getByRole("link", { name: "Crew" })).toBeVisible();
   });
 

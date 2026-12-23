@@ -86,26 +86,27 @@ describe("right panel shortcut keys (K42)", () => {
     expect(useUi.getState().panelMaximized).toBe(false);
   });
 
-  it("privacy.toggle fires from mod+alt+p and stays in sync with the TopBar privacy button", async () => {
+  it("privacy.toggle fires from mod+alt+p and stays in sync with Thread menu privacy toggle", async () => {
     setScreenSharePrivacy(false);
     const user = userEvent.setup();
     window.location.hash = "#/threads/t-done";
     render(<App />);
-    const toggleBtn = await screen.findByRole("button", { name: /Screen-sharing privacy mode/i }, { timeout: 8000 });
+    const menuBtn = await screen.findByRole("button", { name: "Thread menu" }, { timeout: 8000 });
     await waitForKeymap();
-    expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
     expect(document.documentElement.getAttribute("data-privacy-mode")).toBeNull();
+    expect(screen.queryByText("Privacy on")).toBeNull();
 
     await user.keyboard("{Control>}{Alt>}p{/Alt}{/Control}");
     expect(getScreenSharePrivacy()).toBe(true);
     expect(document.documentElement.getAttribute("data-privacy-mode")).toBe("on");
-    expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("Privacy on")).toBeInTheDocument();
 
-    await user.click(toggleBtn);
+    await user.click(menuBtn);
+    const privacyItem = await screen.findByRole("menuitemcheckbox", { name: /Screen-sharing privacy mode/i });
+    expect(privacyItem).toHaveAttribute("aria-checked", "true");
+    await user.click(privacyItem);
     expect(getScreenSharePrivacy()).toBe(false);
     expect(document.documentElement.getAttribute("data-privacy-mode")).toBeNull();
-    expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByText("Privacy on")).toBeNull();
   });
 });

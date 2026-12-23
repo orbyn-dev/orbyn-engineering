@@ -1,6 +1,6 @@
 import { SyncFooter, useSignedInAccount } from "../../account";
 import { useLayoutWidth } from "../../../lib/useLayout";
-import { Activity, Archive, BriefcaseBusiness, Plus, Search, Settings, SlidersHorizontal } from "lucide-react";
+import { Activity, Archive, LayoutGrid, Plus, Search, Settings, SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import { routeHref, type Route } from "../../../product/state/route";
@@ -14,6 +14,8 @@ import { DisclosureRow, NativeButton } from "../../../ui/native";
 import { UpdatePill } from "../app-chrome/Updates";
 import { BotFace, CrewNavRow, resolveConfiguredBotAvatar, useBotStateReaction, useCrewProfiles, type BotFaceShape, type BotFaceStyle, type BotState } from "../../crew";
 import { SidebarWorkLinks } from "./contributions/sidebarWorkContributions";
+import { BotFace, CrewNavRow, resolveConfiguredFaceStyle, useBotStateReaction, useCrewProfiles, type BotFaceStyle, type BotState } from "../../crew";
+import { SIDEBAR_TOOL_ROUTE_NAMES, SidebarCrewLink, SidebarWorkLinks } from "./contributions/sidebarWorkContributions";
 import { undoLabel, undoLatest, useUndoNotice } from "./threadUndo";
 import { deriveChiefState, isCrewSubagentThread, isNestedSubagentThread, useThreadBots } from "./threadBots";
 import "./sidebarRedesign.css";
@@ -78,16 +80,24 @@ function NavRow({
 }
 
 export function SidebarNav({ route }: { route: Route; ledger?: boolean }) {
-  const work = ["crew", "gate", "pulls", "issues", "tasks", "plugins", "usage", "skills", "memory", "security-review"].includes(route.name);
-  const [open, setOpen] = useState(work);
+  const inTools = (SIDEBAR_TOOL_ROUTE_NAMES as readonly string[]).includes(route.name);
+  const [open, setOpen] = useState(inTools);
   useEffect(() => {
-    if (work) setOpen(true);
-  }, [work, route.name]);
+    if (inTools) setOpen(true);
+  }, [inTools, route.name]);
   return (
-    <div className="sidebar-nav">
+    <div className="sidebar-nav" data-sidebar-mode="decluttered">
       <CrewNavRow route={route} />
-      <DisclosureRow title={<><BriefcaseBusiness size={16} aria-hidden />Work</>} open={open} onOpenChange={setOpen} className="sidebar-ws-disclosure">
-        <div className="sidebar-ws-list"><SidebarWorkLinks route={route} /></div>
+      <SidebarCrewLink route={route} />
+      <DisclosureRow
+        title={<><LayoutGrid size={16} aria-hidden />Tools &amp; Apps</>}
+        open={open}
+        onOpenChange={setOpen}
+        className="sidebar-ws-disclosure sidebar-tools-hub"
+      >
+        <div className="sidebar-ws-list" data-hub="tools-apps">
+          <SidebarWorkLinks route={route} toolsOnly />
+        </div>
       </DisclosureRow>
     </div>
   );

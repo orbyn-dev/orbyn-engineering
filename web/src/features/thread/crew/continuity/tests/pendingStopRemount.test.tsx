@@ -142,7 +142,7 @@ describe("pending stop remount and dual-instance guards", () => {
     const remountedDirect = screen.getByRole("button", { name: "Stopping…" });
     expect(remountedDirect).toBeDisabled();
     fireEvent.click(remountedDirect);
-    fireEvent.click(screen.getByRole("radio", { name: /Ask Chief about Builder/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask Chief instead" }));
     expect(screen.getByRole("button", { name: "Stop Builder" })).toBeDisabled();
     expect(stopThreadBot).toHaveBeenCalledTimes(1);
 

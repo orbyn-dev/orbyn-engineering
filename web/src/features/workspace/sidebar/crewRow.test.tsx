@@ -30,10 +30,11 @@ const focusWindow = async () => {
 const crewCalls = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/api/crew"));
 
 describe("the Crew row of the left bar", () => {
-  it("puts Inbox first and keeps Crew inside Work when available", () => {
+  it("puts Inbox and Crew at top level and collapses secondary tools into Tools & Apps", () => {
     useConnection.setState({ crewPreview: true });
     render(<SidebarNav route={{ name: "home" }} ledger={false} />);
-    fireEvent.click(screen.getByRole("button", { name: "Work" }));
+    expect(labels().slice(0, 2)).toEqual([expect.stringMatching(/^Inbox/), "Crew"]);
+    fireEvent.click(screen.getByRole("button", { name: "Tools & Apps" }));
     const names = labels();
     expect(names[0]).toMatch(/^Inbox/);
     expect(screen.getByRole("link", { name: /^Inbox/ }).getAttribute("href")).toMatch(/^#\/crew\/inbox/);
@@ -58,7 +59,7 @@ describe("the Crew row of the left bar", () => {
     useConnection.setState({ crewPreview: false });
     mock.reset("default");
     render(createElement(App));
-    await screen.findByRole("button", { name: "Work" });
+    await screen.findByRole("button", { name: "Tools & Apps" });
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/info"))).toBe(true));
     expect(screen.queryByRole("link", { name: /^Inbox/ })).toBeNull();
   });
@@ -138,9 +139,9 @@ describe("the Crew row of the left bar", () => {
     expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
 
     rerender(<SidebarNav route={{ name: "home" }} />);
-    const work = screen.getByRole("button", { name: "Work" });
-    const panel = document.getElementById(work.getAttribute("aria-controls")!)!;
-    expect(work).toHaveAttribute("aria-expanded", "false");
+    const tools = screen.getByRole("button", { name: "Tools & Apps" });
+    const panel = document.getElementById(tools.getAttribute("aria-controls")!)!;
+    expect(tools).toHaveAttribute("aria-expanded", "false");
     expect(panel).toHaveAttribute("data-open", "false");
     expect(panel).toHaveAttribute("aria-hidden", "true");
     expect(panel).toHaveAttribute("inert");

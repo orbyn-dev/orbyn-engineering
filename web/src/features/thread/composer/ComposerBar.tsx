@@ -44,6 +44,7 @@ export function ComposerBar({
   setStashOpen,
   pickModel,
   stop,
+  onCreateRoutine,
   optionalActions,
 }: {
   followUp: "Decline and reply" | "Steer" | "Queue";
@@ -74,6 +75,7 @@ export function ComposerBar({
   setStashOpen(open: boolean): void;
   pickModel(next: { engine: string; model: string | null }): Promise<void>;
   stop(): Promise<void>;
+  onCreateRoutine?(): void;
   /** The action contributions, rendered through the contribution host inside the + menu. */
   optionalActions?: ReactNode;
 }) {
@@ -205,6 +207,7 @@ export function ComposerBar({
         trigger={() => plus.current}
         onClose={() => setMenuOpen(false)}
         onAttach={() => filePicker.current?.click()}
+        onCreateRoutine={onCreateRoutine}
         modelValue={modelValue}
         modelTitle={raw || modelValue}
         modelDisabled={!engine || busy}

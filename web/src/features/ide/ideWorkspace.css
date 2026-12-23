@@ -176,6 +176,33 @@
 .code-center h2 { margin: 0; font-size: var(--text-heading); font-weight: 600; }
 .code-center p { max-width: 52ch; margin: 0; overflow-wrap: anywhere; color: var(--color-muted); }
 .code-center > svg, .code-muted { color: var(--color-muted); }
+.code-launchpad { gap: 10px; padding: 32px 24px; }
+.code-launchpad > .logo { margin-bottom: 4px; color: var(--color-text); }
+.code-launchpad h2 { font-size: clamp(20px, 3vw, 24px); letter-spacing: -0.02em; }
+.code-launchpad-actions { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.code-launchpad-recent { width: min(560px, 100%); text-align: left; margin-top: 16px; }
+.code-launchpad-recent h3 { margin: 0 0 8px; font-size: var(--text-caption); text-transform: uppercase; letter-spacing: 0.07em; color: var(--color-muted); font-weight: 600; }
+.code-launchpad-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.code-launchpad-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 13px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: background-color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
+}
+.code-launchpad-card:hover { background: var(--color-rowHover); border-color: var(--color-borderStrong); }
+.code-launchpad-card-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.code-launchpad-card-head > strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.code-launchpad-card-head > svg { flex: none; color: var(--color-muted); }
+.code-launchpad-card-chev { opacity: 0.55; }
+.code-launchpad-card > bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-meta); }
 .code-actions { gap: 8px; flex-wrap: wrap; justify-content: center; }
 .code-roots { min-width: 0; width: min(420px, 100%); max-height: 55vh; overflow-y: auto; text-align: left; }
 .code-roots h3 { margin-top: 24px; }

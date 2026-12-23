@@ -149,16 +149,16 @@ function setup(props: Partial<DirectComposerProps> = {}) {
 const textbox = () => screen.getByRole("textbox") as HTMLTextAreaElement;
 
 describe("DirectComposer", () => {
-  it("shows the recipient before typing and keeps independent drafts per route", async () => {
+  it("uses one clean message input with an Ask Chief instead chip and keeps independent drafts per route", async () => {
     const { user, onSent } = setup();
-    expect(screen.getByRole("radio", { name: "Message U2 directly" })).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByRole("radio", { name: "Ask Chief about U2" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.getByRole("button", { name: "Ask Chief instead" })).toBeVisible();
     expect(screen.queryByText("The Chief won’t take a turn.")).toBeNull();
     expect(screen.queryByText(/Files stay with this draft/)).toBeNull();
     expect(textbox()).toHaveAccessibleName("Message U2");
     await user.type(textbox(), "hello U2");
 
-    await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
     expect(screen.queryByText("The Chief won’t take a turn.")).toBeNull();
     expect(screen.queryByText("Your message starts a new session.")).toBeNull();
     expect(textbox()).toHaveAccessibleName("Ask Chief about U2");
@@ -166,41 +166,24 @@ describe("DirectComposer", () => {
     expect(screen.getByRole("button", { name: "Ask Chief about history" })).toBeInTheDocument();
     await user.type(textbox(), "check the keyboard check");
 
-    await user.click(screen.getByRole("radio", { name: "Message U2 directly" }));
+    await user.click(screen.getByRole("button", { name: "Message U2" }));
     expect(textbox().value).toBe("hello U2");
-    await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
     expect(textbox().value).toBe("check the keyboard check");
     expect(posts).toHaveLength(0);
     expect(onSent).not.toHaveBeenCalled();
   });
 
-  it("tabs once through the recipient group and routes keyboard drafts only to the selected recipient", async () => {
+  it("routes keyboard drafts only to the active recipient when toggling Ask Chief instead", async () => {
     const { user } = setup();
-    const direct = screen.getByRole("radio", { name: "Message U2 directly" });
-    const chief = screen.getByRole("radio", { name: "Ask Chief about U2" });
-    await user.tab();
-    expect(direct).toHaveFocus();
-    await user.tab();
-    expect(chief).not.toHaveFocus();
     await user.type(textbox(), "bot only");
-    direct.focus();
-    await user.keyboard("{ArrowRight}");
-    expect(chief).toHaveFocus();
-    expect(chief).toBeChecked();
-    expect(direct).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
     expect(screen.getByRole("group", { name: "Ask Chief about U2" })).toBeVisible();
     expect(textbox()).toHaveValue("");
     await user.type(textbox(), "chief only{Enter}");
     expect(useUi.getState().drafts.lead).toBe("chief only");
     expect(posts).toHaveLength(0);
-    chief.focus();
-    await user.keyboard("{ArrowDown}");
-    expect(direct).toHaveFocus();
-    await user.keyboard("{ArrowUp}");
-    expect(chief).toHaveFocus();
-    await user.keyboard("{ArrowLeft}");
-    expect(direct).toHaveFocus();
-    expect(direct).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Message U2" }));
     expect(screen.getByRole("group", { name: "Direct message to U2" })).toBeVisible();
     expect(textbox()).toHaveValue("bot only");
     expect(posts).toHaveLength(0);
@@ -214,7 +197,7 @@ describe("DirectComposer", () => {
   it("sends one direct message with a durable client id, clears the draft and reports the real acknowledgment", async () => {
     const { user, onSent, onRefreshBots } = setup();
     await user.type(textbox(), "hello U2");
-    await user.click(screen.getByRole("button", { name: "Send to U2" }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]!.body).toMatchObject({ project_id: "p1", text: "hello U2", action: "send" });
     expect(posts[0]!.body.client_message_id).toMatch(/^cmsg-/);
@@ -228,23 +211,18 @@ describe("DirectComposer", () => {
     expect(gets).toBeGreaterThanOrEqual(2);
   });
 
-  it("offers Steer with explicit Queue and Stop while running; Enter matches the visible primary and Stop only targets U2", async () => {
+  it("offers one single Send button (steering while running) and Stop while running", async () => {
     const { user, onStop } = setup({ botState: "executing", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
-    expect(screen.getByRole("button", { name: "Steer U2" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Queue for U2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Queue for U2" })).toBeNull();
     expect(screen.queryByText("Press Enter to steer U2.")).toBeNull();
     await user.type(textbox(), "keep Escape returning focus");
-    expect(screen.getByRole("button", { name: "Steer U2" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]!.body.action).toBe("steer");
     expect(posts[0]!.body.text).toBe("keep Escape returning focus");
     await waitFor(() => expect(textbox().value).toBe(""));
-
-    await user.type(textbox(), "queue this too");
-    await user.click(screen.getByRole("button", { name: "Queue for U2" }));
-    await waitFor(() => expect(posts).toHaveLength(2));
-    expect(posts[1]!.body.action).toBe("queue");
 
     await user.click(screen.getByRole("button", { name: "Stop U2" }));
     expect(onStop).toHaveBeenCalledTimes(1);
@@ -255,7 +233,7 @@ describe("DirectComposer", () => {
     postHandler = (body) => json({ message: messageFor(body, "declined", "This bot is paused."), replayed: false, delegated_bots: [] });
     const { user } = setup();
     await user.type(textbox(), "restore me");
-    await user.click(screen.getByRole("button", { name: "Send to U2" }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(screen.getByText("Declined · This bot is paused.")).toBeInTheDocument());
     expect(textbox().value).toBe("restore me");
     const row = screen.getByText("Send · restore me").closest("[role='listitem']") as HTMLElement;
@@ -276,7 +254,7 @@ describe("DirectComposer", () => {
     postHandler = (body) => json({ message: messageFor(body, "declined", reason), replayed: false, delegated_bots: [] });
     const { user } = setup();
     await user.type(textbox(), "start this turn");
-    await user.click(screen.getByRole("button", { name: "Send to U2" }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(screen.getByText("Not started")).toBeInTheDocument());
     expect(screen.getByText("Not started · " + reason)).toBeInTheDocument();
     expect(screen.queryByText("Declined")).toBeNull();
@@ -300,7 +278,7 @@ describe("DirectComposer", () => {
     };
     const { user } = setup();
     await user.type(textbox(), "code says not started");
-    await user.click(screen.getByRole("button", { name: "Send to U2" }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(screen.getByText("Not started")).toBeInTheDocument());
     const row = screen.getByText("Send · code says not started").closest("[role='listitem']") as HTMLElement;
     expect(row).toHaveAttribute("data-status", "declined");
@@ -320,7 +298,7 @@ describe("DirectComposer", () => {
     });
     const { user } = setup();
     await user.type(textbox(), "first message");
-    await user.click(screen.getByRole("button", { name: "Send to U2" }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     await user.clear(textbox());
     await user.type(textbox(), "newer text");
@@ -336,24 +314,24 @@ describe("DirectComposer", () => {
     postHandler = () => Promise.reject(new TypeError("Failed to fetch"));
     const { user } = setup();
     await user.type(textbox(), "did you get this?");
-    await user.click(screen.getByRole("button", { name: "Send to U2" }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(screen.getByText(/Retrying uses the same message id/)).toBeInTheDocument());
     expect(textbox().value).toBe("did you get this?");
     expect(screen.getByText("Uncertain")).toBeInTheDocument();
     const row = screen.getByText("Send · did you get this?").closest("[role='listitem']") as HTMLElement;
     postHandler = (body) => json({ message: messageFor(body, "delivered"), replayed: false, delegated_bots: [] });
-    await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
     await user.type(textbox(), "did you get this?");
     expect(within(row).queryByRole("button", { name: "Retry" })).toBeNull();
     expect(within(row).getByText("Switch to U2 to retry.")).toBeInTheDocument();
-    await user.click(screen.getByRole("radio", { name: "Message U2 directly" }));
+    await user.click(screen.getByRole("button", { name: "Message U2" }));
     expect(posts).toHaveLength(1);
     await user.click(within(row).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1]!.body).toEqual(posts[0]!.body);
     expect(await screen.findAllByText("Delivered to U2.")).not.toHaveLength(0);
     expect(textbox().value).toBe("");
-    await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
     expect(textbox().value).toBe("did you get this?");
   });
 
@@ -361,7 +339,7 @@ describe("DirectComposer", () => {
     postHandler = (body) => json({ message: messageFor(body, "uncertain", "run admission failed"), replayed: false, delegated_bots: [] });
     const { user } = setup();
     await user.type(textbox(), "maybe delivered");
-    await user.click(screen.getByRole("button", { name: "Send to U2" }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(screen.getByText("Uncertain")).toBeInTheDocument());
     expect(screen.getByText("Delivery uncertain · run admission failed")).toBeInTheDocument();
     const row = screen.getByText("Send · maybe delivered").closest("[role='listitem']") as HTMLElement;
@@ -374,11 +352,10 @@ describe("DirectComposer", () => {
 
   it("asks the Chief by carrying an addressed draft and citation into the Chief composer, leaving the bot draft alone", async () => {
     const { user, onSent } = setup({ botState: "executing", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
-    await user.click(screen.getByRole("radio", { name: "Message U2 directly" }));
     await user.type(textbox(), "direct draft stays");
-    await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
     await user.type(textbox(), "Please check the keyboard check with U2.");
-    await user.click(screen.getByRole("button", { name: "Ask Chief about U2" }));
+    await user.click(screen.getByRole("button", { name: "Ask Chief" }));
     expect(posts).toHaveLength(0);
     expect(onSent).not.toHaveBeenCalled();
     expect(useComposerChips.getState().chips.lead).toEqual([
@@ -413,7 +390,7 @@ describe("DirectComposer", () => {
     useConnection.setState({ offline: true });
     const { user } = setup();
     expect(screen.getByRole("status")).toHaveTextContent("Offline · your message stays in this draft and is not rerouted.");
-    expect(screen.getByRole("button", { name: "Send to U2" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     expect(textbox()).toBeDisabled();
     // The independent drafts still exist when the connection returns.
     await act(async () => {
@@ -421,16 +398,16 @@ describe("DirectComposer", () => {
     });
     await user.type(textbox(), "write offline then send");
     expect(textbox().value).toBe("write offline then send");
-    expect(screen.getByRole("button", { name: "Send to U2" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
   });
 
   it("continues a paused session instead of offering a send the backend declines", async () => {
     const { user } = setup({ botState: "paused", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
-    expect(screen.getByRole("button", { name: "Continue U2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute("title", "Continue U2");
     expect(screen.queryByRole("button", { name: "Steer U2" })).toBeNull();
-    expect(textbox()).toHaveAccessibleName("Continue U2");
+    expect(textbox()).toHaveAccessibleName("Message U2");
     await user.type(textbox(), "resume with this");
-    await user.click(screen.getByRole("button", { name: "Continue U2" }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]!.body.action).toBe("continue");
     expect(posts[0]!.body.text).toBe("resume with this");
@@ -448,9 +425,9 @@ describe("DirectComposer", () => {
     setup();
     expect(textbox().value).toBe("focus the dialog after reload");
 
-    await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
     expect(textbox().value).toBe("");
-    await user.click(screen.getByRole("radio", { name: "Message U2 directly" }));
+    await user.click(screen.getByRole("button", { name: "Message U2" }));
     expect(textbox().value).toBe("focus the dialog after reload");
     expect(posts).toHaveLength(0);
   });
@@ -486,8 +463,8 @@ describe("DirectComposer", () => {
       await user.type(textbox(), "Focus the dialog when it opens.");
       act(() => setDirectQuote(quoteKey, quote));
       expect(posts).toHaveLength(0);
-      expect(screen.getByRole("button", { name: "Send to U2" })).toBeEnabled();
-      await user.click(screen.getByRole("button", { name: "Send to U2" }));
+      expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+      await user.click(screen.getByRole("button", { name: "Send" }));
       await waitFor(() => expect(posts).toHaveLength(1));
       const outbound = `${directQuoteBlock(quote)}\n\nFocus the dialog when it opens.`;
       expect(posts[0]!.body).toMatchObject({ project_id: "p1", text: outbound, action: "send" });
@@ -500,8 +477,8 @@ describe("DirectComposer", () => {
     it("allows an explicit Send of a quote with no typed text", async () => {
       const { user } = setup();
       act(() => setDirectQuote(quoteKey, quote));
-      expect(screen.getByRole("button", { name: "Send to U2" })).toBeEnabled();
-      await user.click(screen.getByRole("button", { name: "Send to U2" }));
+      expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+      await user.click(screen.getByRole("button", { name: "Send" }));
       await waitFor(() => expect(posts).toHaveLength(1));
       expect(posts[0]!.body.text).toBe(directQuoteBlock(quote));
       await waitFor(() => expect(screen.queryByText(quoteChipHeader(quote))).toBeNull());
@@ -523,12 +500,12 @@ describe("DirectComposer", () => {
       expect(screen.queryByText(quoteChipHeader(u3Quote))).toBeNull();
       expect(screen.queryByText(quoteChipHeader(chiefRouteQuote))).toBeNull();
 
-      await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+      await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
       expect(screen.getByText(quoteChipHeader(chiefRouteQuote))).toBeInTheDocument();
       expect(screen.queryByText(quoteChipHeader(quote))).toBeNull();
       expect(textbox().value).toBe("");
 
-      await user.click(screen.getByRole("radio", { name: "Message U2 directly" }));
+      await user.click(screen.getByRole("button", { name: "Message U2" }));
       expect(screen.getByText(quoteChipHeader(quote))).toBeInTheDocument();
       expect(textbox().value).toBe("U2 direct text");
       expect(useUi.getState().drafts.lead).toBe("Chief draft stays");
@@ -561,7 +538,7 @@ describe("DirectComposer", () => {
       const { user } = setup();
       await user.type(textbox(), "retry this with the quote");
       act(() => setDirectQuote(quoteKey, quote));
-      await user.click(screen.getByRole("button", { name: "Send to U2" }));
+      await user.click(screen.getByRole("button", { name: "Send" }));
       await waitFor(() => expect(posts).toHaveLength(1));
       expect(await screen.findByText("Declined · This bot is paused.")).toBeInTheDocument();
       expect(textbox().value).toBe("retry this with the quote");
