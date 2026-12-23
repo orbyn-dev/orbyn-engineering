@@ -149,12 +149,16 @@ export function scopedPreferences(ctx: MockContext, scope: ProjectScopesQuery, k
     const ids = selected.kind === "project_group" ? selected.project_ids : selected.kind === "checkout" ? [selected.project_id] : [];
     return { catalog, rows: keys.filter((key) => Object.hasOwn(ctx.preferenceDefaults, key)).map((key) => {
       const fallback = ctx.preferenceDefaults[key] ?? null;
-      const environment = { key, value: ctx.preferenceValues[key] ?? fallback, default: fallback,
-        source: Object.hasOwn(ctx.preferenceValues, key) ? "global" : "default", project_scoped: projectPreferenceKeys.has(key) };
-      const members = ids.map((id) => ({ project_id: id, name: ctx.projects.find((project) => project.id === id)?.name ?? id,
-        view: { ...environment, value: ctx.preferenceOverrides[id]?.[key] ?? environment.value,
-          source: Object.hasOwn(ctx.preferenceOverrides[id] ?? {}, key) ? "project" : environment.source } }));
-      const value = members[0]?.view.value ?? environment.value;
+      const envSet = Object.hasOwn(ctx.preferenceValues, key);
+      const environment = { key, value: envSet ? (ctx.preferenceValues[key] ?? null) : fallback, default: fallback,
+        source: envSet ? "global" : "default", project_scoped: projectPreferenceKeys.has(key) };
+      const members = ids.map((id) => {
+        const overrideSet = Object.hasOwn(ctx.preferenceOverrides[id] ?? {}, key);
+        return { project_id: id, name: ctx.projects.find((project) => project.id === id)?.name ?? id,
+          view: { ...environment, value: overrideSet ? (ctx.preferenceOverrides[id]?.[key] ?? null) : environment.value,
+            source: overrideSet ? "project" : environment.source } };
+      });
+      const value = members.length > 0 ? members[0]!.view.value : environment.value;
       return { key, value, mixed: members.some((member) => JSON.stringify(member.view.value) !== JSON.stringify(value)),
         default: fallback, project_scoped: projectPreferenceKeys.has(key), revision: JSON.stringify([environment, members]), environment, members,
         overrides: ctx.projects.filter((project) => Object.hasOwn(ctx.preferenceOverrides[project.id] ?? {}, key)).map((project) => ({

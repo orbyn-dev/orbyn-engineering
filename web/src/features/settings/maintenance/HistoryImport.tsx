@@ -62,7 +62,7 @@ export function HistoryImport({ inSettings = false }: { inSettings?: boolean } =
   return (
     <SettingGroup title={inSettings ? undefined : "Agent history"}>
       <SettingRow
-        title={inSettings ? settingsLabel("threads-import-history") : "Import agent history"}
+        title={inSettings ? settingsLabel("chat-import-history") : "Import agent history"}
         description={inSettings ? "Sessions your coding agents kept on this computer" : "Finds sessions your coding agents kept on this computer. Only each one's folder and first prompt are read."}
       >
         <Button small disabled={busy !== null} onClick={() => void find()}>

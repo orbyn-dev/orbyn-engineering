@@ -16,10 +16,12 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it("offers the reference usage-limit defaults with their existing preference keys", async () => {
+it("offers usage-limit defaults inside Thread lifecycle with crisp descriptions", async () => {
   const user = userEvent.setup();
-  render(<ChatSection />);
+  render(<SettingsScopeProvider section="chat"><ChatSection /></SettingsScopeProvider>);
   expect(await screen.findByRole("switch", { name: "Snooze until limits reset" })).not.toBeChecked();
+  expect(screen.getByText("Hide a thread from active lists until its provider usage limit resets.")).toBeVisible();
+  expect(screen.getByText("Continue a paused thread automatically once its provider usage limit resets.")).toBeVisible();
   await user.click(screen.getByRole("switch", { name: "Resume after usage limits" }));
   await waitFor(() => expect(sentEdits()).toEqual([{ auto_resume_limited_threads: { op: "set", value: true } }]));
   const [write] = preferenceWrites();
@@ -80,20 +82,49 @@ it("drops the no-op Compact idle threads row and accepts no idle-compaction over
   expect(screen.queryByText(/idle compaction uses unrequested model tokens/)).toBeNull();
 });
 
-it("exposes warm next turn and context window indicator under More chat without browser link rows", async () => {
+it("gates Title instructions behind Name new threads automatically and disables Keep open PRs when Settle idle threads is Never", async () => {
   const user = userEvent.setup();
-  render(<ChatSection />);
-  await user.click(screen.getByRole("button", { name: "More chat" }));
-  const warm = await screen.findByRole("switch", { name: "Warm the next turn" });
-  expect(warm).not.toBeChecked();
-  await user.click(warm);
-  await waitFor(() => expect(sentEdits()).toEqual([{ warm_next_turn: { op: "set", value: true } }]));
-  expect(screen.getByRole("switch", { name: "Context window indicator" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Search engine" })).toBeNull();
-  expect(screen.queryByRole("radiogroup", { name: "Open links in" })).toBeNull();
-  expect(screen.queryByRole("switch", { name: "Float pages agents open" })).toBeNull();
-  expect(screen.queryByRole("switch", { name: "Open links from other apps here" })).toBeNull();
-  expect(screen.getByText("Idle threads and limits")).toBeVisible();
-  expect(screen.getByRole("switch", { name: "Snooze until limits reset" })).toBeInTheDocument();
-  expect(screen.getByRole("switch", { name: "Resume after usage limits" })).toBeInTheDocument();
+  render(<SettingsScopeProvider section="chat"><ChatSection /></SettingsScopeProvider>);
+
+  const autoTitles = await screen.findByRole("switch", { name: "Name new threads automatically" });
+  expect(autoTitles).toBeChecked();
+  expect(screen.getByRole("textbox", { name: "Title instructions" })).toBeVisible();
+  await user.click(autoTitles);
+  await waitFor(() => expect(sentEdits()).toContainEqual({ auto_thread_titles: { op: "set", value: false } }));
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Title instructions" })).toBeNull());
+
+  const keepPrs = screen.getByRole("switch", { name: "Keep threads with open pull requests" });
+  expect(keepPrs).toBeEnabled();
+  const settle = screen.getByRole("button", { name: "Settle idle threads" });
+  await user.click(settle);
+  await user.click(screen.getByRole("option", { name: "Never" }));
+  await waitFor(() => expect(sentEdits()).toContainEqual({ auto_settle_after_days: { op: "set", value: null } }));
+  await waitFor(() => expect(screen.getByRole("switch", { name: "Keep threads with open pull requests" })).toBeDisabled());
+  expect(screen.getByRole("switch", { name: "Keep threads with open pull requests" }).closest(".setting-line")).toHaveAttribute("data-muted", "true");
+});
+
+it("keeps Open Changes, Recover context automatically, and Import history under Advanced without retired controls", async () => {
+  const user = userEvent.setup();
+  render(<SettingsScopeProvider section="chat"><ChatSection /></SettingsScopeProvider>);
+  expect(await screen.findByRole("switch", { name: "Context window indicator" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "New threads start in" })).toHaveTextContent("Current checkout");
+  expect(screen.getByText("Runs all commands without restrictions.")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Advanced" }));
+  expect(screen.getByRole("switch", { name: "Open Changes after large turns" })).toBeVisible();
+  const recovery = await screen.findByRole("switch", { name: "Recover context automatically" });
+  expect(recovery).not.toBeChecked();
+  await user.click(recovery);
+  await waitFor(() => expect(sentEdits()).toEqual([{ context_recovery_host_trigger: { op: "set", value: true } }]));
+  expect(screen.getByText("Import history")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Import…" })).toBeVisible();
+
+  for (const retired of [
+    "Show answers", "Render maths", "Timestamp format", "Keep checkout and branch visible",
+    "Show skills in the slash menu", "Warm the next turn", "Group threads by project",
+    "Continue threads after an update", "Snooze presets", "Text generators",
+    "Search engine", "Open links in", "Float pages agents open", "Open links from other apps here",
+  ]) {
+    expect(screen.queryByText(retired), retired).toBeNull();
+  }
 });

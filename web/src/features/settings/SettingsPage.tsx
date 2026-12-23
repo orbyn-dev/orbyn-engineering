@@ -25,10 +25,9 @@ export const labels: Record<SettingsSection, string> = {
   general: "General",
   account: "Account",
   appearance: "Appearance",
-  chat: "Chat",
+  chat: "Chat & Threads",
   keybindings: "Keybindings",
   providers: "Providers",
-  threads: "Threads",
   projects: "Projects",
   "source-control": "Git & Pull Requests",
   crew: "Crew",
@@ -88,7 +87,7 @@ const shown = (name: string) => (name.length > 40 ? `${name.slice(0, 40)}…` : 
 function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }: { section: SettingsSection | null; sub: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
   const route = useRoute();
   useEffect(() => {
-    if (route.name === "settings" && /^#\/settings\/(?:connections(?:\/|\?|$)|diffs(?:\/|\?|$)|worktrees(?:\/|\?|$)|general\/poll-pull-requests(?:\/|\?|$)|labs\/(?:multiline-rows|context-window-indicator)(?:\/|\?|$))/.test(window.location.hash)) {
+    if (route.name === "settings" && /^#\/settings\/(?:connections(?:\/|\?|$)|diffs(?:\/|\?|$)|worktrees(?:\/|\?|$)|threads(?:\/|\?|$)|chat\/(?:while-a-turn-runs-enter|warm-next-turn)(?:\/|\?|$)|general\/poll-pull-requests(?:\/|\?|$)|labs\/(?:multiline-rows|context-window-indicator)(?:\/|\?|$))/.test(window.location.hash)) {
       redirect(route);
     }
   }, [route]);
