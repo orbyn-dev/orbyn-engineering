@@ -69,7 +69,7 @@ it("sends Connect to Settings, Source control, and picking a tracker that is not
   await user.click(within(await screen.findByRole("dialog", { name: "Tracker" })).getByRole("button", { name: /GitLab/ }));
   expect(await screen.findByRole("heading", { name: "Connect a tracker" })).toBeVisible();
   await user.click(screen.getAllByRole("button", { name: "Connect" })[0]!);
-  expect(window.location.hash).toBe("#/settings/source-control");
+  expect(window.location.hash).toBe("#/settings/source-control?tab=forges");
 });
 
 it("shows the connect page, and no list, when no tracker is connected", async () => {

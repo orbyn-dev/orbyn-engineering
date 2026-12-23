@@ -3,9 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { CleanupPreview } from "../../../api/types";
+import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { wireWrites } from "../../../wire.test-support";
-import { GeneralSection } from "./GeneralSection";
+import { ProvidersSection } from "../providers/Providers";
 import { EnvironmentCleanup, MaintenanceSection } from "../maintenance/Maintenance";
 
 let mock: MockApi;
@@ -17,12 +18,13 @@ beforeEach(() => {
 const requested = (method: string, path: string) =>
   vi.mocked(fetch).mock.calls.some(([url, init]) => (init?.method ?? "GET") === method && String(url).startsWith(path));
 
-it("keeps provider update preferences without a saved-login choice", async () => {
-  // A saved-login choice stored by an older version stays stored; the row for it is gone.
+it("keeps provider update preferences under Providers > Advanced without a singular saved-login choice", async () => {
+  // A saved-login choice stored by an older version stays stored.
   const user = userEvent.setup();
   mock.handle("PUT", "/api/preferences", { values: { prefer_saved_login: true } });
-  render(<GeneralSection />);
-  await user.click(screen.getByRole("button", { name: /^Advanced/ }));
+  await useWorkspace.getState().refreshEngines();
+  render(<ProvidersSection />);
+  await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
   expect(await screen.findByRole("switch", { name: "Check providers for updates" })).toBeChecked();
   expect(screen.queryByRole("switch", { name: "Prefer saved login" })).toBeNull();
 });

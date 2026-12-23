@@ -21,10 +21,13 @@ async function report(engines: EngineStatus[]) {
   await useWorkspace.getState().refreshEngines();
 }
 
-/** Opens a provider's page from the provider navigation once the index table has drawn. */
-async function openProvider(name: string) {
-  await screen.findByRole("table", { name: "Providers" });
-  await userEvent.click(await screen.findByRole("button", { name }));
+/** Opens a provider's Advanced tab (runtime, feedback, sign-in command) from the master list. */
+async function openProvider(name: string, tab: "Account & Connection" | "Advanced" = "Advanced") {
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await userEvent.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  if (tab !== "Account & Connection") {
+    await userEvent.click(await screen.findByRole("tab", { name: tab }));
+  }
 }
 
 const engineWrites = () => wireWrites().filter((call) => call.path.startsWith("/api/engines"));
@@ -124,7 +127,7 @@ describe("codex feedback", () => {
     render(<ProvidersSection />);
     await openProvider("Claude");
 
-    expect(await screen.findByRole("heading", { name: "Claude" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: /^Claude/ })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Send feedback" })).toBeNull();
   });
 });

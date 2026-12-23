@@ -96,8 +96,14 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   // Crew skill proposals (docs/crew-lessons.md, KC9): both writes are Person-class; the read is Local.
   ["POST", "/api/crew/skill-proposals/{id}/approve"],
   ["POST", "/api/crew/skill-proposals/{id}/dismiss"],
+  // Crew reviewable project rule proposals (#4578): all four writes are Person-class; the read is Local.
+  ["POST", "/api/crew/projects/{id}/rule-proposals"],
+  ["POST", "/api/crew/projects/{id}/rule-proposals/{proposal_id}/approve"],
+  ["POST", "/api/crew/projects/{id}/rule-proposals/{proposal_id}/reject"],
+  ["POST", "/api/crew/projects/{id}/rule-proposals/{proposal_id}/disable"],
   ["POST", "/api/crew/projects/{id}/pinned-ref/confirm"],
   ["POST", "/api/crew/projects/{id}/pinned-ref/reset"],
+  ["POST", "/api/crew/projects/{id}/window-capacity/pause"],
   ["POST", "/api/crew/projects/{id}/worker-provider/set"],
   ["PUT", "/api/crew/settings"],
   ["POST", "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss"],
@@ -253,6 +259,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/workspace/setup"],
   ["POST", "/api/workspace/update"],
   // Preferences, policy and redaction.
+  ["POST", "/api/diagnostics/storage-hygiene/prune"],
   ["POST", "/api/keybindings/reset"],
   ["POST", "/api/policy/rules"],
   ["DELETE", "/api/policy/rules/{id}"],
@@ -452,6 +459,8 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["PUT", "/api/computer/config"],
   ["PUT", "/api/computer/grants"],
   ["DELETE", "/api/computer/grants/{app_id}"],
+  ["POST", "/api/computer/permissions/open"],
+  ["POST", "/api/computer/helper/restart"],
   ["PUT", "/api/voice/config"],
   ["POST", "/api/voice/live/start"],
   ["POST", "/api/voice/live/stop"],

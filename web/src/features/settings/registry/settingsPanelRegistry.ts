@@ -6,16 +6,13 @@ import { createCompiledPanelRegistry, type CompiledPanelEntry } from "../../plug
 import { MaintenanceSection } from "../maintenance/Maintenance";
 import { AppearanceSection } from "../pages/Appearance";
 import { KeybindingsSection } from "../pages/Keybindings";
-import { ThreadsSection } from "../pages/Threads";
 import { ProjectsSection } from "../projects/Projects";
 import { ProvidersSection } from "../providers/Providers";
 import { SecretsSection } from "../secrets/SecretsSection";
 import { AboutSection } from "../sections/AboutSection";
 import { ChatSection } from "../sections/ChatSection";
-import { DiffsSection } from "../sections/DiffsSection";
 import { GeneralSection } from "../sections/GeneralSection";
 import { SourceControlSection } from "../sections/SourceControlSection";
-import { WorktreesSection } from "../sections/WorktreesSection";
 
 export type SettingsPanelComponent = ComponentType<Record<string, never>>;
 
@@ -27,15 +24,12 @@ export const SETTINGS_PANELS: readonly SettingsPanelEntry[] = Object.freeze([
   { id: "account", Component: AccountSection },
   { id: "appearance", Component: AppearanceSection },
   { id: "chat", Component: ChatSection },
-  { id: "diffs", Component: DiffsSection },
   { id: "source-control", Component: SourceControlSection },
-  { id: "worktrees", Component: WorktreesSection },
   { id: "crew", Component: CrewSettingsSection },
   { id: "secrets", Component: SecretsSection },
   { id: "about", Component: AboutSection },
   { id: "keybindings", Component: KeybindingsSection },
   { id: "providers", Component: ProvidersSection },
-  { id: "threads", Component: ThreadsSection },
   { id: "projects", Component: ProjectsSection },
   { id: "maintenance", Component: MaintenanceSection },
 ] as const);

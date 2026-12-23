@@ -24,11 +24,11 @@ const crumbs = () => screen.getByRole("navigation", { name: "Breadcrumb" });
 describe("the Settings breadcrumb (K55)", () => {
   it("omits the breadcrumb on a top-level page and keeps the section navigation landmark", async () => {
     render(<SettingsPage section="chat" onClose={() => undefined} />);
-    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("Chat");
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("Chat & Threads");
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
     // The section list keeps its own landmark and its own current page.
     expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Chat" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Chat & Threads" })).toHaveAttribute("aria-current", "page");
   });
 
   it("is a reachable link by keyboard on a sub-page and goes to the first page", async () => {

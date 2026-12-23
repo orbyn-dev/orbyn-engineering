@@ -66,7 +66,7 @@ function record(page: Page): Recorder {
 
 /** Opens the section and waits for the stand-in `gh` scan: every row arrives with the first `forges` read. */
 async function openHosts(page: Page) {
-  await page.goto(`${service.page}#/settings/source-control`);
+  await page.goto(`${service.page}#/settings/source-control?tab=forges`);
   await expect(github(page)).toBeVisible({ timeout: 30_000 });
 }
 

@@ -2,7 +2,9 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
+import { createEngineHostMock } from "../../../../../mock/engineHost";
 import type { ScopedPreferencesResult } from "../../../../generated/ScopedPreferencesResult";
+import { setEngineHostApi } from "../../../enginehost";
 import { useConnection } from "../../../../product/state/connection";
 import { useModelStore } from "../../../../product/state/modelStore";
 import { useWorkspace } from "../../../../product/state/workspace";
@@ -13,7 +15,7 @@ import { RuntimeArea } from "./providerRuntimeArea";
 import type { ReadinessRecord } from "./providerWorkspaceData";
 import type { EngineStatus } from "../../../../api/types";
 
-/** Settings → Providers against the committed provider frames (providers-index, provider-*, provider-readiness-*). */
+/** Settings → Providers against the Phase 3A single-column master list + 3-tab detail design. */
 let mock: MockApi;
 beforeEach(async () => {
   mock = installMockFetch();
@@ -22,17 +24,19 @@ beforeEach(async () => {
   await useWorkspace.getState().refreshEngines();
 });
 afterEach(() => {
+  setEngineHostApi(null);
   useConnection.setState({ offline: false });
 });
 
 const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name }));
-  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  return screen.findByRole("heading", { level: 2, name });
 };
 
 const openTab = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(await screen.findByRole("tab", { name }));
+  const mapped = name === "Connections" ? "Account & Connection" : name === "Runtime" || name === "Behavior" || name === "Config" ? "Advanced" : name;
+  await user.click(await screen.findByRole("tab", { name: mapped }));
   return screen.findByRole("tabpanel");
 };
 
@@ -86,9 +90,13 @@ describe("providers index", () => {
 
     expect(screen.queryByText("Readiness is shared")).toBeNull();
     expect(screen.queryByText("Installed is not usable")).toBeNull();
-    const nav = screen.getByRole("navigation", { name: "Providers" });
-    expect(within(nav).queryByRole("button", { name: "Readiness states" })).toBeNull();
-    expect(within(nav).queryByRole("button", { name: "Shared readiness record" })).toBeNull();
+    // Single-column layout: no nested left provider rail, and Model defaults sits right at the top.
+    expect(screen.queryByRole("navigation", { name: "Providers" })).toBeNull();
+    const defaultsCard = await screen.findByRole("region", { name: "Model defaults" });
+    expect(within(defaultsCard).getByText("Default model")).toBeVisible();
+    expect(within(defaultsCard).getByText("Effort and options")).toBeVisible();
+    expect(within(defaultsCard).getByText("Fallback model")).toBeVisible();
+    expect(await within(defaultsCard).findByText("Utility model")).toBeVisible();
     const actions = document.querySelector("[data-pw-index-actions]") as HTMLElement;
     expect(within(actions).getByRole("button", { name: "Recheck" })).toBeVisible();
     expect(within(actions).getByRole("button", { name: "Add provider" })).toBeVisible();
@@ -122,6 +130,7 @@ describe("selected harness", () => {
     render(<ProvidersSection />);
     const heading = await openProvider(user, "DeepSeek Harness");
     expect(heading).toBeVisible();
+    await openTab(user, "Advanced");
     await waitFor(() => expect(screen.getAllByText("Ready").length).toBeGreaterThan(0));
     expect(await screen.findByText("External CLI · 0.3.0-rc.4 · Local service on this Mac")).toBeVisible();
     // Healthy Ready providers keep the 5-step Readiness checklist and probe strip inside the collapsed Runtime diagnostics disclosure.
@@ -156,6 +165,7 @@ describe("selected harness", () => {
     const heading = await openProvider(user, "DeepSeek Harness");
     expect(heading).toHaveTextContent("DeepSeek Harness");
     expect(heading).not.toHaveTextContent("Repair");
+    await openTab(user, "Advanced");
     await waitFor(() => expect(screen.getAllByText("Not ready").length).toBeGreaterThan(0));
     expect(await screen.findByText(/DeepSeek was not found\./)).toBeVisible();
     expect(screen.getAllByText("First failing step").length).toBeGreaterThan(0);
@@ -178,6 +188,7 @@ describe("selected harness", () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openProvider(user, "Antigravity");
+    await openTab(user, "Advanced");
     await waitFor(() => expect(screen.getAllByText("Sign in required").length).toBeGreaterThan(0));
     expect(await screen.findByText(/External CLI · ~\/.local\/bin\/agy · v2\.4\.0/)).toBeVisible();
     expect(screen.queryByText("Installed does not mean usable")).toBeNull();
@@ -190,20 +201,20 @@ describe("selected harness", () => {
     expect(screen.getAllByRole("button", { name: "Locate executable" }).length).toBeGreaterThan(0);
     expect(screen.getAllByRole("button", { name: "Sign in" }).length).toBeGreaterThan(0);
 
-    // Sign in lands on the Connections tab, where the provider's own sign-in panel lives.
+    // Sign in lands on Account & Connection, where the provider's own sign-in panel lives.
     await user.click(screen.getAllByRole("button", { name: "Sign in" })[0]!);
-    expect(await screen.findByRole("tab", { name: "Connections" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("tab", { name: "Account & Connection" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText("Sign in and connection")).toBeVisible();
     // Tabs use arrow keys and keep focus on the selected tab.
-    const runtime = screen.getByRole("tab", { name: "Runtime" });
-    runtime.focus();
+    const accountTab = screen.getByRole("tab", { name: "Account & Connection" });
+    accountTab.focus();
     await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("tab", { name: "Connections" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Connections" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Models" })).toHaveFocus();
 
-    // Escape returns to the index and restores focus to the provider navigation trigger.
+    // Escape returns to the index and restores focus to the provider row trigger.
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Antigravity" })).toHaveFocus());
+    await waitFor(() => expect(within(screen.getByRole("table", { name: "Providers" })).getByRole("button", { name: "Open Antigravity" })).toHaveFocus());
   });
 
   it("provider-unknown: the limited adapter shows declared capabilities only and hides undeclared controls", async () => {
@@ -212,11 +223,10 @@ describe("selected harness", () => {
     await openProvider(user, "Custom adapter");
     await waitFor(() => expect(screen.getAllByText("Limited").length).toBeGreaterThan(0));
     expect(screen.queryByRole("tab", { name: "Models" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: "Behavior" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: "Config" })).toBeNull();
-    expect(screen.getByRole("tab", { name: "Runtime" })).toBeVisible();
-    expect(screen.getByRole("tab", { name: "Connections" })).toBeVisible();
-    expect(screen.getByRole("tab", { name: "Usage" })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "Usage" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Account & Connection" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Advanced" })).toBeVisible();
+    await openTab(user, "Advanced");
     // Core's unknown() limited row (capabilities.rs) claims nothing: readback None, billing Unknown, usage Unavailable.
     const declared = screen.getByRole("group", { name: "Declared capabilities for Custom adapter" });
     expect(within(declared).getAllByText("None").length).toBeGreaterThan(0);
@@ -243,11 +253,22 @@ describe("selected harness", () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openProvider(user, "DeepSeek Harness");
-    await openTab(user, "Config");
+    await openTab(user, "Advanced");
     expect(screen.queryByRole("button", { name: "Readiness states" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Shared readiness record" })).toBeNull();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.getByRole("button", { name: "DeepSeek Harness" })).toHaveFocus());
+    await waitFor(() => expect(within(screen.getByRole("table", { name: "Providers" })).getByRole("button", { name: "Open DeepSeek Harness" })).toHaveFocus());
+  });
+
+  it("avoids duplicate KeyStorageRow on Codex when CodexCard provides its own API key form", async () => {
+    setEngineHostApi(createEngineHostMock({
+      storage: [{ engine_id: "codex", name: "Codex", choice: "not_asked" }],
+    }));
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    expect(await screen.findByText("API key sign-in")).toBeVisible();
+    expect(screen.queryByText("Orbyn stores nothing until you choose.")).toBeNull();
   });
 });
 
@@ -289,7 +310,7 @@ describe("models, behavior and connections", () => {
     expect(within(effort).getByText("effort=high")).toBeVisible();
     // The capability matrix declares Claude's readback unconfirmed; the UI never presents it as confirmed.
     expect(within(effort).getByText("Unconfirmed")).toBeVisible();
-    expect(screen.getByText("Effective source")).toBeVisible();
+    expect(screen.getAllByText("Effective source").length).toBeGreaterThan(0);
     expect(screen.getByText(/Claude Code’s own settings; precedence is not read by Orbyn/)).toBeVisible();
     const modifiers = screen.getByRole("table", { name: "Prompt modifiers" });
     const ultra = within(modifiers).getByText("ultracode", { selector: "b" }).closest("tr") as HTMLElement;
@@ -298,24 +319,19 @@ describe("models, behavior and connections", () => {
     expect(within(modifiers).getByText("ultrathink", { selector: "b" })).toBeVisible();
     expect(screen.getByText("Keep prompt modifiers separate from native settings")).toBeVisible();
 
-    // Config tab uses a clean "Config" heading rather than "Config ownership".
-    await openTab(user, "Config");
-    expect(await screen.findByRole("heading", { name: "Claude Code · Config" })).toBeVisible();
-
-    // Connections tab keeps the base account card compact without the 6-field grid or defensive sign-in sentence.
-    await openTab(user, "Connections");
-    expect(screen.queryByText("Masked alias")).toBeNull();
-    expect(screen.queryByText("Organization / project")).toBeNull();
-    expect(screen.queryByText(/Orbyn shows the provider’s own sign-in command and never runs it/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
-
-    // Runtime tab on a signed-in healthy Ready provider hides Copy sign-in command and never flags an unknown session_startable step as failing.
-    await openTab(user, "Runtime");
+    // Advanced tab heading and Account & Connection compactness.
+    expect(await screen.findByRole("heading", { name: "Claude Code · Advanced" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
     expect(screen.queryByText(/Failing at/)).toBeNull();
     await user.click(screen.getByText("Runtime diagnostics", { selector: "summary" }));
     expect(screen.queryByText("First failing step")).toBeNull();
     expect(screen.queryByText(/First failing step: Able to start a session/)).toBeNull();
+
+    await openTab(user, "Account & Connection");
+    expect(screen.queryByText("Masked alias")).toBeNull();
+    expect(screen.queryByText("Organization / project")).toBeNull();
+    expect(screen.queryByText(/Orbyn shows the provider’s own sign-in command and never runs it/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
   });
 
   it("provider-pi: provider and model pair, Off/Minimal preserved and an unavailable saved Max kept visible", async () => {

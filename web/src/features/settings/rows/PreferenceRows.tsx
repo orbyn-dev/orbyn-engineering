@@ -1,28 +1,9 @@
 import { queryProjectScopes } from "../api";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { ErrorState, Loading } from "../../../product/ui/states";
-import { Collapsible } from "../../../ui/Collapsible";
-import { ChevronRight } from "lucide-react";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { ScopedRows } from "./ScopedPreferenceRows";
 import type { PreferenceRow } from "./preferenceTypes";
-
-/** Settings most people never need, closed until asked for. */
-export function Advanced({ children }: { children: React.ReactNode }) {
-  return (
-    <Collapsible
-      summaryClassName="settings-folded-head"
-      summary={
-        <>
-          <ChevronRight size={14} className="chev" aria-hidden />
-          <span>Advanced</span>
-        </>
-      }
-    >
-      {children}
-    </Collapsible>
-  );
-}
 
 /** Rows backed by the service's preferences. A failed save keeps the saved value. */
 export function PreferenceGroups({

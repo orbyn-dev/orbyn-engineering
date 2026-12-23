@@ -19,7 +19,6 @@ describe("the Account category in Settings", () => {
     expect(screen.queryByText("Account & Sync")).toBeNull();
     expect(screen.queryByText("Applies to this computer")).toBeNull();
     expect(await screen.findByText("Quit confirmation")).toBeVisible();
-    expect(screen.getByText("New threads start in")).toBeVisible();
     expect(screen.getByText("Thread notifications")).toBeVisible();
     expect(screen.getByText("In-app toasts", { selector: ".setting-line-title" })).toBeVisible();
     expect(screen.queryByText("Open at launch")).toBeNull();

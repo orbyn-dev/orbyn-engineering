@@ -26,8 +26,8 @@ for (const width of [320, 375, 390, 640]) {
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await expect(nav).toBeVisible();
     await expect(page.locator(".settings-scrim")).toBeVisible();
-    await expect(nav.getByRole("link", { name: "Overview", exact: true })).toBeFocused();
-    await expect(nav.getByRole("group")).toHaveCount(6);
+    await expect(nav.getByRole("link", { name: "General", exact: true })).toBeFocused();
+    await expect(nav.getByRole("group")).toHaveCount(3);
     await expect(page.getByRole("button", { name: "Return to workspace" })).toBeVisible();
     await expect(page.getByRole("searchbox", { name: "Search settings" })).toBeVisible();
     const drawn = await page.evaluate(() => {

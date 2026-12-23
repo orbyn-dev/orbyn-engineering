@@ -70,6 +70,8 @@ mod crew_map;
 #[path = "crew_intel/crew_oracle.rs"]
 mod crew_oracle;
 mod crew_reality;
+#[path = "crew_intel/crew_rule_proposals.rs"]
+mod crew_rule_proposals;
 #[path = "crew_ops/selection/mod.rs"]
 mod crew_selection;
 #[path = "crew_ops/crew_skill_proposals.rs"]
@@ -280,6 +282,9 @@ mod crew_retry_tests;
 #[path = "crew_tasks/crew_review_add_lane_tests.rs"]
 mod crew_review_add_lane_tests;
 #[cfg(test)]
+#[path = "crew_intel/crew_rule_proposals_tests.rs"]
+mod crew_rule_proposals_tests;
+#[cfg(test)]
 #[path = "crew_ops/selection/global_tests.rs"]
 mod crew_selection_global_tests;
 #[cfg(test)]
@@ -352,6 +357,9 @@ mod secrets_tests;
 #[cfg(test)]
 mod snapshot_tests;
 #[cfg(test)]
+#[path = "system/storage_hygiene_tests.rs"]
+mod storage_hygiene_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 #[path = "threads/transcripts_tests.rs"]
@@ -377,7 +385,7 @@ pub fn router(state: AppState) -> Router {
         .merge(devices::routes())
         .merge(agent_device::person_routes())
         .merge(media::routes())
-        .merge(settings::routes())
+        .merge(settings::routes(state.clone()))
         .merge(secrets::routes(state.clone()))
         .merge(engine_credentials::routes(state.clone()))
         .merge(instance_secrets::routes(state.clone()))

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { useConnection } from "../../product/state/connection";
 import { useRoute } from "../../product/state/route";
+import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch } from "../../test-support";
 import { SettingsPage } from "./SettingsPage";
 import { SETTINGS, searchSettings } from "./settingsSearch";
@@ -51,7 +52,7 @@ it("navigates from an exact result to an asynchronously loaded row", async () =>
   }
   render(<Harness />);
   await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Branch prefix");
-  await user.click(screen.getByRole("link", { name: "Branch prefix · Worktrees" }));
+  await user.click(screen.getByRole("link", { name: "Branch prefix · Git & Pull Requests" }));
   const control = await screen.findByRole("textbox", { name: "Branch prefix" });
   await waitFor(() => expect(control.closest(".setting-line")).toHaveFocus());
   await user.clear(screen.getByRole("searchbox", { name: "Search settings" }));
@@ -72,10 +73,11 @@ it("indexes Reset app data under maintenance by reset, wipe, and factory keyword
   }
 });
 
-it("auto-expands the Advanced disclosure in General when navigating from search to Crew turn budget", async () => {
+it("auto-expands the Advanced disclosure in Crew when navigating from search to Crew turn budget", async () => {
   const user = userEvent.setup();
   installMockFetch();
   useConnection.setState({ crewPreview: true });
+  await useWorkspace.getState().refreshEngines();
   window.location.hash = "#/settings/general";
   function Harness() {
     const route = useRoute();
@@ -83,14 +85,14 @@ it("auto-expands the Advanced disclosure in General when navigating from search 
   }
   render(<Harness />);
   await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Crew turn budget");
-  await user.click(screen.getByRole("link", { name: "Crew turn budget · General" }));
+  await user.click(screen.getByRole("link", { name: "Crew turn budget · Crew" }));
   const row = await waitFor(() => {
-    const element = document.getElementById("general-crew-turn-budget");
+    const element = document.getElementById("crew-turn-budget");
     expect(element).not.toBeNull();
     return element!;
   });
   await waitFor(() => {
-    const advButton = row.closest(".set-adv")?.querySelector("button[aria-expanded]");
+    const advButton = row.closest(".crew-adv")?.querySelector("button[aria-expanded]");
     expect(advButton).toHaveAttribute("aria-expanded", "true");
     expect(row).toHaveFocus();
   });
@@ -99,17 +101,17 @@ it("auto-expands the Advanced disclosure in General when navigating from search 
 it("matches PR as an initialism, shows the full path and highlights the selected row without editing it", async () => {
   const user = userEvent.setup();
   installMockFetch();
-  window.location.hash = "#/settings/diffs";
-  render(<SettingsPage section="diffs" onClose={() => undefined} />);
+  window.location.hash = "#/settings/source-control";
+  render(<SettingsPage section="source-control" onClose={() => undefined} />);
   const search = screen.getByRole("searchbox", { name: "Search settings" });
   await user.type(search, "PR");
   const results = within(screen.getByLabelText("Search results"));
   expect(results.queryByText("Project grouping")).toBeNull();
-  const link = results.getByRole("link", { name: "Open pull request links here · Diffs & pull requests" });
-  expect(link).toHaveTextContent("Workspace & AI › Diffs & pull requests");
-  const row = document.getElementById("diffs-open-pull-request-links-here")!;
+  const link = results.getByRole("link", { name: "Open pull request links here · Git & Pull Requests" });
+  expect(link).toHaveTextContent("Workspace & AI › Git & Pull Requests");
+  const row = document.getElementById("source-control-open-pull-request-links-here")!;
   const original = row.querySelector('[aria-checked="true"]');
-  await user.keyboard("{Enter}");
+  await user.click(link);
   await waitFor(() => expect(row).toHaveFocus());
   expect(row).toHaveAttribute("data-anchored", "true");
   expect(row.querySelector('[aria-checked="true"]')).toBe(original);
@@ -143,12 +145,14 @@ it("indexes Crew rows and keeps the turn budget in General and disk space in Mai
     ["Max parallel bots", "crew-max-parallel-bots"],
     ["Turn limit per task", "crew-turn-limit-per-task"],
     ["Clean up bot worktrees", "crew-clean-up-bot-worktrees"],
+    ["Review capacity", "crew-review-capacity"],
+    ["Use lessons", "crew-use-lessons"],
   ];
   for (const [query, id] of expected) {
     const matches = searchSettings(query, false);
     expect(matches.some((item) => item.id === id && item.section === "crew")).toBe(true);
   }
-  expect(searchSettings("Crew turn budget", false).map((item) => item.id)).toContain("general-crew-turn-budget");
+  expect(searchSettings("Crew turn budget", false).map((item) => item.id)).toContain("crew-turn-budget");
   expect(searchSettings("Free disk space Crew needs", false).map(item => item.section)).toEqual(["maintenance"]);
 });
 
@@ -176,24 +180,44 @@ it("indexes the missing settings keywords and drops the removed idle-compaction 
     ["default model", "projects-default-model"],
     ["fallback model", "projects-fallback-model"],
     ["effort", "projects-effort-and-options"],
-    ["poll pull requests", "general-poll-pull-requests"],
-    ["saved login", "general-prefer-saved-login"],
-    ["warm next turn", "chat-warm-next-turn"],
+    ["poll pull requests", "source-control-poll-pull-requests"],
+    ["pr templates", "source-control-pr-templates"],
+    ["agent attribution", "source-control-coauthor-attribution"],
+    ["guide model", "source-control-review-guides"],
+    ["guide instructions", "source-control-review-guides"],
+    ["saved login", "providers-prefer-saved-login"],
+    ["title instructions", "chat-name-new-threads"],
     ["context window indicator", "chat-context-window-indicator"],
     ["app updates", "about-app-update-mode"],
-    ["recover context", "threads-recover-context"],
+    ["recover context", "chat-recover-context"],
     ["device notifications", "crew-device-notifications"],
   ];
   for (const [query, id] of expected) {
     expect(searchSettings(query, false).map((item) => item.id), query).toContain(id);
   }
-  expect(searchSettings("Compact idle threads", false)).toEqual([]);
+  expect(searchSettings("warm next turn", false)).toEqual([]);
+  for (const retired of [
+    "Compact idle threads",
+    "Diff view",
+    "Ignore whitespace changes",
+    "Show answers",
+    "Render maths",
+    "Timestamp format",
+    "Keep checkout and branch visible",
+    "Show skills in the slash menu",
+    "Group threads by project",
+    "Add a preset",
+    "Text generators",
+  ]) {
+    expect(searchSettings(retired, false), retired).toEqual([]);
+  }
 });
 
 it("opens Settings → Crew and auto-expands CrewAdvancedGroup when picking an Advanced Crew setting", async () => {
   const user = userEvent.setup();
   installMockFetch();
   useConnection.setState({ crewPreview: true });
+  await useWorkspace.getState().refreshEngines();
   window.location.hash = "#/settings/general";
   function Harness() {
     const route = useRoute();
@@ -215,13 +239,15 @@ it("opens Settings → Crew and auto-expands CrewAdvancedGroup when picking an A
 });
 
 it.each([
-  ["Poll pull requests", "Poll pull requests in the background · General", "general-poll-pull-requests"],
-  ["Prefer saved logins", "Prefer saved logins · General", "general-prefer-saved-login"],
+  ["Poll pull requests", "Poll pull requests in the background · Git & Pull Requests", "source-control-poll-pull-requests"],
+  ["Prefer saved logins", "Prefer saved logins · Providers & Models", "providers-prefer-saved-login"],
   ["Device notifications", "Device notifications · Crew", "crew-device-notifications"],
+  ["Delete settled worktrees", "Delete settled worktrees · Git & Pull Requests", "source-control-delete-settled-worktrees"],
 ])("search result for %s lands on its row anchor", async (query, linkName, id) => {
   const user = userEvent.setup();
   installMockFetch();
   useConnection.setState({ crewPreview: true });
+  await useWorkspace.getState().refreshEngines();
   window.location.hash = "#/settings/general";
   function Harness() {
     const route = useRoute();
@@ -247,6 +273,7 @@ it("offers agent and bot aliases only while Crew is available", async () => {
   const user = userEvent.setup();
   installMockFetch();
   useConnection.setState({ crewPreview: true });
+  await useWorkspace.getState().refreshEngines();
   window.location.hash = "#/settings/general";
   const view = render(<SettingsPage section="general" onClose={() => undefined} />);
   const search = screen.getByRole("searchbox", { name: "Search settings" });
@@ -322,7 +349,7 @@ it("focuses top-level Contrast and auto-expands Fonts & code size when navigatin
   });
 });
 
-it("auto-expands More chat when navigating from search to Word wrap", async () => {
+it("auto-expands Advanced in Chat & Threads when navigating from search to Recover context automatically", async () => {
   const user = userEvent.setup();
   installMockFetch();
   window.location.hash = "#/settings/general";
@@ -331,10 +358,10 @@ it("auto-expands More chat when navigating from search to Word wrap", async () =
     return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
   }
   render(<Harness />);
-  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Word wrap");
-  await user.click(screen.getByRole("link", { name: "Word wrap · Chat" }));
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Recover context automatically");
+  await user.click(screen.getByRole("link", { name: "Recover context automatically · Chat & Threads" }));
   const row = await waitFor(() => {
-    const element = document.getElementById("chat-word-wrap");
+    const element = document.getElementById("chat-recover-context");
     expect(element).not.toBeNull();
     return element!;
   });
@@ -345,7 +372,7 @@ it("auto-expands More chat when navigating from search to Word wrap", async () =
   });
 });
 
-it("auto-expands Automatic worktree cleanup when navigating from search in All projects scope", async () => {
+it("auto-expands Automatic worktree cleanup and switches to Worktrees tab when navigating from search in All projects scope", async () => {
   const user = userEvent.setup();
   installMockFetch();
   window.location.hash = "#/settings/general";
@@ -355,9 +382,9 @@ it("auto-expands Automatic worktree cleanup when navigating from search in All p
   }
   render(<Harness />);
   await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Automatic worktree cleanup");
-  await user.click(screen.getByRole("link", { name: "Automatic worktree cleanup · Worktrees" }));
+  await user.click(screen.getByRole("link", { name: "Automatic worktree cleanup · Git & Pull Requests" }));
   const target = await waitFor(() => {
-    const element = document.getElementById("worktrees-automatic-cleanup");
+    const element = document.getElementById("source-control-automatic-worktree-cleanup");
     expect(element).not.toBeNull();
     return element!;
   });
@@ -366,6 +393,7 @@ it("auto-expands Automatic worktree cleanup when navigating from search in All p
     expect(advButton).toHaveAttribute("aria-expanded", "true");
     expect(target).toHaveFocus();
   });
+  expect(screen.getByRole("tab", { name: "Worktrees" })).toHaveAttribute("aria-selected", "true");
 });
 
 it("navigates Settings search results with ArrowDown, ArrowUp, and Enter while tracking active highlight", async () => {

@@ -60,7 +60,7 @@ const openSettings = async (page: Page, hash: string) => {
 for (const width of [390, 1360]) {
   test(`eng2-settings: the PR alias preserves scope and focuses a row without changing it at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 });
-    await openSettings(page, "/settings/diffs?project=mock%3Ap-app&checkout=p-app");
+    await openSettings(page, "/settings/source-control?project=mock%3Ap-app&checkout=p-app");
     const nav = page.getByRole("navigation", { name: "Settings sections" });
     const phone = width <= 640;
     if (phone) {
@@ -69,16 +69,16 @@ for (const width of [390, 1360]) {
       await expect(nav).toBeVisible();
     }
     await expect(nav.getByRole("group")).toHaveCount(6);
-    const pages = nav.getByRole("group", { name: "Chat & Code" });
-    await expect(pages.getByRole("link", { name: "Diffs & pull requests" })).toHaveAttribute("aria-current", "page");
-    const row = page.locator("#diffs-open-pull-request-links-here");
+    const pages = nav.getByRole("group", { name: "Projects" });
+    await expect(pages.getByRole("link", { name: "Git & Pull Requests" })).toHaveAttribute("aria-current", "page");
+    const row = page.locator("#source-control-open-pull-request-links-here");
     const selected = row.getByRole("radio", { checked: true });
     const before = await selected.innerText();
     const search = page.getByRole("searchbox", { name: "Search settings" });
     await search.fill("PR");
-    const link = page.getByRole("link", { name: "Open pull request links here · Diffs & pull requests" });
-    await expect(link).toContainText("Chat & Code › Diffs & pull requests");
-    await expect(link).toHaveAttribute("href", "#/settings/diffs/open-pull-request-links-here?project=mock%3Ap-app&checkout=p-app");
+    const link = page.getByRole("link", { name: "Open pull request links here · Git & Pull Requests" });
+    await expect(link).toContainText("Projects › Git & Pull Requests");
+    await expect(link).toHaveAttribute("href", "#/settings/source-control/open-pull-request-links-here?project=mock%3Ap-app&checkout=p-app");
     await expect(link).toBeInViewport({ ratio: 1 });
     // The search menu opens over the page beside the sidebar; the clipped sidebar must not cut it off.
     const menu = page.getByLabel("Search results");
@@ -87,7 +87,7 @@ for (const width of [390, 1360]) {
     expect(menuBox).not.toBeNull();
     expect(menuBox!.x).toBeGreaterThanOrEqual(0);
     expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(width);
-    await search.press("Enter");
+    await link.click();
     await expect(row).toBeFocused();
     await expect(row).toHaveAttribute("data-anchored", "true");
     await expect(selected).toHaveText(before);
@@ -180,7 +180,7 @@ test("the narrow Settings navigation drawer keeps a row's focus ring inside its 
   await page.getByRole("button", { name: "Open Settings navigation" }).click();
   const nav = page.getByRole("navigation", { name: "Settings sections" });
   await expect(nav).toBeVisible();
-  await expect(nav.getByRole("link", { name: "Overview", exact: true })).toBeFocused();
+  await expect(nav.getByRole("link", { name: "General", exact: true })).toBeFocused();
   await page.getByRole("searchbox", { name: "Search settings" }).focus();
   await page.keyboard.press("Tab");
   const measured = () =>

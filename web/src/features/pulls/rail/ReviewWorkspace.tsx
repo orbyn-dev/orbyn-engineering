@@ -25,7 +25,7 @@ export function ReviewWorkspace({ wide, run, signedOut, forge, checking, unfilte
     </PullRepoScope>
   ) : null;
   const notice = signedOut ? (
-    <SignedOut forge={forge} onSignIn={() => navigate({ name: "settings", section: "source-control" })}
+    <SignedOut forge={forge} onSignIn={() => navigate({ name: "settings", section: "source-control", tab: "forges" })}
       onLater={() => window.history.length > 1 ? window.history.back() : navigate({ name: "home" })} />
   ) : loading || checking ? <div className="pulls-rail-empty" role="status">Loading reviews…</div>
     : onRetry ? <div className="pulls-rail-empty" role="status">Reviews unavailable</div>

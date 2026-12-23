@@ -1,4 +1,4 @@
-/** Shared data for Settings → Providers: the shared readiness record (W2's hook), model lists, usage and formatted facts. */
+/** Shared data for Settings → Providers: the shared readiness record (W2's hook), model lists and formatted facts. */
 import { useEffect, useRef, useState } from "react";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
 import { clientPlatform, isMacPlatform } from "../../../../lib/platform";
@@ -42,9 +42,14 @@ export const PRIORITY_PROVIDERS = [
   { id: "opencode", name: "OpenCode", kind: "External server" },
 ] as const;
 
-export const PROVIDER_TABS = ["Runtime", "Connections", "Models", "Behavior", "Config", "Usage"] as const;
+export const PROVIDER_TABS = ["Account & Connection", "Models", "Advanced"] as const;
 export type ProviderTab = (typeof PROVIDER_TABS)[number];
-export const LIMITED_TABS: readonly ProviderTab[] = ["Runtime", "Connections", "Usage"];
+export const LIMITED_TABS: readonly ProviderTab[] = ["Account & Connection", "Advanced"];
+export const TAB_SLUGS: Record<ProviderTab, string> = {
+  "Account & Connection": "account-connection",
+  Models: "models",
+  Advanced: "advanced",
+};
 
 export const STEP_LABELS: Record<ReadinessStep, string> = {
   runtime_installed: "Installed",
@@ -119,16 +124,6 @@ export function relativeFrom(iso: string | null | undefined): string | null {
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes} min ago`;
   return `${Math.floor(minutes / 60)} h ago`;
-}
-
-export function formatTokens(value: number): string {
-  return new Intl.NumberFormat("en-AU").format(value);
-}
-
-const CURRENCY_SYMBOLS: Record<string, string> = { USD: "$", AUD: "A$", EUR: "€", GBP: "£", NZD: "NZ$", CAD: "C$" };
-export function formatMoney(value: number, currency: string | null): string {
-  const symbol = currency ? CURRENCY_SYMBOLS[currency] ?? `${currency} ` : "$";
-  return `${symbol}${value.toFixed(4)}`;
 }
 
 /** The default model and its reasoning default for the index and account rows. */
@@ -206,96 +201,6 @@ export function useReadiness(engine: EngineStatus | null, epoch = 0) {
     error: state.error,
     refresh,
   };
-}
-
-// ---------------------------------------------------------------- usage (existing endpoints; four readings stay separate)
-
-export interface ProviderUsageData {
-  windowLabel: string;
-  deviceName: string | null;
-  scannedAt: string;
-  measuredTokens: number | null;
-  cacheHitPct: number | null;
-  unknownTokens: number;
-  unpricedTokens: number;
-  modelNames: string[];
-  reportedCost: number | null;
-  estimatedCost: number | null;
-  reportedCurrency: string | null;
-  estimatedCurrency: string | null;
-  coverage: string[];
-  limits: { windows: { label: string; used_percent: number; resets_at: string | null }[]; plan: string | null; checkedAt: string; retained: boolean } | null;
-  limitsReason: string | null;
-}
-
-const monthDay = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short" });
-
-export function useProviderUsage(engine: EngineStatus | null, enabled: boolean) {
-  const family = engine ? familyOf(engine) : "";
-  const state = useAsync<ProviderUsageData>(
-    `provider-usage:${engine?.id ?? "none"}:${family}`,
-    async (signal, context) => {
-      if (!engine) throw new Error("No provider selected.");
-      const all = context.force ? await api.refreshUsage(7) : await api.usage(7, signal);
-      const self = all.devices?.find((device) => device.is_self);
-      const report = self && all.selected_device !== self.device_id
-        ? (context.force ? await api.refreshUsage(7, self.device_id) : await api.usage(7, signal, self.device_id))
-        : all;
-      const row = report.engines.find((entry) => entry.engine === engine.id) ?? report.engines.find((entry) => entry.engine === family);
-      let tokenTotal = 0; let input = 0; let cacheRead = 0; let cacheWrite = 0; let unpriced = 0; let unknown = 0;
-      let modelEstimated: number | null = null; let modelEstimatedCurrency: string | null = null;
-      let modelReported: number | null = null; let modelReportedCurrency: string | null = null;
-      for (const model of row?.models ?? []) {
-        input += model.input_tokens;
-        cacheRead += model.cache_read_tokens;
-        cacheWrite += model.cache_write_tokens;
-        tokenTotal += model.input_tokens + model.output_tokens + model.cache_read_tokens + model.cache_write_tokens;
-        unpriced += model.unpriced_tokens;
-        unknown += model.unknown_tokens ?? 0;
-        if (model.estimated_cost !== null && model.estimated_cost !== undefined) {
-          modelEstimated = (modelEstimated ?? 0) + model.estimated_cost;
-          modelEstimatedCurrency = modelEstimatedCurrency ?? model.cost_currency ?? null;
-        }
-        if (model.reported_cost !== undefined && model.reported_cost !== null) {
-          modelReported = (modelReported ?? 0) + model.reported_cost;
-          modelReportedCurrency = modelReportedCurrency ?? model.reported_currency ?? null;
-        }
-      }
-      // The service may aggregate cost on the engine row; when it does not, the model rows are the same evidence.
-      const estimatedCost = row?.estimated_cost ?? modelEstimated;
-      const estimatedCurrency = row?.cost_currency ?? modelEstimatedCurrency;
-      const reportedCost = row?.reported_cost ?? modelReported;
-      const reportedCurrency = row?.reported_currency ?? modelReportedCurrency;
-      const denominator = input + cacheRead + cacheWrite;
-      const limits = await api.limits(context.force, signal).catch(() => null);
-      const own = limits?.engines.find((entry) => entry.engine === engine.id) ?? limits?.engines.find((entry) => entry.engine === family) ?? null;
-      const unavailable = limits?.unavailable.find((entry) => entry.engine === engine.id || entry.engine === family) ?? null;
-      return {
-        windowLabel: row?.days?.length ? `${monthDay(row.days[0]!.date)} – ${monthDay(row.days.at(-1)!.date)}` : "Last 7 days",
-        deviceName: report.devices?.find((device) => device.device_id === report.selected_device)?.device_name ?? null,
-        scannedAt: report.scanned_at,
-        measuredTokens: row && row.models.length > 0 ? tokenTotal : null,
-        cacheHitPct: denominator > 0 ? Math.round((cacheRead / denominator) * 100) : null,
-        unknownTokens: row?.unknown_tokens ?? unknown,
-        unpricedTokens: unpriced,
-        modelNames: (row?.models ?? []).map((model) => model.model ?? "Unknown model"),
-        reportedCost,
-        estimatedCost,
-        reportedCurrency,
-        estimatedCurrency,
-        coverage: row?.coverage ?? [],
-        limits: own ? {
-          windows: own.windows.map((entry) => ({ label: entry.label, used_percent: entry.used_percent, resets_at: entry.resets_at })),
-          plan: own.plan,
-          checkedAt: own.checked_at,
-          retained: own.retained_last_good === true,
-        } : null,
-        limitsReason: unavailable?.reason ?? (limits ? "No limit report for this provider." : "Limits could not be read."),
-      };
-    },
-    { keep: true, enabled: enabled && engine !== null },
-  );
-  return { ...state, refresh: state.reloadNow };
 }
 
 /** Stored secret key names for one named account; values are write-only and never returned. */
@@ -398,7 +303,7 @@ export function displayedActions(record: ReadinessRecord | null, engine: EngineS
   // External providers can pick a path whenever a step fails; a ready provider shows Locate in the Runtime callout.
   if (source === "external" && record.first_failing_step) actions.add("locate_executable");
   const family = engine ? familyOf(engine) : "";
-  if (family === "deepseek" || (!engine?.sign_in_command && !["claude", "codex", "antigravity"].includes(family))) {
+  if (family === "deepseek" || (!engine?.sign_in_command && !["claude", "codex", "antigravity", "cursor"].includes(family))) {
     actions.delete("sign_in");
   }
   return (["sign_in", "refresh_models", "locate_executable", "recheck"] as const).filter((action) => actions.has(action));

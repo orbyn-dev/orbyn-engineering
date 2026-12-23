@@ -28,6 +28,21 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/computer/helper/restart",
+        "restarting the privileged Computer Use helper controls a TCC-owning desktop process",
+    ),
+    (
+        "POST",
+        "/api/computer/permissions/open",
+        "opening OS privacy settings panes is an interactive desktop action for the person",
+    ),
+    (
+        "POST",
+        "/api/diagnostics/storage-hygiene/prune",
+        "prunes old tool-call payloads from the local database behind local_only",
+    ),
+    (
+        "POST",
         "/api/keybindings/reset",
         "the person resets one of their own keybindings to its built-in default",
     ),

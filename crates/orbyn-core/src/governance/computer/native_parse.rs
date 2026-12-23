@@ -11,19 +11,39 @@ use serde_json::{Value, json};
 
 use crate::error::{CoreError, Result};
 
+pub fn plain_permission_status(
+    accessibility: bool,
+    screen_recording: bool,
+    microphone: bool,
+    detail: Option<String>,
+) -> SystemPermissionStatus {
+    SystemPermissionStatus {
+        accessibility,
+        screen_recording,
+        microphone,
+        platform: std::env::consts::OS.to_owned(),
+        detail,
+        helper_running: None,
+        helper_bundle_id: None,
+        helper_bundle_path: None,
+        helper_installed: None,
+        ad_hoc_signed: None,
+        screen_recording_requires_relaunch: None,
+    }
+}
+
 pub fn permissions_to_contract(diag: &PermissionDiagnostics) -> SystemPermissionStatus {
     let detail = if diag.notes.is_empty() {
         None
     } else {
         Some(diag.notes.join("; "))
     };
-    SystemPermissionStatus {
-        accessibility: diag.accessibility == PermissionStatus::Granted,
-        screen_recording: diag.screen_recording == PermissionStatus::Granted,
-        microphone: false,
-        platform: std::env::consts::OS.to_owned(),
+    plain_permission_status(
+        diag.accessibility == PermissionStatus::Granted,
+        diag.screen_recording == PermissionStatus::Granted,
+        false,
         detail,
-    }
+    )
 }
 
 pub fn app_to_json(app: &NativeApp) -> Value {

@@ -8,16 +8,16 @@ import { navigate, useRoute, type SettingsSection } from "../../../product/state
 
 // Device and global-only pages deliberately edit this client's/environment's defaults and ignore project selection.
 export const DEVICE_SETTINGS_SECTIONS: ReadonlySet<SettingsSection> = new Set([
-  "general", "account", "appearance", "chat", "keybindings",
+  "general", "account", "appearance", "keybindings",
   "crew", "secrets", "maintenance", "about",
 ]);
 
 /** Pages that show the scope line under the title (Applying settings for a project on a device). */
 export const SCOPE_LINE_SECTIONS: ReadonlySet<SettingsSection> = new Set([
-  "diffs", "providers", "threads", "worktrees", "projects", "source-control",
+  "providers", "chat", "projects", "source-control",
 ]);
 /** Pages that hold project-scoped keys; a row shows where its value comes from only when the service scopes its key per project. */
-export const INHERITANCE_SECTIONS: ReadonlySet<SettingsSection> = new Set(["diffs", "providers", "threads", "worktrees", "projects", "source-control"]);
+export const INHERITANCE_SECTIONS: ReadonlySet<SettingsSection> = new Set(["providers", "chat", "projects", "source-control"]);
 
 export interface SettingsScopeContextValue {
   inheritance: boolean;
@@ -57,9 +57,10 @@ export function SettingsScopeProvider({ section, children }: { section: Settings
   // Never expose the preceding selection while its replacement request starts.
   const current = active && result.data?.key === key;
   const row = route.name === "settings" && route.section === section ? route.row : undefined;
+  const tab = route.name === "settings" && route.section === section ? route.tab : undefined;
   const select = useCallback((next: ProjectSettingsSelection | undefined) => {
-    navigate({ name: "settings", section, row, selection: next, machine: undefined });
-  }, [section, row]);
+    navigate({ name: "settings", section, row, ...(tab ? { tab } : {}), selection: next, machine: undefined });
+  }, [section, row, tab]);
   const { reload: reloadScope } = result;
   const reload = useCallback(() => {
     if (active) void reloadScope();

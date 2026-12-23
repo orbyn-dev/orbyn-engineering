@@ -56,7 +56,6 @@ export const preferenceCatalog: Record<string, JsonValue> = {
   review_guide_instructions: "",
   review_guide_model: "",
   pull_request_merge_method: "",
-  idle_compaction: "never",
   snooze_limited_threads: false,
   auto_resume_limited_threads: false,
   background_activity_profile: "balanced",

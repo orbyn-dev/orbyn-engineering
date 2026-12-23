@@ -402,4 +402,109 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
       expect(within(providersGroup).getByRole("button", { name: label })).toBeEnabled();
     }
   });
+
+  it("unifies Direct harness connections and ACP registry management inside Add provider, preserves search state, and pops focus stack cleanly", async () => {
+    const user = userEvent.setup();
+    const claude = makeEngine({ id: "claude", name: "Claude Code" });
+    mock.setEngines([claude]);
+    useWorkspace.setState({ engines: { data: [claude], error: null, loading: false } });
+
+    render(<ProvidersSection />);
+    await screen.findByRole("table", { name: "Providers" });
+    expect(screen.queryByText("Direct harness connections")).toBeNull();
+    expect(screen.queryByText(/Custom endpoints/)).toBeNull();
+
+    const addTrigger = screen.getByRole("button", { name: "Add provider" });
+    addTrigger.focus();
+    await user.click(addTrigger);
+    expect(await screen.findByRole("heading", { name: "Direct harness connections" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add connection" })).toBeVisible();
+
+    const search = screen.getByRole("textbox", { name: "Search providers" });
+    await user.type(search, "gemini");
+    const manageBtn = await screen.findByRole("button", { name: "Manage registry…" });
+    expect(manageBtn.closest("[role=cell]")).not.toBeNull();
+    manageBtn.focus();
+    await user.click(manageBtn);
+
+    expect(await screen.findByRole("heading", { name: "ACP registry" })).toBeVisible();
+    const backToAdd = screen.getByRole("button", { name: "Add provider" });
+    await user.click(backToAdd);
+
+    expect(await screen.findByRole("heading", { name: "Add provider" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Search providers" })).toHaveValue("gemini");
+    expect(screen.getByRole("button", { name: "Manage registry…" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Providers" }));
+    await screen.findByRole("table", { name: "Providers" });
+    expect(screen.getByRole("button", { name: "Add provider" })).toHaveFocus();
+  });
+
+  it("shows Custom endpoints disclosure, surfaces load errors with Retry, restores focus on last delete, and filters actual profiles in Add provider search", async () => {
+    const user = userEvent.setup();
+    const claude = makeEngine({ id: "claude", name: "Claude Code" });
+    mock.setEngines([claude]);
+    useWorkspace.setState({ engines: { data: [claude], error: null, loading: false } });
+    const baseProfile = {
+      protocol: "open_ai_chat_completions", url_mode: "base_url", is_local_loopback: true, explicit_local_trust: true,
+      auth_mode: "none_local_trusted", credential_ref: null, credential_revoked: false, extra_headers: {},
+      verification: "text_verified", tools_permitted: false, revision: 1,
+      capabilities: { declared_tools: true, observed_tools: null, declared_streaming: true, observed_streaming: true, max_context_tokens: null, version: 1 },
+      endpoint_capabilities: { streaming: "verified", tools: "unverified", model_listing: "unsupported" },
+    };
+    let profiles = [
+      { ...baseProfile, profile_id: "local-ollama", name: "Local Ollama", endpoint_url: "http://127.0.0.1:11434/v1", normalized_route: "http://127.0.0.1:11434/v1/chat/completions", model_id: "qwen2.5-coder:7b", allowed_models: ["qwen2.5-coder:7b"] },
+      { ...baseProfile, profile_id: "work-gateway", name: "Work Gateway", endpoint_url: "https://gw.example.com/v1", normalized_route: "https://gw.example.com/v1/chat/completions", model_id: "gpt-4.1", allowed_models: ["gpt-4.1"] },
+    ];
+    let failFirstLoad = true;
+    const base = fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/harness/profiles")) {
+          if (failFirstLoad) {
+            failFirstLoad = false;
+            return new Response(JSON.stringify({ code: "unavailable", message: "Harness store offline" }), { status: 500, headers: { "Content-Type": "application/json" } });
+          }
+          return new Response(JSON.stringify({ profiles }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        if (init?.method === "DELETE" && url.includes("/api/harness/profiles/")) {
+          profiles = profiles.filter((p) => !url.endsWith(`/${p.profile_id}`));
+          return new Response(null, { status: 204 });
+        }
+        return base(input, init);
+      }),
+    );
+
+    render(<ProvidersSection />);
+    expect(await screen.findByText(/Couldn’t load custom endpoints\./)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    const summary = await screen.findByText("Custom endpoints (2)");
+    expect(summary).toBeVisible();
+
+    // Open Add provider and verify actual profile search filters by model/port ("qwen" / "11434").
+    await user.click(screen.getByRole("button", { name: "Add provider" }));
+    expect(await screen.findByRole("listitem", { name: "Harness profile Local Ollama" })).toBeVisible();
+    const search = screen.getByRole("textbox", { name: "Search providers" });
+    await user.type(search, "qwen");
+    expect(screen.getByRole("listitem", { name: "Harness profile Local Ollama" })).toBeVisible();
+    expect(screen.queryByRole("listitem", { name: "Harness profile Work Gateway" })).toBeNull();
+    await user.clear(search);
+    await user.type(search, "11434");
+    expect(screen.getByRole("listitem", { name: "Harness profile Local Ollama" })).toBeVisible();
+    expect(screen.queryByRole("listitem", { name: "Harness profile Work Gateway" })).toBeNull();
+
+    // Return to Providers, delete both profiles inside the disclosure, and verify focus returns to Add provider.
+    await user.click(screen.getByRole("button", { name: "Providers" }));
+    await user.click(await screen.findByText("Custom endpoints (2)"));
+    const firstCard = await screen.findByRole("listitem", { name: "Harness profile Local Ollama" });
+    await user.click(within(firstCard).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.getByText("Custom endpoints (1)")).toBeVisible());
+    const lastCard = screen.getByRole("listitem", { name: "Harness profile Work Gateway" });
+    await user.click(within(lastCard).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByText(/Custom endpoints/)).toBeNull());
+    expect(screen.getByRole("button", { name: "Add provider" })).toHaveFocus();
+  });
 });

@@ -1,6 +1,6 @@
 import {
-  Archive, Bot, Brain, ChartColumn, CircleUserRound, Clock, Cpu, Folder, FolderTree, GitBranch,
-  GitPullRequest, Info, Keyboard, List, MessageSquare, Palette, Puzzle, Shield, SlidersHorizontal, Sparkles, Wrench, type LucideIcon,
+  Archive, Bot, Brain, ChartColumn, CircleUserRound, Clock, Cpu, Folder, GitBranch,
+  Info, Keyboard, MessageSquare, Palette, Puzzle, Shield, SlidersHorizontal, Sparkles, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { SettingsSection } from "../../../product/state/route";
 
@@ -9,7 +9,7 @@ type Group = { label: string; icon: LucideIcon; sections: SettingsSection[] };
 /** The three clusters in order, each with its pages in order. */
 export const groups: Group[] = [
   { label: "Preferences", icon: SlidersHorizontal, sections: ["general", "appearance", "keybindings"] },
-  { label: "Workspace & AI", icon: Folder, sections: ["chat", "threads", "providers", "projects", "source-control", "diffs", "worktrees", "crew"] },
+  { label: "Workspace & AI", icon: Folder, sections: ["chat", "providers", "projects", "source-control", "crew"] },
   { label: "Privacy & System", icon: Shield, sections: ["secrets", "account", "maintenance", "about"] },
 ];
 
@@ -30,11 +30,8 @@ export const sectionIcons: Record<SettingsSection, LucideIcon> = {
   keybindings: Keyboard,
   about: Info,
   chat: MessageSquare,
-  threads: List,
-  diffs: GitPullRequest,
   projects: Folder,
   "source-control": GitBranch,
-  worktrees: FolderTree,
   crew: Bot,
   providers: Cpu,
   secrets: Shield,

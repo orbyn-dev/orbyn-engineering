@@ -13,6 +13,7 @@ import { AntigravityCard } from "../../antigravity/AntigravityCard";
 import { ClaudeRouterTokenRow } from "../../claude/ClaudeRouterTokenRow";
 import { ClaudeSignInPanel } from "../../claude/ClaudeSignInPanel";
 import { CodexCard } from "../../codex/CodexCard";
+import { CursorCard } from "../../cursor/CursorCard";
 import { KeyStorageRow, type KeyStorageState } from "../../../engineHost/KeyStorage";
 import { useKeyStorage } from "../../../../enginehost";
 import { useProvidersInUse } from "../../ProviderTable";
@@ -105,7 +106,7 @@ function EndpointBinding({ endpointKey, binding, loading, error, covers, onEdit,
       <p>
         {error
           ? `The endpoint binding could not be read: ${error}`
-          : `${saved.join(", ")} is stored for this account but is not bound to ${host || "the current endpoint"} (bound: ${boundHost}). The service withholds it and refuses a connection test until every saved credential is rebound explicitly.`}
+          : `${saved.join(", ")} is stored for this account but is not bound to ${host || "the current endpoint"} (bound: ${boundHost}), so Orbyn withholds it until you rebind.`}
       </p>
     </Callout>
   );
@@ -322,12 +323,14 @@ function hasSignInBody(engine: EngineStatus, hasDeepSeekKeyStorage: boolean): bo
     || family === "claude"
     || family === "codex"
     || family === "antigravity"
+    || family === "cursor"
     || (family === "deepseek" && hasDeepSeekKeyStorage)
     || needsDeepSeekKey(engine);
 }
 
-function SignInSection({ engine, hasDeepSeekKeyStorage, keyStorage, onRecheck, focusToken, focusRef }: {
+function SignInSection({ engine, store, hasDeepSeekKeyStorage, keyStorage, onRecheck, focusToken, focusRef }: {
   engine: EngineStatus;
+  store: InstanceStore;
   hasDeepSeekKeyStorage: boolean;
   keyStorage: KeyStorageState;
   onRecheck(): void;
@@ -340,11 +343,11 @@ function SignInSection({ engine, hasDeepSeekKeyStorage, keyStorage, onRecheck, f
     const root = focusRef.current;
     if (!root) return;
     root.scrollIntoView?.({ block: "nearest" });
-    root.querySelector<HTMLElement>("button, input, select, a[href], [tabindex]")?.focus();
+    (root.querySelector<HTMLElement>("button, input, select, a[href], [tabindex]") ?? root).focus();
   }, [focusToken, focusRef]);
   const showSignInCommand = showsSignInCommand(engine);
   return (
-    <div ref={focusRef} id="pw-sign-in" className="pw-signin" data-pw-signin>
+    <div ref={focusRef} id="pw-sign-in" tabIndex={-1} className="pw-signin" data-pw-signin>
       {!needsDeepSeekKey(engine) ? (
         <h3 className="pw-h">{family === "deepseek" ? "API key settings" : "Sign in and connection"}</h3>
       ) : null}
@@ -362,6 +365,8 @@ function SignInSection({ engine, hasDeepSeekKeyStorage, keyStorage, onRecheck, f
         <CodexCard engine={engine} onChanged={onRecheck} />
       ) : family === "antigravity" ? (
         <AntigravityCard instanceId={engine.instance_of ? engine.id : undefined} onRefresh={onRecheck} />
+      ) : family === "cursor" ? (
+        <CursorCard engine={engine} store={store} />
       ) : family === "deepseek" ? (
         <>
           {needsDeepSeekKey(engine) ? (
@@ -418,17 +423,14 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
       {limited ? (
         <Callout title="This adapter declares no login">
           <p>
-            This adapter reports no authentication state and no native login, so Orbyn shows no Sign in action and no native-login
-            methods. Named accounts added for it stay listed here with their endpoint and credential; Locate executable and Recheck
-            remain in the Runtime area because the adapter is external.
+            This adapter declares no login, so sign-in controls are hidden; use Advanced for Locate executable and Recheck.
           </p>
         </Callout>
       ) : null}
       {!limited && (instances.length > 0 || family === "opencode") ? (
         <Callout title="Accounts are separate choices">
           <p>
-            The same model ID on two accounts can expose different variants, controls and prices. Orbyn keys capabilities by
-            account, backend, endpoint, model and configuration generation; switching accounts never copies a default, variant or price.
+            Each account keeps its own models, variants, and defaults—switching accounts never copies settings across them.
           </p>
         </Callout>
       ) : null}
@@ -452,6 +454,7 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
           {hasSignIn ? (
             <SignInSection
               engine={engine}
+              store={store}
               hasDeepSeekKeyStorage={hasDeepSeekKeyStorage}
               keyStorage={keyStorage}
               onRecheck={onRecheck}
@@ -459,13 +462,14 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
               focusRef={signInRef}
             />
           ) : null}
-          {family === "deepseek" ? null : <KeyStorageRow engineId={engine.id} onChanged={onRecheck} storage={keyStorage} />}
+          {family === "deepseek" || family === "codex" || family === "antigravity" ? null : (
+            <KeyStorageRow engineId={engine.id} onChanged={onRecheck} storage={keyStorage} />
+          )}
           {methods.length > 0 ? (
             <>
               <h3 className="pw-h">Add an account</h3>
               <p className="pw-muted">
-                Choose how the account authenticates. Orbyn stores credentials in the approved secret store or uses the provider’s
-                own login; public settings never contain the secret. A named account keeps its own endpoint, secret keys and project scope.
+                Credentials stay in your secret store or provider login, and each named account keeps its own endpoint and scope.
               </p>
               <div className="pw-controls">
                 {methods.map((method) => (

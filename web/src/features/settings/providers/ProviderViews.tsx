@@ -12,10 +12,20 @@ import { Empty, Loading } from "../../../product/ui/states";
 import { folderName, historyKey, SessionPickTable } from "../../../product/ui/SessionPickTable";
 
 
-export function BackBar({ title, onBack, children }: { title: string; onBack(): void; children?: React.ReactNode }) {
+export function BackBar({
+  title,
+  onBack,
+  backLabel = "Providers",
+  children,
+}: {
+  title: string;
+  onBack(): void;
+  backLabel?: string;
+  children?: React.ReactNode;
+}) {
   return (
     <div className="set-back">
-      <NativeButton size="sm" variant="ghost" icon={<ChevronLeft size={13} strokeWidth={1.5} aria-hidden />} onClick={onBack}>Providers</NativeButton>
+      <NativeButton size="sm" variant="ghost" icon={<ChevronLeft size={13} strokeWidth={1.5} aria-hidden />} onClick={onBack}>{backLabel}</NativeButton>
       <h2 className="set-back-title" tabIndex={-1}>{title}</h2>
       {children ? <span className="set-back-end">{children}</span> : null}
     </div>

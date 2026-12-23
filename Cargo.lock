@@ -2649,6 +2649,7 @@ dependencies = [
  "notify",
  "orbyn-code-sandbox",
  "orbyn-computer",
+ "orbyn-computer-helper",
  "orbyn-contracts 0.1.0",
  "orbyn-core",
  "orbyn-crew",

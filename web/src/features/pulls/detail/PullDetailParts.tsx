@@ -217,7 +217,7 @@ export function pullDetailError({
           </h1>,
         )}
         {signedOut ? (
-          <SignedOutBlock forge={forgeLabel} number={number} onSignIn={() => navigate({ name: "settings", section: "source-control" })} onLater={() => (window.history.length > 1 ? window.history.back() : navigate({ name: "pulls" }))} />
+          <SignedOutBlock forge={forgeLabel} number={number} onSignIn={() => navigate({ name: "settings", section: "source-control", tab: "forges" })} onLater={() => (window.history.length > 1 ? window.history.back() : navigate({ name: "pulls" }))} />
         ) : (
           <UnreachableBlock onRetry={onRetry} />
         )}

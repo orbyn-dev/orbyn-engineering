@@ -16,17 +16,16 @@ test.beforeEach(({ page }) => page.setViewportSize({ width: 1400, height: 900 })
 const settings = (page: Page) => page.getByRole("region", { name: "Settings" });
 const nav = (page: Page) => settings(page).getByRole("navigation", { name: "Settings sections" });
 
-test("six settings group headings list all 19 enabled pages and every address opens its page", async ({ page }) => {
+test("three settings clusters list all 11 enabled pages and every address opens its page", async ({ page }) => {
   test.setTimeout(150_000);
   await page.goto(`${service.page}#/settings/general`);
   await expect(nav(page)).toBeVisible({ timeout: 30_000 });
-  for (const group of ["General", "Chat & Code", "Projects", "Crew & automation", "Connections & access", "Account & usage"]) {
+  for (const group of ["Preferences", "Workspace & AI", "Privacy & System"]) {
     await expect(nav(page).getByRole("group", { name: group, exact: true })).toBeVisible();
   }
   const hrefs = await nav(page).locator('a[href^="#/settings/"]').evaluateAll((items) => items.map((item) => item.getAttribute("href")!));
-  expect(hrefs).toHaveLength(19);
-  expect(new Set(hrefs).size).toBe(19);
-  expect(hrefs.some((href) => href.endsWith("/connections"))).toBe(true);
+  expect(hrefs).toHaveLength(11);
+  expect(new Set(hrefs).size).toBe(11);
   expect(hrefs.some((href) => href.endsWith("/crew"))).toBe(true);
   expect(hrefs.some((href) => href.endsWith("/account"))).toBe(false);
   for (const href of hrefs) {

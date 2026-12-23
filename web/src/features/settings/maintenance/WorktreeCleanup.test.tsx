@@ -15,9 +15,9 @@ let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
   // One project's checkout is selected, as on a project's page in Settings.
-  window.location.hash = "#/settings/worktrees?project=mock%3Ap-app&checkout=p-app";
+  window.location.hash = "#/settings/source-control?tab=worktrees&project=mock%3Ap-app&checkout=p-app";
 });
-const page = () => <SettingsScopeProvider section="worktrees"><WorktreeCleanup /></SettingsScopeProvider>;
+const page = () => <SettingsScopeProvider section="source-control"><WorktreeCleanup /></SettingsScopeProvider>;
 
 const saves = () => wireWrites().filter((call) => call.method === "PUT" && call.path === "/api/settings/preferences");
 /** Whether a save of this edit reached the service. */
@@ -182,11 +182,14 @@ it("hides the rules under Off and saves Inherit as inherit", async () => {
   expect(await screen.findByText("from Test computer")).toBeVisible();
 });
 
-it("gives each project in All projects its own Off, Custom or Inherit and its own rules", async () => {
-  window.location.hash = "#/settings/worktrees";
+it("gives each project in All projects its own Off, Custom or Inherit and lets users edit the global default directly", async () => {
+  window.location.hash = "#/settings/source-control?tab=worktrees";
   seedPreference(mock, "worktree_cleanup", { mode: "custom", rules: { settled_after_days: 14 } });
   const user = userEvent.setup();
   render(page());
+  const defaultSelect = await ready(`${MODE} default (Test computer)`);
+  expect(defaultSelect).toHaveTextContent("Custom");
+  expect(screen.getByRole("spinbutton", { name: "Settled for Test computer: days" })).toHaveValue(14);
   const table = await screen.findByRole("table", { name: "Automatic worktree cleanup by project" });
   const selects = within(table).getAllByRole("button").filter((select) => select.getAttribute("aria-label")?.startsWith(`${MODE} for `));
   expect(selects.length).toBeGreaterThan(1);
@@ -197,7 +200,9 @@ it("gives each project in All projects its own Off, Custom or Inherit and its ow
   await waitFor(() => sent({ mode: "custom", rules: { settled_after_days: 14, merged_after_days: null, unchanged_after_days: null } }));
   const project = first.getAttribute("aria-label")!.slice(`${MODE} for `.length);
   expect(await screen.findByRole("button", { name: `Merged for ${project}` })).toHaveTextContent("Off");
-  expect(screen.getAllByRole("button", { name: /^Merged for / })).toHaveLength(1);
+  expect(within(table).getAllByRole("button", { name: /^Merged for / })).toHaveLength(1);
+  await pickOption(user, await ready(`${MODE} default (Test computer)`), "Off");
+  await waitFor(() => sent({ mode: "off" }));
 });
 
 /** What each save sent: the checkout or group it was scoped to, and its edit. */
@@ -212,7 +217,7 @@ const checkoutSelection = (id: string) => ({ kind: "checkout", group_key: GROUP,
 
 it("writes each checkout's own rules when a Mixed group moves to Custom, never an empty rule set", async () => {
   mock.groupProjects(["p-app", "p-site"]);
-  window.location.hash = `#/settings/worktrees?project=${encodeURIComponent(GROUP)}`;
+  window.location.hash = `#/settings/source-control?tab=worktrees&project=${encodeURIComponent(GROUP)}`;
   // A is Off but keeps a zero-day Merged rule; B is Custom with Settled 14.
   ownOf("p-app", { mode: "off", rules: { merged_after_days: 0 } });
   ownOf("p-site", { mode: "custom", rules: { settled_after_days: 14 } });
@@ -229,7 +234,7 @@ it("writes each checkout's own rules when a Mixed group moves to Custom, never a
 });
 
 it("reads every checkout of a group in All projects: Mixed when they differ, then writes each one's own rules", async () => {
-  window.location.hash = "#/settings/worktrees";
+  window.location.hash = "#/settings/source-control?tab=worktrees";
   mock.groupProjects(["p-app", "p-site"]);
   ownOf("p-app", { mode: "off" });
   ownOf("p-site", { mode: "custom", rules: { settled_after_days: 14 } });
@@ -274,7 +279,7 @@ it("saves against the revision the page rendered, so a change made elsewhere mea
 
 it("sends no later checkout once one changed elsewhere, and keeps the steps already written", async () => {
   mock.groupProjects(["p-app", "p-site"]);
-  window.location.hash = `#/settings/worktrees?project=${encodeURIComponent(GROUP)}`;
+  window.location.hash = `#/settings/source-control?tab=worktrees&project=${encodeURIComponent(GROUP)}`;
   ownOf("p-app", { mode: "off" });
   ownOf("p-site", { mode: "custom", rules: { settled_after_days: 14 } });
   const user = userEvent.setup();
@@ -293,7 +298,7 @@ it("sends no later checkout once one changed elsewhere, and keeps the steps alre
 it("sends nothing when the older global age an Inherit checkout shows changed elsewhere before Mixed moves to Custom", async () => {
   seedPreference(mock, "storage_cleanup", { worktree_settled_after_days: 14 });
   mock.groupProjects(["p-app", "p-site"]);
-  window.location.hash = `#/settings/worktrees?project=${encodeURIComponent(GROUP)}`;
+  window.location.hash = `#/settings/source-control?tab=worktrees&project=${encodeURIComponent(GROUP)}`;
   ownOf("p-site", { mode: "custom", rules: { settled_after_days: 5 } });
   const user = userEvent.setup();
   render(page());
@@ -308,7 +313,7 @@ it("sends nothing when the older global age an Inherit checkout shows changed el
 it("still writes Mixed to Custom when the older global age is unchanged", async () => {
   seedPreference(mock, "storage_cleanup", { worktree_settled_after_days: 14 });
   mock.groupProjects(["p-app", "p-site"]);
-  window.location.hash = `#/settings/worktrees?project=${encodeURIComponent(GROUP)}`;
+  window.location.hash = `#/settings/source-control?tab=worktrees&project=${encodeURIComponent(GROUP)}`;
   ownOf("p-site", { mode: "custom", rules: { settled_after_days: 5 } });
   const user = userEvent.setup();
   render(page());
@@ -332,7 +337,7 @@ it("sends nothing when the older global age changed elsewhere before an Inherit 
 
 it("sends nothing when the first checkout changed elsewhere", async () => {
   mock.groupProjects(["p-app", "p-site"]);
-  window.location.hash = `#/settings/worktrees?project=${encodeURIComponent(GROUP)}`;
+  window.location.hash = `#/settings/source-control?tab=worktrees&project=${encodeURIComponent(GROUP)}`;
   ownOf("p-app", { mode: "off" });
   ownOf("p-site", { mode: "custom", rules: { settled_after_days: 14 } });
   const user = userEvent.setup();
@@ -345,7 +350,7 @@ it("sends nothing when the first checkout changed elsewhere", async () => {
 });
 
 it("in All projects, writes a group only while it still reads as rendered", async () => {
-  window.location.hash = "#/settings/worktrees";
+  window.location.hash = "#/settings/source-control?tab=worktrees";
   mock.groupProjects(["p-app", "p-site"]);
   ownOf("p-app", { mode: "off" });
   ownOf("p-site", { mode: "custom", rules: { settled_after_days: 14 } });

@@ -302,7 +302,7 @@ test("another thread's finish reaches you as a toast, a sound and a system alert
   });
   await page.goto(`${service.page}#/settings/general`);
   await page.getByRole("radiogroup", { name: "Thread notifications" }).getByRole("radio", { name: "Both" }).click();
-  await page.getByRole("switch", { name: "In-app notifications" }).check();
+  await page.getByRole("switch", { name: "In-app toasts" }).check();
   const other = await service.api<{ id: string }>("POST", "/api/threads", {
     project_id: projectId,
     engine: "codex",

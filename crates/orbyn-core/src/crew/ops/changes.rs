@@ -18,6 +18,7 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/settings/engine-tiers/save"),
     ("POST", "/api/crew/capacity/settings"),
     ("POST", "/api/crew/capacity/tasks/{id}"),
+    ("POST", "/api/crew/projects/{id}/window-capacity/pause"),
     ("POST", "/api/crew/flow/tasks/{id}/lanes"),
     ("POST", "/api/crew/flow/tasks/{id}/lanes/cancel"),
     ("POST", "/api/crew/oracle/settings"),
@@ -221,6 +222,19 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/bind"),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/import"),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/cancel"),
+    ("POST", "/api/crew/projects/{id}/rule-proposals"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/approve",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/reject",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/disable",
+    ),
     ("POST", "/api/crew/projects/{id}/workspaces/grants"),
     (
         "DELETE",
@@ -299,6 +313,8 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/capacity"),
     ("GET", "/api/crew/capacity/coverage"),
     ("GET", "/api/crew/capacity/coverage/area"),
+    ("GET", "/api/crew/projects/{id}/window-capacity"),
+    ("GET", "/api/crew/platform-qualification"),
     ("GET", "/api/crew/preview"),
     ("GET", "/api/crew/autopilot"),
     ("GET", "/api/crew/autopilot/guards"),
@@ -396,6 +412,7 @@ pub const READS: &[(&str, &str)] = &[
     ),
     ("GET", "/api/crew/projects/{id}/reality"),
     ("GET", "/api/crew/projects/{id}/reality/{run_id}"),
+    ("GET", "/api/crew/projects/{id}/rule-proposals"),
     ("GET", "/api/crew/projects/{id}/workspaces"),
     ("GET", "/api/crew/projects/{id}/workflows"),
     ("GET", "/api/crew/projects/{id}/workflow-changes/snapshot"),
@@ -510,6 +527,7 @@ mod tests {
         for path in [
             "/api/crew/capacity/settings",
             "/api/crew/capacity/tasks/t-1",
+            "/api/crew/projects/p-1/window-capacity/pause",
         ] {
             assert!(changes_crew_state(path), "{path}");
             assert!(
@@ -521,6 +539,8 @@ mod tests {
             "/api/crew/capacity",
             "/api/crew/capacity/coverage",
             "/api/crew/capacity/coverage/area",
+            "/api/crew/projects/p-1/window-capacity",
+            "/api/crew/platform-qualification",
         ] {
             assert!(!changes_crew_state(path), "{path}");
         }

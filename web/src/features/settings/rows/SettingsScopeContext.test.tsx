@@ -25,7 +25,7 @@ function Probe() {
   const context = useSettingsScope();
   return <><ScopeSentence /><output data-testid="query">{JSON.stringify(context?.query)}</output>
     <button onClick={() => navigate({ name: "settings", section: "appearance" })}>Appearance</button>
-    <button onClick={() => navigate({ name: "settings", section: "worktrees" })}>Worktrees</button>
+    <button onClick={() => navigate({ name: "settings", section: "source-control", tab: "worktrees" })}>Worktrees</button>
     <button onClick={() => context?.select({ kind: "checkout", group_key: APP_GROUP, project_id: "p-app-fix" })}>Open physical checkout</button>
     <button>After scope</button></>;
 }
@@ -48,7 +48,7 @@ function GlobalProbe() {
 }
 
 it("s-x-scope: selects a logical project and physical checkout, retaining IDs across device pages", async () => {
-  mock.reset("settings-checkouts"); window.location.hash = "#/settings/worktrees";
+  mock.reset("settings-checkouts"); window.location.hash = "#/settings/source-control?tab=worktrees";
   const user = userEvent.setup(); render(<Harness />);
   expect(screen.queryByRole("button", { name: "Device scope" })).toBeNull();
   await user.click(await screen.findByRole("button", { name: "Project scope: All projects" }));
@@ -65,7 +65,7 @@ it("s-x-scope: selects a logical project and physical checkout, retaining IDs ac
 });
 
 it("keeps stale scope unavailable and lets the user explicitly recover", async () => {
-  window.location.hash = "#/settings/worktrees?project=removed";
+  window.location.hash = "#/settings/source-control?tab=worktrees&project=removed";
   const user = userEvent.setup(); render(<Harness />);
   await user.click(await screen.findByRole("button", { name: "Project scope: Unavailable project" }));
   expect(screen.getByText(/This selection is no longer available/)).toBeVisible();
@@ -77,7 +77,7 @@ it("keeps stale scope unavailable and lets the user explicitly recover", async (
 
 it("uses the ordinary menu for exactly six projects", async () => {
   addProjects(6);
-  window.location.hash = "#/settings/worktrees";
+  window.location.hash = "#/settings/source-control";
   const user = userEvent.setup(); render(<Harness />);
   await user.click(await screen.findByRole("button", { name: "Project scope: All projects" }));
   expect(screen.getAllByRole("menuitemradio")).toHaveLength(7);
@@ -86,7 +86,7 @@ it("uses the ordinary menu for exactly six projects", async () => {
 
 it("uses a searchable picker only above six projects and Tab advances without a focus reset", async () => {
   addProjects(7);
-  window.location.hash = "#/settings/worktrees";
+  window.location.hash = "#/settings/source-control";
   const user = userEvent.setup(); render(<Harness />);
   await user.click(await screen.findByRole("button", { name: "Project scope: All projects" }));
   const search = screen.getByRole("combobox", { name: "Search projects" });
@@ -102,7 +102,7 @@ it("uses a searchable picker only above six projects and Tab advances without a 
 
 it("keeps a failed catalog blocked and exposes retry", async () => {
   mock.fail("/api/settings/project-scopes", 1, 503, "unavailable", "The service is unavailable.");
-  window.location.hash = "#/settings/worktrees?project=mock:p-app";
+  window.location.hash = "#/settings/source-control?project=mock:p-app";
   const user = userEvent.setup(); render(<Harness />);
   expect(await screen.findByRole("alert")).toHaveTextContent("The service is unavailable.");
   expect(screen.getByRole("button", { name: "Project scope: Unavailable project" })).toBeDisabled();
@@ -111,7 +111,7 @@ it("keeps a failed catalog blocked and exposes retry", async () => {
 });
 
 it("does not expose a former catalog while a new selection is loading", async () => {
-  window.location.hash = "#/settings/worktrees?project=mock:p-app";
+  window.location.hash = "#/settings/source-control?project=mock:p-app";
   const user = userEvent.setup(); render(<Harness />);
   await screen.findByRole("button", { name: "Project scope: orbyn-engineering-app" });
   // The network holds the next catalog back until the test lets it through.
@@ -130,7 +130,7 @@ it("does not expose a former catalog while a new selection is loading", async ()
 });
 
 it("keeps an unsupported machine unavailable until an explicit local selection", async () => {
-  window.location.hash = "#/settings/worktrees/branch-prefix?machine=missing&project=mock:p-app";
+  window.location.hash = "#/settings/source-control/branch-prefix?tab=worktrees&machine=missing&project=mock:p-app";
   const user = userEvent.setup(); render(<Harness />);
   await user.click(await screen.findByRole("button", { name: "Project scope: Choose a local project" }));
   expect(screen.getByText(/The linked device is unavailable/)).toBeVisible();
@@ -139,11 +139,11 @@ it("keeps an unsupported machine unavailable until an explicit local selection",
   await user.click(screen.getByRole("menuitemradio", { name: "orbyn-engineering-app" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Project scope: orbyn-engineering-app" })).toBeEnabled());
   expect(window.location.hash).not.toContain("machine=");
-  expect(window.location.hash).toContain("#/settings/worktrees/branch-prefix?project=");
+  expect(window.location.hash).toContain("#/settings/source-control/branch-prefix?tab=worktrees&project=");
 });
 
 it("names a physical checkout without marking its whole logical group selected", async () => {
-  mock.reset("settings-checkouts"); window.location.hash = `#/settings/worktrees?project=${APP_GROUP}&checkout=p-app-fix`;
+  mock.reset("settings-checkouts"); window.location.hash = `#/settings/source-control?project=${APP_GROUP}&checkout=p-app-fix`;
   const user = userEvent.setup(); render(<Harness />);
   const picker = await screen.findByRole("button", { name: "Project scope: orbyn-engineering-app (fix-login)" });
   await user.click(picker);
@@ -157,7 +157,7 @@ it("names a physical checkout without marking its whole logical group selected",
 });
 
 it("does not label a missing physical checkout as its logical group", async () => {
-  mock.reset("settings-checkouts"); window.location.hash = `#/settings/worktrees?project=${APP_GROUP}&checkout=removed`;
+  mock.reset("settings-checkouts"); window.location.hash = `#/settings/source-control?project=${APP_GROUP}&checkout=removed`;
   render(<Harness />);
   expect(await screen.findByRole("button", { name: "Project scope: Unavailable project" })).toBeEnabled();
   expect(screen.getByTestId("query")).toHaveTextContent('"project_id":"removed"');
@@ -165,10 +165,10 @@ it("does not label a missing physical checkout as its logical group", async () =
 });
 
 it("shows the scope line on all project-scoped sections so overrides stay switchable", async () => {
-  expect([...SCOPE_LINE_SECTIONS]).toEqual(["diffs", "providers", "threads", "worktrees", "projects", "source-control"]);
+  expect([...SCOPE_LINE_SECTIONS]).toEqual(["providers", "chat", "projects", "source-control"]);
 
   const user = userEvent.setup();
-  window.location.hash = "#/settings/diffs?project=mock%3Ap-app&checkout=p-app";
+  window.location.hash = "#/settings/source-control?project=mock%3Ap-app&checkout=p-app";
   render(<HarnessWithSection />);
   expect(await screen.findByRole("button", { name: "Project scope: orbyn-engineering-app" })).toBeEnabled();
   expect(screen.getByText("Applying settings for")).toBeVisible();
@@ -178,7 +178,7 @@ it("shows the scope line on all project-scoped sections so overrides stay switch
   await user.click(screen.getByRole("menuitemradio", { name: "All projects" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Project scope: All projects" })).toBeEnabled());
   expect(screen.getByTestId("query")).toHaveTextContent("{}");
-  expect(window.location.hash).toBe("#/settings/diffs");
+  expect(window.location.hash).toBe("#/settings/source-control");
 });
 
 it("global-only sections ignore sticky project selection and treat effective scope as all_projects", async () => {
@@ -214,7 +214,7 @@ it("does not fetch /api/settings/project-scopes on device-only pages while proje
     unmount();
   }
 
-  for (const section of ["threads", "projects"] as const) {
+  for (const section of ["chat", "projects"] as const) {
     vi.mocked(fetch).mockClear();
     window.location.hash = `#/settings/${section}`;
     const { unmount } = render(
@@ -229,7 +229,7 @@ it("does not fetch /api/settings/project-scopes on device-only pages while proje
   }
 });
 
-it("fetches /api/settings/project-scopes only after transitioning a mounted provider from general to threads and stops again on return", async () => {
+it("fetches /api/settings/project-scopes only after transitioning a mounted provider from general to chat and stops again on return", async () => {
   const projectScopesCalls = () => vi.mocked(fetch).mock.calls
     .filter(([url]) => String(url) === "/api/settings/project-scopes");
 
@@ -244,9 +244,9 @@ it("fetches /api/settings/project-scopes only after transitioning a mounted prov
   expect(screen.getByTestId("global-kind")).toHaveTextContent("all_projects");
   expect(projectScopesCalls()).toHaveLength(0);
 
-  window.location.hash = "#/settings/threads";
+  window.location.hash = "#/settings/chat";
   rerender(
-    <SettingsScopeProvider section="threads">
+    <SettingsScopeProvider section="chat">
       <GlobalProbe />
     </SettingsScopeProvider>,
   );

@@ -12,6 +12,7 @@ export function SettingRow({
   error,
   actions,
   stacked,
+  muted,
   children,
 }: {
   title: string;
@@ -26,11 +27,13 @@ export function SettingRow({
   actions?: ReactNode;
   /** Puts the control under the label, for one that needs the full width. */
   stacked?: boolean;
+  /** Dims the row's text when its control is disabled by another setting. */
+  muted?: boolean;
   children?: ReactNode;
 }) {
   const settingId = useContext(SettingRowIds)(title) ?? explicitId;
   return (
-    <div className={stacked ? "setting-line setting-line-stacked" : "setting-line"} id={settingId} tabIndex={settingId ? -1 : undefined}>
+    <div className={stacked ? "setting-line setting-line-stacked" : "setting-line"} id={settingId} tabIndex={settingId ? -1 : undefined} data-muted={muted || undefined}>
       <div className="setting-line-text">
         <div className="setting-line-heading">
           <span className="setting-line-title">{title}</span>

@@ -17,7 +17,7 @@ export function WelcomeTrackers() {
   if (rows === null) return null;
   const list = knownTrackers(rows);
   const failing = list.find((row) => trackerStatus(row) === "attention");
-  const toSettings = () => navigate({ name: "settings", section: "source-control" });
+  const toSettings = () => navigate({ name: "settings", section: "source-control", tab: "forges" });
   return (
     <section aria-labelledby="welcome-trackers">
       <h2 id="welcome-trackers">Issue trackers</h2>

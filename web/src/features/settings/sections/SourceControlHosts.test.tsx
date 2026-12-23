@@ -9,7 +9,7 @@ import { useHostSwitch } from "./useHostSwitch";
 it("turns a host off from its More menu and back on with Turn on, with no confirm", async () => {
   const user = userEvent.setup();
   installMockFetch();
-  render(<SourceControlSection />);
+  render(<SourceControlSection initialTab="forges" />);
   const row = async () => within(await screen.findByRole("row", { name: /GitHub/ }));
   await user.click(await screen.findByRole("button", { name: "More for GitHub" }));
   expect(screen.getByRole("menuitem", { name: "Rescan" })).toBeVisible();
@@ -40,7 +40,7 @@ it("shows the failure of the first read, then reads again when a host is turned 
 it("reads the list again after a settings conflict and writes once more", async () => {
   const user = userEvent.setup();
   const mock = installMockFetch();
-  render(<SourceControlSection />);
+  render(<SourceControlSection initialTab="forges" />);
   const button = await screen.findByRole("button", { name: "More for GitHub" });
   mock.fail("/api/settings/preferences", 1, 409, "settings_conflict", "Settings changed. Reload before saving.", "PUT");
   await user.click(button);

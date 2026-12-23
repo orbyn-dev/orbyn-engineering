@@ -235,7 +235,7 @@ it("with no tracker connected the one action is Open Settings, at Source control
   expect(within(dialog).getByText(/Connect a tracker to search issues/)).toBeVisible();
   expect(within(dialog).queryByRole("button", { name: "Link" })).toBeNull();
   await user.click(within(dialog).getByRole("button", { name: "Open Settings" }));
-  expect(window.location.hash).toBe("#/settings/source-control");
+  expect(window.location.hash).toBe("#/settings/source-control?tab=forges");
   expect(finding).not.toHaveBeenCalled();
   expect(mock.writes).toEqual([]);
 });
