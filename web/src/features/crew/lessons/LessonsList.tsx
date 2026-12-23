@@ -12,6 +12,7 @@ import { lessonsApi } from "./api";
 import { sourceWord } from "./model";
 import { useLessons, type LessonsReady } from "./useLessons";
 import { ProposalsSection } from "./proposals/ProposalsSection";
+import { RuleProposalsInbox } from "./rules/RuleProposalsInbox";
 import { LessonUndoToast } from "./UndoToast";
 import { LessonSkillPill, ReadError } from "./LessonParts";
 import { Loading } from "../../../product/ui/states";
@@ -256,6 +257,7 @@ function Ready({
         lessons={filter === "all" ? list.lessons : undefined}
         onLessonsChanged={() => void read.reload()}
       />
+      <RuleProposalsInbox key={project} project={project} name={name} hideWhenEmpty />
       {list.lessons.length === 0 ? (
         filter === "hidden" ? (
           <div className="cx-cwstate" style={{ margin: "32px auto 0" }}>
