@@ -4,6 +4,7 @@ import type {
   CapabilitySupport,
   EffectiveScope,
   EndpointUrlMode,
+  ManagedProviderProfile,
   ProviderProtocol,
   VerificationState,
 } from "../../../../api/endpoints/harness";
@@ -83,6 +84,22 @@ export function uniqueProfileId(name: string, existingIds: readonly string[]): s
   let suffix = 2;
   while (used.has(`${base}-${suffix}`)) suffix += 1;
   return `${base}-${suffix}`;
+}
+
+export function matchesHarnessProfile(profile: ManagedProviderProfile, needle: string): boolean {
+  const query = needle.trim().toLowerCase();
+  if (!query) return true;
+  const hay = [
+    profile.name,
+    profile.profile_id,
+    profile.model_id,
+    profile.endpoint_url,
+    profile.normalized_route,
+    PROTOCOL_LABELS[profile.protocol],
+    profile.credential_ref ?? "",
+    ...profile.allowed_models,
+  ].join(" ").toLowerCase();
+  return hay.includes(query);
 }
 
 export function formatHarnessError(error: unknown): string {

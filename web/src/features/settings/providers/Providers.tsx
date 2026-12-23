@@ -7,7 +7,6 @@ import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { NativeButton } from "../../../ui/native";
 import { ConfirmDialog } from "../../../ui/Dialog";
-import { SettingRow } from "../rows/SettingRow";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { settingsLabel } from "../settingsSearch";
@@ -15,16 +14,13 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import { InstanceEditor, useProviderInstances } from "./ProviderInstances";
 import { AcpRegistryView } from "./AcpRegistry";
 import { AddProviderView } from "./AddEngineView";
-import { HistoryImportView } from "./ProviderViews";
 import { useProviderList } from "./ProviderTable";
 import { ProviderWorkspace } from "./workspace/ProviderWorkspace";
 import { clearProviderDrafts } from "./workspace/state/providerDrafts";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { followEngineUpdates } from "./engineUpdates";
 import { skippedNoInstaller, UpdateAllFacts, UpdateAllView } from "./UpdateAll";
-import { EngineHostGroup } from "../engineHost/HostGroup";
-import { KeyStorageGroup } from "../engineHost/KeyStorage";
-import { HarnessConnectionsSection } from "./harness/HarnessConnectionsSection";
+import { CustomEndpointsDisclosure } from "./harness/CustomEndpointsDisclosure";
 
 const POLL_WHILE_UPDATING_MS = 1500;
 
@@ -34,7 +30,7 @@ function wantsUpdate(engine: EngineStatus) {
     && engine.latest !== null && engine.latest !== engine.version;
 }
 
-type View = { page: "list" } | { page: "history" } | { page: "registry" } | { page: "add-provider" };
+type View = { page: "list" } | { page: "registry"; returnTo: "list" | "add-provider" } | { page: "add-provider" };
 
 export function ProvidersSection() {
   const engines = useWorkspace((state) => state.engines);
@@ -48,16 +44,24 @@ export function ProvidersSection() {
   const [confirmingAll, setConfirmingAll] = useState(false);
   const [updatingAll, setUpdatingAll] = useState<EngineStatus[] | null>(null);
   const [view, setView] = useState<View>({ page: "list" });
-  // Keyboard continuity for in-place views: remember which trigger opened the view so Back and
-  // Escape return focus to it, and move focus into the new view instead of leaving it on body.
+  // Keyboard continuity for in-place views: keep a focus-return stack so Back and Escape return
+  // focus to each view's trigger (list -> Add provider -> ACP registry -> Add provider -> list),
+  // and move focus into newly opened views instead of leaving it on body.
   const viewRoot = useRef<HTMLDivElement | null>(null);
-  const opener = useRef<string | null>(null);
+  const openerStack = useRef<string[]>([]);
+  const navDirection = useRef<"push" | "pop">("push");
   const openView = (next: View) => {
     const active = document.activeElement;
-    if (active instanceof HTMLElement) {
-      opener.current = (active.getAttribute("aria-label") ?? active.textContent ?? "").trim() || null;
-    }
+    const label = active instanceof HTMLElement
+      ? (active.getAttribute("aria-label") ?? active.textContent ?? "").trim()
+      : "";
+    openerStack.current.push(label);
+    navDirection.current = "push";
     setView(next);
+  };
+  const goBack = () => {
+    navDirection.current = "pop";
+    setView((current) => (current.page === "registry" ? { page: current.returnTo } : { page: "list" }));
   };
   const [editing, setEditing] = useState<string | null>(null);
   const [creating, setCreating] = useState<{ instance: ProviderInstance; program: string; title: string } | null>(null);
@@ -116,33 +120,35 @@ export function ProvidersSection() {
       if (target instanceof Element && target.closest('dialog[open], [role="dialog"], [role="menu"], [role="listbox"], [role="combobox"], [contenteditable="true"]')) return;
       if (target instanceof HTMLTextAreaElement) return;
       event.preventDefault();
-      setView({ page: "list" });
+      navDirection.current = "pop";
+      setView((current) => (current.page === "registry" ? { page: current.returnTo } : { page: "list" }));
     };
     // Capture phase so this runs before the Settings page's own Escape-to-close listener.
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
   }, [view.page]);
 
-  // Move focus into a new in-place view (the Add provider search field, or the view heading),
-  // and return it to the trigger when the list comes back.
+  // Move focus into a newly pushed view (search field or heading), and pop focus back to each
+  // triggering control when navigating back through stacked sub-views.
   useEffect(() => {
     const root = viewRoot.current;
     if (!root) return;
-    if (view.page === "list") {
-      const label = opener.current;
-      opener.current = null;
+    const visible = (element: HTMLElement) => !element.closest("[hidden]");
+    if (navDirection.current === "pop") {
+      const label = openerStack.current.pop() ?? "";
       if (!label) return;
       const trigger = [...root.querySelectorAll<HTMLElement>("button, a")].find((element) =>
-        ((element.getAttribute("aria-label") ?? element.textContent ?? "").trim()) === label);
+        visible(element) && ((element.getAttribute("aria-label") ?? element.textContent ?? "").trim()) === label);
       trigger?.focus();
       return;
     }
+    if (view.page === "list") return;
     const field = view.page === "add-provider"
-      ? root.querySelector<HTMLElement>('input[aria-label="Search providers"]')
+      ? [...root.querySelectorAll<HTMLElement>('input[aria-label="Search providers"]')].find(visible) ?? null
       : null;
     const target = field
-      ?? root.querySelector<HTMLElement>(".set-back-title")
-      ?? root.querySelector<HTMLElement>("button");
+      ?? [...root.querySelectorAll<HTMLElement>(".set-back-title")].find(visible)
+      ?? [...root.querySelectorAll<HTMLElement>("button")].find(visible);
     target?.focus();
   }, [view]);
 
@@ -159,7 +165,11 @@ export function ProvidersSection() {
       setRefreshing(false);
     }
   };
-  const list = () => setView({ page: "list" });
+  const resetToList = () => {
+    navDirection.current = "pop";
+    openerStack.current.length = 0;
+    setView({ page: "list" });
+  };
   const base = (engines.data ?? []).filter((engine) => !engine.instance_of);
   const editInstance = store.instances.find((entry) => entry.id === editing);
   const createModal = creating ? (
@@ -169,32 +179,42 @@ export function ProvidersSection() {
       instance={creating.instance}
       create={{ program: creating.program, title: creating.title }}
       onClose={() => setCreating(null)}
-      onSaved={() => { setCreating(null); setView({ page: "list" }); }}
+      onSaved={() => { setCreating(null); resetToList(); }}
     />
   ) : null;
 
   if (updatingAll) return <div ref={viewRoot} className="providers-view"><UpdateAllView engines={updatingAll} onBack={() => setUpdatingAll(null)} /></div>;
-  if (view.page === "history") return <div ref={viewRoot} className="providers-view"><HistoryImportView onBack={list} /></div>;
-  if (view.page === "registry") return <div ref={viewRoot} className="providers-view"><AcpRegistryView onBack={list} /></div>;
-  if (view.page === "add-provider") {
+  if (view.page === "add-provider" || view.page === "registry") {
+    const keepAddMounted = view.page === "add-provider" || view.returnTo === "add-provider";
     return (
       <div ref={viewRoot} className="providers-view">
-        <AddProviderView
-          onBack={list}
-          onOpen={() => { setView({ page: "list" }); }}
-          onAddInstance={(choice) =>
-            setCreating({
-              instance: { id: "", driver: choice.id, enabled: true },
-              program: choice.path ?? "",
-              title: `Add ${choice.name}`,
-            })}
-          onAddLocalAcp={() =>
-            setCreating({
-              instance: { id: "", driver: "_local_acp", enabled: true },
-              program: "",
-              title: "Add a local ACP command",
-            })}
-        />
+        {keepAddMounted ? (
+          <div hidden={view.page === "registry"}>
+            <AddProviderView
+              onBack={goBack}
+              onOpen={resetToList}
+              onOpenRegistry={() => openView({ page: "registry", returnTo: "add-provider" })}
+              onAddInstance={(choice) =>
+                setCreating({
+                  instance: { id: "", driver: choice.id, enabled: true },
+                  program: choice.path ?? "",
+                  title: `Add ${choice.name}`,
+                })}
+              onAddLocalAcp={() =>
+                setCreating({
+                  instance: { id: "", driver: "_local_acp", enabled: true },
+                  program: "",
+                  title: "Add a local ACP command",
+                })}
+            />
+          </div>
+        ) : null}
+        {view.page === "registry" ? (
+          <AcpRegistryView
+            backLabel={view.returnTo === "add-provider" ? "Add provider" : "Providers"}
+            onBack={goBack}
+          />
+        ) : null}
         {createModal}
       </div>
     );
@@ -239,10 +259,9 @@ export function ProvidersSection() {
             <p>Add an agent installation to start threads.</p>
             <span className="set-tools">
               <NativeButton variant="primary" size="sm" onClick={() => openView({ page: "add-provider" })}>Add provider</NativeButton>
-              <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>ACP registry</NativeButton>
             </span>
           </div>
-          <HarnessConnectionsSection offline={offline} />
+          <CustomEndpointsDisclosure offline={offline} />
         </>
       ) : (
         <ProviderWorkspace
@@ -265,20 +284,12 @@ export function ProvidersSection() {
           }}
           footer={(
             <>
-              <HarnessConnectionsSection offline={offline} />
-              <AdvancedGroup id="providers-advanced" label="Advanced" summary="Update checks, saved logins, history import, ACP registry, engine host, and key storage">
+              <CustomEndpointsDisclosure offline={offline} />
+              <AdvancedGroup id="providers-advanced" label="Advanced" summary="Update checks and saved logins">
                 <PreferenceGroups groups={[{ title: "", rows: [
                   { key: "enable_provider_update_checks", title: settingsLabel("general-check-providers-for-updates"), description: "Look for newer versions of installed AI providers." },
                   { key: "prefer_saved_login", title: settingsLabel("general-prefer-saved-login"), description: "Ignore API keys and endpoint overrides inherited from this computer’s environment so engines use their saved sign-in." },
                 ] }]} />
-                <SettingRow title="Agent history import" description="Import past local agent sessions without changing original files.">
-                  <NativeButton size="sm" onClick={() => openView({ page: "history" })}>Import…</NativeButton>
-                </SettingRow>
-                <SettingRow title="ACP registry" description="Install extra agents that support the Agent Client Protocol.">
-                  <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>Browse</NativeButton>
-                </SettingRow>
-                <EngineHostGroup />
-                <KeyStorageGroup />
               </AdvancedGroup>
             </>
           )}

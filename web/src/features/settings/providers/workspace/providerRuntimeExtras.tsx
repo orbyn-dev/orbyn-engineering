@@ -6,6 +6,7 @@ import { ConfirmDialog } from "../../../../ui/Dialog";
 import { NativeButton } from "../../../../ui/native";
 import { api, ApiFailure } from "../../api";
 import { EngineHostCard } from "../../engineHost/HostCard";
+import { PreferenceGroups } from "../../rows/PreferenceRows";
 import { SettingGroup, SettingRow } from "../../rows/SettingRow";
 import { NativeSessions } from "../../maintenance/NativeSessions";
 import { familyOf, isCustomAdapter } from "./providerWorkspaceData";
@@ -37,6 +38,18 @@ export function RuntimeExtras({ engine, store, onRecheck, onRemoved }: RuntimeEx
       <InstallBanner engine={engine} view={install} />
       {!engine.installed && failed && install.shown ? <InstallLog command={install.shown.command ?? null} lines={install.shown.output} failed /> : null}
       {engine.installed ? <InstallBody view={install} /> : null}
+      {family === "claude" ? (
+        <PreferenceGroups
+          groups={[{
+            title: "",
+            rows: [{
+              key: "warm_next_turn",
+              title: "Warm the next turn",
+              description: "Pre-start the next Claude process after a turn finishes; unused processes still run Claude’s launch hooks and MCP servers.",
+            }],
+          }]}
+        />
+      ) : null}
       {family !== "claude" ? <EngineHostCard engineId={family} /> : null}
       {engine.installed && !opencode ? <NativeSessions engine={engine} /> : null}
       {hasFeedback(engine) ? <SettingGroup><FeedbackAction engine={engine} /></SettingGroup> : null}

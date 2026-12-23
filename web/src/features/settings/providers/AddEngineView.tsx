@@ -1,5 +1,6 @@
 import { CloudOff, RefreshCw, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { listHarnessProfiles, type ManagedProviderProfile } from "../../../api/endpoints/harness";
 import type { AcpRegistryEntry, EngineStatus, ProviderEntry, ProviderList } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
@@ -11,17 +12,13 @@ import { addRegistryEntry, api, listRegistry } from "../api";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import "../engineHost/engineHost.css";
 import "./providersUnified.css";
-import { InstallProviderButton, MissingProviderRow, ProviderSetupSubline } from "./AddEngineRows";
+import { InstallProviderButton, MissingProviderRow, ProviderSetupSubline, RegistryProviderRow } from "./AddEngineRows";
+import { HarnessConnectionsSection } from "./harness/HarnessConnectionsSection";
+import { matchesHarnessProfile } from "./harness/harnessPresets";
 import { hasProviderDetail, SUPPORTED_PROVIDER_FAMILIES } from "./providerDetailFamily";
 import { LABEL_TEXT, type VisibleProviderLabel } from "./providerLabels";
 import { useProviderList } from "./ProviderTable";
 import { BackBar } from "./ProviderViews";
-
-const HOW_PILL: Record<string, { pill: string; line: string }> = {
-  binary: { pill: "Binary", line: "Checksummed binary" },
-  npx: { pill: "npx", line: "Runs with npx · downloads when you start it" },
-  uvx: { pill: "uvx", line: "Runs with uvx · downloads when you start it" },
-};
 
 const EXTRA_LABELS = new Set<VisibleProviderLabel>(["unmanaged", "not_verified", "limited_support"]);
 
@@ -83,19 +80,21 @@ const SUPPORTED_FAMILY_IDS = new Set(SUPPORTED_PROVIDER_FAMILIES.map((family) =>
 
 /**
  * Settings › Providers › Add provider: unified view of detected engines, supported provider
- * families, custom local ACP command, and ACP registry entries.
+ * families, custom local ACP command, ACP registry entries, and direct custom endpoints.
  */
 export function AddProviderView({
   onBack,
   onOpen,
   onAddInstance,
   onAddLocalAcp,
+  onOpenRegistry,
   catalogOverride,
 }: {
   onBack(): void;
   onOpen(id: string): void;
   onAddInstance?(engine: EngineStatus): void;
   onAddLocalAcp?(): void;
+  onOpenRegistry?(): void;
   /** Test seam for passing a pre-built catalog when needed. */
   catalogOverride?: ProviderList | null;
 }) {
@@ -123,6 +122,15 @@ export function AddProviderView({
   const catalog = catalogOverride !== undefined ? catalogOverride : fetchedCatalog;
 
   const registry = useAsync("add-provider-registry", (signal) => listRegistry("", signal), { keep: true });
+  const harnessProfiles = useAsync(
+    "add-provider-harness-profiles",
+    (signal) => listHarnessProfiles(signal).then((response) => response.profiles),
+    { keep: true },
+  );
+  const [harnessList, setHarnessList] = useState<ManagedProviderProfile[] | undefined>(undefined);
+  useEffect(() => {
+    if (harnessProfiles.data) setHarnessList(harnessProfiles.data);
+  }, [harnessProfiles.data]);
 
   const needle = query.trim().toLowerCase();
   const matchesNeedle = (text: string) => needle === "" || text.toLowerCase().includes(needle);
@@ -182,6 +190,7 @@ export function AddProviderView({
       await reloadCatalog();
       if (!mounted.current) return;
       registry.reload();
+      harnessProfiles.reload();
     } catch (failure) {
       if (mounted.current) setRecheckError(toFailure(failure).message);
     } finally {
@@ -206,6 +215,7 @@ export function AddProviderView({
       await reloadCatalog();
       if (!mounted.current) return;
       registry.reload();
+      harnessProfiles.reload();
     } catch (failure) {
       if (!mounted.current) return;
       const message = toFailure(failure).message;
@@ -228,7 +238,17 @@ export function AddProviderView({
     || showLocalAcp
     || extraCatalogRows.length > 0;
 
-  const hasAny = hasProviderRows || registryEntries.length > 0;
+  const sectionKeywordMatch = needle !== "" && matchesNeedle("direct harness connections custom endpoint");
+  const presetKeywordMatch = matchesNeedle("openai anthropic deepseek local loopback ollama openrouter api key");
+  const matchingHarnessProfiles = (harnessList ?? []).filter((profile) => matchesHarnessProfile(profile, needle));
+  const showDirectEndpoints =
+    needle === ""
+    || sectionKeywordMatch
+    || matchingHarnessProfiles.length > 0
+    || (presetKeywordMatch && (harnessList?.length ?? 0) === 0);
+
+  const hasTableRows = hasProviderRows || registryEntries.length > 0;
+  const hasAny = hasTableRows || showDirectEndpoints;
 
   return (
     <>
@@ -247,7 +267,7 @@ export function AddProviderView({
         <Search size={13} aria-hidden />
         <input
           aria-label="Search providers"
-          placeholder="Search providers or ACP agents"
+          placeholder="Search providers, ACP agents, or custom endpoints"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -283,7 +303,9 @@ export function AddProviderView({
           <Empty title="No providers available" />
         )
       ) : (
-        <div className="set-tbl eh-table" role="table" aria-label="Add provider">
+        <>
+          {hasTableRows ? (
+            <div className="set-tbl eh-table" role="table" aria-label="Add provider">
           {hasProviderRows ? (
             <div role="rowgroup" aria-label="Providers">
               <div role="row" className="set-grp-row">
@@ -448,106 +470,52 @@ export function AddProviderView({
 
           {registryEntries.length > 0 ? (
             <div role="rowgroup" aria-label="ACP registry">
-              <div role="row" className="set-grp-row">
+              <div role="row" className="set-grp-row prov-grp-row">
                 <span role="rowheader" className="set-grp">ACP registry</span>
+                {onOpenRegistry ? (
+                  <span role="cell" className="prov-grp-action">
+                    <NativeButton size="sm" variant="ghost" onClick={onOpenRegistry}>
+                      Manage registry…
+                    </NativeButton>
+                  </span>
+                ) : null}
               </div>
               {registryEntries.map((entry) => {
                 const linked = entry.engine ? enginesData.find((engine) => engine.id === entry.engine) : undefined;
-                const how = HOW_PILL[entry.installable[0] ?? ""];
-                const busy = installingIds.has(entry.id);
-                const installLocked = installingIds.size > 0;
-                const installError = installErrors[entry.id];
                 const linkedCatalog = linked ? catalogById.get(linked.id) : undefined;
                 const linkedState = linked ? detectedState(linked, linkedCatalog) : null;
                 const linkedOpenable = Boolean(linked && hasProviderDetail(linked) && (linkedCatalog?.openable ?? true));
-
                 return (
-                  <div key={entry.id} role="row" className="set-tr">
-                    <span role="cell">
-                      <span className="set-mark set-mark-logo" title={entry.name}>
-                        <ProviderLogo engine={linked ?? { id: entry.engine ?? entry.id, name: entry.name }} size={16} decorative />
-                      </span>
-                    </span>
-                    <span role="cell">
-                      <span className="prov-name-row">
-                        <span className="name">{entry.name}</span>
-                        {isPreviewProvider(linked ?? { id: entry.engine ?? entry.id, name: entry.name }) ? <StatusPill tone="preview" label="Preview" /> : null}
-                      </span>
-                      {(entry.engine ?? entry.id) === "deepseek" ? (
-                        <>
-                          <br />
-                          <span className="sub mono" title="DeepSeek Harness (dsh) over ACP">dsh · ACP</span>
-                        </>
-                      ) : null}
-                      {installError ? (
-                        <>
-                          <br />
-                          <span className="sub field-error" role="alert">{installError}</span>
-                        </>
-                      ) : linkedState?.error ? (
-                        <>
-                          <br />
-                          <span className="sub field-error" role="alert">{linkedState.error}</span>
-                        </>
-                      ) : (
-                        <>
-                          <br />
-                          <span className="sub">
-                            {linked
-                              ? `Found${linked.version ? ` · ${linked.version}` : ""}`
-                              : entry.engine
-                                ? "Found"
-                                : how
-                                  ? how.line
-                                  : entry.description}
-                          </span>
-                        </>
-                      )}
-                      {linked?.sign_in_command && linkedState?.pill.label === "Needs sign-in" ? (
-                        <>
-                          <br />
-                          <span className="mono t3">{linked.sign_in_command}</span>
-                        </>
-                      ) : null}
-                    </span>
-                    <span role="cell" className="eh-chips">
-                      {installError ? (
-                        <StatusPill tone="failed" label="Error" />
-                      ) : linkedState ? (
-                        <StatusPill tone={linkedState.pill.tone} label={linkedState.pill.label} />
-                      ) : entry.engine ? (
-                        <StatusPill tone="done" label="Found" />
-                      ) : (
-                        <>
-                          <StatusPill tone="idle" label="Not found" />
-                          <StatusPill tone="idle" label={how ? how.pill : "Not available"} />
-                        </>
-                      )}
-                    </span>
-                    <span role="cell" className="row-actions prov-add-actions">
-                      {!entry.engine && entry.installable.length > 0 ? (
-                        <NativeButton
-                          size="sm"
-                          aria-label={`Install ${entry.name}`}
-                          busy={busy}
-                          disabled={installLocked || offline}
-                          onClick={() => void install(entry)}
-                        >
-                          {busy ? "Installing…" : "Install"}
-                        </NativeButton>
-                      ) : !entry.engine ? (
-                        <span className="t3">Can’t be installed here</span>
-                      ) : linkedOpenable && linked ? (
-                        <NativeButton size="sm" onClick={() => onOpen(linked.id)}>Open</NativeButton>
-                      ) : null}
-                    </span>
-                  </div>
+                  <RegistryProviderRow
+                    key={entry.id}
+                    entry={entry}
+                    linked={linked}
+                    linkedState={linkedState}
+                    linkedOpenable={linkedOpenable}
+                    installingIds={installingIds}
+                    installError={installErrors[entry.id]}
+                    offline={offline}
+                    onInstall={(target) => void install(target)}
+                    onOpen={onOpen}
+                    onOpenRegistry={onOpenRegistry}
+                  />
                 );
               })}
             </div>
           ) : null}
 
-        </div>
+            </div>
+          ) : null}
+          {showDirectEndpoints ? (
+            <HarnessConnectionsSection
+              offline={offline}
+              initialProfiles={harnessList}
+              skipInitialLoad={harnessProfiles.status === "loading"}
+              filterQuery={sectionKeywordMatch ? "" : query}
+              onProfilesChange={setHarnessList}
+            />
+          ) : null}
+        </>
       )}
     </>
   );

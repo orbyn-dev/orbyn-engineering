@@ -234,9 +234,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
               </>}
             >
               <p>
-                <TonePill tone="wait" label="Replacement required" /> {badLabel} stays preserved and visible; Orbyn does not downgrade it to
-                another level and the service never silently falls back to the harness default. Choose an offered value below (or move to a model
-                that offers it) and save; the choice is kept until you change it.
+                <TonePill tone="wait" label="Replacement required" /> {badLabel} is kept without silent fallback; choose an offered value below or switch to a model that supports it.
                 {unavailable.length > 1 ? ` Also unavailable: ${unavailable.slice(1).map((bad) => `${bad.option} ${bad.value}`).join(", ")}.` : ""}
               </p>
             </Callout>
@@ -246,9 +244,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
           <div className="pw-box" ref={editorRef}>
             <b>Orbyn-only account default for {accountName}</b>
             <p>
-              Saves only Orbyn’s own default for this connection; provider files stay untouched. A changed model drops the saved effort and
-              options unless you state new ones here. Effort Default clears it; Off stays explicit. The next turn uses the saved default
-              unless a higher layer (turn override, pinned assignment or project role) applies.
+              Saves Orbyn’s default for this connection without editing provider files, applying on the next turn unless overridden by a turn, pin, or project role.
             </p>
             <div className="pw-inline-form">
               <label className="pw-field" htmlFor="pw-behavior-model">
@@ -372,20 +368,17 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
             <>
               <Callout title="A CLI command is not an ACP option" tone="warn">
                 <p>
-                  The CLI’s effort command does not establish that the ACP option applies. ACP returns no stable option id, so Orbyn shows
-                  Unconfirmed even after a turn and re-reads after the next turn. It never presents the CLI value as confirmed.
+                  ACP returns no stable option id, so Orbyn shows Unconfirmed even after a turn instead of claiming the CLI value applied.
                 </p>
               </Callout>
               <Callout title="Effort is scoped to the current model" tone="warn" actions={<NativeButton size="sm" onClick={onOpenModels}>Review models</NativeButton>}>
                 <p>
-                  Switching models recomputes the offered values before anything is sent. A saved value the new model does not offer stays preserved
-                  and asks for a replacement before sending. Effort refreshes after every model switch.
+                  Switching models refreshes offered effort values and keeps any unsupported saved value until you replace it.
                 </p>
               </Callout>
               <Callout title="What this adapter does not declare">
                 <p>
-                  Antigravity exposes no provider-native MCP or tool controls through this ACP option. Orbyn shows what it can verify and does not
-                  copy controls from another engine. Quota appears in Limits only where the provider reports it.
+                  Antigravity exposes no native MCP or tool controls here; quota appears in Usage only when reported.
                 </p>
               </Callout>
             </>
@@ -393,8 +386,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
           {family === "codex" ? (
             <Callout title="Advertised defaults are never overridden">
               <p>
-                A model’s default effort is the advertised default from its model list. The value sent is the one chosen; the advertised default is
-                sent as the default sentinel, never a hard-coded Medium.
+                Leaving effort on Default sends the model’s advertised default sentinel rather than a hard-coded level.
               </p>
             </Callout>
           ) : null}
@@ -402,14 +394,12 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
             <>
               <Callout title="Controls and prices belong to the account" tone="warn" actions={<NativeButton size="sm" onClick={onOpenModels}>Compare accounts</NativeButton>}>
                 <p>
-                  On another account the same model ID can offer different variants, context and prices. Switching accounts does not copy a variant
-                  or tier. Prices are not reported by the service in this view.
+                  The same model ID can offer different variants and pricing per account, so switching accounts never copies them.
                 </p>
               </Callout>
               <Callout title="Variant is not effort">
                 <p>
-                  Where the model also exposes a reasoning effort, that control stays separate from the variant and the service tier. Each field has
-                  its own requested, sent, confirmed and applies value.
+                  Variants, reasoning effort, and service tiers are tracked separately with their own requested and confirmed states.
                 </p>
               </Callout>
             </>
@@ -437,8 +427,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
               </div>
               <Callout title="Keep prompt modifiers separate from native settings" tone="warn">
                 <p>
-                  ultracode and ultrathink are prompt text and never appear as a confirmed effort or variant. Orbyn never injects them from a saved
-                  setting; they reach a model only when a person types them in a prompt.
+                  ultracode and ultrathink are plain prompt text—Orbyn never injects them from settings or reports them as effort.
                 </p>
               </Callout>
             </>
@@ -474,18 +463,15 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
                 actions={<NativeButton size="sm" onClick={() => onRefreshModels(account.id)}>Recheck thinking map</NativeButton>}
               >
                 <p>
-                  Changing the provider or model re-reads the offered thinking values before anything is sent. A saved choice that the new pair does
-                  not offer is preserved visibly until replaced; stale model responses are discarded.
+                  Changing the provider or model re-reads offered thinking values and keeps any unsupported saved value until replaced.
                 </p>
               </Callout>
             </>
           ) : null}
           <Callout title="Only provider-native controls appear" tone="warn">
             <p>
-              Effort is a provider-native enumeration. A thinking toggle, numeric budget, variant or service tier appears only where the model
-              declares it. Permissions, MCP and tool controls appear only when the provider supports them. Not offered by this adapter:{" "}
-              {missing.length > 0 ? missing.join(", ") : "none listed"}.
-              {effectiveMatrix?.unverified ? " This capability row has no tested runtime version; its controls are declared, not verified." : ""}
+              Only controls declared by this provider and model appear here{missing.length > 0 ? ` (not offered: ${missing.join(", ")})` : ""}.
+              {effectiveMatrix?.unverified ? " Declared, not runtime-verified." : ""}
             </p>
           </Callout>
         </>
