@@ -12,7 +12,7 @@ import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { DisclosureRow, NativeButton } from "../../../ui/native";
 import { UpdatePill } from "../app-chrome/Updates";
-import { BotFace, CrewNavRow, resolveConfiguredFaceStyle, useBotStateReaction, useCrewProfiles, type BotFaceStyle, type BotState } from "../../crew";
+import { BotFace, CrewNavRow, resolveConfiguredBotAvatar, useBotStateReaction, useCrewProfiles, type BotFaceShape, type BotFaceStyle, type BotState } from "../../crew";
 import { SidebarWorkLinks } from "./contributions/sidebarWorkContributions";
 import { undoLabel, undoLatest, useUndoNotice } from "./threadUndo";
 import { deriveChiefState, isCrewSubagentThread, isNestedSubagentThread, useThreadBots } from "./threadBots";
@@ -96,12 +96,16 @@ export function SidebarNav({ route }: { route: Route; ledger?: boolean }) {
 function SlimChiefFace({
   threadId,
   faceStyle,
+  shape,
+  color,
   state,
   lastRunState,
   activeRunId,
 }: {
   threadId: string;
   faceStyle: BotFaceStyle;
+  shape?: BotFaceShape;
+  color?: string;
   state: BotState;
   lastRunState?: string | null;
   activeRunId?: string | null;
@@ -111,6 +115,8 @@ function SlimChiefFace({
     <BotFace
       role="chief_of_staff"
       faceStyle={faceStyle}
+      shape={shape}
+      color={color}
       phaseSeed={threadId}
       state={state}
       reaction={reaction}
@@ -145,7 +151,7 @@ export function SlimSidebar({ route }: { route: Route }) {
       <div className="sidebar-rail-bots">
         {recent.map((thread) => {
           const bots = byThread.get(thread.id) ?? [];
-          const faceStyle = resolveConfiguredFaceStyle(globalProfile, projectProfiles[thread.project_id], "chief_of_staff");
+          const chiefAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfiles[thread.project_id], "chief_of_staff");
           const state = deriveChiefState(thread, bots);
           return (
             <a key={thread.id} className="sidebar-rail-face" href={routeHref({ name: "thread", id: thread.id })}
@@ -154,7 +160,9 @@ export function SlimSidebar({ route }: { route: Route }) {
               aria-current={thread.id === activeId ? "page" : undefined}>
               <SlimChiefFace
                 threadId={thread.id}
-                faceStyle={faceStyle}
+                faceStyle={chiefAvatar.faceStyle}
+                shape={chiefAvatar.silhouetteShape}
+                color={chiefAvatar.colorHex}
                 state={state}
                 lastRunState={thread.last_run_state}
                 activeRunId={thread.active_run?.id ?? null}

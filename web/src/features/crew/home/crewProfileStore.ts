@@ -38,10 +38,13 @@ import {
   modelOptionsForProvider,
   modelsForProvider,
   normalizeProviderName,
+  resolveConfiguredBotAvatar,
   resolveConfiguredFaceStyle,
   resolveEffectiveRoles,
+  type ConfiguredBotAvatar,
   type CrewModelOption,
   type EngineProbeInput,
+  type WireBotAvatarOverride,
 } from "./crewProfileModel";
 import { isRecord, sanitizeGlobal, sanitizeProjects } from "./crewProfileSanitize";
 import type {
@@ -74,11 +77,14 @@ export {
   modelOptionsForProvider,
   modelsForProvider,
   normalizeProviderName,
+  resolveConfiguredBotAvatar,
   resolveConfiguredFaceStyle,
   resolveEffectiveRoles,
+  type ConfiguredBotAvatar,
   type CrewEffortOption,
   type CrewModelOption,
   type EngineProbeInput,
+  type WireBotAvatarOverride,
 };
 
 export type {
@@ -139,7 +145,10 @@ export interface CrewProfileStoreState {
   hydrateProject(projectId: string, signal?: AbortSignal, read?: ProfileRead): Promise<ProjectCrewProfile>;
   setGlobal(patch: Partial<CrewGlobalDefaults>): void;
   updateGlobalRole(id: string, patch: Partial<CrewRoleConfig>): void;
-  addGlobalRole(role?: CustomBotRole): void;
+  addGlobalRole(
+    role?: CustomBotRole,
+    initial?: { faceStyle?: BotFaceStyle; savedFace?: CrewRoleConfig["savedFace"] },
+  ): void;
   removeGlobalRole(id: string): void;
   getProjectProfile(projectId: string): ProjectCrewProfile;
   saveProjectProfile(projectId: string, profile: Partial<ProjectCrewProfile>): void;
@@ -383,7 +392,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
         if (nextGlobal) syncGlobal(nextGlobal, (reconciled) => set({ global: reconciled }));
       },
 
-      addGlobalRole(role = "build") {
+      addGlobalRole(role = "build", initial) {
         let nextGlobal: CrewGlobalDefaults | null = null;
         set((state) => {
           const existing = state.global.roles;
@@ -393,7 +402,8 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
             "Claude SDK",
             DEFAULT_CREW_MODEL,
             "Default",
-            state.global.defaultFaceStyle,
+            initial?.faceStyle ?? state.global.defaultFaceStyle,
+            initial?.savedFace,
           );
           nextGlobal = { ...state.global, roles: [...existing, next] };
           return { global: nextGlobal };

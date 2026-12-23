@@ -3,10 +3,18 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { NativeButton, NativeSelect, StatusPill, ToggleSwitch, type StatusPillTone } from "../../../ui/native";
-import { FaceStylePicker } from "../bot-faces";
+import {
+  BotFaceStyleButton,
+  FaceStylePicker,
+  normalizeBotSilhouette,
+  resolveBotColor,
+  type BotFaceShape,
+  type BotFaceStyle,
+} from "../bot-faces";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
   isCoreRoleId,
+  toCanonicalBotRole,
   type CustomBotRole,
 } from "../home/botRole";
 import {
@@ -78,6 +86,11 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
   const projectsList = useMemo(() => (rawProjects ?? []).filter((project) => !project.library && !project.scratch), [rawProjects]);
   const [localProjectId, setLocalProjectId] = useState("");
   const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
+  const [newRoleFace, setNewRoleFace] = useState<{
+    face_shape?: BotFaceShape;
+    face_color?: string;
+    faceStyle?: BotFaceStyle;
+  } | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const selectedProject = useMemo(() => projectsList.find((project) => project.id === (projectId ?? localProjectId)) ?? null, [projectsList, projectId, localProjectId]);
   const isProjectScope = selectedProject !== null;
@@ -211,8 +224,19 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
   };
 
   const handleAddRole = (roleType: CustomBotRole) => {
+    const initialSavedFace =
+      newRoleFace?.face_shape && newRoleFace?.face_color
+        ? { face_shape: newRoleFace.face_shape, face_color: newRoleFace.face_color }
+        : undefined;
+    const initialStyle = newRoleFace?.faceStyle ?? global.defaultFaceStyle;
     if (!selectedProject || !scopedProfile) {
-      addGlobalRole(roleType);
+      addGlobalRole(
+        roleType,
+        initialSavedFace || newRoleFace?.faceStyle
+          ? { faceStyle: initialStyle, savedFace: initialSavedFace }
+          : undefined,
+      );
+      setNewRoleFace(null);
       return;
     }
     const provider = providerChoices[0] ?? "Claude SDK";
@@ -223,10 +247,19 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
       "Default",
       byEngine[toWireProvider(provider)],
     );
-    const newRole = buildCustomCrewRole(roleType, activeRoles, provider, model, effort, global.defaultFaceStyle);
+    const newRole = buildCustomCrewRole(
+      roleType,
+      activeRoles,
+      provider,
+      model,
+      effort,
+      initialStyle,
+      initialSavedFace,
+    );
     patchScopedProject({
       roles: [...activeRoles, newRole],
     });
+    setNewRoleFace(null);
   };
 
   const setMaxParallelBots = (next: number) => {
@@ -341,12 +374,35 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
             <p className="crew-block-subtitle">{templateSubtitle}</p>
           </div>
           <div className="crew-block-actions">
+            {(() => {
+              const newRoleCanonical = toCanonicalBotRole(newRoleType);
+              const newRoleColor = resolveBotColor(newRoleFace?.face_color, newRoleCanonical);
+              return (
+                <BotFaceStyleButton
+                  role={newRoleCanonical}
+                  value={newRoleFace?.faceStyle ?? global.defaultFaceStyle}
+                  shape={normalizeBotSilhouette(newRoleFace?.face_shape, newRoleCanonical)}
+                  color={newRoleColor.id ?? newRoleColor.bg}
+                  botName="New role"
+                  ariaLabel="Customize avatar for new role"
+                  size={24}
+                  animated={global.botAnimations !== "off"}
+                  onChange={(faceStyle) => setNewRoleFace((prev) => ({ ...prev, faceStyle }))}
+                  onAvatarChange={({ face_shape, face_color, faceStyle }) =>
+                    setNewRoleFace({ face_shape, face_color, faceStyle })
+                  }
+                />
+              );
+            })()}
             <NativeSelect
               className="crew-role-type-add"
               ariaLabel="New role type"
               options={CUSTOM_BOT_ROLE_OPTIONS}
               value={newRoleType}
-              onChange={(value) => setNewRoleType(value as CustomBotRole)}
+              onChange={(value) => {
+                setNewRoleType(value as CustomBotRole);
+                setNewRoleFace(null);
+              }}
             />
             <NativeButton variant="secondary" size="sm" onClick={() => handleAddRole(newRoleType)}>+ Add custom role</NativeButton>
           </div>

@@ -1,0 +1,45 @@
+/* Organic 14-silhouette BotFace styles & GPU-only thinking dots (orbyn-designs#1135). */
+
+.bf-root[data-shape] .bf-think-dots {
+  display: none;
+}
+
+.bf-sil-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes bf-sil-dot-pulse {
+  0%, 80%, 100% {
+    opacity: 0.32;
+    transform: scale(0.84);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+.bf-root[data-shape][data-animated="true"][data-state="thinking"] .bf-sil-dot-1 {
+  animation: bf-sil-dot-pulse 1.2s ease-in-out infinite;
+}
+
+.bf-root[data-shape][data-animated="true"][data-state="thinking"] .bf-sil-dot-2 {
+  animation: bf-sil-dot-pulse 1.2s ease-in-out 160ms infinite;
+}
+
+.bf-root[data-shape][data-animated="true"][data-state="thinking"] .bf-sil-dot-3 {
+  animation: bf-sil-dot-pulse 1.2s ease-in-out 320ms infinite;
+}
+
+.bf-root[data-shape][data-animated="false"] .bf-sil-dot,
+.bf-root[data-shape][data-anim-mode="off"] .bf-sil-dot,
+.bf-root[data-shape][data-state="failed"] .bf-sil-dot {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-root[data-shape] .bf-sil-dot {
+    animation: none !important;
+  }
+}

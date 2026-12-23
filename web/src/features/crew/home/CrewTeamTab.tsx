@@ -4,7 +4,7 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { NativeButton, StatusPill } from "../../../ui/native";
-import { BotFace } from "../bot-faces";
+import { BotFace, normalizeBotSilhouette, resolveBotColor } from "../bot-faces";
 import { resolveCrewRoleCard } from "../redesign/crewRedesignModel";
 import { BOT_ROLE_LABELS } from "./botRole";
 import type { NeedsState } from "../needsyou/useNeedsYou";
@@ -109,6 +109,10 @@ export function CrewTeamTab({
           {resolvedCards.map((card) => {
             const { role, canonical, state, pillLabel, tone, taskLine, sessions, unavailable } =
               card;
+            const roleShape = role.faceStyle === "mochi"
+              ? normalizeBotSilhouette(role.savedFace?.face_shape, canonical)
+              : undefined;
+            const roleColor = resolveBotColor(role.savedFace?.face_color, canonical);
             return (
               <article
                 key={role.id}
@@ -122,6 +126,8 @@ export function CrewTeamTab({
                     <BotFace
                       role={canonical}
                       faceStyle={role.faceStyle}
+                      shape={roleShape}
+                      color={roleColor.id ?? roleColor.bg}
                       state={state}
                       size={32}
                       reaction={team.reactions[canonical]}
@@ -184,15 +190,27 @@ export function CrewTeamTab({
           className="ch-setup-banner cr-setup-banner"
           aria-label="Project team setup"
         >
-          <BotFace
-            role="chief_of_staff"
-            faceStyle={resolvedRoles.find((r) => r.role === "chief")?.faceStyle}
-            phaseSeed="chief"
-            state={bannerStatus === "probing" ? "thinking" : "idle"}
-            size={28}
-            halo
-            animated={animated}
-          />
+          {(() => {
+            const chiefRole = resolvedRoles.find((r) => r.role === "chief");
+            const chiefStyle = chiefRole?.faceStyle;
+            const chiefColor = resolveBotColor(chiefRole?.savedFace?.face_color, "chief_of_staff");
+            const chiefShape = !chiefStyle || chiefStyle === "mochi"
+              ? normalizeBotSilhouette(chiefRole?.savedFace?.face_shape, "chief_of_staff")
+              : undefined;
+            return (
+              <BotFace
+                role="chief_of_staff"
+                faceStyle={chiefStyle}
+                shape={chiefShape}
+                color={chiefColor.id ?? chiefColor.bg}
+                phaseSeed="chief"
+                state={bannerStatus === "probing" ? "thinking" : "idle"}
+                size={28}
+                halo
+                animated={animated}
+              />
+            );
+          })()}
           <div className="ch-banner-copy">
             <strong>
               {bannerStatus === "stale"

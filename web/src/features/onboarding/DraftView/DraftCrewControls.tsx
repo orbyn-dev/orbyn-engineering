@@ -7,7 +7,7 @@ import {
   chiefUnavailable as unavailable,
   postThreadChannel,
   readDraftCrewState,
-  resolveConfiguredFaceStyle,
+  resolveConfiguredBotAvatar,
   useBotStateReaction,
   useCrewFlag,
   useCrewProfiles,
@@ -105,7 +105,7 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
     return "blocked";
   };
 
-  const chiefFaceStyle = resolveConfiguredFaceStyle(global, profile, "chief_of_staff");
+  const chiefAvatar = resolveConfiguredBotAvatar(global, profile, "chief_of_staff");
   const chiefState = busy ? "working" : loading ? "thinking" : current?.error ? "failed" : "idle";
   const chiefReaction = useBotStateReaction(`draft:${projectId ?? "none"}`, chiefState);
 
@@ -117,7 +117,9 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
         <span title="Chief of Staff" className="composer-chief">
           <BotFace
             role="chief_of_staff"
-            faceStyle={chiefFaceStyle}
+            faceStyle={chiefAvatar.faceStyle}
+            shape={chiefAvatar.silhouetteShape}
+            color={chiefAvatar.colorHex}
             phaseSeed={projectId ?? "draft-chief"}
             size={28}
             label="Chief of Staff"

@@ -1,5 +1,6 @@
+import type { BotFaceShape } from "../../../generated/BotFaceShape";
 import type { BotFaceStyle } from "../../../generated/BotFaceStyle";
-export type { BotFaceStyle };
+export type { BotFaceShape, BotFaceStyle };
 
 export type BotRole =
   | "chief_of_staff"
@@ -18,13 +19,7 @@ export type BotState =
   | "waiting"
   | "failed";
 
-export type BotShape =
-  | "diamond"
-  | "block"
-  | "squircle"
-  | "shield"
-  | "hex"
-  | "cloud";
+export type BotShape = BotFaceShape;
 
 export type BotSize = 16 | 24 | 28 | 32 | 40 | 48 | 56 | 64;
 
@@ -169,6 +164,8 @@ export interface FocusedBotSession {
   id: string;
   role: BotRole;
   faceStyle?: BotFaceStyle;
+  shape?: BotShape;
+  color?: string;
   parentThreadId?: string;
   threadId?: string | null;
   workerThreadId?: string | null;

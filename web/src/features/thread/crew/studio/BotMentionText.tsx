@@ -1,5 +1,7 @@
-import type { ReactNode } from "react";
-import { BotFace, type BotRole } from "../../../crew";
+import { useContext, type CSSProperties, type ReactNode } from "react";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { BotFace, resolveConfiguredBotAvatar, useCrewProfiles, type BotRole } from "../../../crew";
+import { TimelineThread, useThreadOfTimeline } from "../../timeline/timelineThread";
 import "./studioTimeline.css";
 
 const MENTION_ROLE_BY_NAME: Readonly<Record<string, BotRole>> = {
@@ -26,6 +28,37 @@ const SKIP_OR_MENTION_RE =
 
 export function roleForBotMention(name: string): BotRole | null {
   return MENTION_ROLE_BY_NAME[name.toLowerCase()] ?? null;
+}
+
+function BotMentionChip({ role, token }: { role: BotRole; token: string }) {
+  const timelineThreadId = useContext(TimelineThread);
+  const threadId = useThreadOfTimeline() ?? timelineThreadId;
+  const projectId = useWorkspace((state) => (threadId ? state.threads[threadId]?.project_id : undefined));
+  const globalProfile = useCrewProfiles((state) => state.global);
+  const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
+  const avatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, role, undefined, {
+    botName: token,
+  });
+  return (
+    <span
+      className="studio-bot-mention"
+      data-handoff-chip={role}
+      style={{ "--studio-mention-accent": avatar.colorHex } as CSSProperties}
+    >
+      <span className="studio-bot-mention-face" aria-hidden="true">
+        <BotFace
+          role={role}
+          faceStyle={avatar.faceStyle}
+          shape={avatar.silhouetteShape}
+          color={avatar.colorHex}
+          size={16}
+          halo={false}
+          phaseSeed={role}
+        />
+      </span>
+      <span className="studio-bot-mention-label">@{token}</span>
+    </span>
+  );
 }
 
 /**
@@ -56,14 +89,7 @@ export function renderBotMentions(text: string, keyPrefix = "bm"): ReactNode {
     }
 
     const chipKey = `${keyPrefix}-m${count++}`;
-    out.push(
-      <span key={chipKey} className="studio-bot-mention" data-handoff-chip={role}>
-        <span className="studio-bot-mention-face" aria-hidden="true">
-          <BotFace role={role} size={16} halo={false} phaseSeed={role} />
-        </span>
-        <span className="studio-bot-mention-label">@{roleToken}</span>
-      </span>,
-    );
+    out.push(<BotMentionChip key={chipKey} role={role} token={roleToken} />);
     lastIndex = match.index + match[0].length;
   }
 

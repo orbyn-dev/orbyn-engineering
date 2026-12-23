@@ -3,4 +3,4 @@
 /**
  * Geometric silhouette of a Crew Bot Face avatar.
  */
-export type BotFaceShape = "circle" | "squircle" | "hex" | "pill" | "diamond" | "arch";
+export type BotFaceShape = "circle" | "squircle" | "hex" | "pill" | "diamond" | "arch" | "blob" | "pebble" | "cloud" | "shield" | "gem" | "sprout" | "drop" | "clover" | "star" | "block";

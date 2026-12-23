@@ -46,6 +46,16 @@ const WIRE_SHAPE_MAP: Record<BotFaceShape, BotShape> = {
   arch: "shield",
   pill: "block",
   circle: "cloud",
+  blob: "blob",
+  pebble: "pebble",
+  cloud: "cloud",
+  shield: "shield",
+  gem: "gem",
+  sprout: "sprout",
+  drop: "drop",
+  clover: "clover",
+  star: "star",
+  block: "block",
 };
 
 export const mapWireBotShape = (shape: BotFaceShape): BotShape => WIRE_SHAPE_MAP[shape] ?? "squircle";

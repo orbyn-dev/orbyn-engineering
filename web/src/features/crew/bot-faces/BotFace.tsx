@@ -2,8 +2,11 @@ import { memo, type CSSProperties } from "react";
 import { useUi } from "../../../product/state/ui";
 import "./botFaces.css";
 import "./styles/babyFounder.css";
+import "./styles/silhouettes.css";
 import "./botFacesReactions.css";
+import { resolveBotColor } from "./styles/palette";
 import { resolveBotReaction } from "./reactions";
+import { normalizeBotSilhouette, renderOrganicSilhouetteFace } from "./styles/silhouettes";
 import { useFaceMotion } from "./useFaceMotion";
 import { motionPhase } from "./phase";
 import { DEFAULT_BOT_FACE_STYLE } from "./styles/meta";
@@ -18,6 +21,7 @@ import {
 export const BotFace = memo(function BotFace({
   role,
   faceStyle,
+  shape,
   sunglasses,
   state = "idle",
   size = 40,
@@ -54,15 +58,19 @@ export const BotFace = memo(function BotFace({
     true,
   );
   const meta = role === "custom" ? null : ROLE_META[role];
-  const headFill = color ?? (meta ? meta.colorVar : "var(--color-primary)");
+  const resolvedSilhouette = shape ? normalizeBotSilhouette(shape, role) : undefined;
+  const resolvedPalette = resolvedSilhouette ? resolveBotColor(color, role) : null;
+  const headFill = resolvedPalette
+    ? resolvedPalette.bg
+    : (color ?? (meta ? meta.colorVar : "var(--color-primary)"));
 
   const variant = phaseSeed ? Math.round(motionPhase(phaseSeed) * 100) % 4 : 0;
   const rootStyle = {
     "--bf-phase": String(motionPhase(`${role}:${phaseSeed ?? label ?? ""}`)),
-    ...(color !== undefined || role === "custom"
+    ...(resolvedPalette || color !== undefined || role === "custom"
       ? {
           "--bf-color": headFill,
-          "--bf-halo": `color-mix(in srgb, ${headFill} 14%, transparent)`,
+          "--bf-halo": `color-mix(in srgb, ${headFill} 16%, transparent)`,
         }
       : {}),
   } as CSSProperties;
@@ -73,6 +81,8 @@ export const BotFace = memo(function BotFace({
       className={className ? `bf-root ${className}` : "bf-root"}
       data-role={role}
       data-face-style={resolvedStyle}
+      data-shape={resolvedSilhouette}
+      data-palette-color={resolvedPalette?.id ?? undefined}
       data-state={state}
       data-activity={state === "working" ? activity : undefined}
       data-size={size}
@@ -89,15 +99,24 @@ export const BotFace = memo(function BotFace({
       <span className="bf-head">
         <svg className="bf-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden="true">
           <g className="bf-shell">
-            {renderBabyFounderFace({
-              style: resolvedStyle,
-              role,
-              state,
-              color,
-              variant,
-              reaction: faceReaction,
-              sunglasses,
-            })}
+            {resolvedSilhouette
+              ? renderOrganicSilhouetteFace({
+                  shape: resolvedSilhouette,
+                  role,
+                  state,
+                  color,
+                  reaction: faceReaction,
+                  sunglasses,
+                })
+              : renderBabyFounderFace({
+                  style: resolvedStyle,
+                  role,
+                  state,
+                  color,
+                  variant,
+                  reaction: faceReaction,
+                  sunglasses,
+                })}
           </g>
         </svg>
       </span>

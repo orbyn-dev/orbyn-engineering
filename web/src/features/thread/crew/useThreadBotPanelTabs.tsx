@@ -10,6 +10,9 @@ import {
   BotFace,
   DEFAULT_BOT_FACE_STYLE,
   canonicalBotIdMatches,
+  normalizeBotSilhouette,
+  resolveBotColor,
+  resolveConfiguredBotAvatar,
   resolveConfiguredFaceStyle,
   resolveCrewSubagentBot,
   resolveEffectiveRoles,
@@ -332,18 +335,39 @@ export function useThreadBotPanelTabs({
       if (bot) {
         const role = botFaceRoleOf(bot.role, bot.bot_id);
         const state = botFaceStateOf(bot);
+        const avatar = resolveConfiguredBotAvatar(global, projectProfile, role, bot.bot_id, {
+          face_shape: bot.face_shape,
+          face_color: bot.face_color,
+          face_style: bot.face_style ?? undefined,
+          botName: bot.bot_name,
+        });
         return {
           label: bot.bot_name,
-          icon: <BotFace role={role} faceStyle={bot.face_style ?? DEFAULT_BOT_FACE_STYLE} phaseSeed={bot.bot_id} state={state} size={16} animated={animated} />,
+          icon: (
+            <BotFace
+              role={role}
+              faceStyle={avatar.faceStyle}
+              shape={avatar.silhouetteShape}
+              color={avatar.colorHex}
+              phaseSeed={bot.bot_id}
+              state={state}
+              size={16}
+              animated={animated}
+            />
+          ),
         };
       }
       if (focusedBot && (focusedBot.id === botId || focusedBot.workerThreadId === botId)) {
+        const focusedStyle = focusedBot.faceStyle ?? DEFAULT_BOT_FACE_STYLE;
+        const focusedColor = resolveBotColor(focusedBot.color, focusedBot.role);
         return {
           label: focusedBot.label ?? focusedBot.name ?? botId,
           icon: (
             <BotFace
               role={focusedBot.role}
-              faceStyle={focusedBot.faceStyle ?? DEFAULT_BOT_FACE_STYLE}
+              faceStyle={focusedStyle}
+              shape={focusedStyle === "mochi" ? normalizeBotSilhouette(focusedBot.shape, focusedBot.role) : undefined}
+              color={focusedColor.bg}
               phaseSeed={focusedBot.id}
               state={focusedBot.state ?? "idle"}
               size={16}
@@ -354,7 +378,7 @@ export function useThreadBotPanelTabs({
       }
       return null;
     },
-    [resolveBotForTab, focusedBot, animated],
+    [resolveBotForTab, focusedBot, animated, global, projectProfile],
   );
 
   const renderBotTab = useCallback(

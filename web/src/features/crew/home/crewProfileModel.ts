@@ -1,5 +1,14 @@
 import type { EngineModels, EngineStatus, ModelInfo } from "../../../api/types";
-import { DEFAULT_BOT_FACE_STYLE, type BotFaceStyle, type BotRole } from "../bot-faces";
+import type { BotFaceShape } from "../../../generated/BotFaceShape";
+import {
+  DEFAULT_BOT_FACE_STYLE,
+  normalizeBotSilhouette,
+  resolveBotColor,
+  type AccessibleEyeInk,
+  type BotFaceStyle,
+  type BotRole,
+  type BotSilhouetteId,
+} from "../bot-faces";
 import { toCanonicalBotRole, type HomeBotRole } from "./botRole";
 import {
   DEFAULT_CREW_MODEL,
@@ -270,4 +279,54 @@ export function resolveConfiguredFaceStyle(
   const byRole = roles.find((entry) => toCanonicalBotRole(entry.role) === canonical);
   if (byRole) return byRole.faceStyle;
   return global.defaultFaceStyle;
+}
+
+export interface ConfiguredBotAvatar {
+  faceStyle: BotFaceStyle;
+  shape: BotSilhouetteId;
+  /** Defined when rendering the organic 14-silhouette avatar; undefined when a legacy character style overrides it. */
+  silhouetteShape: BotSilhouetteId | undefined;
+  color: string;
+  colorHex: string;
+  eyeInk: AccessibleEyeInk;
+}
+
+export interface WireBotAvatarOverride {
+  face_shape?: BotFaceShape | null;
+  face_color?: string | null;
+  face_style?: BotFaceStyle | null;
+  botName?: string | null;
+}
+
+export function resolveConfiguredBotAvatar(
+  global: CrewGlobalDefaults,
+  profile: ProjectCrewProfile | undefined,
+  role: BotRole | string,
+  botId?: string,
+  override?: WireBotAvatarOverride,
+): ConfiguredBotAvatar {
+  const roles = resolveEffectiveRoles(global, profile);
+  const canonical = toCanonicalBotRole(role as HomeBotRole | BotRole);
+  const lowerName = override?.botName?.trim().toLowerCase();
+  const entry =
+    (botId ? roles.find((candidate) => candidate.id === botId) : undefined)
+    ?? (lowerName ? roles.find((candidate) => candidate.name.trim().toLowerCase() === lowerName) : undefined)
+    ?? roles.find((candidate) => toCanonicalBotRole(candidate.role) === canonical);
+
+  const faceStyle: BotFaceStyle =
+    override?.face_style ?? entry?.faceStyle ?? global.defaultFaceStyle;
+  const wireColor = override?.face_color?.trim() || undefined;
+  const rawShape = override?.face_shape ?? entry?.savedFace?.face_shape ?? undefined;
+  const rawColor = wireColor ?? entry?.savedFace?.face_color ?? undefined;
+  const shape = normalizeBotSilhouette(rawShape, canonical);
+  const resolvedColor = resolveBotColor(rawColor, canonical);
+
+  return {
+    faceStyle,
+    shape,
+    silhouetteShape: faceStyle === "mochi" ? shape : undefined,
+    color: resolvedColor.id ?? resolvedColor.bg,
+    colorHex: resolvedColor.bg,
+    eyeInk: resolvedColor.ink,
+  };
 }
