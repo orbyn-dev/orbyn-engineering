@@ -1,13 +1,13 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import type { MockApi } from "../../../../../mock/api";
-import { updateStatus, workspaceStatus } from "../../../../../mock/fixtures/workspace";
-import { useConnection } from "../../../../product/state/connection";
-import { useWorkspace } from "../../../../product/state/workspace";
-import { installMockFetch } from "../../../../test-support";
-import { wireWrites } from "../../../../wire.test-support";
-import { Library } from "../Projects";
+import type { MockApi } from "../../../../mock/api";
+import { updateStatus, workspaceStatus } from "../../../../mock/fixtures/workspace";
+import { useConnection } from "../../../product/state/connection";
+import { useWorkspace } from "../../../product/state/workspace";
+import { installMockFetch } from "../../../test-support";
+import { wireWrites } from "../../../wire.test-support";
+import { Library, SkillsLibraryPanel } from "./SkillsLibrary";
 
 let mock: MockApi;
 beforeEach(() => {
@@ -173,4 +173,26 @@ it("preserves actionable updates and rollback or local changes on an unbundled s
   expect(screen.getByText("1 modified file")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Review update" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Roll back" })).toBeNull();
+});
+
+it("renders one warning banner without Windows Developer Mode advice inside SkillsLibraryPanel when native_skills is false and problem is set", async () => {
+  mock.patchWorkspace({
+    library: {
+      ...mock.workspace.library!,
+      native_skills: false,
+      problem:
+        "Skill links did not materialize, so engines use the MCP skill route. On Windows, enable Developer Mode and set core.symlinks to true, then clone again.",
+    },
+  });
+  await useWorkspace.getState().refreshManaged();
+  const user = userEvent.setup();
+  const { container } = render(<SkillsLibraryPanel />);
+  const toggle = screen.getByRole("button", { name: "Skills library" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(await screen.findByText("Skill links did not materialize, so engines use the MCP skill route.")).toBeVisible();
+  expect(container.querySelectorAll(".banner.banner-warn")).toHaveLength(1);
+  expect(screen.queryByText(/Developer Mode/i)).toBeNull();
+  expect(screen.queryByText(/fallback route/i)).toBeNull();
 });

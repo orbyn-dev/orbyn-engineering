@@ -33,7 +33,6 @@ import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard"
 import { LiveBotActivityLine } from "./crew/studio/LiveBotActivityLine";
 import { isDelegatedBotLive } from "./crew/botMapping";
 import { SessionPanel } from "./crew/session/SessionPanel";
-import { ChiefPlanDock } from "./crew/todos/ChiefPlanDock";
 import { CrewQuoteContext, liveBotTarget, quoteToBotAction } from "./crew/direct/quoteContext";
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
@@ -431,9 +430,6 @@ export function ThreadView({ id }: { id: string }) {
                 {hero ? <DraftHero project={project} onSuggestion={showStarterPrompts ? handleStarterPrompt : undefined} /> : null}
                 <TerminalAttention threadId={id} onOpen={(target) => void openAttentionTerminal(target)} />
                 <div ref={anchor}>
-                  {!record && !hero && !thread.lifecycle?.archived_at ? (
-                    <ChiefPlanDock threadId={id} />
-                  ) : null}
                   {record ? (
                     <>
                     {thread.lifecycle?.parent_thread_id && <AskChief threadId={thread.lifecycle.parent_thread_id} sourceId={thread.id} label={thread.title} />}
@@ -455,6 +451,11 @@ export function ThreadView({ id }: { id: string }) {
                       onSendFailed={() => setDocked(false)}
                       showContext={hero}
                       fieldRef={composerField}
+                      missionDock={!hero ? {
+                        bots: crewChannel.bots,
+                        goalObjective: crewChannel.goal?.plan.objective ?? thread.goal?.objective ?? null,
+                        onStopBots: requestStopAll,
+                      } : undefined}
                     />
                   )}
                 </div>
