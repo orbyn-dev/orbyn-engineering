@@ -43,6 +43,8 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "crew-clean-up-bot-worktrees", "title": "Clean up bot worktrees", "section": "crew", "keywords": "worktree cleanup archive complete advanced"},
   {"id": "crew-execution-policy", "title": "Execution policy", "section": "crew", "keywords": "crew chief finite continuous wake limit ceiling"},
   {"id": "crew-chief-wake-ceiling", "title": "Chief wake ceiling", "section": "crew", "keywords": "crew execution policy wake ceiling limit"},
+  {"id": "crew-review-capacity", "title": "Review capacity", "section": "crew", "keywords": "review queue limit pause low priority advanced"},
+  {"id": "crew-use-lessons", "title": "Use lessons", "section": "crew", "keywords": "lessons learned brief memory repository advanced"},
   {"id": "crew-device-notifications", "title": "Device notifications", "section": "crew", "keywords": "alerts questions approvals digest notifications"},
   {"id": "general-keep-the-computer-awake-during-runs", "title": "Keep the computer awake during runs", "section": "general", "keywords": "sleep power caffeine"},
   {"id": "general-check-providers-for-updates", "title": "Check providers for updates", "section": "general", "keywords": "upgrade version cli"},
