@@ -145,7 +145,7 @@ export function NotConnected({ rows }: { rows: TrackerRow[] }) {
             {row.connected ? (
               <span className="iss-quiet">Connected</span>
             ) : (
-              <Button small onClick={() => navigate({ name: "settings", section: "source-control" })}>Connect</Button>
+              <Button small onClick={() => navigate({ name: "settings", section: "source-control", tab: "forges" })}>Connect</Button>
             )}
           </li>
         ))}

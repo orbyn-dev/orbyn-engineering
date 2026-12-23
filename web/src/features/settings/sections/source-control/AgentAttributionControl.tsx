@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import type { PreferenceView } from "../../../../api/types";
 import type { PreferenceEdit } from "../../../../generated/PreferenceEdit";
 import type { ProjectScopesQuery } from "../../../../generated/ProjectScopesQuery";
+import type { ScopedPreferenceMember } from "../../../../generated/ScopedPreferenceMember";
+import type { ScopedPreferenceOverride } from "../../../../generated/ScopedPreferenceOverride";
 import type { ScopedPreferenceRow } from "../../../../generated/ScopedPreferenceRow";
 import { toFailure, useAsync } from "../../../../lib/useAsync";
 import { useUi } from "../../../../product/state/ui";
@@ -35,6 +38,59 @@ const MODE_DESCRIPTIONS: Record<AttributionMode | "mixed", string> = {
   none: "Do not add co-author trailers, and strip agent credit lines when merging PRs.",
   mixed: "Projects in this scope use different attribution policies.",
 };
+
+const SOURCE_RANK: Record<string, number> = { project: 3, global: 2, file: 1, default: 0 };
+
+function combineViews(coView?: PreferenceView, stripView?: PreferenceView): PreferenceView {
+  const base = coView ?? stripView!;
+  const coRank = SOURCE_RANK[coView?.source ?? "default"] ?? 0;
+  const stripRank = SOURCE_RANK[stripView?.source ?? "default"] ?? 0;
+  const primary = stripRank > coRank ? stripView! : base;
+  const value = MODE_LABELS[attributionModeOf(coView?.value ?? true, stripView?.value ?? false)];
+  const defaultLabel = MODE_LABELS[attributionModeOf(coView?.default ?? true, stripView?.default ?? false)];
+  const file = coView?.project_file ?? stripView?.project_file;
+  const projectFile = file
+    ? {
+        ...file,
+        value: MODE_LABELS[attributionModeOf(
+          coView?.project_file ? coView.project_file.value : (coView?.default ?? true),
+          stripView?.project_file ? stripView.project_file.value : (stripView?.default ?? false),
+        )],
+      }
+    : undefined;
+  return { ...primary, value, default: defaultLabel, project_file: projectFile };
+}
+
+function combineMembers(
+  coauthorRow?: ScopedPreferenceRow,
+  stripRow?: ScopedPreferenceRow,
+): ScopedPreferenceMember[] {
+  const baseMembers = coauthorRow?.members.length ? coauthorRow.members : (stripRow?.members ?? []);
+  return baseMembers.map((member) => {
+    const coMember = coauthorRow?.members.find((entry) => entry.project_id === member.project_id);
+    const stripMember = stripRow?.members.find((entry) => entry.project_id === member.project_id);
+    return { ...member, view: combineViews(coMember?.view, stripMember?.view) };
+  });
+}
+
+function combineOverrides(
+  coauthorRow?: ScopedPreferenceRow,
+  stripRow?: ScopedPreferenceRow,
+): ScopedPreferenceOverride[] {
+  const byProject = new Map<string, ScopedPreferenceOverride>();
+  for (const row of [coauthorRow, stripRow]) {
+    for (const ov of row?.overrides ?? []) {
+      if (!byProject.has(ov.project_id)) byProject.set(ov.project_id, ov);
+    }
+  }
+  return [...byProject.values()].map((entry) => {
+    const coOv = coauthorRow?.overrides.find((ov) => ov.project_id === entry.project_id);
+    const stripOv = stripRow?.overrides.find((ov) => ov.project_id === entry.project_id);
+    const coVal = coOv ? coOv.value : (coauthorRow?.environment.value ?? true);
+    const stripVal = stripOv ? stripOv.value : (stripRow?.environment.value ?? false);
+    return { ...entry, value: MODE_LABELS[attributionModeOf(coVal, stripVal)] };
+  });
+}
 
 function editsForMode(mode: AttributionMode): Record<string, PreferenceEdit> {
   if (mode === "include") {
@@ -90,7 +146,6 @@ function ScopedAttribution({ query }: { query: ProjectScopesQuery }) {
   if (!coauthorRow && !stripRow) return null;
 
   const activeRows = [coauthorRow, stripRow].filter((entry): entry is ScopedPreferenceRow => Boolean(entry));
-  const primaryRow = coauthorRow ?? stripRow!;
   const all = result.catalog.selection.kind === "all_projects";
   const projectScoped = activeRows.every((entry) => entry.project_scoped);
   const disabled = feedback === "saving" || list.refreshing || result.catalog.selection.kind === "unavailable" || (!all && !projectScoped);
@@ -131,22 +186,17 @@ function ScopedAttribution({ query }: { query: ProjectScopesQuery }) {
   };
 
   const title = settingsLabel("source-control-coauthor-attribution");
-  const mixed = Boolean(coauthorRow?.mixed || stripRow?.mixed);
+  const combinedGlobal = combineViews(coauthorRow?.environment, stripRow?.environment);
+  const combinedMembers = combineMembers(coauthorRow, stripRow);
+  const overrides = combineOverrides(coauthorRow, stripRow);
+  const memberModes = new Set(combinedMembers.map((member) => member.view.value));
+  const mixed = Boolean(coauthorRow?.mixed || stripRow?.mixed || memberModes.size > 1);
   const hasOverride = activeRows.some((entry) => entry.members.some((member) => member.view.source === "project"));
   const hasGlobal = activeRows.some((entry) => entry.environment.source === "global");
-  const overrideMap = new Map<string, (typeof primaryRow.overrides)[number]>();
-  for (const entry of activeRows) {
-    for (const ov of entry.overrides) {
-      if (!overrideMap.has(ov.project_id)) overrideMap.set(ov.project_id, ov);
-    }
-  }
-  const overrides = [...overrideMap.values()];
   const provenance = showInheritance && projectScoped;
   const showProvenance = provenance && hasActiveInheritance(all, mixed, overrides);
-  const effectiveView = hasOverride
-    ? (activeRows.flatMap((entry) => entry.members).find((member) => member.view.source === "project")?.view ?? primaryRow.environment)
-    : (primaryRow.members[0]?.view ?? primaryRow.environment);
-  const source = showProvenance ? preferenceSource(effectiveView, mixed, primaryRow.members)
+  const effectiveView = combinedMembers[0]?.view ?? combinedGlobal;
+  const source = showProvenance ? preferenceSource(effectiveView, mixed, combinedMembers)
     : showInheritance && !projectScoped ? "Applies to this device" : undefined;
 
   const showInheritButton = !all && hasOverride;
@@ -162,6 +212,11 @@ function ScopedAttribution({ query }: { query: ProjectScopesQuery }) {
   const displayedStrip = shownFailure?.edits[STRIP_KEY]?.op === "set" ? shownFailure.edits[STRIP_KEY].value : (stripRow?.value ?? false);
   const displayedMixed = shownFailure ? false : mixed;
   const mode = attributionModeOf(displayedCoauthor, displayedStrip);
+  const description = displayedMixed
+    ? MODE_DESCRIPTIONS.mixed
+    : displayedCoauthor === false && displayedStrip === false
+      ? "Do not add co-author trailers. Saving Off also strips agent credit lines when merging PRs."
+      : MODE_DESCRIPTIONS[mode];
 
   const actions = showProvenance || showInheritButton || showResetButton ? (
     <div className="setting-inheritance-actions">
@@ -169,11 +224,8 @@ function ScopedAttribution({ query }: { query: ProjectScopesQuery }) {
         <PreferenceInheritance
           row={{ key: COAUTHOR_KEY, title }}
           view={{ ...effectiveView, value: MODE_LABELS[mode] }}
-          global={{
-            ...primaryRow.environment,
-            value: MODE_LABELS[attributionModeOf(coauthorRow?.environment.value ?? true, stripRow?.environment.value ?? false)],
-          }}
-          members={primaryRow.members}
+          global={combinedGlobal}
+          members={combinedMembers}
           mixed={mixed}
           overrides={all ? overrides : []}
           all={all}
@@ -207,7 +259,7 @@ function ScopedAttribution({ query }: { query: ProjectScopesQuery }) {
     <SettingGroup>
       <SettingRow
         title={title}
-        description={MODE_DESCRIPTIONS[displayedMixed ? "mixed" : mode]}
+        description={description}
         note={source}
         tag={feedback && !shownFailure ? <span role="status" className="setting-line-desc">{feedback === "saving" ? "Saving…" : "Saved"}</span> : null}
         error={shownFailure && (

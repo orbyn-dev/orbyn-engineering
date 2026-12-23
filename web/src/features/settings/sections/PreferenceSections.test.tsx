@@ -1,14 +1,17 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { MockApi } from "../../../../mock/api";
 import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
+import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
 import { ChatSection } from "./ChatSection";
 import { GitPrsTab } from "./source-control/GitPrsTab";
 import { preferenceWrites, sentEdits } from "../rows/preferenceWrites.test-support";
 
+let mock: MockApi;
 beforeEach(() => {
-  installMockFetch();
+  mock = installMockFetch();
   window.location.hash = "";
 });
 afterEach(() => vi.restoreAllMocks());
@@ -36,6 +39,29 @@ it("gates guide instructions and guide model behind Review guides and defaults G
   expect(await screen.findByLabelText("Guide instructions")).toBeInTheDocument();
   expect(screen.getByText("Guide model")).toBeVisible();
   expect(screen.getByRole("button", { name: "Guide model" })).toHaveTextContent("Automatic");
+});
+
+it("saves Guide model cleanly when starting from a Mixed project-group state without duplicating Mixed", async () => {
+  const user = userEvent.setup();
+  mock.groupProjects(["p-app", "p-site"]);
+  mock.handle("PUT", "/api/projects/p-app/preferences", { values: { review_guides_enabled: true, review_guide_model: "claude-sonnet" } });
+  mock.handle("PUT", "/api/projects/p-site/preferences", { values: { review_guides_enabled: true, review_guide_model: "gpt-5" } });
+  window.location.hash = `#/settings/source-control?project=${encodeURIComponent("mock:group:p-app+p-site")}`;
+
+  render(
+    <SettingsScopeProvider section="source-control">
+      <GitPrsTab />
+    </SettingsScopeProvider>,
+  );
+
+  const select = await screen.findByRole("button", { name: "Guide model" });
+  expect(select).toHaveTextContent("Mixed");
+  const row = select.closest(".setting-line") as HTMLElement;
+  expect(row.querySelectorAll("fieldset span")).toHaveLength(1);
+
+  await user.click(select);
+  await user.click(screen.getByRole("option", { name: "Automatic" }));
+  await waitFor(() => expect(sentEdits()).toContainEqual({ review_guide_model: { op: "set", value: "" } }));
 });
 
 it("drops Diff view and Ignore whitespace duplicates from Settings (they live inline in Changes)", async () => {

@@ -87,7 +87,7 @@ export function LinkIssueDialog({ thread, initialQuery = "", onClose }: { thread
   if (noTracker) {
     return (
       <Dialog title="Link an issue" onClose={onClose} className="iss-dialog"
-        footer={<><Button onClick={onClose}>Cancel</Button><Button tone="primary" data-dialog-focus onClick={() => { onClose(); navigate({ name: "settings", section: "source-control" }); }}>Open Settings</Button></>}>
+        footer={<><Button onClick={onClose}>Cancel</Button><Button tone="primary" data-dialog-focus onClick={() => { onClose(); navigate({ name: "settings", section: "source-control", tab: "forges" }); }}>Open Settings</Button></>}>
         <div className="iss-dlg-empty">
           <h3>Connect a tracker</h3>
           <p>Connect a tracker to search issues (GitHub via gh; others via API token).</p>

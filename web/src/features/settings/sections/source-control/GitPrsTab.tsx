@@ -39,7 +39,7 @@ function GuideModelControl({
     ];
     return (
       <NativeSelect
-        ariaLabel={settingsLabel("source-control-guide-model")}
+        ariaLabel="Guide model"
         value={mixed ? "__mixed__" : value}
         disabled={disabled}
         options={options}
@@ -143,15 +143,16 @@ export function GitPrsTab() {
               },
               {
                 key: "review_guide_instructions",
-                title: settingsLabel("source-control-guide-instructions"),
+                title: "Guide instructions",
                 description: "What the guide should cover",
                 multiline: true,
                 showWhen: (valueOf) => valueOf("review_guides_enabled") === true,
               },
               {
                 key: "review_guide_model",
-                title: settingsLabel("source-control-guide-model"),
+                title: "Guide model",
                 description: "Model used to write review guides. Automatic inherits your utility model.",
+                handlesMixed: true,
                 showWhen: (valueOf) => valueOf("review_guides_enabled") === true,
                 render: (value, save, control) => (
                   <GuideModelControl

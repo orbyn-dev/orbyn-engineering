@@ -72,6 +72,7 @@ export function WorktreesTab() {
               {
                 key: "branch_name_prefix",
                 title: settingsLabel("source-control-branch-prefix"),
+                handlesMixed: true,
                 describe: (valueOf) => {
                   const prefix = String(valueOf("branch_name_prefix") ?? "").trim().replace(/\/+$/, "");
                   return `Added in front of every branch Orbyn creates. A / is added after the prefix${prefix ? `, so ${prefix} gives ${prefix}/fix-login` : ""}.`;

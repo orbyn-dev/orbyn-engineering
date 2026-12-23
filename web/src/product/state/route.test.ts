@@ -270,6 +270,8 @@ describe("routes", () => {
     expect(parseRoute("#/settings/diffs/merge-method?project=g")).toEqual({ name: "settings", section: "source-control", row: "merge-method", selection: { kind: "project_group", group_key: "g" } });
     expect(parseRoute("#/settings/diffs/diff-view")).toEqual({ name: "settings", section: "source-control" });
     expect(parseRoute("#/settings/diffs/remove-agent-credits-on-merge")).toEqual({ name: "settings", section: "source-control", row: "coauthor-attribution" });
+    expect(parseRoute("#/settings/diffs/guide-model")).toEqual({ name: "settings", section: "source-control", row: "review-guides" });
+    expect(parseRoute("#/settings/diffs/guide-instructions")).toEqual({ name: "settings", section: "source-control", row: "review-guides" });
     expect(parseRoute("#/settings/worktrees")).toEqual({ name: "settings", section: "source-control", tab: "worktrees" });
     expect(parseRoute("#/settings/worktrees/branch-prefix?project=g&checkout=p")).toEqual({
       name: "settings", section: "source-control", tab: "worktrees", row: "branch-prefix",

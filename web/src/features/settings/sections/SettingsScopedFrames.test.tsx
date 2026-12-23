@@ -524,3 +524,39 @@ it("edits a project override after choosing the project in the scope selector", 
   }));
   expect(preferenceWrites().at(-1)?.scope).toEqual({ selection: { kind: "project_group", group_key: "mock:p-app" } });
 });
+
+it("formats Agent attribution provenance with unified mode labels and explains legacy (false, false) accurately", async () => {
+  const user = userEvent.setup();
+  serveForges([]);
+  mock.handle("PUT", "/api/projects/p-app/preferences", {
+    values: { orbyn_coauthor_attribution: true, remove_agent_credits_on_merge: true },
+  });
+  window.location.hash = "#/settings/source-control";
+  const allView = render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
+  const select = await screen.findByRole("button", { name: "Agent attribution" });
+  const row = select.closest(".setting-line") as HTMLElement;
+  await user.click(within(row).getByRole("button", { name: "Default" }));
+  const dialog = await screen.findByRole("dialog", { name: "Agent attribution" });
+  expect(within(dialog).getByText("Include while working, strip on merge")).toBeVisible();
+  expect(within(dialog).queryByText("On")).toBeNull();
+  allView.unmount();
+
+  mock.handle("PUT", "/api/preferences", {
+    values: { orbyn_coauthor_attribution: false, remove_agent_credits_on_merge: false },
+  });
+  render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
+  expect(await screen.findByText(/Do not add co-author trailers\. Saving Off also strips agent credit lines when merging PRs\./)).toBeVisible();
+});
+
+it("syncs activeTab back to Git & PRs when navigating from ?tab=worktrees back to bare #/settings/source-control", async () => {
+  const user = userEvent.setup();
+  serveForges([]);
+  window.location.hash = "#/settings/source-control?tab=worktrees";
+  render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
+  expect(screen.getByRole("tab", { name: "Worktrees" })).toHaveAttribute("aria-selected", "true");
+  window.location.hash = "#/settings/source-control";
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Git & PRs" })).toHaveAttribute("aria-selected", "true"));
+  await user.click(screen.getByRole("tab", { name: "Forges & Accounts" }));
+  expect(window.location.hash).toBe("#/settings/source-control?tab=forges");
+});

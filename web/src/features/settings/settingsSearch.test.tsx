@@ -181,6 +181,8 @@ it("indexes the missing settings keywords and drops the removed idle-compaction 
     ["poll pull requests", "source-control-poll-pull-requests"],
     ["pr templates", "source-control-pr-templates"],
     ["agent attribution", "source-control-coauthor-attribution"],
+    ["guide model", "source-control-review-guides"],
+    ["guide instructions", "source-control-review-guides"],
     ["saved login", "general-prefer-saved-login"],
     ["warm next turn", "chat-warm-next-turn"],
     ["context window indicator", "chat-context-window-indicator"],

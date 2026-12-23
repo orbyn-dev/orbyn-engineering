@@ -14,16 +14,25 @@ const TABS: readonly { id: SourceControlTab; label: string }[] = [
 
 export function SourceControlSection({ initialTab }: { initialTab?: SourceControlTab } = {}) {
   const route = useRoute();
-  const routeTab = route.name === "settings" && route.section === "source-control" ? route.tab : undefined;
+  const isSourceControlRoute = route.name === "settings" && route.section === "source-control";
+  const routeTab = isSourceControlRoute ? route.tab : undefined;
+  const routeRow = isSourceControlRoute ? route.row : undefined;
   const [activeTab, setActiveTab] = useState<SourceControlTab>(initialTab ?? routeTab ?? "git-prs");
   const baseId = useId();
   const gitPrsRef = useRef<HTMLDivElement | null>(null);
   const worktreesRef = useRef<HTMLDivElement | null>(null);
   const forgesRef = useRef<HTMLDivElement | null>(null);
+  const prevRouteKey = useRef(`${routeTab ?? ""}|${routeRow ?? ""}`);
 
   useEffect(() => {
-    if (routeTab) setActiveTab(routeTab);
-  }, [routeTab]);
+    if (!isSourceControlRoute) return;
+    const nextKey = `${routeTab ?? ""}|${routeRow ?? ""}`;
+    if (nextKey !== prevRouteKey.current) {
+      prevRouteKey.current = nextKey;
+      if (routeTab) setActiveTab(routeTab);
+      else if (!routeRow) setActiveTab("git-prs");
+    }
+  }, [isSourceControlRoute, routeTab, routeRow]);
 
   const selectTab = useCallback((next: SourceControlTab, syncRoute = true) => {
     setActiveTab(next);

@@ -12,6 +12,7 @@ export type SourceControlTab = (typeof SOURCE_CONTROL_TABS)[number];
 const RETIRED_GIT_ROWS: Record<string, string> = {
   "remove-agent-credits-on-merge": "coauthor-attribution", naming: "branch-naming",
   "automatic-cleanup": "automatic-worktree-cleanup", "delete-settled": "delete-settled-worktrees",
+  "guide-instructions": "review-guides", "guide-model": "review-guides",
 };
 
 /** Active pages inside a Settings page, keyed by parent section. Retired `#/settings/appearance/theme-editor` redirects to Appearance. */
