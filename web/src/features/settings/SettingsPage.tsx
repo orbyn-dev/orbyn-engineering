@@ -33,8 +33,7 @@ export const labels: Record<SettingsSection, string> = {
   "source-control": "Git & Pull Requests",
   crew: "Crew",
   secrets: "Secrets",
-  maintenance: "Maintenance",
-  about: "About",
+  maintenance: "System & About",
 };
 
 const groupOf = new Map(groups.flatMap(({ label, sections }) => sections.map((section) => [section, label] as const)));
@@ -42,6 +41,7 @@ const aliases: Partial<Record<SettingsSection, readonly string[]>> = {
   "source-control": ["pr", "prs", "git", "diff", "diffs", "worktree", "worktrees", "source control"],
   keybindings: ["shortcut", "shortcuts", "keyboard shortcuts"],
   crew: ["bot", "bots", "agent", "agents"],
+  maintenance: ["about", "maintenance", "system", "updates", "version", "licences", "licenses"],
 };
 
 class SettingsFallbackGuard extends Component<{ section: SettingsSection; children: ReactNode }, { failed: boolean }> {
@@ -88,7 +88,7 @@ const shown = (name: string) => (name.length > 40 ? `${name.slice(0, 40)}…` : 
 function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }: { section: SettingsSection | null; sub: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
   const route = useRoute();
   useEffect(() => {
-    if (route.name === "settings" && /^#\/settings\/(?:connections(?:\/|\?|$)|diffs(?:\/|\?|$)|worktrees(?:\/|\?|$)|general\/poll-pull-requests(?:\/|\?|$)|labs\/(?:multiline-rows|context-window-indicator)(?:\/|\?|$))/.test(window.location.hash)) {
+    if (route.name === "settings" && /^#\/settings\/(?:about(?:\/|\?|$)|connections(?:\/|\?|$)|diffs(?:\/|\?|$)|worktrees(?:\/|\?|$)|general\/poll-pull-requests(?:\/|\?|$)|appearance\/(?:default-theme|environment-icon)(?:\/|\?|$)|labs\/(?:multiline-rows|context-window-indicator)(?:\/|\?|$))/.test(window.location.hash)) {
       redirect(route);
     }
   }, [route]);

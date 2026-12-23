@@ -36,6 +36,6 @@ describe("the Account category in Settings", () => {
     render(<SettingsPage section={null} onClose={() => undefined} />);
     await waitFor(() => expect(screen.getByRole("link", { name: "Account" })).toHaveAttribute("href", "#/settings/account"));
     const group = screen.getByRole("group", { name: "Account & usage" });
-    expect(within(group).getAllByRole("link").map((link) => link.textContent)).toEqual(["Account", "Maintenance"]);
+    expect(within(group).getAllByRole("link").map((link) => link.textContent)).toEqual(["Account", "System & About"]);
   });
 });

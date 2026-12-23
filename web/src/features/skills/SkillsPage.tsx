@@ -12,6 +12,7 @@ import { useSkills } from "./skillsStore";
 import { useCrewSkills } from "./crewSkills";
 import { AddedGroup, ProposedGroup } from "./AddedSkillsSection";
 import { PersonalSkillView } from "./PersonalSkillView";
+import { SkillsLibraryPanel } from "./library/SkillsLibrary";
 import "./skills.css";
 
 /**
@@ -145,6 +146,7 @@ export function SkillsPage({ skill }: { skill?: string }) {
         </header>
         <div className="skills-content">
           <ErrorState title="Couldn't load skills" failure={result.error} onRetry={() => void result.reload()} />
+          {skill === undefined ? <SkillsLibraryPanel /> : null}
         </div>
       </section>
     );
@@ -232,6 +234,7 @@ export function SkillsPage({ skill }: { skill?: string }) {
             <Book size={16} strokeWidth={1.5} aria-hidden />
             <p role="status">No skills in this workspace yet.</p>
           </div>
+          <SkillsLibraryPanel />
         </div>
       </section>
     );
@@ -314,6 +317,7 @@ export function SkillsPage({ skill }: { skill?: string }) {
             </button>
           ))}
         </div>
+        <SkillsLibraryPanel />
       </div>
     </section>
   );

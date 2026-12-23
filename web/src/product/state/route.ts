@@ -4,7 +4,7 @@ import type { ProjectSettingsSelection } from "../../generated/ProjectSettingsSe
 
 export const SETTINGS_SECTIONS = [
   "general", "account", "appearance", "chat", "keybindings", "providers",
-  "threads", "projects", "source-control", "crew", "secrets", "maintenance", "about",
+  "threads", "projects", "source-control", "crew", "secrets", "maintenance",
 ] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 export const SOURCE_CONTROL_TABS = ["git-prs", "worktrees", "forges"] as const;
@@ -14,6 +14,7 @@ const RETIRED_GIT_ROWS: Record<string, string> = {
   "automatic-cleanup": "automatic-worktree-cleanup", "delete-settled": "delete-settled-worktrees",
   "guide-instructions": "review-guides", "guide-model": "review-guides",
 };
+const RETIRED_ABOUT_ROWS: Record<string, string> = { triage: "triage", "app-update-mode": "app-update-mode" };
 
 /** Active pages inside a Settings page, keyed by parent section. Retired `#/settings/appearance/theme-editor` redirects to Appearance. */
 const SETTINGS_SUBPAGES = new Map<SettingsSection, readonly string[]>();
@@ -415,15 +416,14 @@ export function parseRoute(hash: string): Route {
     case "settings": {
       if (first === "archive") return { name: "archive" };
       if (first === "connections") return { name: "settings", section: "maintenance" };
-      if (first === "tools") {
-        if (second === "streaming-voice") return { name: "plugins", plugin: "streaming_voice" };
-        if (second === "computer-use") return { name: "plugins", plugin: "computer_use" };
-        return { name: "plugins", plugin: "mcp" };
+      if (first === "about") {
+        const mapped = second && ROW_KEY.test(second) ? RETIRED_ABOUT_ROWS[second] : undefined;
+        return { name: "settings", section: "maintenance", ...(mapped ? { row: mapped } : {}) };
       }
+      if (first === "appearance" && (second === "default-theme" || second === "environment-icon")) return { name: "settings", section: "maintenance", row: second };
+      if (first === "tools") return { name: "plugins", plugin: second === "streaming-voice" ? "streaming_voice" : second === "computer-use" ? "computer_use" : "mcp" };
       if (first === "browser") return { name: "plugins", plugin: "browser" };
-      if (first === "tasks") {
-        return { name: "tasks", ...(params.has("task") ? { task: params.get("task") ?? "", ...(params.get("edit") === "1" ? { edit: true } : {}) } : {}) };
-      }
+      if (first === "tasks") return { name: "tasks", ...(params.has("task") ? { task: params.get("task") ?? "", ...(params.get("edit") === "1" ? { edit: true } : {}) } : {}) };
       if (first === "labs") {
         if (second === "multiline-rows") return { name: "settings", section: "appearance", row: "wrap-titles" };
         if (second === "context-window-indicator") return { name: "settings", section: "chat", row: "context-window-indicator" };

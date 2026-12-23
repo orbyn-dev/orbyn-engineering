@@ -20,9 +20,9 @@ it("s-search: finds a specific label regardless of word order and excludes deskt
   expect(searchSettings("context window indicator", false).map((item) => item.section)).toEqual(["chat"]);
   expect(searchSettings("Accessibility", true, new Set(["cli"]))).toEqual([]);
   expect(searchSettings("Accessibility", true, new Set(["accessibility"]))).toHaveLength(1);
-  expect(searchSettings("App updates", true, new Set()).map((item) => item.id)).toEqual(["about-app-update-mode"]);
+  expect(searchSettings("App updates", true, new Set()).map((item) => item.id)).toEqual(["maintenance-app-update-mode"]);
   expect(searchSettings("Worktree location", true)).toEqual([]);
-  expect(searchSettings("free disk space", false).map(item => item.id)).toEqual(["maintenance-crew-free-disk-space"]);
+  expect(searchSettings("free disk space", false).map(item => item.id)).toEqual(["crew-free-disk-space"]);
   expect(new Set(SETTINGS.map((item) => item.id)).size).toBe(SETTINGS.length);
 });
 
@@ -132,7 +132,7 @@ it("finds Keybindings by shortcut and only offers the bot destination when Crew 
   expect(within(screen.getByLabelText("Search results")).queryByRole("link", { name: "Crew" })).toBeNull();
 });
 
-it("indexes Crew rows and keeps the turn budget in General and disk space in Maintenance", () => {
+it("indexes Crew rows including Free disk space Crew needs under crew and keeps the turn budget in General", () => {
   const expected: readonly [string, string][] = [
     ["Default mode for new threads", "crew-default-new-thread-mode"],
     ["Auto-setup new projects", "crew-auto-setup-new-projects"],
@@ -145,13 +145,14 @@ it("indexes Crew rows and keeps the turn budget in General and disk space in Mai
     ["Clean up bot worktrees", "crew-clean-up-bot-worktrees"],
     ["Review capacity", "crew-review-capacity"],
     ["Use lessons", "crew-use-lessons"],
+    ["Free disk space Crew needs", "crew-free-disk-space"],
   ];
   for (const [query, id] of expected) {
     const matches = searchSettings(query, false);
     expect(matches.some((item) => item.id === id && item.section === "crew")).toBe(true);
   }
   expect(searchSettings("Crew turn budget", false).map((item) => item.id)).toContain("general-crew-turn-budget");
-  expect(searchSettings("Free disk space Crew needs", false).map(item => item.section)).toEqual(["maintenance"]);
+  expect(searchSettings("Free disk space Crew needs", false).map(item => item.section)).toEqual(["crew"]);
 });
 
 it("hides Crew settings search results in SettingsPage while Crew Preview is off", async () => {
@@ -186,7 +187,11 @@ it("indexes the missing settings keywords and drops the removed idle-compaction 
     ["saved login", "general-prefer-saved-login"],
     ["warm next turn", "chat-warm-next-turn"],
     ["context window indicator", "chat-context-window-indicator"],
-    ["app updates", "about-app-update-mode"],
+    ["app updates", "maintenance-app-update-mode"],
+    ["continue threads after an update", "maintenance-continue-after-update"],
+    ["triage a problem", "maintenance-triage"],
+    ["default theme", "maintenance-default-theme"],
+    ["environment icon", "maintenance-environment-icon"],
     ["recover context", "threads-recover-context"],
     ["device notifications", "crew-device-notifications"],
   ];

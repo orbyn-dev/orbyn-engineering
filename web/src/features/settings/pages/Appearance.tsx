@@ -13,49 +13,6 @@ import { Segmented } from "../../../ui/Segmented";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { THEME_PRESETS } from "../../../styles/themes";
-import { ENVIRONMENT_ICON_CHOICES } from "../EnvironmentIcon";
-import { PreferenceGroups } from "../rows/PreferenceRows";
-
-/** What this environment publishes to every viewer, and when its theme was set. */
-function EnvironmentGroup() {
-  const themeChoices = [
-    { value: "", label: "None" },
-    ...choices.map((choice) => ({ value: choice.value, label: choice.label })),
-    ...THEME_PRESETS.map((preset) => ({ value: preset.id, label: preset.name })),
-  ];
-  return (
-    <>
-      <p className="setting-group-desc">Published to every viewer of this computer.</p>
-      <PreferenceGroups
-        groups={[
-          {
-            title: "",
-            rows: [
-              {
-                key: "default_theme",
-                title: settingsLabel("appearance-default-theme"),
-                description: "The theme a viewer starts with",
-                options: themeChoices,
-              },
-              {
-                key: "environment_icon",
-                title: settingsLabel("appearance-environment-icon"),
-                description: "Shown next to this computer’s name",
-                options: ENVIRONMENT_ICON_CHOICES,
-              },
-            ],
-          },
-        ]}
-      />
-    </>
-  );
-}
-
-const choices: { value: ThemeChoice; label: string }[] = [
-  { value: "system", label: "System" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-];
 
 const THEME_MODES: readonly { mode: Extract<ThemePreviewMode, ThemeChoice>; label: string }[] = [
   { mode: "system", label: "System" },
@@ -359,7 +316,6 @@ export function AppearanceSection() {
       <AdvancedGroup id="appearance-more" label="Fonts & code size" summary="Interface font, code font, and chat, code & terminal sizes">
         <FontRows />
         <TypographyGroup />
-        <EnvironmentGroup />
       </AdvancedGroup>
     </>
   );

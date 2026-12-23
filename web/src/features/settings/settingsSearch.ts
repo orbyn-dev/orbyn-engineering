@@ -48,7 +48,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "crew-device-notifications", "title": "Device notifications", "section": "crew", "keywords": "alerts questions approvals digest notifications"},
   {"id": "general-keep-the-computer-awake-during-runs", "title": "Keep the computer awake during runs", "section": "general", "keywords": "sleep power caffeine"},
   {"id": "general-check-providers-for-updates", "title": "Check providers for updates", "section": "general", "keywords": "upgrade version cli"},
-  {"id": "threads-continue-after-update", "title": "Continue threads after an update", "section": "threads"},
+  {"id": "maintenance-continue-after-update", "title": "Continue threads after an update", "section": "maintenance", "keywords": "resume threads restart update"},
   {"id": "general-base-directory", "title": "Base directory", "section": "general", "keywords": "folder projects path"},
   {"id": "general-unpin-confirmation", "title": "Unpin confirmation", "section": "general"},
   {"id": "general-archive-confirmation", "title": "Archive confirmation", "section": "general"},
@@ -56,7 +56,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "general-quit-confirmation", "title": "Quit confirmation", "section": "general", "macosOnly": true, "keywords": "close exit shortcut"},
   {"id": "general-quick-launcher", "title": "Quick launcher", "section": "general", "desktopOnly": true, "keywords": "hotkey shortcut command palette"},
   {"id": "threads-import-history", "title": "Import history", "section": "threads"},
-  {"id": "about-triage", "title": "Triage a problem", "section": "about"},
+  {"id": "maintenance-triage", "title": "Triage a problem", "section": "maintenance", "keywords": "support bug report about"},
   {"id": "chat-chat-width", "title": "Chat width", "section": "chat", "keywords": "column reading width narrow wide"},
   {"id": "chat-timestamp-format", "title": "Timestamp format", "section": "chat", "keywords": "time clock 12 24"},
   {"id": "chat-word-wrap", "title": "Word wrap", "section": "chat", "keywords": "line wrap scroll"},
@@ -99,8 +99,8 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "appearance-theme", "title": "Theme", "section": "appearance", "keywords": "system dark light dim mode colour color"},
   {"id": "appearance-wrap-titles", "title": "Wrap long chat titles", "section": "appearance", "keywords": "sidebar density compact multiline"},
   {"id": "appearance-contrast", "title": "Contrast", "section": "appearance", "keywords": "high borders readability"},
-  {"id": "appearance-default-theme", "title": "Default theme", "section": "appearance"},
-  {"id": "appearance-environment-icon", "title": "Environment icon", "section": "appearance"},
+  {"id": "maintenance-default-theme", "title": "Default theme", "section": "maintenance", "keywords": "this device remote viewer theme"},
+  {"id": "maintenance-environment-icon", "title": "Environment icon", "section": "maintenance", "keywords": "this device remote viewer icon"},
   {"id": "threads-group-by-project", "title": "Group threads by project", "section": "threads"},
   {"id": "threads-add-a-preset", "title": "Add a preset", "section": "threads"},
   {"id": "threads-settle-idle-threads", "title": "Settle idle threads", "section": "threads"},
@@ -115,15 +115,14 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "maintenance-traces", "title": "Traces", "section": "maintenance"},
   {"id": "maintenance-metrics", "title": "Metrics", "section": "maintenance"},
   {"id": "maintenance-logs", "title": "Logs", "section": "maintenance"},
-  {"id": "maintenance-crew-free-disk-space", "title": "Free disk space Crew needs", "section": "maintenance", "keywords": "storage minimum GB worktrees"},
+  {"id": "crew-free-disk-space", "title": "Free disk space Crew needs", "section": "crew", "keywords": "storage minimum GB worktrees"},
   {"id": "maintenance-browser-artifacts-days", "title": "Delete old browser artifacts", "section": "maintenance"},
   {"id": "maintenance-logs-days", "title": "Delete old rotated logs", "section": "maintenance"},
   {"id": "maintenance-run-the-rules", "title": "Delete now", "section": "maintenance"},
   {"id": "maintenance-database", "title": "Database", "section": "maintenance"},
   {"id": "maintenance-check-for-updates", "title": "Check for updates", "section": "maintenance"},
-  {"id": "maintenance-background-checks", "title": "Background checks", "section": "maintenance"},
+  {"id": "maintenance-app-update-mode", "title": "Update mode", "section": "maintenance", "keywords": "app updates automatic notify check manual off background checks update app restart about"},
   { id: "maintenance-reset-app-data", title: "Reset app data", section: "maintenance", keywords: "reset wipe erase factory fresh start clear all data danger" },
-  {"id": "about-app-update-mode", "title": "Install app updates", "section": "about", "keywords": "automatic notify off update app restart"},
   {"id": "projects-default-model", "title": "Default model", "section": "projects", "keywords": "provider model automatic inheritance"},
   {"id": "projects-effort-and-options", "title": "Effort and options", "section": "projects", "keywords": "effort reasoning options service tier speed"},
   {"id": "projects-fallback-model", "title": "Fallback model", "section": "projects", "keywords": "backup model unavailable"},
@@ -135,8 +134,13 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   { id: "appearance-panel-animations", title: "Reduce motion", section: "appearance", keywords: "motion reduce animations panel slide speed" },
 ];
 
+const LEGACY_LABEL_ALIASES: Record<string, string> = {
+  "threads-continue-after-update": "maintenance-continue-after-update",
+};
+
 export function settingsLabel(id: string): string {
-  const item = SETTINGS.find((entry) => entry.id === id);
+  const resolved = LEGACY_LABEL_ALIASES[id] ?? id;
+  const item = SETTINGS.find((entry) => entry.id === resolved);
   if (!item) throw new Error(`Unknown setting: ${id}`);
   return item.title;
 }

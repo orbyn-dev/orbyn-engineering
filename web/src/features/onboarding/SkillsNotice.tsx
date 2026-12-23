@@ -7,7 +7,7 @@ export function SkillsNotice() {
   if (!unavailable) return null;
   return (
     <p className="skills-notice" role="status">
-      Skills aren't available right now. <a href={routeHref({ name: "settings", section: "maintenance" })}>Skill library settings</a>
+      Skills aren't available right now. <a href={routeHref({ name: "skills" })}>Skill library settings</a>
     </p>
   );
 }

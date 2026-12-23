@@ -28,7 +28,7 @@ it("keeps provider update preferences without a saved-login choice", async () =>
 it("keeps diagnostics and update controls without requesting a Network inventory", async () => {
   const user = userEvent.setup();
   render(<MaintenanceSection />);
-  await user.click(screen.getByRole("button", { name: "Diagnostics & processes" }));
+  await user.click(screen.getByRole("button", { name: "Service & diagnostics" }));
   expect(await screen.findByRole("heading", { name: "Diagnostics" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Repair database" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Check for updates" })).toBeEnabled();

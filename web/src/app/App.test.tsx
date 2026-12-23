@@ -302,10 +302,10 @@ describe("App against the mock API", () => {
       await user.click(await screen.findByRole("button", { name: "Check for updates" }));
       await waitFor(() => expect(mock.updates.checked_at).not.toBe(before));
       expect(mock.updates.engines[0]?.current).toBe("2.1.14");
-      const background = screen.getByRole("switch", { name: "Background checks" });
-      await waitFor(() => expect(background).toBeEnabled());
-      await user.click(background);
-      await waitFor(() => expect(background).not.toBeChecked());
+      const manual = within(screen.getByRole("radiogroup", { name: "Update mode" })).getByRole("radio", { name: "Manual" });
+      await waitFor(() => expect(manual).toBeEnabled());
+      await user.click(manual);
+      await waitFor(() => expect(manual).toBeChecked());
     });
 
     it("offers no app update without a channel, even if a previous version check is still present", async () => {
@@ -551,9 +551,10 @@ describe("App against the mock API", () => {
     expect(screen.queryByRole("link", { name: "Skill library settings" })).toBeNull();
   });
 
-  it("adopts another library from Settings", async () => {
+  const renderSkills = () => { window.location.hash = "#/skills"; render(<App />); };
+  it("adopts another library from Skills", async () => {
     const user = userEvent.setup();
-    renderSettings("maintenance"); await user.click(await screen.findByRole("button", { name: "Skills library" }));
+    renderSkills(); await user.click(await screen.findByRole("button", { name: "Skills library" }));
     await screen.findByRole("button", { name: "Review update" });
     const advanced = await screen.findAllByText("Advanced");
     await user.click(advanced.at(-1)!);
@@ -565,7 +566,7 @@ describe("App against the mock API", () => {
   it("reviews incoming commits before updating the library", async () => {
     for (const thread of mock.threads) thread.active_run = null;
     const user = userEvent.setup();
-    renderSettings("maintenance"); await user.click(await screen.findByRole("button", { name: "Skills library" }));
+    renderSkills(); await user.click(await screen.findByRole("button", { name: "Skills library" }));
     await user.click(await screen.findByRole("button", { name: "Review update" }));
     const dialog = await screen.findByRole("dialog", { name: "Update the library?" });
     expect(within(dialog).getByText("Add statechart review guidance")).toBeInTheDocument();
@@ -575,16 +576,14 @@ describe("App against the mock API", () => {
   });
 
   it("disables library updates while runs are active", async () => {
-    renderSettings("maintenance"); await userEvent.setup().click(await screen.findByRole("button", { name: "Skills library" }));
+    renderSkills(); await userEvent.setup().click(await screen.findByRole("button", { name: "Skills library" }));
     expect(await screen.findByText(/runs are active/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review update" })).toBeDisabled();
   });
 
   it("disables library changes with the reason", async () => {
-    mock.patchWorkspace({
-      library: { ...mock.workspace.library!, dirty: true, dirty_files: ["skills/a.md"] },
-    });
-    renderSettings("maintenance"); await userEvent.setup().click(await screen.findByRole("button", { name: "Skills library" }));
+    mock.patchWorkspace({ library: { ...mock.workspace.library!, dirty: true, dirty_files: ["skills/a.md"] } });
+    renderSkills(); await userEvent.setup().click(await screen.findByRole("button", { name: "Skills library" }));
     expect(await screen.findByText(/local changes/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review update" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Roll back" })).toBeDisabled();

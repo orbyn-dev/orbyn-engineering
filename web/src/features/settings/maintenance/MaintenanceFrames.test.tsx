@@ -32,7 +32,7 @@ it("s-x-maint-diag-copied: Copy report copies the facts and says Report copied",
   const write = vi.fn(async () => undefined);
   Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
   render(<MaintenanceSection />);
-  await user.click(screen.getByRole("button", { name: "Diagnostics & processes" }));
+  await user.click(screen.getByRole("button", { name: "Service & diagnostics" }));
   const card = await screen.findByRole("group", { name: "Service" });
   expect(within(card).getByText("Service")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Copy report" }));
@@ -64,28 +64,32 @@ it("s-x-maint-otel: OpenTelemetry export names its three endpoints with Test, te
   expect(await within(traces).findByText("Reached, 200")).toBeVisible();
 });
 
-it("s-maintenance: Maintenance keeps App updates, Storage & cleanup, and Danger zone top-level and collapses advanced sections", async () => {
+it("s-maintenance: System & About keeps App updates, Storage & retention, Support & legal, and Danger zone top-level and collapses advanced sections", async () => {
   // Retention and OpenTelemetry belong to the all-projects scope, so the page is drawn inside its scope provider as Settings does.
   const user = userEvent.setup();
   render(<SettingsScopeProvider section="maintenance"><MaintenanceSection /></SettingsScopeProvider>);
   const order = [
     await screen.findByRole("heading", { name: "App updates" }),
-    await screen.findByRole("heading", { name: "Retention" }),
-    screen.getByRole("button", { name: "Diagnostics & processes" }),
+    await screen.findByRole("heading", { name: "Storage & retention" }),
+    screen.getByRole("button", { name: "Service & diagnostics" }),
     screen.getByRole("button", { name: "OpenTelemetry export" }),
-    screen.getByRole("button", { name: "Skills library" }),
+    screen.getByRole("button", { name: "This device" }),
+    screen.getByRole("heading", { name: "Support & legal" }),
     screen.getByRole("heading", { name: "Danger zone" }),
   ];
   expect(screen.queryByRole("button", { name: "Semantic Code (sem)" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Skills library" })).toBeNull();
+  expect(screen.queryByRole("spinbutton", { name: "Free disk space Crew needs" })).toBeNull();
   expect(await screen.findByText("Delete old browser artifacts")).toBeVisible();
   expect(screen.getByText("Delete old rotated logs")).toBeVisible();
   expect(screen.getByRole("button", { name: "Check for updates" })).toBeVisible();
+  expect(screen.getByRole("radiogroup", { name: "Update mode" })).toBeVisible();
   expect(screen.getByRole("radiogroup", { name: "Update track" })).toBeVisible();
-  expect(screen.getByText("Look for updates while the app runs")).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Continue threads after an update" })).toBeVisible();
   for (let at = 1; at < order.length; at += 1) {
     expect(order[at - 1]!.compareDocumentPosition(order[at]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
-  const diagToggle = screen.getByRole("button", { name: "Diagnostics & processes" });
+  const diagToggle = screen.getByRole("button", { name: "Service & diagnostics" });
   expect(diagToggle).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByRole("group", { name: "Service" })).toBeNull();
   await user.click(diagToggle);
@@ -96,14 +100,14 @@ it("s-maintenance: Maintenance keeps App updates, Storage & cleanup, and Danger 
   expect(screen.getByText("Device network")).toBeVisible();
 });
 
-it("keeps Retention, CrewDiskGuard, and TelemetryForm visible and enabled when navigating from a selected project", async () => {
+it("keeps Storage & retention and TelemetryForm visible and enabled when navigating from a selected project", async () => {
   const user = userEvent.setup();
   window.location.hash = "#/settings/maintenance?project=mock%3Ap-app&checkout=p-app";
   render(<SettingsScopeProvider section="maintenance"><MaintenanceSection /></SettingsScopeProvider>);
-  expect(await screen.findByRole("heading", { name: "Retention" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Storage & retention" })).toBeVisible();
   expect(screen.getByRole("spinbutton", { name: "Delete old browser artifacts in days" })).toBeEnabled();
   expect(screen.getByRole("spinbutton", { name: "Delete old rotated logs in days" })).toBeEnabled();
-  expect(await screen.findByRole("spinbutton", { name: "Free disk space Crew needs" })).toBeEnabled();
+  expect(screen.queryByRole("spinbutton", { name: "Free disk space Crew needs" })).toBeNull();
 
   await user.click(screen.getByRole("button", { name: "OpenTelemetry export" }));
   expect(await screen.findByRole("form", { name: "OpenTelemetry export" })).toBeVisible();
@@ -112,18 +116,25 @@ it("keeps Retention, CrewDiskGuard, and TelemetryForm visible and enabled when n
   expect(screen.queryByText(/Choose one environment to configure its telemetry exports/)).toBeNull();
 });
 
-it("ignores the project selection after navigating from Projects to Maintenance", async () => {
+it("ignores the project selection after navigating from Projects to System & About", async () => {
   const user = userEvent.setup();
   mock.reset("default");
   window.location.hash = "#/settings/projects?project=mock%3Ap-app&checkout=p-app";
   render(<RoutedSettings />);
   expect(await screen.findByRole("button", { name: "Project scope: orbyn-engineering-app" })).toBeEnabled();
-  await user.click(within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("link", { name: "Maintenance" }));
-  expect(await screen.findByRole("heading", { name: "Retention" })).toBeVisible();
+  await user.click(within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("link", { name: "System & About" }));
+  expect(await screen.findByRole("heading", { name: "Storage & retention" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /^Project scope:/ })).toBeNull();
   expect(screen.getByRole("spinbutton", { name: "Delete old browser artifacts in days" })).toBeEnabled();
-  expect(await screen.findByRole("spinbutton", { name: "Free disk space Crew needs" })).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "OpenTelemetry export" }));
   expect(await screen.findByRole("form", { name: "OpenTelemetry export" })).toBeVisible();
   expect(screen.getByRole("textbox", { name: "Traces endpoint" })).toBeEnabled();
+});
+
+it("redirects retired #/settings/about and #/settings/about/triage routes to System & About", async () => {
+  window.location.hash = "#/settings/about/triage";
+  render(<RoutedSettings />);
+  expect(await screen.findByRole("heading", { level: 1, name: "System & About" })).toBeInTheDocument();
+  await waitFor(() => expect(window.location.hash).toBe("#/settings/maintenance/triage"));
+  expect(await screen.findByRole("button", { name: "Start triage" })).toBeVisible();
 });

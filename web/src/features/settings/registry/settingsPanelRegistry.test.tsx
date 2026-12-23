@@ -24,7 +24,6 @@ const ALL_SECTIONS: readonly SettingsSection[] = [
   "crew",
   "secrets",
   "maintenance",
-  "about",
 ];
 
 async function settleAsyncRender() {
@@ -46,7 +45,7 @@ describe("settingsPanelRegistry", () => {
     vi.restoreAllMocks();
   });
 
-  it("keeps one compiled table for all 13 sections", () => {
+  it("keeps one compiled table for all 12 sections", () => {
     expect(SETTINGS_PANELS).toHaveLength(ALL_SECTIONS.length);
     expect(SETTINGS_PANELS.map((entry) => entry.id).sort()).toEqual([...ALL_SECTIONS].sort());
     for (const section of ALL_SECTIONS) {
@@ -68,11 +67,11 @@ describe("settingsPanelRegistry", () => {
     const FallbackPanel = () => <div data-testid="legacy-fallback-panel">Legacy fallback rendered</div>;
     const HealthyPanel = () => <div data-testid="healthy-next-panel">Next section rendered</div>;
 
-    let failAbout = true;
+    let failMaintenance = true;
     vi.spyOn(panelRegistry, "resolveSettingsSectionPanel").mockImplementation((section) => {
-      if (section === "about") {
+      if (section === "maintenance") {
         return {
-          Component: failAbout ? BrokenPanel : HealthyPanel,
+          Component: failMaintenance ? BrokenPanel : HealthyPanel,
           fallback: FallbackPanel,
           isRegistryBacked: true,
         };
@@ -84,7 +83,7 @@ describe("settingsPanelRegistry", () => {
       };
     });
 
-    const view = render(<SettingsPage section="about" onClose={() => undefined} />);
+    const view = render(<SettingsPage section="maintenance" onClose={() => undefined} />);
     await settleAsyncRender();
 
     expect(screen.getByTestId("legacy-fallback-panel")).toBeVisible();
@@ -93,7 +92,7 @@ describe("settingsPanelRegistry", () => {
     fireEvent.change(searchInput, { target: { value: "browser" } });
     expect(searchInput).toHaveValue("browser");
 
-    view.rerender(<SettingsPage section="about" onClose={() => undefined} />);
+    view.rerender(<SettingsPage section="maintenance" onClose={() => undefined} />);
     expect(screen.getByTestId("legacy-fallback-panel")).toBeVisible();
     expect(screen.getByRole("searchbox", { name: "Search settings" })).toHaveValue("browser");
 
@@ -103,8 +102,8 @@ describe("settingsPanelRegistry", () => {
     expect(screen.queryByTestId("legacy-fallback-panel")).toBeNull();
     expect(screen.getByRole("searchbox", { name: "Search settings" })).toHaveValue("browser");
 
-    failAbout = false;
-    view.rerender(<SettingsPage section="about" onClose={() => undefined} />);
+    failMaintenance = false;
+    view.rerender(<SettingsPage section="maintenance" onClose={() => undefined} />);
     await settleAsyncRender();
     expect(screen.getByTestId("healthy-next-panel")).toBeVisible();
 
@@ -123,15 +122,15 @@ describe("settingsPanelRegistry", () => {
       isRegistryBacked: true,
     });
 
-    const view = render(<SettingsPage section="about" onClose={() => undefined} />);
+    const view = render(<SettingsPage section="maintenance" onClose={() => undefined} />);
     await settleAsyncRender();
 
     expect(screen.getByRole("region", { name: "Settings" })).toBeVisible();
-    expect(screen.getByRole("status")).toHaveTextContent(/Unable to render “About” settings right now\./);
+    expect(screen.getByRole("status")).toHaveTextContent(/Unable to render “System & About” settings right now\./);
 
     const searchInput = screen.getByRole("searchbox", { name: "Search settings" });
     fireEvent.change(searchInput, { target: { value: "theme" } });
-    view.rerender(<SettingsPage section="about" onClose={() => undefined} />);
+    view.rerender(<SettingsPage section="maintenance" onClose={() => undefined} />);
     expect(screen.getByRole("searchbox", { name: "Search settings" })).toHaveValue("theme");
     expect(screen.getByRole("status")).toHaveAttribute("data-settings-panel-fallback", "unavailable");
 

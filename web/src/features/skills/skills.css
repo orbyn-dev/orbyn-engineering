@@ -164,3 +164,84 @@
   .skills-card { flex-wrap: wrap; gap: 6px; }
   .skills-row-main { flex-basis: 100%; }
 }
+
+.skills-library-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+}
+.skills-library-toggle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.skills-library-toggle:hover { background: var(--color-hover); }
+.skills-library-toggle:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.skills-library-chevron {
+  flex: none;
+  color: var(--color-muted);
+  transition: transform var(--m-fast) var(--m-io);
+}
+.skills-library-chevron[data-open="true"] { transform: rotate(90deg); }
+.skills-library-label { font-size: var(--text-nav); font-weight: 500; }
+.skills-library-summary {
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.skills-library-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.skills-library-body[hidden] { display: none; }
+.skills-library-retry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+.skills-library-desc {
+  margin: 2px 0 0;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.skills-library-advanced {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: var(--text-meta);
+  cursor: pointer;
+}
+.skills-library-advanced:hover { color: var(--color-text); }
+.skills-library-advanced:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: 4px; }
+.skills-library-subhead {
+  margin: 6px 0;
+  font-size: var(--text-nav);
+  font-weight: 500;
+}

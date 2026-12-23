@@ -1,8 +1,7 @@
-import { CrewDiskGuard } from "./storage/CrewDiskGuard";
 import { useCleanupSafety } from "./CleanupSafety";
 import { settingsLabel } from "../settingsSearch";
 import { Copy, RefreshCw } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { api, type ApiFailure, pauseServiceProcess, queryPreferences, readCleanupReport, readDiagnostics, repairDatabase, resumeServiceProcess, runCleanup, stopServiceProcess, updatePreferences } from "../api";
 import type { CleanupReport, JsonValue } from "../../../api/types";
@@ -16,23 +15,33 @@ import type { ProjectScopesQuery } from "../../../generated/ProjectScopesQuery";
 import type { ScopedPreferencesChange } from "../../../generated/ScopedPreferencesChange";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
+import { Segmented } from "../../../ui/Segmented";
 import { Collapsible } from "../../../ui/Collapsible";
 import { ConfirmFacts } from "../rows/ConfirmFacts";
-import { LibraryChoice } from "../projects/LibraryChoice";
 import { SettingsBanner, SettingsEmpty } from "../rows/SettingsBanner";
 import { useConnection } from "../../../product/state/connection";
-import { FallbackNotice, Library } from "../projects/Projects";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
+import { AccountComputeStatus } from "../../account";
 import { useEngineHostCrashes } from "../../enginehost";
 import { useHostProcesses } from "../engineHost/HostProcesses";
 import { ProblemLine, mergeProblems, problemReport } from "../engineHost/HostCrashRow";
+import { LicenceLists, SupportLegalGroup, ThisDeviceGroup, useDownloadedUpdate, VersionCard } from "./about/AboutParts";
 import { ConnectionStatusBlock } from "./ConnectionStatusBlock";
 import { ServiceProcesses } from "./Processes";
 import { problemTime, RecentRequestsGroup } from "./RecentRequests";
 import { ResetAppGroup } from "./ResetAppGroup";
 import { TelemetryGroup } from "./Telemetry";
 import { UpdateTrack } from "./UpdateTrack";
+
+type AppUpdateMode = "automatic" | "notify" | "off";
+const UPDATE_MODES: { value: AppUpdateMode; label: string }[] = [
+  { value: "automatic", label: "Automatic" },
+  { value: "notify", label: "Check & notify" },
+  { value: "off", label: "Manual" },
+];
+const parseUpdateMode = (value: unknown): AppUpdateMode =>
+  value === "automatic" || value === "notify" || value === "off" ? value : "notify";
 
 /** Past this, the space a repair gets back is worth a mention. */
 const REPAIR_NOTICE_BYTES = 1024 ** 3;
@@ -171,8 +180,8 @@ export function EnvironmentCleanup({ query, disabled }: { query: ProjectScopesQu
     return { count, size: group === undefined || (floor && bytes === 0) ? null : floor ? `at least ${sizeWords(bytes)}` : sizeWords(bytes) };
   };
   const counts = { artifact: found("artifact"), log: found("log"), worktree: found("worktree") };
-  return <>
-    <SettingGroup title="Retention">
+  return (
+    <SettingGroup title="Storage & retention">
       {RETENTION.map((rule) => <SettingRow key={rule.key} title={rule.title} description={rule.description}>
         <span className="unit-field">
           <input aria-label={`${rule.title} in days`} type="number" min="1" max="3650" step="1" disabled={busy} placeholder="Off"
@@ -205,8 +214,6 @@ export function EnvironmentCleanup({ query, disabled }: { query: ProjectScopesQu
           onChange={(next) => void save("auto_every_days", next === "" ? null : Number(next))}
         />
       </SettingRow>
-    </SettingGroup>
-    <SettingGroup>
       <SettingRow title={settingsLabel("maintenance-run-the-rules")} description={!hasRules ? "Turn on a cleanup rule to use this." : previewLine(counts)}>
         <NativeButton size="sm" variant="danger" disabled={busy || !hasRules || hasDraft} onClick={() => { setConfirming(true); void preview.reload(); }}>{deleting ? "Deleting…" : "Delete now…"}</NativeButton>
       </SettingRow>
@@ -240,7 +247,7 @@ export function EnvironmentCleanup({ query, disabled }: { query: ProjectScopesQu
       {last.error ? <ErrorState title="Couldn't load cleanup report" failure={last.error} onRetry={last.reload} compact /> : null}
       {error ? <p className="field-error" role="alert">{error}</p> : null}
     </SettingGroup>
-  </>;
+  );
 }
 
 type Found = { count: number; size: string | null };
@@ -366,16 +373,21 @@ function DiagnosticsGroup() {
 export function MaintenanceSection() {
   const updates = useWorkspace((state) => state.updates.data);
   const refreshUpdates = useWorkspace((state) => state.refreshUpdates);
-  const library = useWorkspace((state) => state.managed.data?.library);
   const unsupported = useWorkspace((state) => state.updatesUnsupported);
   const putUpdates = useWorkspace((state) => state.putUpdates);
   const settings = useAsync("server-settings", (signal) => api.settings(signal), { keep: true });
-  const info = useAsync("maintenance-platform", (signal) => api.info(signal));
+  const info = useAsync("maintenance-platform", (signal) => api.info(signal), { keep: true });
+  const prefs = useAsync("system-about-update-prefs", (signal) => queryPreferences({ scope: {}, keys: ["app_update_mode", "continue_threads_after_update"] }, signal), { keep: true });
+  const [licences, setLicences] = useState(false);
+  const downloadedUpdate = useDownloadedUpdate();
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const offline = useConnection((state) => state.offline);
   const [updating, setUpdating] = useState(false);
+  const [savingPref, setSavingPref] = useState<string | null>(null);
   const actionPending = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [actionError, setActionError] = useState<string | null>(null);
   // One truth for a build that cannot check, download or install an app update: the service's
   // unconfigured flag (R32 W10 contract), an unsupported updates API, or the exact older-desktop
@@ -393,7 +405,27 @@ export function MaintenanceSection() {
   const knownTotal = !noChannel && app?.total !== undefined && app.total !== null && Number(app.total) > 0;
   const percent = knownTotal ? Math.min(100, Math.floor((Number(app?.downloaded ?? 0) / Number(app?.total)) * 100)) : 0;
   const activeRuns = !noChannel && app?.blocked_reason === "Finish or stop active runs first.";
-  const backgroundChecks = settings.data?.background_update_checks !== false;
+  const modeRow = prefs.data?.rows.find((entry) => entry.key === "app_update_mode");
+  const continueRow = prefs.data?.rows.find((entry) => entry.key === "continue_threads_after_update");
+  const effectiveMode: AppUpdateMode = settings.data?.background_update_checks === false ? "off" : parseUpdateMode(modeRow?.value);
+  const continueAfterUpdate = continueRow?.value !== false;
+  const savePref = async (key: "app_update_mode" | "continue_threads_after_update", value: AppUpdateMode | boolean) => {
+    const row = key === "app_update_mode" ? modeRow : continueRow;
+    if (savingPref || !prefs.data || !row || (key === "app_update_mode" && noChannel)) return;
+    setSavingPref(key);
+    setActionError(null);
+    try {
+      const changed = await updatePreferences({ scope: {}, membership_version: prefs.data.catalog.version, if_match: { [key]: row.revision }, edits: { [key]: { op: "set", value } } });
+      useUi.getState().bumpPreferencesRevision();
+      if (mounted.current) prefs.setData({ ...prefs.data, catalog: changed.catalog, rows: prefs.data.rows.map((prev) => changed.rows.find((entry) => entry.key === prev.key) ?? prev) });
+      if (key === "app_update_mode" && settings.data) {
+        const savedSettings = await api.updateSettings((current) => ({ ...current, background_update_checks: value !== "off" }));
+        if (mounted.current) settings.setData(savedSettings);
+      }
+    } catch (problem) {
+      if (mounted.current) { setActionError(toFailure(problem).message); prefs.reload(); settings.reload(); }
+    } finally { if (mounted.current) setSavingPref(null); }
+  };
   const act = async (install: boolean) => {
     if (actionPending.current || !app?.release_id || !app.can_apply || (!install && offline)) return;
     actionPending.current = true;
@@ -429,8 +461,13 @@ export function MaintenanceSection() {
     }
   };
 
+  if (licences) return <LicenceLists onBack={() => setLicences(false)} />;
+  const modeTitle = settingsLabel("maintenance-app-update-mode");
+  const continueTitle = settingsLabel("maintenance-continue-after-update");
+
   return (
     <>
+      <VersionCard info={info.data} update={downloadedUpdate} />
       <SettingGroup title="App updates" dataUpdateState={noChannel ? "unavailable" : "configured"}>
         {!noChannel && offline && !available ? <SettingsBanner>You’re offline. Updates are checked when you’re back.</SettingsBanner> : null}
         {!noChannel && failure ? <SettingsBanner tone="err" actions={<NativeButton size="sm" icon={<RefreshCw size={14} strokeWidth={1.5} aria-hidden />} disabled={checking} onClick={() => void check()}>Retry</NativeButton>}>
@@ -443,6 +480,11 @@ export function MaintenanceSection() {
           {app.failed_phase && SIGNATURE_REASON.test(app.update_error) ? <><br /><span>{app.update_error}</span></> : null}
         </SettingsBanner> : null}
         {!noChannel && actionError ? <SettingsBanner tone="err">{actionError}</SettingsBanner> : null}
+        <SettingRow title={modeTitle} settingId="maintenance-app-update-mode" description="Automatic installs while idle. Check & notify checks in the background and waits for you. Manual checks only when you ask.">
+          <Segmented<AppUpdateMode> label={modeTitle} value={effectiveMode}
+            options={UPDATE_MODES.map((option) => ({ ...option, disabled: noChannel || savingPref === "app_update_mode" || !modeRow }))}
+            onChange={(next) => void savePref("app_update_mode", next)} />
+        </SettingRow>
         <SettingRow title="Version" settingId="maintenance-check-for-updates" description={versionDescription}>
           {noChannel ? <NativeButton size="sm" disabled>Check for updates</NativeButton>
             : downloading || preparing ? <span className="set-checking" role="status">
@@ -452,7 +494,8 @@ export function MaintenanceSection() {
               <span className="set-pct">{percent}%</span>
             </> : <i className="set-update-spinner spin" aria-hidden />}
           </span>
-            : ready || installing ? <><span className="sr-only" role="status">{installing ? `Installing ${app?.latest}…` : "Update downloaded"}</span>{installing ? <i className="set-update-spinner spin" aria-hidden /> : null}<NativeButton variant="primary" size="sm" disabled={updating || installing || !app?.can_apply} onClick={() => void act(true)}>Restart to update</NativeButton></>
+            : ready || installing ? (downloadedUpdate ? <span className="set-checking" role="status">{installing ? <><i className="set-update-spinner spin" aria-hidden />Installing {app?.latest}…</> : "Update downloaded"}</span>
+              : <><span className="sr-only" role="status">{installing ? `Installing ${app?.latest}…` : "Update downloaded"}</span>{installing ? <i className="set-update-spinner spin" aria-hidden /> : null}<NativeButton variant="primary" size="sm" disabled={updating || installing || !app?.can_apply} onClick={() => void act(true)}>Restart to update</NativeButton></>)
             : available ? <NativeButton size="sm" disabled={updating || offline || !app?.can_apply} onClick={() => void act(false)}>{app?.failed_phase === "downloading" ? "Retry download" : "Download update"}</NativeButton>
             : checking ? <span className="set-checking" role="status"><i className="set-update-spinner spin" aria-hidden />Checking…</span>
             : <NativeButton size="sm" disabled={offline} onClick={() => void check()}>Check for updates</NativeButton>}
@@ -469,38 +512,23 @@ export function MaintenanceSection() {
           onCheckNow={() => void check()}
           noChannel={noChannel}
         />
-        <SettingRow
-          title={settingsLabel("maintenance-background-checks")}
-          description="Look for updates while the app runs"
-        >
-          <ToggleSwitch
-            checked={backgroundChecks}
-            disabled={!settings.data || noChannel}
-            label="Background checks"
-            className="setting-toggle-bare"
-            onChange={(on) => {
-              if (!settings.data || noChannel) return;
-              void api.updateSettings((current) => ({ ...current, background_update_checks: on })).then(settings.setData, (failure: unknown) => {
-                setError(toFailure(failure).message);
-              });
-            }}
-          />
+        <SettingRow title={continueTitle} settingId="maintenance-continue-after-update" description="Resume threads the update interrupted">
+          <ToggleSwitch checked={continueAfterUpdate} disabled={savingPref === "continue_threads_after_update" || !continueRow} label={continueTitle} className="setting-toggle-bare" onChange={(on) => void savePref("continue_threads_after_update", on)} />
         </SettingRow>
       </SettingGroup>
-      <CrewDiskGuard />
       <CleanupGroup />
-      <AdvancedGroup id="maintenance-diagnostics" label="Diagnostics & processes" summary="Service status, connections, recent problems, running processes, and recent requests">
+      <AdvancedGroup id="maintenance-diagnostics" label="Service & diagnostics" summary="Service status, connections, recent problems, processes, requests, and Compute">
         <DiagnosticsGroup />
         <ConnectionStatusBlock />
+        <AccountComputeStatus />
       </AdvancedGroup>
       <AdvancedGroup id="maintenance-telemetry" label="OpenTelemetry export" summary="Traces, metrics, and logs OTLP endpoints">
         <TelemetryGroup />
       </AdvancedGroup>
-      <AdvancedGroup id="maintenance-skills-library" label="Skills library" summary="Bundled skills source and library updates">
-        {library?.native_skills === false && !library.problem ? <FallbackNotice /> : null}
-        {library ? <Library library={library} /> : null}
-        <LibraryChoice />
+      <AdvancedGroup id="maintenance-this-device" label="This device" summary="Default theme and environment icon published to remote viewers">
+        <ThisDeviceGroup />
       </AdvancedGroup>
+      <SupportLegalGroup onOpenLicences={() => setLicences(true)} />
       <ResetAppGroup />
     </>
   );
