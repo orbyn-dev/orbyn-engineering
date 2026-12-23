@@ -4,6 +4,15 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 18px 0 4px;
+}
+.prov-grp-row > .set-grp {
+  padding: 0;
+}
+.prov-grp-action {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
 }
 .prov-add-actions {
   display: flex;

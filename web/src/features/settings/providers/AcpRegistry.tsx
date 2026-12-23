@@ -356,7 +356,7 @@ function AcpAgentAuthPanel({ entry, onAuthChanged }: { entry: AcpRegistryEntry; 
 }
 
 /** Agents that speak ACP: what each installs with, its state, Update, Sign in, and Install or Remove. */
-export function AcpRegistryView({ onBack }: { onBack(): void }) {
+export function AcpRegistryView({ onBack, backLabel }: { onBack(): void; backLabel?: string }) {
   const [text, setText] = useState("");
   const [removing, setRemoving] = useState<AcpRegistryEntry | null>(null);
   const [openAuthId, setOpenAuthId] = useState<string | null>(null);
@@ -408,7 +408,7 @@ export function AcpRegistryView({ onBack }: { onBack(): void }) {
   };
   return (
     <>
-      <BackBar title="ACP registry" onBack={onBack}>
+      <BackBar title="ACP registry" backLabel={backLabel} onBack={onBack}>
         <NativeButton size="sm" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} busy={found.refreshing && found.status === "ready"} onClick={found.reload}>Refresh</NativeButton>
       </BackBar>
       <label className="set-find">

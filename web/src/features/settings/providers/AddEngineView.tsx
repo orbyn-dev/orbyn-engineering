@@ -1,5 +1,6 @@
 import { CloudOff, RefreshCw, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { listHarnessProfiles, type ManagedProviderProfile } from "../../../api/endpoints/harness";
 import type { AcpRegistryEntry, EngineStatus, ProviderEntry, ProviderList } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
@@ -13,6 +14,7 @@ import "../engineHost/engineHost.css";
 import "./providersUnified.css";
 import { InstallProviderButton, MissingProviderRow, ProviderSetupSubline, RegistryProviderRow } from "./AddEngineRows";
 import { HarnessConnectionsSection } from "./harness/HarnessConnectionsSection";
+import { matchesHarnessProfile } from "./harness/harnessPresets";
 import { hasProviderDetail, SUPPORTED_PROVIDER_FAMILIES } from "./providerDetailFamily";
 import { LABEL_TEXT, type VisibleProviderLabel } from "./providerLabels";
 import { useProviderList } from "./ProviderTable";
@@ -120,6 +122,15 @@ export function AddProviderView({
   const catalog = catalogOverride !== undefined ? catalogOverride : fetchedCatalog;
 
   const registry = useAsync("add-provider-registry", (signal) => listRegistry("", signal), { keep: true });
+  const harnessProfiles = useAsync(
+    "add-provider-harness-profiles",
+    (signal) => listHarnessProfiles(signal).then((response) => response.profiles),
+    { keep: true },
+  );
+  const [harnessList, setHarnessList] = useState<ManagedProviderProfile[] | undefined>(undefined);
+  useEffect(() => {
+    if (harnessProfiles.data) setHarnessList(harnessProfiles.data);
+  }, [harnessProfiles.data]);
 
   const needle = query.trim().toLowerCase();
   const matchesNeedle = (text: string) => needle === "" || text.toLowerCase().includes(needle);
@@ -179,6 +190,7 @@ export function AddProviderView({
       await reloadCatalog();
       if (!mounted.current) return;
       registry.reload();
+      harnessProfiles.reload();
     } catch (failure) {
       if (mounted.current) setRecheckError(toFailure(failure).message);
     } finally {
@@ -203,6 +215,7 @@ export function AddProviderView({
       await reloadCatalog();
       if (!mounted.current) return;
       registry.reload();
+      harnessProfiles.reload();
     } catch (failure) {
       if (!mounted.current) return;
       const message = toFailure(failure).message;
@@ -225,9 +238,14 @@ export function AddProviderView({
     || showLocalAcp
     || extraCatalogRows.length > 0;
 
-  const showDirectEndpoints = matchesNeedle(
-    "direct harness connections custom endpoint openai anthropic deepseek local loopback ollama openrouter api key",
-  );
+  const sectionKeywordMatch = needle !== "" && matchesNeedle("direct harness connections custom endpoint");
+  const presetKeywordMatch = matchesNeedle("openai anthropic deepseek local loopback ollama openrouter api key");
+  const matchingHarnessProfiles = (harnessList ?? []).filter((profile) => matchesHarnessProfile(profile, needle));
+  const showDirectEndpoints =
+    needle === ""
+    || sectionKeywordMatch
+    || matchingHarnessProfiles.length > 0
+    || (presetKeywordMatch && (harnessList?.length ?? 0) === 0);
 
   const hasTableRows = hasProviderRows || registryEntries.length > 0;
   const hasAny = hasTableRows || showDirectEndpoints;
@@ -455,9 +473,11 @@ export function AddProviderView({
               <div role="row" className="set-grp-row prov-grp-row">
                 <span role="rowheader" className="set-grp">ACP registry</span>
                 {onOpenRegistry ? (
-                  <NativeButton size="sm" variant="ghost" onClick={onOpenRegistry}>
-                    Manage registry…
-                  </NativeButton>
+                  <span role="cell" className="prov-grp-action">
+                    <NativeButton size="sm" variant="ghost" onClick={onOpenRegistry}>
+                      Manage registry…
+                    </NativeButton>
+                  </span>
                 ) : null}
               </div>
               {registryEntries.map((entry) => {
@@ -486,7 +506,15 @@ export function AddProviderView({
 
             </div>
           ) : null}
-          {showDirectEndpoints ? <HarnessConnectionsSection offline={offline} /> : null}
+          {showDirectEndpoints ? (
+            <HarnessConnectionsSection
+              offline={offline}
+              initialProfiles={harnessList}
+              skipInitialLoad={harnessProfiles.status === "loading"}
+              filterQuery={sectionKeywordMatch ? "" : query}
+              onProfilesChange={setHarnessList}
+            />
+          ) : null}
         </>
       )}
     </>

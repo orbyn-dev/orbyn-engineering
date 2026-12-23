@@ -481,7 +481,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
           </div>
           <Callout title="Recover the prior version" tone="warn">
             <p>
-              Each successful write keeps a 7-day private snapshot; Restore checks the current file first, asks to confirm, and is dropped if edited outside Orbyn.
+              Each successful write keeps a 7-day private snapshot. Restore checks the current file first and asks to confirm; the snapshot is dropped if the file is edited outside Orbyn.
             </p>
           </Callout>
         </>
