@@ -9,6 +9,8 @@ use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
 use orbyn_contracts::CrewWorkflowBinding;
 
+mod changes;
+
 use crate::http::{ApiResult, AppState};
 
 pub fn reads() -> Router<AppState> {
@@ -18,13 +20,16 @@ pub fn reads() -> Router<AppState> {
             "/api/crew/projects/{id}/workflows/dry-run",
             post(dry_run_workflow),
         )
+        .merge(changes::reads())
 }
 
 pub fn writes() -> Router<AppState> {
-    Router::new().route(
-        "/api/crew/projects/{id}/workflows/{workflow_id}",
-        delete(delete_workflow),
-    )
+    Router::new()
+        .route(
+            "/api/crew/projects/{id}/workflows/{workflow_id}",
+            delete(delete_workflow),
+        )
+        .merge(changes::writes())
 }
 
 async fn list_workflows(
