@@ -239,7 +239,8 @@ test("a local ACP command becomes a provider", async ({ page }) => {
     .find((entry) => entry.name === "House agent");
   expect(saved).toMatchObject({ installed: true, instance_of: "_local_acp" });
   expect(saved?.path?.toLowerCase()).toBe(FAKE.toLowerCase());
-  await page.goto(`${service.page}#/settings/general`);
+  await page.goto(`${service.page}#/settings/providers`);
+  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
   await expect(page.getByRole("switch", { name: "Check providers for updates" })).toBeVisible();
   await expect(page.getByRole("switch", { name: "Prefer saved login" })).toHaveCount(0);
 });

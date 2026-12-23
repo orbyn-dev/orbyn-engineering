@@ -56,8 +56,8 @@ test("a sub-page shows its breadcrumb, and an unknown or switched-off page opens
 });
 
 test("an address that names a row scrolls it into view, focuses and rings it, and a click takes the ring away", async ({ page }) => {
-  await page.goto(`${service.page}#/settings/chat/search-engine`);
-  const row = page.locator("#chat-search-engine");
+  await page.goto(`${service.page}#/settings/chat/word-wrap`);
+  const row = page.locator("#chat-word-wrap");
   await expect(row).toHaveAttribute("data-anchored", "true", { timeout: 30_000 });
   await expect(row).toBeFocused();
   const box = await row.boundingBox();
@@ -71,6 +71,6 @@ test("an address that names a row scrolls it into view, focuses and rings it, an
 
   // A row the page does not have opens the page and rings nothing.
   await page.goto(`${service.page}#/settings/chat/no-such-row`);
-  await expect(settings(page).getByRole("heading", { level: 1, name: "Chat" })).toBeAttached();
+  await expect(settings(page).getByRole("heading", { level: 1, name: "Chat & Threads" })).toBeAttached();
   await expect(page.locator("[data-anchored='true']")).toHaveCount(0);
 });

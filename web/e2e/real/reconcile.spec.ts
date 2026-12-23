@@ -254,12 +254,12 @@ test("appearance: presets, editor, typography, contrast and settings search", as
   await expect.poll(() => color("--color-primary")).toBe("#7aa2f7");
   await page.reload();
   await expect.poll(() => color("--color-primary")).toBe("#7aa2f7");
-  await page.getByRole("searchbox", { name: "Search settings" }).fill("Code font");
-  const results = page.getByLabel("Search results", { exact: true });
-  await expect(results.getByRole("link", { name: "Code font · Appearance", exact: true })).toHaveCount(1);
-  await results.getByRole("link", { name: "Code font · Appearance", exact: true }).click();
+  await page.getByRole("combobox", { name: "Search settings" }).fill("Code font");
+  const results = page.getByRole("listbox", { name: "Search results", exact: true });
+  await expect(results.getByRole("option", { name: "Code font · Appearance", exact: true })).toHaveCount(1);
+  await results.getByRole("option", { name: "Code font · Appearance", exact: true }).click();
   await expect(page.locator("#appearance-code-font")).toBeFocused();
   await expect(more).toHaveAttribute("aria-expanded", "true");
-  await page.getByRole("searchbox", { name: "Search settings" }).fill("");
+  await page.getByRole("combobox", { name: "Search settings" }).fill("");
   await selectNative(page, "Dark theme", "Orbyn Dark");
 });

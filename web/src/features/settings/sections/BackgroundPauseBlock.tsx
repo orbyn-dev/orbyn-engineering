@@ -75,7 +75,7 @@ export function useBackgroundPause(): BackgroundPauseState {
   };
 }
 
-/** The one-line state at the top of General while a rule pauses background work. */
+/** The one-line state in General while a rule pauses background work. */
 export function BackgroundPauseStatus({ state }: { state: BackgroundPauseState }) {
   const { background, attached } = state;
   if (!attached || !background?.paused || !background.rule) return null;

@@ -68,16 +68,16 @@ for (const width of [390, 1360]) {
       await page.getByRole("button", { name: "Open Settings navigation" }).click();
       await expect(nav).toBeVisible();
     }
-    await expect(nav.getByRole("group")).toHaveCount(6);
-    const pages = nav.getByRole("group", { name: "Projects" });
+    await expect(nav.getByRole("group")).toHaveCount(3);
+    const pages = nav.getByRole("group", { name: "Workspace & AI" });
     await expect(pages.getByRole("link", { name: "Git & Pull Requests" })).toHaveAttribute("aria-current", "page");
     const row = page.locator("#source-control-open-pull-request-links-here");
     const selected = row.getByRole("radio", { checked: true });
     const before = await selected.innerText();
-    const search = page.getByRole("searchbox", { name: "Search settings" });
+    const search = page.getByRole("combobox", { name: "Search settings" });
     await search.fill("PR");
-    const link = page.getByRole("link", { name: "Open pull request links here · Git & Pull Requests" });
-    await expect(link).toContainText("Projects › Git & Pull Requests");
+    const link = page.getByRole("option", { name: "Open pull request links here · Git & Pull Requests" });
+    await expect(link).toContainText("Workspace & AI › Git & Pull Requests");
     await expect(link).toHaveAttribute("href", "#/settings/source-control/open-pull-request-links-here?project=mock%3Ap-app&checkout=p-app");
     await expect(link).toBeInViewport({ ratio: 1 });
     // The search menu opens over the page beside the sidebar; the clipped sidebar must not cut it off.
@@ -100,7 +100,7 @@ for (const width of [390, 1360]) {
     await expect(selected).toHaveText(before);
     if (phone) await page.getByRole("button", { name: "Open Settings navigation" }).click();
     await search.fill("shortcut");
-    await expect(page.getByLabel("Search results").getByRole("link", { name: "Keybindings" })).toBeVisible();
+    await expect(page.getByRole("listbox", { name: "Search results" }).getByRole("option", { name: "Keybindings" })).toBeVisible();
     await page.getByRole("button", { name: "Clear search", exact: true }).click();
     await expect(search).toBeFocused();
     await expect(page.getByLabel("Search results")).toHaveCount(0);
@@ -181,7 +181,7 @@ test("the narrow Settings navigation drawer keeps a row's focus ring inside its 
   const nav = page.getByRole("navigation", { name: "Settings sections" });
   await expect(nav).toBeVisible();
   await expect(nav.getByRole("link", { name: "General", exact: true })).toBeFocused();
-  await page.getByRole("searchbox", { name: "Search settings" }).focus();
+  await page.getByRole("combobox", { name: "Search settings" }).focus();
   await page.keyboard.press("Tab");
   const measured = () =>
     page.evaluate(() => {

@@ -110,11 +110,11 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
     expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
 
     await user.click(toggle);
-    await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "shortcut");
-    const results = within(screen.getByLabelText("Search results"));
-    expect(results.getByRole("link", { name: "Keybindings" })).toBeVisible();
-    results.getByRole("link", { name: "Keybindings" }).addEventListener("click", (event) => event.preventDefault());
-    await user.click(results.getByRole("link", { name: "Keybindings" }));
+    await user.type(screen.getByRole("combobox", { name: "Search settings" }), "shortcut");
+    const results = within(screen.getByRole("listbox", { name: "Search results" }));
+    expect(results.getByRole("option", { name: "Keybindings" })).toBeVisible();
+    results.getByRole("option", { name: "Keybindings" }).addEventListener("click", (event) => event.preventDefault());
+    await user.click(results.getByRole("option", { name: "Keybindings" }));
     expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
   });
 
@@ -123,7 +123,7 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
     render(<SettingsPage section="general" onClose={() => undefined} />);
     await screen.findByRole("button", { name: "Open Settings navigation" });
     fireEvent.keyDown(document, { key: "f", metaKey: true });
-    const search = await screen.findByRole("searchbox", { name: "Search settings" });
+    const search = await screen.findByRole("combobox", { name: "Search settings" });
     expect(search).toHaveFocus();
     expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
   });

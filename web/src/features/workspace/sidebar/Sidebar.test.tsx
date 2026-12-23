@@ -518,10 +518,19 @@ it("exposes project grouping, project order, thread order, working section, and 
   expect(useUi.getState().workingSection).toBe(true);
   expect(useUi.getState().multilineRows).toBe(true);
 
-  fireEvent.click(within(menu).getByRole("menuitem", { name: "Project grouping" }));
+  const groupingTrigger = within(menu).getByRole("menuitem", { name: "Project grouping" });
+  fireEvent.click(groupingTrigger);
   const groupingMenu = screen.getByRole("menu", { name: "Project grouping" });
-  fireEvent.click(within(groupingMenu).getByRole("menuitemradio", { name: "Repository" }));
+  const separateRadio = within(groupingMenu).getByRole("menuitemradio", { name: "Separate" });
+  const repoRadio = within(groupingMenu).getByRole("menuitemradio", { name: "Repository" });
+  expect(separateRadio).toHaveAttribute("aria-checked", "true");
+  expect(repoRadio).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(repoRadio);
   expect(useUi.getState().projectGrouping).toBe("repository");
+  // Live submenu stays open and reflects the updated checked state immediately without stale snapshot.
+  expect(groupingTrigger).toHaveAttribute("aria-expanded", "true");
+  expect(within(groupingMenu).getByRole("menuitemradio", { name: "Repository" })).toHaveAttribute("aria-checked", "true");
+  expect(within(groupingMenu).getByRole("menuitemradio", { name: "Separate" })).toHaveAttribute("aria-checked", "false");
 
   fireEvent.click(within(menu).getByRole("menuitem", { name: "Project order" }));
   const projectOrderMenu = screen.getByRole("menu", { name: "Project order" });

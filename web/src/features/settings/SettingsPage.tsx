@@ -300,7 +300,10 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
           <input
             ref={searchInput}
             type="search"
+            role="combobox"
             aria-label="Search settings"
+            aria-expanded={searching}
+            aria-autocomplete="list"
             aria-controls={searching ? searchMenuId : undefined}
             aria-activedescendant={activeOptionId}
             placeholder="Search settings"
@@ -312,12 +315,12 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             onKeyDown={(event) => {
               if (event.key === "ArrowDown" && searching && totalSearchItems > 0) {
                 event.preventDefault();
-                setActiveSearchIndex((index) => (index + 1) % totalSearchItems);
+                setActiveSearchIndex((safeActiveSearchIndex + 1) % totalSearchItems);
                 return;
               }
               if (event.key === "ArrowUp" && searching && totalSearchItems > 0) {
                 event.preventDefault();
-                setActiveSearchIndex((index) => (index - 1 + totalSearchItems) % totalSearchItems);
+                setActiveSearchIndex((safeActiveSearchIndex - 1 + totalSearchItems) % totalSearchItems);
                 return;
               }
               if (event.key === "Escape") {
@@ -339,12 +342,14 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             onClick={() => { setQuery(""); setActiveSearchIndex(0); searchInput.current?.focus(); }}><X size={14} strokeWidth={1.5} aria-hidden /></button> : null}
         </div>
         {searching ? (
-          <div id={searchMenuId} className="settings-search-menu" aria-label="Search results">
+          <div id={searchMenuId} className="settings-search-menu" role="listbox" aria-label="Search results">
             {totalSearchItems ? <>
-              {results.length ? <p className="mh">Settings</p> : null}
+              {results.length ? <p className="mh" role="presentation">Settings</p> : null}
               {results.map((item, index) => (
                 <a
                   id={`${searchMenuId}-opt-${index}`}
+                  role="option"
+                  aria-selected={safeActiveSearchIndex === index}
                   className="settings-search-result"
                   key={item.id}
                   data-active={safeActiveSearchIndex === index ? "true" : undefined}
@@ -365,12 +370,14 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
                   <ChevronRight size={14} aria-hidden />
                 </a>
               ))}
-              {sectionResults.length ? <p className="mh">Sections</p> : null}
+              {sectionResults.length ? <p className="mh" role="presentation">Sections</p> : null}
               {sectionResults.map((section, index) => {
                 const flatIndex = results.length + index;
                 return (
                   <a
                     id={`${searchMenuId}-opt-${flatIndex}`}
+                    role="option"
+                    aria-selected={safeActiveSearchIndex === flatIndex}
                     key={section}
                     data-active={safeActiveSearchIndex === flatIndex ? "true" : undefined}
                     aria-label={labels[section]}
@@ -384,12 +391,14 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
                   </a>
                 );
               })}
-              {destinationResults.length ? <p className="mh">Open</p> : null}
+              {destinationResults.length ? <p className="mh" role="presentation">Open</p> : null}
               {destinationResults.map((item, index) => {
                 const flatIndex = results.length + sectionResults.length + index;
                 return (
                   <a
                     id={`${searchMenuId}-opt-${flatIndex}`}
+                    role="option"
+                    aria-selected={safeActiveSearchIndex === flatIndex}
                     key={item.name}
                     data-active={safeActiveSearchIndex === flatIndex ? "true" : undefined}
                     href={routeHref({ name: item.name })}

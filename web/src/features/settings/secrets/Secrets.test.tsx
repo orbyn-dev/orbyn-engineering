@@ -82,8 +82,8 @@ describe("Settings › Secrets", () => {
     const user = userEvent.setup();
     render(<SettingsPage section="secrets" onClose={() => undefined} />);
     expect(await screen.findByRole("link", { name: "Privacy & Redaction" })).toHaveAttribute("aria-current", "page");
-    await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "agents read");
-    expect(await screen.findByRole("link", { name: "Projects with redaction off · Privacy & Redaction" })).toBeVisible();
+    await user.type(screen.getByRole("combobox", { name: "Search settings" }), "agents read");
+    expect(await screen.findByRole("option", { name: "Projects with redaction off · Privacy & Redaction" })).toBeVisible();
   });
 
   it("opens a disclosure when settings search reveals a row inside it", async () => {

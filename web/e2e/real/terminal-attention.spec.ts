@@ -210,46 +210,31 @@ test("two terminals waiting at once are each attributed to their own thread, row
   }
 });
 
-test("both terminal-agent settings rows follow the service, and the switch stops a console that is already open", async ({ page }) => {
+test("the terminal-agent switch follows the service, and turning it off stops a console that is already open", async ({ page }) => {
   test.setTimeout(240_000);
   const { service, projectId } = await startProject({ fakeEngines: true });
   try {
     await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ terminalOpen: false })));
     await page.setViewportSize({ width: 1400, height: 900 });
     await page.goto(`${service.page}#/settings/general`);
-    await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
     const on = page.getByRole("switch", { name: "Terminal agents waiting for you" });
-    // The row's own field, not its Reset button, whose label carries the row's title too.
-    const quiet = page.getByRole("spinbutton", { name: "Quiet time before it counts as waiting" });
-    // The two rows show what the service holds, not a copy: on, and twenty seconds.
     await expect(on).toBeChecked();
-    await expect(quiet).toHaveValue("20");
+    await expect(page.getByRole("spinbutton", { name: "Quiet time before it counts as waiting" })).toHaveCount(0);
 
-    // The number field keeps the service's 10 to 120 and saves the value it kept.
-    await quiet.fill("5");
-    await quiet.blur();
-    await expect(quiet).toHaveValue("10");
-    await expect.poll(async () => (await preferences(service))["terminal_attention_quiet_seconds"]).toBe(10);
-    await quiet.fill("500");
-    await quiet.blur();
-    await expect(quiet).toHaveValue("120");
-    await expect.poll(async () => (await preferences(service))["terminal_attention_quiet_seconds"]).toBe(120);
-    await quiet.fill("10");
-    await quiet.blur();
+    // Keep the detector quiet-time at 10 s via preference API so the live wait check finishes promptly.
+    await service.api("PUT", "/api/preferences", { values: { terminal_attention_quiet_seconds: 10 } });
     await expect.poll(async () => (await preferences(service))["terminal_attention_quiet_seconds"]).toBe(10);
 
     // A console opened while the switch is on is watched, and the service reads the quiet time when the console opens.
     const thread = await newThread(service, projectId, "Switched");
     await waitingConsole(service, page, thread.id, ["Deploy to production? (y/N)"]);
 
-    // With the switch off the console stays quiet past the quiet time and no item is made. The quiet-time row follows the switch.
+    // With the switch off the console stays quiet past the quiet time and no item is made.
     // A plain click, then the service's answer: the row is controlled, so it re-reads the stored value rather than flipping at once.
     await page.goto(`${service.page}#/settings/general`);
-    await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
     await on.click();
     await expect.poll(async () => (await preferences(service))["terminal_attention_enabled"]).toBe(false);
     await expect(on).not.toBeChecked();
-    await expect(quiet).toHaveCount(0);
     await page.waitForTimeout(12_000);
     expect(await openItems(service, thread.id)).toHaveLength(0);
 

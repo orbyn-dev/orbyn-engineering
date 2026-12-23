@@ -7,7 +7,7 @@ import type { PairingOffer } from "./types";
 /** Trusted device after password confirmation. The new device never shows matching digits. */
 export function PairPhone({ offer }: { offer: PairingOffer }) {
   return (
-    <SettingsFrame active="Account & usage" title="Devices">
+    <SettingsFrame active="Privacy & System" title="Devices">
       <section className="platform-card platform-pair" aria-labelledby="platform-pair-title">
         <div className="platform-pair-text">
           <h3 id="platform-pair-title">Pair a phone</h3>

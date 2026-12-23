@@ -80,20 +80,20 @@ describe("settingsPanelRegistry", () => {
     expect(screen.getByRole("status")).toHaveAttribute("data-settings-panel-fallback", "unavailable");
     const callsAfterCrash = renderCount.mock.calls.length;
 
-    const searchInput = screen.getByRole("searchbox", { name: "Search settings" });
+    const searchInput = screen.getByRole("combobox", { name: "Search settings" });
     fireEvent.change(searchInput, { target: { value: "browser" } });
     expect(searchInput).toHaveValue("browser");
 
     view.rerender(<SettingsPage section="maintenance" onClose={() => undefined} />);
     expect(screen.getByRole("status")).toHaveAttribute("data-settings-panel-fallback", "unavailable");
-    expect(screen.getByRole("searchbox", { name: "Search settings" })).toHaveValue("browser");
+    expect(screen.getByRole("combobox", { name: "Search settings" })).toHaveValue("browser");
     expect(renderCount).toHaveBeenCalledTimes(callsAfterCrash);
 
     view.rerender(<SettingsPage section="general" onClose={() => undefined} />);
     await settleAsyncRender();
     expect(screen.getByTestId("healthy-next-panel")).toBeVisible();
     expect(screen.queryByRole("status")).toBeNull();
-    expect(screen.getByRole("searchbox", { name: "Search settings" })).toHaveValue("browser");
+    expect(screen.getByRole("combobox", { name: "Search settings" })).toHaveValue("browser");
 
     failMaintenance = false;
     view.rerender(<SettingsPage section="maintenance" onClose={() => undefined} />);

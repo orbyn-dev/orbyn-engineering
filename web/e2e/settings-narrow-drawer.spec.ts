@@ -29,7 +29,7 @@ for (const width of [320, 375, 390, 640]) {
     await expect(nav.getByRole("link", { name: "General", exact: true })).toBeFocused();
     await expect(nav.getByRole("group")).toHaveCount(3);
     await expect(page.getByRole("button", { name: "Return to workspace" })).toBeVisible();
-    await expect(page.getByRole("searchbox", { name: "Search settings" })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Search settings" })).toBeVisible();
     const drawn = await page.evaluate(() => {
       const side = document.querySelector<HTMLElement>(".settings-side")!;
       const box = side.getBoundingClientRect();
@@ -82,7 +82,7 @@ for (const width of [320, 375, 390, 640]) {
 test("settings narrow drawer search stays inside the drawer and fits the window", async ({ page }) => {
   await openSettings(page, 390);
   await page.getByRole("button", { name: "Open Settings navigation" }).click();
-  const search = page.getByRole("searchbox", { name: "Search settings" });
+  const search = page.getByRole("combobox", { name: "Search settings" });
   await search.fill("shortcut");
   const menu = page.getByLabel("Search results");
   await expect(menu).toBeVisible();
@@ -131,7 +131,7 @@ test("the wide panel draws its headings and rows at the designed sizes, and keep
   await expect(open).toHaveAttribute("aria-current", "page");
   // The list is taller than this window, so it scrolls itself while Return to workspace and Search stay put.
   await expect(open).toBeInViewport({ ratio: 1 });
-  await expect(page.getByRole("searchbox", { name: "Search settings" })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("combobox", { name: "Search settings" })).toBeInViewport({ ratio: 1 });
   const drawn = await nav.evaluate((element) => {
     const size = (one: Element) => ({ height: Math.round(one.getBoundingClientRect().height), font: getComputedStyle(one).fontSize });
     const links = [...element.querySelectorAll("a")];

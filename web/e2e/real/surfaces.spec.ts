@@ -172,11 +172,11 @@ test("files preview by kind, keep the source, and save safely", async ({ page })
   await expect(page).not.toHaveTitle("pwned");
 });
 
-test("settings rows for background work and providers save", async ({ page }) => {
-  await page.goto(`${service.page}#/settings/general`);
+test("settings rows for background work and projects save", async ({ page }) => {
+  await page.goto(`${service.page}#/settings/projects`);
   await page.getByRole("textbox", { name: "Base directory" }).fill("/tmp/projects");
   await page.getByRole("textbox", { name: "Base directory" }).blur();
-  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
+  await page.goto(`${service.page}#/settings/general`);
   await page.getByRole("radio", { name: "Saver", exact: true }).click();
   await expect
     .poll(async () => {

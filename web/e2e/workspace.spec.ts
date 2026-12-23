@@ -324,8 +324,8 @@ test("usage opens through Settings search even when Account is unavailable", asy
   await page.goto("/#/threads/t-done");
   await expect(page.getByRole("link", { name: "Account", exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "Settings", exact: true }).click();
-  await page.getByRole("searchbox", { name: "Search settings" }).fill("usage");
-  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Usage", exact: true }).click();
+  await page.getByRole("combobox", { name: "Search settings" }).fill("usage");
+  await page.getByRole("listbox", { name: "Search results" }).getByRole("option", { name: "Usage", exact: true }).click();
   const usage = page.getByRole("region", { name: "Usage" });
   await expect(usage.getByRole("heading", { name: "Daily processed tokens" })).toBeVisible();
   await usage.getByRole("tab", { name: "Tokens" }).focus();

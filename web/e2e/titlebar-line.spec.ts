@@ -92,7 +92,7 @@ test("Settings places Return to workspace below the title bar and search below i
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.goto("/__mock/scenario/default");
   await page.goto("/#/settings/general");
-  const search = page.getByRole("searchbox", { name: "Search settings" });
+  const search = page.getByRole("combobox", { name: "Search settings" });
   await expect(search).toBeVisible();
   const field = await page.locator(".settings-search").boundingBox();
   const back = await page.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Return to workspace", exact: true }).boundingBox();
