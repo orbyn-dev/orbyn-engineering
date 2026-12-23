@@ -1,0 +1,244 @@
+import { useState } from "react";
+import type { ApiFailure } from "../../../../api/client";
+import { toFailure, useAsync } from "../../../../lib/useAsync";
+import { isCrewTaskId, routeHref } from "../../../../product/state/route";
+import { ReadError } from "../LessonParts";
+import {
+  ruleProposalsApi,
+  type ProjectRuleProposal,
+  type ProposedRuleState,
+} from "./ruleProposalsApi";
+
+const READ_ERROR_TITLE = "Can’t read project rules";
+
+const STATE_LABEL: Record<ProposedRuleState, string> = {
+  pending_review: "Pending review",
+  approved: "Active",
+  retired: "Disabled",
+  rejected: "Rejected",
+};
+
+function formatDay(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "—";
+  return new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+function evidenceHref(ref: string): string | null {
+  const trimmed = ref.trim();
+  if (trimmed.startsWith("task:")) {
+    const taskId = trimmed.slice("task:".length).split("#")[0]?.trim() ?? "";
+    return isCrewTaskId(taskId) ? routeHref({ name: "crew", tab: "activity", task: taskId }) : null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.href;
+    }
+  } catch {
+    // Non-URL evidence ref stays plain text.
+  }
+  return null;
+}
+
+/**
+ * Reviewable project-scoped rule proposals inbox (#4578).
+ * Displays pending, active, and disabled/rejected rules with source-evidence links and
+ * human-only Approve / Reject / Disable actions. Returns null when the service does not expose
+ * the route (404 not_found) or when `hideWhenEmpty` is set and the project has no rules yet.
+ */
+export function RuleProposalsInbox({
+  project,
+  name,
+  hideWhenEmpty = false,
+}: {
+  project: string;
+  name: string;
+  hideWhenEmpty?: boolean;
+}) {
+  const read = useAsync(`crew-rule-proposals:${project}`, (signal) => ruleProposalsApi.list(project, signal));
+  const [overrides, setOverrides] = useState<Record<string, ProjectRuleProposal>>({});
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [actionError, setActionError] = useState<ApiFailure | null>(null);
+
+  if (read.status === "error") {
+    if (read.error.status === 404) return null;
+    return <ReadError failure={read.error} onRetry={() => void read.reload()} title={READ_ERROR_TITLE} />;
+  }
+  if (read.status !== "ready") return null;
+
+  const proposals = read.data.proposals.map((item) => overrides[item.id] ?? item);
+  if (hideWhenEmpty && proposals.length === 0) return null;
+
+  const pending = proposals.filter((item) => item.state === "pending_review");
+  const active = proposals.filter((item) => item.state === "approved");
+  const inactive = proposals.filter((item) => item.state === "retired" || item.state === "rejected");
+
+  const runAction = async (
+    proposal: ProjectRuleProposal,
+    action: () => Promise<ProjectRuleProposal>,
+  ) => {
+    setBusyIds((prev) => new Set(prev).add(proposal.id));
+    setActionError(null);
+    try {
+      const updated = await action();
+      setOverrides((prev) => ({ ...prev, [updated.id]: updated }));
+      await read.reload();
+      setOverrides((prev) => {
+        if (!(updated.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[updated.id];
+        return next;
+      });
+    } catch (error) {
+      setActionError(toFailure(error));
+    } finally {
+      setBusyIds((prev) => {
+        const next = new Set(prev);
+        next.delete(proposal.id);
+        return next;
+      });
+    }
+  };
+
+  return (
+    <section className="cx-lsgroup" aria-label={`Project rules for ${name}`}>
+      <h5 className="cx-t10h5">
+        Project rules · {name}
+        <span className="cx-lscount">
+          {pending.length} pending · {active.length} active · {inactive.length} disabled/rejected
+        </span>
+      </h5>
+      <p className="cx-lssub">
+        Project-scoped rules proposed from verified failures and human corrections. Every approval, rejection, or disable requires your explicit action.
+      </p>
+      {actionError ? (
+        <div role="alert" className="cx-lsnote" style={{ color: "var(--color-danger)" }}>
+          Can’t update rule: {actionError.message}
+        </div>
+      ) : null}
+      {proposals.length === 0 ? (
+        <div className="cx-lsnote">No project rules proposed yet.</div>
+      ) : (
+        <>
+          {pending.length > 0 ? (
+            <RuleGroup
+              heading="Pending review"
+              rules={pending}
+              busyIds={busyIds}
+              onApprove={(rule) => void runAction(rule, () => ruleProposalsApi.approve(project, rule.id, rule.rev))}
+              onReject={(rule) => void runAction(rule, () => ruleProposalsApi.reject(project, rule.id, rule.rev))}
+            />
+          ) : null}
+          {active.length > 0 ? (
+            <RuleGroup
+              heading="Active rules"
+              rules={active}
+              busyIds={busyIds}
+              onDisable={(rule) => void runAction(rule, () => ruleProposalsApi.disable(project, rule.id, rule.rev))}
+            />
+          ) : null}
+          {inactive.length > 0 ? (
+            <RuleGroup heading="Disabled & rejected" rules={inactive} busyIds={busyIds} />
+          ) : null}
+        </>
+      )}
+    </section>
+  );
+}
+
+function RuleGroup({
+  heading,
+  rules,
+  busyIds,
+  onApprove,
+  onReject,
+  onDisable,
+}: {
+  heading: string;
+  rules: readonly ProjectRuleProposal[];
+  busyIds: ReadonlySet<string>;
+  onApprove?: (rule: ProjectRuleProposal) => void;
+  onReject?: (rule: ProjectRuleProposal) => void;
+  onDisable?: (rule: ProjectRuleProposal) => void;
+}) {
+  return (
+    <div className="cx-lsgroup">
+      <h6 className="cx-t10h5">
+        {heading}
+        <span className="cx-lscount">{rules.length}</span>
+      </h6>
+      <div className="cx-lsrows">
+        {rules.map((rule) => {
+          const busy = busyIds.has(rule.id);
+          const href = evidenceHref(rule.source_evidence_ref);
+          const isExternal = href !== null && /^https?:\/\//i.test(href);
+          return (
+            <div key={rule.id} className="cx-lsrow">
+              <div className="cx-lsmain">
+                <b>{rule.rule_text}</b>
+                <div className="cx-lsmeta">
+                  <span>Failure {rule.source_failure_id}</span>
+                  <span>·</span>
+                  <span>Correction {rule.human_correction_id}</span>
+                  <span>·</span>
+                  {href ? (
+                    <a
+                      href={href}
+                      className="cx-lsskillname"
+                      target={isExternal ? "_blank" : undefined}
+                      rel={isExternal ? "noopener noreferrer" : undefined}
+                    >
+                      Evidence: {rule.source_evidence_ref}
+                    </a>
+                  ) : (
+                    <span>Evidence: {rule.source_evidence_ref}</span>
+                  )}
+                  <span>·</span>
+                  <span>Expires {formatDay(rule.expires_at_ms)}</span>
+                </div>
+                <div className="cx-lstags">
+                  <span className="cx-apchip">{STATE_LABEL[rule.state]}</span>
+                  <span className="cx-apchip">{rule.scope_pattern}</span>
+                  {rule.resolution_note ? <small className="cx-lsnote">{rule.resolution_note}</small> : null}
+                </div>
+              </div>
+              <div className="cx-lstags">
+                {onApprove ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-small"
+                    disabled={busy}
+                    onClick={() => onApprove(rule)}
+                  >
+                    {busy ? "Saving…" : "Approve"}
+                  </button>
+                ) : null}
+                {onReject ? (
+                  <button
+                    type="button"
+                    className="cx-lschip"
+                    disabled={busy}
+                    onClick={() => onReject(rule)}
+                  >
+                    Reject
+                  </button>
+                ) : null}
+                {onDisable ? (
+                  <button
+                    type="button"
+                    className="cx-lschip"
+                    style={{ color: "var(--color-danger)" }}
+                    disabled={busy}
+                    onClick={() => onDisable(rule)}
+                  >
+                    {busy ? "Disabling…" : "Disable"}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

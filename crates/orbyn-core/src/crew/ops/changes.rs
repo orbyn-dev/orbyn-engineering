@@ -221,6 +221,19 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/bind"),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/import"),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/cancel"),
+    ("POST", "/api/crew/projects/{id}/rule-proposals"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/approve",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/reject",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/disable",
+    ),
     ("POST", "/api/crew/projects/{id}/workspaces/grants"),
     (
         "DELETE",
@@ -396,6 +409,7 @@ pub const READS: &[(&str, &str)] = &[
     ),
     ("GET", "/api/crew/projects/{id}/reality"),
     ("GET", "/api/crew/projects/{id}/reality/{run_id}"),
+    ("GET", "/api/crew/projects/{id}/rule-proposals"),
     ("GET", "/api/crew/projects/{id}/workspaces"),
     ("GET", "/api/crew/projects/{id}/workflows"),
     ("GET", "/api/crew/projects/{id}/workflow-changes/snapshot"),
