@@ -27,7 +27,6 @@ export const ESCAPE_FRAMES = [
   "escape-dashboard",
   "escape-route-counts",
   "escape-route-shifted",
-  "escape-settings",
   "escape-empty",
   "escape-low-sample",
   "escape-error",

@@ -80,28 +80,16 @@ describe("Settings › Crew › Escapes (entry-crew-settings-escapes-*, entry-cr
   });
 });
 
-/** The "Settings" link that goes to `href`: the breadcrumb (K55) has a "Settings" link of its own, to the Settings home. */
-async function settingsLink(href: string): Promise<HTMLElement> {
-  return await waitFor(() => {
-    const found = screen.getAllByRole("link", { name: "Settings" }).find((a) => a.getAttribute("href") === href);
-    if (!found) throw new Error(`no Settings link to ${href}`);
-    return found;
-  });
-}
-
-describe("Settings › Crew › Escapes: the Settings link and the Possible tab (v87 follow-up)", () => {
-  it("the log's Settings link opens the escape settings in the app, read only", async () => {
+describe("Settings › Crew › Escapes: retired settings route and the Possible tab (v87 follow-up)", () => {
+  it("omits the retired escape settings link and redirects old bookmarks to Settings › Crew with the unavailable note", async () => {
     mock.reset("crew-escapes");
-    const user = userEvent.setup();
-    open("#/settings/crew/escapes");
-    // The breadcrumb (K55) also has a "Settings" link; the log's own link is the one that points at the escape settings.
-    const link = await settingsLink("#/settings/crew/escapes/settings");
-    expect(link).toHaveAttribute("href", "#/settings/crew/escapes/settings");
-    await user.click(link);
-    expect(window.location.hash).toBe("#/settings/crew/escapes/settings");
-    expect(await screen.findByText("Crew › Escapes")).toBeVisible();
-    expect(reads("/api/crew/escapes/thresholds").length).toBeGreaterThan(0);
-    expect(window.location.hash).not.toContain("preview");
+    const view = open("#/settings/crew/escapes");
+    expect(await screen.findByRole("tablist", { name: "Escape log views" })).toBeVisible();
+    expect(screen.queryAllByRole("link", { name: "Settings" }).some((a) => a.getAttribute("href") === "#/settings/crew/escapes/settings")).toBe(false);
+    view.unmount();
+
+    open("#/settings/crew/escapes/settings");
+    expect(await screen.findByText("This Crew page is unavailable. Showing its parent page instead.")).toBeVisible();
     expect(writes()).toEqual([]);
   });
 

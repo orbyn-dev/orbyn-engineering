@@ -1,7 +1,9 @@
 import type { EngineStatus } from "../../../api/types";
 import type { EngineCapabilities } from "../../../generated/EngineCapabilities";
+import { routeHref } from "../../../product/state/route";
+import { Button } from "../../../ui/controls";
 import type { HostRow } from "../../enginehost";
-import { ConnectionsView } from "./ConnectionsSection";
+import { ConnectionsView, StatusPill, type ConnectionPillState } from "./ConnectionsSection";
 import type { ConnectionPreviewFrame } from "./previewNames";
 import "./connections.css";
 import "./preview.css";
@@ -110,6 +112,119 @@ const SAMPLE_ENGINES: EngineStatus[] = [
 
 const noop = () => undefined;
 
+interface CompareDefinition {
+  id: string;
+  title: string;
+  status: ConnectionPillState;
+  tone: "neutral" | "danger";
+  message: string;
+  note?: string;
+  action?: { label: string; primary?: boolean; onClick(): void };
+}
+
+const COMPARE_CARDS: readonly CompareDefinition[] = [
+  {
+    id: "offline",
+    title: "Offline",
+    status: "disconnected",
+    tone: "neutral",
+    message: "You’re offline. Messages queue and send when you’re back.",
+    note: "No action needed",
+  },
+  {
+    id: "service-unreachable",
+    title: "Orbyn service unreachable",
+    status: "unavailable",
+    tone: "danger",
+    message: "Can’t reach the Orbyn service.",
+    action: { label: "Check again", primary: true, onClick: noop },
+  },
+  {
+    id: "one-service-unreachable",
+    title: "One service unreachable",
+    status: "unavailable",
+    tone: "danger",
+    message: "Can’t reach GitHub.",
+    action: { label: "Retry", onClick: noop },
+  },
+  {
+    id: "paired-machine",
+    title: "Paired machine",
+    status: "disconnected",
+    tone: "neutral",
+    message: "MacBook Pro is offline",
+    note: "Names the machine · threads resume when it’s back",
+  },
+];
+
+const CAPABILITY_MATRIX: readonly { dimension: string; local: string; hosted: string }[] = [
+  { dimension: "Process", local: "Direct CLI or local session", hosted: "Managed orbyn-engine-host process" },
+  { dimension: "Status states", local: "Installed, version, sign-in state", hosted: "Running, starting, stopped, crashed, restarting, mismatch" },
+  { dimension: "Capabilities", local: "Turn execution & model listing", hosted: "Steer, fork, background work, roll back, usage reporting" },
+  { dimension: "When device is offline", local: "Queued messages wait on this device", hosted: "Local host stays reachable; remote integrations wait" },
+  { dimension: "Credentials", local: "Provider’s own sign-in (never shown here)", hosted: "System keychain or provider sign-in (never shown here)" },
+  { dimension: "Recovery", local: "Re-check installed provider status", hosted: "Automatic restart or Try again" },
+];
+
+function ConnectionsComparePreview() {
+  return (
+    <div className="conn-view">
+      <div className="conn-bar" id="connections-view" tabIndex={-1}>
+        <p className="conn-lead">
+          Read-only local connection status. Credentials stay hidden. Manage{" "}
+          <a className="conn-lead-link" href={routeHref({ name: "plugins", plugin: "mcp" })}>MCP &amp; Connectors in Plugins</a>.
+        </p>
+      </div>
+      <section className="setting-group" aria-labelledby="conn-compare-heading">
+        <h2 id="conn-compare-heading">Connection states</h2>
+        <p className="conn-lead">How Orbyn distinguishes device, service, integration, and paired-machine states.</p>
+        <div className="conn-compare-grid">
+          {COMPARE_CARDS.map((card) => (
+            <article key={card.id} className="conn-compare-card" data-tone={card.tone}>
+              <div className="conn-compare-head">
+                <h3>{card.title}</h3>
+                <StatusPill status={card.status} />
+              </div>
+              <p className="conn-compare-msg">{card.message}</p>
+              <div className="conn-compare-foot">
+                {card.note ? <p className="conn-compare-note">{card.note}</p> : <span />}
+                {card.action ? (
+                  <Button small tone={card.action.primary ? "primary" : "secondary"} onClick={card.action.onClick}>
+                    {card.action.label}
+                  </Button>
+                ) : null}
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+      <section className="setting-group" aria-labelledby="conn-matrix-heading">
+        <h2 id="conn-matrix-heading">Local vs hosted engines</h2>
+        <div className="conn-matrix-wrap">
+          <table className="conn-matrix" aria-label="Local vs hosted engines">
+            <thead>
+              <tr>
+                <th scope="col">Capability</th>
+                <th scope="col">Local engine</th>
+                <th scope="col">Hosted engine</th>
+              </tr>
+            </thead>
+            <tbody>
+              {CAPABILITY_MATRIX.map((row) => (
+                <tr key={row.dimension}>
+                  <th scope="row">{row.dimension}</th>
+                  <td>{row.local}</td>
+                  <td>{row.hosted}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 /** Dev-only preview page for `conn-defs` and `conn-compare` using static sample data and zero network calls. */
 export default function ConnectionsPreview({ frame }: { frame: ConnectionPreviewFrame }) {
   return (
@@ -127,19 +242,21 @@ export default function ConnectionsPreview({ frame }: { frame: ConnectionPreview
             <span className="conn-preview-badge">Sample data</span>
           </nav>
         </header>
-        <ConnectionsView
-          key={frame}
-          offline={false}
-          serviceDown={false}
-          restarting={false}
-          remote={false}
-          hosts={SAMPLE_HOSTS}
-          engines={SAMPLE_ENGINES}
-          accountSync={{ kind: "online", waiting: 0, not_synced: 0, conflicts: 0 }}
-          initialView={frame === "conn-compare" ? "compare" : "defs"}
-          onCheckConnection={noop}
-          onRetryService={noop}
-        />
+        {frame === "conn-compare" ? (
+          <ConnectionsComparePreview />
+        ) : (
+          <ConnectionsView
+            key={frame}
+            offline={false}
+            serviceDown={false}
+            restarting={false}
+            remote={false}
+            hosts={SAMPLE_HOSTS}
+            engines={SAMPLE_ENGINES}
+            accountSync={{ kind: "online", waiting: 0, not_synced: 0, conflicts: 0 }}
+            onCheckConnection={noop}
+          />
+        )}
       </div>
     </main>
   );

@@ -11,7 +11,6 @@ import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { settingsLabel } from "../settingsSearch";
 import "./connections.css";
 
-export type ConnectionsTab = "defs" | "compare";
 export type ConnectionPillState = "connected" | "disconnected" | "unavailable";
 
 const PILL_LABELS: Record<ConnectionPillState, string> = {
@@ -107,49 +106,6 @@ export function StatusPill({ status }: { status: ConnectionPillState }) {
   );
 }
 
-interface CompareDefinition {
-  id: string;
-  title: string;
-  status: ConnectionPillState;
-  tone: "neutral" | "danger";
-  message: string;
-  note?: string;
-  action?: { label: string; primary?: boolean; onClick(): void };
-}
-
-const CAPABILITY_MATRIX: readonly { dimension: string; local: string; hosted: string }[] = [
-  {
-    dimension: "Process",
-    local: "Direct CLI or local session",
-    hosted: "Managed orbyn-engine-host process",
-  },
-  {
-    dimension: "Status states",
-    local: "Installed, version, sign-in state",
-    hosted: "Running, starting, stopped, crashed, restarting, mismatch",
-  },
-  {
-    dimension: "Capabilities",
-    local: "Turn execution & model listing",
-    hosted: "Steer, fork, background work, roll back, usage reporting",
-  },
-  {
-    dimension: "When device is offline",
-    local: "Queued messages wait on this device",
-    hosted: "Local host stays reachable; remote integrations wait",
-  },
-  {
-    dimension: "Credentials",
-    local: "Provider’s own sign-in (never shown here)",
-    hosted: "System keychain or provider sign-in (never shown here)",
-  },
-  {
-    dimension: "Recovery",
-    local: "Re-check installed provider status",
-    hosted: "Automatic restart or Try again",
-  },
-];
-
 export interface ConnectionsViewProps {
   offline: boolean;
   serviceDown: boolean;
@@ -158,9 +114,7 @@ export interface ConnectionsViewProps {
   hosts: HostRow[] | null;
   engines: EngineStatus[] | null;
   accountSync?: AccountSyncView | null;
-  initialView?: ConnectionsTab;
   onCheckConnection(): void;
-  onRetryService?(): void;
 }
 
 /** Pure read-only Connections view; rendered by both the live Settings section and dev-only previews. */
@@ -172,11 +126,8 @@ export function ConnectionsView({
   hosts,
   engines,
   accountSync = null,
-  initialView = "defs",
   onCheckConnection,
-  onRetryService,
 }: ConnectionsViewProps) {
-  const view = initialView;
   const detailsRef = useRef<HTMLDetailsElement | null>(null);
   useEffect(() => {
     const el = detailsRef.current;
@@ -194,41 +145,6 @@ export function ConnectionsView({
 
   const accountRow = accountSync ? accountSyncStatus(accountSync) : null;
 
-  const compareCards: CompareDefinition[] = [
-    {
-      id: "offline",
-      title: "Offline",
-      status: "disconnected",
-      tone: "neutral",
-      message: "You’re offline. Messages queue and send when you’re back.",
-      note: "No action needed",
-    },
-    {
-      id: "service-unreachable",
-      title: "Orbyn service unreachable",
-      status: "unavailable",
-      tone: "danger",
-      message: "Can’t reach the Orbyn service.",
-      action: { label: "Check again", primary: true, onClick: onCheckConnection },
-    },
-    {
-      id: "one-service-unreachable",
-      title: "One service unreachable",
-      status: "unavailable",
-      tone: "danger",
-      message: "Can’t reach GitHub.",
-      action: { label: "Retry", onClick: onRetryService ?? onCheckConnection },
-    },
-    {
-      id: "paired-machine",
-      title: "Paired machine",
-      status: "disconnected",
-      tone: "neutral",
-      message: "MacBook Pro is offline",
-      note: "Names the machine · threads resume when it’s back",
-    },
-  ];
-
   return (
     <div className="conn-view">
       <div className="conn-bar" id="connections-view" tabIndex={-1}>
@@ -238,139 +154,85 @@ export function ConnectionsView({
         </p>
       </div>
 
-      {view === "defs" ? (
-        <>
-          <SettingGroup title="Device & service">
-            <SettingRow
-              title={settingsLabel("connections-device-network")}
-              description={offline ? "Offline — messages queue and send when you’re back" : "Online — this device can reach the network."}
-            >
-              <StatusPill status={offline ? "disconnected" : "connected"} />
-            </SettingRow>
-            <SettingRow
-              title={settingsLabel("connections-orbyn-service")}
-              description={serviceDescription}
-            >
-              <span className="conn-service-actions">
-                <Button small onClick={onCheckConnection}>Check again</Button>
-                <StatusPill status={serviceStatus} />
-              </span>
-            </SettingRow>
-            {accountRow ? (
-              <SettingRow title="Account sync" description={accountRow.detail}>
-                <StatusPill status={accountRow.state} />
-              </SettingRow>
-            ) : null}
-          </SettingGroup>
+      <SettingGroup title="Device & service">
+        <SettingRow
+          title={settingsLabel("connections-device-network")}
+          description={offline ? "Offline — messages queue and send when you’re back" : "Online — this device can reach the network."}
+        >
+          <StatusPill status={offline ? "disconnected" : "connected"} />
+        </SettingRow>
+        <SettingRow
+          title={settingsLabel("connections-orbyn-service")}
+          description={serviceDescription}
+        >
+          <span className="conn-service-actions">
+            <Button small onClick={onCheckConnection}>Check again</Button>
+            <StatusPill status={serviceStatus} />
+          </span>
+        </SettingRow>
+        {accountRow ? (
+          <SettingRow title="Account sync" description={accountRow.detail}>
+            <StatusPill status={accountRow.state} />
+          </SettingRow>
+        ) : null}
+      </SettingGroup>
 
-          <details ref={detailsRef} className="conn-disclosure">
-            <summary>Provider &amp; host details</summary>
-            <section className="setting-group" aria-labelledby="connections-engine-hosts">
-              <h2 id="connections-engine-hosts" tabIndex={-1}>{settingsLabel("connections-engine-hosts")}</h2>
-              {hosts === null ? (
-                <p className="conn-empty">No engine hosts reported by this service.</p>
-              ) : hosts.length === 0 ? (
-                <p className="conn-empty">No engine hosts active.</p>
-              ) : (
-                <div className="set-tbl conn-tbl" role="table" aria-label="Engine hosts">
-                  <div role="row" className="set-tr h conn-row">
-                    <span role="columnheader">Host</span>
-                    <span role="columnheader">Status</span>
-                  </div>
-                  {hosts.map((row) => (
-                    <div key={row.id} role="row" className="set-tr conn-row">
-                      <span role="cell" className="conn-row-meta">
-                        <span className="conn-row-title">{row.name}</span>
-                        {row.state === "not_started" ? null : <span className="conn-row-sub">{listLine(row)}</span>}
-                      </span>
-                      <span role="cell">
-                        <StatusPill status={hostConnectionStatus(row)} />
-                      </span>
-                    </div>
-                  ))}
+      <details ref={detailsRef} className="conn-disclosure">
+        <summary>Provider &amp; host details</summary>
+        <section className="setting-group" aria-labelledby="connections-engine-hosts">
+          <h2 id="connections-engine-hosts" tabIndex={-1}>{settingsLabel("connections-engine-hosts")}</h2>
+          {hosts === null ? (
+            <p className="conn-empty">No engine hosts reported by this service.</p>
+          ) : hosts.length === 0 ? (
+            <p className="conn-empty">No engine hosts active.</p>
+          ) : (
+            <div className="set-tbl conn-tbl" role="table" aria-label="Engine hosts">
+              <div role="row" className="set-tr h conn-row">
+                <span role="columnheader">Host</span>
+                <span role="columnheader">Status</span>
+              </div>
+              {hosts.map((row) => (
+                <div key={row.id} role="row" className="set-tr conn-row">
+                  <span role="cell" className="conn-row-meta">
+                    <span className="conn-row-title">{row.name}</span>
+                    {row.state === "not_started" ? null : <span className="conn-row-sub">{listLine(row)}</span>}
+                  </span>
+                  <span role="cell">
+                    <StatusPill status={hostConnectionStatus(row)} />
+                  </span>
                 </div>
-              )}
-            </section>
-
-            <section className="setting-group" aria-labelledby="connections-installed-providers">
-              <h2 id="connections-installed-providers" tabIndex={-1}>{settingsLabel("connections-installed-providers")}</h2>
-              {engines === null ? (
-                <p className="conn-empty">Loading installed providers…</p>
-              ) : engines.length === 0 ? (
-                <p className="conn-empty">No providers detected on this computer.</p>
-              ) : (
-                <div className="set-tbl conn-tbl" role="table" aria-label="Installed providers">
-                  <div role="row" className="set-tr h conn-row">
-                    <span role="columnheader">Provider</span>
-                    <span role="columnheader">Status</span>
-                  </div>
-                  {engines.map((engine) => (
-                    <div key={engine.id} role="row" className="set-tr conn-row">
-                      <span role="cell" className="conn-row-meta">
-                        <span className="conn-row-title">{engine.name}</span>
-                        <span className="conn-row-sub">{providerDescription(engine)}</span>
-                      </span>
-                      <span role="cell">
-                        <StatusPill status={providerConnectionStatus(engine)} />
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          </details>
-        </>
-      ) : (
-        <>
-          <section className="setting-group" aria-labelledby="conn-compare-heading">
-            <h2 id="conn-compare-heading">Connection states</h2>
-            <p className="conn-lead">How Orbyn distinguishes device, service, integration, and paired-machine states.</p>
-            <div className="conn-compare-grid">
-              {compareCards.map((card) => (
-                <article key={card.id} className="conn-compare-card" data-tone={card.tone}>
-                  <div className="conn-compare-head">
-                    <h3>{card.title}</h3>
-                    <StatusPill status={card.status} />
-                  </div>
-                  <p className="conn-compare-msg">{card.message}</p>
-                  <div className="conn-compare-foot">
-                    {card.note ? <p className="conn-compare-note">{card.note}</p> : <span />}
-                    {card.action ? (
-                      <Button small tone={card.action.primary ? "primary" : "secondary"} onClick={card.action.onClick}>
-                        {card.action.label}
-                      </Button>
-                    ) : null}
-                  </div>
-                </article>
               ))}
             </div>
-          </section>
+          )}
+        </section>
 
-          <section className="setting-group" aria-labelledby="conn-matrix-heading">
-            <h2 id="conn-matrix-heading">Local vs hosted engines</h2>
-            <div className="conn-matrix-wrap">
-              <table className="conn-matrix" aria-label="Local vs hosted engines">
-                <thead>
-                  <tr>
-                    <th scope="col">Capability</th>
-                    <th scope="col">Local engine</th>
-                    <th scope="col">Hosted engine</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {CAPABILITY_MATRIX.map((row) => (
-                    <tr key={row.dimension}>
-                      <th scope="row">{row.dimension}</th>
-                      <td>{row.local}</td>
-                      <td>{row.hosted}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        <section className="setting-group" aria-labelledby="connections-installed-providers">
+          <h2 id="connections-installed-providers" tabIndex={-1}>{settingsLabel("connections-installed-providers")}</h2>
+          {engines === null ? (
+            <p className="conn-empty">Loading installed providers…</p>
+          ) : engines.length === 0 ? (
+            <p className="conn-empty">No providers detected on this computer.</p>
+          ) : (
+            <div className="set-tbl conn-tbl" role="table" aria-label="Installed providers">
+              <div role="row" className="set-tr h conn-row">
+                <span role="columnheader">Provider</span>
+                <span role="columnheader">Status</span>
+              </div>
+              {engines.map((engine) => (
+                <div key={engine.id} role="row" className="set-tr conn-row">
+                  <span role="cell" className="conn-row-meta">
+                    <span className="conn-row-title">{engine.name}</span>
+                    <span className="conn-row-sub">{providerDescription(engine)}</span>
+                  </span>
+                  <span role="cell">
+                    <StatusPill status={providerConnectionStatus(engine)} />
+                  </span>
+                </div>
+              ))}
             </div>
-          </section>
-        </>
-      )}
+          )}
+        </section>
+      </details>
     </div>
   );
 }
@@ -381,9 +243,8 @@ export function ConnectionsSection() {
   const serviceDown = useConnection((state) => state.serviceDown);
   const restarting = useConnection((state) => state.restarting);
   const remote = useConnection((state) => state.remote);
-  const { hosts, reload: reloadHosts } = useEngineHosts();
+  const { hosts } = useEngineHosts();
   const engines = useWorkspace((state) => state.engines.data);
-  const refreshEngines = useWorkspace((state) => state.refreshEngines);
   const signedIn = useSignedInAccount();
 
   return (
@@ -396,10 +257,6 @@ export function ConnectionsSection() {
       engines={engines}
       accountSync={signedIn?.view.sync ?? null}
       onCheckConnection={checkConnectionNow}
-      onRetryService={() => {
-        reloadHosts();
-        void refreshEngines();
-      }}
     />
   );
 }

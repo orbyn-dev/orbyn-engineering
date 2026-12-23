@@ -239,43 +239,13 @@ describe("selected harness", () => {
     expect(wireWrites().some((call) => call.method === "DELETE")).toBe(false);
   });
 
-  it("provider-readiness-shared: one record page reads the same shared hook and names the surfaces that read it", async () => {
-    const user = userEvent.setup();
-    render(<ProvidersSection />);
-    await openProvider(user, "Antigravity");
-    await openTab(user, "Config");
-    await user.click((await screen.findAllByRole("button", { name: "Shared readiness record" }))[0]!);
-    const heading = await screen.findByRole("heading", { name: "One readiness record" });
-    await waitFor(() => expect(heading).toHaveFocus());
-    await waitFor(() => expect(screen.getByText("Last probe")).toBeVisible());
-    // The live record for the installed-but-unusable provider, shared with Settings.
-    const card = screen.getByRole("region", { name: /Settings → Providers: Antigravity/ });
-    expect(await within(card).findByText("Sign in required")).toBeVisible();
-    expect(within(card).getByText(/First failing step/)).toBeVisible();
-    expect(within(card).getByText("Authenticated")).toBeVisible();
-    expect(within(card).getByRole("button", { name: "Sign in" })).toBeVisible();
-    // Crew setup and the chat picker are wired to this same record (W2); the cards name them.
-    expect(screen.getByRole("region", { name: "Crew setup readiness" })).toBeVisible();
-    expect(screen.getByRole("region", { name: "Chat model picker readiness" })).toBeVisible();
-    expect(screen.getByText("The record")).toBeVisible();
-    expect(screen.getByText("One record, one probe")).toBeVisible();
-  });
-
-  it("provider-readiness-states: lists the reference readiness states and links to real provider pages", async () => {
+  it("omits internal readiness reference pages and returns to the index on Escape", async () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openProvider(user, "DeepSeek Harness");
     await openTab(user, "Config");
-    await user.click((await screen.findAllByRole("button", { name: "Readiness states" }))[0]!);
-    const heading = await screen.findByRole("heading", { name: "Provider readiness states" });
-    await waitFor(() => expect(heading).toHaveFocus());
-    for (const title of ["Ready", "Stale or offline", "Expired session", "No models", "Incompatible executable", "Checking · one probe", "Chat works, role limited"]) {
-      expect(screen.getAllByText(title).length).toBeGreaterThan(0);
-    }
-    expect(screen.getByText("Recovery actions are offered at the failing step")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "DeepSeek failure" }));
-    expect(await screen.findByRole("heading", { name: /^DeepSeek Harness/ })).toBeVisible();
-    // Escape returns to the index, then focus lands on the provider navigation trigger.
+    expect(screen.queryByRole("button", { name: "Readiness states" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Shared readiness record" })).toBeNull();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.getByRole("button", { name: "DeepSeek Harness" })).toHaveFocus());
   });
@@ -480,8 +450,8 @@ describe("models, behavior and connections", () => {
     expect(within(variant).getByText("team-review (not offered)")).toBeVisible();
     expect(within(variant).getByText("effort=team-review")).toBeVisible();
     expect(within(variant).getByText("Unconfirmed")).toBeVisible();
-    expect(screen.getByText("Custom variant ID")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Save variant" })).toBeDisabled();
+    expect(screen.queryByText("Custom variant ID")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save variant" })).toBeNull();
     expect(screen.getByText("Controls and prices belong to the account")).toBeVisible();
     expect(screen.getByText("Variant is not effort")).toBeVisible();
     // The Work account and Personal account stay separate choices.
@@ -536,7 +506,7 @@ describe("models, behavior and connections", () => {
     const noop = () => {};
     const callbacks = {
       onRecheck: noop, onRefreshModels: noop, onSignIn: noop, onLocate: noop,
-      onAddProvider: noop, onOpenStates: noop, onOpenShared: noop,
+      onAddProvider: noop,
     };
 
     const { rerender } = render(

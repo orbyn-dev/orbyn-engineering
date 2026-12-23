@@ -39,7 +39,6 @@ const escapeFrames: Record<(typeof ESCAPE_LIVE_FRAMES)[number], { route: string;
   "escape-check-withdraw": { route: "#/preview/crew/escape-check-withdraw?id=esc-proven", scenario: "crew-escapes-checks" },
   "escape-check-withdrawn": { route: "#/preview/crew/escape-check-withdrawn?id=esc-withdrawn", scenario: "crew-escapes-checks" },
   "escape-limit": { route: "#/preview/crew/escape-limit", scenario: "crew-escapes-limit" },
-  "escape-settings": { route: "#/preview/crew/escape-settings", scenario: "crew-escapes" },
   "escape-route-counts": { route: "#/preview/crew/escape-route-counts?area=web/auth", scenario: "crew-escapes" },
   "escape-route-shifted": { route: "#/preview/crew/escape-route-shifted?area=web/app", scenario: "crew-escapes" },
 };

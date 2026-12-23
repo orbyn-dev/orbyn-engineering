@@ -48,7 +48,6 @@ describe("routes", () => {
     { name: "settings", section: "tasks" },
     { name: "settings", section: "crew", crewPage: "areas" },
     { name: "settings", section: "crew", crewPage: "areas", repo: "p/app" },
-    { name: "settings", section: "crew", crewPage: "thresholds", repo: "p-app" },
     { name: "settings", section: "crew", crewPage: "capacity" },
     { name: "settings", section: "crew", crewPage: "coverage" },
     { name: "settings", section: "crew", crewPage: "coverage", repo: "p/app" },
@@ -67,7 +66,6 @@ describe("routes", () => {
     { name: "settings", section: "crew", crewPage: "escapes", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "possible", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "escape-dashboard", repo: "p/app" },
-    { name: "settings", section: "crew", crewPage: "escape-settings" },
     { name: "settings", section: "crew", crewPage: "escape", id: "esc/1" },
     { name: "settings", section: "crew", crewPage: "lessons", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "lesson", repo: "p/app", id: "les/1" },
@@ -97,7 +95,7 @@ describe("routes", () => {
   });
 
   it("retires dead Crew Settings pages to the parent Crew page with the unavailable note", () => {
-    for (const path of ["oracle", "oracle/report", "backtest", "backtest/estimate", "backtest/report"]) {
+    for (const path of ["areas/thresholds", "escapes/settings", "oracle", "oracle/report", "backtest", "backtest/estimate", "backtest/report"]) {
       expect(parseRoute(`#/settings/crew/${path}?repo=p-app&id=run-4n`)).toEqual({
         name: "settings",
         section: "crew",
@@ -177,7 +175,6 @@ describe("routes", () => {
 
   it("names the new escape pages and where the coverage map was opened from, and nothing else", () => {
     expect(routeHref({ name: "settings", section: "crew", crewPage: "possible" })).toBe("#/settings/crew/escapes/possible");
-    expect(routeHref({ name: "settings", section: "crew", crewPage: "escape-settings" })).toBe("#/settings/crew/escapes/settings");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "escape-dashboard", repo: "p-app" })).toBe("#/settings/crew/escapes/dashboard?repo=p-app");
     // The escape Dashboard is its own page: the Review tab's dashboard keeps its own address.
     expect(parseRoute("#/settings/crew/escapes/dashboard")).toEqual({ name: "settings", section: "crew", crewPage: "escape-dashboard" });

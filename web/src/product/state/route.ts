@@ -53,8 +53,8 @@ export type CrewReviewView = (typeof CREW_REVIEW_VIEWS)[number];
 export const CREW_SETTINGS_PAGES = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-dashboard", "escape-settings", "escape", "oracle", "oracle-report", "backtest", "estimate", "report", "lessons", "lesson", "lesson-add", "skill-proposal"] as const;
 export type CrewSettingsPage = (typeof CREW_SETTINGS_PAGES)[number];
 
-/** Dead Crew Settings pages retired under #3801: their old addresses land on Settings › Crew with the unavailable note. */
-export const RETIRED_CREW_SETTINGS_PAGES: readonly CrewSettingsPage[] = ["oracle", "oracle-report", "backtest", "estimate", "report"];
+/** Dead Crew Settings pages retired under #3801 and #4588: their old addresses land on Settings › Crew with the unavailable note. */
+export const RETIRED_CREW_SETTINGS_PAGES: readonly CrewSettingsPage[] = ["thresholds", "escape-settings", "oracle", "oracle-report", "backtest", "estimate", "report"];
 
 /** Where the coverage map was opened from. It comes from the address the link carried, never from history: no origin, no way back drawn. */
 export const CREW_ORIGINS = ["capacity", "escapes"] as const;

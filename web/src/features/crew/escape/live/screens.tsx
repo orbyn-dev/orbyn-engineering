@@ -1,6 +1,5 @@
 import type { ComponentType } from "react";
 import { LiveEscapes } from "./LiveEscapes";
-import { LiveEscapeSettings } from "./LiveEscapeSettings";
 import { LiveRouteCounts } from "./LiveRouteCounts";
 
 /**
@@ -35,7 +34,6 @@ export const ESCAPE_LIVE_FRAMES = [
   "escape-check-withdraw",
   "escape-check-withdrawn",
   "escape-limit",
-  "escape-settings",
   "escape-route-counts",
   "escape-route-shifted",
 ] as const;
@@ -73,7 +71,6 @@ export const ESCAPE_LIVE_SCREENS: Record<EscapeLiveFrameId, ComponentType> = {
   "escape-check-withdraw": () => <LiveEscapes view="detail" id={escapeIdOfHash()} />,
   "escape-check-withdrawn": () => <LiveEscapes view="detail" id={escapeIdOfHash()} />,
   "escape-limit": () => <LiveEscapes view="log" />,
-  "escape-settings": () => <LiveEscapeSettings />,
   "escape-route-counts": () => <LiveRouteCounts variant="counts" />,
   "escape-route-shifted": () => <LiveRouteCounts variant="shifted" />,
 };

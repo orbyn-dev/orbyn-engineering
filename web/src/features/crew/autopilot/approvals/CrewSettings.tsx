@@ -1,16 +1,14 @@
 import { navigate, useRoute } from "../../../../product/state/route";
 import { LiveCapacity } from "../../capacity/live/LiveCapacity";
-import { LiveEscapeSettings } from "../../escape/live/LiveEscapeSettings";
 import { LiveEscapes } from "../../escape/live/LiveEscapes";
 import { AutonomyAreas } from "./AutonomyAreas";
-import { AutonomyThresholds } from "./AutonomyThresholds";
 import { LiveLessons } from "../../lessons/LiveLessons";
 import { LessonAddPage } from "../../lessons/LessonAddPage";
 import { LessonCardPage } from "../../lessons/LessonCardPage";
 import { SkillProposalPage } from "../../lessons/proposals/SkillProposalPage";
 import { CrewSettingsPage } from "../../settings/CrewSettingsPage";
 
-/** Settings › Crew: main Crew settings page, plus its live sub-pages (Autopilot by area, thresholds, capacity, coverage, escapes and lessons). */
+/** Settings › Crew: main Crew settings page, plus its live sub-pages (Autopilot by area, capacity, coverage, escapes and lessons). */
 export function CrewSettingsSection() {
   const route = useRoute();
   const page = route.name === "settings" ? route.crewPage : undefined;
@@ -28,8 +26,6 @@ export function CrewSettingsSection() {
     <div className="ap-stack">
       {page === "areas" ? (
         <AutonomyAreas />
-      ) : page === "thresholds" ? (
-        <AutonomyThresholds />
       ) : page === "capacity" ? (
         <LiveCapacity view="settings" initial={repo} />
       ) : page === "coverage" ? (
@@ -40,8 +36,6 @@ export function CrewSettingsSection() {
         <LiveEscapes view="possible" initial={repo} />
       ) : page === "escape-dashboard" ? (
         <LiveEscapes key={repo ?? ""} view="dashboard" initial={repo} />
-      ) : page === "escape-settings" ? (
-        <LiveEscapeSettings />
       ) : page === "escape" ? (
         <LiveEscapes view="detail" id={id} />
       ) : page === "lessons" ? (

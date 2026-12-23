@@ -18,12 +18,12 @@ beforeEach(() => {
 const at = (day: number, hour: number, minute: number) => Math.floor(new Date(2026, 10, day, hour, minute).getTime() / 1000);
 
 type Scenario = `crew-areas${"" | `-${string}`}`;
-async function open(scenario: Scenario, page = "areas") {
+async function open(scenario: Scenario) {
   mock.reset(scenario);
-  window.location.hash = `#/settings/crew/${page === "areas" ? "areas" : "areas/thresholds"}?repo=p-app`;
+  window.location.hash = "#/settings/crew/areas?repo=p-app";
   const user = userEvent.setup();
   const view = render(<CrewSettingsSection />);
-  await screen.findByRole("heading", { name: page === "areas" ? "Crew › Autopilot by area" : "Crew › Autopilot by area › Thresholds" });
+  await screen.findByRole("heading", { name: "Crew › Autopilot by area" });
   return { user, view };
 }
 const frame = () => document.querySelector("[data-frame]")?.getAttribute("data-frame");
@@ -230,7 +230,7 @@ describe("autonomy-empty", () => {
     expect(screen.getByText("Repo ceiling: Full · change it in Settings › Crew")).toBeVisible();
     expect(screen.getByText("Window: 30 days")).toBeVisible();
     expect(screen.getByText(/^As of /)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Open the thresholds" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open the thresholds" })).toBeNull();
     expect(screen.getByText("Workers run as you, with your machine’s permissions.")).toBeVisible();
   });
 });
@@ -432,40 +432,7 @@ describe("autonomy-override-warning", () => {
   });
 });
 
-describe("autonomy-thresholds", () => {
-  it("lists the breaker's constants read-only, each Proposed, with what counts", async () => {
-    await open("crew-areas", "thresholds");
-    expect(frame()).toBe("autonomy-thresholds");
-    const list = screen.getByRole("list", { name: "Thresholds" });
-    expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      "WindowHow far back Crew counts merges, reverts, and confirmed escapes for an area.30 days · Proposed",
-      "Earn FullAn area starts on On under a Full ceiling and earns Full once it has 10 clean merges in a row over 30 days.10 clean merges, 30 days · Proposed",
-      "Merges neededBelow this many merges in the window an area says “Not enough data” and nothing changes.10 · Proposed",
-      "Demote whenAn area on Full drops to On on any revert, confirmed escape, or requested change in the window. A ceiling of On or Off is never changed.1 reverted, escape, or requested change · Proposed",
-      "Return whenA demoted area goes back to Full once it reaches 10 clean merges in a row within 30 days since the lowering, with zero reverts, escapes, or requested changes.10 clean merges, 30 days · Proposed",
-    ]);
-    expect(screen.getByText("Proposed: Engineering sets the real values")).toBeVisible();
-    expect(screen.getByRole("region", { name: "What counts" })).toHaveTextContent("An escapeA confirmed escape in the window; resets the clean streak and drops Full to On");
-    expect(screen.getByText("Earn Full")).toBeVisible();
-    // Read-only besides the way back to Autopilot by area; the design's Planned chip marked the missing link and is gone now it works.
-    expect(within(screen.getByRole("list", { name: "Thresholds" })).queryByRole("button")).toBeNull();
-    expect(screen.getByRole("button", { name: "Autopilot by area" })).toBeVisible();
-    expect(screen.queryByText("Planned")).toBeNull();
-    expect(screen.queryByRole("textbox")).toBeNull();
-  });
-
-  it("the back link returns to Autopilot by area for the repository in the address", async () => {
-    const { user } = await open("crew-areas", "thresholds");
-    await user.click(screen.getByRole("button", { name: "Autopilot by area" }));
-    expect(window.location.hash).toBe("#/settings/crew/areas?repo=p-app");
-  });
-
-  it("opens from the table, with the repository kept", async () => {
-    const { user } = await open("crew-areas");
-    await user.click(screen.getByRole("button", { name: "Open the thresholds" }));
-    expect(window.location.hash).toBe("#/settings/crew/areas/thresholds?repo=p-app");
-  });
-
+describe("autonomy navigation", () => {
   it("Open the ledger goes to the approvals tab, the one ledger", async () => {
     const { user } = await open("crew-areas");
     await user.click(screen.getByRole("button", { name: "Open the ledger" }));

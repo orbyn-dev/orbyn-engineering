@@ -6,7 +6,6 @@ import "./crewPagesCard.css";
 /** The active Crew Settings pages, in the order the Crew pages card draws them (#3801, frames crew-settings-pages and crew-settings-pages-narrow). */
 const CREW_PAGE_ROWS: readonly { page: CrewSettingsPageId; title: string; description: string }[] = [
   { page: "areas", title: "Autopilot by area", description: "Where each area sits now, its ceiling, and what the merge record says." },
-  { page: "thresholds", title: "Thresholds", description: "The window, merges and reverts that let an area earn Full or drop to On." },
   { page: "capacity", title: "Review capacity", description: "How many changes can wait for your review before Crew slows new starts." },
   { page: "coverage", title: "Review coverage", description: "Which changes the review lanes covered, and where the gaps are." },
   { page: "escapes", title: "Escapes", description: "Confirmed reverts and post-merge bugs, why they got through, and checks from them." },
@@ -21,7 +20,7 @@ export function CrewPagesCard({ projectId }: { projectId: string | null }) {
   const repoFor = (page: CrewSettingsPageId): string | undefined => {
     if (projectId) return projectId;
     const visible = visibleProjects ?? [];
-    if (page === "areas" || page === "thresholds") return visible.find((project) => project.is_git)?.id;
+    if (page === "areas") return visible.find((project) => project.is_git)?.id;
     return visible[0]?.id;
   };
   return (

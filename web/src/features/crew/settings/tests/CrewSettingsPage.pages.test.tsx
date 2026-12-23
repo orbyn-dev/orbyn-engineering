@@ -45,7 +45,7 @@ beforeEach(() => {
 });
 
 describe("Settings › Crew pages card (CrewSettingsPage)", () => {
-  it("links the eight active Crew pages from the Crew pages card at both scopes, with no retired rows", async () => {
+  it("links the seven active Crew pages from the Crew pages card at both scopes, with no retired rows", async () => {
     const user = userEvent.setup();
     render(<CrewSettingsPage />);
     const card = screen.getByRole("region", { name: "Crew pages" });
@@ -53,7 +53,6 @@ describe("Settings › Crew pages card (CrewSettingsPage)", () => {
     expect(within(card).getByText("Autopilot, review, escapes and lessons")).toBeVisible();
     const rows = [
       { page: "areas", title: "Autopilot by area", description: "Where each area sits now, its ceiling, and what the merge record says.", href: "#/settings/crew/areas?repo=p-app" },
-      { page: "thresholds", title: "Thresholds", description: "The window, merges and reverts that let an area earn Full or drop to On.", href: "#/settings/crew/areas/thresholds?repo=p-app" },
       { page: "capacity", title: "Review capacity", description: "How many changes can wait for your review before Crew slows new starts.", href: "#/settings/crew/capacity?repo=p-app" },
       { page: "coverage", title: "Review coverage", description: "Which changes the review lanes covered, and where the gaps are.", href: "#/settings/crew/capacity/coverage?repo=p-app" },
       { page: "escapes", title: "Escapes", description: "Confirmed reverts and post-merge bugs, why they got through, and checks from them.", href: "#/settings/crew/escapes?repo=p-app" },
@@ -68,11 +67,10 @@ describe("Settings › Crew pages card (CrewSettingsPage)", () => {
       expect(within(rendered).getByText(row.description, { selector: "small" })).toBeVisible();
       expect(within(rendered).getByRole("link", { name: `Open ${row.title}` })).toHaveAttribute("href", row.href);
     }
-    expect(card.querySelector('[data-crew-page="escape-settings"]')).toBeNull();
-    for (const retired of ["oracle", "oracle-report", "backtest", "estimate", "report"]) {
+    for (const retired of ["thresholds", "escape-settings", "oracle", "oracle-report", "backtest", "estimate", "report"]) {
       expect(card.querySelector(`[data-crew-page="${retired}"]`)).toBeNull();
     }
-    expect(within(card).queryByText(/Independent oracle|Reviewer backtest|Escape settings/)).toBeNull();
+    expect(within(card).queryByText(/Independent oracle|Reviewer backtest|Escape settings|Thresholds/)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Applying settings for" }));
     await user.click(screen.getByRole("option", { name: "orbyn-web" }));
@@ -87,7 +85,6 @@ describe("Settings › Crew pages card (CrewSettingsPage)", () => {
     render(<CrewSettingsPage />);
     const card = screen.getByRole("region", { name: "Crew pages" });
     expect(within(card).getByRole("link", { name: "Open Autopilot by area" })).toHaveAttribute("href", "#/settings/crew/areas?repo=p-web");
-    expect(within(card).getByRole("link", { name: "Open Thresholds" })).toHaveAttribute("href", "#/settings/crew/areas/thresholds?repo=p-web");
     for (const [title, path] of [["Review capacity", "capacity"], ["Review coverage", "capacity/coverage"], ["Escapes", "escapes"], ["Possible escapes", "escapes/possible"], ["Escape report", "escapes/dashboard"], ["Lessons", "lessons"]]) {
       expect(within(card).getByRole("link", { name: `Open ${title}` })).toHaveAttribute("href", `#/settings/crew/${path}?repo=p-docs`);
     }
@@ -105,7 +102,7 @@ describe("Crew settings read protection", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Couldn’t load Crew settings for All projects");
     expect(screen.queryByRole("switch", { name: "Enable Builder" })).toBeNull();
-    const link = screen.getByRole("link", { name: "Open Thresholds" });
+    const link = screen.getByRole("link", { name: "Open Autopilot by area" });
     expect(link).toBeVisible();
     expect(alert.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(write).not.toHaveBeenCalled();
@@ -225,7 +222,7 @@ it("restores the chosen project on Back from a Crew page opened through the shel
   render(<CrewSettingsSection />);
   window.history.back();
   await waitFor(() => expect(scope()).toHaveTextContent("orbyn-web"));
-  expect(screen.getByRole("link", { name: "Open Thresholds" })).toHaveAttribute("href", "#/settings/crew/areas/thresholds?repo=p-web");
+  expect(screen.getByRole("link", { name: "Open Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-web");
 });
 
 it.each(["missing", ""])("keeps unavailable repo=%s isolated until All projects is explicitly requested", async (repo) => {

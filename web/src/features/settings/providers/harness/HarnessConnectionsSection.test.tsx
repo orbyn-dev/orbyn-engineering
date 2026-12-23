@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
-  EffectiveHarnessModelResponse,
   ManagedProviderProfile,
   ProfileConnectionTestResult,
   UpsertProfileSpec,
@@ -83,27 +82,11 @@ describe("HarnessConnectionsSection", () => {
     });
   }
 
-  it("renders local/remote profiles with verification, backed capabilities, limits, key ref, and effective inherited model", async () => {
+  it("renders local/remote profiles with verification, backed capabilities, limits, and key ref", async () => {
     const remote = makeProfile();
     const local = makeLocalProfile();
-    const effective: EffectiveHarnessModelResponse = {
-      scope: { kind: "global" },
-      effective: {
-        source_scope: { kind: "global" },
-        profile_id: remote.profile_id,
-        profile_name: remote.name,
-        protocol: remote.protocol,
-        normalized_route: remote.normalized_route,
-        model_id: "gpt-4.1-mini",
-        revision: remote.revision,
-        verification: remote.verification,
-        tools_permitted: true,
-        capabilities: remote.capabilities,
-      },
-    };
     installFetch((c) => {
       if (c.method === "GET" && c.url.endsWith("/api/harness/profiles")) return json({ profiles: [remote, local] });
-      if (c.method === "GET" && c.url.includes("/api/harness/effective-model")) return json(effective);
       return json({ code: "not_found", message: "Not found" }, 404);
     });
 
@@ -123,11 +106,7 @@ describe("HarnessConnectionsSection", () => {
     expect(within(localCard).getByText("Text verified")).toBeInTheDocument();
     expect(within(localCard).getByText("Unknown")).toBeInTheDocument();
     expect(within(localCard).getByText(/Text-only endpoint: coding tools cannot run/i)).toBeInTheDocument();
-
-    const summary = await screen.findByLabelText("Resolved effective model");
-    expect(within(summary).getByText("Global default")).toBeInTheDocument();
-    expect(within(summary).getByText("Tools permitted")).toBeInTheDocument();
-    expect(screen.getByLabelText("Model override (optional)")).toHaveValue("gpt-4.1-mini");
+    expect(screen.queryByLabelText("Resolved effective model")).toBeNull();
   });
 
   it("supports add, edit preserving extra_headers, focus return, revoke, and delete", async () => {
@@ -306,47 +285,5 @@ describe("HarnessConnectionsSection", () => {
     mode = "offline";
     await user.click(screen.getByRole("button", { name: "Save connection" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/offline or the Orbyn service is unreachable/i);
-  });
-
-  it("saves effective inherited model selection with keyboard controls", async () => {
-    const user = userEvent.setup();
-    const profile = makeProfile();
-    installFetch((c) => {
-      if (c.method === "GET" && c.url.endsWith("/api/harness/profiles")) return json({ profiles: [profile] });
-      if (c.method === "GET" && c.url.includes("/api/harness/effective-model")) return json({ scope: { kind: "global" }, effective: null });
-      if (c.method === "PUT" && c.url.endsWith("/api/harness/effective-model")) {
-        return json({
-          scope: { kind: "global" },
-          effective: {
-            source_scope: { kind: "global" },
-            profile_id: profile.profile_id,
-            profile_name: profile.name,
-            protocol: profile.protocol,
-            normalized_route: profile.normalized_route,
-            model_id: "gpt-4.1-mini",
-            revision: profile.revision,
-            verification: profile.verification,
-            tools_permitted: true,
-            capabilities: profile.capabilities,
-          },
-        });
-      }
-      return json({ code: "not_found", message: "Not found" }, 404);
-    });
-
-    render(<HarnessConnectionsSection />);
-    await screen.findByRole("listitem", { name: "Harness profile OpenAI Prod" });
-
-    const selectTrigger = screen.getByRole("button", { name: "Assigned harness profile" });
-    selectTrigger.focus();
-    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
-    await user.type(screen.getByLabelText("Model override (optional)"), "gpt-4.1-mini");
-    await user.click(screen.getByRole("button", { name: "Save effective model" }));
-
-    expect(await screen.findByText("Effective model selection saved.")).toBeInTheDocument();
-    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({
-      profile_id: "openai-prod",
-      model_override: "gpt-4.1-mini",
-    });
   });
 });

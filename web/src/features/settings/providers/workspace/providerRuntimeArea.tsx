@@ -15,8 +15,6 @@ export interface RuntimeCallbacks {
   onSignIn(): void;
   onLocate(): void;
   onAddProvider(): void;
-  onOpenStates(): void;
-  onOpenShared(): void;
 }
 
 export interface RuntimeAreaProps extends RuntimeCallbacks {

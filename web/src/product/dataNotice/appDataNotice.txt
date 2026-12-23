@@ -6,7 +6,7 @@ security review. The prior Version 2026-12-05 was APPROVED AS AN APP DATA-HANDLI
 BY THE OWNER ON 2026-12-05 for that version alone. This notice states what this version
 of the app does, and only what the source in this repository shows. It is not a legal
 privacy policy: operator details, jurisdiction, legal basis and contact are not
-established here; see section 8.
+established here.
 
 1. WHAT STAYS ON THIS COMPUTER
 
@@ -195,8 +195,8 @@ list's purpose, host, cadence and control:
 The two rows that name the thread's engine ask the engine you chose for a thread, so
 that text reaches whichever provider that engine is signed in to. Only an engine that
 answers a one-off request makes these two calls; an AG-UI thread makes neither, so it
-sends no title or branch-name request. The "Check for updates automatically" switch in
-Settings, About is the same background_update_checks setting.
+sends no title or branch-name request. The "Background checks" switch in Settings,
+Maintenance controls the background_update_checks setting.
 
 5. OPEN TELEMETRY EXPORT (OPTIONAL)
 
@@ -222,49 +222,3 @@ produced are covered by the browser artifacts retention above.
   accounts. The retention pass in section 2 reaches only the app's own folders.
 - A provider's or a forge's own policy is not restated here, and this notice is not a
   statement about it.
-
-8. OPEN QUESTIONS FOR THE OWNER, DELIBERATELY NOT FILLED IN
-
-- Operator identity, registered address and jurisdiction: nothing in this repository
-  establishes them, so none is stated.
-- The legal basis for each purpose above: not established here.
-- A privacy contact or data-protection officer: not established here.
-- Whether a usage record that uses the stored host-id ever leaves this machine: not
-  established here, so this notice makes no claim about it.
-- Whether a consent banner is required: no applicability decision has been made, so the
-  app shows none.
-- Approved external policies: this repository holds no approved privacy policy or terms
-  to link to, so this notice links none. Add the approved links here when they exist.
-
-9. WHERE EACH STATEMENT COMES FROM
-
-  Local folder and its files: crates/orbyn-core/src/app.rs:42-64, 272, 288, 304, 344,
-    345, 371, 920; crates/orbyn-core/src/agents/usage.rs:653-664;
-    crates/orbyn-core/src/conversation/composer.rs:146-153;
-    docs/account-threat-model.md:13-22.
-  Browser and WebView storage: web/src/product/state/ui/savedPrefs.ts:105-116;
-    web/src/features/panels/terminal/input/history.ts:22, 42-71, 74-130, 133-164;
-    web/src/api/token.ts:1-26. The service retention pass reaches only the folders
-    in crates/orbyn-core/src/operations/maintenance.rs:276-288.
-  Retention: crates/orbyn-core/src/operations/maintenance.rs:253, 280-288;
-    web/src/features/settings/maintenance/Maintenance.tsx:38-42, 166-167;
-    docs/architecture.md:1656-1664.
-  Where worktrees are made: crates/orbyn-core/src/source_control/git.rs:1, 299-309.
-  Chosen recipients: web/src/features/onboarding/WelcomeWizard.tsx:28-32;
-    web/src/features/settings/providers/ProviderParts.tsx:149-206;
-    crates/orbyn-core/src/governance/network.rs:57-80;
-    docs/architecture.md:400, 835.
-  AG-UI endpoint posting: crates/orbyn-contracts/src/engines.rs (CustomEngine.target);
-    crates/orbyn-core/src/agents/driver/agui.rs:70-91, 173-179.
-  Titles and branch names need a one-off reply, which AG-UI does not give:
-    crates/orbyn-core/src/agents/driver/mod.rs:638-645 (supports_one_shot defaults false,
-    not overridden by agui.rs); crates/orbyn-core/src/agents/titles.rs:57;
-    crates/orbyn-core/src/app.rs:774.
-  Automatic requests: crates/orbyn-core/src/governance/network.rs:1-2, 9-99;
-    web/src/features/settings/sections/AboutSection.tsx (AutomaticUpdateChecks).
-  OpenTelemetry: crates/orbyn-core/src/governance/network.rs:16, 81-86;
-    crates/orbyn-core/src/operations/telemetry_export.rs:398-399;
-    web/src/features/settings/maintenance/Telemetry.tsx:39;
-    docs/architecture.md:1497-1508.
-  Browser profiles: web/src/features/settings/browser/BrowserProfiles.tsx:137, 151;
-    crates/orbyn-core/src/app.rs:272.

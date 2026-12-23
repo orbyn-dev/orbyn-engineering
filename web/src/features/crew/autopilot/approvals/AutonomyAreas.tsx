@@ -222,7 +222,6 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
         />
       ))}
       <div className="ar-acts">
-        <Button small onClick={() => navigate({ name: "settings", section: "crew", crewPage: "thresholds", repo: project.id })}>Open the thresholds</Button>
         <span className="ar-wide"><Button small onClick={() => navigate({ name: "crew", tab: "approvals" })}>Open the ledger</Button></span>
         {footerTarget ? <span className="ar-narrow"><OverrideButton onOpen={(anchor) => override.open(footerTarget, anchor)} /></span> : null}
       </div>

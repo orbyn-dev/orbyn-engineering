@@ -33,8 +33,6 @@ export interface ConnectionsAreaProps {
   onEditInstance(id: string): void;
   onAddAccount(driver: string): void;
   onAddProvider(): void;
-  onOpenShared(): void;
-  onOpenStates(): void;
 }
 
 function backendOf(engine: EngineStatus, instance?: ProviderInstanceRecord | null): string {
