@@ -337,17 +337,16 @@ fn lock_path_for(socket_path: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
-/// Checks whether the supervising parent PID is still alive and has not abandoned us to init/launchd.
+/// Checks whether the supervising logical owner PID (`--parent-pid`) is still alive.
+///
+/// Note: Under macOS LaunchServices (`/usr/bin/open -a`), `getppid()` is always `1` (`launchd`)
+/// even while the supervising `orbynd` process is alive, so liveness MUST probe `parent_pid`
+/// directly via `kill(pid, 0)` rather than checking `getppid() == 1`.
 pub fn is_parent_alive(parent_pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(parent_pid) else {
         return false;
     };
     if pid <= 0 {
-        return false;
-    }
-    // SAFETY: `getppid` takes no arguments and cannot fail.
-    let current_ppid = unsafe { libc::getppid() };
-    if current_ppid == 1 && pid != 1 {
         return false;
     }
     // SAFETY: `kill(pid, 0)` performs an existence/permission check without delivering a signal.
