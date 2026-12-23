@@ -31,6 +31,7 @@ import { WorktreeSetupCard } from "./banners/WorktreeSetupCard";
 import { Composer } from "./composer/Composer";
 import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard";
 import { LiveBotActivityLine } from "./crew/studio/LiveBotActivityLine";
+import { shouldMissionDockOwnGoal } from "./studio/MissionDock";
 import { isDelegatedBotLive } from "./crew/botMapping";
 import { SessionPanel } from "./crew/session/SessionPanel";
 import { CrewQuoteContext, liveBotTarget, quoteToBotAction } from "./crew/direct/quoteContext";
@@ -399,7 +400,9 @@ export function ThreadView({ id }: { id: string }) {
                     policy={crewChannel.policy}
                     goalState={crewChannel.goalStatus?.state ?? crewChannel.goal?.state ?? thread?.goal?.status ?? "none"}
                   />
-                  <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
+                  {shouldMissionDockOwnGoal({ record, hero, thread }) ? null : (
+                    <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
+                  )}
                   {!crewChannel.bots.some(isDelegatedBotLive) ? <RunStatusLine thread={thread} /> : null}
                   <BackgroundWorkLine thread={thread} bots={crewChannel.bots} onSelectBot={botPanelTabs.openBotTab} />
                 </>

@@ -379,4 +379,11 @@ describe("studioTopBar.css token hygiene", () => {
     expect(css).toMatch(/\.transcript-wrap::after\s*\{[^}]*pointer-events:\s*none;[^}]*\}/s);
     expect(css).toMatch(/linear-gradient\(/);
   });
+
+  it("keeps desktop project breadcrumb unshrunk and prevents PR chip clipping when docked panels narrow the header", () => {
+    expect(css).toMatch(/\.thread-main > \.topbar\[data-studio-topbar\] \.topbar-project\s*\{[^}]*flex:\s*0 0 auto;/s);
+    expect(css).toMatch(
+      /@container \(max-width: 520px\)\s*\{[\s\S]*?\.session-follow-title\[data-follow\]\s*\{[^}]*min-width:\s*min\(6ch,\s*100%\);[\s\S]*?\.crumbs \.pr-chip\s*\{[^}]*flex:\s*0 0 auto;/s,
+    );
+  });
 });
