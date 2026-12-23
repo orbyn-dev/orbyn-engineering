@@ -28,11 +28,15 @@ export interface PerBotEditorModalProps {
   onUpdateRole: (id: string, patch: Partial<CrewRoleConfig>) => void; onEffortChange?: (id: string, effortId: string | null) => void; onClose: () => void;
 }
 
-/** Per-Bot Editor modal: avatar, system instructions, model & effort, voice, permissions, and routines. */
+/** Per-Bot Editor modal: buffers avatar, model, effort, instructions, voice, permissions, and routines until Save. */
 export function PerBotEditorModal({ role, providerChoices, byEngine, liveModelsFor, selectionView, selectionEfforts, onUpdateRole, onEffortChange, onClose }: PerBotEditorModalProps) {
   const savedMap = useUi((state) => state.botCustomizations);
   const setPrefs = useUi((state) => state.setPrefs);
   const existing = savedMap[role.id] ?? DEFAULT_BOT_PREFS;
+  const [draftRole, setDraftRole] = useState<CrewRoleConfig>(() => ({ ...role, savedFace: role.savedFace ? { ...role.savedFace } : undefined }));
+  const [dirtyRole, setDirtyRole] = useState(false);
+  const [draftEffortId, setDraftEffortId] = useState<string | null | undefined>(() => (selectionEfforts && role.id in selectionEfforts ? selectionEfforts[role.id] : undefined));
+  const [dirtyEffort, setDirtyEffort] = useState(false);
   const [instructions, setInstructions] = useState(existing.systemInstructions);
   const [voiceName, setVoiceName] = useState(existing.voiceName);
   const [voiceSpeed, setVoiceSpeed] = useState(existing.voiceSpeed);
@@ -41,13 +45,16 @@ export function PerBotEditorModal({ role, providerChoices, byEngine, liveModelsF
   const [attachedRoutines, setAttachedRoutines] = useState<string[]>(existing.attachedRoutines);
   const [instructionsId, speedId] = [useId(), useId()];
   const tasks = useAsync("per-bot-routines", (signal) => request<ScheduledTask[]>("GET", "/api/tasks", undefined, signal), { keep: true });
-  const roleLabel = role.name || role.role;
-  const canonicalRole = toCanonicalBotRole(role.role);
-  const roleShape = normalizeBotSilhouette(role.savedFace?.face_shape, canonicalRole);
-  const roleColor = resolveBotColor(role.savedFace?.face_color, canonicalRole);
-  const providerOptions = providerChoices.includes(role.provider) ? providerChoices : [role.provider, ...providerChoices];
+  const roleLabel = draftRole.name || draftRole.role;
+  const canonicalRole = toCanonicalBotRole(draftRole.role);
+  const roleShape = normalizeBotSilhouette(draftRole.savedFace?.face_shape, canonicalRole);
+  const roleColor = resolveBotColor(draftRole.savedFace?.face_color, canonicalRole);
+  const providerOptions = providerChoices.includes(draftRole.provider) ? providerChoices : [draftRole.provider, ...providerChoices];
+  const patchDraftRole = (_id: string, patch: Partial<CrewRoleConfig>) => { setDraftRole((prev) => ({ ...prev, ...patch })); setDirtyRole(true); };
   const toggleRoutine = (taskId: string, on: boolean) => setAttachedRoutines((prev) => (on ? [...new Set([...prev, taskId])] : prev.filter((id) => id !== taskId)));
   const saveAndClose = () => {
+    if (dirtyRole) onUpdateRole(role.id, { provider: draftRole.provider, model: draftRole.model, effort: draftRole.effort, faceStyle: draftRole.faceStyle, savedFace: draftRole.savedFace });
+    if (dirtyEffort && onEffortChange) onEffortChange(role.id, draftEffortId ?? null);
     setPrefs({ botCustomizations: { ...savedMap, [role.id]: { systemInstructions: instructions.trim(), voiceName, voiceSpeed, voiceLanguage, permissionMode, attachedRoutines } } });
     onClose();
   };
@@ -58,9 +65,9 @@ export function PerBotEditorModal({ role, providerChoices, byEngine, liveModelsF
       <div className="per-bot-editor-body">
         <section className="per-bot-section" aria-label="Avatar">
           <h3>Avatar</h3>
-          <BotAvatarPicker role={canonicalRole} botName={roleLabel} shape={roleShape} color={roleColor.id ?? roleColor.bg} faceStyle={role.faceStyle} animated={false}
-            onChange={({ face_shape, face_color, faceStyle }) => onUpdateRole(role.id, { ...(faceStyle ? { faceStyle } : {}), savedFace: { face_shape, face_color } })}
-            onStyleChange={(faceStyle) => onUpdateRole(role.id, { faceStyle })} />
+          <BotAvatarPicker role={canonicalRole} botName={roleLabel} shape={roleShape} color={roleColor.id ?? roleColor.bg} faceStyle={draftRole.faceStyle} animated={false}
+            onChange={({ face_shape, face_color, faceStyle }) => patchDraftRole(role.id, { ...(faceStyle ? { faceStyle } : {}), savedFace: { face_shape, face_color } })}
+            onStyleChange={(faceStyle) => patchDraftRole(role.id, { faceStyle })} />
         </section>
         <section className="per-bot-section" aria-label="System instructions">
           <label htmlFor={instructionsId} className="per-bot-label">System instructions &amp; personality</label>
@@ -69,12 +76,12 @@ export function PerBotEditorModal({ role, providerChoices, byEngine, liveModelsF
         <section className="per-bot-section per-bot-grid2" aria-label="Model and effort">
           <div className="per-bot-field">
             <span className="per-bot-label">Model</span>
-            <CrewModelPicker provider={role.provider} model={role.model} providerOptions={providerOptions} liveModelsFor={liveModelsFor} ariaLabel={`Editor model for ${roleLabel}`} wrapperClassName="crew-model-combo" compact
-              onSelect={(p, m) => onUpdateRole(role.id, { provider: p, model: m, effort: defaultEffortForModel(p, m, role.effort, byEngine[toWireProvider(p)]) })} />
+            <CrewModelPicker provider={draftRole.provider} model={draftRole.model} providerOptions={providerOptions} liveModelsFor={liveModelsFor} ariaLabel={`Editor model for ${roleLabel}`} wrapperClassName="crew-model-combo" compact
+              onSelect={(p, m) => patchDraftRole(role.id, { provider: p, model: m, effort: defaultEffortForModel(p, m, draftRole.effort, byEngine[toWireProvider(p)]) })} />
           </div>
           <div className="per-bot-field">
             <span className="per-bot-label">Effort</span>
-            <CrewEffortSelect role={role} view={selectionView} overrides={selectionEfforts} byEngine={byEngine} liveModelsFor={liveModelsFor} className="crew-table-select" ariaLabel={`Editor effort for ${roleLabel}`} onUpdateRole={onUpdateRole} onEffortChange={onEffortChange} selectionEnabled={selectionView !== undefined} />
+            <CrewEffortSelect role={draftRole} view={dirtyRole ? undefined : selectionView} overrides={draftEffortId !== undefined ? { ...selectionEfforts, [role.id]: draftEffortId } : selectionEfforts} byEngine={byEngine} liveModelsFor={liveModelsFor} className="crew-table-select" ariaLabel={`Editor effort for ${roleLabel}`} onUpdateRole={patchDraftRole} onEffortChange={(_id, effortId) => { setDraftEffortId(effortId); setDirtyEffort(true); }} selectionEnabled={selectionView !== undefined} />
           </div>
         </section>
         <section className="per-bot-section" aria-label="Voice preferences">

@@ -8,20 +8,21 @@ export const SOURCE_CONTROL_TABS = ["git-prs", "worktrees", "forges"] as const;
 export type SourceControlTab = (typeof SOURCE_CONTROL_TABS)[number];
 export const ROW_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-const LEGACY_PARENT: Record<LegacySettingsSection, SettingsSection> = {
-  appearance: "general", chat: "general", "source-control": "providers", keybindings: "maintenance", projects: "maintenance", account: "maintenance",
-};
+const LEGACY_PARENT = new Map<string, SettingsSection>([
+  ["appearance", "general"], ["chat", "general"], ["source-control", "providers"],
+  ["keybindings", "maintenance"], ["projects", "maintenance"], ["account", "maintenance"],
+]);
 
 /** Maps any canonical or legacy section slug onto its consolidated 7-tab section. */
 export function canonicalSettingsSection(section: AnySettingsSection | null | undefined): SettingsSection {
   if (!section) return "general";
-  return section in LEGACY_PARENT ? LEGACY_PARENT[section as LegacySettingsSection] : (section as SettingsSection);
+  return LEGACY_PARENT.get(section) ?? (section as SettingsSection);
 }
 
-const RETIRED_GIT_ROWS: Record<string, string> = {
-  "remove-agent-credits-on-merge": "coauthor-attribution", naming: "branch-naming", "automatic-cleanup": "automatic-worktree-cleanup",
-  "delete-settled": "delete-settled-worktrees", "guide-instructions": "review-guides", "guide-model": "review-guides",
-};
+const RETIRED_GIT_ROWS = new Map<string, string>([
+  ["remove-agent-credits-on-merge", "coauthor-attribution"], ["naming", "branch-naming"], ["automatic-cleanup", "automatic-worktree-cleanup"],
+  ["delete-settled", "delete-settled-worktrees"], ["guide-instructions", "review-guides"], ["guide-model", "review-guides"],
+]);
 const RETIRED_ABOUT_ROWS = new Map([["triage", "triage"], ["app-update-mode", "app-update-mode"]]);
 const DROPPED_THREAD_ROWS = new Set(["group-by-project", "add-a-preset", "text-generators", "continue-after-update"]);
 const RETIRED_THREAD_ROWS = new Map([["title-instructions", "name-new-threads"]]);
@@ -60,7 +61,7 @@ export function resolveLegacySettingsRoute(first: string | undefined, second: st
   if (first === "tasks") return { name: "tasks", ...(params.has("task") ? { task: params.get("task") ?? "", ...(params.get("edit") === "1" ? { edit: true } : {}) } : {}) };
   if (first === "labs") return second === "multiline-rows" ? { name: "settings", section: "general", row: "wrap-titles" } : second === "context-window-indicator" ? { name: "settings", section: "general", row: "context-window-indicator" } : { name: "plugins", plugin: "labs" };
   if (first === "diffs" || first === "worktrees") {
-    const mapped = row ? (RETIRED_GIT_ROWS[row] ?? row) : undefined;
+    const mapped = row ? (RETIRED_GIT_ROWS.get(row) ?? row) : undefined;
     const dropped = first === "diffs" && (second === "diff-view" || second === "ignore-whitespace-changes");
     return { name: "settings", section: "providers", ...(first === "worktrees" ? { tab: "worktrees" as const } : {}), ...(mapped && !dropped ? { row: mapped } : {}), ...scope };
   }

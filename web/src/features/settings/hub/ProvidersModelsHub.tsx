@@ -34,7 +34,7 @@ export function ProvidersModelsHub() {
         <FallbackModel disabled={blocked} />
       </div>
       <SettingGroup title="MCP servers">
-        <SettingRow settingId="providers-mcp-servers" title={settingsLabel("providers-mcp-servers")} description="Connect stdio or HTTP Model Context Protocol servers with Vault secret references.">
+        <SettingRow settingId="providers-mcp-servers" title={settingsLabel("providers-mcp-servers")} description="Save local stdio or HTTP MCP server definitions with vault://KEY syntax (applied on daemon reload).">
           <LinkButton small href={routeHref({ name: "plugins", plugin: "mcp" })} onClick={go({ name: "plugins", plugin: "mcp" })}>Inspect tools</LinkButton>
           <NativeButton size="sm" variant="primary" icon={<Plus size={14} aria-hidden />} data-add-mcp-trigger="true" onClick={() => setAddingMcp(true)}>Add MCP Server</NativeButton>
         </SettingRow>
@@ -45,7 +45,7 @@ export function ProvidersModelsHub() {
                 <div className="settings-mcp-meta">
                   <div className="settings-mcp-head">
                     <strong>{server.name}</strong><StatusPill tone="idle" label={server.transport === "http" ? "HTTP" : "stdio"} />
-                    {server.env.some((entry) => entry.valueRef.startsWith("vault://")) ? <StatusPill tone="done" label="Vault bound" /> : null}
+                    {server.env.some((entry) => entry.valueRef.startsWith("vault://")) ? <StatusPill tone="done" label="vault:// ref" /> : null}
                   </div>
                   <span className="setting-line-desc mono">{server.transport === "stdio" ? server.command : server.url}</span>
                 </div>

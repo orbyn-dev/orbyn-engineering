@@ -16,7 +16,7 @@ export const SCOPE_LINE_SECTIONS: ReadonlySet<SettingsSection> = new Set([
   "providers",
 ]);
 /** Pages that hold project-scoped keys; a row shows where its value comes from only when the service scopes its key per project. */
-export const INHERITANCE_SECTIONS: ReadonlySet<AnySettingsSection> = new Set(["providers", "chat", "projects", "source-control"]);
+export const INHERITANCE_SECTIONS: ReadonlySet<AnySettingsSection> = new Set(["providers", "chat", "projects", "source-control", "maintenance"]);
 
 export interface SettingsScopeContextValue {
   inheritance: boolean;

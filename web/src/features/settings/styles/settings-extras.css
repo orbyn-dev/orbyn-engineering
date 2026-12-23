@@ -126,6 +126,7 @@
 .settings-budget-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; margin-bottom: 10px; border-radius: var(--radius-lg); border: 1px solid var(--color-border); background: var(--color-sunken); }
 .settings-budget-meter { height: 7px; border-radius: 999px; background: var(--color-background); border: 1px solid var(--color-border); overflow: hidden; }
 .settings-budget-meter > i { display: block; height: 100%; border-radius: 999px; background: var(--color-blue); transition: width var(--m-fast) var(--m-io); }
+@media (prefers-reduced-motion: reduce) { .settings-budget-meter > i { transition: none; } }
 .settings-budget-meter > i[data-tone="wait"] { background: var(--color-warn); }
 .settings-budget-meter > i[data-tone="bad"] { background: var(--color-danger); }
 .settings-tag-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
