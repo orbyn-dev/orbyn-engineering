@@ -10,6 +10,7 @@ import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { BotResultRow } from "../../../thread/crew/BotResultRow";
+import { ThreadDelegationCard } from "../../../thread/crew/ThreadDelegationCard";
 import { BotMentionText } from "../../../thread/crew/studio/BotMentionText";
 import { LiveBotActivityLine } from "../../../thread/crew/studio/LiveBotActivityLine";
 import { ComposerActionContributions } from "../../../thread/composer/contributions/composerActionContributions";
@@ -20,6 +21,7 @@ import {
   DEFAULT_CREW_GLOBAL,
   DEFAULT_CREW_MODEL,
   buildDefaultProjectProfile,
+  resolveConfiguredBotAvatar,
   useCrewProfiles,
   useCrewProfileWrites,
 } from "../../home/crewProfileStore";
@@ -130,6 +132,10 @@ describe("14 organic silhouettes rendering, expressions, and reduced motion", ()
     expect(root).toHaveAttribute("data-palette-color", "cobalt");
     expect(container.querySelector(`.bf-silhouette-head[data-silhouette="${shape}"]`)).not.toBeNull();
     expect(container.querySelector(".bf-silhouette-body")).toHaveAttribute("fill", "#2563EB");
+    expect(container.querySelector(".bf-silhouette-body")).toHaveAttribute(
+      "stroke",
+      "color-mix(in srgb, var(--color-text) 16%, transparent)",
+    );
     const eyeRects = container.querySelectorAll('.bf-eyes[data-eye-style="open"] .bb-eye rect');
     expect(eyeRects).toHaveLength(2);
     expect(eyeRects[0]).toHaveAttribute("fill", "#FFFFFF");
@@ -148,11 +154,18 @@ describe("14 organic silhouettes rendering, expressions, and reduced motion", ()
     expect(container.querySelector(".bf-smile")).not.toBeNull();
 
     rerender(<BotFace role="builder" shape="block" color="rose" state="failed" size={32} />);
-    expect(container.querySelector('[data-eye-mark="concerned"]')).not.toBeNull();
+    expect(container.querySelectorAll('.bf-eyes[data-eye-style="open"] .bb-eye rect')).toHaveLength(2);
+    const concernedPaths = [...container.querySelectorAll('[data-eye-mark="concerned"] path')];
+    expect(concernedPaths).toHaveLength(2);
+    for (const p of concernedPaths) {
+      // Single-segment calm slanted brow, never a crossed X path with two M commands.
+      expect((p.getAttribute("d") ?? "").match(/M/g)).toHaveLength(1);
+    }
     expect(container.querySelector('[data-failed-dot="true"]')).not.toBeNull();
 
-    rerender(<BotFace role="chief_of_staff" shape="gem" color="amber" state="idle" sunglasses size={32} />);
+    rerender(<BotFace role="chief_of_staff" shape="gem" color="amber" state="failed" sunglasses size={32} />);
     expect(container.querySelector('.bf-eyes.bb-shades[data-eye-style="shades"]')).not.toBeNull();
+    expect(container.querySelector('[data-eye-mark="concerned"]')).not.toBeNull();
 
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     rerender(<BotFace role="qa" shape="hex" color="teal" state="idle" size={32} reaction={{ id: "sil-reduced-1", kind: "verified" }} />);
@@ -260,5 +273,33 @@ describe("BotAvatarPicker persistence and cross-surface propagation", () => {
     );
     expect(composer.querySelector(".composer-plus-chief")?.getAttribute("style")).toContain("--composer-bot-accent: #0F766E");
     expect(composer.querySelector(".composer-chief .bf-root")).toHaveAttribute("data-shape", "clover");
+  });
+
+  it("preserves saved legacy faceStyle (baby_boss / pixel) when wire bot.face_style is omitted and applies consistent precedence", () => {
+    useCrewProfiles.getState().updateGlobalRole("build", {
+      faceStyle: "baby_boss",
+      savedFace: { face_shape: "sprout", face_color: "terracotta" },
+    });
+    const omittedStyleBot: DelegatedBotSummary = {
+      thread_id: "t-omit", bot_id: "build", bot_name: "Builder", role: "builder",
+      face_shape: "clover", face_color: "indigo", face_style: undefined,
+      state: "executing", status_label: "Building", queue_depth: 0,
+    };
+
+    const { container: del } = render(<ThreadDelegationCard bots={[omittedStyleBot]} onSelectBot={() => undefined} />);
+    expect(del.querySelector('.bf-root[data-role="builder"]')).toHaveAttribute("data-face-style", "baby_boss");
+
+    const { container: live } = render(<LiveBotActivityLine bots={[omittedStyleBot]} />);
+    expect(live.querySelector('.studio-live-face .bf-root')).toHaveAttribute("data-face-style", "baby_boss");
+
+    // Consistent precedence: explicit wire override wins across all 3 fields; omitted falls back to saved entry.
+    const { global } = useCrewProfiles.getState();
+    expect(resolveConfiguredBotAvatar(global, undefined, "builder", "build", {
+      face_shape: "clover", face_color: "indigo", face_style: "pixel",
+    })).toMatchObject({ faceStyle: "pixel", shape: "clover", color: "indigo", silhouetteShape: undefined });
+
+    expect(resolveConfiguredBotAvatar(global, undefined, "builder", "build", {
+      face_style: undefined,
+    })).toMatchObject({ faceStyle: "baby_boss", shape: "sprout", color: "terracotta", silhouetteShape: undefined });
   });
 });

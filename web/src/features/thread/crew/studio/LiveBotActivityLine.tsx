@@ -6,7 +6,7 @@ import { useNow } from "../../../../lib/useNow";
 import { useConnectionKind } from "../../../../product/state/connection";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { BotFace, DEFAULT_BOT_FACE_STYLE, resolveConfiguredBotAvatar, useCrewProfiles, type BotState } from "../../../crew";
+import { BotFace, resolveConfiguredBotAvatar, useCrewProfiles, type BotState } from "../../../crew";
 import { botFaceRoleOf, botFaceStateOf } from "../botMapping";
 import "./studioTimeline.css";
 
@@ -120,7 +120,7 @@ export function LiveBotActivityLine({ bots }: LiveBotActivityLineProps) {
   const avatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, role, primary.bot_id, {
     face_shape: primary.face_shape,
     face_color: primary.face_color,
-    face_style: primary.face_style ?? DEFAULT_BOT_FACE_STYLE,
+    face_style: primary.face_style ?? undefined,
     botName: primary.bot_name,
   });
   const animated = profileMotion && uiMotion && !offline;

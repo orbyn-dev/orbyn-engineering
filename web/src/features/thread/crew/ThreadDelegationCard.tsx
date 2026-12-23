@@ -5,7 +5,7 @@ import { routeHref } from "../../../product/state/route";
 import { LinkButton } from "../../../ui/controls";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { CrewPolicyRead } from "../../../generated/CrewPolicyRead";
-import { BotFace, DEFAULT_BOT_FACE_STYLE, botAllStopKey, botStopKey, isPendingStop, resolveConfiguredBotAvatar, useCrewFlag, useCrewProfiles, usePendingStop, usePendingStopsRevision } from "../../crew";
+import { BotFace, botAllStopKey, botStopKey, isPendingStop, resolveConfiguredBotAvatar, useCrewFlag, useCrewProfiles, usePendingStop, usePendingStopsRevision } from "../../crew";
 import { useWorkspace } from "../../../product/state/workspace";
 import {
   botDotClassOf,
@@ -110,7 +110,7 @@ export function ThreadDelegationCard({
   const primaryAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, primaryRole, primary.bot_id, {
     face_shape: primary.face_shape,
     face_color: primary.face_color,
-    face_style: primary.face_style ?? DEFAULT_BOT_FACE_STYLE,
+    face_style: primary.face_style ?? undefined,
     botName: primary.bot_name,
   });
   const action = primary.active_tool_calls?.find((tool) => tool.running);
@@ -178,7 +178,7 @@ export function ThreadDelegationCard({
           const botAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, role, bot.bot_id, {
             face_shape: bot.face_shape,
             face_color: bot.face_color,
-            face_style: bot.face_style ?? DEFAULT_BOT_FACE_STYLE,
+            face_style: bot.face_style ?? undefined,
             botName: bot.bot_name,
           });
           const state = botFaceStateOf(bot);

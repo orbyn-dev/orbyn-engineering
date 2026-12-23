@@ -94,12 +94,24 @@ export function renderOrganicSilhouetteFace({
 
   return (
     <g className="bb-head bf-silhouette-head" data-silhouette={meta.id}>
-      <path className="bf-silhouette-body" d={meta.path} fill={resolved.bg} />
+      <path
+        className="bf-silhouette-body"
+        d={meta.path}
+        fill={resolved.bg}
+        stroke="color-mix(in srgb, var(--color-text) 16%, transparent)"
+        strokeWidth={1}
+      />
       {sunglasses ? (
         <g className="bf-eyes bb-shades" data-eye-style="shades" data-eye-expression={isFailed ? "concerned" : isWaiting ? "attentive" : "normal"}>
           <path d={`M14 ${topY + 3.5}H50`} stroke="#111111" strokeWidth={2.6} strokeLinecap="round" />
           <rect x={16} y={topY} width={13.5} height={9.5} rx={3.2} fill="#111111" stroke="#FFFFFF" strokeWidth={1.3} />
           <rect x={34.5} y={topY} width={13.5} height={9.5} rx={3.2} fill="#111111" stroke="#FFFFFF" strokeWidth={1.3} />
+          {isFailed ? (
+            <g data-eye-mark="concerned" fill="none" stroke={resolved.ink} strokeWidth={1.8} strokeLinecap="round">
+              <path d={`M17.5 ${topY - 2}L27 ${topY - 3.8}`} />
+              <path d={`M37 ${topY - 3.8}L46.5 ${topY - 2}`} />
+            </g>
+          ) : null}
           <g className="bb-eyes-open">
             <path className="bb-glint" d={`M19 ${topY + 2.2}L22.5 ${topY + 6.8}`} stroke="#FFFFFF" strokeWidth={1.6} strokeLinecap="round" opacity={isFailed ? 0.35 : 0.78} />
             <path className="bb-glint" d={`M37.5 ${topY + 2.2}L41 ${topY + 6.8}`} stroke="#FFFFFF" strokeWidth={1.6} strokeLinecap="round" opacity={isFailed ? 0.35 : 0.78} />
@@ -117,20 +129,35 @@ export function renderOrganicSilhouetteFace({
           <circle className="bf-sil-dot bf-sil-dot-2" cx={32} cy={cy} r={2.8} />
           <circle className="bf-sil-dot bf-sil-dot-3" cx={41} cy={cy} r={2.8} />
         </g>
-      ) : isFailed ? (
-        <g className="bf-eyes bb-eyes" data-eye-style="open" data-eye-expression="concerned" data-eye-mark="concerned" fill="none" stroke={resolved.ink} strokeWidth={2.7} strokeLinecap="round">
-          <path d={`M21.5 ${cy - 3}L27.5 ${cy + 3}M27.5 ${cy - 3}L21.5 ${cy + 3}`} />
-          <path d={`M36.5 ${cy - 3}L42.5 ${cy + 3}M42.5 ${cy - 3}L36.5 ${cy + 3}`} />
-        </g>
       ) : (
-        <g className="bf-eyes bb-eyes" data-eye-style="open" data-eye-expression={isWaiting ? "attentive" : "normal"}>
+        <g className="bf-eyes bb-eyes" data-eye-style="open" data-eye-expression={isFailed ? "concerned" : isWaiting ? "attentive" : "normal"}>
           <g className="bb-eyes-open">
             <g className="bf-eye-l bb-eye">
-              <rect x={isWaiting ? 21.3 : 22} y={isWaiting ? topY - 0.8 : topY} width={isWaiting ? 6.4 : 5.5} height={isWaiting ? 12 : 10.5} rx={isWaiting ? 3.2 : 2.75} fill={resolved.ink} />
+              <rect
+                x={isWaiting ? 21.3 : 22}
+                y={isWaiting ? topY - 0.8 : isFailed ? topY + 0.6 : topY}
+                width={isWaiting ? 6.4 : 5.5}
+                height={isWaiting ? 12 : isFailed ? 9.2 : 10.5}
+                rx={isWaiting ? 3.2 : 2.75}
+                fill={resolved.ink}
+              />
             </g>
             <g className="bf-eye-r bb-eye">
-              <rect x={isWaiting ? 36.3 : 36.5} y={isWaiting ? topY - 0.8 : topY} width={isWaiting ? 6.4 : 5.5} height={isWaiting ? 12 : 10.5} rx={isWaiting ? 3.2 : 2.75} fill={resolved.ink} />
+              <rect
+                x={isWaiting ? 36.3 : 36.5}
+                y={isWaiting ? topY - 0.8 : isFailed ? topY + 0.6 : topY}
+                width={isWaiting ? 6.4 : 5.5}
+                height={isWaiting ? 12 : isFailed ? 9.2 : 10.5}
+                rx={isWaiting ? 3.2 : 2.75}
+                fill={resolved.ink}
+              />
             </g>
+            {isFailed ? (
+              <g data-eye-mark="concerned" fill="none" stroke={resolved.ink} strokeWidth={1.9} strokeLinecap="round">
+                <path d={`M19.5 ${topY - 1.2}L28.5 ${topY - 3.2}`} />
+                <path d={`M35.5 ${topY - 3.2}L44.5 ${topY - 1.2}`} />
+              </g>
+            ) : null}
           </g>
           {isVerified ? (
             <g className="bb-eyes-happy" data-eye-mark="happy" fill="none" stroke={resolved.ink} strokeWidth={2.8} strokeLinecap="round" strokeLinejoin="round">

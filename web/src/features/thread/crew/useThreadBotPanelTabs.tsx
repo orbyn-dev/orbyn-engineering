@@ -335,11 +335,10 @@ export function useThreadBotPanelTabs({
       if (bot) {
         const role = botFaceRoleOf(bot.role, bot.bot_id);
         const state = botFaceStateOf(bot);
-        const faceStyle = bot.face_style ?? DEFAULT_BOT_FACE_STYLE;
         const avatar = resolveConfiguredBotAvatar(global, projectProfile, role, bot.bot_id, {
           face_shape: bot.face_shape,
           face_color: bot.face_color,
-          face_style: faceStyle,
+          face_style: bot.face_style ?? undefined,
           botName: bot.bot_name,
         });
         return {
@@ -347,7 +346,7 @@ export function useThreadBotPanelTabs({
           icon: (
             <BotFace
               role={role}
-              faceStyle={faceStyle}
+              faceStyle={avatar.faceStyle}
               shape={avatar.silhouetteShape}
               color={avatar.colorHex}
               phaseSeed={bot.bot_id}

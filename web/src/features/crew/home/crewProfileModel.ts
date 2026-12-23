@@ -315,8 +315,9 @@ export function resolveConfiguredBotAvatar(
 
   const faceStyle: BotFaceStyle =
     override?.face_style ?? entry?.faceStyle ?? global.defaultFaceStyle;
-  const rawShape = entry?.savedFace?.face_shape ?? override?.face_shape ?? undefined;
-  const rawColor = entry?.savedFace?.face_color ?? override?.face_color ?? undefined;
+  const wireColor = override?.face_color?.trim() || undefined;
+  const rawShape = override?.face_shape ?? entry?.savedFace?.face_shape ?? undefined;
+  const rawColor = wireColor ?? entry?.savedFace?.face_color ?? undefined;
   const shape = normalizeBotSilhouette(rawShape, canonical);
   const resolvedColor = resolveBotColor(rawColor, canonical);
 
