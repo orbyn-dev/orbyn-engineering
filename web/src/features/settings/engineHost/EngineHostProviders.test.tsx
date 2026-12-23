@@ -22,22 +22,15 @@ beforeEach(async () => {
 });
 afterEach(() => setEngineHostApi(null));
 
-it("shows neither group on the Providers page while the service reports no engine host data", async () => {
-  const user = userEvent.setup();
-  render(<ProvidersSection />);
-  await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
-  expect(await screen.findByText("ACP registry")).toBeVisible();
-  expect(screen.queryByText("Engine host")).toBeNull();
-  expect(screen.queryByText("API key storage")).toBeNull();
-});
-
-it("shows the Engine host and API key storage groups at the end of the Providers page once the service reports them", async () => {
+it("keeps Providers > Advanced free of duplicate Engine host and API key storage tables even when host data exists", async () => {
   const user = userEvent.setup();
   setEngineHostApi(createEngineHostMock());
   render(<ProvidersSection />);
   await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
-  expect(await screen.findByRole("table", { name: "Engine host" })).toBeVisible();
-  expect(await screen.findByRole("table", { name: "API key storage" })).toBeVisible();
+  expect(await screen.findByRole("switch", { name: "Check providers for updates" })).toBeVisible();
+  expect(screen.queryByText("ACP registry")).toBeNull();
+  expect(screen.queryByRole("table", { name: "Engine host" })).toBeNull();
+  expect(screen.queryByRole("table", { name: "API key storage" })).toBeNull();
 });
 
 it("shows a provider's host banner, API key row and Engine host card on its runtime page", async () => {

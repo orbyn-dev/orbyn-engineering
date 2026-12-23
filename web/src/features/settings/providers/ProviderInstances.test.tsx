@@ -211,7 +211,7 @@ describe("provider pages", () => {
     await openAccounts(user, "Claude Code");
     expect(await screen.findByText("Signed in as sam@example.com")).toBeVisible();
   });
-  it("shows provider globals and Agent history import in Advanced without duplicating Native sessions", async () => {
+  it("shows provider globals in Advanced without duplicating Native sessions or moved surfaces", async () => {
     const user = userEvent.setup();
     await report([engine({ id: "claude", name: "Claude Code", tier: "native" }), engine({ id: "codex", name: "Codex", tier: "native" })]);
     mock.setNativeSessionCount("claude", 12);
@@ -221,8 +221,8 @@ describe("provider pages", () => {
     expect(await screen.findByRole("switch", { name: "Check providers for updates" })).toBeVisible();
     expect(screen.getByRole("switch", { name: "Prefer saved logins" })).toBeVisible();
     expect(screen.queryByText("Native sessions")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Import…" }));
-    expect(await screen.findByRole("button", { name: "Providers" })).toBeVisible();
+    expect(screen.queryByText("Agent history import")).toBeNull();
+    expect(screen.queryByText("ACP registry")).toBeNull();
   });
   it("opens a provider and returns to the index", async () => {
     const user = userEvent.setup(); render(<ProvidersSection />);
@@ -341,7 +341,7 @@ describe("local ACP command removal", () => {
     ]);
   };
 
-  it("shows Edit and Remove for a named local ACP account in Connections", async () => {
+  it("shows Edit and Remove for a named local ACP account in Account & Connection", async () => {
     const user = userEvent.setup();
     await seedLocalAcp();
     render(<ProvidersSection />);

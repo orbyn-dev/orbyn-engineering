@@ -1,4 +1,10 @@
 /* Add provider actions inside the Providers table. */
+.prov-grp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .prov-add-actions {
   display: flex;
   flex-wrap: wrap;

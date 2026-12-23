@@ -7,7 +7,6 @@ import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { NativeButton } from "../../../ui/native";
 import { ConfirmDialog } from "../../../ui/Dialog";
-import { SettingRow } from "../rows/SettingRow";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { settingsLabel } from "../settingsSearch";
@@ -15,16 +14,13 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import { InstanceEditor, useProviderInstances } from "./ProviderInstances";
 import { AcpRegistryView } from "./AcpRegistry";
 import { AddProviderView } from "./AddEngineView";
-import { HistoryImportView } from "./ProviderViews";
 import { useProviderList } from "./ProviderTable";
 import { ProviderWorkspace } from "./workspace/ProviderWorkspace";
 import { clearProviderDrafts } from "./workspace/state/providerDrafts";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { followEngineUpdates } from "./engineUpdates";
 import { skippedNoInstaller, UpdateAllFacts, UpdateAllView } from "./UpdateAll";
-import { EngineHostGroup } from "../engineHost/HostGroup";
-import { KeyStorageGroup } from "../engineHost/KeyStorage";
-import { HarnessConnectionsSection } from "./harness/HarnessConnectionsSection";
+import { CustomEndpointsDisclosure } from "./harness/CustomEndpointsDisclosure";
 
 const POLL_WHILE_UPDATING_MS = 1500;
 
@@ -34,7 +30,7 @@ function wantsUpdate(engine: EngineStatus) {
     && engine.latest !== null && engine.latest !== engine.version;
 }
 
-type View = { page: "list" } | { page: "history" } | { page: "registry" } | { page: "add-provider" };
+type View = { page: "list" } | { page: "registry"; returnTo: "list" | "add-provider" } | { page: "add-provider" };
 
 export function ProvidersSection() {
   const engines = useWorkspace((state) => state.engines);
@@ -116,7 +112,7 @@ export function ProvidersSection() {
       if (target instanceof Element && target.closest('dialog[open], [role="dialog"], [role="menu"], [role="listbox"], [role="combobox"], [contenteditable="true"]')) return;
       if (target instanceof HTMLTextAreaElement) return;
       event.preventDefault();
-      setView({ page: "list" });
+      setView((current) => (current.page === "registry" ? { page: current.returnTo } : { page: "list" }));
     };
     // Capture phase so this runs before the Settings page's own Escape-to-close listener.
     document.addEventListener("keydown", onKey, true);
@@ -174,14 +170,20 @@ export function ProvidersSection() {
   ) : null;
 
   if (updatingAll) return <div ref={viewRoot} className="providers-view"><UpdateAllView engines={updatingAll} onBack={() => setUpdatingAll(null)} /></div>;
-  if (view.page === "history") return <div ref={viewRoot} className="providers-view"><HistoryImportView onBack={list} /></div>;
-  if (view.page === "registry") return <div ref={viewRoot} className="providers-view"><AcpRegistryView onBack={list} /></div>;
+  if (view.page === "registry") {
+    return (
+      <div ref={viewRoot} className="providers-view">
+        <AcpRegistryView onBack={() => setView({ page: view.returnTo })} />
+      </div>
+    );
+  }
   if (view.page === "add-provider") {
     return (
       <div ref={viewRoot} className="providers-view">
         <AddProviderView
           onBack={list}
           onOpen={() => { setView({ page: "list" }); }}
+          onOpenRegistry={() => openView({ page: "registry", returnTo: "add-provider" })}
           onAddInstance={(choice) =>
             setCreating({
               instance: { id: "", driver: choice.id, enabled: true },
@@ -239,10 +241,9 @@ export function ProvidersSection() {
             <p>Add an agent installation to start threads.</p>
             <span className="set-tools">
               <NativeButton variant="primary" size="sm" onClick={() => openView({ page: "add-provider" })}>Add provider</NativeButton>
-              <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>ACP registry</NativeButton>
             </span>
           </div>
-          <HarnessConnectionsSection offline={offline} />
+          <CustomEndpointsDisclosure offline={offline} />
         </>
       ) : (
         <ProviderWorkspace
@@ -265,20 +266,12 @@ export function ProvidersSection() {
           }}
           footer={(
             <>
-              <HarnessConnectionsSection offline={offline} />
-              <AdvancedGroup id="providers-advanced" label="Advanced" summary="Update checks, saved logins, history import, ACP registry, engine host, and key storage">
+              <CustomEndpointsDisclosure offline={offline} />
+              <AdvancedGroup id="providers-advanced" label="Advanced" summary="Update checks and saved logins">
                 <PreferenceGroups groups={[{ title: "", rows: [
                   { key: "enable_provider_update_checks", title: settingsLabel("general-check-providers-for-updates"), description: "Look for newer versions of installed AI providers." },
                   { key: "prefer_saved_login", title: settingsLabel("general-prefer-saved-login"), description: "Ignore API keys and endpoint overrides inherited from this computer’s environment so engines use their saved sign-in." },
                 ] }]} />
-                <SettingRow title="Agent history import" description="Import past local agent sessions without changing original files.">
-                  <NativeButton size="sm" onClick={() => openView({ page: "history" })}>Import…</NativeButton>
-                </SettingRow>
-                <SettingRow title="ACP registry" description="Install extra agents that support the Agent Client Protocol.">
-                  <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>Browse</NativeButton>
-                </SettingRow>
-                <EngineHostGroup />
-                <KeyStorageGroup />
               </AdvancedGroup>
             </>
           )}

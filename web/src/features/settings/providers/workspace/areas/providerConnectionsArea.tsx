@@ -106,7 +106,7 @@ function EndpointBinding({ endpointKey, binding, loading, error, covers, onEdit,
       <p>
         {error
           ? `The endpoint binding could not be read: ${error}`
-          : `${saved.join(", ")} is stored for this account but is not bound to ${host || "the current endpoint"} (bound: ${boundHost}). The service withholds it and refuses a connection test until every saved credential is rebound explicitly.`}
+          : `${saved.join(", ")} is stored for this account but is not bound to ${host || "the current endpoint"} (bound: ${boundHost}), so Orbyn withholds it until you rebind.`}
       </p>
     </Callout>
   );
@@ -423,17 +423,14 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
       {limited ? (
         <Callout title="This adapter declares no login">
           <p>
-            This adapter reports no authentication state and no native login, so Orbyn shows no Sign in action and no native-login
-            methods. Named accounts added for it stay listed here with their endpoint and credential; Locate executable and Recheck
-            remain in the Advanced tab because the adapter is external.
+            This adapter declares no login, so sign-in controls are hidden; use Advanced for Locate executable and Recheck.
           </p>
         </Callout>
       ) : null}
       {!limited && (instances.length > 0 || family === "opencode") ? (
         <Callout title="Accounts are separate choices">
           <p>
-            The same model ID on two accounts can expose different variants, controls and prices. Orbyn keys capabilities by
-            account, backend, endpoint, model and configuration generation; switching accounts never copies a default, variant or price.
+            Each account keeps its own models, variants, and defaults—switching accounts never copies settings across them.
           </p>
         </Callout>
       ) : null}
@@ -472,8 +469,7 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
             <>
               <h3 className="pw-h">Add an account</h3>
               <p className="pw-muted">
-                Choose how the account authenticates. Orbyn stores credentials in the approved secret store or uses the provider’s
-                own login; public settings never contain the secret. A named account keeps its own endpoint, secret keys and project scope.
+                Credentials stay in your secret store or provider login, and each named account keeps its own endpoint and scope.
               </p>
               <div className="pw-controls">
                 {methods.map((method) => (

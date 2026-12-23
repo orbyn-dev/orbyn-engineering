@@ -402,4 +402,76 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
       expect(within(providersGroup).getByRole("button", { name: label })).toBeEnabled();
     }
   });
+
+  it("unifies Direct harness connections and ACP registry management inside Add provider, and hides empty Custom endpoints on the Providers list", async () => {
+    const user = userEvent.setup();
+    const claude = makeEngine({ id: "claude", name: "Claude Code" });
+    mock.setEngines([claude]);
+    useWorkspace.setState({ engines: { data: [claude], error: null, loading: false } });
+
+    render(<ProvidersSection />);
+    await screen.findByRole("table", { name: "Providers" });
+    expect(screen.queryByText("Direct harness connections")).toBeNull();
+    expect(screen.queryByText(/Custom endpoints/)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Add provider" }));
+    expect(await screen.findByRole("heading", { name: "Direct harness connections" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add connection" })).toBeVisible();
+
+    await user.click(await screen.findByRole("button", { name: "Manage registry…" }));
+    expect(await screen.findByRole("heading", { name: "ACP registry" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Providers" }));
+    expect(await screen.findByRole("heading", { name: "Add provider" })).toBeVisible();
+  });
+
+  it("shows a compact Custom endpoints disclosure on the Providers list only when harness profiles exist", async () => {
+    const user = userEvent.setup();
+    const claude = makeEngine({ id: "claude", name: "Claude Code" });
+    mock.setEngines([claude]);
+    useWorkspace.setState({ engines: { data: [claude], error: null, loading: false } });
+    const base = fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/harness/profiles")) {
+          return new Response(
+            JSON.stringify({
+              profiles: [
+                {
+                  profile_id: "local-ollama",
+                  name: "Local Ollama",
+                  protocol: "open_ai_chat_completions",
+                  url_mode: "base_url",
+                  endpoint_url: "http://127.0.0.1:11434/v1",
+                  normalized_route: "http://127.0.0.1:11434/v1/chat/completions",
+                  is_local_loopback: true,
+                  explicit_local_trust: true,
+                  auth_mode: "none_local_trusted",
+                  credential_ref: null,
+                  credential_revoked: false,
+                  model_id: "qwen2.5-coder:7b",
+                  allowed_models: ["qwen2.5-coder:7b"],
+                  extra_headers: {},
+                  verification: "text_verified",
+                  capabilities: { declared_tools: true, observed_tools: null, declared_streaming: true, observed_streaming: true, max_context_tokens: null, version: 1 },
+                  endpoint_capabilities: { streaming: "verified", tools: "unverified", model_listing: "unsupported" },
+                  tools_permitted: false,
+                  revision: 1,
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return base(input, init);
+      }),
+    );
+
+    render(<ProvidersSection />);
+    const summary = await screen.findByText("Custom endpoints (1)");
+    expect(summary).toBeVisible();
+    await user.click(summary);
+    expect(await screen.findByRole("listitem", { name: "Harness profile Local Ollama" })).toBeVisible();
+  });
 });

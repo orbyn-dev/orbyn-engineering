@@ -24,7 +24,7 @@ afterEach(() => {
 const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
   const table = await screen.findByRole("table", { name: "Providers" });
   await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
-  return screen.findByRole("heading", { level: 2, name: new RegExp(`^${name}`) });
+  return screen.findByRole("heading", { level: 2, name });
 };
 const openTab = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
   await user.click(await screen.findByRole("tab", { name: name === "Behavior" ? "Advanced" : name }));
@@ -143,5 +143,33 @@ describe("behavior readback and account defaults", () => {
     await screen.findByRole("heading", { name: "Account default" });
     expect(screen.queryByRole("table", { name: "Project role defaults" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Permissions & MCP" })).toBeNull();
+  });
+
+  it("shows Warm the next turn in Claude Code's Advanced tab only and saves warm_next_turn", async () => {
+    mock.reset("providers");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+
+    await openProvider(user, "Claude Code");
+    await openTab(user, "Advanced");
+    const toggle = await screen.findByRole("switch", { name: "Warm the next turn" });
+    expect(toggle).toBeVisible();
+    await user.click(toggle);
+    await waitFor(() =>
+      expect(writes()).toContainEqual(
+        expect.objectContaining({
+          method: "PUT",
+          path: "/api/settings/preferences",
+          body: expect.objectContaining({ edits: { warm_next_turn: { op: "set", value: true } } }),
+        }),
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "All providers" }));
+    await openProvider(user, "Codex");
+    await openTab(user, "Advanced");
+    await screen.findByRole("heading", { name: "Account default" });
+    expect(screen.queryByRole("switch", { name: "Warm the next turn" })).toBeNull();
   });
 });

@@ -113,27 +113,14 @@ export function ComparePanels({ conflict, view }: { conflict: ConfigConflict; vi
   );
 }
 
-/** The Config write rules and disk-change callouts, including what Restore previous version does. */
+/** Concise summary of how Orbyn writes supported profile files safely. */
 export function ConfigRulesCallouts() {
   return (
-    <>
-      <Callout title="Write rules for a supported profile" tone="warn">
-        <p>
-          Re-read before writing. Detect conflicts and show both versions. Preserve comments and unknown fields. Validate. Write
-          atomically. Recover the prior version on failure. No silent global edits. When editing is unsupported, leave the file to the
-          provider. Restore previous version restores the exact prior bytes after a re-read and validation; it always requires your
-          confirmation, never runs automatically, and stops without writing if the file changed meanwhile.
-        </p>
-      </Callout>
-      <Callout title="If the file changes on disk">
-        <p>
-          The Config tab checks the current version before previewing and saving. If the file changed meanwhile, Orbyn stops the write,
-          changes nothing, and shows both versions side by side so you can compare them. Orbyn never overwrites a changed profile
-          silently. Restore previous version re-reads the profile first and stops the same way if the file changed; a file changed
-          outside Orbyn drops the snapshot.
-        </p>
-      </Callout>
-    </>
+    <Callout title="Safe profile edits">
+      <p>
+        Edits validate, write atomically, preserve comments and unknown fields, and stop for side-by-side comparison if the file changed externally.
+      </p>
+    </Callout>
   );
 }
 
