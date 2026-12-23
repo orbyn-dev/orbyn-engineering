@@ -25,10 +25,14 @@ async fn serve() -> Served {
 
 /// `None` keeps the compiled default (both pilot reads registered); `Some` sets the selector.
 async fn serve_with(kernel_reads: Option<Vec<String>>) -> Served {
+    serve_with_preview(true, kernel_reads).await
+}
+
+async fn serve_with_preview(crew_preview: bool, kernel_reads: Option<Vec<String>>) -> Served {
     let folder = TempDir::new("orbynd-crew-briefing");
     let dir = folder.path().to_owned();
     let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.crew_preview = true;
+    config.crew_preview = crew_preview;
     config.crew_confine_workers = false;
     if let Some(kernel_reads) = kernel_reads {
         config.kernel_reads = kernel_reads;
@@ -301,4 +305,69 @@ async fn default_briefing_read_serves_the_same_http_contract() {
             .as_str()
             .is_some_and(|at| at.ends_with('Z'))
     );
+}
+
+#[tokio::test]
+async fn outcome_digest_http_contract_inverted_window_and_preview_gate() {
+    // Crew Preview off fails closed with 404.
+    let preview_off = serve_with_preview(false, Some(Vec::new())).await;
+    let off_project = fixtures::project(
+        &preview_off.core,
+        &preview_off.dir.to_string_lossy(),
+        "DigestPreviewOff",
+        true,
+    );
+    let off_url = format!("/api/crew/projects/{}/outcome-digest", off_project.id);
+    assert_eq!(preview_off.call("GET", &off_url, false, None).await.0, 404);
+
+    // Crew Preview on enforces trust, serves default 7-day window, and rejects inverted windows.
+    let served = serve().await;
+    let project = fixtures::project(
+        &served.core,
+        &served.dir.to_string_lossy(),
+        "DigestHttp",
+        false,
+    );
+    let base_url = format!("/api/crew/projects/{}/outcome-digest", project.id);
+
+    // Untrusted project refused with 403.
+    assert_eq!(served.call("GET", &base_url, false, None).await.0, 403);
+
+    served
+        .core
+        .store
+        .trust_project(&project.id, "test")
+        .unwrap();
+
+    // Default 7-day window succeeds with expected payload shape.
+    let (status, digest) = served.call("GET", &base_url, false, None).await;
+    assert_eq!(status, 200, "{digest}");
+    assert_eq!(digest["project_id"], json!(project.id));
+    let start_ms = digest["window_start_ms"].as_i64().unwrap();
+    let end_ms = digest["window_end_ms"].as_i64().unwrap();
+    assert_eq!(end_ms - start_ms, 7 * 24 * 60 * 60 * 1_000);
+    assert_eq!(digest["total_candidates"], json!(0));
+    assert_eq!(digest["verified_count"], json!(0));
+    assert_eq!(digest["failed_count"], json!(0));
+    assert_eq!(digest["unknown_count"], json!(0));
+    assert_eq!(digest["cancelled_count"], json!(0));
+    assert_eq!(digest["reversals_count"], json!(0));
+    assert_eq!(digest["verified_reversals_count"], json!(0));
+    assert_eq!(digest["cost_micros_by_unit"], json!({}));
+    assert_eq!(digest["partial_data_reasons"], json!([]));
+    assert_eq!(digest["evidence_links"], json!([]));
+
+    // Explicit window bounds are echoed verbatim.
+    let explicit_url =
+        format!("{base_url}?window_start_ms=1700000000000&window_end_ms=1700086400000");
+    let (status, explicit) = served.call("GET", &explicit_url, false, None).await;
+    assert_eq!(status, 200, "{explicit}");
+    assert_eq!(explicit["window_start_ms"], json!(1_700_000_000_000_i64));
+    assert_eq!(explicit["window_end_ms"], json!(1_700_086_400_000_i64));
+
+    // Inverted window is rejected with 400.
+    let inverted_url =
+        format!("{base_url}?window_start_ms=1700086400000&window_end_ms=1700000000000");
+    let (status, err) = served.call("GET", &inverted_url, false, None).await;
+    assert_eq!(status, 400, "{err}");
 }

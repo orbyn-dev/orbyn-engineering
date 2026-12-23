@@ -154,6 +154,7 @@
     ["GET","/api/crew/projects/{id}/futures","local"],
     ["GET","/api/crew/projects/{id}/futures/{experiment}","local"],
     ["GET","/api/crew/projects/{id}/maintenance","local"],
+    ["GET","/api/crew/projects/{id}/outcome-digest","local"],
     ["GET","/api/crew/projects/{id}/pinned-ref","local"],
     ["GET","/api/crew/projects/{id}/profile","local"],
     ["GET","/api/crew/projects/{id}/reality","local"],

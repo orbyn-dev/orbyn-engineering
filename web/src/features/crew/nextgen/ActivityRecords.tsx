@@ -14,6 +14,7 @@ import { AlwaysOnCard } from "./AlwaysOnCard";
 import { crewNextGenApi, getBriefing } from "./api";
 import { ContinuityCard } from "./ContinuityCard";
 import { FeatureHealthCard } from "./FeatureHealthCard";
+import { fetchOutcomeDigest } from "../brief/outcomeDigestApi";
 import { hasBriefingContent, ProjectReturnBriefing } from "./ReturnBriefingCard";
 import { RealityRecords } from "./RealityRecord";
 import { WorkspacesRecord } from "./WorkspacesRecord";
@@ -242,7 +243,14 @@ export function RecordDestination({ projectId, destination, proofRows = [], runR
         <button ref={back} type="button" className="cng-dest-back" aria-label="Back to Activity" onClick={onBack}>← Activity</button>
         <h2 className="cng-dest-title">{title}</h2>
       </div>
-      {destination === "while-away" ? <ProjectReturnBriefing projectId={projectId} proofRows={proofRows} runRows={runRows} />
+      {destination === "while-away" ? (
+        <ProjectReturnBriefing
+          projectId={projectId}
+          proofRows={proofRows}
+          runRows={runRows}
+          outcomeDigestFetcher={fetchOutcomeDigest}
+        />
+      )
         : destination === "continuity" ? (
           <DestinationRecord projectId={projectId} load={loadContinuity} name="continuity">
             {(state, write, busy) => <ContinuityCard state={state} bots={state.botIds} disabled={busy}
