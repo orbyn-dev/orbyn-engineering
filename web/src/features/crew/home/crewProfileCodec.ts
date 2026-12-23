@@ -27,9 +27,11 @@ import type {
 import {
   DEFAULT_CHIEF_WAKE_CEILING,
   EXECUTION_POLICY_VERSION,
+  continuousExecutionPolicy,
   effectiveChiefWakeCeiling,
   isSupportedExecutionPolicy,
   sanitizeChiefWakeCeiling,
+  sanitizeExecutionPolicy,
 } from "./execution/crewExecutionPolicy";
 
 const BOT_ROLE_SHAPE: Record<BotRole, BotFaceShape> = {
@@ -286,7 +288,7 @@ export function toWireProjectProfile(
   global: CrewGlobalDefaults,
 ): WireProjectCrewProfile {
   const policy = isSupportedExecutionPolicy(profile.executionPolicy)
-    ? { version: profile.executionPolicy.version, mode: profile.executionPolicy.mode }
+    ? continuousExecutionPolicy()
     : null;
   return {
     project_id: profile.projectId,
@@ -480,13 +482,12 @@ function wireMatchesDefaults(
   expectedTurnLimit: number,
   expectedCleanup: WorktreeCleanup,
 ): boolean {
-  // Policy and wake ceiling are project-only (global defaults never set them). The new-profile
-  // default is continuous v1 + 20 wakes; that default (and the legacy omission) matches global
-  // defaults on reload, while an explicit finite policy, an unknown policy or an overridden
-  // ceiling is a project override.
+  // Wake ceiling is project-only (default 20 wakes). Continuous v1 (including legacy `"finite"`
+  // or omitted policy) matches defaults on reload; an unknown policy or overridden ceiling is a
+  // project override.
   if (wire.execution_policy != null) {
     if (wire.execution_policy.version !== EXECUTION_POLICY_VERSION) return false;
-    if (wire.execution_policy.mode !== "continuous") return false;
+    if (wire.execution_policy.mode !== "continuous" && wire.execution_policy.mode !== "finite") return false;
   }
   if (wire.chief_wake_ceiling != null && wire.chief_wake_ceiling !== DEFAULT_CHIEF_WAKE_CEILING) return false;
   // Work mode is a per-project choice with no global counterpart; it never
@@ -565,7 +566,7 @@ export function fromWireProjectProfile(
     defaultThreadMode: wire.default_thread_mode ?? null,
     turnLimit: Math.max(1, Math.round(wire.turn_budget)),
     executionPolicy: wire.execution_policy
-      ? { version: wire.execution_policy.version, mode: wire.execution_policy.mode }
+      ? sanitizeExecutionPolicy(wire.execution_policy)
       : undefined,
     chiefWakeCeiling: sanitizeChiefWakeCeiling(wire.chief_wake_ceiling),
     worktreeCleanup: fromWireCleanup(

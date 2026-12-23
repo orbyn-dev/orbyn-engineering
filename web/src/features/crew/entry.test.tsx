@@ -31,7 +31,7 @@ describe("Settings › Crew: retired legacy Advanced doors and Crew Preview gati
     mock.reset("crew-escapes");
     const user = userEvent.setup();
     render(<SettingsPage section="crew" onClose={() => undefined} />);
-    await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, turn limits/ }));
+    await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, budgets/ }));
     expect(screen.queryByRole("region", { name: /Review capacity|Escapes|Independent oracle|Reviewer backtest/ })).toBeNull();
     expect(reads("/api/crew/escapes")).toHaveLength(0);
     expect(reads("/api/crew/oracle")).toHaveLength(0);

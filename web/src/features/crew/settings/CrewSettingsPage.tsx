@@ -1,7 +1,6 @@
 import { useCrewSettingsReads } from "./useCrewSettingsReads";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useModelStore } from "../../../product/state/modelStore";
-import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { NativeButton, NativeSelect, StatusPill, ToggleSwitch, type StatusPillTone } from "../../../ui/native";
 import { FaceStylePicker } from "../bot-faces";
@@ -14,7 +13,7 @@ import {
   buildCustomCrewRole,
   toWireProvider,
 } from "../home/crewProfileCodec";
-import { continuousExecutionPolicy, effectiveChiefWakeCeiling, finiteExecutionPolicy, projectPolicyView } from "../home/execution/crewExecutionPolicy";
+import { effectiveChiefWakeCeiling, projectPolicyView } from "../home/execution/crewExecutionPolicy";
 import { loadBotSelection, saveBotSelection } from "../home/selection/crewSelectionActions";
 import { selectionPreflightError } from "../home/selection/crewSelection";
 import { useCrewSelection } from "../home/selection/useCrewSelection";
@@ -37,14 +36,10 @@ import { CrewAdvancedLimits } from "./CrewAdvancedLimits";
 import { CrewTemplateTable } from "./CrewTemplateTable";
 import {
   CrewAdvancedGroup,
-  CrewContinuousConfirm,
-  CrewExecutionPolicyCard,
-  CrewGlobalPolicyNote,
   CrewProjectsSummary,
   CrewSaveFeedback,
   CrewSegmented,
   SettingLine,
-  TURN_LIMIT_OPTIONS,
   WORKTREE_CLEANUP_OPTIONS,
 } from "./CrewSettingsControls";
 import "./crewSettings.css";
@@ -83,7 +78,6 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
   const projectsList = useMemo(() => (rawProjects ?? []).filter((project) => !project.library && !project.scratch), [rawProjects]);
   const [localProjectId, setLocalProjectId] = useState("");
   const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
-  const [continuousConfirm, setContinuousConfirm] = useState<"policy" | "reset" | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const selectedProject = useMemo(() => projectsList.find((project) => project.id === (projectId ?? localProjectId)) ?? null, [projectsList, projectId, localProjectId]);
   const isProjectScope = selectedProject !== null;
@@ -136,11 +130,10 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
     hasProjectOverride && scopedProfile?.worktreeCleanup
       ? scopedProfile.worktreeCleanup
       : global.worktreeCleanup;
-  const { policy: projectPolicy, unsupported: policyUnsupported, mode: policyMode, legacy: legacyLimits, wakeCeiling } = projectPolicyView(isProjectScope ? scopedProfile : null, activeTurnLimit);
+  const { legacyCeiling, wakeCeiling } = projectPolicyView(isProjectScope ? scopedProfile : null, activeTurnLimit);
 
   const selectProject = (value: string) => {
     (onProjectChange ?? setLocalProjectId)(value);
-    setContinuousConfirm(null);
   };
 
   const patchScopedProject = (patch: Partial<ProjectCrewProfile>) => {
@@ -245,12 +238,6 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
     patchScopedProject({ maxParallelBots: clamped });
   };
 
-  const turnLimits = useMemo(() => {
-    const values = new Set<number>(TURN_LIMIT_OPTIONS);
-    if (Number.isFinite(activeTurnLimit) && activeTurnLimit > 0) values.add(activeTurnLimit);
-    return [...values].sort((a, b) => a - b);
-  }, [activeTurnLimit]);
-
   const scopeBadgeText = !isProjectScope
     ? "Global defaults"
     : storedProjectProfile?.status === "probing"
@@ -289,7 +276,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
   return (
     <div className="crew-settings">
       <header className="crew-settings-head">
-        <p className="crew-settings-subtitle">Configure team roles, execution policy, and limits globally or per project.</p>
+        <p className="crew-settings-subtitle">Configure team roles and safety limits globally or per project.</p>
       </header>
 
       <section className="crew-scope-bar" role="region" aria-label="Settings scope">
@@ -309,8 +296,8 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
           <StatusPill tone={scopeBadgeTone} label={scopeBadgeText} />
         </div>
         <div className="crew-scope-right">
-          {reads.ready && isProjectScope && hasProjectOverride && !policyUnsupported ? (
-            <NativeButton variant="secondary" size="sm" onClick={() => (policyMode === "finite" ? setContinuousConfirm("reset") : resetProjectToDefaults(selectedProject.id))}>Reset to global defaults</NativeButton>
+          {reads.ready && isProjectScope && hasProjectOverride ? (
+            <NativeButton variant="secondary" size="sm" onClick={() => resetProjectToDefaults(selectedProject.id)}>Reset to global defaults</NativeButton>
           ) : (
             <span className="crew-scope-helper">{isProjectScope ? `Saved for ${selectedProject?.name ?? ""} only` : "Choose a specific project to edit a per-project override"}</span>
           )}
@@ -330,28 +317,6 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
       )}
 
       {!reads.failed && <fieldset key={reads.editorKey} disabled={!reads.ready} style={{ display: "contents" }}>
-      {isProjectScope && selectedProject && scopedProfile ? (
-        <CrewExecutionPolicyCard
-          projectName={selectedProject.name}
-          policy={projectPolicy}
-          mode={policyMode}
-          unsupported={policyUnsupported}
-          legacy={legacyLimits}
-          wakeCeiling={wakeCeiling}
-          turnLimit={activeTurnLimit}
-          turnLimitOptions={turnLimits}
-          updatesHref={routeHref({ name: "settings", section: "maintenance" })}
-          onFinite={() => {
-            if (!policyUnsupported && policyMode !== "finite") patchScopedProject({ executionPolicy: finiteExecutionPolicy() });
-          }}
-          onContinuous={() => {
-            if (!policyUnsupported && policyMode !== "continuous") setContinuousConfirm("policy");
-          }}
-          onCeilingChange={(next) => patchScopedProject({ chiefWakeCeiling: Math.max(1, Math.round(next)) })}
-          onTurnLimitChange={(next) => patchScopedProject({ turnLimit: next })}
-        />
-      ) : !isProjectScope ? <CrewGlobalPolicyNote /> : null}
-
       <div className="crew-basics-list">
         <SettingLine id="crew-default-new-thread-mode" title="Default mode for new threads" scope={modeScope}
           description="New threads start with Crew or a single model. Existing threads keep their current mode.">
@@ -412,7 +377,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
       <CrewAdvancedGroup
         id="crew-advanced"
         label="Advanced"
-        summary={isProjectScope ? "Concurrency, worktrees, limits, lessons, and review capacity" : "Concurrency, turn limits, budgets, disk space, and review capacity"}
+        summary={isProjectScope ? "Concurrency, wake ceiling, worktrees, safety limits, lessons, and review capacity" : "Concurrency, budgets, disk space, and review capacity"}
         onOpenChange={setAdvancedOpen}
       >
         <div className="crew-basics-list">
@@ -424,14 +389,39 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
             </div>
           </SettingLine>
 
-          {!isProjectScope ? (
-            <SettingLine id="crew-turn-limit-per-task" title="Turn limit per task" description="Pause and ask before a bot passes this limit.">
-              <NativeSelect
-                ariaLabel="Turn limit per task"
-                options={turnLimits.map((turns) => ({ value: String(turns), label: `${turns} turns` }))}
-                value={String(activeTurnLimit)}
-                onChange={(value) => setGlobal({ turnLimit: Number(value) })}
-              />
+          {isProjectScope && selectedProject && scopedProfile ? (
+            <SettingLine
+              id="crew-chief-wake-ceiling"
+              title="Chief wake ceiling"
+              description={
+                legacyCeiling
+                  ? `Automatic Chief-of-Staff wakes in a row before pausing (kept at ${wakeCeiling} until you save).`
+                  : "Automatic Chief-of-Staff wakes in a row before pausing."
+              }
+            >
+              <div className="crew-policy-field">
+                <div className="crew-stepper" role="group" aria-label="Chief wake ceiling">
+                  <button
+                    type="button"
+                    className="crew-stepper-btn"
+                    aria-label="Decrease Chief wake ceiling"
+                    disabled={wakeCeiling <= 1}
+                    onClick={() => patchScopedProject({ chiefWakeCeiling: Math.max(1, wakeCeiling - 1) })}
+                  >
+                    −
+                  </button>
+                  <span className="crew-stepper-val" aria-live="polite">{wakeCeiling}</span>
+                  <button
+                    type="button"
+                    className="crew-stepper-btn"
+                    aria-label="Increase Chief wake ceiling"
+                    onClick={() => patchScopedProject({ chiefWakeCeiling: wakeCeiling + 1 })}
+                  >
+                    +
+                  </button>
+                </div>
+                <span className="crew-policy-unit">wakes</span>
+              </div>
             </SettingLine>
           ) : null}
 
@@ -506,19 +496,6 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
           <DeviceNotifications />
         </section>
       )}
-
-      {reads.ready && continuousConfirm && selectedProject ? (
-        <CrewContinuousConfirm
-          turnLimit={activeTurnLimit}
-          wakeCeiling={wakeCeiling}
-          reset={continuousConfirm === "reset"}
-          onClose={() => setContinuousConfirm(null)}
-          onConfirm={async () => {
-            if (continuousConfirm === "reset") resetProjectToDefaults(selectedProject.id);
-            else patchScopedProject({ executionPolicy: continuousExecutionPolicy() });
-          }}
-        />
-      ) : null}
     </div>
   );
 }

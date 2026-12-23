@@ -3,22 +3,18 @@ import type { CrewExecutionPolicy } from "../../../../generated/CrewExecutionPol
 export const EXECUTION_POLICY_VERSION = 1;
 export const DEFAULT_CHIEF_WAKE_CEILING = 20;
 
-export function finiteExecutionPolicy(): CrewExecutionPolicy {
-  return { version: EXECUTION_POLICY_VERSION, mode: "finite" };
-}
-
 export function continuousExecutionPolicy(): CrewExecutionPolicy {
   return { version: EXECUTION_POLICY_VERSION, mode: "continuous" };
 }
 
-/** Only version 1 finite/continuous is one this build can run or send to the service. */
+/** Only version 1 continuous is supported on save; legacy `"finite"` upgrades to continuous. */
 export function isSupportedExecutionPolicy(
   policy: CrewExecutionPolicy | null | undefined,
 ): policy is CrewExecutionPolicy {
   return (
     policy != null
     && policy.version === EXECUTION_POLICY_VERSION
-    && (policy.mode === "finite" || policy.mode === "continuous")
+    && (policy.mode === "continuous" || policy.mode === "finite")
   );
 }
 
@@ -26,9 +22,9 @@ export function isUnsupportedExecutionPolicy(policy: CrewExecutionPolicy | null 
   return policy != null && !isSupportedExecutionPolicy(policy);
 }
 
-/** A stored unsupported policy runs as Finite for safety; legacy and missing policies are Finite too. */
-export function effectiveExecutionMode(policy: CrewExecutionPolicy | null | undefined): "finite" | "continuous" {
-  return policy?.version === EXECUTION_POLICY_VERSION && policy.mode === "continuous" ? "continuous" : "finite";
+/** Execution is always continuous. */
+export function effectiveExecutionMode(_policy?: CrewExecutionPolicy | null): "continuous" {
+  return "continuous";
 }
 
 /** Positive saved ceiling, else the saved turn limit (or the supplied fallback), else 20. */
@@ -44,8 +40,11 @@ export function effectiveChiefWakeCeiling(
   return fallback;
 }
 
-/** Keeps unknown versions/modes exactly as saved; only the shape is validated. */
+/** Keeps unknown versions/modes verbatim; upgrades legacy `"finite"` to `"continuous"`. */
 export function sanitizeExecutionPolicy(raw: unknown): CrewExecutionPolicy | undefined {
+  if (typeof raw === "string") {
+    return raw === "continuous" || raw === "finite" ? continuousExecutionPolicy() : undefined;
+  }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
   const record = raw as Record<string, unknown>;
   if (
@@ -57,6 +56,9 @@ export function sanitizeExecutionPolicy(raw: unknown): CrewExecutionPolicy | und
   ) {
     return undefined;
   }
+  if (record.version === EXECUTION_POLICY_VERSION && record.mode === "finite") {
+    return continuousExecutionPolicy();
+  }
   return { version: record.version, mode: record.mode as CrewExecutionPolicy["mode"] };
 }
 
@@ -64,17 +66,14 @@ export function sanitizeChiefWakeCeiling(raw: unknown): number | undefined {
   return typeof raw === "number" && Number.isFinite(raw) && raw >= 1 ? Math.max(1, Math.round(raw)) : undefined;
 }
 
-/** The read-only view of one project's saved policy state for the Settings card. */
+/** The read-only view of one project's wake ceiling state for the Settings page. */
 export function projectPolicyView(
   profile: { executionPolicy?: CrewExecutionPolicy | null; chiefWakeCeiling?: number | null; turnLimit?: number } | null | undefined,
   fallbackTurnLimit?: number,
 ) {
-  const policy = profile?.executionPolicy ?? null;
   return {
-    policy,
-    unsupported: isUnsupportedExecutionPolicy(policy),
-    mode: effectiveExecutionMode(policy),
-    legacy: policy == null && profile?.chiefWakeCeiling == null,
+    mode: "continuous" as const,
+    legacyCeiling: profile?.chiefWakeCeiling == null,
     wakeCeiling: effectiveChiefWakeCeiling(profile, fallbackTurnLimit),
   };
 }
