@@ -65,7 +65,7 @@ export function ThreadDelegationCard({
   onContinueBot?: (worker: WorkerRunRead) => void;
   /** P0 A thread policy when the bots read answered; the session view policy is the fallback. */
   policy?: CrewPolicyRead | null;
-  /** Goal state for the turn-budget card's goal-stays-Active copy. */
+  /** Goal state for the run-state card copy. */
   goalState?: string | null;
 }) {
   const id = useId();

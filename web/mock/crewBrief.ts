@@ -104,7 +104,7 @@ export function createCrewNextgenMock(): CrewNextgenMock {
     unresolvedBlockers: [item("b-approval", "routine", "Approval needed: Check design drift", "Routine paused before mutating step at revision a41c9e2 (hop 0).", "warning")],
     decisionsNeedingAttention: [item("d-style", "decision", "Theme rule v1", "Challenged by offline restart replay.", "warning")],
     discoveredRegressions: [],
-    pausedCheckpoints: [item("c-restart", "continuity", "Routine chain paused", "Builder restart interrupted · turn-budget paused has an explicit Continue.", "warning")],
+    pausedCheckpoints: [item("c-restart", "continuity", "Routine chain paused", "Builder restart interrupted · paused checkpoint has an explicit Continue.", "warning")],
     recommendedNextActions: ["Review paused routine confirmation"], routines, pausedRoutineReceipts: paused, generatedAt: NG_NOW,
   });
   const handle = (method: string, path: string, body: unknown, _query: URLSearchParams): MockResponse | null => {

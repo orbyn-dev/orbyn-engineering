@@ -77,7 +77,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     if (next === "crew-continuity") {
       const current = ctx.crewChannelMock.handle("GET", "/api/crew/projects/p-app/profile")!.body as Record<string, unknown>;
       ctx.crewChannelMock.handle("PUT", "/api/crew/projects/p-app/profile", {
-        ...current, state: "ready", execution_policy: { version: 1, mode: "finite" }, turn_budget: 20, chief_wake_ceiling: 20,
+        ...current, state: "ready", execution_policy: { version: 1, mode: "continuous" }, chief_wake_ceiling: 20,
       });
     }
     ctx.codeModeMock.reset();

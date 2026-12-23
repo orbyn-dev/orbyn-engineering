@@ -11,8 +11,7 @@ import type { DelegatedBotSummary } from "../../../../../generated/DelegatedBotS
 import { clearLiveHumanStopsForTest, liveHumanStopOf } from "../liveStop";
 import { useCrewStopQueue } from "../useCrewStopQueue";
 
-const continuous = (): CrewPolicyRead => ({ saved_policy: { mode: "continuous", version: 2 }, effective_policy: { mode: "continuous", version: 2 }, fallback: false, turn_budget: 20, chief_wake_ceiling: 4 });
-const finite = (over: Partial<CrewPolicyRead> = {}): CrewPolicyRead => ({ saved_policy: { mode: "finite", version: 1 }, effective_policy: { mode: "finite", version: 1 }, fallback: false, turn_budget: 20, chief_wake_ceiling: 4, ...over });
+const continuous = (): CrewPolicyRead => ({ saved_policy: { mode: "continuous", version: 1 }, effective_policy: { mode: "continuous", version: 1 }, fallback: false, turn_budget: 20, chief_wake_ceiling: 20 });
 const bot = (state: string, botId: string): DelegatedBotSummary => ({ thread_id: "t1", bot_id: botId, bot_name: botId, state: state as DelegatedBotSummary["state"], status_label: state, queue_depth: 0 } as DelegatedBotSummary);
 const bots = [bot("executing", "build"), bot("queued", "review"), bot("executing", "chief")];
 
@@ -26,16 +25,14 @@ function setup(policy: CrewPolicyRead | null) {
 }
 
 describe("Order 5 S2 stop queue wiring", () => {
-  it("Finite, fallback and unknown policies stop directly without a pending confirm", async () => {
-    for (const policy of [finite(), finite({ saved_policy: { mode: "finite", version: 2 }, fallback: true }), null]) {
-      clearLiveHumanStopsForTest();
-      const { result, stopBot } = setup(policy);
-      expect(result.current.confirmRequired).toBe(false);
-      await act(async () => { await result.current.requestStopBot("build"); });
-      expect(stopBot).toHaveBeenCalledWith("build");
-      expect(result.current.pendingStop).toBeNull();
-      expect(liveHumanStopOf("t1", "build")).toBe(true);
-    }
+  it("Unknown/missing policy stops directly without a pending confirm", async () => {
+    clearLiveHumanStopsForTest();
+    const { result, stopBot } = setup(null);
+    expect(result.current.confirmRequired).toBe(false);
+    await act(async () => { await result.current.requestStopBot("build"); });
+    expect(stopBot).toHaveBeenCalledWith("build");
+    expect(result.current.pendingStop).toBeNull();
+    expect(liveHumanStopOf("t1", "build")).toBe(true);
   });
 
   it("Continuous queues the confirm; Keep working/Escape clears it without stopping; Stop runs then marks live", async () => {
@@ -70,8 +67,8 @@ describe("Order 5 S2 stop queue wiring", () => {
     expect(liveHumanStopOf("t1", "chief")).toBe(false);
   });
 
-  it("Stop all under Finite stops directly and marks live without a pending confirm", async () => {
-    const { result, stopAll } = setup(finite());
+  it("Stop all under unknown policy stops directly and marks live without a pending confirm", async () => {
+    const { result, stopAll } = setup(null);
     await act(async () => { await result.current.requestStopAll(); });
     expect(stopAll).toHaveBeenCalledTimes(1);
     expect(result.current.pendingStop).toBeNull();
@@ -81,7 +78,7 @@ describe("Order 5 S2 stop queue wiring", () => {
 
 describe("Bot Stop delivery", () => {
   it("allows only one pending Stop per thread and bot, then unlocks on failure or success", async () => {
-    const { result, stopBot } = setup(finite());
+    const { result, stopBot } = setup(null);
     let reject!: (error: Error) => void;
     stopBot.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
     const first = result.current.requestStopBot("build");
@@ -97,14 +94,14 @@ describe("Bot Stop delivery", () => {
   });
 
   it("releases the delivery lock after a synchronous transport error", async () => {
-    const { result, stopBot } = setup(finite());
+    const { result, stopBot } = setup(null);
     stopBot.mockImplementationOnce(() => { throw new Error("offline"); });
     await expect(result.current.requestStopBot("build")).rejects.toThrow("offline");
     await result.current.requestStopBot("build");
     expect(stopBot).toHaveBeenCalledTimes(2);
   });
 
-  function panelSetup(policy: CrewPolicyRead) {
+  function panelSetup(policy: CrewPolicyRead | null) {
     const thread = makeThread({ id: "t1" });
     const stopBot = vi.fn(async () => {});
     const onRefreshThread = vi.fn(async () => {});
@@ -121,7 +118,7 @@ describe("Bot Stop delivery", () => {
   }
 
   it("distinguishes a refresh failure from a failed Stop without asking for another write", async () => {
-    const { result, stopBot, onRefreshThread } = panelSetup(finite());
+    const { result, stopBot, onRefreshThread } = panelSetup(null);
     const toast = vi.spyOn(useUi.getState(), "pushToast").mockReturnValue(1);
     try {
       onRefreshThread.mockRejectedValueOnce(new Error("offline"));
@@ -176,7 +173,7 @@ describe("Bot Stop delivery", () => {
     );
     try {
       const { rerender } = render(card([bot("executing", "review")]));
-      expect(screen.getByText(/is past the/)).toBeVisible();
+      expect(screen.getByText(/is running continuously/)).toBeVisible();
       expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
       rerender(card([{ ...bot("executing", "build"), active_task_id: "second" }]));
       expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();

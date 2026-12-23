@@ -167,8 +167,8 @@ describe("SessionPanel clean Solo and disclosure", () => {
       status_label: "Stopped · Stopped by you", stop_code: "stopped_by_you", turns_used: 20,
       last_activity_at: ago(1), context_percent: 51, cumulative_tokens: 5_800_000 as unknown as bigint,
       policy: {
-        saved_policy: { mode: "finite", version: 1 },
-        effective_policy: { mode: "finite", version: 1 },
+        saved_policy: { mode: "continuous", version: 1 },
+        effective_policy: { mode: "continuous", version: 1 },
         fallback: false,
         turn_budget: 20,
         chief_wake_ceiling: 4,

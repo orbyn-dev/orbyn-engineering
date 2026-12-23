@@ -25,7 +25,7 @@ function targetOf(bots: readonly DelegatedBotSummary[], botId: string) {
 type Confirmation = StopRequest & { threadId: string; botId?: string; target?: string };
 
 /**
- * Extracted stop-routing hook for S2: Continuous policy queues a confirm; Finite/fallback/unknown stop
+ * Extracted stop-routing hook: Continuous policy queues a confirm; an unknown/missing policy stops
  * directly; an executed stop records the in-session human observation, and a pending stop is cleared
  * by Keep working/Escape. Kept pure of ThreadView so the gating/routing/live-mark paths are testable.
  */
