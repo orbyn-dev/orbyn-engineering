@@ -377,6 +377,67 @@ pub fn launch_app(app_ref: &str) -> Result<NativeApp, ComputerError> {
     }
 }
 
+/// Requests graceful termination of a running macOS application matching `app_id`.
+///
+/// Refuses to terminate the current process, background/prohibited apps, or excluded Orbyn /
+/// protected credential applications.
+pub fn close_app(app_id: &str) -> Result<(), ComputerError> {
+    let trimmed = app_id.trim();
+    if trimmed.is_empty() {
+        return Err(ComputerError::InvalidInput(
+            "app_id must not be empty".to_string(),
+        ));
+    }
+    let self_pid = std::process::id();
+    autoreleasepool(|_| {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let running = workspace.runningApplications();
+        let mut matched = false;
+        for idx in 0..running.len() {
+            let app = running.objectAtIndex(idx);
+            // SAFETY: `NSRunningApplication` responds to `-processIdentifier` returning `pid_t`.
+            let pid_raw: i32 = unsafe { msg_send![&*app, processIdentifier] };
+            let pid = u32::try_from(pid_raw).ok();
+            let pid_match = pid.is_some_and(|p| format!("pid:{p}") == trimmed);
+            let bundle_id = app.bundleIdentifier().map(|s| s.to_string());
+            let bundle_match = bundle_id.as_deref() == Some(trimmed);
+            if !pid_match && !bundle_match {
+                continue;
+            }
+            if pid == Some(self_pid) {
+                return Err(ComputerError::PermissionDenied {
+                    permission: "close_app".to_string(),
+                    detail: "refusing to terminate the helper process itself".to_string(),
+                });
+            }
+            if app.activationPolicy() == NSApplicationActivationPolicy::Prohibited {
+                return Err(ComputerError::PermissionDenied {
+                    permission: "close_app".to_string(),
+                    detail: format!("refusing to terminate prohibited/background app {trimmed}"),
+                });
+            }
+            let name = app.localizedName().map(|s| s.to_string());
+            if crate::stream::is_excluded_stream_app(bundle_id.as_deref(), name.as_deref()) {
+                return Err(ComputerError::PermissionDenied {
+                    permission: "close_app".to_string(),
+                    detail: format!("refusing to terminate protected or Orbyn app {trimmed}"),
+                });
+            }
+            matched = true;
+            if !app.terminate() {
+                return Err(ComputerError::PermissionDenied {
+                    permission: "close_app".to_string(),
+                    detail: format!("macOS refused to terminate application {trimmed}"),
+                });
+            }
+        }
+        if !matched {
+            return Err(ComputerError::AppNotFound(trimmed.to_string()));
+        }
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
