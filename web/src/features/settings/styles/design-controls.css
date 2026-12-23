@@ -81,9 +81,6 @@
 }
 
 /* Search results float under the find field, over the open section. */
-.settings-page {
-  position: relative;
-}
 .settings-search-menu {
   position: absolute;
   z-index: 7;
@@ -106,7 +103,7 @@
   margin: 0;
   padding: 6px 9px 3px;
   color: var(--color-muted);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 .settings-search-menu a {
   display: grid;
@@ -274,14 +271,6 @@
   transform: translateX(7px);
 }
 
-/* Titled groups take the one section-heading style (Components v30, type-scale-pages): 13/500 in ink, as Usage's sections. */
-.settings-page .setting-group > h2 {
-  padding: 18px 0 4px;
-  color: var(--color-text);
-  font-size: var(--text-small);
-  font-weight: 500;
-  line-height: 19px;
-}
 .set-hosts-head {
   display: flex;
   align-items: center;
@@ -291,18 +280,6 @@
 .set-hosts-head b {
   font-size: var(--text-small);
   font-weight: 500;
-}
-.set-add {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding-top: 10px;
-}
-.set-add input {
-  width: 160px;
-  max-width: 100%;
-  flex: 1 1 120px;
 }
 .settings-page .setting-line-control .t3 {
   color: var(--color-muted);
@@ -405,55 +382,10 @@
   gap: 6px;
 }
 
-/* Theme editor: one row per colour token. */
-.tokg {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 24px;
-}
-.tkn {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 18px minmax(110px, 150px);
-  align-items: center;
-  gap: 10px;
-  min-height: 36px;
-}
-.tkn b {
-  font-weight: 400;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.tkn .swc {
-  width: 18px;
-  height: 18px;
-  border-radius: var(--radius-5);
-  box-shadow: inset 0 0 0 1px var(--color-borderStrong);
-}
-.tkn input {
-  min-width: 0;
-  width: 100%;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-}
-.tkn.error input {
-  border-color: var(--color-danger);
-}
-.tkn .err {
-  grid-column: 1 / -1;
-  color: var(--color-danger);
-  font-size: 11.5px;
-}
-@media (max-width: 720px) {
-  .tokg { grid-template-columns: minmax(0, 1fr); }
-}
-
 /* The scope bar: two inline selects under the page title. */
 .settings-page .settings-scope-line select {
   width: auto;
   max-width: 220px;
-}
-.set-inuse-head {
-  white-space: nowrap;
 }
 
 /* Where a value comes from sits left of the control, ten pixels from it (s-x-inherit). */

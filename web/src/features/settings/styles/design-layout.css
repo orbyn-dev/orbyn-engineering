@@ -8,9 +8,6 @@
 }
 /* The page title keeps the shared page-title size from pages.css: Settings draws its title in a span rather than an h1, but it
    is the page title every other page draws, and re-declaring its size here drew Settings one step smaller than those pages (#1115). */
-.settings-page .setting-group h2 {
-  padding: 12px 0 6px;
-}
 .settings-page .setting-line-title {
   font-size: var(--text-small);
 }
@@ -162,7 +159,7 @@
 }
 .set-tr .mono {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }
 .set-tr .row-actions {
@@ -317,7 +314,7 @@
   box-shadow: inset 0 -1px 0 var(--color-borderStrong);
   color: var(--color-textSoft);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 .kc.warn {
   color: var(--color-warnText);
@@ -350,7 +347,7 @@
   border-radius: var(--radius-5);
   background: var(--color-selected);
   color: var(--color-text);
-  font-size: 10px;
+  font-size: var(--text-micro);
   font-weight: 500;
 }
 .set-mark-logo {

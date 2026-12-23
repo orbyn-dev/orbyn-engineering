@@ -1,6 +1,7 @@
 /* Settings: a page in the frame, section list on the left, the open section on the right */
 .settings-page {
   --settings-column: 760px;
+  position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-w, 260px) minmax(0, 1fr);
   height: 100%;
@@ -326,7 +327,13 @@ p.settings-scope {
 }
 /* The one section-heading style (Components v30, type-scale-pages): 13/500/19 in ink, so a settings group, a
    Usage section and a skill's section read alike. */
-.setting-group > h2,
+.setting-group > h2 {
+  padding: 18px 0 4px;
+  color: var(--color-text);
+  font-size: var(--text-small);
+  font-weight: 500;
+  line-height: 19px;
+}
 .settings-body .section > h2 {
   padding: 16px 0 6px;
   font-size: var(--text-small);
@@ -488,9 +495,6 @@ p.settings-scope {
 }
 
 /* Pass 617. A single navigation rail and one focused section. */
-.settings-page {
-  position: relative;
-}
 .settings-page > .sidebar-rail-wrap .sidebar-rail {
   left: calc(var(--sidebar-w, 260px) - 8px);
   right: auto;

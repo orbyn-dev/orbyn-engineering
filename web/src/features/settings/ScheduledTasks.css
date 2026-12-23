@@ -212,9 +212,14 @@
 .set-tabs [role="tab"] {
   height: 24px;
   padding: 0 10px;
+  border: 0;
   border-radius: var(--radius-7);
+  background: none;
+  color: var(--color-muted);
+  font: inherit;
   font-size: var(--text-meta);
   white-space: nowrap;
+  cursor: pointer;
 }
 .set-tabs [role="tab"][aria-selected="true"] {
   background: var(--color-surface);
@@ -227,8 +232,6 @@
 .set-pill.blue { background: var(--color-blueSoft); color: var(--color-blue); }
 .set-run-reason { font-size: var(--text-meta); }
 .set-foot { margin: 0; padding: 8px 0 0; font-size: var(--text-meta); }
-.tasks-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 0 8px; }
-.tasks-head .set-grp { flex: 1; margin: 0; padding: 0; }
 
 .task-days label {
   min-height: var(--hit);
@@ -366,7 +369,7 @@
   gap: 4px;
   background: transparent;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   color: inherit;
 }
 .schedule-list button:hover, .schedule-list button[aria-current] { background: var(--color-rowHover); }

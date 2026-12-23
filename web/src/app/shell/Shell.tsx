@@ -190,18 +190,7 @@ export function Shell() {
   }, [nativeCode]);
   const navDrawer = layout === "small" || phone;
   const closeDrawer = useSidebarDrawer((state) => state.close);
-  // The theme picker reveals the workspace behind Settings, including its docked navigation.
-  const [inspecting, setInspecting] = useState(false);
-  useEffect(() => {
-    if (!overlay) return;
-    const root = document.documentElement;
-    const sync = () => setInspecting(root.hasAttribute("data-inspecting"));
-    const observer = new MutationObserver(sync);
-    observer.observe(root, { attributes: true, attributeFilter: ["data-inspecting"] });
-    sync();
-    return () => observer.disconnect();
-  }, [overlay]);
-  const settingsVisible = overlay && !inspecting;
+  const settingsVisible = overlay;
   const settingsSidebarShown = settingsVisible && settingsWide && !collapsed;
   const ownsNavigation = !(settingsVisible || integratedIde || nativeCode || focused);
   const docked = !navDrawer;
@@ -333,8 +322,7 @@ export function Shell() {
           </ScreenBoundary>
         ) : null}
         {/* The page behind settings stays mounted, so a terminal, preview or scroll position survives. `hidden` takes it out of the
-            accessibility tree and the tab order while Settings is open, so the open page owns the only h1. Not `inert`: the theme
-            editor's element picker shows this page again (`html[data-inspecting]`) and inert content cannot be pointed at. */}
+            accessibility tree and the tab order while Settings is open, so the open page owns the only h1. */}
         <div className="main-view" hidden={route.name === "settings"}>
           {integratedIde ? (
             <ScreenBoundary screenKey="code" onScreen={setScreenOnPage}>

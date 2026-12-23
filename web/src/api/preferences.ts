@@ -97,13 +97,15 @@ function flushBatch(scopeKey: string, batch: PendingBatch): void {
     }
   }
 
-  const share = !batch.detached;
+  // Detached pre-write batches bypass singleFlight (`fresh: true`) while still marking `share: true`
+  // so transport.ts treats this read-shaped POST as a read rather than a write that clears shared reads.
+  const requestOptions = batch.detached ? { share: true, fresh: true } : { share: true };
   request<ScopedPreferencesResult>(
     "POST",
     "/api/settings/preferences/query",
     { scope: batch.scope, keys: mergedKeys },
     controller.signal,
-    { share },
+    requestOptions,
   ).then(
     (result) => {
       const rowsByKey = result && Array.isArray(result.rows)
@@ -139,7 +141,7 @@ function flushBatch(scopeKey: string, batch: PendingBatch): void {
             "/api/settings/preferences/query",
             { scope: batch.scope, keys: [...caller.keys] },
             caller.signal,
-            { share },
+            requestOptions,
           ).then(caller.resolve, caller.reject);
         }
         return;

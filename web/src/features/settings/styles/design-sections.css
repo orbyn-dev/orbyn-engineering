@@ -53,7 +53,7 @@
   align-items: flex-end;
   gap: 6px;
   max-width: 100%;
-  font-size: 13px;
+  font-size: var(--text-small);
   color: var(--color-muted);
 }
 .set-checkouts .mono {
@@ -76,7 +76,7 @@
 }
 .settings-page .setting-line-control .mono {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 
 /* Banner and empty state, as the settings frames draw them. */
@@ -190,15 +190,6 @@
 .set-muted {
   color: var(--color-muted);
 }
-/* A custom model's arrows sit together, then Remove, then its switch (s-x-provider-detail). */
-.set-model-moves {
-  display: inline-flex;
-  gap: 2px;
-  margin-left: 2px;
-}
-.setting-line-control:has(> .set-model-moves, > * > .set-model-moves) {
-  gap: 10px;
-}
 .set-grp :is(.set-pill, .native-status-pill) {
   margin-left: 8px;
 }
@@ -242,7 +233,7 @@
   display: inline-block;
   width: 140px;
   height: 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-pill);
   background: var(--color-sunken);
   overflow: hidden;
 }
@@ -268,26 +259,6 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-.set-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  max-width: 100%;
-  gap: 4px;
-  margin: 14px 0 8px;
-}
-.set-tabs [role="tab"] {
-  padding: 4px 12px;
-  border: 0;
-  border-radius: var(--radius-10);
-  background: none;
-  color: var(--color-muted);
-  font: inherit;
-  cursor: pointer;
-}
-.set-tabs [role="tab"][aria-selected="true"] {
-  background: var(--color-sunken);
-  color: var(--color-text);
 }
 
 /* Update all: the confirmation's commands, then one row per engine while it runs (updateall-*). */
@@ -362,7 +333,7 @@
   display: block;
   margin-top: 2px;
   color: var(--color-muted);
-  font-size: 13px;
+  font-size: var(--text-small);
   line-height: 1.45;
 }
 .set-track :is(.set-pill, .native-status-pill) {

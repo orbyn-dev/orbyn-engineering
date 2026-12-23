@@ -124,6 +124,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.drow .dv .limits-bad {
+  color: var(--color-danger);
+}
 .drow.act {
   color: var(--color-text);
 }

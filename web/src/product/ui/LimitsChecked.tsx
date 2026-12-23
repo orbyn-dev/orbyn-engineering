@@ -1,6 +1,7 @@
 import { RefreshCw, TriangleAlert } from "lucide-react";
 import type { LimitsChecked } from "../../lib/limitsChecked";
 import { Button, IconButton } from "../../ui/controls";
+import "./LimitsChecked.css";
 
 /** "Checked 5 min ago" or "Checking…", quiet ink, beside the refresh button. Nothing before the first answer. */
 export function LimitsAge({ checked }: { checked: LimitsChecked }) {

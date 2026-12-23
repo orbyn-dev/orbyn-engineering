@@ -46,10 +46,16 @@
   outline: 2px solid var(--color-focus);
   outline-offset: 1px;
 }
+@media (prefers-reduced-motion: reduce) {
+  .pw-back-btn { transition: none; }
+}
 
 .pw-usage-link {
   text-decoration: none;
   white-space: nowrap;
+}
+.pw-advanced {
+  min-width: 0;
 }
 .pw-advanced-section {
   margin-top: 20px;
@@ -95,7 +101,7 @@
 
 .pw-h {
   margin: 20px 0 8px;
-  font-size: 15px;
+  font-size: var(--text-lead);
   font-weight: 600;
   letter-spacing: -0.02em;
 }
@@ -264,7 +270,7 @@
   white-space: normal;
   text-align: left;
   line-height: 1.35;
-  border-radius: var(--radius-8);
+  border-radius: var(--radius-md);
 }
 .pw-inline-pill {
   margin-left: 6px;
@@ -467,7 +473,8 @@
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
-.pw-field input {
+.pw-field input,
+.pw-field select {
   height: 32px;
   padding: 0 9px;
   border: 1px solid var(--color-borderStrong);
@@ -478,7 +485,9 @@
   font-size: var(--text-small);
   min-width: 0;
 }
-.pw-field input:focus-visible {
+.pw-field select { padding: 0 8px; }
+.pw-field input:focus-visible,
+.pw-field select:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 1px;
 }
@@ -493,6 +502,7 @@
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 3px;
+  white-space: nowrap;
   cursor: pointer;
 }
 .pw-link-button:hover {
@@ -508,26 +518,21 @@
   outline-offset: 2px;
 }
 
-/* Narrow index table compaction at <= 720px so IN USE and toggles stay inside 640px viewports without clipping. */
-@container (max-width: 720px) {
-  .pw-main .pw-table[aria-label="Providers"] th[scope="col"],
-  .pw-main .pw-table[aria-label="Other providers"] th[scope="col"] { padding: 6px 4px; font-size: 10px; white-space: normal; }
-  .pw-main .pw-table[aria-label="Providers"] :is(td, th[scope="row"]),
-  .pw-main .pw-table[aria-label="Other providers"] :is(td, th[scope="row"]) { padding: 8px 4px; font-size: var(--text-meta); }
-  .pw-main .pw-table[aria-label="Providers"] .pw-row-provider,
-  .pw-main .pw-table[aria-label="Other providers"] .pw-row-provider,
-  .pw-main .pw-table[aria-label="Providers"] td:nth-child(4),
-  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(4),
-  .pw-main .pw-table[aria-label="Providers"] td:nth-child(5),
-  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(5) { min-width: 0; }
-  .pw-main .pw-table[aria-label="Providers"] td:nth-child(2),
-  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(2) { white-space: normal; }
-  .pw-main .pw-table[aria-label="Providers"] td:nth-child(6),
-  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(6) { width: auto; }
-  .pw-main .pw-table[aria-label="Providers"] :is(.pw-row-open, .pw-row-static),
-  .pw-main .pw-table[aria-label="Other providers"] :is(.pw-row-open, .pw-row-static) { gap: 6px; }
-  .pw-main .pw-table[aria-label="Providers"] .pw-mark,
-  .pw-main .pw-table[aria-label="Other providers"] .pw-mark { width: 28px; height: 28px; }
+/* Narrow workspace shell reflow: facts, header actions, scrolling tabs, capability tiles and readiness flags. */
+@container (max-width: 800px) {
+  .pw-facts { grid-template-columns: 1fr 1fr; }
+}
+@container (max-width: 560px) {
+  .pw-grow { display: none; }
+  .pw-head { gap: 6px; }
+  .pw-head-actions { flex: 1 0 100%; }
+  .pw-head-actions .native-btn { flex: 1 1 auto; }
+  .pw-tabs { flex-wrap: nowrap; gap: 2px; overflow-x: auto; scrollbar-width: none; margin-inline: 0; padding-inline: 0; }
+  .pw-tabs::-webkit-scrollbar { display: none; }
+  .pw-tabs button { flex: none; padding: 6px 8px; font-size: var(--text-caption); }
+  .pw-summary { gap: 4px 8px; }
+  .pw-caps { grid-template-columns: 1fr 1fr; }
+  .pw-step-flag { white-space: normal; text-align: right; }
 }
 
 .pw-disclosure {
@@ -552,7 +557,7 @@
 .pw-disclosure > summary::before {
   content: "▸";
   color: var(--color-muted);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .pw-disclosure[open] > summary::before { content: "▾"; }
 .pw-disclosure[open] > summary {

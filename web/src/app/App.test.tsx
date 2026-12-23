@@ -1024,15 +1024,18 @@ describe("App against the mock API", () => {
     expect(screen.getByText("Current checkout")).toBeInTheDocument();
   });
 
-  it("sets the panel animation duration from Appearance", async () => {
-    renderSettings("appearance"); await userEvent.setup().click(await screen.findByRole("button", { name: "More appearance" }));
-    const slider = await screen.findByRole("spinbutton", { name: /Panel animations/ });
-    expect(slider).toHaveValue(300);
-    fireEvent.change(slider, { target: { value: "240" } });
-    expect(localStorage.getItem("orbyn.prefs.v1")).toContain('"panelAnimationMs":240');
+  it("toggles reduced panel motion from Appearance", async () => {
+    const user = userEvent.setup();
+    renderSettings("appearance");
+    const motion = await screen.findByRole("switch", { name: "Reduce motion" });
+    expect(motion).toHaveAttribute("aria-checked", "false");
+    await user.click(motion);
+    expect(localStorage.getItem("orbyn.prefs.v1")).toContain('"panelAnimationMs":0');
+    await user.click(motion);
+    expect(localStorage.getItem("orbyn.prefs.v1")).toContain('"panelAnimationMs":300');
   });
 
-  it("switches and remembers the theme", async () => {
+  it("switches and remembers the theme and dark preset", async () => {
     const user = userEvent.setup();
     renderSettings("appearance");
     const theme = await screen.findByRole("radiogroup", { name: "Theme" });
@@ -1040,26 +1043,17 @@ describe("App against the mock API", () => {
     await user.click(within(theme).getByRole("radio", { name: "Light" }));
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(localStorage.getItem("orbyn.prefs.v1")).toContain('"theme":"light"');
-    await user.click(within(theme).getByRole("radio", { name: "Dim" }));
+    await user.click(within(theme).getByRole("radio", { name: "Dark" }));
+    const darkPresets = await screen.findByRole("radiogroup", { name: "Dark theme" });
+    await user.click(within(darkPresets).getByRole("radio", { name: "Dim" }));
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(document.documentElement.dataset.preset).toBe("dim");
-    expect(within(theme).getByRole("radio", { name: "Dim" })).toBeChecked();
-    await user.click(within(theme).getByRole("radio", { name: "Dark" }));
+    expect(within(darkPresets).getByRole("radio", { name: "Dim" })).toBeChecked();
+    await user.click(within(darkPresets).getByRole("radio", { name: "Orbyn Dark" }));
     expect(document.documentElement.dataset.preset).toBeUndefined();
   });
 
-  it("keeps the page behind settings mounted but hidden", async () => {
-    const { container } = renderSettings("appearance");
-    await screen.findByRole("region", { name: "Settings" });
-    const behind = container.querySelector(".main-view");
-    expect(behind).not.toBeNull();
-    expect(behind).toHaveAttribute("hidden");
-    // Not inert: the theme editor's element picker shows this page again and cannot point at inert content.
-    expect(behind).not.toHaveAttribute("inert");
-    expect(behind?.childElementCount).toBeGreaterThan(0);
-  });
-
-  it("toggles data-inspecting while keeping the covered thread mounted in .main-view", async () => {
+  it("keeps the page behind settings mounted in .main-view while hidden", async () => {
     const user = userEvent.setup();
     go("#/threads/t-done");
     const { container } = render(<App />);
@@ -1067,21 +1061,14 @@ describe("App against the mock API", () => {
 
     const nav = screen.getByRole("navigation", { name: "Workspace" });
     await user.click(nav.querySelector<HTMLAnchorElement>('a[href="#/settings"]')!);
-    const settingsRegion = await screen.findByRole("region", { name: "Settings" });
-    await user.click(within(settingsRegion).getByRole("link", { name: "Appearance" })); await user.click(await screen.findByRole("button", { name: "More appearance" }));
-    await user.click(await screen.findByRole("button", { name: "Edit…" }));
-    await user.click(await screen.findByRole("button", { name: "Inspect" }));
+    await screen.findByRole("region", { name: "Settings" });
 
-    expect(document.documentElement.dataset.inspecting).toBe("true");
     const behind = container.querySelector(".main-view");
     expect(behind).not.toBeNull();
     expect(behind).toHaveAttribute("hidden");
     expect(behind).not.toHaveAttribute("inert");
+    expect(behind?.childElementCount).toBeGreaterThan(0);
     expect(within(behind as HTMLElement).getByRole("button", { name: "Show side panel", hidden: true })).toBeInTheDocument();
-
-    await user.keyboard("{Escape}");
-    expect(document.documentElement.dataset.inspecting).toBeUndefined();
-    expect(await screen.findByText("Nothing picked. The colours are as they were.")).toBeInTheDocument();
   });
 
   it("says an address names no screen instead of drawing another page", async () => {

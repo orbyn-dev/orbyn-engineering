@@ -247,7 +247,7 @@
 .conn-disclosure > summary::before {
   content: "▸";
   color: var(--color-muted);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .conn-disclosure[open] > summary::before {
   content: "▾";
