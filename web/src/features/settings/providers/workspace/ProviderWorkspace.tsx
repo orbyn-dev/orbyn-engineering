@@ -14,6 +14,7 @@ import {
 import type { ProviderInstanceRecord } from "../providerInstanceData";
 import type { InstanceStore } from "../ProviderInstances";
 import "./providerWorkspace.css";
+import "./providerIndexNarrow.css";
 import "./providerAreas.css";
 
 export interface ProviderWorkspaceProps {
