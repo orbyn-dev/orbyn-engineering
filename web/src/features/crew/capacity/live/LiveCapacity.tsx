@@ -4,6 +4,7 @@ import { useVisibleProjects, useWorkspace } from "../../../../product/state/work
 import { useCrewFlag } from "../../flow/live/useCrewFlag";
 import { Frame } from "../../shared/Frame";
 import type { CrewOrigin } from "../../../../product/state/route";
+import { WindowCapacityDrawer } from "../window/WindowCapacityDrawer";
 import { LiveCoverage } from "./LiveCoverage";
 import { LiveSettings } from "./LiveSettings";
 
@@ -41,9 +42,14 @@ export function LiveCapacity({
   if (projects === null) return <Card>{failure ? <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} /> : <Loading label="Reading projects" rows={2} />}</Card>;
   const project = projects.find((entry) => entry.id === chosen) ?? projects[0];
   if (!project) return <Card><Empty title="No project to show" /></Card>;
-  return view === "settings" ? (
-    <LiveSettings key={project.id} project={project.id} />
-  ) : (
-    <LiveCoverage key={project.id} project={project.id} name={project.name} projects={projects} onPick={setChosen} from={from} area={area} />
+  return (
+    <>
+      {view === "settings" ? (
+        <LiveSettings key={project.id} project={project.id} />
+      ) : (
+        <LiveCoverage key={project.id} project={project.id} name={project.name} projects={projects} onPick={setChosen} from={from} area={area} />
+      )}
+      <WindowCapacityDrawer key={`window-${project.id}`} projectId={project.id} projectName={project.name} />
+    </>
   );
 }
