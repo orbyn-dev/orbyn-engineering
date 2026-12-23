@@ -60,11 +60,7 @@ impl Core {
                 let next = apply_computer_use_toggle(computer_use, req)?;
                 let saved = self.store.save_computer_use_config(&next)?;
                 target.enabled = saved.enabled;
-                if !saved.enabled || saved.mode == ComputerMode::Off {
-                    self.stop_computer_stream_nonblocking();
-                }
-                self.shell.set_overlay_mode(saved.mode);
-                self.engines.end_warm();
+                self.apply_computer_use_runtime(&saved);
             }
             STREAMING_VOICE_ID => {
                 let next = apply_voice_toggle(voice, req)?;
@@ -99,25 +95,30 @@ impl Core {
         self.store.computer_use_config()
     }
 
-    /// Offloads `stop_stream_sync()` onto a blocking thread when running inside Tokio so
-    /// native `SCStream::stop_capture()` never blocks an async worker thread.
-    fn stop_computer_stream_nonblocking(&self) {
+    /// Applies runtime side effects after persisting a Computer Use config update.
+    fn apply_computer_use_runtime(&self, saved: &ComputerUseConfig) {
         let computer = std::sync::Arc::clone(&self.computer);
+        let enabled = saved.enabled && saved.mode != ComputerMode::Off;
+        if enabled {
+            computer.clear_interrupt();
+        }
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn_blocking(move || computer.stop_stream_sync());
-        } else {
+            if !enabled {
+                let stop_computer = std::sync::Arc::clone(&computer);
+                handle.spawn_blocking(move || stop_computer.stop_stream_sync());
+            }
+            handle.spawn(async move { computer.sync_safety_monitor_from_store().await });
+        } else if !enabled {
             computer.stop_stream_sync();
         }
+        self.shell.set_overlay_mode(saved.mode);
+        self.engines.end_warm();
     }
 
     /// Normalizes and persists the Computer Use configuration without touching voice state.
     pub fn set_computer_use_config(&self, config: ComputerUseConfig) -> Result<ComputerUseConfig> {
         let saved = self.store.save_computer_use_config(&config)?;
-        if !saved.enabled || saved.mode == ComputerMode::Off {
-            self.stop_computer_stream_nonblocking();
-        }
-        self.shell.set_overlay_mode(saved.mode);
-        self.engines.end_warm();
+        self.apply_computer_use_runtime(&saved);
         Ok(saved)
     }
 
@@ -128,10 +129,22 @@ impl Core {
         computer_use_prompt_block_for(&config, for_chief_of_staff)
     }
 
-    /// Reports OS permission capability status from the desktop shell's reported facts,
-    /// falling back to `orbyn_computer::native_driver().permissions()` when shell facts
-    /// have not been reported.
+    /// Reports OS permission capability status, querying `Orbyn Computer Use.app` first when
+    /// configured so the helper is the single authoritative owner of TCC status.
     pub async fn computer_permissions(&self) -> SystemPermissionStatus {
+        if let Some(helper_res) = self.computer.helper_permissions().await {
+            let status = self.computer.helper_status().await;
+            return match helper_res {
+                Ok(perms) => crate::governance::computer::helper::helper_permissions_to_contract(
+                    &perms,
+                    status.is_none_or(|s| s.installed),
+                ),
+                Err(err) => crate::governance::computer::helper::helper_unavailable_permissions(
+                    status.as_ref(),
+                    &err.to_string(),
+                ),
+            };
+        }
         let shell = self.shell.status();
         let permissions = &shell.facts.permissions;
         if !permissions.is_empty() {
@@ -141,36 +154,39 @@ impl Core {
                     .find(|entry| entry.id == id)
                     .is_some_and(|entry| entry.granted)
             };
-            return SystemPermissionStatus {
-                accessibility: lookup("accessibility"),
-                screen_recording: lookup("screen_recording"),
-                microphone: lookup("microphone"),
-                platform: std::env::consts::OS.to_owned(),
-                detail: None,
-                helper_installed: None,
-                helper_running: None,
-                helper_bundle_id: None,
-                helper_bundle_path: None,
-                ad_hoc_signed: None,
-                screen_recording_requires_relaunch: None,
-            };
+            return crate::governance::computer::native::plain_permission_status(
+                lookup("accessibility"),
+                lookup("screen_recording"),
+                lookup("microphone"),
+                None,
+            );
         }
         if let Ok(diag) = orbyn_computer::native_driver().permissions().await {
             return crate::governance::computer::native::permissions_to_contract(&diag);
         }
-        SystemPermissionStatus {
-            accessibility: false,
-            screen_recording: false,
-            microphone: false,
-            platform: std::env::consts::OS.to_owned(),
-            detail: Some("OS permission status is queried by the desktop shell.".to_owned()),
-            helper_installed: None,
-            helper_running: None,
-            helper_bundle_id: None,
-            helper_bundle_path: None,
-            ad_hoc_signed: None,
-            screen_recording_requires_relaunch: None,
-        }
+        crate::governance::computer::native::plain_permission_status(
+            false,
+            false,
+            false,
+            Some("OS permission status is queried by the desktop shell.".to_owned()),
+        )
+    }
+
+    /// Opens an OS privacy settings pane through the privileged Computer Use helper.
+    pub async fn open_computer_permission_pane(
+        &self,
+        pane: crate::governance::computer::HelperPermissionPane,
+    ) -> Result<()> {
+        self.computer.open_permission_pane(pane).await
+    }
+
+    /// Restarts the privileged Computer Use helper and re-syncs safety from persisted config.
+    pub async fn restart_computer_helper(
+        &self,
+    ) -> Result<crate::governance::computer::HelperStatus> {
+        let status = self.computer.restart_helper().await?;
+        self.computer.sync_safety_monitor_from_store().await;
+        Ok(status)
     }
 
     /// Lists running non-protected desktop apps (including icons) for the per-app consent picker.

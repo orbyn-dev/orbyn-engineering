@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 //! Privileged `Orbyn Computer Use.app` helper IPC client, content-hash launcher, and driver.
 
 #[cfg(unix)]
@@ -6,6 +5,9 @@ pub mod client;
 #[cfg(unix)]
 pub mod driver;
 pub mod launcher;
+
+#[cfg(all(test, unix))]
+mod tests;
 
 use std::sync::{Arc, Mutex};
 

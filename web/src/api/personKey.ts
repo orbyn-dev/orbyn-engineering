@@ -457,6 +457,8 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["PUT", "/api/computer/config"],
   ["PUT", "/api/computer/grants"],
   ["DELETE", "/api/computer/grants/{app_id}"],
+  ["POST", "/api/computer/permissions/open"],
+  ["POST", "/api/computer/helper/restart"],
   ["PUT", "/api/voice/config"],
   ["POST", "/api/voice/live/start"],
   ["POST", "/api/voice/live/stop"],
