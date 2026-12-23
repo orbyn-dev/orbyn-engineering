@@ -473,10 +473,10 @@
 .bf-root[data-animated="true"][data-state="waiting"] .bf-halo { animation: bf-halo-wait 1.9s ease-in-out infinite; }
 .bf-root[data-animated="true"][data-state="working"] .bf-eyes:not(.bb-shades) { animation: bf-eye-focus var(--bf-loop); }
 .bf-root[data-animated="true"][data-state="working"] .bf-halo { animation: bf-halo-work var(--bf-loop); }
-.bf-root[data-animated="true"][data-state="working"]:not([data-face-style="peek_a_boo"]):is([data-activity="read"], [data-role="reviewer"]:not([data-activity]), [data-role="researcher"]:not([data-activity])) .bf-eyes:not(.bb-shades) {
+.bf-root[data-animated="true"][data-state="working"]:where(:not([data-face-style="peek_a_boo"])):is([data-activity="read"], [data-role="reviewer"]:not([data-activity]), [data-role="researcher"]:not([data-activity])) .bf-eyes:where(:not(.bb-shades)) {
   animation-name: bf-scan;
 }
-.bf-root[data-animated="true"][data-state="working"]:not([data-face-style="peek_a_boo"]):is([data-activity="edit"], [data-role="builder"]:not([data-activity])) .bf-eyes:not(.bb-shades) {
+.bf-root[data-animated="true"][data-state="working"]:where(:not([data-face-style="peek_a_boo"])):is([data-activity="edit"], [data-role="builder"]:not([data-activity])) .bf-eyes:where(:not(.bb-shades)) {
   animation-name: bf-type;
 }
 .bf-root:not([data-face-style])[data-animated="true"][data-state="working"][data-activity="run"] .bf-head { animation: bf-bob var(--bf-loop); }

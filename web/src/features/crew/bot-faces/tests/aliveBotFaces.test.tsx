@@ -156,6 +156,8 @@ describe("Alive Crew BotFaces (#4636)", () => {
     expect(facesCss).toContain('.bf-root:not([data-face-style])[data-animated="true"][data-state="compacting"] .bf-head');
     expect(facesCss).toContain('.bf-root:not([data-face-style])[data-anim-mode="expressive"][data-state="thinking"] .bf-shell');
     expect(facesCss).toContain('.bf-eyes:not(.bb-shades)');
+    expect(facesCss).toContain(':where(:not([data-face-style="peek_a_boo"]))');
+    expect(facesCss).toContain('.bf-eyes:where(:not(.bb-shades))');
     expect(reactionsCss).toContain('.bf-root:not([data-face-style])[data-reaction="verified"] .bf-head');
     expect(babyCss).toContain('.bf-root[data-face-style][data-animated="true"][data-state="working"]:not([data-reaction]) .bb-head');
     expect(babyCss).toContain(".bb-eyes,\n.bb-eye {\n  transform-box: fill-box;\n  transform-origin: center;\n}");
