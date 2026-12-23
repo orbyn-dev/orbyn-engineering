@@ -82,8 +82,9 @@ export interface VoiceCatalogPreset {
   id: string;
   name: string;
   tagline: string;
-  provider?: LiveTalkerProvider | "all";
+  provider?: LiveTalkerProvider | "all" | string;
   default_bot?: string | null;
+  locale?: string;
   sample_text?: string | null;
 }
 
@@ -93,6 +94,14 @@ export interface VoiceCatalogResponse {
   languages?: string[];
   default_voice?: string;
   default_speed?: number;
+  default_tts_rate?: number;
+  min_tts_rate?: number;
+  max_tts_rate?: number;
+  default_turn_end_silence_ms?: number;
+  min_turn_end_silence_ms?: number;
+  max_turn_end_silence_ms?: number;
+  hardware_aec_supported?: boolean;
+  vad_backend?: string;
 }
 
 /** Request payload for `POST /api/voice/preview`. */
@@ -110,6 +119,12 @@ export interface VoicePreviewResponse {
   audio_base64?: string | null;
   mime_type?: string | null;
   spoken?: boolean;
+  played?: boolean;
+  voice_name?: string;
+  locale?: string;
+  tts_rate?: number;
+  sample_text?: string;
+  error?: string | null;
 }
 
 export interface VoiceStreamHandlers {

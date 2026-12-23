@@ -190,6 +190,32 @@ fn voice_from_row(row: StoredPluginState) -> VoiceConfig {
             .cloned()
             .and_then(|value| serde_json::from_value::<LiveTalkerProvider>(value).ok())
             .unwrap_or(defaults.live_provider),
+        tts_rate: row
+            .config_json
+            .get("tts_rate")
+            .and_then(Value::as_f64)
+            .map(|value| orbyn_contracts::clamp_voice_tts_rate(value as f32)),
+        locale: row
+            .config_json
+            .get("locale")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+        voice_name: row
+            .config_json
+            .get("voice_name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+        turn_end_silence_ms: row
+            .config_json
+            .get("turn_end_silence_ms")
+            .and_then(Value::as_u64)
+            .map(|value| {
+                orbyn_contracts::clamp_voice_turn_end_silence_ms(value.min(u32::MAX as u64) as u32)
+            }),
     }
 }
 

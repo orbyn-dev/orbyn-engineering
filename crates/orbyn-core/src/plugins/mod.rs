@@ -246,10 +246,8 @@ impl Core {
     }
 
     /// Validates and persists the Streaming Voice configuration without touching Computer Use state.
-    pub fn set_voice_config(&self, mut config: VoiceConfig) -> Result<VoiceConfig> {
-        let hotkey = config.hotkey.trim();
-        voice::validate_voice_hotkey(hotkey).map_err(CoreError::Invalid)?;
-        config.hotkey = hotkey.to_owned();
+    pub fn set_voice_config(&self, config: VoiceConfig) -> Result<VoiceConfig> {
+        let config = voice::sanitize_voice_config(config)?;
         let saved = self.store.save_voice_config(&config)?;
         if !saved.enabled {
             let _ = self.voice.cancel();

@@ -1,15 +1,14 @@
-//! Full-duplex Live Talker controller, event loop, and [`VoiceService`]/[`Core`] integration.
+//! Full-duplex Live Talker controller, lifecycle, and [`VoiceService`]/[`Core`] integration.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use orbyn_contracts::{ComputerMode, LiveTalkerProvider as ContractLiveProvider, VoiceConfig};
-use orbyn_voice::live::{
-    GeminiLiveBackend, LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent, LocalHybridBackend,
-    OpenAiRealtimeBackend, SecretApiKey, is_stop_phrase,
-};
-use orbyn_voice::tts::TtsEngine;
-use serde_json::json;
+use orbyn_contracts::{LiveTalkerProvider as ContractLiveProvider, VoiceConfig};
+use orbyn_voice::audio::AudioSource;
+use orbyn_voice::live::{LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent};
+use orbyn_voice::playback::{AudioOutputSink, NoopAudioOutputSink};
+use orbyn_voice::tts::{TtsEngine, clamp_tts_rate, normalize_locale_hint};
+use orbyn_voice::vad::{TURN_END_SILENCE_DEFAULT_MS, clamp_turn_end_silence_ms};
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
 use crate::app::Core;
@@ -17,18 +16,11 @@ use crate::error::{CoreError, Result};
 use crate::util::new_id;
 
 use super::VoiceService;
-use super::live_tools::{
-    build_live_config, build_talker_tools, cancel_active_runs, execute_talker_tool,
-    from_voice_provider,
-};
-use super::types::{
-    LiveAnnouncement, LiveTalkerStartRequest, LiveTalkerStatus, LiveTalkerStopResponse,
-    VoiceStreamEvent,
-};
+use super::live_capture::{BackendSlot, CaptureHandles, drive_live_events, spawn_mic_capture_loop};
+use super::live_tools::{build_talker_tools, from_voice_provider};
+use super::types::{LiveAnnouncement, LiveTalkerStatus, LiveTalkerStopResponse, VoiceStreamEvent};
 
 const LIVE_CONTROLLER_EVENTS_CAP: usize = 128;
-
-type BackendSlot = Arc<AsyncMutex<Box<dyn LiveTalkerBackend>>>;
 
 struct LiveRuntimeState {
     active: bool,
@@ -41,6 +33,8 @@ struct LiveRuntimeState {
     last_announcement: Option<String>,
     last_error: Option<String>,
     backend: Option<BackendSlot>,
+    output_sink: Option<Arc<dyn AudioOutputSink>>,
+    capture: Option<CaptureHandles>,
     driver_task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -60,16 +54,46 @@ impl Default for LiveRuntimeState {
             last_announcement: None,
             last_error: None,
             backend: None,
+            output_sink: None,
+            capture: None,
             driver_task: None,
         }
     }
 }
 
-/// Owns the active full-duplex Live Talker session, event loop, tool dispatch, and announcements.
+/// Owns the active full-duplex Live Talker session, 24 kHz PCM playback sink, live mic capture
+/// loop, event loop, tool dispatch, and announcements.
 pub struct LiveTalkerController {
     state: Mutex<LiveRuntimeState>,
     lifecycle: AsyncMutex<()>,
     events_tx: broadcast::Sender<LiveTalkerEvent>,
+}
+
+impl Drop for LiveTalkerController {
+    fn drop(&mut self) {
+        let (output_sink, capture, driver_task) = {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.active = false;
+            guard.session_id = None;
+            (
+                guard.output_sink.take(),
+                guard.capture.take(),
+                guard.driver_task.take(),
+            )
+        };
+        if let Some(capture) = capture {
+            capture.signal_stop_now();
+        }
+        if let Some(sink) = output_sink {
+            sink.stop();
+        }
+        if let Some(task) = driver_task {
+            task.abort();
+        }
+    }
 }
 
 impl Default for LiveTalkerController {
@@ -139,11 +163,12 @@ impl LiveTalkerController {
         }
     }
 
-    /// Connects `backend`, stores active session state, and spawns the async event/tool driver.
+    /// Connects `backend`, stores active session state, and spawns the async event/tool driver
+    /// using a no-op audio sink and no live microphone capture (ideal for protocol/tool tests).
     #[allow(clippy::too_many_arguments)]
     pub async fn start_with_backend(
         self: &Arc<Self>,
-        mut backend: Box<dyn LiveTalkerBackend>,
+        backend: Box<dyn LiveTalkerBackend>,
         config: LiveTalkerConfig,
         thread_id: Option<String>,
         core: Option<Weak<Core>>,
@@ -151,8 +176,40 @@ impl LiveTalkerController {
         tts: Arc<dyn TtsEngine>,
         key_configured: bool,
     ) -> Result<LiveTalkerStatus> {
+        self.start_with_io(
+            backend,
+            config,
+            thread_id,
+            core,
+            voice_events_tx,
+            tts,
+            key_configured,
+            None,
+            Arc::new(NoopAudioOutputSink),
+        )
+        .await
+    }
+
+    /// Connects `backend` with explicit live microphone capture and 24 kHz PCM playback sink.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_with_io(
+        self: &Arc<Self>,
+        mut backend: Box<dyn LiveTalkerBackend>,
+        mut config: LiveTalkerConfig,
+        thread_id: Option<String>,
+        core: Option<Weak<Core>>,
+        voice_events_tx: broadcast::Sender<VoiceStreamEvent>,
+        tts: Arc<dyn TtsEngine>,
+        key_configured: bool,
+        mic_input: Option<Box<dyn AudioSource>>,
+        output_sink: Arc<dyn AudioOutputSink>,
+    ) -> Result<LiveTalkerStatus> {
         let _lifecycle_guard = self.lifecycle.lock().await;
         let _ = self.stop_unlocked(&tts).await;
+
+        if let Some(ref source) = mic_input {
+            config.hardware_aec = source.has_hardware_aec();
+        }
 
         let provider = from_voice_provider(backend.provider());
         let rx = backend
@@ -164,7 +221,20 @@ impl LiveTalkerController {
         let tool_names: Vec<String> = config.tools.iter().map(|t| t.name.clone()).collect();
         let screen_frames_enabled = config.enable_screen_frames;
         let locale = config.locale.clone();
+        let turn_end_silence_ms = config
+            .turn_end_silence_ms
+            .map_or(TURN_END_SILENCE_DEFAULT_MS, clamp_turn_end_silence_ms);
         let backend_slot: BackendSlot = Arc::new(AsyncMutex::new(backend));
+
+        let capture = mic_input.map(|source| {
+            spawn_mic_capture_loop(
+                source,
+                Arc::clone(&backend_slot),
+                Arc::clone(&output_sink),
+                Arc::clone(&tts),
+                turn_end_silence_ms,
+            )
+        });
 
         let handle = tokio::spawn(drive_live_events(
             Arc::downgrade(self),
@@ -176,14 +246,26 @@ impl LiveTalkerController {
             self.events_tx.clone(),
             voice_events_tx,
             Arc::clone(&tts),
+            Arc::clone(&output_sink),
         ));
 
-        let (displaced_backend, displaced_task, last_announcement) = {
+        let (
+            displaced_backend,
+            displaced_sink,
+            displaced_capture,
+            displaced_task,
+            last_announcement,
+        ) = {
             let mut guard = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let displaced_backend = guard.backend.replace(backend_slot);
+            let displaced_sink = guard.output_sink.replace(output_sink);
+            let displaced_capture = match capture {
+                Some(cap) => guard.capture.replace(cap),
+                None => guard.capture.take(),
+            };
             let displaced_task = guard.driver_task.replace(handle);
             guard.active = true;
             guard.session_id = Some(session_id.clone());
@@ -195,10 +277,18 @@ impl LiveTalkerController {
             guard.last_error = None;
             (
                 displaced_backend,
+                displaced_sink,
+                displaced_capture,
                 displaced_task,
                 guard.last_announcement.clone(),
             )
         };
+        if let Some(cap) = displaced_capture {
+            cap.shutdown().await;
+        }
+        if let Some(sink) = displaced_sink {
+            sink.stop();
+        }
         if let Some(prev) = displaced_backend {
             let mut locked = prev.lock().await;
             let _ = locked.close().await;
@@ -221,14 +311,14 @@ impl LiveTalkerController {
         })
     }
 
-    /// Cleanly stops the active Live Talker session and halts TTS playback.
+    /// Cleanly stops the active Live Talker session, mic capture, 24 kHz playback, and TTS.
     pub async fn stop(&self, tts: &Arc<dyn TtsEngine>) -> LiveTalkerStopResponse {
         let _lifecycle_guard = self.lifecycle.lock().await;
         self.stop_unlocked(tts).await
     }
 
     async fn stop_unlocked(&self, tts: &Arc<dyn TtsEngine>) -> LiveTalkerStopResponse {
-        let (stopped, session_id, backend, driver_task) = {
+        let (stopped, session_id, backend, output_sink, capture, driver_task) = {
             let mut guard = self
                 .state
                 .lock()
@@ -240,10 +330,18 @@ impl LiveTalkerController {
                 stopped,
                 guard.session_id.take(),
                 guard.backend.take(),
+                guard.output_sink.take(),
+                guard.capture.take(),
                 guard.driver_task.take(),
             )
         };
+        if let Some(sink) = output_sink {
+            sink.stop();
+        }
         let _ = tts.stop();
+        if let Some(cap) = capture {
+            cap.shutdown().await;
+        }
         if let Some(backend) = backend {
             let mut locked = backend.lock().await;
             let _ = locked.close().await;
@@ -259,7 +357,7 @@ impl LiveTalkerController {
 
     /// Synchronously deactivates any active Live Talker session (used on non-async voice disable).
     pub fn deactivate_now(&self, tts: &Arc<dyn TtsEngine>) {
-        let (backend, driver_task) = {
+        let (backend, output_sink, capture, driver_task) = {
             let mut guard = self
                 .state
                 .lock()
@@ -267,8 +365,19 @@ impl LiveTalkerController {
             guard.active = false;
             guard.session_id = None;
             guard.screen_frames_enabled = false;
-            (guard.backend.take(), guard.driver_task.take())
+            (
+                guard.backend.take(),
+                guard.output_sink.take(),
+                guard.capture.take(),
+                guard.driver_task.take(),
+            )
         };
+        if let Some(cap) = capture {
+            cap.signal_stop_now();
+        }
+        if let Some(sink) = output_sink {
+            sink.stop();
+        }
         if let Some(task) = driver_task {
             task.abort();
         }
@@ -314,6 +423,19 @@ impl LiveTalkerController {
         let speak_external_tts = provider != ContractLiveProvider::LocalHybrid
             && !tts_muted.load(Ordering::Acquire)
             && voice_cfg.is_some_and(|cfg| cfg.enabled && cfg.tts_replies);
+        let locale_norm = voice_cfg
+            .and_then(|cfg| cfg.locale.as_deref())
+            .map(super::catalog::normalize_language_to_locale);
+        let locale_hint = locale_norm
+            .as_deref()
+            .and_then(|v| normalize_locale_hint(Some(v)))
+            .map(str::to_owned);
+        let rate_hint = voice_cfg.and_then(|cfg| cfg.tts_rate).map(clamp_tts_rate);
+        let voice_hint = voice_cfg
+            .and_then(|cfg| cfg.voice_name.as_deref())
+            .and_then(|v| {
+                super::catalog::resolve_provider_voice(v, ContractLiveProvider::LocalHybrid)
+            });
         let tts = Arc::clone(tts);
         let muted = Arc::clone(tts_muted);
         let gen_counter = Arc::clone(tts_generation);
@@ -332,7 +454,12 @@ impl LiveTalkerController {
                     if !muted.load(Ordering::Acquire)
                         && gen_counter.load(Ordering::Acquire) == expected_gen
                     {
-                        let _ = tts.speak(&spoken, None);
+                        let _ = tts.speak_with_options(
+                            &spoken,
+                            locale_hint.as_deref(),
+                            rate_hint,
+                            voice_hint.as_deref(),
+                        );
                     }
                 });
             }
@@ -340,122 +467,40 @@ impl LiveTalkerController {
             && !muted.load(Ordering::Acquire)
             && gen_counter.load(Ordering::Acquire) == expected_gen
         {
-            let _ = tts.speak(&spoken, None);
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn drive_live_events(
-    controller_weak: Weak<LiveTalkerController>,
-    session_id: String,
-    default_thread_id: Option<String>,
-    backend: BackendSlot,
-    mut rx: broadcast::Receiver<LiveTalkerEvent>,
-    core: Option<Weak<Core>>,
-    events_tx: broadcast::Sender<LiveTalkerEvent>,
-    voice_events_tx: broadcast::Sender<VoiceStreamEvent>,
-    tts: Arc<dyn TtsEngine>,
-) {
-    loop {
-        match rx.recv().await {
-            Ok(event) => {
-                let _ = events_tx.send(event.clone());
-                match event {
-                    LiveTalkerEvent::UserTranscript { text, is_final } => {
-                        let _ = voice_events_tx.send(VoiceStreamEvent {
-                            session_id: session_id.clone(),
-                            text: text.clone(),
-                            is_final,
-                            vad_active: !is_final,
-                            active_app_id: None,
-                            active_window_id: None,
-                            audio_level: 0.0,
-                            routed_thread_id: default_thread_id.clone(),
-                            routed_turn_id: None,
-                            utterance_seq: None,
-                            error: None,
-                        });
-                        if is_final && is_stop_phrase(&text) {
-                            let _ = tts.stop();
-                            {
-                                let locked = backend.lock().await;
-                                let _ = locked.interrupt_playback().await;
-                            }
-                            if let (Some(tid), Some(core_arc)) = (
-                                default_thread_id.as_deref(),
-                                core.as_ref().and_then(Weak::upgrade),
-                            ) {
-                                cancel_active_runs(&core_arc, tid);
-                            }
-                        }
-                    }
-                    LiveTalkerEvent::BargedIn => {
-                        let _ = tts.stop();
-                    }
-                    LiveTalkerEvent::StoppedByVoice => {
-                        let _ = tts.stop();
-                        if let (Some(tid), Some(core_arc)) = (
-                            default_thread_id.as_deref(),
-                            core.as_ref().and_then(Weak::upgrade),
-                        ) {
-                            cancel_active_runs(&core_arc, tid);
-                        }
-                    }
-                    LiveTalkerEvent::ToolCall {
-                        call_id,
-                        name,
-                        arguments,
-                    } => {
-                        let result = if let Some(core_arc) = core.as_ref().and_then(Weak::upgrade) {
-                            execute_talker_tool(
-                                &core_arc,
-                                default_thread_id.as_deref(),
-                                &name,
-                                &arguments,
-                            )
-                            .await
-                        } else {
-                            json!({ "ok": false, "error": "Core runtime unavailable." })
-                        };
-                        let locked = backend.lock().await;
-                        if let Err(err) = locked.send_tool_result(&call_id, &name, result).await {
-                            tracing::debug!(%err, tool = %name, "failed to return live tool result");
-                        }
-                    }
-                    LiveTalkerEvent::Error { message } => {
-                        if let Some(controller) = controller_weak.upgrade() {
-                            let mut guard = controller
-                                .state
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            if guard.session_id.as_deref() == Some(session_id.as_str()) {
-                                guard.last_error = Some(message);
-                            }
-                        }
-                    }
-                    LiveTalkerEvent::Closed => break,
-                    LiveTalkerEvent::Listening
-                    | LiveTalkerEvent::AssistantText { .. }
-                    | LiveTalkerEvent::AssistantAudioPcm24k(_) => {}
-                }
-            }
-            Err(broadcast::error::RecvError::Lagged(_)) => continue,
-            Err(broadcast::error::RecvError::Closed) => break,
+            let _ = tts.speak_with_options(
+                &spoken,
+                locale_hint.as_deref(),
+                rate_hint,
+                voice_hint.as_deref(),
+            );
         }
     }
 
-    if let Some(controller) = controller_weak.upgrade() {
-        let mut guard = controller
+    pub(super) fn record_session_error(&self, session_id: &str, message: String) {
+        let mut guard = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.session_id.as_deref() == Some(session_id.as_str()) {
+        if guard.session_id.as_deref() == Some(session_id) {
+            guard.last_error = Some(message);
+        }
+    }
+
+    pub(super) fn finish_session(&self, session_id: &str) -> Option<CaptureHandles> {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.session_id.as_deref() == Some(session_id) {
             guard.active = false;
             guard.session_id = None;
             guard.screen_frames_enabled = false;
             guard.backend = None;
+            guard.output_sink = None;
             guard.driver_task = None;
+            guard.capture.take()
+        } else {
+            None
         }
     }
 }
@@ -481,117 +526,5 @@ impl VoiceService {
         let i = &self.inner;
         i.live
             .announce(event, config, &i.tts, &i.tts_muted, &i.tts_generation);
-    }
-}
-
-impl Core {
-    /// Returns live status for the full-duplex Live Talker (never echoes any API key).
-    pub fn live_talker_status(&self) -> Result<LiveTalkerStatus> {
-        let voice_cfg = self.voice_config()?;
-        let computer_enabled = self
-            .computer_use_config()
-            .is_ok_and(|cfg| cfg.enabled && cfg.mode != ComputerMode::Off);
-        let key_configured = self.live_provider_key_configured(voice_cfg.live_provider);
-        Ok(self
-            .voice
-            .inner
-            .live
-            .status(&voice_cfg, computer_enabled, key_configured))
-    }
-
-    /// Starts a full-duplex Live Talker session using the configured provider (`LocalHybrid`
-    /// default with zero billing, or Keychain-authenticated `GeminiLive` / `OpenAiRealtime`).
-    pub async fn start_live_talker(
-        self: &Arc<Self>,
-        req: LiveTalkerStartRequest,
-    ) -> Result<LiveTalkerStatus> {
-        let voice_cfg = self.voice_config()?;
-        if !voice_cfg.enabled {
-            return Err(CoreError::Invalid(
-                "Streaming Voice is disabled in settings.".into(),
-            ));
-        }
-        let provider = req.provider.unwrap_or(voice_cfg.live_provider);
-        let backend: Box<dyn LiveTalkerBackend> = match provider {
-            ContractLiveProvider::LocalHybrid => {
-                Box::new(LocalHybridBackend::new(Arc::clone(&self.voice.inner.tts)))
-            }
-            ContractLiveProvider::GeminiLive => {
-                let secret = self
-                    .credentials
-                    .voice_live_key_secret("gemini_live")
-                    .map_err(|err| CoreError::Invalid(err.to_string()))?
-                    .ok_or_else(|| {
-                        CoreError::Invalid(
-                            "Gemini Live requires an API key saved in the OS Keychain.".into(),
-                        )
-                    })?;
-                let key = SecretApiKey::new(secret.as_str())
-                    .map_err(|err| CoreError::Invalid(err.to_string()))?;
-                Box::new(GeminiLiveBackend::new(key))
-            }
-            ContractLiveProvider::OpenAiRealtime => {
-                let secret = self
-                    .credentials
-                    .voice_live_key_secret("openai_realtime")
-                    .map_err(|err| CoreError::Invalid(err.to_string()))?
-                    .ok_or_else(|| {
-                        CoreError::Invalid(
-                            "OpenAI Realtime requires an API key saved in the OS Keychain.".into(),
-                        )
-                    })?;
-                let key = SecretApiKey::new(secret.as_str())
-                    .map_err(|err| CoreError::Invalid(err.to_string()))?;
-                Box::new(OpenAiRealtimeBackend::new(key))
-            }
-        };
-        self.start_live_talker_with_backend(req, backend).await
-    }
-
-    /// Starts a Live Talker session with an explicit [`LiveTalkerBackend`] (for tests).
-    pub async fn start_live_talker_with_backend(
-        self: &Arc<Self>,
-        req: LiveTalkerStartRequest,
-        backend: Box<dyn LiveTalkerBackend>,
-    ) -> Result<LiveTalkerStatus> {
-        let voice_cfg = self.voice_config()?;
-        if !voice_cfg.enabled {
-            return Err(CoreError::Invalid(
-                "Streaming Voice is disabled in settings.".into(),
-            ));
-        }
-        let computer_enabled = self
-            .computer_use_config()
-            .is_ok_and(|cfg| cfg.enabled && cfg.mode != ComputerMode::Off);
-        let config = build_live_config(&voice_cfg, &req, computer_enabled);
-        let provider = from_voice_provider(backend.provider());
-        let key_configured = self.live_provider_key_configured(provider);
-        self.voice
-            .inner
-            .live
-            .start_with_backend(
-                backend,
-                config,
-                req.thread_id,
-                Some(Arc::downgrade(self)),
-                self.voice.inner.events_tx.clone(),
-                Arc::clone(&self.voice.inner.tts),
-                key_configured,
-            )
-            .await
-    }
-
-    /// Stops any active full-duplex Live Talker session and halts TTS playback.
-    pub async fn stop_live_talker(&self) -> LiveTalkerStopResponse {
-        self.voice.inner.live.stop(&self.voice.inner.tts).await
-    }
-
-    fn live_provider_key_configured(&self, provider: ContractLiveProvider) -> bool {
-        let key = match provider {
-            ContractLiveProvider::LocalHybrid => return true,
-            ContractLiveProvider::GeminiLive => "gemini_live",
-            ContractLiveProvider::OpenAiRealtime => "openai_realtime",
-        };
-        self.credentials.voice_live_key_saved(key).unwrap_or(false)
     }
 }

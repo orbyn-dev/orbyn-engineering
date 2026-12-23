@@ -102,6 +102,7 @@ fn computer_use_and_streaming_voice_toggles_are_strictly_decoupled() {
         include_active_window_default: true,
         mode: orbyn_contracts::VoiceInputMode::Continuous,
         live_provider: orbyn_contracts::LiveTalkerProvider::LocalHybrid,
+        ..VoiceConfig::default()
     };
     core.set_voice_config(custom_voice.clone()).unwrap();
 

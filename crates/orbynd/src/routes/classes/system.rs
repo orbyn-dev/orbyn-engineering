@@ -218,6 +218,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/voice/preview",
+        "previewing a voice plays a spoken sample through local speakers",
+    ),
+    (
+        "POST",
         "/api/voice/start",
         "starting streaming voice capture activates the local microphone",
     ),
