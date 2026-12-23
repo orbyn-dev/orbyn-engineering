@@ -175,3 +175,35 @@ test("a binary changed after signing fails the signature check", { skip: !macos 
 test("a path that is not an app bundle is a usage error", { skip: !macos }, () => {
   assert.equal(check("/nonexistent/app.app").status, 2);
 });
+
+test("nested Resources/helpers/Orbyn Computer Use.app passes --release with runtime and no entitlements, and fails if entitled or tampered", { skip: !macos }, () => {
+  const built = app({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], orbynd: [] }, { runtime: true });
+  try {
+    const helperApp = join(built.path, "Contents", "Resources", "helpers", "Orbyn Computer Use.app");
+    const helperBin = join(helperApp, "Contents", "MacOS", "orbyn-computer-use");
+    mkdirSync(join(helperApp, "Contents", "MacOS"), { recursive: true });
+    copyFileSync("/usr/bin/true", helperBin);
+    writeFileSync(join(helperApp, "Contents", "PkgInfo"), "APPL????");
+    writeFileSync(
+      join(helperApp, "Contents", "Info.plist"),
+      `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleExecutable</key><string>orbyn-computer-use</string><key>CFBundleIdentifier</key><string>com.kinqsradio.orbyn.computer-use</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+    );
+
+    assert.equal(spawnSync("codesign", ["--force", "--sign", "-", "--options", "runtime", helperBin], { encoding: "utf8" }).status, 0);
+    assert.equal(spawnSync("codesign", ["--force", "--sign", "-", "--options", "runtime", helperApp], { encoding: "utf8" }).status, 0);
+    assert.equal(spawnSync("codesign", ["--force", "--sign", "-", "--options", "runtime", built.path], { encoding: "utf8" }).status, 0);
+
+    const ok = check(built.path, "--release");
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /Entitlements ok: 4 binaries checked\./);
+
+    // Tamper with nested helper Info.plist without re-signing the helper; nested verification must fail.
+    writeFileSync(join(helperApp, "Contents", "Resources-tampered.txt"), "tampered");
+    assert.equal(spawnSync("codesign", ["--force", "--sign", "-", "--options", "runtime", built.path], { encoding: "utf8" }).status, 0);
+    const badSeal = check(built.path, "--release");
+    assert.equal(badSeal.status, 1);
+    assert.match(badSeal.stderr, /nested helper signature does not verify/);
+  } finally {
+    rmSync(built.directory, { recursive: true, force: true });
+  }
+});

@@ -63,6 +63,25 @@ while IFS= read -r -d '' file; do
   esac
 done < <(find "$app/Contents/Resources/sdk" "$app/Contents/Resources/models" "$app/Contents/Frameworks" -type f -print0 2>/dev/null)
 
+# Nested helper .app bundles (e.g., Orbyn Computer Use.app) are signed inside-out with hardened runtime
+# and no entitlements before sealing the outer app bundle.
+for helper_dir in "$app/Contents/Helpers" "$app/Contents/Resources/helpers"; do
+  [ -d "$helper_dir" ] || continue
+  while IFS= read -r -d '' helper_app; do
+    while IFS= read -r -d '' helper_bin; do
+      case "$(file -b "$helper_bin")" in
+        *Mach-O*)
+          sign_file "$helper_bin"
+          echo "Signed (no entitlements): $helper_bin"
+          ;;
+      esac
+    done < <(find "$helper_app/Contents" -type f -print0 2>/dev/null)
+    sign_file "$helper_app"
+    codesign --verify --deep --strict "$helper_app"
+    echo "Signed nested helper (no entitlements): $helper_app"
+  done < <(find "$helper_dir" -maxdepth 1 -type d -name '*.app' -print0 2>/dev/null)
+done
+
 # b. Every other Mach-O in MacOS except the main executable (the bundle's signature signs it) and the host.
 main_executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
 while IFS= read -r -d '' file; do
