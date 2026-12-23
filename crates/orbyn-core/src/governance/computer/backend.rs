@@ -6,11 +6,19 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use orbyn_computer::{CapturedFrame, DesktopDriver, StreamConfig};
+#[cfg(unix)]
+use orbyn_computer::{HelperEvent, HelperPermissionPane, HelperPermissionsStatus};
 use orbyn_contracts::{ActionKind, ComputerAction, ComputerStatus};
+#[cfg(unix)]
+use orbyn_contracts::{ComputerMode, ComputerUseConfig};
 use serde_json::Value;
 use tokio::sync::Mutex;
+#[cfg(unix)]
+use tokio::sync::broadcast;
 
 use super::cdp::{BrowserSession, LaunchOptions};
+#[cfg(unix)]
+use super::helper::HelperStatus;
 use super::overlay::{self, draw};
 use super::policy::string_args;
 use super::{ComputerBackend, ComputerCommand, ResolvedAction, ResolvedTarget};
@@ -31,6 +39,8 @@ pub struct ComputerConfig {
 pub struct LocalBackend {
     config: ComputerConfig,
     driver: Arc<dyn DesktopDriver>,
+    #[cfg(unix)]
+    helper_driver: Option<Arc<super::helper::HelperDesktopDriver>>,
     native_available: bool,
     browser: Mutex<Option<BrowserSession>>,
     shell: Option<Arc<ShellBridge>>,
@@ -42,11 +52,14 @@ impl LocalBackend {
     fn build(
         config: ComputerConfig,
         driver: Arc<dyn DesktopDriver>,
+        #[cfg(unix)] helper_driver: Option<Arc<super::helper::HelperDesktopDriver>>,
         native_available: bool,
     ) -> Self {
         Self {
             config,
             driver,
+            #[cfg(unix)]
+            helper_driver,
             native_available,
             browser: Mutex::new(None),
             shell: None,
@@ -56,15 +69,42 @@ impl LocalBackend {
     }
 
     pub fn new(config: ComputerConfig) -> Self {
+        #[cfg(target_os = "macos")]
+        if config.desktop_program.is_none()
+            && let Some(launcher) = super::helper::HelperLauncher::discover()
+        {
+            let helper_driver = Arc::new(super::helper::HelperDesktopDriver::new(launcher));
+            let driver: Arc<dyn DesktopDriver> = helper_driver.clone();
+            return Self::build(config, driver, Some(helper_driver), true);
+        }
+
         Self::build(
             config,
             Arc::from(orbyn_computer::native_driver()),
+            #[cfg(unix)]
+            None,
             cfg!(any(target_os = "macos", windows)),
         )
     }
 
     pub fn with_driver(config: ComputerConfig, driver: Arc<dyn DesktopDriver>) -> Self {
-        Self::build(config, driver, true)
+        Self::build(
+            config,
+            driver,
+            #[cfg(unix)]
+            None,
+            true,
+        )
+    }
+
+    /// Constructs a backend wired directly to a [`HelperDesktopDriver`] (for tests or forced helper mode).
+    #[cfg(unix)]
+    pub fn with_helper_driver(
+        config: ComputerConfig,
+        helper_driver: Arc<super::helper::HelperDesktopDriver>,
+    ) -> Self {
+        let driver: Arc<dyn DesktopDriver> = helper_driver.clone();
+        Self::build(config, driver, Some(helper_driver), true)
     }
 
     /// Routes overlay drawing to the attached desktop shell, which must acknowledge it.
@@ -338,8 +378,64 @@ impl ComputerBackend for LocalBackend {
         }
     }
 
+    #[cfg(unix)]
+    fn subscribe_helper_events(&self) -> Option<broadcast::Receiver<HelperEvent>> {
+        self.helper_driver.as_ref().map(|h| h.subscribe_events())
+    }
+
+    #[cfg(unix)]
+    async fn helper_permissions(&self) -> Option<Result<HelperPermissionsStatus>> {
+        let h = self.helper_driver.as_ref()?;
+        Some(h.helper_permissions().await.map_err(native::map_error))
+    }
+
+    #[cfg(unix)]
+    async fn open_permission_pane(&self, pane: HelperPermissionPane) -> Result<()> {
+        let Some(h) = self.helper_driver.as_ref() else {
+            return Err(CoreError::Unsupported(
+                "Orbyn Computer Use helper is not installed.".into(),
+            ));
+        };
+        h.open_permission_pane(pane)
+            .await
+            .map_err(native::map_error)
+    }
+
+    #[cfg(unix)]
+    async fn restart_helper(&self) -> Result<HelperStatus> {
+        let Some(h) = self.helper_driver.as_ref() else {
+            return Err(CoreError::Unsupported(
+                "Orbyn Computer Use helper is not installed.".into(),
+            ));
+        };
+        h.restart_helper().await.map_err(native::map_error)
+    }
+
+    #[cfg(unix)]
+    async fn helper_status(&self) -> Option<HelperStatus> {
+        Some(self.helper_driver.as_ref()?.helper_status().await)
+    }
+
+    #[cfg(unix)]
+    async fn sync_safety_monitor(&self, config: &ComputerUseConfig) {
+        let Some(h) = self.helper_driver.as_ref() else {
+            return;
+        };
+        if config.enabled && config.mode != ComputerMode::Off {
+            let _ = h
+                .safety_start(config.pointer_pause, config.double_esc_abort, None)
+                .await;
+        } else {
+            h.safety_stop_if_running().await;
+        }
+    }
+
     async fn shutdown(&self) {
         let _ = self.driver.stream_stop().await;
+        #[cfg(unix)]
+        if let Some(h) = self.helper_driver.as_ref() {
+            let _ = h.shutdown_helper().await;
+        }
         *self.browser.lock().await = None;
     }
 }
