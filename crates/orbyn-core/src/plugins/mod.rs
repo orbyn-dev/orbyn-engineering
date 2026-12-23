@@ -147,6 +147,12 @@ impl Core {
                 microphone: lookup("microphone"),
                 platform: std::env::consts::OS.to_owned(),
                 detail: None,
+                helper_installed: None,
+                helper_running: None,
+                helper_bundle_id: None,
+                helper_bundle_path: None,
+                ad_hoc_signed: None,
+                screen_recording_requires_relaunch: None,
             };
         }
         if let Ok(diag) = orbyn_computer::native_driver().permissions().await {
@@ -158,6 +164,12 @@ impl Core {
             microphone: false,
             platform: std::env::consts::OS.to_owned(),
             detail: Some("OS permission status is queried by the desktop shell.".to_owned()),
+            helper_installed: None,
+            helper_running: None,
+            helper_bundle_id: None,
+            helper_bundle_path: None,
+            ad_hoc_signed: None,
+            screen_recording_requires_relaunch: None,
         }
     }
 

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::ResolvedTarget;
 pub use super::native_parse::{
-    app_to_json, map_error, observation_to_json, permissions_to_contract,
+    app_to_json, map_error, observation_to_json, permissions_to_contract, plain_permission_status,
 };
 use super::native_parse::{
     opt_str, opt_u64, parse_ax_action, parse_key_action, parse_observe_options,
