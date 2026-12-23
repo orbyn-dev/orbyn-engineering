@@ -555,22 +555,7 @@ export function createPluginsMock() {
         if (method === "GET") return { status: 200, body: structuredClone(voice) };
         if (method === "PUT") return handleVoiceConfigPut(body);
       }
-      if (method === "GET" && seg[2] === "status" && seg.length === 3) {
-        return { status: 200, body: voiceRuntime.voiceSnapshot() };
-      }
-      if (method === "POST" && seg[2] === "start" && seg.length === 3) {
-        return voiceRuntime.handleStart(body);
-      }
-      if (method === "POST" && seg[2] === "stop" && seg.length === 3) {
-        return voiceRuntime.handleStop();
-      }
-      if (method === "POST" && seg[2] === "tts" && seg[3] === "stop" && seg.length === 4) {
-        return { status: 200, body: { stopped: true } };
-      }
-      if (seg[2] === "live" && seg.length === 4) {
-        return voiceRuntime.handleLive(method, seg[3], body);
-      }
-      return null;
+      return voiceRuntime.handleRoute(method, seg, body);
     }
 
     return null;

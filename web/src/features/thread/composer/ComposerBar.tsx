@@ -1,5 +1,5 @@
 import { ArrowUp, ListPlus, Plus, Square } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { EngineStatus, ModelInfo, Thread } from "../../../api/types";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
@@ -7,6 +7,8 @@ import { shortModelName } from "../../../product/state/modelStore";
 import { useCommand } from "../../../product/shell/shortcuts";
 import type { StashedPrompt } from "../../../product/state/ui";
 import { Presence } from "../../../ui/Presence";
+import { resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
+import { ComposerDictateButton, ComposerStartVoiceButton } from "../../voice";
 import { ComposerPlusMenu } from "./menu/ComposerPlusMenu";
 import { ContextMeter } from "./view/ComposerExtras";
 import type { AccessView, useTraitsMenu } from "./chips/ComposerTraits";
@@ -34,6 +36,7 @@ export function ComposerBar({
   stopping,
   sending,
   canSend,
+  hasPendingAttachments = false,
   pasteReviewBlocked = false,
   serviceDown,
   effortShown,
@@ -45,6 +48,7 @@ export function ComposerBar({
   pickModel,
   stop,
   onCreateRoutine,
+  onInsertTranscript,
   optionalActions,
 }: {
   followUp: "Decline and reply" | "Steer" | "Queue";
@@ -65,6 +69,7 @@ export function ComposerBar({
   stopping: boolean;
   sending: boolean;
   canSend: boolean;
+  hasPendingAttachments?: boolean;
   pasteReviewBlocked?: boolean;
   serviceDown: boolean;
   effortShown: boolean;
@@ -76,6 +81,7 @@ export function ComposerBar({
   pickModel(next: { engine: string; model: string | null }): Promise<void>;
   stop(): Promise<void>;
   onCreateRoutine?(): void;
+  onInsertTranscript?(text: string): void;
   /** The action contributions, rendered through the contribution host inside the + menu. */
   optionalActions?: ReactNode;
 }) {
@@ -85,10 +91,14 @@ export function ComposerBar({
   const stopFocusedRef = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [modelPicker, setModelPicker] = useState<{ anchor: DOMRect; trigger: HTMLElement } | null>(null);
+  const globalProfile = useCrewProfiles((state) => state.global);
+  const projectProfile = useCrewProfiles((state) => (thread.project_id ? state.projects[thread.project_id] : undefined));
+  const chiefAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, "chief_of_staff");
   const unmanaged = isUnmanaged(engine);
   const raw = model?.label ?? thread.model;
   const modelValue = toolbarModel(raw ? shortModelName(raw) : engineName);
   const stopDisabled = stopping || serviceDown;
+  const showVoiceStart = !busy && !draft.trim() && !hasPendingAttachments && !pasteReviewBlocked;
 
   useEffect(() => {
     setMenuOpen(false);
@@ -128,7 +138,10 @@ export function ComposerBar({
         aria-label="Attach files"
         onChange={(event) => upload(event.target.files)}
       />
-      <div className="composer-pill">
+      <div
+        className="composer-pill"
+        style={{ "--composer-bot-accent": chiefAvatar.colorHex } as CSSProperties}
+      >
         <button
           ref={plus}
           type="button"
@@ -145,6 +158,13 @@ export function ComposerBar({
         {field}
         <span className="composer-pill-actions">
           {contextMeter ? <ContextMeter threadId={thread.id} disabled={busy} /> : null}
+          {onInsertTranscript ? (
+            <ComposerDictateButton
+              threadId={thread.id}
+              disabled={serviceDown}
+              onInsertTranscript={onInsertTranscript}
+            />
+          ) : null}
           {busy ? (
             <button
               ref={stopButtonRef}
@@ -178,10 +198,13 @@ export function ComposerBar({
               <Square size={12} fill="currentColor" aria-hidden />
             </button>
           ) : null}
-          {!busy || draft.trim() || canSend || pasteReviewBlocked ? (
+          {showVoiceStart ? (
+            <ComposerStartVoiceButton threadId={thread.id} disabled={serviceDown} />
+          ) : !busy || draft.trim() || canSend || pasteReviewBlocked ? (
             <button
               type="submit"
               className={busy ? "send-btn queue-btn" : "send-btn"}
+              data-composer-action="send"
               title={pasteReviewBlocked ? "Review keys before sending" : busy ? followUp : "Send"}
               aria-label={
                 pasteReviewBlocked

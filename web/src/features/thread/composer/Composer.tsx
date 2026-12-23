@@ -1,4 +1,4 @@
-import { ComposerVoiceTray, LiveVoiceHeader } from "../../voice";
+import { ComposerDictationBar, ComposerVoiceTray, LiveVoiceCallOverlay, LiveVoiceHeader } from "../../voice";
 import {
   useCallback,
   useEffect,
@@ -407,6 +407,16 @@ export function Composer({
     [thread.id, thread.project_id, busy, serviceDown, snapshot.button, crew.modeToggle, crew.crewActions],
   );
 
+  const insertDictatedTranscript = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const current = useUi.getState().drafts[thread.id] ?? "";
+    const next = current.trim() ? `${current.trimEnd()} ${trimmed}` : trimmed;
+    setDraft(thread.id, next);
+    caretAfterEdit.current = next.length;
+    field.current?.focus();
+  }, [field, setDraft, thread.id]);
+
   return (
     <>
       <form
@@ -464,6 +474,7 @@ export function Composer({
             onDeleteStash={dropStash}
             onCloseStash={() => setStashOpen(false)}
           />
+          <LiveVoiceCallOverlay threadId={thread.id} projectId={thread.project_id} />
           <LiveVoiceHeader threadId={thread.id} />
           <div className="composer-box" {...boxProps}>
             <SuggestionPopover
@@ -484,7 +495,12 @@ export function Composer({
               snapshotCapturing={snapshot.capturing}
               attachments={attachments}
               overBy={overBy}
-              voiceShelf={<ComposerVoiceTray threadId={thread.id} setupOnly />}
+              voiceShelf={
+                <>
+                  <ComposerDictationBar threadId={thread.id} onInsertTranscript={insertDictatedTranscript} />
+                  <ComposerVoiceTray threadId={thread.id} setupOnly />
+                </>
+              }
               onSetDraft={setDraft}
               onCancelSnapshot={snapshot.cancel}
               setAttachments={setAttachments}
@@ -536,6 +552,7 @@ export function Composer({
               stopping={stopping}
               sending={sending}
               canSend={canSend}
+              hasPendingAttachments={attachments.length > 0 || chips.length > 0 || uploading || transcripts.reading || transcripts.ids.length > 0}
               pasteReviewBlocked={pasteGuard.hasPending}
               serviceDown={serviceDown}
               effortShown={controls.effortShown}
@@ -546,6 +563,7 @@ export function Composer({
               setStashOpen={setStashOpen}
               pickModel={controls.pickModel}
               stop={stop}
+              onInsertTranscript={insertDictatedTranscript}
               onCreateRoutine={() => {
                 setDraft(thread.id, appendRoutinePrompt(useUi.getState().drafts[thread.id] ?? ""));
                 field.current?.focus();

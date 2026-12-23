@@ -77,6 +77,41 @@ export interface LiveTalkerStopResponse {
   session_id?: string | null;
 }
 
+/** Curated voice preset returned by `GET /api/voice/catalog`. */
+export interface VoiceCatalogPreset {
+  id: string;
+  name: string;
+  tagline: string;
+  provider?: LiveTalkerProvider | "all";
+  default_bot?: string | null;
+  sample_text?: string | null;
+}
+
+/** JSON response returned by `GET /api/voice/catalog`. */
+export interface VoiceCatalogResponse {
+  voices: VoiceCatalogPreset[];
+  languages?: string[];
+  default_voice?: string;
+  default_speed?: number;
+}
+
+/** Request payload for `POST /api/voice/preview`. */
+export interface VoicePreviewRequest {
+  voice_id: string;
+  speed?: number;
+  language?: string;
+  text?: string;
+}
+
+/** JSON response returned by `POST /api/voice/preview`. */
+export interface VoicePreviewResponse {
+  ok: boolean;
+  voice_id: string;
+  audio_base64?: string | null;
+  mime_type?: string | null;
+  spoken?: boolean;
+}
+
 export interface VoiceStreamHandlers {
   onStatus?: (status: VoiceStatus) => void;
   onTranscript?: (event: VoiceTranscriptEvent) => void;
@@ -278,6 +313,14 @@ export const voiceEndpoints = {
   /** Stops an active full-duplex Live Talker session. */
   voiceLiveStop: () =>
     request<LiveTalkerStopResponse>("POST", "/api/voice/live/stop", {}),
+
+  /** Reads curated Streaming Voice & Live Talker voice presets. */
+  voiceCatalog: (signal?: AbortSignal) =>
+    request<VoiceCatalogResponse>("GET", "/api/voice/catalog", undefined, signal),
+
+  /** Plays or synthesizes a short 1-click voice preset preview. */
+  voicePreview: (body: VoicePreviewRequest) =>
+    request<VoicePreviewResponse>("POST", "/api/voice/preview", body),
 
   /** Subscribes to the Streaming Voice status and transcript SSE stream. */
   subscribeVoiceStream,

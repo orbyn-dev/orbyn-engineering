@@ -140,7 +140,7 @@ export function maybeAutoDeliverNativeFinal(params: {
 }): void {
   const { prev, event, matches, tracker, getResetSeq, getState, setState } = params;
   if (!matches || !event.is_final || event.source !== "native") return;
-  if (!prev.voiceEnabled || prev.paused) return;
+  if (!prev.voiceEnabled || prev.paused || !prev.autoDeliver) return;
 
   const runtimeError =
     (typeof event.error === "string" && event.error.trim()) ||

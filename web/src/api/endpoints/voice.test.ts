@@ -386,4 +386,33 @@ describe("mock plugins voice & computer-consent scenario", () => {
       ["/api/voice/tts/stop", "POST", JSON.stringify({ muted: false })],
     ]);
   });
+
+  it("calls voiceLiveStatus, voiceLiveStart, voiceLiveStop, voiceCatalog, and voicePreview endpoints", async () => {
+    const mock = installMockFetch();
+    mock.handle("PUT", "/api/voice/config", {
+      enabled: true,
+      engine: "builtin_sherpa",
+      hotkey: "Option+Space",
+      floating_pill: true,
+      tts_replies: false,
+      include_active_window_default: false,
+      live_provider: "local_hybrid",
+    });
+
+    const catalog = await api.voiceCatalog();
+    expect(catalog.voices.map((v) => v.id)).toContain("sage");
+
+    const preview = await api.voicePreview({ voice_id: "sage", speed: 1.1, language: "auto" });
+    expect(preview).toMatchObject({ ok: true, voice_id: "sage" });
+
+    const beforeStatus = await api.voiceLiveStatus();
+    expect(beforeStatus.active).toBe(false);
+
+    const started = await api.voiceLiveStart({ thread_id: "t-done", voice_name: "sage", tts_rate: 1.1 });
+    expect(started.active).toBe(true);
+    expect(started.thread_id).toBe("t-done");
+
+    const stopped = await api.voiceLiveStop();
+    expect(stopped.stopped).toBe(true);
+  });
 });

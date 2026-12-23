@@ -202,7 +202,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       };
     },
 
-    async startListening(threadId) {
+    async startListening(threadId, opts) {
       const current = get();
       if (!current.voiceEnabled) return false;
       if (!canSendPersonKey()) {
@@ -221,6 +221,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
       const explicitThread = threadId?.trim() || null;
       const targetThreadId = explicitThread ?? resolveTargetThreadId(current.activeThreadId);
+      const autoDeliver = opts?.autoDeliver ?? true;
 
       utteranceTracker.clearLastSession();
       set({
@@ -231,7 +232,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         finalText: "",
         routedByServerSessionId: null,
         error: null,
-        pillOpen: current.floatingPillEnabled,
+        pillOpen: autoDeliver ? current.floatingPillEnabled : false,
+        autoDeliver,
         activeThreadId: targetThreadId,
       });
 
@@ -345,7 +347,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
               paused: false,
               vadActive: false,
               activeSessionId: null,
-              ...(shouldSend ? { partialText: "" } : {}),
+              autoDeliver: true,
+              ...(shouldSend || shouldCancel ? { partialText: "", finalText: "" } : {}),
             });
             return true;
           }

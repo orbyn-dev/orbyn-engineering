@@ -1,0 +1,307 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../../api/client";
+import type { Thread } from "../../../api/types";
+import { useComposerChips } from "../../../product/state/composerChipStore";
+import { useModelStore } from "../../../product/state/modelStore";
+import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
+import { Composer } from "../../thread/composer/Composer";
+import { installComposerTransport } from "../../thread/composer/support/composerTransport";
+import { useDictationStore } from "../state/dictationStore";
+import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
+import { useVoiceStore } from "../state/voiceStore";
+import { DICTATION_HOLD_MS } from "../ui/ComposerDictationControls";
+import { LiveVoiceCallOverlay } from "../ui/LiveVoiceCallOverlay";
+import { VoicePickerContent } from "../ui/VoicePickerPopover";
+
+const thread: Thread = {
+  id: "t-duplex-1", project_id: "p-1", title: "Voice duplex thread", engine: "claude", model: "opus", cwd: "/repo",
+  worktree: null, skill_profile: null, scratch: false, active_run: null, last_run_state: null,
+  created_at: "2026-12-23T00:00:00Z", updated_at: "2026-12-23T00:00:00Z",
+};
+
+describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    useVoiceStore.getState().reset();
+    useDictationStore.getState().reset();
+    useLiveVoiceCallStore.getState().reset();
+    useComposerChips.setState({ chips: {}, reviewDrafts: {} });
+    useModelStore.setState(useModelStore.getInitialState(), true);
+    useUi.setState({ drafts: {} });
+    useWorkspace.setState({ approvals: { data: [], error: null, loading: false } });
+    installComposerTransport({ threads: { [thread.id]: thread } });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    useVoiceStore.getState().reset();
+    useDictationStore.getState().reset();
+    useLiveVoiceCallStore.getState().reset();
+    vi.restoreAllMocks();
+  });
+
+  it("morphs empty composer Start voice chat waveform into ↑ Send on 1 non-whitespace char, and keeps Stop untouched when running", async () => {
+    const user = userEvent.setup();
+    const view = render(<Composer thread={thread} engine={null} showContext />);
+
+    expect(screen.getByRole("button", { name: "Start voice chat" })).toHaveAttribute("data-composer-action", "voice");
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+
+    const input = screen.getByRole("textbox");
+    await user.type(input, "   ");
+    expect(screen.getByRole("button", { name: "Start voice chat" })).toBeVisible();
+
+    await user.type(input, "H");
+    expect(screen.queryByRole("button", { name: "Start voice chat" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute("data-composer-action", "send");
+
+    await user.clear(input);
+    expect(screen.getByRole("button", { name: "Start voice chat" })).toBeVisible();
+
+    act(() => {
+      useComposerChips.setState({
+        chips: { [thread.id]: [{ id: "c-1", kind: "terminal", title: "Terminal", output: "ok", lineStart: 1, lineEnd: 1 }] },
+      });
+    });
+    expect(screen.getByRole("button", { name: "Send" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Start voice chat" })).toBeNull();
+
+    act(() => useComposerChips.setState({ chips: {} }));
+    view.rerender(<Composer thread={{ ...thread, active_run: { id: "r-busy", state: "running" } as never }} engine={null} showContext />);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Start voice chat" })).toBeNull();
+  });
+
+  it("supports pointer tap (< 300ms) toggle vs hold (>= 300ms) push-to-talk dictation and inserts transcript into composer", () => {
+    vi.useFakeTimers();
+    render(<Composer thread={thread} engine={null} showContext />);
+
+    const micBtn = screen.getByTestId("composer-dictate-btn");
+    expect(micBtn).toHaveAttribute("title", expect.stringMatching(/Click or hold .* to dictate/));
+    expect(screen.getByRole("tooltip")).toHaveTextContent(/Click or hold.*to dictate/);
+
+    fireEvent.pointerDown(micBtn, { button: 0 });
+    act(() => { vi.advanceTimersByTime(120); });
+    fireEvent.pointerUp(window);
+    expect(useDictationStore.getState()).toMatchObject({ active: true, mode: "toggle" });
+
+    act(() => useDictationStore.getState().setInterimText("Ship the duplex voice picker"));
+    expect(screen.getByTestId("composer-dictation-bar")).toHaveTextContent("Ship the duplex voice picker");
+
+    fireEvent.pointerDown(micBtn, { button: 0 });
+    fireEvent.pointerUp(window);
+    expect(useDictationStore.getState().active).toBe(false);
+    expect(screen.getByRole("textbox")).toHaveValue("Ship the duplex voice picker");
+
+    fireEvent.pointerDown(micBtn, { button: 0 });
+    act(() => { vi.advanceTimersByTime(DICTATION_HOLD_MS + 40); });
+    expect(useDictationStore.getState().mode).toBe("hold");
+    act(() => useDictationStore.getState().setInterimText("with hold to talk"));
+    fireEvent.pointerUp(window);
+    expect(useDictationStore.getState().active).toBe(false);
+    expect(screen.getByRole("textbox")).toHaveValue("Ship the duplex voice picker with hold to talk");
+  });
+
+  it("supports keyboard ⌘D / Ctrl+D tap-vs-hold dictation, prevents diff.toggle double-fire, and ignores conflicting modifiers", () => {
+    vi.useFakeTimers();
+    const modInit = /mac/i.test(navigator.platform || navigator.userAgent)
+      ? { metaKey: true, ctrlKey: false }
+      : { ctrlKey: true, metaKey: false };
+    render(<Composer thread={thread} engine={null} showContext />);
+
+    const diffToggleSpy = vi.fn();
+    document.addEventListener("keydown", diffToggleSpy);
+    try {
+      const box = screen.getByRole("textbox");
+      box.focus();
+
+      act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", shiftKey: true, ...modInit, cancelable: true })));
+      expect(useDictationStore.getState().active).toBe(false);
+      expect(diffToggleSpy).toHaveBeenCalledTimes(1);
+      diffToggleSpy.mockClear();
+
+      const tapDown = new KeyboardEvent("keydown", { key: "d", code: "KeyD", ...modInit, cancelable: true });
+      act(() => document.dispatchEvent(tapDown));
+      expect(tapDown.defaultPrevented).toBe(true);
+      expect(diffToggleSpy).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(100);
+        window.dispatchEvent(new KeyboardEvent("keyup", { key: "d", code: "KeyD", ...modInit }));
+      });
+      expect(useDictationStore.getState()).toMatchObject({ active: true, mode: "toggle" });
+
+      act(() => {
+        useDictationStore.getState().setInterimText("First tap utterance");
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", ...modInit, cancelable: true }));
+        window.dispatchEvent(new KeyboardEvent("keyup", { key: "d", code: "KeyD", ...modInit }));
+      });
+      expect(diffToggleSpy).not.toHaveBeenCalled();
+      expect(useDictationStore.getState().active).toBe(false);
+      expect(box).toHaveValue("First tap utterance");
+
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", ...modInit, cancelable: true }));
+        vi.advanceTimersByTime(DICTATION_HOLD_MS + 50);
+      });
+      expect(diffToggleSpy).not.toHaveBeenCalled();
+      expect(useDictationStore.getState().mode).toBe("hold");
+      act(() => {
+        useDictationStore.getState().setInterimText("and held utterance");
+        window.dispatchEvent(new KeyboardEvent("keyup", { key: "d", code: "KeyD", ...modInit }));
+      });
+      expect(useDictationStore.getState().active).toBe(false);
+      expect(box).toHaveValue("First tap utterance and held utterance");
+    } finally {
+      document.removeEventListener("keydown", diffToggleSpy);
+    }
+  });
+
+  it("keeps daemon-backed dictation draft-only (no auto-send on native final) and clears stale voiceStore text on stop", async () => {
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-draft-1", listening: true, engine: "builtin_sherpa", ready: true, error: null,
+    });
+    vi.spyOn(api, "voiceStop").mockResolvedValue({ stopped: true, session_id: "vs-draft-1", last_transcript: "Draft only text" });
+    const startRunSpy = vi.spyOn(api, "startRun");
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
+
+    const inserted: string[] = [];
+    await act(async () => {
+      useDictationStore.getState().startDictation(thread.id, "toggle");
+      await Promise.resolve();
+    });
+    expect(useVoiceStore.getState().autoDeliver).toBe(false);
+
+    act(() => {
+      useVoiceStore.getState().handleTranscriptEvent({
+        session_id: "vs-draft-1", text: "Draft only text", is_final: true, vad_active: false, source: "native",
+      });
+    });
+    expect(startRunSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      useDictationStore.getState().stopDictation((text) => inserted.push(text));
+      await Promise.resolve();
+    });
+    expect(inserted).toEqual(["Draft only text"]);
+    expect(useVoiceStore.getState()).toMatchObject({ partialText: "", finalText: "", autoDeliver: true });
+  });
+
+  it("cancels an in-flight voiceLiveStart cleanly if stopCall runs before start resolves", async () => {
+    let resolveStart!: (value: Awaited<ReturnType<typeof api.voiceLiveStart>>) => void;
+    vi.spyOn(api, "voiceLiveStart").mockImplementation(() => new Promise((resolve) => { resolveStart = resolve; }));
+    const stopSpy = vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: "live-late" });
+
+    const pending = useLiveVoiceCallStore.getState().startCall({ threadId: thread.id });
+    await useLiveVoiceCallStore.getState().stopCall();
+    expect(useLiveVoiceCallStore.getState().active).toBe(false);
+
+    resolveStart({
+      active: true, session_id: "live-late", provider: "local_hybrid", thread_id: thread.id, locale: "en-US",
+      tools: [], screen_frames_enabled: false, key_configured: true, last_announcement: null, error: null,
+    });
+    expect(await pending).toBe(false);
+    expect(useLiveVoiceCallStore.getState().active).toBe(false);
+    expect(stopSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders VoicePickerContent 2-column grid, speed slider (0.75x–1.5x), language selector, active-bot badges, and 1-click preview toggle", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "voiceCatalog").mockResolvedValue({
+      voices: [
+        { id: "sage", name: "Sage", tagline: "Warm & calm", default_bot: "Chief of Staff" },
+        { id: "helix", name: "Helix", tagline: "Crisp & clear", default_bot: "Builder" },
+        { id: "liora", name: "Liora", tagline: "Bright & steady", default_bot: null },
+        { id: "atlas", name: "Atlas", tagline: "Low & focused", default_bot: "Reviewer" },
+        { id: "nova", name: "Nova", tagline: "Neutral studio", default_bot: null },
+        { id: "cove", name: "Cove", tagline: "Light & fast", default_bot: null },
+      ],
+    });
+    const previewSpy = vi.spyOn(api, "voicePreview").mockResolvedValue({ ok: true, voice_id: "helix", spoken: true });
+
+    render(<VoicePickerContent />);
+    const grid = await screen.findByRole("group", { name: "Curated voices" });
+    expect(within(grid).getByText("Active: Chief of Staff")).toBeVisible();
+    expect(within(grid).getByText("Active: Builder")).toBeVisible();
+
+    const slider = screen.getByRole("slider", { name: "Voice speed" });
+    expect(slider).toHaveAttribute("min", "0.75");
+    expect(slider).toHaveAttribute("max", "1.5");
+    expect(screen.getByTestId("voice-speed-readout")).toHaveTextContent("1.0x");
+    fireEvent.change(slider, { target: { value: "1.25" } });
+    expect(screen.getByTestId("voice-speed-readout")).toHaveTextContent("1.25x");
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Voice language" }), "vi");
+    expect(useLiveVoiceCallStore.getState().language).toBe("vi");
+
+    const previewBtn = screen.getByRole("button", { name: "Preview Helix" });
+    expect(previewBtn).toHaveAttribute("aria-pressed", "false");
+    await user.click(previewBtn);
+    await waitFor(() => expect(previewSpy).toHaveBeenCalledWith(expect.objectContaining({ voice_id: "helix", speed: 1.25, language: "vi" })));
+    const pauseBtn = screen.getByRole("button", { name: "Pause preview Helix" });
+    expect(pauseBtn).toHaveAttribute("aria-pressed", "true");
+    await user.click(pauseBtn);
+    expect(screen.getByRole("button", { name: "Preview Helix" })).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(screen.getByRole("button", { name: /^Atlas/ }));
+    expect(useLiveVoiceCallStore.getState().voiceId).toBe("atlas");
+  });
+
+  it("drives LiveVoiceCallOverlay start, BotFace states, mute, live captions, voice switcher popover, and Esc-to-end", async () => {
+    const user = userEvent.setup();
+    const startSpy = vi.spyOn(api, "voiceLiveStart").mockResolvedValue({
+      active: true, session_id: "live-42", provider: "local_hybrid", thread_id: thread.id, locale: "en-US",
+      tools: ["delegate_task"], screen_frames_enabled: false, key_configured: true,
+      last_announcement: "Ready to review the PR — interrupt anytime.", error: null,
+    });
+    const stopSpy = vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: "live-42" });
+    vi.spyOn(api, "voiceCatalog").mockRejectedValue(new Error("offline fallback"));
+
+    render(<><LiveVoiceCallOverlay threadId={thread.id} projectId={thread.project_id} /><Composer thread={thread} engine={null} showContext /></>);
+    expect(screen.queryByTestId("live-voice-call-overlay")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Start voice chat" }));
+    await waitFor(() => expect(startSpy).toHaveBeenCalledWith(expect.objectContaining({ thread_id: thread.id, voice_name: "sage", tts_rate: 1 })));
+
+    const overlay = (await screen.findAllByTestId("live-voice-call-overlay"))[0]!;
+    expect(within(overlay).getByTestId("live-call-assistant-caption")).toHaveTextContent("Ready to review the PR — interrupt anytime.");
+    expect(within(overlay).getByRole("img", { name: "Chief of Staff live call" })).toHaveAttribute("data-state", "waiting");
+
+    act(() => {
+      useLiveVoiceCallStore.getState().setStatus("thinking");
+      useLiveVoiceCallStore.getState().setCaptions({ user: "Summarize the diff" });
+    });
+    expect(within(overlay).getByRole("img", { name: "Chief of Staff live call" })).toHaveAttribute("data-state", "thinking");
+    expect(within(overlay).getByTestId("live-call-user-caption")).toHaveTextContent("Summarize the diff");
+
+    act(() => useLiveVoiceCallStore.getState().setStatus("speaking"));
+    expect(within(overlay).getByRole("img", { name: "Chief of Staff live call" })).toHaveAttribute("data-state", "working");
+
+    await user.click(within(overlay).getByRole("button", { name: "Mute microphone" }));
+    expect(within(overlay).getByRole("button", { name: "Unmute microphone" })).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(within(overlay).getByRole("button", { name: "Switch voice" }));
+    const popover = within(overlay).getByTestId("voice-picker-popover");
+    expect(within(popover).getByText("Cove")).toBeVisible();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(useLiveVoiceCallStore.getState().pickerOpen).toBe(false));
+    expect(useLiveVoiceCallStore.getState().active).toBe(true);
+
+    const docEscSpy = vi.fn();
+    document.addEventListener("keydown", docEscSpy);
+    try {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+      await waitFor(() => expect(stopSpy).toHaveBeenCalledTimes(1));
+      expect(docEscSpy).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener("keydown", docEscSpy);
+    }
+    expect(useLiveVoiceCallStore.getState().active).toBe(false);
+    expect(screen.queryByTestId("live-voice-call-overlay")).toBeNull();
+  });
+});

@@ -1,13 +1,25 @@
 import type {
   LiveTalkerProvider,
+  VoiceCatalogPreset,
+  VoiceCatalogResponse,
   VoiceConfig,
   VoiceEngineKind,
+  VoicePreviewResponse,
   VoiceStatus,
   VoiceStopResponse,
   VoiceTranscriptEvent,
 } from "../../src/api/types.ts";
 import type { LiveTalkerStatus, LiveTalkerStopResponse } from "../../src/api/endpoints/voice.ts";
 import { err, type MockResponse } from "./types.ts";
+
+const MOCK_VOICE_CATALOG: readonly VoiceCatalogPreset[] = [
+  { id: "sage", name: "Sage", tagline: "Warm & calm", provider: "all", default_bot: "Chief of Staff" },
+  { id: "helix", name: "Helix", tagline: "Crisp & clear", provider: "all", default_bot: "Builder" },
+  { id: "liora", name: "Liora", tagline: "Bright & steady", provider: "all", default_bot: null },
+  { id: "atlas", name: "Atlas", tagline: "Low & focused", provider: "all", default_bot: "Reviewer" },
+  { id: "nova", name: "Nova", tagline: "Neutral studio", provider: "all", default_bot: null },
+  { id: "cove", name: "Cove", tagline: "Light & fast", provider: "all", default_bot: null },
+];
 
 export type VoiceStreamFrame =
   | { event: "status"; data: VoiceStatus }
@@ -185,6 +197,39 @@ export function createVoicePluginMock(
     return null;
   }
 
+  function handleCatalog(): MockResponse {
+    const response: VoiceCatalogResponse = {
+      voices: MOCK_VOICE_CATALOG.map((preset) => ({ ...preset })),
+      languages: ["auto", "en", "vi", "ja", "es", "fr", "de", "ko", "zh"],
+      default_voice: "sage",
+      default_speed: 1.0,
+    };
+    return { status: 200, body: response };
+  }
+
+  function handlePreview(body: unknown): MockResponse {
+    if (!isRecord(body) || typeof body.voice_id !== "string" || !body.voice_id.trim()) {
+      return err(400, "invalid_input", "voice_id is required.");
+    }
+    const response: VoicePreviewResponse = {
+      ok: true,
+      voice_id: body.voice_id.trim(),
+      spoken: true,
+    };
+    return { status: 200, body: response };
+  }
+
+  function handleRoute(method: string, seg: string[], body: unknown): MockResponse | null {
+    if (method === "GET" && seg[2] === "status" && seg.length === 3) return { status: 200, body: voiceSnapshot() };
+    if (method === "POST" && seg[2] === "start" && seg.length === 3) return handleStart(body);
+    if (method === "POST" && seg[2] === "stop" && seg.length === 3) return handleStop();
+    if (method === "POST" && seg[2] === "tts" && seg[3] === "stop" && seg.length === 4) return { status: 200, body: { stopped: true } };
+    if (method === "GET" && seg[2] === "catalog" && seg.length === 3) return handleCatalog();
+    if (method === "POST" && seg[2] === "preview" && seg.length === 3) return handlePreview(body);
+    if (seg[2] === "live" && seg.length === 4) return handleLive(method, seg[3], body);
+    return null;
+  }
+
   return {
     reset,
     voiceSnapshot,
@@ -194,5 +239,6 @@ export function createVoicePluginMock(
     handleStart,
     handleStop,
     handleLive,
+    handleRoute,
   };
 }
