@@ -44,50 +44,25 @@ beforeEach(() => {
   });
 });
 
-describe("Settings › Crew pages card (CrewSettingsPage)", () => {
-  it("links the seven active Crew pages from the Crew pages card at both scopes, with no retired rows", async () => {
+describe("Settings › Crew operational eviction (CrewSettingsPage)", () => {
+  it("omits the old Crew pages launchpad and exposes Review capacity, Use lessons, and Crew link inside Advanced", async () => {
     const user = userEvent.setup();
     render(<CrewSettingsPage />);
-    const card = screen.getByRole("region", { name: "Crew pages" });
-    expect(within(card).getByRole("heading", { name: "Crew pages" })).toBeVisible();
-    expect(within(card).getByText("Autopilot, review, escapes and lessons")).toBeVisible();
-    const rows = [
-      { page: "areas", title: "Autopilot by area", description: "Where each area sits now, its ceiling, and what the merge record says.", href: "#/settings/crew/areas?repo=p-app" },
-      { page: "capacity", title: "Review capacity", description: "How many changes can wait for your review before Crew slows new starts.", href: "#/settings/crew/capacity?repo=p-app" },
-      { page: "coverage", title: "Review coverage", description: "Which changes the review lanes covered, and where the gaps are.", href: "#/settings/crew/capacity/coverage?repo=p-app" },
-      { page: "escapes", title: "Escapes", description: "Confirmed reverts and post-merge bugs, why they got through, and checks from them.", href: "#/settings/crew/escapes?repo=p-app" },
-      { page: "possible", title: "Possible escapes", description: "Reverts and post-merge bugs waiting for you to confirm or dismiss.", href: "#/settings/crew/escapes/possible?repo=p-app" },
-      { page: "escape-dashboard", title: "Escape report", description: "Merges, escapes, reverts and gaps by week, engine, area and lane.", href: "#/settings/crew/escapes/dashboard?repo=p-app" },
-      { page: "lessons", title: "Lessons", description: "What Crew learned on this device from failures, escapes and your corrections.", href: "#/settings/crew/lessons?repo=p-app" },
-    ];
-    expect([...card.querySelectorAll<HTMLElement>(".crew-page-row")].map((row) => row.dataset.crewPage)).toEqual(rows.map((row) => row.page));
-    for (const row of rows) {
-      const rendered = card.querySelector<HTMLElement>(`[data-crew-page="${row.page}"]`)!;
-      expect(within(rendered).getByText(row.title, { selector: "b" })).toBeVisible();
-      expect(within(rendered).getByText(row.description, { selector: "small" })).toBeVisible();
-      expect(within(rendered).getByRole("link", { name: `Open ${row.title}` })).toHaveAttribute("href", row.href);
-    }
-    for (const retired of ["thresholds", "escape-settings", "oracle", "oracle-report", "backtest", "estimate", "report"]) {
-      expect(card.querySelector(`[data-crew-page="${retired}"]`)).toBeNull();
-    }
-    expect(within(card).queryByText(/Independent oracle|Reviewer backtest|Escape settings|Thresholds/)).toBeNull();
+    expect(screen.queryByRole("region", { name: "Crew pages" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open Autopilot by area" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open Escapes" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open Escape report" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    expect(screen.getByRole("link", { name: "Open Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-app");
+    expect(screen.getByRole("link", { name: "Open Lessons" })).toHaveAttribute("href", "#/settings/crew/lessons?repo=p-app");
+    expect(screen.getByRole("link", { name: "Open Crew" })).toHaveAttribute("href", "#/crew/team");
 
     await user.click(screen.getByRole("button", { name: "Applying settings for" }));
     await user.click(screen.getByRole("option", { name: "orbyn-web" }));
-    for (const row of rows) {
-      expect(within(card).getByRole("link", { name: `Open ${row.title}` })).toHaveAttribute("href", row.href.replace("repo=p-app", "repo=p-web"));
-    }
-  });
-
-  it("uses the first git repository for area rows and the first visible project for the other Crew pages rows at All projects", () => {
-    const docs = { ...makeProject("p-docs", "orbyn-docs"), is_git: false };
-    useWorkspace.setState({ projects: { data: [docs, makeProject("p-web", "orbyn-web")], error: null, loading: false } });
-    render(<CrewSettingsPage />);
-    const card = screen.getByRole("region", { name: "Crew pages" });
-    expect(within(card).getByRole("link", { name: "Open Autopilot by area" })).toHaveAttribute("href", "#/settings/crew/areas?repo=p-web");
-    for (const [title, path] of [["Review capacity", "capacity"], ["Review coverage", "capacity/coverage"], ["Escapes", "escapes"], ["Possible escapes", "escapes/possible"], ["Escape report", "escapes/dashboard"], ["Lessons", "lessons"]]) {
-      expect(within(card).getByRole("link", { name: `Open ${title}` })).toHaveAttribute("href", `#/settings/crew/${path}?repo=p-docs`);
-    }
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    expect(screen.getByRole("link", { name: "Open Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-web");
+    expect(screen.getByRole("link", { name: "Open Crew" })).toHaveAttribute("href", "#/crew/team?project=p-web");
   });
 });
 
@@ -102,9 +77,6 @@ describe("Crew settings read protection", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Couldn’t load Crew settings for All projects");
     expect(screen.queryByRole("switch", { name: "Enable Builder" })).toBeNull();
-    const link = screen.getByRole("link", { name: "Open Autopilot by area" });
-    expect(link).toBeVisible();
-    expect(alert.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(write).not.toHaveBeenCalled();
     await user.click(within(alert).getByRole("button", { name: "Retry" }));
     const builder = await screen.findByRole("switch", { name: "Enable Builder" });
@@ -181,15 +153,14 @@ describe("Crew settings read protection", () => {
   });
 });
 
-it("opens Autopilot for a non-Git project without reading a different Git repository and restores scope on return", async () => {
+it("keeps #/settings/crew/areas working for a non-Git project and restores scope on return", async () => {
   const user = userEvent.setup();
   const read = vi.spyOn(crewApi, "areas");
   useWorkspace.setState({ projects: { data: [makeProject("p-app", "app"), { ...makeProject("notes", "Notes"), is_git: false }], error: null, loading: false } });
-  window.location.hash = "#/settings/crew";
+  window.location.hash = "#/settings/crew?repo=notes";
   const view = render(<CrewSettingsSection />);
-  await user.click(screen.getByRole("button", { name: "Applying settings for" }));
-  await user.click(screen.getByRole("option", { name: "Notes" }));
-  await user.click(screen.getByRole("link", { name: "Open Autopilot by area" }));
+  expect(screen.getByRole("button", { name: "Applying settings for" })).toHaveTextContent("Notes");
+  act(() => goToHash("/settings/crew/areas?repo=notes"));
   expect(await screen.findByText("Autopilot by area needs a Git repository")).toBeVisible();
   expect(read).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Back to Crew settings" }));
@@ -207,21 +178,23 @@ it("opens Autopilot for a non-Git project without reading a different Git reposi
   expect(scope()).toHaveTextContent("All projects");
 });
 
-it("restores the chosen project on Back from a Crew page opened through the shell router", async () => {
+it("restores the chosen project on Back from Review capacity opened through the shell router", async () => {
   const user = userEvent.setup();
   window.history.replaceState(null, "", "#/settings/crew");
   const view = render(<CrewSettingsSection />);
   const scope = () => screen.getByRole("button", { name: "Applying settings for" });
   await user.click(scope());
   await user.click(screen.getByRole("option", { name: "orbyn-web" }));
-  const href = screen.getByRole("link", { name: "Open Autopilot by area" }).getAttribute("href")!;
-  expect(href).toBe("#/settings/crew/areas?repo=p-web");
+  await user.click(screen.getByRole("button", { name: "Advanced" }));
+  const href = screen.getByRole("link", { name: "Open Review capacity" }).getAttribute("href")!;
+  expect(href).toBe("#/settings/crew/capacity?repo=p-web");
   act(() => goToHash(href.slice(1)));
   expect(window.location.hash).toBe(href);
   view.unmount();
   render(<CrewSettingsSection />);
   window.history.back();
   await waitFor(() => expect(scope()).toHaveTextContent("orbyn-web"));
+  await user.click(screen.getByRole("button", { name: "Advanced" }));
   expect(screen.getByRole("link", { name: "Open Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-web");
 });
 
@@ -231,7 +204,6 @@ it.each(["missing", ""])("keeps unavailable repo=%s isolated until All projects 
   render(<CrewSettingsSection />);
   expect(await screen.findByRole("alert")).toHaveTextContent("This project is unavailable");
   expect(screen.queryByRole("switch", { name: "Enable Builder" })).toBeNull();
-  expect(screen.queryByRole("region", { name: "Crew pages" })).toBeNull();
   expect(window.location.hash).toBe(`#/settings/crew?repo=${repo}`);
   await user.click(screen.getByRole("button", { name: "Open All projects" }));
   expect(window.location.hash).toBe("#/settings/crew");
