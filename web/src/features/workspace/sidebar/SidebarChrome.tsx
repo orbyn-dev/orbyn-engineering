@@ -13,8 +13,6 @@ import { Presence } from "../../../ui/Presence";
 import { DisclosureRow, NativeButton } from "../../../ui/native";
 import { UpdatePill } from "../app-chrome/Updates";
 import { BotFace, CrewNavRow, resolveConfiguredBotAvatar, useBotStateReaction, useCrewProfiles, type BotFaceShape, type BotFaceStyle, type BotState } from "../../crew";
-import { SidebarWorkLinks } from "./contributions/sidebarWorkContributions";
-import { BotFace, CrewNavRow, resolveConfiguredFaceStyle, useBotStateReaction, useCrewProfiles, type BotFaceStyle, type BotState } from "../../crew";
 import { SIDEBAR_TOOL_ROUTE_NAMES, SidebarCrewLink, SidebarWorkLinks } from "./contributions/sidebarWorkContributions";
 import { undoLabel, undoLatest, useUndoNotice } from "./threadUndo";
 import { deriveChiefState, isCrewSubagentThread, isNestedSubagentThread, useThreadBots } from "./threadBots";
