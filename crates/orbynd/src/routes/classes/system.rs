@@ -183,6 +183,26 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/vault/items",
+        "creates an encrypted local Vault secret",
+    ),
+    (
+        "PATCH",
+        "/api/vault/items/{id}",
+        "updates or rotates an encrypted local Vault secret",
+    ),
+    (
+        "DELETE",
+        "/api/vault/items/{id}",
+        "deletes an encrypted local Vault secret",
+    ),
+    (
+        "POST",
+        "/api/vault/items/{id}/reveal",
+        "decrypts and reveals a local Vault secret's plaintext",
+    ),
+    (
+        "POST",
         "/api/shell/actions",
         "runs a native shell action as the person",
     ),

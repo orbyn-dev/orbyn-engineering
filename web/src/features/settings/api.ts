@@ -37,6 +37,12 @@ import type { RedactionSettings } from "../../generated/RedactionSettings";
 import type { RedactionSurfaceChange } from "../../generated/RedactionSurfaceChange";
 import type { TextGenerators } from "../../generated/TextGenerators";
 import type { TriagePlaybook } from "../../generated/TriagePlaybook";
+import type { VaultCreateItemInput } from "../../generated/VaultCreateItemInput";
+import type { VaultItemCategory } from "../../generated/VaultItemCategory";
+import type { VaultItemSummary } from "../../generated/VaultItemSummary";
+import type { VaultListResponse } from "../../generated/VaultListResponse";
+import type { VaultRevealResponse } from "../../generated/VaultRevealResponse";
+import type { VaultUpdateItemInput } from "../../generated/VaultUpdateItemInput";
 
 const q = encodeURIComponent;
 
@@ -318,6 +324,14 @@ export function trySecretPattern(input: RedactionPatternTestInput, signal?: Abor
 export function readSecretPattern(id: string, signal?: AbortSignal) {
   return request<RedactionPatternDetail>("GET", `/api/settings/secrets/patterns/${q(id)}`, undefined, signal);
 }
+
+// 100% local encrypted Vault (#4638); list/create/update return masked previews only.
+export const listVaultItems = (category?: VaultItemCategory | "all", signal?: AbortSignal) =>
+  request<VaultListResponse>("GET", `/api/vault/items${category && category !== "all" ? `?category=${q(category)}` : ""}`, undefined, signal);
+export const createVaultItem = (input: VaultCreateItemInput) => request<VaultItemSummary>("POST", "/api/vault/items", input);
+export const updateVaultItem = (id: string, input: VaultUpdateItemInput) => request<VaultItemSummary>("PATCH", `/api/vault/items/${q(id)}`, input);
+export const deleteVaultItem = (id: string) => request<void>("DELETE", `/api/vault/items/${q(id)}`);
+export const revealVaultItem = (id: string) => request<VaultRevealResponse>("POST", `/api/vault/items/${q(id)}/reveal`, {});
 
 /** The named browser profiles: a folder each, held by one Browser tab at a time. */
 export function listBrowserProfiles(signal?: AbortSignal) {

@@ -90,6 +90,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "appearance-contrast", "title": "Contrast", "section": "general", "keywords": "high borders readability"},
   {"id": "maintenance-default-theme", "title": "Default theme", "section": "maintenance", "keywords": "this device remote viewer theme"},
   {"id": "maintenance-environment-icon", "title": "Environment icon", "section": "maintenance", "keywords": "this device remote viewer icon"},
+  {"id": "secrets-vault", "title": "Local encrypted Vault", "section": "secrets", "keywords": "vault keychain encrypted env secret api token login contact"},
   {"id": "secrets-terminal-blocks", "title": "Terminal blocks", "section": "secrets"},
   {"id": "secrets-projects-off", "title": "Projects with redaction off", "section": "secrets", "keywords": "what agents read mask redact"},
   {"id": "maintenance-traces", "title": "Traces", "section": "maintenance"},

@@ -129,6 +129,8 @@ pub struct Core {
     pub harness_connections: Arc<crate::agents::driver::harness::HarnessConnectionsManager>,
     /// Personal-library environment-set values, kept in the OS keychain only, in their own service (`credentials::env_sets`).
     pub(crate) env_sets: crate::credentials::EnvSets,
+    /// 100% local encrypted Vault (XChaCha20-Poly1305 + Keychain/0600 keyfile master key).
+    pub(crate) vault: Arc<crate::credentials::VaultService>,
     /// Pushes published global `default_theme` changes to streaming environment subscribers.
     pub(crate) environment_theme_tx:
         tokio::sync::watch::Sender<Option<orbyn_contracts::EnvironmentTheme>>,
@@ -317,6 +319,11 @@ impl Core {
             http.clone(),
         ));
         let kernel = kernel::build(&config.kernel_reads);
+        let vault = Arc::new(Self::build_vault_service(
+            store.clone(),
+            &config.data_dir,
+            credentials.backend().clone(),
+        ));
         let core = Self {
             config,
             timings,
@@ -398,9 +405,14 @@ impl Core {
             antigravity,
             harness_connections,
             env_sets: Self::issue_env_sets(),
+            vault,
             environment_theme_tx,
             _lock: lock,
         };
+        // Populate in-memory redaction needles from any existing encrypted Vault items.
+        if let Err(error) = core.vault.sync_redaction_needles() {
+            tracing::warn!(%error, "local vault redaction needle sync skipped at startup");
+        }
         // No verification is alive yet, so a Crew claim found now is from one that died. Cleared
         // here, before any run can end and claim another.
         core.store.clear_crew_claims()?;

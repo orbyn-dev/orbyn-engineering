@@ -95,6 +95,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     ctx.flowStateMock.reset();
     resetMapMock();
     ctx.secretsMock.reset();
+    ctx.vaultMock.reset();
     ctx.terminalsMock.reset();
     ctx.questionsMock.reset();
     ctx.foldersMock.reset();

@@ -168,6 +168,7 @@ impl Core {
 
         let db_path = data_dir.join("orbyn.sqlite3");
         self.store.reset_in_place(&db_path)?;
+        self.vault.clear_cached_key();
 
         let workspace_preserved = self.workspace.reset_for_app_reset().await?;
         let preserved_repos = workspace_preserved || repos_preserved;

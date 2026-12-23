@@ -11,6 +11,7 @@ mod projects;
 mod redaction;
 mod settings;
 mod updates;
+mod vault;
 mod workspace;
 
 pub use account::*;
@@ -24,4 +25,5 @@ pub use projects::*;
 pub use redaction::*;
 pub use settings::*;
 pub use updates::*;
+pub use vault::*;
 pub use workspace::*;

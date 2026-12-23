@@ -158,6 +158,10 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ("PUT", "/api/settings/secrets/patterns/{id}"),
     ("PUT", "/api/settings/secrets/projects/{id}"),
     ("PUT", "/api/settings/secrets/surfaces"),
+    ("POST", "/api/vault/items"),
+    ("PATCH", "/api/vault/items/{id}"),
+    ("DELETE", "/api/vault/items/{id}"),
+    ("POST", "/api/vault/items/{id}/reveal"),
     // Projects, approvals and questions.
     ("POST", "/api/approvals/{id}/decide"),
     ("GET", "/api/projects/{id}/forge-access"),

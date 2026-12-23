@@ -50,6 +50,7 @@ impl Store {
             upgrade,
             quarantined,
             cancels: Mutex::default(),
+            vault_needles: crate::governance::vault::VaultRedactionCache::default(),
         })
     }
 
@@ -110,6 +111,7 @@ impl Store {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
+        self.vault_needles.replace(Vec::new());
         self.project_changes.send_modify(|n| *n += 1);
         self.run_changes.send_modify(|n| *n += 1);
         self.account_changes.send_modify(|n| *n += 1);

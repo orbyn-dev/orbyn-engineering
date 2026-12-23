@@ -21,6 +21,7 @@ time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 ulid.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 orbyn-util = { path = "../orbyn-util", features = ["test-support"] }

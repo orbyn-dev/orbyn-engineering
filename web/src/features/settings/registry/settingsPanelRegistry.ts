@@ -3,7 +3,7 @@ import type { SettingsSection } from "../../../product/state/route";
 import { CrewSettingsSection } from "../../crew";
 import { createCompiledPanelRegistry, type CompiledPanelEntry } from "../../plugins";
 import { ProvidersModelsHub } from "../hub/ProvidersModelsHub";
-import { SecretsSection } from "../secrets/SecretsSection";
+import { VaultSection } from "../secrets/VaultSection";
 import { GeneralSection } from "../sections/GeneralSection";
 import { PermissionsSafetySection } from "../hub/PermissionsSafetySection";
 import { SystemShortcutsSection } from "../hub/SystemShortcutsSection";
@@ -19,7 +19,7 @@ export const SETTINGS_PANELS: readonly SettingsPanelEntry[] = Object.freeze([
   { id: "crew", Component: CrewSettingsSection },
   { id: "providers", Component: ProvidersModelsHub },
   { id: "safety", Component: PermissionsSafetySection },
-  { id: "secrets", Component: SecretsSection },
+  { id: "secrets", Component: VaultSection },
   { id: "budgets", Component: UsageBudgetsSection },
   { id: "maintenance", Component: SystemShortcutsSection },
 ] as const);
