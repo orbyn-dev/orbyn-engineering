@@ -152,7 +152,6 @@ async fn fixture_with(
                 turn_budget: 20,
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }

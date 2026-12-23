@@ -415,7 +415,6 @@ async fn planning_persists_task_dedup_uses_head_and_challenges_stale_rules() {
                     turn_budget: 20,
                     turns_used: 0,
                     step_count: 0,
-                    turn_budget_hit: false,
                 },
             );
     }

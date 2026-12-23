@@ -4768,47 +4768,25 @@ CI-recheck encounter and no real skip (the window's promotion bar was not met), 
 default remains a separate change that needs a future measured observation run, audit review and
 explicit owner approval; the flag-off path and MIGRATION-free rollback stay as before.
 
-**Execution policy.** Channel bot tasks run under the project profile's versioned
-`execution_policy` (`CrewExecutionPolicy`, `EXECUTION_POLICY_VERSION = 1`): new profiles
-created by this build pin explicit `continuous` version 1 (a person may still save explicit
-`finite`), while `CrewExecutionPolicy::default()`, `CrewExecutionMode::default()` and serde
-defaults stay `finite`. `finite` pauses a task at its saved `turn_budget` step window
-(`Stopped · turn budget`; choosing Continue in the bot's own conversation grants a fresh
-window, while the main composer always speaks to the parent and never resumes a specialist);
-`continuous` keeps running past the saved window. A missing policy on a legacy stored record reads as finite version 1,
-including an ambiguous saved 20-turn window. A stored policy this build does not understand — an unknown version, a
-future/unknown mode (for example `{"version":2,"mode":"adaptive"}`), or a non-string mode
-(a missing mode defaults to finite) — decodes without error, is kept as stored (the stored
-version and mode round-trip verbatim), and has effective policy finite version 1; it never
-runs continuous and is never accepted by a save. A supplied policy must be version 1 with a
-known `finite`/`continuous` mode: an unknown version or mode is rejected on save
-(`invalid_input`, 400), so a GET-echoing client that sends a stored future policy back is
-refused instead of downgrading it. A save that omits `execution_policy` preserves the
-stored/current policy — legacy finite, explicit finite or continuous, or a stored future/unknown
-policy; only a brand-new profile saved that way inherits the new continuous v1 default. Old
-clients therefore never turn existing finite work continuous or silently drop a saved choice. Each launch snapshots the effective policy on
-`ActiveChannelBotRun`, so editing the profile mid-run does not change the active run; the
-next launch uses the current policy. Continuous launches skip the admission window pause and
-the per-step `turn_budget_hit` cancel, but still count `step_count` and mirror context
-usage. A run that completed at the turn-window boundary still finishes its goal proof and
-writer handoff; the hit flag alone no longer skips goal proof finish or the local handoff.
-`turn_budget` keeps its saved value (0 is still rejected; there is no zero or
-unlimited sentinel), so switching back to finite restores the saved window. Human
-stop/stop-all, verification and goal proof, leases, approvals, goal attempts, the consecutive
-Chief wake ceiling, provider availability and monitoring remain authoritative under
-continuous. The device-local crew-wide `crew_turn_budget` and the background crews' per-engine
-daily budget also gate a new channel bot task's first launch (fail-closed on unreadable budget
-or spend; an existing task's continue/retry keeps its own turns): every channel launch records
-a channel `crew_runs` row (no `crew_tasks` row; `attempts` counts launches) so the same crew
-spend tally includes channel tasks, and a background-run lead thread also checks its daily
-budget for the resolved engine before any worktree is created. The channel task window counter
-(`TrackedTask.turns_used`) and the bounded last-launch turn snapshot persist across daemon
-restarts, so a restarted task keeps its window and paused rows keep their launch policy/turns.
-Rollback: an older build that predates `execution_policy` ignores it and runs finite, and a
-profile write from that build drops the field, so after re-upgrade the record reads finite
-again; keep a build that understands the stored policy if a saved continuous choice must
-survive rollback. Restoring finite policy interpretation never turns a finite record
-continuous, and deleting the field never makes an old record continuous.
+**Execution policy.** Channel bot tasks run continuously (`CrewExecutionMode::Continuous`,
+`EXECUTION_POLICY_VERSION = 1`) as the sole execution policy everywhere. Legacy stored profiles
+omitting `execution_policy` or storing `"finite"` (either as a bare string or
+`{"version":1,"mode":"finite"}`) decode cleanly as continuous without triggering
+`CoreError::StoredDataDamaged`, while preserving `effective_chief_wake_ceiling()` fallback from
+legacy `turn_budget`. Unrecognized future versions or modes decode tolerantly, round-trip
+verbatim on read, are refused on save (`invalid_input`, 400), and execute continuously.
+Channel launches still count `step_count`, mirror context usage, and enforce all seven real
+safety guardrails: crash-loop `needs_person` (`worker_stopped_twice`), the `#4579`
+operating-window capacity/spend ledger, the E1 stall / repeated-failure detector,
+`chief_wake_ceiling` (default 20), device-wide `crew_turn_budget`, harness `TurnLimits`, and
+explicit human Stop/Stop-all. Verification and goal proof, leases, approvals, goal attempts,
+provider availability, and monitoring remain authoritative. The device-local crew-wide
+`crew_turn_budget` and background crews' per-engine daily budget gate a new channel bot task's
+first launch (fail-closed on unreadable budget or spend): every channel launch records a channel
+`crew_runs` row (no `crew_tasks` row; `attempts` counts launches) so the same crew spend tally
+includes channel tasks, and a background-run lead thread checks its daily budget for the
+resolved engine before any worktree is created. The channel task turn counter
+(`TrackedTask.turns_used`) and bounded last-launch turn snapshot persist across daemon restarts.
 
 For `crew_delegate` channel bots, `StrictDepthOne` is enforced across every
 delegation surface: `Core::crew_caller` treats channel bots as workers (never

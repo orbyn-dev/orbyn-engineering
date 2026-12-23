@@ -34,33 +34,31 @@ pub enum CrewWorkMode {
 }
 }
 
-/// Whether channel bot tasks pause at the saved `turn_budget` window (`finite`) or keep running
-/// past it (`continuous`).
+/// Execution mode for channel bot tasks: continuous is the sole active execution mode.
 ///
+/// Legacy stored `"finite"` values decode cleanly as [`CrewExecutionMode::Continuous`].
 /// A future or unrecognized mode value decoded from storage is kept as
-/// `Unrecognized(serde_json::Value)` so the stored policy round-trips unchanged. It is never
-/// accepted on save and never runs; the effective policy fails safe to finite.
+/// `Unrecognized(serde_json::Value)` so the stored policy round-trips unchanged; effective
+/// execution always runs continuous.
 #[derive(Clone, Debug, Default, PartialEq, TS)]
 #[ts(export, export_to = "../../../web/src/generated/")]
-#[ts(type = "\"finite\" | \"continuous\" | (string & {})")]
+#[ts(type = "\"continuous\" | (string & {})")]
 pub enum CrewExecutionMode {
     #[default]
-    Finite,
     Continuous,
-    /// A future/unrecognized stored mode value. Preserved for round-trip, never saved or run.
+    /// A future/unrecognized stored mode value. Preserved for round-trip, never saved.
     Unrecognized(serde_json::Value),
 }
 
 impl CrewExecutionMode {
-    /// True for the modes this build implements: `finite` and `continuous`.
+    /// True for the mode this build implements: `continuous`.
     pub fn is_known(&self) -> bool {
-        matches!(self, Self::Finite | Self::Continuous)
+        matches!(self, Self::Continuous)
     }
 
     /// Wire label for error messages; the stored text for an unrecognized mode.
     pub fn label(&self) -> String {
         match self {
-            Self::Finite => "finite".to_owned(),
             Self::Continuous => "continuous".to_owned(),
             Self::Unrecognized(value) => match value {
                 serde_json::Value::String(text) => text.clone(),
@@ -73,7 +71,6 @@ impl CrewExecutionMode {
 impl Serialize for CrewExecutionMode {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
-            Self::Finite => serializer.serialize_str("finite"),
             Self::Continuous => serializer.serialize_str("continuous"),
             Self::Unrecognized(value) => value.serialize(serializer),
         }
@@ -84,8 +81,9 @@ impl<'de> Deserialize<'de> for CrewExecutionMode {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = serde_json::Value::deserialize(deserializer)?;
         match value {
-            serde_json::Value::String(text) if text == "finite" => Ok(Self::Finite),
-            serde_json::Value::String(text) if text == "continuous" => Ok(Self::Continuous),
+            serde_json::Value::String(text) if text == "continuous" || text == "finite" => {
+                Ok(Self::Continuous)
+            }
             other => Ok(Self::Unrecognized(other)),
         }
     }
@@ -281,8 +279,9 @@ impl Default for CrewGlobalSettings {
     }
 }
 
-wire! {
 /// Versioned execution policy for a project's channel bot tasks.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[ts(export, export_to = "../../../web/src/generated/")]
 pub struct CrewExecutionPolicy {
     /// Policy schema version; this build understands [`EXECUTION_POLICY_VERSION`].
     #[serde(default = "default_execution_policy_version")]
@@ -290,20 +289,46 @@ pub struct CrewExecutionPolicy {
     #[serde(default)]
     pub mode: CrewExecutionMode,
 }
-}
 
-impl Default for CrewExecutionPolicy {
-    fn default() -> Self {
-        Self {
-            version: EXECUTION_POLICY_VERSION,
-            mode: CrewExecutionMode::Finite,
+impl<'de> Deserialize<'de> for CrewExecutionPolicy {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct RawPolicy {
+            #[serde(default = "default_execution_policy_version")]
+            version: u32,
+            #[serde(default)]
+            mode: CrewExecutionMode,
+        }
+
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value {
+            serde_json::Value::String(text) if text == "continuous" || text == "finite" => {
+                Ok(Self::continuous())
+            }
+            serde_json::Value::String(text) => Ok(Self {
+                version: EXECUTION_POLICY_VERSION,
+                mode: CrewExecutionMode::Unrecognized(serde_json::Value::String(text)),
+            }),
+            other => {
+                let raw: RawPolicy =
+                    serde_json::from_value(other).map_err(serde::de::Error::custom)?;
+                Ok(Self {
+                    version: raw.version,
+                    mode: raw.mode,
+                })
+            }
         }
     }
 }
 
+impl Default for CrewExecutionPolicy {
+    fn default() -> Self {
+        Self::continuous()
+    }
+}
+
 impl CrewExecutionPolicy {
-    /// Explicit continuous version 1. New Crew profiles pin this; `Default` stays finite for
-    /// legacy records, serde defaults and unknown-mode fallback.
+    /// Explicit continuous version 1, the sole active execution policy.
     pub fn continuous() -> Self {
         Self {
             version: EXECUTION_POLICY_VERSION,
@@ -311,7 +336,7 @@ impl CrewExecutionPolicy {
         }
     }
 
-    /// True when this build understands and may save the policy: version 1 with a known mode.
+    /// True when this build understands and may save the policy: version 1 continuous.
     pub fn is_supported(&self) -> bool {
         self.version == EXECUTION_POLICY_VERSION && self.mode.is_known()
     }
@@ -346,16 +371,9 @@ pub struct ProjectCrewProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub chief_wake_ceiling: Option<u32>,
-    /// Versioned execution policy for channel bot tasks: `finite` pauses at the saved
-    /// `turn_budget` window; `continuous` keeps running past it. New profiles created by this
-    /// build pin explicit continuous version 1 (unless the person saves an explicit finite
-    /// choice). `None` appears only on legacy records or old-client requests: a legacy record
-    /// resolves once to finite version 1 on decode, and a save that omits the policy preserves
-    /// the stored/current effective policy (a legacy record stays finite, an existing explicit
-    /// finite stays finite, continuous stays continuous, and only a brand-new profile inherits
-    /// the new continuous default). A stored policy this build does not understand (unknown
-    /// version or mode) decodes tolerantly, is preserved as stored, and fails safe to finite
-    /// when effective.
+    /// Versioned execution policy for channel bot tasks. Continuous version 1 is the sole active
+    /// execution policy; legacy stored `"finite"` records and omitted fields decode and execute
+    /// cleanly as continuous.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub execution_policy: Option<CrewExecutionPolicy>,
@@ -375,8 +393,7 @@ pub struct ProjectCrewProfile {
 }
 
 impl ProjectCrewProfile {
-    /// Returns a fresh `Unconfigured` profile for `project_id`. New profiles pin explicit
-    /// continuous version 1; legacy records decoded without the field still resolve to finite.
+    /// Returns a fresh `Unconfigured` profile for `project_id` pinned to continuous version 1.
     pub fn unconfigured(project_id: impl Into<String>) -> Self {
         Self {
             project_id: project_id.into(),
@@ -410,18 +427,9 @@ impl ProjectCrewProfile {
         }
     }
 
-    /// Effective execution policy for this profile.
-    ///
-    /// A stored policy with version [`EXECUTION_POLICY_VERSION`] and a known mode wins —
-    /// including the continuous version 1 that new profiles pin. A missing policy (legacy
-    /// record/old-client request), an unknown version, or an unknown/future mode fails safe to
-    /// finite version [`EXECUTION_POLICY_VERSION`]; an unrecognized policy is never run as
-    /// continuous. `turn_budget` is not a sentinel: it keeps its saved window.
+    /// Effective execution policy for this profile: always continuous version 1.
     pub fn effective_execution_policy(&self) -> CrewExecutionPolicy {
-        match &self.execution_policy {
-            Some(policy) if policy.is_supported() => policy.clone(),
-            _ => CrewExecutionPolicy::default(),
-        }
+        CrewExecutionPolicy::continuous()
     }
 }
 
@@ -434,12 +442,11 @@ pub struct CrewPolicyRead {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub saved_policy: Option<CrewExecutionPolicy>,
-    /// The policy this build actually runs: a known `finite` or `continuous` version.
+    /// The policy this build actually runs: always continuous version 1.
     pub effective_policy: CrewExecutionPolicy,
-    /// True only when a saved policy is present but unsupported, so the effective policy fell
-    /// back to finite. Missing/legacy and supported saved policies are not fallbacks.
+    /// Legacy fallback indicator; always `false` under continuous-only execution.
     pub fallback: bool,
-    /// The effective saved per-task turn window; not a sentinel and never inferred from usage.
+    /// Legacy per-task turn budget value kept for backward-compatible profile reads.
     pub turn_budget: u32,
     /// Effective consecutive Chief-of-Staff wake ceiling (explicit positive value, else the
     /// legacy effective cap, else the default).
@@ -448,16 +455,12 @@ pub struct CrewPolicyRead {
 }
 
 impl ProjectCrewProfile {
-    /// Projects the read-only policy fields from this profile. Unknown saved values are
-    /// preserved exactly; only `effective_policy` fails safe to finite.
+    /// Projects the read-only policy fields from this profile.
     pub fn policy_read(&self) -> CrewPolicyRead {
         CrewPolicyRead {
             saved_policy: self.execution_policy.clone(),
             effective_policy: self.effective_execution_policy(),
-            fallback: self
-                .execution_policy
-                .as_ref()
-                .is_some_and(|policy| !policy.is_supported()),
+            fallback: false,
             turn_budget: self.turn_budget,
             chief_wake_ceiling: self.effective_chief_wake_ceiling(),
         }
@@ -485,7 +488,6 @@ wire_enum! {
 /// Closed stop/pause causes the read model can honestly distinguish. Unknown is represented by
 /// `None`, never a fabricated human stop or generic code.
 pub enum CrewStopCode {
-    TurnBudget,
     RepeatedFailure,
     UnacknowledgedStall,
     WriteOutcomeUnknown,

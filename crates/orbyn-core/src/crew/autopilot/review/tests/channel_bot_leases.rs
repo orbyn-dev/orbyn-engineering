@@ -120,7 +120,6 @@ async fn channel_bot_autopilot_approves_in_lease_writes_and_checks_and_denies_ou
                 execution_policy: Default::default(),
                 turns_used: 1,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }

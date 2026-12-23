@@ -170,7 +170,6 @@ async fn setup_fixture(dir: &TempDir, driver: Option<Arc<dyn EngineDriver>>) -> 
             turn_budget: 20,
             turns_used: 1,
             step_count: 0,
-            turn_budget_hit: false,
         },
     );
     FenceFixture {

@@ -360,7 +360,6 @@ async fn approval_gate_holds_env_and_ci_under_full_access_and_releases_denied_co
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }

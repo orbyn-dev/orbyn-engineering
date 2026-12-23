@@ -15,8 +15,8 @@ use crate::crew::profile::ReviewerSetupError;
 
 impl Core {
     /// Handles completion, failure, or cancellation of a channel bot's child run, settling
-    /// Region B/C/D state, enforcing `IndependentReviewGate` & `TurnBudgetHit`, surfacing the
-    /// outcome on the parent thread, and triggering the next drain.
+    /// Region B/C/D state, enforcing `IndependentReviewGate`, surfacing the outcome on the
+    /// parent thread, and triggering the next drain.
     pub(crate) async fn crew_channel_run_ended(
         self: &Arc<Self>,
         child_thread_id: &str,
@@ -52,7 +52,6 @@ impl Core {
                         turns_used: active
                             .turns_used
                             .saturating_add(active.step_count.saturating_sub(1)),
-                        turn_budget_hit: active.turn_budget_hit,
                     },
                 );
             }
@@ -127,19 +126,8 @@ impl Core {
             run_error = Some(redact(&err.public_message()));
         }
 
-        let stopped_or_budget =
-            active.turn_budget_hit || !matches!(run_state, RunState::Completed | RunState::Failed);
-
-        if stopped_or_budget {
-            let (status_label, err) = if active.turn_budget_hit {
-                (
-                    "Stopped · turn budget".to_owned(),
-                    Some(format!(
-                        "Turn budget ({}) reached. Open {}'s conversation and choose Continue to grant another turn window and resume.",
-                        active.turn_budget, active.bot_name
-                    )),
-                )
-            } else if let Some(pause) = &stall_pause {
+        if !matches!(run_state, RunState::Completed | RunState::Failed) {
+            let (status_label, err) = if let Some(pause) = &stall_pause {
                 // E1: the one bounded stall pause, with its closed cause/summary already recorded
                 // on the paused goal and the cancelled attempt below.
                 tracing::info!(

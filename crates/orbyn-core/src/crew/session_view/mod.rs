@@ -198,12 +198,7 @@ impl Core {
             let stall_cause = worker_stall_cause(self, bot.active_task_id.as_deref());
             let policy = worker_policy(profile.as_ref(), launch.as_ref());
             let turns_used = worker_turns_used(launch.as_ref());
-            let stop_code = worker_stop_code(
-                &bot.status_label,
-                None,
-                stall_cause,
-                launch.as_ref().is_some_and(|launch| launch.turn_budget_hit),
-            );
+            let stop_code = worker_stop_code(&bot.status_label, None, stall_cause);
             workers.push(SessionWorker {
                 worker_thread_id: worker.clone(),
                 task_id: bot.active_task_id.clone(),
@@ -290,7 +285,6 @@ impl Core {
                             &existing.status_label,
                             Some(attempt),
                             worker_stall_cause(self, Some(&attempt.task_id)),
-                            false,
                         );
                         if attempt_stop.is_some() {
                             existing.stop_code = attempt_stop;
@@ -327,7 +321,6 @@ impl Core {
                     label,
                     Some(attempt),
                     worker_stall_cause(self, Some(&attempt.task_id)),
-                    false,
                 );
                 workers.push(SessionWorker {
                     worker_thread_id: worker.clone(),

@@ -239,7 +239,6 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
         reg.active_by_child.insert(
@@ -268,7 +267,6 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }

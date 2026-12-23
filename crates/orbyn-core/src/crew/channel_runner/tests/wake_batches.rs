@@ -527,10 +527,9 @@ async fn channel_task_turns_and_launch_snapshots_persist_across_restart() {
         .retain_last_launch_turns(
             "task-persist",
             LastLaunchTurns {
-                execution_policy: CrewExecutionPolicy::default(),
+                execution_policy: CrewExecutionPolicy::continuous(),
                 turn_budget: 20,
                 turns_used: 2,
-                turn_budget_hit: false,
             },
         );
     drop(channels);
@@ -563,6 +562,5 @@ async fn channel_task_turns_and_launch_snapshots_persist_across_restart() {
         .expect("the bounded last-launch snapshot survives a restart");
     assert_eq!(snapshot.turn_budget, 20);
     assert_eq!(snapshot.turns_used, 2);
-    assert!(!snapshot.turn_budget_hit);
     core2.runs.shutdown().await;
 }

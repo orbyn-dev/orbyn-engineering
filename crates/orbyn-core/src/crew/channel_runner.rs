@@ -82,13 +82,11 @@ pub(crate) struct ActiveChannelBotRun {
     pub reports_subagents: bool,
     pub native_subagents: crate::crew::flow::helpers::NativeSubagentTracker,
     pub waiting_approval: bool,
-    /// Effective execution policy captured at launch: a mid-run profile edit never changes this
-    /// run's window behavior.
+    /// Effective execution policy captured at launch (always continuous).
     pub execution_policy: CrewExecutionPolicy,
     pub turn_budget: u32,
     pub turns_used: u32,
     pub step_count: u32,
-    pub turn_budget_hit: bool,
 }
 
 /// Core-authored review information stays separate from the bot's run-scoped reply.
@@ -114,17 +112,14 @@ impl ReviewGateMeta {
     }
 }
 
-/// Bounded launch snapshot retained when a run ends (or an admission turn-budget pause occurs),
-/// so paused/stopped rows can show the launch policy, effective turns and hit flag. Persisted
-/// (bounded, keyed by task id) across daemon restarts.
+/// Bounded launch snapshot retained when a run ends, so stopped rows can show the launch policy
+/// and effective turns. Persisted (bounded, keyed by task id) across daemon restarts.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LastLaunchTurns {
     pub execution_policy: orbyn_contracts::CrewExecutionPolicy,
     pub turn_budget: u32,
-    /// Effective window turns: `turns_used + step_count - 1` at run end, or the prior window
-    /// count at an admission turn-budget pause.
+    /// Effective turns: `turns_used + step_count - 1` at run end.
     pub turns_used: u32,
-    pub turn_budget_hit: bool,
 }
 
 const MAX_LAST_LAUNCH_TURNS: usize = 256;

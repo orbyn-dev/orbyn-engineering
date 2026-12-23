@@ -6,7 +6,7 @@ mod outcome;
 use std::path::Path;
 use std::sync::Arc;
 
-use orbyn_contracts::{CREW_MAX_DEPTH, CrewExecutionMode, ProjectCrewProfileState, Worktree};
+use orbyn_contracts::{CREW_MAX_DEPTH, ProjectCrewProfileState, Worktree};
 
 use super::{parallel, resolve_explicit_model};
 use crate::app::Core;
@@ -15,7 +15,6 @@ use crate::crew::profile::{
 };
 use crate::crew::worktree::resolve_nested_target_repo;
 use launch::AcquiredBotLaunch;
-use outcome::TurnBudgetPause;
 
 impl Core {
     /// Spawns a background drain pass for `project_id`.
@@ -489,33 +488,6 @@ impl Core {
                         continue;
                     }
                 }
-            }
-
-            // Region C: enforce the per-task `turn_budget` window (`TurnBudgetHit -> Stopped/Paused`)
-            // only under the profile's effective finite policy. A continuous launch skips this
-            // admission pause; `turn_budget` keeps its saved value for a later finite switch.
-            let execution_policy = profile.effective_execution_policy();
-            let prior_turns = self
-                .crew
-                .channels
-                .task_turns_used(&thread_id, &item.task_id);
-            if execution_policy.mode == CrewExecutionMode::Finite
-                && profile.turn_budget > 0
-                && prior_turns >= profile.turn_budget
-            {
-                self.pause_turn_budget_exceeded(TurnBudgetPause {
-                    thread_id: &thread_id,
-                    project_id,
-                    bot_id: &bot_id,
-                    bot_cfg,
-                    item: &item,
-                    caller_thread_id: caller_thread_id.as_deref(),
-                    worktree_path: worktree_path.as_deref(),
-                    turn_budget: profile.turn_budget,
-                    execution_policy: execution_policy.clone(),
-                    turns_used: prior_turns,
-                });
-                continue;
             }
 
             self.launch_acquired_bot(AcquiredBotLaunch {

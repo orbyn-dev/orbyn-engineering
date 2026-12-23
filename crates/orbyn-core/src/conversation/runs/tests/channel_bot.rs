@@ -160,7 +160,6 @@ async fn channel_bot_auto_approved_permissions_never_enter_waiting_approval() {
                     execution_policy: Default::default(),
                     turns_used: 0,
                     step_count: 0,
-                    turn_budget_hit: false,
                 },
             );
         }
@@ -401,7 +400,6 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }

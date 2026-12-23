@@ -161,9 +161,7 @@ impl ProjectCrewStore {
                 proposal.profile.default_thread_mode = current.default_thread_mode;
                 // Re-probing keeps the pinned or migrated consecutive Chief wake ceiling.
                 proposal.profile.chief_wake_ceiling = Some(current.effective_chief_wake_ceiling());
-                // Re-probing keeps the effective execution policy: continuous (including the new
-                // profile default) stays continuous, an explicit finite policy stays finite, and a
-                // legacy record without the field is pinned finite.
+                // Execution is always continuous version 1.
                 proposal.profile.execution_policy = Some(current.effective_execution_policy());
                 let next = proposal.profile.clone();
                 proposal_out = Some(proposal);
@@ -264,13 +262,10 @@ impl ProjectCrewStore {
                     }
                     Some(value) => Some(value),
                 };
-                // A supplied execution policy must be one this build understands: version 1 with
-                // a known finite/continuous mode. Unknown versions or modes are refused on save
-                // rather than silently treated as finite or continuous. A client that omits the
-                // field keeps the stored/current policy: a legacy record stays finite (old-client
-                // omitted save on legacy), explicit finite stays finite, continuous stays
-                // continuous, a stored future/unknown policy stays as stored for newer builds,
-                // and only a brand-new profile (unconfigured default) inherits continuous v1.
+                // A supplied execution policy must be version 1 continuous (legacy `"finite"`
+                // payloads decode to continuous on deserialization). Unknown versions or modes
+                // are refused on save. A client that omits the field keeps any stored unrecognized
+                // policy or pins continuous v1.
                 if let Some(policy) = &profile.execution_policy {
                     if policy.version != EXECUTION_POLICY_VERSION {
                         return Err(CoreError::Invalid(format!(
@@ -280,7 +275,7 @@ impl ProjectCrewStore {
                     }
                     if !policy.mode.is_known() {
                         return Err(CoreError::Invalid(format!(
-                            "execution_policy mode '{}' is not supported (expected finite or continuous)",
+                            "execution_policy mode '{}' is not supported (expected continuous)",
                             policy.mode.label()
                         )));
                     }

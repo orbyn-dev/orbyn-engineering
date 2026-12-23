@@ -53,13 +53,13 @@ fn assert_unrecognized_mode(policy: &CrewExecutionPolicy, expected: &str) {
 }
 
 #[tokio::test]
-async fn unknown_stored_policy_get_preserves_policy_and_reads_finite() {
+async fn unknown_stored_policy_get_preserves_policy_and_reads_continuous() {
     let dir = TempDir::new();
     let (core, project_id, _parent_id) = setup(&dir).await;
     let stored = unknown_policy_profile(&project_id, json!({ "version": 2, "mode": "adaptive" }));
     assert_eq!(
         stored.effective_execution_policy(),
-        CrewExecutionPolicy::default()
+        CrewExecutionPolicy::continuous()
     );
     core.store
         .save_project_crew_profile(&stored, "test")
@@ -79,7 +79,7 @@ async fn unknown_stored_policy_get_preserves_policy_and_reads_finite() {
     assert_unrecognized_mode(&kept, "adaptive");
     assert_eq!(
         profile.effective_execution_policy(),
-        CrewExecutionPolicy::default()
+        CrewExecutionPolicy::continuous()
     );
     let raw_after = stored_profile_json(&core, &project_id);
     assert!(raw_after.contains(r#""version":2"#), "{raw_after}");
@@ -113,7 +113,7 @@ async fn old_client_save_omitting_policy_preserves_unknown_stored_policy() {
     assert_unrecognized_mode(&kept, "adaptive");
     assert_eq!(
         saved.effective_execution_policy(),
-        CrewExecutionPolicy::default()
+        CrewExecutionPolicy::continuous()
     );
     assert_eq!(saved.turn_budget, 10);
     let raw = stored_profile_json(&core, &project_id);

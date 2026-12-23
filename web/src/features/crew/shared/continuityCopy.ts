@@ -109,9 +109,7 @@ export interface StopLabelView {
   legacy: boolean;
 }
 
-type SupportedStopCode = Exclude<CrewStopCode, "turn_budget">;
-
-const STOP_CODE_LABELS: Record<SupportedStopCode, { label: string; tone: StopTone }> = {
+const STOP_CODE_LABELS: Record<CrewStopCode, { label: string; tone: StopTone }> = {
   repeated_failure: { label: "Stopped · repeated failure", tone: "warn" },
   unacknowledged_stall: { label: "Stopped · unacknowledged stall", tone: "warn" },
   write_outcome_unknown: { label: "Stopped · write outcome unknown", tone: "warn" },
@@ -129,8 +127,8 @@ const STOP_CODE_LABELS: Record<SupportedStopCode, { label: string; tone: StopTon
   missing_wake_condition: { label: "Missing wake condition", tone: "warn" },
 };
 
-const LEGACY_LABELS: ReadonlyMap<string, SupportedStopCode> = new Map(
-  (Object.entries(STOP_CODE_LABELS) as [SupportedStopCode, { label: string }][]).map(([code, entry]) => [entry.label, code]),
+const LEGACY_LABELS: ReadonlyMap<string, CrewStopCode> = new Map(
+  (Object.entries(STOP_CODE_LABELS) as [CrewStopCode, { label: string }][]).map(([code, entry]) => [entry.label, code]),
 );
 
 /**
@@ -153,7 +151,7 @@ export function stopLabelOf(
         legacy: false,
       };
     }
-    const entry = STOP_CODE_LABELS[code as SupportedStopCode];
+    const entry = STOP_CODE_LABELS[code];
     const live = code === "stopped_by_you";
     return { label: entry.label, tone: entry.tone, liveHumanStop: live, caveat: null, code, legacy: false };
   }

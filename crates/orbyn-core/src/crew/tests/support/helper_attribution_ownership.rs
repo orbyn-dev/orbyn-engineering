@@ -723,7 +723,6 @@ async fn duplicate_and_late_events_are_idempotent_and_unlinked_events_are_ignore
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }

@@ -384,7 +384,6 @@ async fn changed_dependency_rebuilds_the_brief_and_emits_one_stale_line_on_conte
                 turn_budget: 20,
                 turns_used: 1,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }

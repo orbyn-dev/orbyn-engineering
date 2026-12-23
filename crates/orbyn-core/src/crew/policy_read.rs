@@ -20,19 +20,18 @@ pub(crate) fn project_policy(profile: &ProjectCrewProfile) -> CrewPolicyRead {
 }
 
 /// Launch facts a worker read may expose: the live launch while it runs, or a bounded
-/// last-launch snapshot retained when the run ended / an admission turn-budget pause occurred.
+/// last-launch snapshot retained when the run ended.
 /// The snapshot is persisted (bounded to 256 tasks) and restored across daemon restarts.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LaunchRead {
     pub execution_policy: CrewExecutionPolicy,
     pub turn_budget: u32,
     pub turns_used: u32,
-    pub turn_budget_hit: bool,
 }
 
-/// Worker policy is the current project read only when the launch snapshot's effective policy
-/// and turn budget equal the current profile, so those fields are also launch facts. Goal
-/// attempts and mid-run edits return `None`; a persisted snapshot survives restart.
+/// Worker policy is the current project read when the launch snapshot's effective policy and turn
+/// budget equal the current profile. Goal attempts and mid-run edits return `None`; a persisted
+/// snapshot survives restart.
 pub(crate) fn worker_policy(
     profile: Option<&ProjectCrewProfile>,
     launch: Option<&LaunchRead>,
@@ -52,23 +51,18 @@ pub(crate) fn worker_turns_used(launch: Option<&LaunchRead>) -> Option<u32> {
 }
 
 /// Closed stop/pause cause for a worker, only from facts that actually distinguish it.
-/// Priority: in-memory stall pause cause, live turn-budget hit, exact closed status label, then
-/// the human-stop evidence on a goal attempt. Unknown labels and interrupted-only attempts stay
-/// `None`; `paused_for_owner`/`retry_exhausted` are not derivable from this read today.
+/// Priority: in-memory stall pause cause, exact closed status label, then the human-stop
+/// evidence on a goal attempt. Unknown labels and interrupted-only attempts stay `None`;
+/// `paused_for_owner`/`retry_exhausted` are not derivable from this read today.
 pub(crate) fn worker_stop_code(
     status_label: &str,
     attempt: Option<&CrewGoalAttempt>,
     stall_cause: Option<&str>,
-    turn_budget_hit: bool,
 ) -> Option<CrewStopCode> {
     if let Some(cause) = stall_cause {
         return Some(stall_code(cause));
     }
-    if turn_budget_hit {
-        return Some(CrewStopCode::TurnBudget);
-    }
     match status_label {
-        "Stopped · turn budget" => return Some(CrewStopCode::TurnBudget),
         "Stopped · repeated failure" => return Some(CrewStopCode::RepeatedFailure),
         "Stopped · unacknowledged stall" => return Some(CrewStopCode::UnacknowledgedStall),
         "Stopped · write outcome unknown" => return Some(CrewStopCode::WriteOutcomeUnknown),
@@ -142,7 +136,6 @@ pub(crate) fn launch_read(
             turns_used: active
                 .turns_used
                 .saturating_add(active.step_count.saturating_sub(1)),
-            turn_budget_hit: active.turn_budget_hit,
         });
     }
     let task = task?;
@@ -150,7 +143,6 @@ pub(crate) fn launch_read(
         execution_policy: last.execution_policy,
         turn_budget: last.turn_budget,
         turns_used: last.turns_used,
-        turn_budget_hit: last.turn_budget_hit,
     })
 }
 
@@ -240,8 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn policy_read_preserves_unknown_and_marks_only_unsupported_fallback() {
-        // A new/unconfigured profile pins continuous: saved and effective agree, no fallback.
+    fn policy_read_is_always_continuous_and_preserves_unknown_saved_policy() {
         let mut profile = ProjectCrewProfile::unconfigured("p-1");
         let read = profile.policy_read();
         assert_eq!(read.saved_policy, Some(CrewExecutionPolicy::continuous()));
@@ -254,6 +245,7 @@ mod tests {
             serde_json::from_str(r#"{"project_id":"p-1","turn_budget":40}"#).unwrap();
         let read = legacy.policy_read();
         assert!(read.saved_policy.is_none());
+        assert_eq!(read.effective_policy, CrewExecutionPolicy::continuous());
         assert!(!read.fallback);
         assert_eq!(read.turn_budget, 40);
         assert_eq!(read.chief_wake_ceiling, 40);
@@ -266,19 +258,15 @@ mod tests {
         let saved = read.saved_policy.clone().expect("saved policy preserved");
         assert_eq!(saved.version, 2);
         assert_eq!(saved.mode.label(), "adaptive");
-        assert_eq!(read.effective_policy, CrewExecutionPolicy::default());
-        assert!(
-            read.fallback,
-            "unsupported saved policy falls back to finite"
-        );
+        assert_eq!(read.effective_policy, CrewExecutionPolicy::continuous());
+        assert!(!read.fallback);
         assert_eq!(read.turn_budget, 40);
         assert_eq!(read.chief_wake_ceiling, 30);
 
-        // A legacy omission stays finite (saved absent, effective finite, not a fallback).
         profile.execution_policy = None;
         let read = profile.policy_read();
         assert!(read.saved_policy.is_none());
-        assert_eq!(read.effective_policy, CrewExecutionPolicy::default());
+        assert_eq!(read.effective_policy, CrewExecutionPolicy::continuous());
         assert!(!read.fallback);
     }
 
@@ -286,14 +274,12 @@ mod tests {
     fn worker_turns_come_from_the_live_or_retained_launch_snapshot_never_a_window_counter() {
         assert_eq!(worker_turns_used(None), None);
         let launch = LaunchRead {
-            execution_policy: CrewExecutionPolicy::default(),
+            execution_policy: CrewExecutionPolicy::continuous(),
             turn_budget: 20,
             turns_used: 20,
-            turn_budget_hit: true,
         };
         assert_eq!(worker_turns_used(Some(&launch)), Some(20));
         let mut profile = ProjectCrewProfile::unconfigured("p-1");
-        profile.execution_policy = Some(CrewExecutionPolicy::default());
         assert!(worker_policy(Some(&profile), Some(&launch)).is_some());
         profile.turn_budget = 30;
         assert!(
@@ -304,93 +290,68 @@ mod tests {
         profile.execution_policy = None;
         assert!(
             worker_policy(Some(&profile), Some(&launch)).is_some(),
-            "legacy effective finite matches the launch"
+            "legacy effective continuous matches the launch"
         );
-        profile.execution_policy = Some(CrewExecutionPolicy::continuous());
-        assert!(
-            worker_policy(Some(&profile), Some(&launch)).is_none(),
-            "new-profile continuous default does not match a finite launch"
-        );
-        let mismatch = LaunchRead {
-            execution_policy: CrewExecutionPolicy::default(),
-            turn_budget: 20,
-            turns_used: 3,
-            turn_budget_hit: false,
-        };
-        let mut continuous = ProjectCrewProfile::unconfigured("p-1");
-        continuous.execution_policy = Some(CrewExecutionPolicy {
-            version: 1,
-            mode: orbyn_contracts::CrewExecutionMode::Continuous,
-        });
-        assert!(worker_policy(Some(&continuous), Some(&mismatch)).is_none());
     }
 
     #[test]
     fn worker_stop_codes_map_only_closed_labels_causes_and_human_evidence() {
         assert_eq!(
-            worker_stop_code("Stopped · turn budget", None, None, false),
-            Some(CrewStopCode::TurnBudget)
-        );
-        assert_eq!(
-            worker_stop_code("Working", None, None, true),
-            Some(CrewStopCode::TurnBudget)
-        );
-        assert_eq!(
-            worker_stop_code("Stopped · repeated failure", None, None, false),
+            worker_stop_code("Stopped · repeated failure", None, None),
             Some(CrewStopCode::RepeatedFailure)
         );
         assert_eq!(
-            worker_stop_code("Stopped · unacknowledged stall", None, None, false),
+            worker_stop_code("Stopped · unacknowledged stall", None, None),
             Some(CrewStopCode::UnacknowledgedStall)
         );
         assert_eq!(
-            worker_stop_code("Stopped · write outcome unknown", None, None, false),
+            worker_stop_code("Stopped · write outcome unknown", None, None),
             Some(CrewStopCode::WriteOutcomeUnknown)
         );
         assert_eq!(
-            worker_stop_code("Stopped · stalled", None, None, false),
+            worker_stop_code("Stopped · stalled", None, None),
             Some(CrewStopCode::Stalled)
         );
         assert_eq!(
-            worker_stop_code("Stopped", None, None, false),
+            worker_stop_code("Stopped", None, None),
             Some(CrewStopCode::Stopped)
         );
         assert_eq!(
-            worker_stop_code("Failed", None, None, false),
+            worker_stop_code("Failed", None, None),
             Some(CrewStopCode::Failed)
         );
         assert_eq!(
-            worker_stop_code("Needs person · automatic resume paused", None, None, false),
+            worker_stop_code("Needs person · automatic resume paused", None, None),
             Some(CrewStopCode::RestartInterrupted)
         );
-        assert_eq!(worker_stop_code("Working · Bash", None, None, false), None);
+        assert_eq!(worker_stop_code("Working · Bash", None, None), None);
         assert_eq!(
-            worker_stop_code("Interrupted", None, None, false),
+            worker_stop_code("Interrupted", None, None),
             None,
             "interrupted-only is not a restart code here"
         );
-        assert_eq!(worker_stop_code("Needs person", None, None, false), None);
+        assert_eq!(worker_stop_code("Needs person", None, None), None);
         let human = goal("stopped", None, json!([attempt(HUMAN_STOP_EVIDENCE)]));
         let attempt = &human.attempts[0];
         assert_eq!(
-            worker_stop_code("Stopped", Some(attempt), None, false),
+            worker_stop_code("Stopped", Some(attempt), None),
             Some(CrewStopCode::StoppedByYou)
         );
         assert_eq!(
-            worker_stop_code("Stopped", Some(attempt), Some("repeated_failure"), false),
+            worker_stop_code("Stopped", Some(attempt), Some("repeated_failure")),
             Some(CrewStopCode::RepeatedFailure),
             "stall cause wins"
         );
         assert_eq!(
-            worker_stop_code("Stopped", None, Some("unacknowledged_stall"), false),
+            worker_stop_code("Stopped", None, Some("unacknowledged_stall")),
             Some(CrewStopCode::UnacknowledgedStall)
         );
         assert_eq!(
-            worker_stop_code("Stopped", None, Some("write_outcome_unknown"), false),
+            worker_stop_code("Stopped", None, Some("write_outcome_unknown")),
             Some(CrewStopCode::WriteOutcomeUnknown)
         );
         assert_eq!(
-            worker_stop_code("Stopped", None, Some("other"), false),
+            worker_stop_code("Stopped", None, Some("other")),
             Some(CrewStopCode::Stalled)
         );
     }

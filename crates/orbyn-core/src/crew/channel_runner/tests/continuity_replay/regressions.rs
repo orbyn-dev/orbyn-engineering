@@ -256,18 +256,11 @@ async fn turn_window_hit_still_finishes_a_completed_goal_proof_handoff() {
         .unwrap();
     let task_id = reply["task_id"].as_str().unwrap().to_owned();
     s.core.drain_project_queues(&s.project_id).await;
-    let worker = wait_until(2400, Duration::from_millis(10), || {
+    let _worker = wait_until(2400, Duration::from_millis(10), || {
         worker_thread(&s, "backend")
     })
     .await
     .expect("goal worker executing");
-    {
-        let mut reg = s.core.crew.channel_runs.lock().unwrap();
-        reg.active_by_child
-            .get_mut(&worker)
-            .unwrap()
-            .turn_budget_hit = true;
-    }
     gate.notify_one();
     wait_until(2400, Duration::from_millis(10), || {
         let goal = s.core.store.crew_goal(&s.lead_id).unwrap()?;
