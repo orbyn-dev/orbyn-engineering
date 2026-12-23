@@ -278,8 +278,10 @@ mod tests {
     fn f32_to_pcm16_le_bytes_clamps_and_encodes_little_endian() {
         let bytes = f32_to_pcm16_le_bytes(&[-1.5, -1.0, 0.0, 1.0, 1.5]);
         let decoded: Vec<i16> = bytes
-            .chunks_exact(2)
-            .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&chunk| i16::from_le_bytes(chunk))
             .collect();
         assert_eq!(decoded, vec![-32_767, -32_767, 0, 32_767, 32_767]);
     }

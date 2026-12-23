@@ -6,6 +6,8 @@ pub mod local_hybrid;
 pub mod openai;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_aec;
 pub mod transport;
 
 use std::fmt;
@@ -70,6 +72,11 @@ pub struct LiveTalkerConfig {
     pub voice_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tts_rate: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_end_silence_ms: Option<u32>,
+    /// `true` when hardware acoustic echo cancellation (e.g. macOS VoiceProcessingIO) is active.
+    #[serde(default)]
+    pub hardware_aec: bool,
     pub system_prompt: String,
     #[serde(default)]
     pub tools: Vec<LiveToolSpec>,
@@ -85,6 +92,8 @@ impl Default for LiveTalkerConfig {
             locale: "en-US".to_owned(),
             voice_name: None,
             tts_rate: None,
+            turn_end_silence_ms: None,
+            hardware_aec: false,
             system_prompt:
                 "You are Orbyn Live Talker. Keep spoken replies brief, clear, and action-focused."
                     .to_owned(),

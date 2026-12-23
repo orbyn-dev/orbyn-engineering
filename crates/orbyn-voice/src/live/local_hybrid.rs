@@ -12,20 +12,24 @@ use tokio::sync::broadcast;
 use crate::audio::resample_to_16k_mono;
 use crate::error::{VoiceError, VoiceResult};
 use crate::models::ModelDirResolver;
-use crate::tts::TtsEngine;
+use crate::tts::{TtsEngine, clamp_tts_rate, normalize_locale_hint};
 use crate::types::{FinalTranscript, TARGET_SAMPLE_RATE_HZ};
-use crate::vad::SileroVad;
+use crate::vad::{AecMode, SileroVad, TURN_END_SILENCE_DEFAULT_MS, clamp_turn_end_silence_ms};
 
 use super::{
     LIVE_EVENT_CHANNEL_CAPACITY, LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent,
     LiveTalkerProvider, is_stop_phrase,
 };
 
+/// Safety ceiling for speaking state only when the TTS engine lacks exact OS completion callbacks.
+const FALLBACK_SPEAKING_SAFETY_CEILING: Duration = Duration::from_secs(120);
+
 struct LocalHybridState {
     connected: bool,
     config: LiveTalkerConfig,
     vad: SileroVad,
-    speaking_until: Option<Instant>,
+    aec_mode: AecMode,
+    speaking_deadline: Option<Instant>,
 }
 
 /// Zero-billing local Live Talker backend powered by local ASR + [`TtsEngine`].
@@ -41,7 +45,7 @@ impl LocalHybridBackend {
     pub fn new(tts: Arc<dyn TtsEngine>) -> Self {
         let (events_tx, _) = broadcast::channel(LIVE_EVENT_CHANNEL_CAPACITY);
         let resolver = ModelDirResolver::new(None);
-        let vad = SileroVad::new(0.025, 480, &resolver);
+        let vad = SileroVad::new(0.025, TURN_END_SILENCE_DEFAULT_MS, &resolver);
         Self {
             tts,
             events_tx,
@@ -50,13 +54,36 @@ impl LocalHybridBackend {
                 connected: false,
                 config: LiveTalkerConfig::default(),
                 vad,
-                speaking_until: None,
+                aec_mode: AecMode::SoftwareAdaptive,
+                speaking_deadline: None,
             }),
         }
     }
 
-    /// Returns whether assistant TTS playback is currently active (automatically clearing
-    /// once the estimated utterance playback window elapses so state never sticks `true`).
+    /// Updates whether hardware AEC (e.g. macOS `VoiceProcessingIO`) is active on the mic input.
+    pub fn set_hardware_aec(&self, enabled: bool) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.aec_mode = if enabled {
+                AecMode::HardwareVoiceProcessing
+            } else {
+                AecMode::SoftwareAdaptive
+            };
+        }
+    }
+
+    /// Returns the active [`AecMode`] used for barge-in speech classification.
+    pub fn aec_mode(&self) -> AecMode {
+        self.state
+            .lock()
+            .map(|guard| guard.aec_mode)
+            .unwrap_or_default()
+    }
+
+    /// Returns whether assistant TTS playback is currently active.
+    ///
+    /// When the underlying [`TtsEngine`] provides exact completion callbacks (e.g. macOS
+    /// `AVSpeechSynthesizerDelegate` or `FakeTtsEngine`), this reflects real synthesizer state
+    /// rather than a string-length duration guess.
     pub fn is_assistant_speaking(&self) -> bool {
         self.refresh_speaking_state(Instant::now())
     }
@@ -65,7 +92,7 @@ impl LocalHybridBackend {
     pub fn mark_assistant_finished(&self) {
         self.assistant_speaking.store(false, Ordering::SeqCst);
         if let Ok(mut guard) = self.state.lock() {
-            guard.speaking_until = None;
+            guard.speaking_deadline = None;
         }
     }
 
@@ -81,11 +108,15 @@ impl LocalHybridBackend {
         if !self.assistant_speaking.load(Ordering::SeqCst) {
             return false;
         }
-        let expired = self
-            .state
-            .lock()
-            .ok()
-            .is_some_and(|guard| guard.speaking_until.is_some_and(|deadline| now >= deadline));
+        if self.tts.supports_completion_callbacks() && !self.tts.is_speaking() {
+            self.mark_assistant_finished();
+            return false;
+        }
+        let expired = self.state.lock().ok().is_some_and(|guard| {
+            guard
+                .speaking_deadline
+                .is_some_and(|deadline| now >= deadline)
+        });
         if expired {
             self.mark_assistant_finished();
             false
@@ -97,7 +128,7 @@ impl LocalHybridBackend {
     #[cfg(test)]
     pub(crate) fn expire_speaking_for_test(&self) {
         if let Ok(mut guard) = self.state.lock() {
-            guard.speaking_until = Some(Instant::now() - Duration::from_millis(1));
+            guard.speaking_deadline = Some(Instant::now() - Duration::from_millis(1));
         }
     }
 
@@ -144,7 +175,7 @@ impl LocalHybridBackend {
         if trimmed.is_empty() {
             return Ok(());
         }
-        let locale = {
+        let (locale, tts_rate, voice_name) = {
             let guard = self
                 .state
                 .lock()
@@ -154,7 +185,11 @@ impl LocalHybridBackend {
                     "local hybrid live talker is not connected".to_owned(),
                 ));
             }
-            guard.config.locale.clone()
+            (
+                guard.config.locale.clone(),
+                guard.config.tts_rate.map(clamp_tts_rate),
+                guard.config.voice_name.clone(),
+            )
         };
 
         let _ = self.events_tx.send(LiveTalkerEvent::AssistantText {
@@ -163,14 +198,15 @@ impl LocalHybridBackend {
         });
 
         if self.tts.is_available() {
-            let estimated_ms = (trimmed.chars().count() as u64)
-                .saturating_mul(75)
-                .clamp(1_500, 30_000);
             if let Ok(mut guard) = self.state.lock() {
-                guard.speaking_until = Some(Instant::now() + Duration::from_millis(estimated_ms));
+                guard.speaking_deadline = Some(Instant::now() + FALLBACK_SPEAKING_SAFETY_CEILING);
             }
             self.assistant_speaking.store(true, Ordering::SeqCst);
-            if let Err(err) = self.tts.speak(trimmed, Some(&locale)) {
+            let locale_hint = normalize_locale_hint(Some(&locale));
+            if let Err(err) =
+                self.tts
+                    .speak_with_options(trimmed, locale_hint, tts_rate, voice_name.as_deref())
+            {
                 self.mark_assistant_finished();
                 let _ = self.events_tx.send(LiveTalkerEvent::Error {
                     message: err.to_string(),
@@ -196,6 +232,16 @@ impl LiveTalkerBackend for LocalHybridBackend {
             .state
             .lock()
             .map_err(|_| VoiceError::Tts("local hybrid state lock poisoned".to_owned()))?;
+        let hangover_ms = config
+            .turn_end_silence_ms
+            .map_or(TURN_END_SILENCE_DEFAULT_MS, clamp_turn_end_silence_ms);
+        let resolver = ModelDirResolver::new(None);
+        guard.vad = SileroVad::new(0.025, hangover_ms, &resolver);
+        guard.aec_mode = if config.hardware_aec {
+            AecMode::HardwareVoiceProcessing
+        } else {
+            AecMode::SoftwareAdaptive
+        };
         guard.config = config;
         guard.connected = true;
         drop(guard);
@@ -223,9 +269,10 @@ impl LiveTalkerBackend for LocalHybridBackend {
                     "local hybrid live talker is not connected".to_owned(),
                 ));
             }
-            // Always feed chunks to VAD: when `!speaking`, non-speech chunks adapt the noise floor;
-            // when `speaking`, the elevated barge-in threshold detects direct user interruption.
-            let detected = guard.vad.barge_in_detected(&samples_f32, speaking);
+            let aec_mode = guard.aec_mode;
+            let detected = guard
+                .vad
+                .barge_in_detected_with_aec(&samples_f32, speaking, aec_mode);
             speaking && detected
         };
 
@@ -291,13 +338,10 @@ impl LiveTalkerBackend for LocalHybridBackend {
 }
 
 fn pcm16_le_to_16k_f32(pcm16_le: &[u8], sample_rate_hz: u32) -> Vec<f32> {
-    if pcm16_le.len() < 2 {
-        return Vec::new();
+    let samples = crate::playback::pcm16_le_to_f32(pcm16_le);
+    if samples.is_empty() {
+        return samples;
     }
-    let samples: Vec<f32> = pcm16_le
-        .chunks_exact(2)
-        .map(|bytes| i16::from_le_bytes([bytes[0], bytes[1]]) as f32 / 32768.0)
-        .collect();
     if sample_rate_hz == 0 || sample_rate_hz == TARGET_SAMPLE_RATE_HZ {
         samples
     } else {

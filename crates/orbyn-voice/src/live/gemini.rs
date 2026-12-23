@@ -54,19 +54,28 @@ pub fn encode_setup_message(model: &str, config: &LiveTalkerConfig) -> Value {
     let mut generation_config = json!({
         "responseModalities": ["AUDIO", "TEXT"],
     });
-    if let Some(voice_name) = config
+    let voice_name = config
         .voice_name
         .as_deref()
         .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        generation_config["speechConfig"] = json!({
-            "voiceConfig": {
-                "prebuiltVoiceConfig": {
-                    "voiceName": voice_name,
-                }
-            }
-        });
+        .filter(|value| !value.is_empty());
+    let explicit_locale = crate::tts::normalize_locale_hint(Some(&config.locale));
+    if voice_name.is_some() || explicit_locale.is_some() {
+        let mut speech_config = serde_json::Map::new();
+        if let Some(voice_name) = voice_name {
+            speech_config.insert(
+                "voiceConfig".to_owned(),
+                json!({
+                    "prebuiltVoiceConfig": {
+                        "voiceName": voice_name,
+                    }
+                }),
+            );
+        }
+        if let Some(locale) = explicit_locale {
+            speech_config.insert("languageCode".to_owned(), json!(locale));
+        }
+        generation_config["speechConfig"] = Value::Object(speech_config);
     }
 
     let mut setup = json!({
