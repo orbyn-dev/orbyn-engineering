@@ -203,6 +203,7 @@ fn beta_options(endpoint_url: &str) -> Options {
     Options {
         env: vec![
             ("ORBYN_HARNESS_READONLY_BETA".into(), "1".into()),
+            ("ORBYN_HARNESS_CODING_MODE".into(), "0".into()),
             (
                 "ORBYN_HARNESS_LOCAL_ENDPOINT".into(),
                 endpoint_url.to_owned(),
@@ -295,15 +296,15 @@ async fn readonly_beta_reads_fixture_denies_edit_and_reconnects_without_duplicat
         .iter()
         .find(|entry| entry["id"] == HARNESS_ENGINE)
         .expect("orbyn-harness listed when opted in");
-    assert_eq!(beta["name"], "Orbyn Harness (Read-only Beta)");
+    assert_eq!(beta["name"], "Orbyn Harness (Read-only)");
     assert_eq!(beta["capabilities"]["streaming"], true);
     assert_eq!(beta["capabilities"]["mcp"], false);
     assert_eq!(beta["capabilities"]["steer"], false);
     assert!(
         beta["version"]
             .as_str()
-            .is_some_and(|v| v.contains("read-only beta")),
-        "expected read-only beta version summary: {beta}"
+            .is_some_and(|v| v.contains("read-only")),
+        "expected read-only version summary: {beta}"
     );
 
     let project = service.project(&repo, true).await;
@@ -526,8 +527,14 @@ async fn readonly_beta_disable_on_restart_preserves_thread_refuses_new_runs_and_
     assert_eq!(text_of(&initial_events), "Preserved beta answer.");
     service.stop().await;
 
-    // Phase 2 (Journey 4): Restart on the same data_dir with ORBYN_HARNESS_READONLY_BETA OFF.
-    let restarted = Service::start(&data_dir, Options::default());
+    // Phase 2 (Journey 4): Restart on the same data_dir with ORBYN_HARNESS_BETA=0 (explicit rollback).
+    let restarted = Service::start(
+        &data_dir,
+        Options {
+            env: vec![("ORBYN_HARNESS_BETA".into(), "0".into())],
+            args: Vec::new(),
+        },
+    );
 
     let engines = restarted.json("/api/engines").await;
     let list = engines.as_array().expect("engines array");

@@ -79,23 +79,23 @@ pub struct EngineConfig {
     /// Opt-in registration of the scripted `orbyn-harness` test driver
     /// (`ORBYN_HARNESS_SCRIPTED_TEST=1`). Off by default; requires `harness-test-driver`.
     pub harness_scripted_test: bool,
-    /// Opt-in registration of the native Orbyn Harness beta engine (`ORBYN_HARNESS_BETA=1`).
+    /// Native Orbyn Harness engine registration (`ORBYN_HARNESS_BETA=0` opts out). Default: true.
     pub harness_beta: bool,
-    /// Opt-in registration of the read-only Orbyn Harness beta engine (`orbyn-harness`).
-    /// Disabled by default (`None`).
+    /// Opt-in registration of the read-only Orbyn Harness local fallback (`None` by default).
     pub harness_readonly_beta: Option<crate::agents::driver::harness::OrbynHarnessConfig>,
-    /// Explicit opt-in for governed coding mode (`ORBYN_HARNESS_CODING_MODE=1`). Default: false.
+    /// Governed coding mode (`ORBYN_HARNESS_CODING_MODE=0` opts out). Default: true.
     pub harness_coding_mode: bool,
     /// Predeclared non-shell verification profiles for coding mode.
     pub harness_verification_profiles:
         Vec<crate::agents::driver::harness::ApprovedVerificationProfile>,
-    /// Explicit opt-in policy for lead-only Crew delegation (`ORBYN_HARNESS_CREW_DELEGATION`).
+    /// Lead-only Crew delegation policy (`ORBYN_HARNESS_CREW_DELEGATION=0` opts out).
     pub harness_crew_delegation:
         Option<crate::agents::driver::harness::crew_delegation::CrewDelegationPolicy>,
 }
 
 impl Default for EngineConfig {
     fn default() -> Self {
+        use crate::agents::driver::harness::default_crew_delegation_policy;
         Self {
             claude_program: "claude".into(),
             codex_program: "codex".into(),
@@ -111,11 +111,11 @@ impl Default for EngineConfig {
             kernel_drivers: factory::KernelDriverSelector::Legacy,
             kernel_providers: crate::agents::providers::adapter::KernelProviderSelector::Legacy,
             harness_scripted_test: false,
-            harness_beta: false,
+            harness_beta: true,
             harness_readonly_beta: None,
-            harness_coding_mode: false,
+            harness_coding_mode: true,
             harness_verification_profiles: Vec::new(),
-            harness_crew_delegation: None,
+            harness_crew_delegation: Some(default_crew_delegation_policy()),
         }
     }
 }

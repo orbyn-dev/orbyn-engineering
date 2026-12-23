@@ -453,7 +453,7 @@ pub(crate) fn catalog_from_connections(
         return ModelCatalog::engine(vec![ModelInfo {
             id: p.model_id.clone(),
             label: p.model_id.clone(),
-            description: Some("Orbyn Harness read-only beta local model".into()),
+            description: Some("Orbyn Harness local model".into()),
             is_default: true,
             custom: false,
             options: Vec::new(),

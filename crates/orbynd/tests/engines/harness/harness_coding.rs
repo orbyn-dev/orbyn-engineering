@@ -12,7 +12,8 @@ use orbyn_core::store::{HarnessReceiptState, Store};
 use serde_json::{Value, json};
 
 use super::routing_mock::{
-    LoopbackProviderServer, MockReply, RecordedReq, openai_chunk, openai_done, openai_text_step,
+    LoopbackProviderServer, MockReply, RecordedReq, is_probe_req, openai_chunk, openai_done,
+    openai_text_step,
 };
 use crate::support::{Options, Service, TempDir, run_git, text_of};
 
@@ -209,7 +210,12 @@ async fn full_coding_loop_read_approved_edit_confined_verify_and_report() {
     );
     assert_eq!(
         advertised_tool_names(&reqs[0]),
-        vec!["read_file", "edit_file", "run_verification"]
+        vec![
+            "read_file",
+            "edit_file",
+            "run_verification",
+            "delegate_crew"
+        ]
     );
 
     // Verify real disk diff!
@@ -417,6 +423,7 @@ async fn disabled_coding_mode_hides_and_rejects_mutations_and_rollback_restores_
         Options {
             env: vec![
                 ("ORBYN_HARNESS_READONLY_BETA".into(), "1".into()),
+                ("ORBYN_HARNESS_CODING_MODE".into(), "0".into()),
                 (
                     "ORBYN_HARNESS_LOCAL_ENDPOINT".into(),
                     server.url("/v1/chat/completions"),
@@ -460,4 +467,109 @@ async fn disabled_coding_mode_hides_and_rejects_mutations_and_rollback_restores_
         std::fs::read_to_string(repo.join("fixture.txt")).expect("read restored"),
         INITIAL_FIXTURE
     );
+}
+
+#[tokio::test]
+async fn default_startup_enables_harness_coding_and_crew_and_opt_out_disables_cleanly() {
+    let server = LoopbackProviderServer::start(|_idx, req| {
+        if is_probe_req(req) {
+            return MockReply::Json(200, json!({ "id": "probe-ok", "data": [] }));
+        }
+        text_reply("def0", "default-on-ready")
+    })
+    .await;
+
+    let dir = TempDir::new();
+    let repo = dir.path().join("repo");
+    let data = dir.path().join("data");
+    init_coding_repo(&repo);
+
+    // Zero ORBYN_HARNESS_* env vars: harness, coding mode, and Crew delegation are all ON.
+    let svc = Service::start(&data, Options::default());
+    let engines = svc.json("/api/engines").await;
+    let harness = engines
+        .as_array()
+        .expect("engines array")
+        .iter()
+        .find(|entry| entry["id"] == HARNESS_ENGINE)
+        .expect("orbyn-harness listed by default with no env vars");
+    assert_eq!(harness["name"], "Orbyn Harness");
+    assert_eq!(harness["installed"], true);
+    assert_eq!(harness["version"], "native");
+    assert_eq!(harness["capabilities"]["approvals"], true);
+    assert_eq!(harness["capabilities"]["managed"], true);
+
+    // Configure a verified profile and run a turn to confirm coding + Crew tools are advertised.
+    let (st, created) = svc
+        .send(
+            "/api/harness/profiles",
+            json!({
+                "profile_id": "def-local", "name": "Default Local",
+                "protocol": "open_ai_chat_completions", "url_mode": "base_url",
+                "endpoint_url": server.url("/v1"), "auth_mode": "none_local_trusted",
+                "model_id": CODING_MODEL, "explicit_local_trust": true
+            }),
+        )
+        .await;
+    assert_eq!(st, 200, "upsert profile: {created}");
+    let (pst, probe) = svc
+        .send(
+            "/api/harness/profiles/def-local/test",
+            json!({ "allow_metered_tool_probe": true }),
+        )
+        .await;
+    assert_eq!(pst, 200, "probe profile: {probe}");
+    let r = svc
+        .client
+        .put(format!("{}/api/harness/effective-model", svc.url))
+        .bearer_auth(&svc.token)
+        .json(&json!({ "profile_id": "def-local" }))
+        .send()
+        .await
+        .expect("set effective model");
+    assert_eq!(r.status().as_u16(), 200);
+
+    let project = svc.project(&repo, true).await;
+    let thread = svc.thread(&project, HARNESS_ENGINE).await;
+    assert_eq!(
+        svc.patch(&thread, json!({ "permission_mode": "supervised" }))
+            .await
+            .0,
+        200
+    );
+    let _run = svc.admit(&thread, "Verify default harness tools.").await;
+    assert_eq!(svc.finished(&thread).await, "completed");
+
+    let turn_req = server
+        .post_requests()
+        .into_iter()
+        .find(|req| !is_probe_req(req))
+        .expect("turn request");
+    let tools = advertised_tool_names(&turn_req);
+    assert!(tools.contains(&"read_file".to_owned()), "tools: {tools:?}");
+    assert!(tools.contains(&"edit_file".to_owned()), "tools: {tools:?}");
+    assert!(
+        tools.contains(&"delegate_crew".to_owned()),
+        "tools: {tools:?}"
+    );
+    svc.stop().await;
+
+    // Explicit ORBYN_HARNESS_BETA=0 rollback disables orbyn-harness cleanly.
+    let disabled = Service::start(
+        &data,
+        Options {
+            env: vec![("ORBYN_HARNESS_BETA".into(), "0".into())],
+            args: Vec::new(),
+        },
+    );
+    let engines_after = disabled.json("/api/engines").await;
+    assert!(
+        !engines_after
+            .as_array()
+            .expect("engines array")
+            .iter()
+            .any(|entry| entry["id"] == HARNESS_ENGINE),
+        "ORBYN_HARNESS_BETA=0 must remove orbyn-harness: {engines_after}"
+    );
+    disabled.stop().await;
 }

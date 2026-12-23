@@ -156,7 +156,7 @@ impl OrbynHarnessConfig {
         let profile = ProviderProfile {
             profile_id: ORBYN_HARNESS_ENGINE_ID.to_owned(),
             revision: 1,
-            name: "Orbyn Harness (Read-only Beta)".to_owned(),
+            name: "Orbyn Harness (Read-only)".to_owned(),
             protocol: ProviderProtocol::OpenAiChatCompletions,
             base_url: self.endpoint_url.trim().to_owned(),
             normalized_route,
@@ -315,9 +315,9 @@ impl EngineDriver for OrbynHarnessDriver {
         EngineDescriptor {
             id: ORBYN_HARNESS_ENGINE_ID.into(),
             name: if self.coding_enabled {
-                "Orbyn Harness (Coding Beta)".into()
+                "Orbyn Harness".into()
             } else {
-                "Orbyn Harness (Read-only Beta)".into()
+                "Orbyn Harness (Read-only)".into()
             },
             tier: EngineTier::Native,
             capabilities: EngineCapabilities {
@@ -342,9 +342,9 @@ impl EngineDriver for OrbynHarnessDriver {
         EngineProbe {
             path: Some(PathBuf::from("orbyn-harness")),
             version: Some(if self.coding_enabled {
-                "coding beta".into()
+                "native".into()
             } else {
-                "read-only beta".into()
+                "read-only".into()
             }),
             auth: Some(AuthState::NotApplicable),
             ..EngineProbe::default()

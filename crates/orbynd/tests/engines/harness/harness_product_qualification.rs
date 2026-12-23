@@ -513,8 +513,14 @@ async fn journey3_faults_revoked_credential_restart_and_engine_rollback() {
         run.id
     };
 
-    // 6. Restart with ORBYN_HARNESS_BETA disabled -> rollback verification.
-    let rb = Service::start(&data, Options::default());
+    // 6. Restart with ORBYN_HARNESS_BETA=0 -> rollback verification.
+    let rb = Service::start(
+        &data,
+        Options {
+            env: vec![("ORBYN_HARNESS_BETA".into(), "0".into())],
+            args: Vec::new(),
+        },
+    );
     let engines = rb.json("/api/engines").await;
     let list = engines.as_array().expect("engines");
     assert!(!list.iter().any(|e| e["id"] == HARNESS_ENGINE));
