@@ -6,7 +6,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { FolderBrowser } from "../../../product/ui/FolderBrowser";
-import { Advanced } from "../rows/PreferenceRows";
+import { AdvancedGroup } from "../rows/AdvancedGroup";
 
 /** A way back when skills are unavailable, and the choice of a library of your own. */
 export function LibraryChoice() {
@@ -41,10 +41,10 @@ export function LibraryChoice() {
           </SettingRow>
         </SettingGroup>
       )}
-      <Advanced>
+      <AdvancedGroup label="Advanced">
         <h3>Use another skill library</h3>
         <FolderBrowser actionLabel="Use this folder" busy={busy} onChoose={(path) => void choose({ adopt_path: path })} />
-      </Advanced>
+      </AdvancedGroup>
       {error ? (
         <p className="field-error" role="alert">
           {error}
