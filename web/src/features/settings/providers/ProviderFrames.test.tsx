@@ -9,9 +9,9 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { seedPreference } from "../rows/seedPreference.test-support";
 import { AddProviderView } from "./AddEngineView";
-import { ProviderDetail } from "./ProviderDetail";
 import { ProviderTable } from "./ProviderTable";
 import { ProvidersSection } from "./Providers";
+import { RuntimeExtras } from "./workspace/providerRuntimeExtras";
 
 /** Settings > Providers as the Engineer designs draw it (frames s-providers, s-x-provider-detail, s-x-provider-detail-update, s-x-provider-states, s-x-provider-add, acp-label, acp-detail). */
 let mock: MockApi;
@@ -71,47 +71,6 @@ it("s-providers: the page has Add provider, Recheck, Agent history import, and t
   expect(screen.getByText("ACP registry")).toBeVisible();
   expect(screen.getByText("Install extra agents that support the Agent Client Protocol.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Browse" })).toBeVisible();
-});
-
-it("s-x-provider-detail: one provider's page shows Version, Login with the account, Location and its models, custom ones with Remove", async () => {
-  const read = mock.handle("POST", "/api/settings/preferences/query", { scope: {}, keys: ["custom_models"] }).body as { catalog: { version: string }; rows: { revision: string }[] };
-  mock.handle("PUT", "/api/settings/preferences", { scope: {}, membership_version: read.catalog.version, if_match: { custom_models: read.rows[0]?.revision },
-    edits: { custom_models: { op: "set", value: [{ engine: "claude", id: "sonnet-5-5-1m", label: "sonnet-5-5-1m" }, { engine: "claude", id: "haiku-5-5-fast", label: "haiku-5-5-fast" }] } } });
-  render(<ProviderDetail engine={engine({ account: "sam@example.com" })} store={detailStore} onBack={() => undefined} onEdit={() => undefined} />);
-  expect(screen.getByRole("heading", { name: "Claude Code" })).toBeVisible();
-  expect(screen.getByText("Version")).toBeVisible();
-  expect(screen.getByText("2.1.318")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Check for update" })).toBeVisible();
-  expect(screen.getByText("Login")).toBeVisible();
-  expect(screen.getByText("Signed in as sam@example.com")).toBeVisible();
-  expect(screen.getByText("Location")).toBeVisible();
-  const locationPath = screen.getByText("/opt/homebrew/bin/claude");
-  expect(locationPath).toBeVisible();
-  expect(locationPath).toHaveAttribute("title", "/opt/homebrew/bin/claude");
-  expect(screen.getByText("Models", { selector: "p" })).toBeVisible();
-  await screen.findByRole("switch", { name: "Show sonnet-5-5-1m" });
-  expect(screen.getAllByText("Custom")).toHaveLength(2);
-  expect(screen.getByRole("button", { name: "Remove sonnet-5-5-1m" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Remove haiku-5-5-fast" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Add custom model" })).toBeVisible();
-  // The design also draws a Sign out button next to the account; the app has none.
-});
-
-it("s-x-provider-detail-update: an ACP agent with a newer version and no sign-in says so, offers the update and the sign-in command, and a Remove", async () => {
-  const goose = engine({ id: "goose", name: "Goose", tier: "acp", version: "1.4.0", latest: "1.5.0", update_command: "brew upgrade goose", auth: "logged_out",
-    sign_in_command: "goose configure", path: "/opt/homebrew/bin/goose" });
-  render(<ProviderDetail engine={goose} store={detailStore} onBack={() => undefined} onEdit={() => undefined} />);
-  expect(screen.getByRole("heading", { name: "Goose" })).toBeVisible();
-  expect(screen.getByText("1.4.0 · 1.5.0 is available")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Update to 1.5.0" })).toBeVisible();
-  expect(screen.getByText("Not signed in")).toBeVisible();
-  expect(screen.getByText("goose configure")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Check again" })).toBeVisible();
-  expect(screen.getByText("/opt/homebrew/bin/goose")).toBeVisible();
-  expect(screen.getByText("Models", { selector: "p" })).toBeVisible();
-  expect(screen.getByText("Sign in to see the models this account can use.")).toBeVisible();
-  expect(screen.getByText("Removes this engine from Orbyn. Its sign-in and sessions stay with the engine.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Remove Goose" })).toHaveTextContent("Remove…");
 });
 
 it("s-x-provider-states: while the engines are read the list says it is loading", () => {
@@ -205,20 +164,7 @@ it("acp-label: an ACP registry agent row in Settings › Providers shows its nam
   expect(within(row).queryByText(/Prefers ACP v2|falls back to v1|ACP v2|ACP v1|\bProtocol\b/i)).toBeNull();
 });
 
-it("acp-detail: an ACP agent detail page shows its name, Version and Check for update with no protocol row", async () => {
-  const goose = engine({ id: "goose", name: "Goose", tier: "acp", version: "1.4.0", latest: null, auth: "not_applicable", path: "/opt/homebrew/bin/goose" });
-  render(<ProviderDetail engine={goose} store={detailStore} onBack={() => undefined} onEdit={() => undefined} />);
-  expect(screen.getByRole("button", { name: "Providers" })).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Goose" })).toBeVisible();
-  expect(screen.getByText("Version")).toBeVisible();
-  expect(screen.getByText("1.4.0")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Check for update" })).toBeVisible();
-  await screen.findByRole("button", { name: "Add custom model" });
-  expect(screen.queryByText(/Prefers ACP v2|falls back to v1|ACP v2|ACP v1|\bProtocol\b/i)).toBeNull();
-  expect(screen.queryByText(/Google’s official Gemini CLI directly over ACP/)).toBeNull();
-});
-
-it("renders Gemini CLI in ProviderTable and ProviderDetail with its logo, direct ACP notice, and uninstalled setup guidance", async () => {
+it("renders Gemini CLI in ProviderTable and RuntimeExtras with its logo and uninstalled setup guidance", async () => {
   seedPreference(mock, "disabled_engines", []);
   const installedGemini = engine({
     id: "gemini",
@@ -256,7 +202,7 @@ it("renders Gemini CLI in ProviderTable and ProviderDetail with its logo, direct
     install_command: "npm install -g --ignore-scripts @google/gemini-cli",
   });
   mock.setEngines([missingGemini]);
-  render(<ProviderDetail engine={missingGemini} store={detailStore} onBack={() => undefined} onEdit={() => undefined} />);
+  render(<RuntimeExtras engine={missingGemini} store={detailStore} onRecheck={() => undefined} onRemoved={() => undefined} />);
   expect(await screen.findByRole("link", { name: "Open Gemini CLI’s instructions · geminicli.com" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Install Gemini CLI" })).toHaveAttribute(
     "title",
@@ -264,7 +210,4 @@ it("renders Gemini CLI in ProviderTable and ProviderDetail with its logo, direct
   );
   expect(screen.getByText("brew install gemini-cli")).toBeVisible();
   expect(screen.getByText(/Run gemini to sign in with Google; Orbyn never stores Google credentials\./)).toBeVisible();
-  expect(
-    screen.getByText("Orbyn runs Google’s official Gemini CLI directly over ACP with your own CLI login and no credential proxy, and never stores or extracts tokens."),
-  ).toBeVisible();
 });

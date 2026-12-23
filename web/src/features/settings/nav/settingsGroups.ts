@@ -48,5 +48,4 @@ export const sectionIcons: Record<SettingsSection, LucideIcon> = {
   account: CircleUserRound,
   maintenance: Wrench,
   labs: FlaskConical,
-  archive: Archive,
 };

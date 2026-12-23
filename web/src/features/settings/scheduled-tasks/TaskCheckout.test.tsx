@@ -6,7 +6,7 @@ import { api } from "../../../api/client";
 import type { TaskRun, Thread } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
-import { ScheduledTasksSection } from "./ScheduledTasks";
+import { ScheduledTasksPage } from "./ScheduledTasks";
 import { TaskView } from "./TaskView";
 
 afterEach(() => {
@@ -61,7 +61,7 @@ function seedWorkspace(threads: Record<string, Thread> = worktreeThreads()) {
 async function openNewTaskDialog() {
   window.location.hash = "#/settings/tasks";
   const user = userEvent.setup();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   await waitFor(() => expect(screen.queryByText("Loading tasks")).toBeNull());
   await user.click(await screen.findByRole("button", { name: "New task" }));
   const dialog = await screen.findByRole("dialog", { name: "New scheduled task" });
@@ -130,7 +130,7 @@ it("preserves existing checkout binding when editing unrelated fields, even if t
   window.location.hash = "#/settings/tasks?task=task-review&edit=1";
   installMockFetch();
   const user = userEvent.setup();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
 
   const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
   const trigger = within(dialog).getByRole("button", { name: "Checkout or worktree" });
@@ -153,7 +153,7 @@ it("updates or clears an existing checkout binding on edit", async () => {
   window.location.hash = "#/settings/tasks?task=task-review&edit=1";
   installMockFetch();
   const user = userEvent.setup();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
 
   const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
   const trigger = within(dialog).getByRole("button", { name: "Checkout or worktree" });

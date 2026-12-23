@@ -37,7 +37,7 @@ export function RuntimeExtras({ engine, store, onRecheck, onRemoved }: RuntimeEx
         <VendorInstall engine={engine} view={install} checking={false} onCheck={onRecheck} />
       ) : null}
       <InstallBanner engine={engine} view={install} />
-      {failed && install.shown ? <InstallLog command={install.shown.command ?? null} lines={install.shown.output} failed /> : null}
+      {!engine.installed && failed && install.shown ? <InstallLog command={install.shown.command ?? null} lines={install.shown.output} failed /> : null}
       {engine.installed ? <InstallBody view={install} /> : null}
       {family === "cursor" ? <CursorCard engine={engine} store={store} /> : null}
       {family !== "claude" ? <EngineHostCard engineId={family} /> : null}

@@ -6,7 +6,7 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import * as settingsApi from "../api";
-import { ScheduledTasksSection } from "./ScheduledTasks";
+import { ScheduledTasksPage } from "./ScheduledTasks";
 import { TaskView } from "./TaskView";
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -21,7 +21,7 @@ function ready() {
 async function openNewTask() {
   window.location.hash = "#/settings/tasks";
   const user = userEvent.setup();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   await waitFor(() => expect(screen.queryByText("Loading tasks")).toBeNull());
   await user.click(await screen.findByRole("button", { name: "New task" }));
   const dialog = await screen.findByRole("dialog", { name: "New scheduled task" });
@@ -98,7 +98,7 @@ it.each([undefined, { kind: "branch_changed" }, { kind: "branch_changed", branch
     vi.spyOn(settingsApi, "listScheduledTasks").mockResolvedValueOnce([{ ...task, prerequisite }]);
     window.location.hash = "#/tasks?task=task-review&edit=1";
     const user = userEvent.setup();
-    render(<ScheduledTasksSection />);
+    render(<ScheduledTasksPage />);
     const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
     await user.type(within(dialog).getByLabelText("Name"), " updated");
     await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
