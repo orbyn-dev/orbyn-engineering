@@ -1,0 +1,399 @@
+//! Live Talker 32 ms microphone capture loop, local barge-in cutoff, and event loop driver.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+
+use orbyn_contracts::{ComputerMode, LiveTalkerProvider as ContractLiveProvider};
+use orbyn_voice::audio::{AudioSource, open_default_live_input};
+use orbyn_voice::live::{
+    GeminiLiveBackend, LiveTalkerBackend, LiveTalkerEvent, LocalHybridBackend,
+    OpenAiRealtimeBackend, SecretApiKey, is_stop_phrase,
+};
+use orbyn_voice::playback::{
+    AudioOutputSink, NoopAudioOutputSink, PLAYBACK_SAMPLE_RATE_HZ, f32_to_pcm16_le,
+    open_default_output_sink,
+};
+use orbyn_voice::tts::TtsEngine;
+use orbyn_voice::vad::{AdaptiveSpeechVad, AecMode};
+use serde_json::json;
+use tokio::sync::{Mutex as AsyncMutex, broadcast, mpsc};
+
+use crate::app::Core;
+use crate::error::{CoreError, Result};
+
+use super::live::LiveTalkerController;
+use super::live_tools::{
+    build_live_config, cancel_active_runs, execute_talker_tool, from_voice_provider,
+};
+use super::types::{
+    LiveTalkerStartRequest, LiveTalkerStatus, LiveTalkerStopResponse, VoiceStreamEvent,
+};
+
+/// Live microphone capture frame size: 512 samples at 16 kHz = 32 ms (within 20–40 ms target).
+const LIVE_MIC_FRAME_SAMPLES: usize = 512;
+const LIVE_MIC_CHANNEL_CAP: usize = 16;
+
+pub(super) type BackendSlot = Arc<AsyncMutex<Box<dyn LiveTalkerBackend>>>;
+
+pub(super) struct CaptureHandles {
+    stop_flag: Arc<AtomicBool>,
+    reader_task: tokio::task::JoinHandle<()>,
+    forward_task: tokio::task::JoinHandle<()>,
+}
+
+impl CaptureHandles {
+    pub(super) fn signal_stop_now(&self) {
+        self.stop_flag.store(true, Ordering::Release);
+        self.forward_task.abort();
+    }
+
+    pub(super) async fn shutdown(self) {
+        self.signal_stop_now();
+        let _ = tokio::time::timeout(Duration::from_millis(500), self.reader_task).await;
+    }
+}
+
+/// Opens the system default live microphone (preferring macOS hardware AEC) and 24 kHz output
+/// sink, gracefully falling back on headless hosts without audio devices.
+pub(super) fn open_live_io_defaults() -> (Option<Box<dyn AudioSource>>, Arc<dyn AudioOutputSink>) {
+    let mic_input = match open_default_live_input() {
+        Ok(source) => Some(source),
+        Err(err) => {
+            tracing::warn!(
+                %err,
+                "live talker microphone capture unavailable; running without local mic stream"
+            );
+            None
+        }
+    };
+    let output_sink = match open_default_output_sink() {
+        Ok(sink) => sink,
+        Err(err) => {
+            tracing::warn!(
+                %err,
+                "live talker 24kHz audio output device unavailable; falling back to silent sink"
+            );
+            Arc::new(NoopAudioOutputSink)
+        }
+    };
+    (mic_input, output_sink)
+}
+
+pub(super) fn spawn_mic_capture_loop(
+    mut source: Box<dyn AudioSource>,
+    backend: BackendSlot,
+    output_sink: Arc<dyn AudioOutputSink>,
+    tts: Arc<dyn TtsEngine>,
+    turn_end_silence_ms: u32,
+) -> CaptureHandles {
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let reader_stop = Arc::clone(&stop_flag);
+    let forward_stop = Arc::clone(&stop_flag);
+    let (tx, mut rx) = mpsc::channel::<(Vec<u8>, u32, bool)>(LIVE_MIC_CHANNEL_CAP);
+
+    let reader_task = tokio::task::spawn_blocking(move || {
+        let aec_mode = if source.has_hardware_aec() {
+            AecMode::HardwareVoiceProcessing
+        } else {
+            AecMode::SoftwareAdaptive
+        };
+        let mut vad = AdaptiveSpeechVad::with_turn_end_silence(0.025, turn_end_silence_ms);
+
+        while !reader_stop.load(Ordering::Acquire) {
+            let frame = match source.read_chunk(LIVE_MIC_FRAME_SAMPLES) {
+                Ok(Some(frame)) => frame,
+                Ok(None) => break,
+                Err(err) => {
+                    tracing::debug!(%err, "live talker mic capture read ended");
+                    break;
+                }
+            };
+            if reader_stop.load(Ordering::Acquire) {
+                break;
+            }
+            if frame.samples.is_empty() {
+                continue;
+            }
+
+            let playback_active = output_sink.is_playing() || tts.is_speaking();
+            let speech_detected =
+                vad.barge_in_detected_with_aec(&frame.samples, playback_active, aec_mode);
+            let local_barge_in = playback_active && speech_detected;
+            if local_barge_in {
+                // Instant local barge-in cutoff before the network round-trip completes.
+                output_sink.clear();
+                let _ = tts.stop();
+            }
+
+            let pcm16_le = f32_to_pcm16_le(&frame.samples);
+            match tx.try_send((pcm16_le, frame.sample_rate_hz, local_barge_in)) {
+                Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => {}
+                Err(mpsc::error::TrySendError::Closed(_)) => break,
+            }
+        }
+        source.stop();
+    });
+
+    let forward_task = tokio::spawn(async move {
+        while let Some((pcm16_le, sample_rate_hz, local_barge_in)) = rx.recv().await {
+            if forward_stop.load(Ordering::Acquire) {
+                break;
+            }
+            if local_barge_in {
+                let locked = backend.lock().await;
+                let _ = locked.interrupt_playback().await;
+            }
+            let locked = backend.lock().await;
+            if let Err(err) = locked.send_audio_pcm16(&pcm16_le, sample_rate_hz).await {
+                tracing::debug!(%err, "failed to stream mic PCM16 frame to live backend");
+            }
+        }
+    });
+
+    CaptureHandles {
+        stop_flag,
+        reader_task,
+        forward_task,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn drive_live_events(
+    controller_weak: Weak<LiveTalkerController>,
+    session_id: String,
+    default_thread_id: Option<String>,
+    backend: BackendSlot,
+    mut rx: broadcast::Receiver<LiveTalkerEvent>,
+    core: Option<Weak<Core>>,
+    events_tx: broadcast::Sender<LiveTalkerEvent>,
+    voice_events_tx: broadcast::Sender<VoiceStreamEvent>,
+    tts: Arc<dyn TtsEngine>,
+    output_sink: Arc<dyn AudioOutputSink>,
+) {
+    loop {
+        match rx.recv().await {
+            Ok(event) => {
+                let _ = events_tx.send(event.clone());
+                match event {
+                    LiveTalkerEvent::UserTranscript { text, is_final } => {
+                        let _ = voice_events_tx.send(VoiceStreamEvent {
+                            session_id: session_id.clone(),
+                            text: text.clone(),
+                            is_final,
+                            vad_active: !is_final,
+                            active_app_id: None,
+                            active_window_id: None,
+                            audio_level: 0.0,
+                            routed_thread_id: default_thread_id.clone(),
+                            routed_turn_id: None,
+                            utterance_seq: None,
+                            error: None,
+                        });
+                        if is_final && is_stop_phrase(&text) {
+                            output_sink.clear();
+                            let _ = tts.stop();
+                            {
+                                let locked = backend.lock().await;
+                                let _ = locked.interrupt_playback().await;
+                            }
+                            if let (Some(tid), Some(core_arc)) = (
+                                default_thread_id.as_deref(),
+                                core.as_ref().and_then(Weak::upgrade),
+                            ) {
+                                cancel_active_runs(&core_arc, tid);
+                            }
+                        }
+                    }
+                    LiveTalkerEvent::AssistantAudioPcm24k(pcm_bytes) => {
+                        if !pcm_bytes.is_empty()
+                            && let Err(err) =
+                                output_sink.enqueue_pcm16(&pcm_bytes, PLAYBACK_SAMPLE_RATE_HZ)
+                        {
+                            tracing::debug!(%err, "failed to enqueue 24kHz assistant audio");
+                        }
+                    }
+                    LiveTalkerEvent::BargedIn => {
+                        output_sink.clear();
+                        let _ = tts.stop();
+                    }
+                    LiveTalkerEvent::StoppedByVoice => {
+                        output_sink.clear();
+                        let _ = tts.stop();
+                        if let (Some(tid), Some(core_arc)) = (
+                            default_thread_id.as_deref(),
+                            core.as_ref().and_then(Weak::upgrade),
+                        ) {
+                            cancel_active_runs(&core_arc, tid);
+                        }
+                    }
+                    LiveTalkerEvent::ToolCall {
+                        call_id,
+                        name,
+                        arguments,
+                    } => {
+                        let result = if let Some(core_arc) = core.as_ref().and_then(Weak::upgrade) {
+                            execute_talker_tool(
+                                &core_arc,
+                                default_thread_id.as_deref(),
+                                &name,
+                                &arguments,
+                            )
+                            .await
+                        } else {
+                            json!({ "ok": false, "error": "Core runtime unavailable." })
+                        };
+                        let locked = backend.lock().await;
+                        if let Err(err) = locked.send_tool_result(&call_id, &name, result).await {
+                            tracing::debug!(%err, tool = %name, "failed to return live tool result");
+                        }
+                    }
+                    LiveTalkerEvent::Error { message } => {
+                        if let Some(controller) = controller_weak.upgrade() {
+                            controller.record_session_error(&session_id, message);
+                        }
+                    }
+                    LiveTalkerEvent::Closed => break,
+                    LiveTalkerEvent::Listening | LiveTalkerEvent::AssistantText { .. } => {}
+                }
+            }
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => break,
+        }
+    }
+
+    output_sink.stop();
+    if let Some(controller) = controller_weak.upgrade()
+        && let Some(capture) = controller.finish_session(&session_id)
+    {
+        capture.shutdown().await;
+    }
+}
+
+impl Core {
+    /// Returns live status for the full-duplex Live Talker (never echoes any API key).
+    pub fn live_talker_status(&self) -> Result<LiveTalkerStatus> {
+        let voice_cfg = self.voice_config()?;
+        let computer_enabled = self
+            .computer_use_config()
+            .is_ok_and(|cfg| cfg.enabled && cfg.mode != ComputerMode::Off);
+        let key_configured = self.live_provider_key_configured(voice_cfg.live_provider);
+        Ok(self
+            .voice
+            .inner
+            .live
+            .status(&voice_cfg, computer_enabled, key_configured))
+    }
+
+    /// Starts a full-duplex Live Talker session using the configured provider (`LocalHybrid`
+    /// default with zero billing, or Keychain-authenticated `GeminiLive` / `OpenAiRealtime`).
+    pub async fn start_live_talker(
+        self: &Arc<Self>,
+        req: LiveTalkerStartRequest,
+    ) -> Result<LiveTalkerStatus> {
+        let voice_cfg = self.voice_config()?;
+        if !voice_cfg.enabled {
+            return Err(CoreError::Invalid(
+                "Streaming Voice is disabled in settings.".into(),
+            ));
+        }
+        let provider = req.provider.unwrap_or(voice_cfg.live_provider);
+        let backend: Box<dyn LiveTalkerBackend> = match provider {
+            ContractLiveProvider::LocalHybrid => {
+                Box::new(LocalHybridBackend::new(Arc::clone(&self.voice.inner.tts)))
+            }
+            ContractLiveProvider::GeminiLive => {
+                let secret = self
+                    .credentials
+                    .voice_live_key_secret("gemini_live")
+                    .map_err(|err| CoreError::Invalid(err.to_string()))?
+                    .ok_or_else(|| {
+                        CoreError::Invalid(
+                            "Gemini Live requires an API key saved in the OS Keychain.".into(),
+                        )
+                    })?;
+                let key = SecretApiKey::new(secret.as_str())
+                    .map_err(|err| CoreError::Invalid(err.to_string()))?;
+                Box::new(GeminiLiveBackend::new(key))
+            }
+            ContractLiveProvider::OpenAiRealtime => {
+                let secret = self
+                    .credentials
+                    .voice_live_key_secret("openai_realtime")
+                    .map_err(|err| CoreError::Invalid(err.to_string()))?
+                    .ok_or_else(|| {
+                        CoreError::Invalid(
+                            "OpenAI Realtime requires an API key saved in the OS Keychain.".into(),
+                        )
+                    })?;
+                let key = SecretApiKey::new(secret.as_str())
+                    .map_err(|err| CoreError::Invalid(err.to_string()))?;
+                Box::new(OpenAiRealtimeBackend::new(key))
+            }
+        };
+        let (mic_input, output_sink) = open_live_io_defaults();
+        self.start_live_talker_with_io(req, backend, mic_input, output_sink)
+            .await
+    }
+
+    /// Starts a Live Talker session with an explicit [`LiveTalkerBackend`] (for tests).
+    pub async fn start_live_talker_with_backend(
+        self: &Arc<Self>,
+        req: LiveTalkerStartRequest,
+        backend: Box<dyn LiveTalkerBackend>,
+    ) -> Result<LiveTalkerStatus> {
+        self.start_live_talker_with_io(req, backend, None, Arc::new(NoopAudioOutputSink))
+            .await
+    }
+
+    /// Starts a Live Talker session with explicit backend, microphone source, and 24 kHz output sink.
+    pub async fn start_live_talker_with_io(
+        self: &Arc<Self>,
+        req: LiveTalkerStartRequest,
+        backend: Box<dyn LiveTalkerBackend>,
+        mic_input: Option<Box<dyn AudioSource>>,
+        output_sink: Arc<dyn AudioOutputSink>,
+    ) -> Result<LiveTalkerStatus> {
+        let voice_cfg = self.voice_config()?;
+        if !voice_cfg.enabled {
+            return Err(CoreError::Invalid(
+                "Streaming Voice is disabled in settings.".into(),
+            ));
+        }
+        let computer_enabled = self
+            .computer_use_config()
+            .is_ok_and(|cfg| cfg.enabled && cfg.mode != ComputerMode::Off);
+        let config = build_live_config(&voice_cfg, &req, computer_enabled);
+        let provider = from_voice_provider(backend.provider());
+        let key_configured = self.live_provider_key_configured(provider);
+        self.voice
+            .inner
+            .live
+            .start_with_io(
+                backend,
+                config,
+                req.thread_id,
+                Some(Arc::downgrade(self)),
+                self.voice.inner.events_tx.clone(),
+                Arc::clone(&self.voice.inner.tts),
+                key_configured,
+                mic_input,
+                output_sink,
+            )
+            .await
+    }
+
+    /// Stops any active full-duplex Live Talker session and halts TTS playback.
+    pub async fn stop_live_talker(&self) -> LiveTalkerStopResponse {
+        self.voice.inner.live.stop(&self.voice.inner.tts).await
+    }
+
+    fn live_provider_key_configured(&self, provider: ContractLiveProvider) -> bool {
+        let key = match provider {
+            ContractLiveProvider::LocalHybrid => return true,
+            ContractLiveProvider::GeminiLive => "gemini_live",
+            ContractLiveProvider::OpenAiRealtime => "openai_realtime",
+        };
+        self.credentials.voice_live_key_saved(key).unwrap_or(false)
+    }
+}

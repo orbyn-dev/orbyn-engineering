@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use orbyn_voice::audio::{AudioSource, CpalAudioSource};
+use orbyn_voice::audio::{AudioSource, open_default_live_input};
 use orbyn_voice::tts::TtsEngine;
 use orbyn_voice::{VadState, VoiceEvent};
 use tokio::sync::broadcast;
@@ -43,6 +43,32 @@ impl TtsEngine for MuteAwareTts {
             return Ok(());
         }
         self.inner.speak(text, locale)
+    }
+
+    fn speak_with_options(
+        &self,
+        text: &str,
+        locale: Option<&str>,
+        rate: Option<f32>,
+        voice_name: Option<&str>,
+    ) -> orbyn_voice::VoiceResult<()> {
+        if self.muted.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        self.inner
+            .speak_with_options(text, locale, rate, voice_name)
+    }
+
+    fn is_speaking(&self) -> bool {
+        self.inner.is_speaking()
+    }
+
+    fn supports_completion_callbacks(&self) -> bool {
+        self.inner.supports_completion_callbacks()
+    }
+
+    fn subscribe_completion(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.inner.subscribe_completion()
     }
 
     fn stop(&self) -> orbyn_voice::VoiceResult<()> {
@@ -272,9 +298,7 @@ pub(super) fn spawn_driver<F>(
 }
 
 pub(super) fn open_live_audio() -> std::result::Result<Box<dyn AudioSource>, String> {
-    CpalAudioSource::start_default()
-        .map(|src| Box::new(src) as Box<dyn AudioSource>)
-        .map_err(|err| err.to_string())
+    open_default_live_input().map_err(|err| err.to_string())
 }
 
 /// Wires [`crate::governance::approvals::ApprovalGate`] pending approvals to proactive
@@ -431,10 +455,15 @@ pub(super) fn to_pipeline_config(
         tts_replies: config.tts_replies,
         continuous: continuous_override
             .unwrap_or(config.mode == orbyn_contracts::VoiceInputMode::Continuous),
+        silence_hangover_ms: config.effective_turn_end_silence_ms(),
         model_dir: Some(models_dir.to_path_buf()),
         ..orbyn_voice::VoiceConfig::default()
     };
-    if let Some(loc) = locale.map(str::trim).filter(|value| !value.is_empty()) {
+    let explicit_locale = locale
+        .or(config.locale.as_deref())
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("auto"));
+    if let Some(loc) = explicit_locale {
         pipeline.locale = loc.to_owned();
     }
     pipeline

@@ -3,4 +3,4 @@ import type { LiveTalkerProvider } from "./LiveTalkerProvider";
 import type { VoiceEngineKind } from "./VoiceEngineKind";
 import type { VoiceInputMode } from "./VoiceInputMode";
 
-export type VoiceConfig = { enabled: boolean, engine: VoiceEngineKind, hotkey: string, floating_pill: boolean, tts_replies: boolean, include_active_window_default: boolean, mode: VoiceInputMode, live_provider: LiveTalkerProvider, };
+export type VoiceConfig = { enabled: boolean, engine: VoiceEngineKind, hotkey: string, floating_pill: boolean, tts_replies: boolean, include_active_window_default: boolean, mode: VoiceInputMode, live_provider: LiveTalkerProvider, tts_rate?: number, locale?: string, voice_name?: string, turn_end_silence_ms?: number, };

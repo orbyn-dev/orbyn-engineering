@@ -9,6 +9,7 @@ use axum::extract::State;
 use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::{Stream, StreamExt, stream};
+use orbyn_contracts::VoicePreviewRequest;
 use orbyn_core::plugins::voice::{LiveTalkerStartRequest, VoiceStartRequest, VoiceStopRequest};
 use orbyn_core::{Core, CoreError};
 use serde_json::Value;
@@ -130,6 +131,27 @@ pub(super) async fn voice_live_start(
 
 pub(super) async fn voice_live_stop(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.stop_live_talker().await))
+}
+
+pub(super) async fn voice_catalog(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.voice_catalog()))
+}
+
+pub(super) async fn voice_preview(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> ApiResult<impl IntoResponse> {
+    let req: VoicePreviewRequest = if body.iter().all(u8::is_ascii_whitespace) {
+        VoicePreviewRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|err| CoreError::Invalid(format!("Invalid voice preview request: {err}")))?
+    };
+    let core = std::sync::Arc::clone(&state.core);
+    let response = tokio::task::spawn_blocking(move || core.preview_voice(req))
+        .await
+        .map_err(|err| CoreError::Invalid(format!("Voice preview task failed: {err}")))??;
+    Ok(Json(response))
 }
 
 #[cfg(test)]
@@ -320,4 +342,101 @@ async fn voice_live_status_start_and_stop_routes_enforce_enabled_and_local_hybri
     )
     .unwrap();
     assert_eq!(stopped_json["stopped"], true);
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn voice_catalog_and_preview_routes_return_presets_and_clamp_rate() {
+    use std::sync::Arc;
+
+    use axum::http::StatusCode;
+
+    let folder = crate::routes::fixture::TempDir::new("voice-preview-routes");
+    let core = Arc::new(
+        Core::open(orbyn_core::CoreConfig::new(
+            folder.path().join("data"),
+            "http://127.0.0.1:1".into(),
+        ))
+        .unwrap(),
+    );
+    let access = Arc::new(crate::Access::new("token", vec![], None));
+    let state = AppState::new(Arc::clone(&core), access, false, None);
+
+    let catalog_res = voice_catalog(State(state.clone())).await.into_response();
+    assert_eq!(catalog_res.status(), StatusCode::OK);
+    let catalog_json: Value = serde_json::from_slice(
+        &axum::body::to_bytes(catalog_res.into_body(), 16384)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let voices = catalog_json["voices"].as_array().expect("voices array");
+    assert_eq!(voices.len(), 6);
+    assert!(
+        voices
+            .iter()
+            .any(|v| v["id"] == "sage" && v["name"] == "Sage")
+    );
+    assert!(
+        voices
+            .iter()
+            .any(|v| v["id"] == "helix" && v["name"] == "Helix")
+    );
+    assert_eq!(catalog_json["default_voice"], "sage");
+    assert!((catalog_json["default_speed"].as_f64().unwrap() - 1.0).abs() < 1e-5);
+    assert!(
+        catalog_json["languages"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|l| l == "auto") && arr.iter().any(|l| l == "en"))
+    );
+    assert_eq!(catalog_json["vad_backend"], "adaptive_spectral");
+    assert_eq!(catalog_json["min_turn_end_silence_ms"], 400);
+    assert_eq!(catalog_json["max_turn_end_silence_ms"], 900);
+
+    // Phase 4B request fields (`voice_id`, `language`, `speed`) map preset & clamp speed.
+    let preview_res = voice_preview(
+        State(state.clone()),
+        Bytes::from_static(br#"{"voice_id":"sage","language":"en","speed":2.5}"#),
+    )
+    .await
+    .into_response();
+    assert_eq!(preview_res.status(), StatusCode::OK);
+    let preview_json: Value = serde_json::from_slice(
+        &axum::body::to_bytes(preview_res.into_body(), 4096)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(preview_json["voice_id"], "sage");
+    assert_eq!(preview_json["voice_name"], "Samantha");
+    assert_eq!(preview_json["locale"], "en-US");
+    assert!((preview_json["tts_rate"].as_f64().unwrap() - 1.5).abs() < 1e-5);
+    assert_eq!(preview_json["ok"], preview_json["spoken"]);
+    assert_eq!(preview_json["spoken"], preview_json["played"]);
+    assert!(!preview_json["sample_text"].as_str().unwrap().is_empty());
+
+    // Legacy alias fields (`voice_name`, `locale`, `tts_rate`) remain supported.
+    let alias_res = voice_preview(
+        State(state.clone()),
+        Bytes::from_static(br#"{"voice_name":"helix","locale":"en-GB","tts_rate":0.4}"#),
+    )
+    .await
+    .into_response();
+    assert_eq!(alias_res.status(), StatusCode::OK);
+    let alias_json: Value = serde_json::from_slice(
+        &axum::body::to_bytes(alias_res.into_body(), 4096)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(alias_json["voice_id"], "helix");
+    assert_eq!(alias_json["voice_name"], "Daniel");
+    assert_eq!(alias_json["locale"], "en-GB");
+    assert!((alias_json["tts_rate"].as_f64().unwrap() - 0.75).abs() < 1e-5);
+
+    // Malformed JSON fails cleanly with 400 Bad Request.
+    let bad = voice_preview(State(state), Bytes::from_static(b"{not-json"))
+        .await
+        .into_response();
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
 }

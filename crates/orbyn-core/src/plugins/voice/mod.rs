@@ -1,9 +1,13 @@
 //! Streaming Voice runtime service, model availability probing, and transcript routing.
 
+mod catalog;
 mod driver;
 mod hotkey;
 mod live;
+mod live_capture;
 mod live_computer;
+#[cfg(test)]
+mod live_io_tests;
 #[cfg(test)]
 mod live_security_tests;
 #[cfg(test)]
@@ -15,6 +19,8 @@ mod settling_tests;
 mod tests;
 mod types;
 
+pub(super) use catalog::sanitize_voice_config;
+pub use catalog::{curated_voice_catalog, resolve_provider_voice};
 pub(crate) use driver::{bind_approval_announcements, maybe_speak_completed_run};
 pub(super) use hotkey::validate_voice_hotkey;
 pub use live::LiveTalkerController;
@@ -122,67 +128,6 @@ impl VoiceService {
                 state: Mutex::new(VoiceRuntimeState::default()),
             }),
         }
-    }
-
-    /// Speaks an assistant reply when `config.enabled && config.tts_replies` and not muted.
-    pub fn speak_reply(&self, config: &VoiceConfig, text: &str) {
-        if !config.enabled || !config.tts_replies || self.is_tts_muted() {
-            return;
-        }
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            return;
-        }
-        let tts = Arc::clone(&self.inner.tts);
-        let muted = Arc::clone(&self.inner.tts_muted);
-        let gen_counter = Arc::clone(&self.inner.tts_generation);
-        let expected_gen = gen_counter.load(Ordering::Acquire);
-        let owned = trimmed.to_owned();
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn_blocking(move || {
-                if muted.load(Ordering::Acquire)
-                    || gen_counter.load(Ordering::Acquire) != expected_gen
-                {
-                    return;
-                }
-                if let Err(err) = tts.speak(&owned, None) {
-                    tracing::debug!(%err, "voice TTS reply playback skipped");
-                }
-            });
-        } else if !muted.load(Ordering::Acquire)
-            && gen_counter.load(Ordering::Acquire) == expected_gen
-            && let Err(err) = tts.speak(&owned, None)
-        {
-            tracing::debug!(%err, "voice TTS reply playback skipped");
-        }
-    }
-
-    /// Immediately stops any in-progress TTS playback (offloaded off Tokio when async).
-    pub fn stop_tts(&self) {
-        self.inner.tts_generation.fetch_add(1, Ordering::AcqRel);
-        let tts = Arc::clone(&self.inner.tts);
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn_blocking(move || {
-                if let Err(err) = tts.stop() {
-                    tracing::debug!(%err, "failed to stop active voice TTS playback");
-                }
-            });
-        } else if let Err(err) = tts.stop() {
-            tracing::debug!(%err, "failed to stop active voice TTS playback");
-        }
-    }
-
-    /// Sets transient runtime TTS mute state; muting also stops any active utterance.
-    pub fn set_tts_muted(&self, muted: bool) {
-        self.inner.tts_muted.store(muted, Ordering::Release);
-        if muted {
-            self.stop_tts();
-        }
-    }
-
-    /// Returns whether spoken assistant replies are currently muted at runtime.
-    pub fn is_tts_muted(&self) -> bool {
-        self.inner.tts_muted.load(Ordering::Acquire)
     }
 
     fn model_dir_resolver(&self) -> ModelDirResolver {

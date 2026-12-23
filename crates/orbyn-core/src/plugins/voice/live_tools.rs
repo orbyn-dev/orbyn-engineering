@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::app::Core;
 use crate::util::new_id;
 
+use super::catalog::{normalize_language_to_locale, resolve_provider_voice};
 use super::live_computer::{execute_computer_act, execute_computer_draw};
 use super::types::LiveTalkerStartRequest;
 
@@ -107,24 +108,31 @@ pub fn build_live_config(
     req: &LiveTalkerStartRequest,
     computer_use_enabled: bool,
 ) -> LiveTalkerConfig {
-    let provider = to_voice_provider(req.provider.unwrap_or(voice_cfg.live_provider));
+    let contract_provider = req.provider.unwrap_or(voice_cfg.live_provider);
+    let provider = to_voice_provider(contract_provider);
     let locale = req
         .locale
         .as_deref()
-        .map(str::trim)
+        .or(voice_cfg.locale.as_deref())
+        .map(normalize_language_to_locale)
         .filter(|value| !value.is_empty())
-        .unwrap_or("en-US")
-        .to_owned();
+        .unwrap_or_else(|| "en-US".to_owned());
+    let voice_name = req
+        .voice_name
+        .as_deref()
+        .or(voice_cfg.voice_name.as_deref())
+        .and_then(|raw| resolve_provider_voice(raw, contract_provider));
+    let tts_rate = req
+        .tts_rate
+        .or(voice_cfg.tts_rate)
+        .map(orbyn_contracts::clamp_voice_tts_rate);
+    let turn_end_silence_ms = Some(voice_cfg.effective_turn_end_silence_ms());
     LiveTalkerConfig {
         provider,
         locale,
-        voice_name: req
-            .voice_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned),
-        tts_rate: req.tts_rate,
+        voice_name,
+        tts_rate,
+        turn_end_silence_ms,
         tools: build_talker_tools(computer_use_enabled),
         enable_screen_frames: computer_use_enabled && req.enable_screen_frames.unwrap_or(false),
         ..LiveTalkerConfig::default()

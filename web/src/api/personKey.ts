@@ -464,6 +464,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["PUT", "/api/voice/config"],
   ["POST", "/api/voice/live/start"],
   ["POST", "/api/voice/live/stop"],
+  ["POST", "/api/voice/preview"],
   ["POST", "/api/voice/start"],
   ["POST", "/api/voice/stop"],
   ["POST", "/api/voice/tts/stop"],

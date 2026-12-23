@@ -1,7 +1,34 @@
-//! Voice plugin configuration, status, and transcript event contracts.
+//! Voice plugin configuration, status, catalog, preview, and transcript event contracts.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+/// Minimum supported TTS playback speed multiplier.
+pub const VOICE_TTS_RATE_MIN: f32 = 0.75;
+/// Maximum supported TTS playback speed multiplier.
+pub const VOICE_TTS_RATE_MAX: f32 = 1.5;
+/// Default TTS playback speed multiplier.
+pub const VOICE_TTS_RATE_DEFAULT: f32 = 1.0;
+
+/// Minimum configurable turn-end silence window in milliseconds.
+pub const VOICE_TURN_END_SILENCE_MIN_MS: u32 = 400;
+/// Maximum configurable turn-end silence window in milliseconds.
+pub const VOICE_TURN_END_SILENCE_MAX_MS: u32 = 900;
+/// Default turn-end silence window in milliseconds.
+pub const VOICE_TURN_END_SILENCE_DEFAULT_MS: u32 = 640;
+
+/// Clamps a user-supplied TTS rate multiplier into `[0.75, 1.50]` (default `1.0`).
+pub fn clamp_voice_tts_rate(rate: f32) -> f32 {
+    if !rate.is_finite() {
+        return VOICE_TTS_RATE_DEFAULT;
+    }
+    rate.clamp(VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX)
+}
+
+/// Clamps a user-supplied turn-end silence duration into `[400, 900]` ms.
+pub fn clamp_voice_turn_end_silence_ms(ms: u32) -> u32 {
+    ms.clamp(VOICE_TURN_END_SILENCE_MIN_MS, VOICE_TURN_END_SILENCE_MAX_MS)
+}
 
 wire_enum! {
 #[derive(Default)]
@@ -45,6 +72,18 @@ pub struct VoiceConfig {
     pub mode: VoiceInputMode,
     #[serde(default)]
     pub live_provider: LiveTalkerProvider,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tts_rate: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub locale: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub voice_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub turn_end_silence_ms: Option<u32>,
 }
 }
 
@@ -59,8 +98,102 @@ impl Default for VoiceConfig {
             include_active_window_default: false,
             mode: VoiceInputMode::Dictation,
             live_provider: LiveTalkerProvider::LocalHybrid,
+            tts_rate: None,
+            locale: None,
+            voice_name: None,
+            turn_end_silence_ms: None,
         }
     }
+}
+
+impl VoiceConfig {
+    /// Returns the clamped effective TTS playback rate (`0.75..=1.50`, default `1.0`).
+    pub fn effective_tts_rate(&self) -> f32 {
+        self.tts_rate
+            .map_or(VOICE_TTS_RATE_DEFAULT, clamp_voice_tts_rate)
+    }
+
+    /// Returns the trimmed effective locale (`"auto"` when unset or blank).
+    pub fn effective_locale(&self) -> &str {
+        self.locale
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .unwrap_or("auto")
+    }
+
+    /// Returns the clamped effective turn-end silence duration (`400..=900` ms, default `640`).
+    pub fn effective_turn_end_silence_ms(&self) -> u32 {
+        self.turn_end_silence_ms.map_or(
+            VOICE_TURN_END_SILENCE_DEFAULT_MS,
+            clamp_voice_turn_end_silence_ms,
+        )
+    }
+}
+
+wire! {
+pub struct VoicePreset {
+    pub id: String,
+    pub name: String,
+    pub tagline: String,
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub default_bot: Option<String>,
+    pub locale: String,
+    pub sample_text: String,
+}
+}
+
+wire! {
+pub struct VoiceCatalog {
+    pub voices: Vec<VoicePreset>,
+    pub languages: Vec<String>,
+    pub default_voice: String,
+    pub default_speed: f32,
+    pub default_tts_rate: f32,
+    pub min_tts_rate: f32,
+    pub max_tts_rate: f32,
+    pub default_turn_end_silence_ms: u32,
+    pub min_turn_end_silence_ms: u32,
+    pub max_turn_end_silence_ms: u32,
+    pub hardware_aec_supported: bool,
+    pub vad_backend: String,
+}
+}
+
+wire! {
+#[derive(Default)]
+pub struct VoicePreviewRequest {
+    #[serde(default, alias = "voice_name", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub voice_id: Option<String>,
+    #[serde(default, alias = "locale", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub language: Option<String>,
+    #[serde(default, alias = "tts_rate", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub speed: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<String>,
+}
+}
+
+wire! {
+pub struct VoicePreviewResponse {
+    pub ok: bool,
+    pub spoken: bool,
+    pub played: bool,
+    pub voice_id: String,
+    pub voice_name: String,
+    pub locale: String,
+    pub tts_rate: f32,
+    pub sample_text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
 }
 
 wire! {
@@ -121,10 +254,23 @@ mod tests {
             include_active_window_default: true,
             mode: VoiceInputMode::Continuous,
             live_provider: LiveTalkerProvider::GeminiLive,
+            tts_rate: Some(1.25),
+            locale: Some("en-GB".into()),
+            voice_name: Some("Puck".into()),
+            turn_end_silence_ms: Some(500),
         };
         let encoded = serde_json::to_string(&cfg).unwrap();
         let decoded: VoiceConfig = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, cfg);
+        assert!((decoded.effective_tts_rate() - 1.25).abs() < f32::EPSILON);
+        assert_eq!(decoded.effective_locale(), "en-GB");
+        assert_eq!(decoded.effective_turn_end_silence_ms(), 500);
+
+        assert!((clamp_voice_tts_rate(0.1) - 0.75).abs() < f32::EPSILON);
+        assert!((clamp_voice_tts_rate(3.0) - 1.5).abs() < f32::EPSILON);
+        assert!((clamp_voice_tts_rate(f32::NAN) - 1.0).abs() < f32::EPSILON);
+        assert_eq!(clamp_voice_turn_end_silence_ms(100), 400);
+        assert_eq!(clamp_voice_turn_end_silence_ms(2_000), 900);
 
         // Backward compatibility: stored VoiceConfig JSON without `mode` or `live_provider` defaults cleanly.
         let legacy_json = r#"{

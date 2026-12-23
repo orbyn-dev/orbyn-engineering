@@ -131,6 +131,10 @@ fn plugin_states_crud_and_typed_configs_stay_decoupled() {
             include_active_window_default: true,
             mode: orbyn_contracts::VoiceInputMode::PushToTalk,
             live_provider: orbyn_contracts::LiveTalkerProvider::GeminiLive,
+            tts_rate: Some(1.2),
+            locale: Some("en-US".into()),
+            voice_name: Some("Puck".into()),
+            turn_end_silence_ms: Some(550),
         })
         .unwrap();
     assert_eq!(f.store.voice_config().unwrap(), saved_voice);
