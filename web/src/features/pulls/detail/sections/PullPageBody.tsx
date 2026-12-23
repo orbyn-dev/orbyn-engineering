@@ -12,6 +12,7 @@ import { PullGuide } from "../PullGuide";
 import { ChangeBreakdownCard } from "../PullLinkedCards";
 import type { useFileList } from "../pullRepo";
 import { Checks } from "../PullSummaryCards";
+import { PullArtifacts } from "./PullArtifacts";
 import { TimelineList, type TimelineRead } from "../PullTimeline";
 import { RequestedChangesEntry } from "../RequestChanges";
 import type { usePullChecks } from "../usePullChecks";
@@ -133,7 +134,10 @@ export function PullPageBody({
             ) : tab === "run" ? (
               <Loading label="Opening the run page" />
             ) : (
-              <Checks shared={scoped ? checkList : undefined} projectId={projectId} number={number} pull={pull} />
+              <>
+                <Checks shared={scoped ? checkList : undefined} projectId={projectId} number={number} pull={pull} />
+                <PullArtifacts projectId={projectId} number={number} pullUrl={pull.url} forge={current.forge} headSha={current.head_sha} />
+              </>
             )}
           </div>
           <div className="pull-side">{side}</div>
