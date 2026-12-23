@@ -60,6 +60,15 @@ describe("fileLinkTarget", () => {
     expect(safeHref("https://example.com")).toBe("https://example.com/");
     expect(safeHref("javascript:alert(1)")).toBeNull();
   });
+
+  it("parses #L start-end and :start-end line ranges and rejects inverted ranges", () => {
+    expect(fileLinkTarget("src/app.ts#L10-L25")).toEqual({ path: "src/app.ts", line: 10 });
+    expect(fileLinkTarget("src/app.ts#L10C2-L25C8")).toEqual({ path: "src/app.ts", line: 10 });
+    expect(fileLinkTarget("src/app.ts#L10-25")).toEqual({ path: "src/app.ts", line: 10 });
+    expect(fileLinkTarget("src/app.ts:10-25")).toEqual({ path: "src/app.ts", line: 10 });
+    expect(fileLinkTarget("src/app.ts:25-10")).toBeNull();
+    expect(fileLinkTarget("src/app.ts#L25-L10")).toBeNull();
+  });
 });
 
 describe("inlineCodeFileTarget", () => {
@@ -79,6 +88,9 @@ describe("inlineCodeFileTarget", () => {
     expect(inlineCodeFileTarget(".env.example")).toEqual({ path: ".env.example", line: null });
     expect(inlineCodeFileTarget("src/main.c")).toEqual({ path: "src/main.c", line: null });
     expect(inlineCodeFileTarget("main.c:12")).toEqual({ path: "main.c", line: 12 });
+    expect(inlineCodeFileTarget("src/app.ts:10-25")).toEqual({ path: "src/app.ts", line: 10 });
+    expect(inlineCodeFileTarget("src/app.ts#L10-L25")).toEqual({ path: "src/app.ts", line: 10 });
+    expect(inlineCodeFileTarget("src/app.ts#L10C2-L25C8")).toEqual({ path: "src/app.ts", line: 10 });
   });
 
   it("confines absolute paths and file:// URLs to cwd", () => {

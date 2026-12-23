@@ -6,6 +6,7 @@ import {
   indentListLine,
   isBareCompactPrompt,
   localCommand,
+  parseForkCommand,
   promptHistory,
   recallStep,
   type RecallPosition,
@@ -34,6 +35,8 @@ describe("localCommand", () => {
     expect(localCommand("/usage-limits")).toBe("usage-limits");
     expect(localCommand("  /usage-limits  ")).toBe("usage-limits");
     expect(localCommand("/usage-limits\n")).toBe("usage-limits");
+    expect(localCommand("/fork")).toBe("fork");
+    expect(localCommand("  /fork  ")).toBe("fork");
   });
 
   it("leaves commands for the agent, arguments, and ordinary text to the send path", () => {
@@ -43,6 +46,23 @@ describe("localCommand", () => {
     expect(localCommand("usage-limits")).toBeNull();
     expect(localCommand("please run /usage-limits")).toBeNull();
     expect(localCommand("")).toBeNull();
+  });
+});
+
+describe("parseForkCommand", () => {
+  it("parses bare /fork and /fork with an optional title or note", () => {
+    expect(parseForkCommand("/fork")).toEqual({ title: null });
+    expect(parseForkCommand("  /fork  ")).toEqual({ title: null });
+    expect(parseForkCommand("/fork Investigate auth bug")).toEqual({ title: "Investigate auth bug" });
+    expect(parseForkCommand("  /fork   Keep context  ")).toEqual({ title: "Keep context" });
+    expect(parseForkCommand("/fork Line one\n  line two")).toEqual({ title: "Line one line two" });
+  });
+
+  it("ignores non-fork commands and ordinary text", () => {
+    expect(parseForkCommand("/fork-other")).toBeNull();
+    expect(parseForkCommand("/FORK")).toBeNull();
+    expect(parseForkCommand("please /fork")).toBeNull();
+    expect(parseForkCommand("")).toBeNull();
   });
 });
 

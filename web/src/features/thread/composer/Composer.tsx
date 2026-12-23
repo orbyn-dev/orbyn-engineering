@@ -241,7 +241,7 @@ export function Composer({
   });
 
   const { runLocal, send } = useComposerSend({
-    thread, engine, side, draft, chips, busy, canSteer, ready, canSend, hostSendBlocked: hostLine.sendBlocked || harnessDisabled,
+    thread, engine, side, draft, chips, busy, canSteer, ready, canSend, serviceDown, compacting, hostSendBlocked: hostLine.sendBlocked || harnessDisabled,
     pendingHere, attachments, setAttachments, transcripts, routeChannelPost: crew.routeChannelPost, gate,
     openGoal: goal.open, beforeSend, onSendFailed, reloadQueue, setSending, setError, setRecall, setLimitsOpen,
   });

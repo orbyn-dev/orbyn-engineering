@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { fileLinkTarget } from "../../../lib/links";
 import { taskCheckout } from "../../../product/projects/taskCheckout";
 import { useUi } from "../../../product/state/ui";
@@ -7,6 +7,7 @@ import { MarkdownSourceContext } from "../../content";
 import { api } from "../api";
 import { effectiveMode, useIdeMode } from "../../ide";
 import { reposApi } from "../../repos";
+import { FileLinkPreviewDialog, type FileLinkPreviewTarget } from "./preview/FileLinkPreviewDialog";
 
 let pending: AbortController | null = null;
 
@@ -79,6 +80,27 @@ export async function openChatSource(threadId: string | null, path: string, line
 }
 
 export function ChatSourceLinks({ threadId, children }: { threadId: string | null; children: ReactNode }) {
-  const source = useMemo(() => ({ threadId, open: openChatSource }), [threadId]);
-  return <MarkdownSourceContext.Provider value={source}>{children}</MarkdownSourceContext.Provider>;
+  const [preview, setPreview] = useState<FileLinkPreviewTarget | null>(null);
+  const openPreview = useCallback(
+    (sourceThreadId: string | null, path: string, line: number | null, raw = path, repoId?: string) => {
+      setPreview({ threadId: sourceThreadId, path, line, raw, repoId });
+    },
+    [],
+  );
+  const closePreview = useCallback(() => setPreview(null), []);
+  const source = useMemo(() => ({ threadId, open: openPreview }), [threadId, openPreview]);
+  return (
+    <MarkdownSourceContext.Provider value={source}>
+      {children}
+      {preview ? (
+        <FileLinkPreviewDialog
+          target={preview}
+          onClose={closePreview}
+          onOpenInEditor={() => {
+            void openChatSource(preview.threadId, preview.path, preview.line, preview.raw, preview.repoId);
+          }}
+        />
+      ) : null}
+    </MarkdownSourceContext.Provider>
+  );
 }

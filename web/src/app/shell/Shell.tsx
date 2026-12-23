@@ -29,6 +29,7 @@ import { usePanelMotionRoot } from "../../product/panels/panelAnimations";
 import { useTaskRunNotifications } from "../taskNotifications";
 import { useLayoutWidth, useMediaQuery } from "../../lib/useLayout";
 import { closeSettings, goToHash, routeHref, useRoute } from "../../product/state/route";
+import { useRecentThreads } from "../../product/state/navigation/recentThreads";
 import { IdeWorkspace, useIdeMode } from "../../features/ide";
 import { ComputerControlBar } from "../../features/computer";
 import {
@@ -57,6 +58,7 @@ import { quickFocus } from "../pollSchedule";
 import { useGlobalKeys } from "./keys";
 import { BackgroundAnnouncer, useThreadNotifications } from "./notifications";
 import { useRailFocus } from "./navigation/railFocus";
+import { RecentThreadSwitcher } from "./navigation/RecentThreadSwitcher";
 import { useFocusView } from "../../product/shell/focusView";
 import { useRouteFocus, useToastClearance } from "./focus";
 import { RouteView, ScreenPainted, type PageRoute } from "./routes";
@@ -142,6 +144,9 @@ export function Shell() {
   useLayoutEffect(() => {
     if (layoutKey) useUi.getState().setLayoutKey(layoutKey);
   }, [layoutKey]);
+  useEffect(() => {
+    if (route.name === "thread") useRecentThreads.getState().recordVisit(route.id);
+  }, [route]);
   const palette = useUi((state) => state.palette);
   const setPalette = useUi((state) => state.setPalette);
   const threadId = !nativeCode && !integratedIde && route.name === "thread" ? route.id : null;
@@ -314,6 +319,7 @@ export function Shell() {
           <CommandPalette start={palette} onClose={() => setPalette(null)} />
         </Suspense>
       ) : null}
+      {!integratedIde ? <RecentThreadSwitcher route={route} /> : null}
       <main id="main" ref={main} aria-label="Workspace content" tabIndex={-1} className="main">
         {route.name === "settings" ? (
           // Both boundaries hand the answer back to this page: the failure reports Settings' own address,
