@@ -1,4 +1,4 @@
-import { Check, ChevronRight, TriangleAlert } from "lucide-react";
+import { Check, ChevronRight, Square, TriangleAlert, X } from "lucide-react";
 import { useContext, useState } from "react";
 import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import { botTabId, useUi } from "../../../product/state/ui";
@@ -14,7 +14,9 @@ import { AskChief } from "./AskChief";
 import { quoteReplyToBot } from "./direct/directQuote";
 import { liveBotTarget, useCrewQuoteContext } from "./direct/quoteContext";
 import { roleLabelOf } from "./session/sessionFormat";
+import { renderBotMentions } from "./studio/BotMentionText";
 import "./crewThread.css";
+import "./studio/studioTimeline.css";
 
 const KNOWN_ROLES: readonly CrewBotRole[] = [
   "architect",
@@ -25,6 +27,16 @@ const KNOWN_ROLES: readonly CrewBotRole[] = [
   "tester",
   "custom",
 ];
+
+const DISPATCH_ROLE_TAG: Readonly<Record<CrewBotRole, string>> = {
+  builder: "Code",
+  reviewer: "Review",
+  designer: "Design",
+  tester: "QA",
+  researcher: "Research",
+  architect: "Architect",
+  custom: "Crew",
+};
 
 const LONG_SUMMARY_CHARS = 240;
 
@@ -258,7 +270,10 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
   const openPanelTab = useUi((state) => state.openPanelTab);
   const projectId = useWorkspace((state) => (threadId ? state.threads[threadId]?.project_id : undefined)) ?? quoteContext?.projectId;
   const [quoteError, setQuoteError] = useState<string | null>(null);
-  const role = botFaceRoleOf(toCrewBotRole(item.role), item.botId);
+  const crewRole = toCrewBotRole(item.role);
+  const role = botFaceRoleOf(crewRole, item.botId);
+  const rawRoleTag = DISPATCH_ROLE_TAG[crewRole];
+  const roleTag = rawRoleTag.toLowerCase() === item.botName.trim().toLowerCase() ? null : rawRoleTag;
   const faceStyle = useCrewProfiles((state) => {
     const profile = projectId ? state.projects[projectId] : undefined;
     const match = resolveEffectiveRoles(state.global, profile).find(
@@ -325,54 +340,48 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
     openPanelTab(botTabId(item.botId));
   };
 
+  const attention = Boolean(review?.title) || item.status === "Failed";
+
   return (
-    <article className={cardClass} aria-label={`${item.botName} result: ${item.status}`}>
-      <header className="crew-rhd">
-        <div className="crew-rwho">
+    <article
+      className={cardClass}
+      data-studio-dispatch="true"
+      data-role={role}
+      data-status={item.status.toLowerCase()}
+      data-attention={attention ? "true" : undefined}
+      aria-label={`${item.botName} result: ${item.status}`}
+    >
+      <header className="crew-rhd studio-dc-head">
+        <div className="crew-rwho studio-dc-who">
           <BotFace
             role={role}
             faceStyle={faceStyle}
             phaseSeed={item.botId}
             state={item.status === "Failed" ? "failed" : "idle"}
             size={24}
-            halo
+            halo={false}
             animated={false}
           />
           <span className="crew-rname">{item.botName}</span>
-          {worktree ? <span className="crew-worktree-pill">{worktree}</span> : null}
-        </div>
-        <div className="crew-racts">
+          {roleTag ? <span className="studio-role-tag">{roleTag}</span> : null}
           {item.status === "Done" ? (
-            <span className="crew-fpill crew-fpill-ok">
+            <span className="crew-fpill crew-fpill-ok" data-non-color-status="done">
               <Check size={12} aria-hidden="true" />
               Done
             </span>
           ) : item.status === "Failed" ? (
-            <span className="crew-fpill crew-fpill-err">
-              <i className="crew-sdot crew-sdot-err crew-sdot-static" aria-hidden="true" />
+            <span className="crew-fpill crew-fpill-err" data-non-color-status="failed">
+              <X size={12} aria-hidden="true" />
               Failed
             </span>
           ) : (
-            <span className="crew-fpill crew-fpill-idle">
-              <i className="crew-sdot crew-sdot-muted crew-sdot-static" aria-hidden="true" />
+            <span className="crew-fpill crew-fpill-idle" data-non-color-status="stopped">
+              <Square size={10} aria-hidden="true" />
               Stopped
             </span>
           )}
-          {threadId ? <AskChief sourceId={item.workerThreadId} threadId={threadId} label={item.botName} detail={item.taskId} /> : null}
-          {replyText && projectId && parentThreadId ? (
-            <Button small tone="quiet" onClick={quoteToThisBot}>
-              Quote to {item.botName}
-            </Button>
-          ) : null}
-          <button
-            type="button"
-            className="crew-ropen"
-            onClick={openSession}
-          >
-            <span>Open session</span>
-            <ChevronRight size={12} aria-hidden="true" />
-          </button>
         </div>
+        {worktree ? <span className="crew-worktree-pill studio-dc-meta">{worktree}</span> : null}
       </header>
       {quoteError ? <p className="crew-quote-error" role="alert">{quoteError}</p> : null}
       <div className="crew-rbody">
@@ -406,7 +415,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
           summaryInfo.isLong ? (
             <>
               <div className="crew-rlead">
-                <Markdown text={summaryInfo.lead} />
+                <Markdown text={summaryInfo.lead} renderText={renderBotMentions} />
               </div>
               <details className="crew-rdisc">
                 <summary>
@@ -415,19 +424,35 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
                   <span className="crew-rdisc-meta">{summaryInfo.lines} lines</span>
                 </summary>
                 <div className="crew-rdisc-body">
-                  <Markdown text={item.summary!} />
+                  <Markdown text={item.summary!} renderText={renderBotMentions} />
                 </div>
               </details>
             </>
           ) : (
             <div className="crew-rlead">
-              <Markdown text={summaryInfo.lead} />
+              <Markdown text={summaryInfo.lead} renderText={renderBotMentions} />
             </div>
           )
         ) : (
           <p className="crew-rstop">Completed with no summary.</p>
         )}
       </div>
+      <footer className="studio-dc-foot crew-racts">
+        {threadId ? <AskChief sourceId={item.workerThreadId} threadId={threadId} label={item.botName} detail={item.taskId} /> : null}
+        {replyText && projectId && parentThreadId ? (
+          <Button small tone="quiet" onClick={quoteToThisBot}>
+            Quote to {item.botName}
+          </Button>
+        ) : null}
+        <button
+          type="button"
+          className="crew-ropen"
+          onClick={openSession}
+        >
+          <span>Open session</span>
+          <ChevronRight size={12} aria-hidden="true" />
+        </button>
+      </footer>
     </article>
   );
 }

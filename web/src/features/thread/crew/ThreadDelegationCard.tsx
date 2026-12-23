@@ -22,7 +22,9 @@ import { useSessionReactions } from "./session/sessionMotion";
 import { useThreadSessionView } from "./session/useThreadSessionView";
 import { workerSummary } from "./delegation/workerSummary";
 import { RunStateCard, type WorkerRunRead } from "./continuity/RunStateCard";
+import { BotMentionText } from "./studio/BotMentionText";
 import "./crewThread.css";
+import "./studio/studioTimeline.css";
 
 export function CrewGoalLink({ thread, state }: { thread: Thread; state: string }) {
   return (
@@ -193,7 +195,7 @@ export function ThreadDelegationCard({
                 reaction={gesture} activity={active?.kind}
                 animated={animated && (Boolean(gesture) || (selectedBotId ?? primary.bot_id) === bot.bot_id)} />
               <span className="crew-delrow-name">{bot.bot_name}</span>
-              {detail && detail !== statusLabel ? <span className="crew-delrow-task">{detail}</span> : null}
+              {detail && detail !== statusLabel ? <span className="crew-delrow-task"><BotMentionText text={detail} /></span> : null}
               {worktree ? <span className="crew-worktree-pill">{worktree}</span> : null}
               <span className={pillClass}>
                 <i className={botDotClassOf(role, bot)} aria-hidden="true" />

@@ -31,6 +31,7 @@ import { TrailRun, trailKeys } from "../trail/ToolTrail";
 import { useThreadOfTimeline, useTimelineRuns } from "./timelineThread";
 import { ContextHandoffPill } from "../handoff/ContextHandoffPill";
 import { BotResultRow } from "../crew/BotResultRow";
+import { renderBotMentions } from "../crew/studio/BotMentionText";
 import { ComparisonCard, InlineFindingCard } from "../../crew";
 import type { ActivityItem, ApprovalItem, DiffSummaryItem, MessageItem, NoticeItem, ReasoningItem, StoppedItem, StoppedTask, ToolItem } from "../../../product/timeline/types";
 
@@ -70,11 +71,11 @@ function Message({ item, live, quoteToBot }: { item: MessageItem; live: boolean;
     <div className="msg-assistant" data-message-key={item.key}>
       {plan ? (
         <>
-          {textAroundPlan(item.text) ? <Markdown text={textAroundPlan(item.text)} /> : null}
+          {textAroundPlan(item.text) ? <Markdown text={textAroundPlan(item.text)} renderText={renderBotMentions} /> : null}
           <PlanCard text={plan} />
         </>
       ) : (
-        <Markdown text={item.text} />
+        <Markdown text={item.text} renderText={renderBotMentions} />
       )}
       {item.done ? (
         <MessageActions text={item.text} runId={item.runId} role="assistant" at={item.ts} done={item.role === "assistant" && item.done} quoteToBot={quoteToBot} />
