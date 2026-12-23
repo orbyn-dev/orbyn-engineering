@@ -21,8 +21,8 @@ export const SETTINGS_SECTIONS = [
 ] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
-/** The pages inside a Settings page, by the section that holds them: `#/settings/appearance/theme-editor`. */
-const SETTINGS_SUBPAGES = new Map<SettingsSection, readonly string[]>([["appearance", ["theme-editor"]]]);
+/** Active pages inside a Settings page, keyed by parent section. Retired `#/settings/appearance/theme-editor` redirects to Appearance. */
+const SETTINGS_SUBPAGES = new Map<SettingsSection, readonly string[]>();
 export type SettingsSubPage = "theme-editor";
 /** What a row key in an address may be: lower-case words joined by hyphens, short. Anything else names no row. */
 const ROW_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -449,9 +449,10 @@ export function parseRoute(hash: string): Route {
       const selection: ProjectSettingsSelection | undefined = params.has("checkout")
         ? { kind: "checkout", group_key: params.get("project") ?? "", project_id: params.get("checkout") ?? "" }
         : params.has("project") ? { kind: "project_group", group_key: params.get("project") ?? "" } : undefined;
+      const retiredThemeEditor = first === "appearance" && second === "theme-editor";
       const section = SETTINGS_SECTIONS.find((entry) => entry === first) ?? null;
-      const sub = section && second ? SETTINGS_SUBPAGES.get(section)?.find((entry) => entry === second) : undefined;
-      const row = section && section !== "crew" && !sub && second && ROW_KEY.test(second) ? second : undefined;
+      const sub = !retiredThemeEditor && section && second ? SETTINGS_SUBPAGES.get(section)?.find((entry) => entry === second) : undefined;
+      const row = retiredThemeEditor ? undefined : section && section !== "crew" && !sub && second && ROW_KEY.test(second) ? second : undefined;
       return {
         name: "settings",
         section,

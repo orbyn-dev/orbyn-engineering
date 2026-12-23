@@ -1,4 +1,3 @@
-import { THEME_TOKENS } from "../../styles/themes";
 import { isMacClient } from "../../lib/platform";
 import type { SettingsSection } from "../../product/state/route";
 
@@ -90,21 +89,17 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "source-control-automatic-pull", "title": "Automatically pull", "section": "source-control"},
   {"id": "source-control-repository-access", "title": "Repository access", "section": "source-control", "keywords": "check host Azure DevOps Forgejo automatic detection"},
   {"id": "source-control-writing-style", "title": "Writing style", "section": "source-control"},
-  {"id": "appearance-interface-size", "title": "Interface size", "section": "appearance", "keywords": "zoom text scale"},
+  {"id": "appearance-interface-size", "title": "Interface scale", "section": "appearance", "keywords": "zoom text scale size"},
   {"id": "appearance-chat-size", "title": "Chat size", "section": "appearance", "keywords": "font text message size"},
   {"id": "appearance-code-size", "title": "Code size", "section": "appearance", "keywords": "font text diff size"},
   {"id": "appearance-terminal-size", "title": "Terminal size", "section": "appearance", "keywords": "font text console size"},
   {"id": "appearance-interface-font", "title": "Interface font", "section": "appearance", "keywords": "typeface family ui"},
   {"id": "appearance-code-font", "title": "Code font", "section": "appearance", "keywords": "typeface monospace family"},
-  {"id": "appearance-theme", "title": "Theme", "section": "appearance", "keywords": "dark light dim mode colour color"},
-  {"id": "appearance-layout", "title": "Show sidebar", "section": "appearance", "keywords": "layout sidebar panels columns reading console ledger focus"},
+  {"id": "appearance-theme", "title": "Theme", "section": "appearance", "keywords": "system dark light dim mode colour color"},
   {"id": "appearance-wrap-titles", "title": "Wrap long chat titles", "section": "appearance", "keywords": "sidebar density compact multiline"},
   {"id": "appearance-contrast", "title": "Contrast", "section": "appearance", "keywords": "high borders readability"},
-  {"id": "appearance-font-smoothing", "title": "Font smoothing", "section": "appearance", "macClientOnly": true, "keywords": "antialiasing crisp text"},
-  {"id": "appearance-environment-identification", "title": "Environment identification", "section": "appearance"},
   {"id": "appearance-default-theme", "title": "Default theme", "section": "appearance"},
   {"id": "appearance-environment-icon", "title": "Environment icon", "section": "appearance"},
-  {"id": "appearance-effort-display", "title": "Effort display", "section": "appearance", "keywords": "thinking reasoning composer"},
   {"id": "threads-group-by-project", "title": "Group threads by project", "section": "threads"},
   {"id": "threads-add-a-preset", "title": "Add a preset", "section": "threads"},
   {"id": "threads-settle-idle-threads", "title": "Settle idle threads", "section": "threads"},
@@ -115,9 +110,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "threads-recover-context", "title": "Recover context automatically", "section": "threads", "keywords": "host trigger compaction context recovery memory summarize"},
   {"id": "threads-text-generators", "title": "Text generators", "section": "threads"},
   {"id": "secrets-terminal-blocks", "title": "Terminal blocks", "section": "secrets"},
-  {"id": "secrets-what-agents-read", "title": "What agents read", "section": "secrets"},
-  {"id": "secrets-crew-ledger", "title": "Crew ledger and Crew objects", "section": "secrets"},
-  {"id": "secrets-projects-off", "title": "Projects with redaction off", "section": "secrets"},
+  {"id": "secrets-projects-off", "title": "Projects with redaction off", "section": "secrets", "keywords": "what agents read mask redact"},
   {"id": "maintenance-traces", "title": "Traces", "section": "maintenance"},
   {"id": "maintenance-metrics", "title": "Metrics", "section": "maintenance"},
   {"id": "maintenance-logs", "title": "Logs", "section": "maintenance"},
@@ -140,8 +133,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "appearance-light-theme", "title": "Light theme", "section": "appearance", "keywords": "preset palette scheme"},
   {"id": "general-accessibility", "title": "Accessibility", "section": "general", "desktopOnly": true, "availability": "accessibility"},
   {"id": "general-screen-recording", "title": "Screen Recording", "section": "general", "desktopOnly": true, "availability": "screen_recording"},
-  { id: "appearance-panel-animations", title: "Panel animations", section: "appearance", keywords: "motion reduce slide speed" },
-  ...THEME_TOKENS.map(([token, title]) => ({ id: `appearance-color-${token.replace(/^--/, "")}`, title, section: "appearance" as const })),
+  { id: "appearance-panel-animations", title: "Reduce motion", section: "appearance", keywords: "motion reduce animations panel slide speed" },
 ];
 
 export function settingsLabel(id: string): string {
