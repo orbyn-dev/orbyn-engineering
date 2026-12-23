@@ -4,8 +4,9 @@ use std::collections::HashMap;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::StatusCode;
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use orbyn_contracts::{
@@ -16,7 +17,13 @@ use serde::Deserialize;
 
 use crate::http::{ApiFailure, ApiJson, ApiResult, AppState, LOCAL_USER};
 
-pub fn routes() -> Router<AppState> {
+pub fn routes(state: AppState) -> Router<AppState> {
+    let local_writes = Router::new()
+        .route(
+            "/api/diagnostics/storage-hygiene/prune",
+            post(prune_storage_hygiene),
+        )
+        .route_layer(from_fn_with_state(state, local_only));
     Router::new()
         .route("/api/info", get(info))
         .route("/api/network", get(network_requests))
@@ -34,6 +41,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/diagnostics", get(diagnostics))
         .route("/api/diagnostics/host", get(host_resources))
         .route("/api/diagnostics/processes/history", get(process_history))
+        .route("/api/diagnostics/storage-hygiene", get(storage_hygiene))
         .route("/api/diagnostics/telemetry", get(telemetry_history))
         .route("/api/diagnostics/telemetry/retry", post(telemetry_retry))
         .route("/api/diagnostics/trace", get(trace_diagnostics))
@@ -54,6 +62,21 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/storage/cleanup/preview", get(storage_preview))
         .route("/api/health/dependencies", get(dependency_health))
+        .merge(local_writes)
+}
+
+async fn local_only(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Result<Response, ApiFailure> {
+    if state.remote {
+        return Err(ApiFailure::forbidden(
+            "local_only",
+            "Do this from the computer the app runs on.",
+        ));
+    }
+    Ok(next.run(request).await)
 }
 
 async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
@@ -258,6 +281,49 @@ async fn resume_process(
 async fn repair_database(State(state): State<AppState>) -> ApiResult<StatusCode> {
     state.core.repair_database()?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+const DEFAULT_STORAGE_HYGIENE_RETENTION_DAYS: u32 = 30;
+
+async fn storage_hygiene(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult<impl IntoResponse> {
+    let retention_days = match query.get("retention_days") {
+        None => DEFAULT_STORAGE_HYGIENE_RETENTION_DAYS,
+        Some(raw) => raw.parse::<u32>().map_err(|_| {
+            orbyn_core::CoreError::Invalid("retention_days must be a whole number >= 1.".into())
+        })?,
+    };
+    let core = state.core.clone();
+    let report = tokio::task::spawn_blocking(move || core.preview_storage_hygiene(retention_days))
+        .await
+        .map_err(|error| {
+            orbyn_core::CoreError::Internal(format!("The storage hygiene read stopped: {error}."))
+        })??;
+    Ok(Json(report))
+}
+
+#[derive(Deserialize)]
+struct StorageHygienePruneBody {
+    retention_days: u32,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+async fn prune_storage_hygiene(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<StorageHygienePruneBody>,
+) -> ApiResult<impl IntoResponse> {
+    let core = state.core.clone();
+    let report = tokio::task::spawn_blocking(move || {
+        core.prune_storage_hygiene(body.retention_days, body.dry_run)
+    })
+    .await
+    .map_err(|error| {
+        orbyn_core::CoreError::Internal(format!("The storage hygiene prune stopped: {error}."))
+    })??;
+    Ok(Json(report))
 }
 
 async fn check_otlp(

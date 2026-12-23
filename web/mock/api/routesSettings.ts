@@ -7,7 +7,7 @@ import type { TextGeneratorEngine } from "../../src/generated/TextGeneratorEngin
 import type { TextGenerators } from "../../src/generated/TextGenerators.ts";
 import * as fixtures from "../fixtures.ts";
 import { acpRegistry, historyScan } from "../history.ts";
-import { cleanupPreview, cleanupSummary, diagnostics, onlyKinds } from "../maintenance.ts";
+import { cleanupPreview, cleanupSummary, diagnostics, onlyKinds, storageHygieneReply } from "../maintenance.ts";
 import { handleForgeIdentitySettings, handleProjectForgeIdentity } from "./forge/identities.ts";
 import type { MockContext } from "./state.ts";
 import { err, resolveTextModel, TEXT_GENERATOR_SAMPLES, type MockResponse } from "./types.ts";
@@ -408,8 +408,10 @@ export function handleSettingsRoutes(
         break;
       }
       case "GET /api/diagnostics":
+        if (seg[2] === "storage-hygiene" && seg.length === 3) return storageHygieneReply(query.get("retention_days") ?? "30", true);
         return { status: 200, body: seg[2] === "trace" ? ctx.recentRequests : { ...diagnostics(Date.now()), ...ctx.diagnosticsPatch } };
       case "POST /api/diagnostics":
+        if (seg[2] === "storage-hygiene" && seg[3] === "prune" && seg.length === 4) return storageHygieneReply(data.retention_days ?? 0, Boolean(data.dry_run));
         return seg[2] === "otlp" ? { status: 200, body: { ok: true, status: 200, message: null } } : { status: 204 };
       // No desktop app is attached to this service.
       case "GET /api/shell":
