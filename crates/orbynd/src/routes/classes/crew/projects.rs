@@ -14,6 +14,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/window-capacity/pause",
+        "Crew write behind local_only: the person pauses or resumes operating-window admission for a project",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/worker-provider/set",
         "Crew write behind local_only: the person chooses whether a project's workers stay on the lead's provider or may go to any allowed one",
     ),

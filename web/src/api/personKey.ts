@@ -103,6 +103,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/projects/{id}/rule-proposals/{proposal_id}/disable"],
   ["POST", "/api/crew/projects/{id}/pinned-ref/confirm"],
   ["POST", "/api/crew/projects/{id}/pinned-ref/reset"],
+  ["POST", "/api/crew/projects/{id}/window-capacity/pause"],
   ["POST", "/api/crew/projects/{id}/worker-provider/set"],
   ["PUT", "/api/crew/settings"],
   ["POST", "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss"],
