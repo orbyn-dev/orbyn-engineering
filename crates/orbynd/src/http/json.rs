@@ -53,6 +53,16 @@ where
     }
 }
 
+/// Deserializes a pre-validated JSON value into `T` through the same value-redacting
+/// `ApiFailure` boundary as `ApiJson<T>` (naming only the first field segment, never values).
+pub fn deserialize_json_value<T: DeserializeOwned>(
+    value: serde_json::Value,
+) -> Result<T, ApiFailure> {
+    serde_path_to_error::deserialize(value).map_err(|error| {
+        ApiFailure::new(StatusCode::BAD_REQUEST, "invalid_input", &refusal(&error))
+    })
+}
+
 /// Why a body of the wrong shape was refused, naming the field: the value and serde's rendering
 /// of it stay out of the reply.
 ///

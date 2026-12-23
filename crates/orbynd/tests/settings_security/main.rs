@@ -6,6 +6,7 @@ mod profiles;
 mod registry;
 mod scoped_preferences;
 mod secrets;
+mod server_settings;
 mod settings;
 mod updates;
 mod usage;

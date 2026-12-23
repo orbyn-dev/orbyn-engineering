@@ -267,6 +267,7 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/rule-proposals/{proposal_id}/disable",
     ),
+    ("POST", "/api/crew/projects/{id}/window-capacity/pause"),
     ("POST", "/api/crew/projects/{id}/workflow-changes/preview"),
     (
         "POST",

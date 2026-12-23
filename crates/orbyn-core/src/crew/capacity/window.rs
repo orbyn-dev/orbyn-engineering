@@ -1,13 +1,73 @@
 //! Core helpers for per-project operating-window worker, computer, token, and spend
 //! capacity reservations. In memory only (not persisted across restarts).
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use super::{
     CapacityDecision, CapacityLedgerSnapshot, CapacityReservationRequest, CapacitySettlement,
     CapacitySettlementError, CapacitySettlementReceipt, OperatingWindowBudget, WindowOverride,
 };
 use crate::app::Core;
+use crate::crew::rollback_rehearsal::PlatformQualificationMatrix;
+use crate::error::{CoreError, Result};
+
+const PAUSE_REASON_MAX_BYTES: usize = 240;
+
+fn unix_now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+fn normalize_pause_reason(reason: Option<String>) -> Result<Option<String>> {
+    let Some(raw) = reason else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > PAUSE_REASON_MAX_BYTES || trimmed.chars().any(char::is_control) {
+        return Err(CoreError::Invalid(
+            "pause reason must be a single line of at most 240 bytes".into(),
+        ));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
 
 impl Core {
+    /// Returns the operating-window capacity snapshot for an existing project behind Crew Preview.
+    pub fn crew_project_window_capacity(&self, project_id: &str) -> Result<CapacityLedgerSnapshot> {
+        self.crew_preview_only()?;
+        self.store.project(project_id)?;
+        Ok(self.crew_window_capacity_snapshot(project_id, unix_now_ms()))
+    }
+
+    /// Pauses or resumes operating-window admission for an existing project behind Crew Preview,
+    /// returning the updated snapshot. In-flight reservations continue to settle cleanly.
+    pub fn crew_set_project_window_capacity_paused(
+        &self,
+        project_id: &str,
+        paused: bool,
+        reason: Option<String>,
+    ) -> Result<CapacityLedgerSnapshot> {
+        self.crew_preview_only()?;
+        self.store.project(project_id)?;
+        if paused {
+            let clean_reason = normalize_pause_reason(reason)?;
+            self.crew_pause_window_capacity(project_id, clean_reason);
+        } else {
+            self.crew_resume_window_capacity(project_id);
+        }
+        Ok(self.crew_window_capacity_snapshot(project_id, unix_now_ms()))
+    }
+
+    /// Returns the honest pilot platform qualification matrix behind Crew Preview.
+    pub fn crew_platform_qualification(&self) -> Result<PlatformQualificationMatrix> {
+        self.crew_preview_only()?;
+        Ok(PlatformQualificationMatrix::pilot_default())
+    }
+
     /// Returns a point-in-time snapshot of `project_id`'s operating-window capacity ledger.
     /// In memory only (not persisted across restarts).
     pub fn crew_window_capacity_snapshot(

@@ -262,3 +262,184 @@ async fn the_capacity_writes_need_the_person_key_and_store_nothing_without_it() 
     );
     assert_eq!(stored(), "(Low, true)");
 }
+
+#[tokio::test]
+async fn window_capacity_snapshot_and_pause_resume_toggle_over_http() {
+    let app = serve_with(
+        "window-capacity",
+        true,
+        false,
+        Access::new("token", vec![], None).with_person_key(Some("the-key")),
+    )
+    .await;
+    let project = fixtures::add_project(&app.core, app.dir.join("project").to_str().unwrap());
+    let snap_path = format!("/api/crew/projects/{project}/window-capacity");
+    let pause_path = format!("/api/crew/projects/{project}/window-capacity/pause");
+
+    assert!(!changes_crew_state(&snap_path));
+    assert!(changes_crew_state(&pause_path));
+
+    // Initial snapshot returns 200 and reports admission open.
+    let (status, snap) = app.call("GET", &snap_path, None, true).await;
+    assert_eq!(
+        (status, &snap["paused"], &snap["pause_reason"]),
+        (200, &json!(false), &Value::Null)
+    );
+    assert!(
+        snap["effective_budget"]["max_concurrent_workers"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
+    assert_eq!(snap["reserved"]["active_workers"], json!(0));
+    assert_eq!(snap["unknown_cost_runs"], json!(0));
+
+    // Unknown project fails closed with 404.
+    let (missing_status, _) = app
+        .call(
+            "GET",
+            "/api/crew/projects/no-such-project/window-capacity",
+            None,
+            true,
+        )
+        .await;
+    assert_eq!(missing_status, 404);
+
+    // Pause write requires the person key; refusals leave admission open.
+    for key in [None, Some("wrong")] {
+        let (status, reply) = app
+            .post(
+                &pause_path,
+                json!({ "paused": true, "reason": "drill" }),
+                true,
+                key,
+            )
+            .await;
+        assert_eq!((status, &reply["code"]), (403, &json!("person_required")));
+    }
+    let (_, still_open) = app.call("GET", &snap_path, None, true).await;
+    assert_eq!(still_open["paused"], json!(false));
+
+    // Invalid multiline reason is rejected with 400.
+    let (bad_status, _) = app
+        .post(
+            &pause_path,
+            json!({ "paused": true, "reason": "line1\nline2" }),
+            true,
+            Some("the-key"),
+        )
+        .await;
+    assert_eq!(bad_status, 400);
+
+    // Person pauses admission with a reason, then resumes cleanly.
+    let (status, paused_snap) = app
+        .post(
+            &pause_path,
+            json!({ "paused": true, "reason": "operator drill" }),
+            true,
+            Some("the-key"),
+        )
+        .await;
+    assert_eq!(
+        (status, &paused_snap["paused"], &paused_snap["pause_reason"]),
+        (200, &json!(true), &json!("operator drill"))
+    );
+    let (status, resumed_snap) = app
+        .post(
+            &pause_path,
+            json!({ "paused": false }),
+            true,
+            Some("the-key"),
+        )
+        .await;
+    assert_eq!(
+        (
+            status,
+            &resumed_snap["paused"],
+            &resumed_snap["pause_reason"]
+        ),
+        (200, &json!(false), &Value::Null)
+    );
+
+    // Remote viewer is refused on the pause write.
+    let remote = serve("window-remote", true, true).await;
+    let remote_project =
+        fixtures::add_project(&remote.core, remote.dir.join("project").to_str().unwrap());
+    let (remote_status, remote_body) = remote
+        .call(
+            "POST",
+            &format!("/api/crew/projects/{remote_project}/window-capacity/pause"),
+            Some(json!({ "paused": true })),
+            true,
+        )
+        .await;
+    assert_eq!(
+        (remote_status, &remote_body["code"]),
+        (403, &json!("local_only"))
+    );
+}
+
+#[tokio::test]
+async fn platform_qualification_returns_honest_pilot_matrix() {
+    assert!(!changes_crew_state("/api/crew/platform-qualification"));
+    let app = serve("platform-qual", true, false).await;
+    let (status, body) = app
+        .call("GET", "/api/crew/platform-qualification", None, true)
+        .await;
+    assert_eq!(status, 200);
+    let entries = &body["entries"];
+    assert_eq!(
+        entries["macos"]["capabilities"]["browser_session"]["status"],
+        json!("qualified")
+    );
+    assert_eq!(
+        entries["macos"]["capabilities"]["guest_desktop_contract"]["status"],
+        json!("qualified")
+    );
+    assert_eq!(
+        entries["macos"]["capabilities"]["live_guest_desktop_hardware"]["status"],
+        json!("contract_only")
+    );
+    assert_eq!(
+        entries["linux"]["capabilities"]["live_guest_desktop_hardware"]["status"],
+        json!("contract_only")
+    );
+    assert_eq!(
+        entries["windows"]["capabilities"]["browser_session"]["status"],
+        json!("unverified")
+    );
+    assert_eq!(
+        entries["windows"]["capabilities"]["guest_desktop_contract"]["status"],
+        json!("contract_only")
+    );
+    assert_eq!(
+        entries["windows"]["capabilities"]["live_guest_desktop_hardware"]["status"],
+        json!("blocked")
+    );
+}
+
+#[tokio::test]
+async fn window_capacity_and_platform_qualification_fail_closed_when_crew_preview_off() {
+    let app = serve("window-preview-off", false, false).await;
+    let project = fixtures::add_project(&app.core, app.dir.join("project").to_str().unwrap());
+    let (snap_status, _) = app
+        .call(
+            "GET",
+            &format!("/api/crew/projects/{project}/window-capacity"),
+            None,
+            true,
+        )
+        .await;
+    let (pause_status, _) = app
+        .call(
+            "POST",
+            &format!("/api/crew/projects/{project}/window-capacity/pause"),
+            Some(json!({ "paused": true })),
+            true,
+        )
+        .await;
+    let (qual_status, _) = app
+        .call("GET", "/api/crew/platform-qualification", None, true)
+        .await;
+    assert_eq!((snap_status, pause_status, qual_status), (404, 404, 404));
+}

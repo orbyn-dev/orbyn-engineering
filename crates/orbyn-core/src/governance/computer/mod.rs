@@ -6,6 +6,7 @@ mod backend;
 mod browser_stderr;
 pub mod cdp;
 pub mod desktop;
+pub mod helper;
 pub mod instant;
 pub mod native;
 mod native_parse;
@@ -28,18 +29,25 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
-use orbyn_computer::{CapturedFrame, StreamConfig};
+use orbyn_computer::{
+    CapturedFrame, HelperEvent, HelperPermissionPane as ProtocolPermissionPane,
+    HelperPermissionsStatus, StreamConfig,
+};
 use orbyn_contracts::{
     ActionKind, ComputerAction, ComputerMode, ComputerResult, ComputerStatus, ComputerUseConfig,
 };
 use serde_json::Value;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, broadcast, watch};
 
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::{ApprovalGate, RunScope, Verdict};
 use crate::plugins::kernel::CallCancel;
 use crate::store::Store;
 pub use backend::{ComputerConfig, LocalBackend};
+pub use helper::{HelperInterrupt, HelperStatus, launcher as helper_launcher};
+#[cfg(unix)]
+pub use helper::{client as helper_client, driver as helper_driver};
+pub use orbyn_computer::HelperPermissionPane;
 use policy::string_args;
 
 /// Driver-verified owning app and window metadata resolved prior to policy evaluation.
@@ -138,6 +146,27 @@ pub trait ComputerBackend: Send + Sync {
         Ok(None)
     }
 
+    fn subscribe_helper_events(&self) -> Option<broadcast::Receiver<HelperEvent>> {
+        None
+    }
+    async fn helper_permissions(&self) -> Option<Result<HelperPermissionsStatus>> {
+        None
+    }
+    async fn open_permission_pane(&self, _: ProtocolPermissionPane) -> Result<()> {
+        Err(CoreError::Unsupported(
+            "Orbyn Computer Use helper is not installed.".into(),
+        ))
+    }
+    async fn restart_helper(&self) -> Result<HelperStatus> {
+        Err(CoreError::Unsupported(
+            "Orbyn Computer Use helper is not installed.".into(),
+        ))
+    }
+    async fn helper_status(&self) -> Option<HelperStatus> {
+        None
+    }
+    async fn sync_safety_monitor(&self, _: &ComputerUseConfig) {}
+
     fn status(&self) -> ComputerStatus;
 
     async fn shutdown(&self) {}
@@ -155,6 +184,8 @@ pub struct ComputerGateway {
     /// Wakes waiters when `in_flight` reaches zero.
     idle: Notify,
     instant_scroll: std::sync::Mutex<instant::InstantScrollMemory>,
+    helper_events: helper::HelperEventBridge,
+    safety_sync_lock: tokio::sync::Mutex<()>,
 }
 
 /// Keeps an action counted until its dispatch and result audit finish.
@@ -183,6 +214,11 @@ impl ComputerGateway {
         gate: Arc<ApprovalGate>,
         backend: Arc<dyn ComputerBackend>,
     ) -> Self {
+        let helper_events = helper::HelperEventBridge::new(
+            backend.subscribe_helper_events(),
+            Arc::clone(&store),
+            Arc::clone(&backend),
+        );
         Self {
             store,
             gate,
@@ -190,7 +226,54 @@ impl ComputerGateway {
             in_flight: AtomicUsize::new(0),
             idle: Notify::new(),
             instant_scroll: std::sync::Mutex::new(instant::InstantScrollMemory::new()),
+            helper_events,
+            safety_sync_lock: tokio::sync::Mutex::new(()),
         }
+    }
+
+    pub fn ensure_helper_listener(&self) {
+        self.helper_events
+            .ensure_started(&self.store, &self.backend);
+    }
+    pub fn last_interrupt(&self) -> Option<HelperInterrupt> {
+        self.helper_events.last()
+    }
+    pub fn clear_interrupt(&self) {
+        self.helper_events.clear();
+    }
+    pub fn subscribe_interrupts(&self) -> watch::Receiver<Option<HelperInterrupt>> {
+        self.helper_events.subscribe()
+    }
+    pub async fn helper_permissions(&self) -> Option<Result<HelperPermissionsStatus>> {
+        self.ensure_helper_listener();
+        self.backend.helper_permissions().await
+    }
+    pub async fn open_permission_pane(&self, pane: ProtocolPermissionPane) -> Result<()> {
+        self.ensure_helper_listener();
+        self.backend.open_permission_pane(pane).await
+    }
+    pub async fn restart_helper(&self) -> Result<HelperStatus> {
+        self.ensure_helper_listener();
+        self.backend.restart_helper().await
+    }
+    pub async fn helper_status(&self) -> Option<HelperStatus> {
+        self.backend.helper_status().await
+    }
+    pub async fn sync_safety_monitor_from_store(&self) {
+        self.ensure_helper_listener();
+        let _guard = self.safety_sync_lock.lock().await;
+        let cfg = self.store.computer_use_config().unwrap_or_default();
+        self.backend.sync_safety_monitor(&cfg).await;
+    }
+
+    pub async fn sync_safety_monitor(&self, config: &ComputerUseConfig) {
+        self.ensure_helper_listener();
+        let _guard = self.safety_sync_lock.lock().await;
+        let cfg = self
+            .store
+            .computer_use_config()
+            .unwrap_or_else(|_| config.clone());
+        self.backend.sync_safety_monitor(&cfg).await;
     }
 
     pub fn status(&self) -> ComputerStatus {
@@ -203,10 +286,12 @@ impl ComputerGateway {
 
     /// Lists running non-protected desktop apps (with icons) for the per-app consent picker.
     pub async fn list_running_apps(&self) -> Result<Value> {
+        self.ensure_helper_listener();
         self.backend.list_apps().await
     }
 
     pub async fn shutdown(&self) {
+        self.helper_events.abort();
         self.backend.stop_stream().await;
         self.backend.shutdown().await;
     }
@@ -287,6 +372,7 @@ impl ComputerGateway {
         action: ComputerAction,
         cancel: CallCancel<'_>,
     ) -> Result<ComputerResult> {
+        self.ensure_helper_listener();
         let check_cancel = || {
             (!cancel.is_cancelled())
                 .then_some(())
@@ -330,11 +416,25 @@ impl ComputerGateway {
                 let app_grant_allows = resolved.kind == ActionKind::Computer
                     && risk_tier.is_safe()
                     && (read_only_computer || initial.app_consent == Some("always_allow"));
-                if let Verdict::Deny(reason) = self
-                    .gate
-                    .request_with_app_grant(scope, ask, app_grant_allows)
-                    .await
-                {
+                let mut interrupt_rx = self.helper_events.subscribe();
+                let verdict = tokio::select! {
+                    biased;
+                    _ = async {
+                        while interrupt_rx.changed().await.is_ok() {
+                            if interrupt_rx.borrow().is_some() {
+                                break;
+                            }
+                        }
+                    } => {
+                        let reason = interrupt_rx
+                            .borrow()
+                            .as_ref()
+                            .map_or_else(|| "Computer Use interrupted.".to_owned(), HelperInterrupt::denial_reason);
+                        return Err(CoreError::PolicyDenied(reason));
+                    }
+                    verdict = self.gate.request_with_app_grant(scope, ask, app_grant_allows) => verdict,
+                };
+                if let Verdict::Deny(reason) = verdict {
                     return Err(CoreError::PolicyDenied(reason));
                 }
                 (
