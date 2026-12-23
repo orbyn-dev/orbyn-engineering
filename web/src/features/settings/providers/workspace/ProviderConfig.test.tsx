@@ -341,7 +341,7 @@ describe("config ownership and conflict", () => {
     expect(screen.getByRole("textbox", { name: "Reasoning effort value" })).toBeDisabled();
     expect(document.querySelector("[data-config-key=\"model\"]")).toHaveAttribute("data-editable", "false");
     expect(document.querySelector("[data-config-key=\"model_reasoning_effort\"]")).toHaveAttribute("data-editable", "false");
-    expect(screen.getByText(/Read-only here: every managed key is locked/)).toBeVisible();
+    expect(screen.getByText(/Read-only here: every managed key is non-editable in this view/)).toBeVisible();
     expect(writes()).toEqual([]);
   });
 
