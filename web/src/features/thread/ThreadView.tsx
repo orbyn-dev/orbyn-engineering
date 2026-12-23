@@ -30,6 +30,7 @@ import { ContextFullBanner, ImportedThreadMarker, LimitBanner, ThreadErrorBanner
 import { WorktreeSetupCard } from "./banners/WorktreeSetupCard";
 import { Composer } from "./composer/Composer";
 import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard";
+import { LiveBotActivityLine } from "./crew/studio/LiveBotActivityLine";
 import { isDelegatedBotLive } from "./crew/botMapping";
 import { SessionPanel } from "./crew/session/SessionPanel";
 import { ChiefPlanDock } from "./crew/todos/ChiefPlanDock";
@@ -383,6 +384,7 @@ export function ThreadView({ id }: { id: string }) {
               footer={
                 <>
                   {crewChannel.goal && <CrewGoalLink thread={thread} state={crewChannel.goal.state} />}
+                  <LiveBotActivityLine bots={crewChannel.bots} />
                   <ThreadDelegationCard
                     key={id}
                     threadId={id}
