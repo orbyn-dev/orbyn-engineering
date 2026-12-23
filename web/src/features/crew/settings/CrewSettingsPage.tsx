@@ -42,6 +42,7 @@ import {
 import { DeviceNotifications } from "../notify/DeviceNotifications";
 import { CrewAdvancedLimits } from "./CrewAdvancedLimits";
 import { CrewTemplateTable } from "./CrewTemplateTable";
+import { PerBotEditorModal } from "./PerBotEditorModal";
 import {
   CrewAdvancedGroup,
   CrewProjectsSummary,
@@ -92,6 +93,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
     faceStyle?: BotFaceStyle;
   } | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
   const selectedProject = useMemo(() => projectsList.find((project) => project.id === (projectId ?? localProjectId)) ?? null, [projectsList, projectId, localProjectId]);
   const isProjectScope = selectedProject !== null;
   const projectIdsKey = useMemo(() => projectsList.map((project) => project.id).join(","), [projectsList]);
@@ -416,10 +418,15 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
           liveModelsFor={liveModelsFor}
           onUpdateRole={handleUpdateRole}
           onRemoveRole={handleRemoveRole}
+          onEditRole={setEditingRoleId}
           selectionViews={selection.views}
           selectionEfforts={selection.efforts}
           onEffortChange={handleEffortChange}
         />
+        {(() => {
+          const role = editingRoleId ? activeRoles.find((entry) => entry.id === editingRoleId) : null;
+          return role ? <PerBotEditorModal role={role} providerChoices={providerChoices} byEngine={byEngine} liveModelsFor={liveModelsFor} selectionView={selection.views[role.id]} selectionEfforts={selection.efforts} onUpdateRole={handleUpdateRole} onEffortChange={handleEffortChange} onClose={() => setEditingRoleId(null)} /> : null;
+        })()}
       </section>
 
       <CrewProjectsSummary

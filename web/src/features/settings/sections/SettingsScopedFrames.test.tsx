@@ -558,5 +558,5 @@ it("syncs activeTab back to Git & PRs when navigating from ?tab=worktrees back t
   window.dispatchEvent(new HashChangeEvent("hashchange"));
   await waitFor(() => expect(screen.getByRole("tab", { name: "Git & PRs" })).toHaveAttribute("aria-selected", "true"));
   await user.click(screen.getByRole("tab", { name: "Forges & Accounts" }));
-  expect(window.location.hash).toBe("#/settings/source-control?tab=forges");
+  expect(window.location.hash).toBe("#/settings/providers?tab=forges");
 });

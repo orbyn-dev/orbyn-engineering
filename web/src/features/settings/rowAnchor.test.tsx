@@ -14,20 +14,20 @@ const ringed = () => document.querySelector<HTMLElement>('[data-anchored="true"]
 
 describe("a deep link to a row (pb-k55-row-anchor)", () => {
   it("opens the page, scrolls the row to the middle, focuses it and rings it", async () => {
-    render(<SettingsPage section="chat" row="word-wrap" onClose={() => undefined} />);
+    render(<SettingsPage section="general" row="word-wrap" onClose={() => undefined} />);
     await waitFor(() => expect(ringed()).not.toBeNull());
     const row = ringed()!;
     expect(row.id).toBe("chat-word-wrap");
     expect(row).toHaveFocus();
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "center" });
-    expect(screen.getByRole("link", { name: "Chat & Threads" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
   });
 
   it("keeps the ring with no timer, and takes it away on the next click", async () => {
     const user = userEvent.setup();
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      render(<SettingsPage section="chat" row="word-wrap" onClose={() => undefined} />);
+      render(<SettingsPage section="general" row="word-wrap" onClose={() => undefined} />);
       await waitFor(() => expect(ringed()).not.toBeNull());
       await act(async () => { vi.advanceTimersByTime(60_000); });
       expect(ringed()).not.toBeNull();
@@ -40,14 +40,14 @@ describe("a deep link to a row (pb-k55-row-anchor)", () => {
 
   it("takes the ring away on the next key", async () => {
     const user = userEvent.setup();
-    render(<SettingsPage section="chat" row="word-wrap" onClose={() => undefined} />);
+    render(<SettingsPage section="general" row="word-wrap" onClose={() => undefined} />);
     await waitFor(() => expect(ringed()).not.toBeNull());
     await user.keyboard("{Shift}");
     expect(ringed()).toBeNull();
   });
 
   it("takes the ring away when the row loses focus", async () => {
-    render(<SettingsPage section="chat" row="word-wrap" onClose={() => undefined} />);
+    render(<SettingsPage section="general" row="word-wrap" onClose={() => undefined} />);
     await waitFor(() => expect(ringed()).not.toBeNull());
     act(() => ringed()!.blur());
     expect(ringed()).toBeNull();
@@ -55,7 +55,7 @@ describe("a deep link to a row (pb-k55-row-anchor)", () => {
 
   it("rings nothing for a row the page does not have, or a name that is only a property name", async () => {
     for (const row of ["no-such-row", "constructor", "word-wrap-x"]) {
-      const { unmount } = render(<SettingsPage section="chat" row={row} onClose={() => undefined} />);
+      const { unmount } = render(<SettingsPage section="general" row={row} onClose={() => undefined} />);
       await screen.findByRole("heading", { level: 1 });
       await act(async () => {
         await Promise.resolve();
@@ -63,13 +63,13 @@ describe("a deep link to a row (pb-k55-row-anchor)", () => {
         await Promise.resolve();
       });
       expect(ringed()).toBeNull();
-      expect(screen.getByText("This setting is unavailable. Showing Chat & Threads instead.")).toBeVisible();
+      expect(screen.getByText("This setting is unavailable. Showing General instead.")).toBeVisible();
       unmount();
     }
   });
 
   it("does not ring a row of another page", async () => {
-    render(<SettingsPage section="general" row="word-wrap" onClose={() => undefined} />);
+    render(<SettingsPage section="secrets" row="word-wrap" onClose={() => undefined} />);
     await screen.findByRole("heading", { level: 1 });
     await act(async () => {
       await Promise.resolve();
@@ -79,20 +79,20 @@ describe("a deep link to a row (pb-k55-row-anchor)", () => {
     expect(ringed()).toBeNull();
   });
 
-  it("canonicalizes retired labs row hashes to their live Settings addresses", async () => {
+  it("canonicalizes retired labs and threads row hashes to their live Settings addresses", async () => {
     window.location.hash = "#/settings/labs/multiline-rows";
-    const first = render(<SettingsPage section="appearance" row="wrap-titles" onClose={() => undefined} />);
-    await waitFor(() => expect(window.location.hash).toBe("#/settings/appearance/wrap-titles"));
+    const first = render(<SettingsPage section="general" row="wrap-titles" onClose={() => undefined} />);
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/general/wrap-titles"));
     first.unmount();
 
     window.location.hash = "#/settings/labs/context-window-indicator";
-    const second = render(<SettingsPage section="chat" row="context-window-indicator" onClose={() => undefined} />);
-    await waitFor(() => expect(window.location.hash).toBe("#/settings/chat/context-window-indicator"));
+    const second = render(<SettingsPage section="general" row="context-window-indicator" onClose={() => undefined} />);
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/general/context-window-indicator"));
     second.unmount();
 
     window.location.hash = "#/settings/threads/recover-context";
-    render(<SettingsPage section="chat" row="recover-context" onClose={() => undefined} />);
-    await waitFor(() => expect(window.location.hash).toBe("#/settings/chat/recover-context"));
+    render(<SettingsPage section="general" row="recover-context" onClose={() => undefined} />);
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/general/recover-context"));
     await waitFor(() => expect(ringed()?.id).toBe("chat-recover-context"));
   });
 });

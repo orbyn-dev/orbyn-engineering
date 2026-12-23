@@ -2,11 +2,11 @@ import { RefreshCw } from "lucide-react";
 import { useEffect } from "react";
 import type { PluginDescriptor } from "../../../api/types";
 import { useAsync } from "../../../lib/useAsync";
-import { useUi } from "../../../product/state/ui";
+import { navigate, routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ErrorState, Loading } from "../../../product/ui/states";
-import { Button } from "../../../ui/controls";
-import { StatusPill, ToggleSwitch } from "../../../ui/native";
+import { Button, LinkButton } from "../../../ui/controls";
+import { StatusPill } from "../../../ui/native";
 import { CodeModeSetting } from "../../codemode";
 import { SnapshotSettingsSection, useSnapshot } from "../../snapshot";
 import { api, deviceTools } from "../api";
@@ -382,8 +382,7 @@ export function LabsPluginPage({ descriptor }: SurfaceProps) {
     descriptor,
     false,
   );
-  const contextMeter = useUi((state) => state.contextMeter);
-  const setPrefs = useUi((state) => state.setPrefs);
+  const generalHref = routeHref({ name: "settings", section: "general", row: "context-window-indicator" });
 
   return (
     <PluginDetailChrome
@@ -402,16 +401,22 @@ export function LabsPluginPage({ descriptor }: SurfaceProps) {
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
       <section className="plugins-detail-card" aria-label="Experimental options">
         <h2>Experimental options</h2>
-        <div className="setting-list">
-          <div className="setting-line">
-            <ToggleSwitch
-              className="pg-toggle-row"
-              label="Context window indicator"
-              description="Shows how full the context is, as a circle in the composer."
-              checked={contextMeter}
-              onChange={(checked) => setPrefs({ contextMeter: checked })}
-            />
-          </div>
+        <div className="plugins-empty">
+          <strong>No duplicate composer toggles here</strong>
+          <span>
+            Context window indicator now lives in one place under Settings → General.
+          </span>
+          <LinkButton
+            small
+            href={generalHref}
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              navigate({ name: "settings", section: "general", row: "context-window-indicator" });
+            }}
+          >
+            Open General settings
+          </LinkButton>
         </div>
       </section>
     </PluginDetailChrome>

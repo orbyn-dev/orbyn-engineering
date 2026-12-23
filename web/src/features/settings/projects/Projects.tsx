@@ -274,7 +274,7 @@ function ProjectCheckoutsRow({ group, primaryProjectId }: { group: ProjectScopeG
 }
 
 /** Retain a read only within this mounted selection, with all writes disabled on read failure. */
-function ProjectSelection() {
+function ProjectSelection({ hideModelDefaults }: { hideModelDefaults: boolean }) {
   const scope = useSettingsScope();
   const lastCatalog = useRef<ProjectScopeCatalog | null>(null);
   if (scope?.catalog) lastCatalog.current = scope.catalog;
@@ -326,8 +326,12 @@ function ProjectSelection() {
           description: "Default folder where new projects are created.",
           render: (value, save, control) => <BaseDirectoryControl value={value} save={save} disabled={control.disabled || blocked} />,
         }] }]} />
-        <ProjectModelDefaults query={scope.query} disabled={blocked} />
-        <FallbackModel disabled={blocked} /></> : <>
+        {!hideModelDefaults ? (
+          <>
+            <ProjectModelDefaults query={scope.query} disabled={blocked} />
+            <FallbackModel disabled={blocked} />
+          </>
+        ) : null}</> : <>
         <ProjectName query={scope.query} catalog={catalog} group={group} members={members} disabled={blocked} reload={scope.reload}
           before={<ProjectIconSetting query={scope.query} catalog={catalog} members={members} projectName={group.label} disabled={blocked} loading={scope.loading} reload={scope.reload} />}>
           {members[0] ? <ProjectCheckoutsRow group={group} primaryProjectId={members[0].project_id} /> : null}
@@ -337,17 +341,21 @@ function ProjectSelection() {
           <PreferenceGroups groups={[{ title: "", rows: [{ key: "default_project_scripts", title: "Actions", stacked: true, inheritance: true,
             render: (value, _save, control) => <ProjectActions value={value} control={control} /> }] }]} />
         </fieldset>
-        <ProjectModelDefaults query={scope.query} disabled={blocked} />
-        <FallbackModel disabled={blocked} />
+        {!hideModelDefaults ? (
+          <>
+            <ProjectModelDefaults query={scope.query} disabled={blocked} />
+            <FallbackModel disabled={blocked} />
+          </>
+        ) : null}
         <ProjectRemoval query={scope.query} group={group} members={members} disabled={blocked} reload={scope.reload}
           clearSelection={() => scope.select(undefined)} />
       </>}
   </>;
 }
 
-export function ProjectsSection() {
+export function ProjectsSection({ hideModelDefaults = false }: { hideModelDefaults?: boolean } = {}) {
   const scope = useSettingsScope();
   return <>
-    <ProjectSelection key={JSON.stringify(scope?.query ?? {})} />
+    <ProjectSelection key={JSON.stringify(scope?.query ?? {})} hideModelDefaults={hideModelDefaults} />
   </>;
 }

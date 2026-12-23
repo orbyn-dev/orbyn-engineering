@@ -229,7 +229,19 @@ export interface Prefs {
   snapshotFlash: boolean;
   snapshotAnimations: boolean;
   snapshotExcludedApps: string[];
+  language: string;
+  launchAtLogin: boolean;
+  pointAndChatTipDismissed: boolean;
+  spendCaps: SpendCapsPrefs;
+  customMcpServers: CustomMcpServerPref[];
+  botCustomizations: Record<string, BotEditorPrefs>;
 }
+
+export interface SpendCapsPrefs { dailyCapUsd: number | null; monthlyCapUsd: number | null; alertAtPercent: number; pauseCrewAtLimit: boolean }
+export interface CustomMcpEnvEntry { key: string; valueRef: string }
+export interface CustomMcpServerPref { id: string; name: string; transport: "stdio" | "http"; command?: string; url?: string; env: CustomMcpEnvEntry[]; enabled: boolean }
+export type BotPermissionMode = "inherit" | "supervised" | "auto_edits" | "auto" | "full_access";
+export interface BotEditorPrefs { systemInstructions: string; voiceName: string; voiceSpeed: number; voiceLanguage: string; permissionMode: BotPermissionMode; attachedRoutines: string[] }
 
 export type EnvironmentIdentification = "artwork" | "pill" | "none";
 

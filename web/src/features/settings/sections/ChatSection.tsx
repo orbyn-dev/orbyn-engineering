@@ -25,7 +25,7 @@ const accessDescription = (mode: unknown) =>
     ? ACCESS[mode as PermissionMode].description
     : "How much freedom agents get before asking you.";
 
-export function ChatSection() {
+export function ChatSection({ hideAccessControls = false }: { hideAccessControls?: boolean } = {}) {
   const wordWrap = useUi((state) => state.wordWrap);
   const chatWidth = useUi((state) => state.chatWidth);
   const sendShortcut = useUi((state) => state.sendShortcut);
@@ -88,13 +88,13 @@ export function ChatSection() {
 
       <PreferenceGroups
         groups={[
-          {
+          ...(!hideAccessControls ? [{
             title: "New threads & access",
             rows: [
               {
                 key: "default_permission_mode",
                 title: settingsLabel("chat-default-access-mode"),
-                describe: (valueOf) => accessDescription(valueOf("default_permission_mode")),
+                describe: (valueOf: (key: string) => unknown) => accessDescription(valueOf("default_permission_mode")),
                 options: [
                   { value: "supervised", label: "Supervised" },
                   { value: "auto_edits", label: "Auto-accept edits" },
@@ -112,7 +112,7 @@ export function ChatSection() {
                 ],
               },
             ],
-          },
+          }] : []),
           {
             title: "Thread lifecycle",
             rows: [

@@ -1,0 +1,8 @@
+.point-chat-tip { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; width: min(560px, 100%); margin-top: 10px; padding: 9px 12px; border-radius: var(--radius-lg); border: 1px solid var(--color-border); background: var(--color-sunken); color: var(--color-textSoft); font-size: var(--text-small); }
+.point-chat-tip-copy { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.point-chat-tip-copy > svg { flex: none; color: var(--color-muted); }
+.point-chat-tip-copy strong { color: var(--color-text); font-weight: 550; }
+.point-chat-tip-kbd { display: inline-flex; align-items: center; padding: 1px 6px; margin-left: 2px; border-radius: var(--radius-sm); border: 1px solid var(--color-borderStrong); background: var(--color-background); font-family: var(--font-mono); font-size: var(--text-label); color: var(--color-text); }
+.point-chat-tip-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.point-chat-tip-dismiss { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--color-muted); cursor: pointer; }
+.point-chat-tip-dismiss:hover { background: var(--color-hover); color: var(--color-text); }

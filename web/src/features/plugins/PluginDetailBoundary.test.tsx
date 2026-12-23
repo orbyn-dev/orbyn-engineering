@@ -62,7 +62,7 @@ describe("Plugin detail availability & boundary", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       "Labs capability disabled by workspace policy.",
     );
-    expect(screen.getByRole("switch", { name: "Context window indicator" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open General settings" })).toBeVisible();
   });
 
   it("PluginPanelBoundary renders the unavailable notice on panel render error and guards missing fallbacks", async () => {

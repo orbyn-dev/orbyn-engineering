@@ -174,7 +174,6 @@ it("s-x-general-background: keep-awake sits under App & power, and moved/retired
   expect(screen.getByText("Stop the computer sleeping while a task runs. The screen can still sleep.")).toBeVisible();
   expect(screen.queryByText("Base directory")).toBeNull();
   expect(screen.queryByText("Ask before")).toBeNull();
-  expect(screen.queryByRole("button", { name: /^Advanced/ })).toBeNull();
   for (const removed of ["Check providers for updates", "Prefer saved logins", "Unpin confirmation", "Archive confirmation", "Delete confirmation", "Git fetch interval", "Provider health interval"]) {
     expect(screen.queryByText(removed), removed).toBeNull();
   }

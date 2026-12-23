@@ -1,35 +1,27 @@
 import type { ComponentType } from "react";
 import type { SettingsSection } from "../../../product/state/route";
-import { AccountSection } from "../../account";
 import { CrewSettingsSection } from "../../crew";
 import { createCompiledPanelRegistry, type CompiledPanelEntry } from "../../plugins";
-import { MaintenanceSection } from "../maintenance/Maintenance";
-import { AppearanceSection } from "../pages/Appearance";
-import { KeybindingsSection } from "../pages/Keybindings";
-import { ProjectsSection } from "../projects/Projects";
-import { ProvidersSection } from "../providers/Providers";
+import { ProvidersModelsHub } from "../hub/ProvidersModelsHub";
 import { SecretsSection } from "../secrets/SecretsSection";
-import { ChatSection } from "../sections/ChatSection";
 import { GeneralSection } from "../sections/GeneralSection";
-import { SourceControlSection } from "../sections/SourceControlSection";
+import { PermissionsSafetySection } from "../hub/PermissionsSafetySection";
+import { SystemShortcutsSection } from "../hub/SystemShortcutsSection";
+import { UsageBudgetsSection } from "../hub/UsageBudgetsSection";
 
 export type SettingsPanelComponent = ComponentType<Record<string, never>>;
 
 type SettingsPanelEntry = CompiledPanelEntry<SettingsSection, Record<string, never>>;
 
-/** Single compiled table of every Settings section. */
+/** Single compiled table of the 7 consolidated Settings sections. */
 export const SETTINGS_PANELS: readonly SettingsPanelEntry[] = Object.freeze([
   { id: "general", Component: GeneralSection },
-  { id: "account", Component: AccountSection },
-  { id: "appearance", Component: AppearanceSection },
-  { id: "chat", Component: ChatSection },
-  { id: "source-control", Component: SourceControlSection },
   { id: "crew", Component: CrewSettingsSection },
+  { id: "providers", Component: ProvidersModelsHub },
+  { id: "safety", Component: PermissionsSafetySection },
   { id: "secrets", Component: SecretsSection },
-  { id: "keybindings", Component: KeybindingsSection },
-  { id: "providers", Component: ProvidersSection },
-  { id: "projects", Component: ProjectsSection },
-  { id: "maintenance", Component: MaintenanceSection },
+  { id: "budgets", Component: UsageBudgetsSection },
+  { id: "maintenance", Component: SystemShortcutsSection },
 ] as const);
 
 export const SETTINGS_VIEWS: Readonly<Record<SettingsSection, SettingsPanelComponent>> =

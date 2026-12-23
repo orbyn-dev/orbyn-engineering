@@ -318,7 +318,7 @@ describe("the shell's other commands", () => {
 
   it("moves between Settings' appearance pages and home", () => {
     expect(runShellCommand("theme.select", route("#/usage"))).toBe(true);
-    expect(parseRoute(window.location.hash)).toMatchObject({ name: "settings", section: "appearance" });
+    expect(parseRoute(window.location.hash)).toMatchObject({ name: "settings", section: "general" });
     expect(runShellCommand("themeEditor.toggle", route("#/settings/appearance"))).toBe(true);
     expect(parseRoute(window.location.hash).name).toBe("home");
   });

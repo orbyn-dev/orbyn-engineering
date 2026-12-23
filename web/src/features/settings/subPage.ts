@@ -5,6 +5,6 @@ import type { SettingsSubPage } from "../../product/state/route";
 export const SettingsSubPageContext = createContext<SettingsSubPage | null>(null);
 
 /** What each sub-page is called, and the Settings page that holds it. */
-export const SUBPAGES: Record<SettingsSubPage, { label: string; parent: "appearance" }> = {
-  "theme-editor": { label: "Theme editor", parent: "appearance" },
+export const SUBPAGES: Record<SettingsSubPage, { label: string; parent: "general" }> = {
+  "theme-editor": { label: "Theme editor", parent: "general" },
 };

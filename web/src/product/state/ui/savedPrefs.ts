@@ -7,10 +7,14 @@ import {
   LAYOUT_CHOICES,
   cleanTabs,
   isPanelTab,
+  type BotEditorPrefs,
+  type BotPermissionMode,
   type CrewNotificationTriggers,
+  type CustomMcpServerPref,
   type DevicesPrefs,
   type LayoutChoice,
   type Prefs,
+  type SpendCapsPrefs,
   type ThreadLayout,
 } from "./types";
 import { PREFS_KEY, defaults } from "./defaults";
@@ -155,6 +159,12 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   snapshotFlash: state.snapshotFlash,
   snapshotAnimations: state.snapshotAnimations,
   snapshotExcludedApps: state.snapshotExcludedApps,
+  language: state.language,
+  launchAtLogin: state.launchAtLogin,
+  pointAndChatTipDismissed: state.pointAndChatTipDismissed,
+  spendCaps: state.spendCaps,
+  customMcpServers: state.customMcpServers,
+  botCustomizations: state.botCustomizations,
 });
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -353,8 +363,40 @@ export function savedPrefs(): Partial<Prefs> {
         ? saved.botAnimMode
         : defaults.botAnimMode,
     botFaceStyle: isBotFaceStyle(saved.botFaceStyle) ? saved.botFaceStyle : defaults.botFaceStyle,
+    language: typeof saved.language === "string" && saved.language.trim() ? saved.language.trim().slice(0, 16) : defaults.language,
+    launchAtLogin: saved.launchAtLogin === true,
+    pointAndChatTipDismissed: saved.pointAndChatTipDismissed === true,
+    spendCaps: cleanSpendCaps(saved.spendCaps),
+    customMcpServers: cleanMcpServers(saved.customMcpServers),
+    botCustomizations: cleanBotCustomizations(saved.botCustomizations),
   };
 }
+
+const VALID_BOT_PERMS: ReadonlySet<BotPermissionMode> = new Set(["inherit", "supervised", "auto_edits", "auto", "full_access"]);
+const cleanSpendCaps = (value: unknown): SpendCapsPrefs => {
+  const raw = isPlainObject(value) ? value : {};
+  const cap = (v: unknown, fb: number | null) => v === null ? null : typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 100_000 ? Math.round(v * 100) / 100 : fb;
+  const pct = typeof raw.alertAtPercent === "number" && Number.isFinite(raw.alertAtPercent) ? Math.min(100, Math.max(10, Math.round(raw.alertAtPercent))) : defaults.spendCaps.alertAtPercent;
+  return { dailyCapUsd: cap(raw.dailyCapUsd, defaults.spendCaps.dailyCapUsd), monthlyCapUsd: cap(raw.monthlyCapUsd, defaults.spendCaps.monthlyCapUsd), alertAtPercent: pct, pauseCrewAtLimit: raw.pauseCrewAtLimit === true };
+};
+const cleanMcpServers = (value: unknown): CustomMcpServerPref[] => !Array.isArray(value) ? [] : value.filter(isPlainObject).slice(0, 64).flatMap((e) => {
+  const id = typeof e.id === "string" ? e.id.trim().slice(0, 120) : "", name = typeof e.name === "string" ? e.name.trim().slice(0, 120) : "";
+  const transport = e.transport === "http" ? "http" : e.transport === "stdio" ? "stdio" : null;
+  if (!id || !name || !transport) return [];
+  const env = Array.isArray(e.env) ? e.env.filter(isPlainObject).slice(0, 32).flatMap((x) => typeof x.key === "string" && x.key.trim() ? [{ key: x.key.trim().slice(0, 120), valueRef: typeof x.valueRef === "string" ? x.valueRef.trim().slice(0, 256) : "" }] : []) : [];
+  return [{ id, name, transport, ...(typeof e.command === "string" && e.command.trim() ? { command: e.command.trim().slice(0, 1024) } : {}), ...(typeof e.url === "string" && e.url.trim() ? { url: e.url.trim().slice(0, 2048) } : {}), env, enabled: e.enabled !== false }];
+});
+const cleanBotCustomizations = (value: unknown): Record<string, BotEditorPrefs> => {
+  if (!isPlainObject(value)) return {};
+  return Object.fromEntries(Object.entries(value).slice(0, 32).flatMap(([id, raw]) => !id.trim() || !isPlainObject(raw) ? [] : [[id, {
+    systemInstructions: typeof raw.systemInstructions === "string" ? raw.systemInstructions.slice(0, 4000) : "",
+    voiceName: typeof raw.voiceName === "string" && raw.voiceName.trim() ? raw.voiceName.trim().slice(0, 40) : "sage",
+    voiceSpeed: typeof raw.voiceSpeed === "number" && Number.isFinite(raw.voiceSpeed) ? Math.min(1.5, Math.max(0.75, Math.round(raw.voiceSpeed * 20) / 20)) : 1.0,
+    voiceLanguage: typeof raw.voiceLanguage === "string" && raw.voiceLanguage.trim() ? raw.voiceLanguage.trim().slice(0, 16) : "auto",
+    permissionMode: typeof raw.permissionMode === "string" && VALID_BOT_PERMS.has(raw.permissionMode as BotPermissionMode) ? (raw.permissionMode as BotPermissionMode) : "inherit",
+    attachedRoutines: Array.isArray(raw.attachedRoutines) ? [...new Set(raw.attachedRoutines.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((x) => x.trim().slice(0, 120)))].slice(0, 24) : [],
+  } satisfies BotEditorPrefs]]));
+};
 
 /** Parses a saved keyboard chord pref defensively, falling back to `fallback` when missing or invalid. */
 function cleanChordPref(chord: unknown, fallback: Prefs["snapshotShortcut"]): Prefs["snapshotShortcut"] {

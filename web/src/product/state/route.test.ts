@@ -38,11 +38,11 @@ describe("routes", () => {
     { name: "trust", projectId: "p", threadId: null },
     { name: "trust", projectId: "p", threadId: "t" },
     { name: "settings", section: null },
-    { name: "settings", section: "projects" },
-    { name: "settings", section: "chat", row: "search-engine" },
-    { name: "settings", section: "chat", machine: "remote/missing" },
-    { name: "settings", section: "source-control", tab: "worktrees", selection: { kind: "project_group", group_key: "group:/one?x" } },
-    { name: "settings", section: "chat", selection: { kind: "checkout", group_key: "group:/one", project_id: "id/2" } },
+    { name: "settings", section: "maintenance" },
+    { name: "settings", section: "general", row: "search-engine" },
+    { name: "settings", section: "general", machine: "remote/missing" },
+    { name: "settings", section: "providers", tab: "worktrees", selection: { kind: "project_group", group_key: "group:/one?x" } },
+    { name: "settings", section: "general", selection: { kind: "checkout", group_key: "group:/one", project_id: "id/2" } },
     { name: "archive" },
     { name: "settings", section: "crew", crewPage: "areas" },
     { name: "settings", section: "crew", crewPage: "areas", repo: "p/app" },
@@ -190,15 +190,15 @@ describe("routes", () => {
     expect(parseRoute("#/settings/crew/escapes?area=web%2Fauth")).toEqual({ name: "settings", section: "crew", crewPage: "escapes" });
   });
 
-  it("reads a row key from a Settings address, only a plain one, and redirects retired theme-editor to Appearance", () => {
-    expect(parseRoute("#/settings/chat/search-engine")).toEqual({ name: "settings", section: "chat", row: "search-engine" });
-    expect(parseRoute("#/settings/appearance/theme-editor")).toEqual({ name: "settings", section: "appearance" });
+  it("reads a row key from a Settings address, only a plain one, and redirects retired theme-editor to General", () => {
+    expect(parseRoute("#/settings/chat/search-engine")).toEqual({ name: "settings", section: "general", row: "search-engine" });
+    expect(parseRoute("#/settings/appearance/theme-editor")).toEqual({ name: "settings", section: "general" });
     expect(parseRoute("#/settings/appearance/theme-editor?machine=away&project=g")).toEqual({
-      name: "settings", section: "appearance", machine: "away", selection: { kind: "project_group", group_key: "g" },
+      name: "settings", section: "general", machine: "away", selection: { kind: "project_group", group_key: "g" },
     });
     expect(routeHref({ name: "settings", section: "appearance", sub: "theme-editor" })).toBe("#/settings/appearance");
     for (const bad of ["__proto__", "Search_Engine", "a%2Fb", "a b", "-a", "a--b", "a".repeat(5) + "-", ""]) {
-      expect(parseRoute(`#/settings/chat/${bad}`)).toEqual({ name: "settings", section: "chat" });
+      expect(parseRoute(`#/settings/chat/${bad}`)).toEqual({ name: "settings", section: "general" });
     }
     expect(parseRoute("#/settings/crew/search-engine")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true });
     expect(routeHref({ name: "settings", section: "chat", row: "__proto__" })).toBe("#/settings/chat");
@@ -252,50 +252,50 @@ describe("routes", () => {
   });
 
   it("preserves explicit malformed IDs and selection across settings navigation", () => {
-    expect(parseRoute("#/settings/source-control?tab=worktrees&project=g?bad")).toEqual({ name: "settings", section: "source-control", tab: "worktrees", selection: { kind: "project_group", group_key: "g?bad" } });
-    expect(parseRoute("#/settings/source-control?tab=worktrees&checkout=gone")).toEqual({ name: "settings", section: "source-control", tab: "worktrees", selection: { kind: "checkout", group_key: "", project_id: "gone" } });
-    expect(parseRoute("#/settings/source-control?project=")).toEqual({ name: "settings", section: "source-control", selection: { kind: "project_group", group_key: "" } });
+    expect(parseRoute("#/settings/source-control?tab=worktrees&project=g?bad")).toEqual({ name: "settings", section: "providers", tab: "worktrees", selection: { kind: "project_group", group_key: "g?bad" } });
+    expect(parseRoute("#/settings/source-control?tab=worktrees&checkout=gone")).toEqual({ name: "settings", section: "providers", tab: "worktrees", selection: { kind: "checkout", group_key: "", project_id: "gone" } });
+    expect(parseRoute("#/settings/source-control?project=")).toEqual({ name: "settings", section: "providers", selection: { kind: "project_group", group_key: "" } });
     window.location.hash = "#/settings/source-control?project=g&checkout=p";
     navigate({ name: "settings", section: "chat" });
     expect(window.location.hash).toBe("#/settings/chat?project=g&checkout=p");
     window.location.hash = "#/settings/source-control?machine=missing&project=g";
     navigate({ name: "settings", section: "chat" });
-    expect(parseRoute(window.location.hash)).toEqual({ name: "settings", section: "chat", machine: "missing", selection: { kind: "project_group", group_key: "g" } });
+    expect(parseRoute(window.location.hash)).toEqual({ name: "settings", section: "general", machine: "missing", selection: { kind: "project_group", group_key: "g" } });
     navigate({ name: "settings", section: "chat", selection: undefined });
     expect(window.location.hash).toBe("#/settings/chat");
   });
 
   it("redirects retired threads routes and renamed chat row links cleanly while preserving scope", () => {
-    expect(parseRoute("#/settings/threads")).toEqual({ name: "settings", section: "chat" });
+    expect(parseRoute("#/settings/threads")).toEqual({ name: "settings", section: "general" });
     expect(parseRoute("#/settings/threads/recover-context?project=g&checkout=p")).toEqual({
-      name: "settings", section: "chat", row: "recover-context",
+      name: "settings", section: "general", row: "recover-context",
       selection: { kind: "checkout", group_key: "g", project_id: "p" },
     });
     expect(parseRoute("#/settings/threads/settle-idle-threads?machine=away")).toEqual({
-      name: "settings", section: "chat", row: "settle-idle-threads", machine: "away",
+      name: "settings", section: "general", row: "settle-idle-threads", machine: "away",
     });
     for (const dropped of ["group-by-project", "add-a-preset", "text-generators", "continue-after-update"]) {
-      expect(parseRoute(`#/settings/threads/${dropped}`)).toEqual({ name: "settings", section: "chat" });
+      expect(parseRoute(`#/settings/threads/${dropped}`)).toEqual({ name: "settings", section: "general" });
     }
-    expect(parseRoute("#/settings/threads/title-instructions")).toEqual({ name: "settings", section: "chat", row: "name-new-threads" });
-    expect(parseRoute("#/settings/chat/while-a-turn-runs-enter")).toEqual({ name: "settings", section: "chat", row: "enter-while-running" });
+    expect(parseRoute("#/settings/threads/title-instructions")).toEqual({ name: "settings", section: "general", row: "name-new-threads" });
+    expect(parseRoute("#/settings/chat/while-a-turn-runs-enter")).toEqual({ name: "settings", section: "general", row: "enter-while-running" });
     expect(parseRoute("#/settings/chat/warm-next-turn")).toEqual({ name: "settings", section: "providers" });
   });
 
-  it("redirects retired diffs and worktrees routes to Git & Pull Requests while preserving scope and rows", () => {
-    expect(parseRoute("#/settings/diffs")).toEqual({ name: "settings", section: "source-control" });
-    expect(parseRoute("#/settings/diffs/merge-method?project=g")).toEqual({ name: "settings", section: "source-control", row: "merge-method", selection: { kind: "project_group", group_key: "g" } });
-    expect(parseRoute("#/settings/diffs/diff-view")).toEqual({ name: "settings", section: "source-control" });
-    expect(parseRoute("#/settings/diffs/remove-agent-credits-on-merge")).toEqual({ name: "settings", section: "source-control", row: "coauthor-attribution" });
-    expect(parseRoute("#/settings/diffs/guide-model")).toEqual({ name: "settings", section: "source-control", row: "review-guides" });
-    expect(parseRoute("#/settings/diffs/guide-instructions")).toEqual({ name: "settings", section: "source-control", row: "review-guides" });
-    expect(parseRoute("#/settings/worktrees")).toEqual({ name: "settings", section: "source-control", tab: "worktrees" });
+  it("redirects retired diffs and worktrees routes to Providers & Models while preserving scope and rows", () => {
+    expect(parseRoute("#/settings/diffs")).toEqual({ name: "settings", section: "providers" });
+    expect(parseRoute("#/settings/diffs/merge-method?project=g")).toEqual({ name: "settings", section: "providers", row: "merge-method", selection: { kind: "project_group", group_key: "g" } });
+    expect(parseRoute("#/settings/diffs/diff-view")).toEqual({ name: "settings", section: "providers" });
+    expect(parseRoute("#/settings/diffs/remove-agent-credits-on-merge")).toEqual({ name: "settings", section: "providers", row: "coauthor-attribution" });
+    expect(parseRoute("#/settings/diffs/guide-model")).toEqual({ name: "settings", section: "providers", row: "review-guides" });
+    expect(parseRoute("#/settings/diffs/guide-instructions")).toEqual({ name: "settings", section: "providers", row: "review-guides" });
+    expect(parseRoute("#/settings/worktrees")).toEqual({ name: "settings", section: "providers", tab: "worktrees" });
     expect(parseRoute("#/settings/worktrees/branch-prefix?project=g&checkout=p")).toEqual({
-      name: "settings", section: "source-control", tab: "worktrees", row: "branch-prefix",
+      name: "settings", section: "providers", tab: "worktrees", row: "branch-prefix",
       selection: { kind: "checkout", group_key: "g", project_id: "p" },
     });
-    expect(parseRoute("#/settings/worktrees/naming")).toEqual({ name: "settings", section: "source-control", tab: "worktrees", row: "branch-naming" });
-    expect(parseRoute("#/settings/general/poll-pull-requests")).toEqual({ name: "settings", section: "source-control", row: "poll-pull-requests" });
+    expect(parseRoute("#/settings/worktrees/naming")).toEqual({ name: "settings", section: "providers", tab: "worktrees", row: "branch-naming" });
+    expect(parseRoute("#/settings/general/poll-pull-requests")).toEqual({ name: "settings", section: "providers", row: "poll-pull-requests" });
     expect(routeHref({ name: "settings", section: "source-control", tab: "worktrees" })).toBe("#/settings/source-control?tab=worktrees");
     expect(routeHref({ name: "settings", section: "source-control", tab: "git-prs" })).toBe("#/settings/source-control");
   });
@@ -313,8 +313,8 @@ describe("routes", () => {
     expect(parseRoute("#/settings/tools/computer-use")).toEqual({ name: "plugins", plugin: "computer_use" });
     expect(parseRoute("#/settings/browser")).toEqual({ name: "plugins", plugin: "browser" });
     expect(parseRoute("#/settings/labs")).toEqual({ name: "plugins", plugin: "labs" });
-    expect(parseRoute("#/settings/labs/multiline-rows")).toEqual({ name: "settings", section: "appearance", row: "wrap-titles" });
-    expect(parseRoute("#/settings/labs/context-window-indicator")).toEqual({ name: "settings", section: "chat", row: "context-window-indicator" });
+    expect(parseRoute("#/settings/labs/multiline-rows")).toEqual({ name: "settings", section: "general", row: "wrap-titles" });
+    expect(parseRoute("#/settings/labs/context-window-indicator")).toEqual({ name: "settings", section: "general", row: "context-window-indicator" });
     expect(parseRoute("#/settings/tasks")).toEqual({ name: "tasks" });
     expect(parseRoute("#/settings/tasks?task=")).toEqual({ name: "tasks", task: "" });
     expect(parseRoute("#/settings/tasks?task=a%2Fb&edit=1")).toEqual({ name: "tasks", task: "a/b", edit: true });
@@ -322,16 +322,16 @@ describe("routes", () => {
     expect(parseRoute("#/settings/archive")).toEqual({ name: "archive" });
   });
 
-  it("redirects retired theme-editor to Appearance and keeps an unknown page name as data, never as a lookup key", () => {
-    expect(parseRoute("#/settings/appearance/theme-editor")).toEqual({ name: "settings", section: "appearance" });
+  it("redirects retired theme-editor to General and keeps an unknown page name as data, never as a lookup key", () => {
+    expect(parseRoute("#/settings/appearance/theme-editor")).toEqual({ name: "settings", section: "general" });
     // A sub-page the section does not have is read as a row key, which Settings looks up and ignores when it has no such row.
-    expect(parseRoute("#/settings/appearance/nope")).toEqual({ name: "settings", section: "appearance", row: "nope" });
-    expect(parseRoute("#/settings/chat/theme-editor")).toEqual({ name: "settings", section: "chat", row: "theme-editor" });
+    expect(parseRoute("#/settings/appearance/nope")).toEqual({ name: "settings", section: "general", row: "nope" });
+    expect(parseRoute("#/settings/chat/theme-editor")).toEqual({ name: "settings", section: "general", row: "theme-editor" });
     expect(routeHref({ name: "settings", section: "chat", sub: "theme-editor" })).toBe("#/settings/chat");
     for (const name of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
       expect(parseRoute(`#/settings/${name}`)).toEqual({ name: "settings", section: null, unknown: name });
       // A row key is data: it is never a property name on anything (Settings keeps its rows in a Map).
-      expect(parseRoute(`#/settings/appearance/${name}`)).toEqual(name === "constructor" ? { name: "settings", section: "appearance", row: name } : { name: "settings", section: "appearance" });
+      expect(parseRoute(`#/settings/appearance/${name}`)).toEqual(name === "constructor" ? { name: "settings", section: "general", row: name } : { name: "settings", section: "general" });
     }
     // The note is shown once; an address never carries it.
     expect(routeHref({ name: "settings", section: null, unknown: "voice" })).toBe("#/settings");
@@ -399,7 +399,7 @@ describe("closing Settings", () => {
     const length = window.history.length;
 
     navigate({ name: "settings", section: "chat" });
-    expect(parseRoute(window.location.hash)).toEqual({ name: "settings", section: "chat" });
+    expect(parseRoute(window.location.hash)).toEqual({ name: "settings", section: "general" });
     // A move inside Settings holds that same entry: Back out of Settings is the page, not the section before.
     navigate({ name: "settings", section: "appearance" });
     expect(window.history.length).toBe(length + 1);

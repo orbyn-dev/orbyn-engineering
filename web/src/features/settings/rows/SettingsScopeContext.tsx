@@ -4,20 +4,19 @@ import type { ProjectScopesQuery } from "../../../generated/ProjectScopesQuery";
 import type { ProjectScopeCatalog } from "../../../generated/ProjectScopeCatalog";
 import type { ProjectSettingsSelection } from "../../../generated/ProjectSettingsSelection";
 import { useAsync, toFailure } from "../../../lib/useAsync";
-import { navigate, useRoute, type SettingsSection } from "../../../product/state/route";
+import { navigate, useRoute, type AnySettingsSection, type SettingsSection } from "../../../product/state/route";
 
 // Device and global-only pages deliberately edit this client's/environment's defaults and ignore project selection.
-export const DEVICE_SETTINGS_SECTIONS: ReadonlySet<SettingsSection> = new Set([
-  "general", "account", "appearance", "keybindings",
-  "crew", "secrets", "maintenance",
+export const DEVICE_SETTINGS_SECTIONS: ReadonlySet<AnySettingsSection> = new Set([
+  "general", "appearance", "keybindings", "account", "crew", "safety", "secrets", "budgets", "maintenance",
 ]);
 
 /** Pages that show the scope line under the title (Applying settings for a project on a device). */
 export const SCOPE_LINE_SECTIONS: ReadonlySet<SettingsSection> = new Set([
-  "providers", "chat", "projects", "source-control",
+  "providers",
 ]);
 /** Pages that hold project-scoped keys; a row shows where its value comes from only when the service scopes its key per project. */
-export const INHERITANCE_SECTIONS: ReadonlySet<SettingsSection> = new Set(["providers", "chat", "projects", "source-control"]);
+export const INHERITANCE_SECTIONS: ReadonlySet<AnySettingsSection> = new Set(["providers", "chat", "projects", "source-control"]);
 
 export interface SettingsScopeContextValue {
   inheritance: boolean;
@@ -39,9 +38,9 @@ const DEVICE_SCOPE_CATALOG: ProjectScopeCatalog = {
 
 const SettingsScopeContext = createContext<SettingsScopeContextValue | null>(null);
 
-export function SettingsScopeProvider({ section, children }: { section: SettingsSection; children: ReactNode }) {
+export function SettingsScopeProvider({ section, forceActive = false, children }: { section: AnySettingsSection; forceActive?: boolean; children: ReactNode }) {
   const route = useRoute();
-  const active = !DEVICE_SETTINGS_SECTIONS.has(section);
+  const active = forceActive || !DEVICE_SETTINGS_SECTIONS.has(section);
   const selection = route.name !== "settings" ? undefined : route.machine !== undefined
     // This app has no remote axis. Preserve its URL, but make scoped writes unavailable.
     ? { kind: "project_group" as const, group_key: `unavailable:machine:${route.machine}` } : route.selection;

@@ -13,7 +13,6 @@ import { useUi, type PaletteStart } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { reopenWelcome, useWelcomeProgress } from "../../../product/state/welcomeSteps";
 import { ProjectBadge } from "../../../product/ui/badges";
-import { useAccountAvailable } from "../../account";
 import { NativeButton } from "../../../ui/native";
 import { AddProjectPalette } from "./AddProjectPalette";
 import { loadFrecency, rankEntries, recordUse, saveFrecency } from "./paletteRanking";
@@ -92,7 +91,6 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
 
   const { found: fileFound, retry: retrySearch } = useCheckoutSearch(start, query);
   const messages = useMessageSearch(query, !searchTitle[start] && !pickingProject);
-  const accountOn = useAccountAvailable();
   const crewPreview = useConnection((state) => state.crewPreview);
   const welcome = useWelcomeProgress();
   const { pulls, status: pullStatus, retry: retryPulls } = usePullSearch(query, !searchTitle[start] && !pickingProject);
@@ -183,13 +181,13 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
           ]
         : []),
       ...optional.crew,
-      ...SETTINGS_SECTIONS.filter((section) => (section !== "account" || accountOn) && (section !== "crew" || crewPreview)).map((section) => ({
+      ...SETTINGS_SECTIONS.map((section) => ({
         key: `settings:${section}`,
         group: "Settings",
-        label: section === "crew" ? "Settings · Crew" : title(section),
+        label: section === "crew" ? "Settings · Crew & Bots" : section === "secrets" ? "Settings · Vault" : section === "safety" ? "Settings · Permissions & Safety" : section === "budgets" ? "Settings · Usage & Budgets" : section === "maintenance" ? "Settings · System & Shortcuts" : title(section),
         ...(section === "crew" ? { meta: "Team defaults and per-project overrides" } : {}),
         // The group's own word finds these, so "sett" and "settings" list the Settings pages.
-        search: section === "crew" ? "settings preferences crew bots team" : "settings preferences",
+        search: section === "crew" ? "settings preferences crew bots team" : section === "secrets" ? "settings preferences vault secrets privacy" : section === "safety" ? "settings preferences permissions safety" : section === "budgets" ? "settings preferences usage budgets spend caps" : section === "maintenance" ? "settings preferences system shortcuts keybindings projects account about" : "settings preferences",
         icon: <Settings size={16} aria-hidden />,
         route: { name: "settings", section } as Route,
       })),
@@ -246,7 +244,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         }));
     const matching = needle ? [...all, ...inPulls].filter(found) : all;
     return [...rankEntries(matching, query, book, Date.now()).slice(0, 50), ...inMessages];
-  }, [chatIndex, focusAllowed, focused, privacyMode, query, picker, pickingProject, projects, allProjects, fileFound, start, messages, accountOn, crewPreview, pulls, book, plans.rows, canSearch]);
+  }, [chatIndex, focusAllowed, focused, privacyMode, query, picker, pickingProject, projects, allProjects, fileFound, start, messages, crewPreview, pulls, book, plans.rows, canSearch]);
 
   useLayoutEffect(() => {
     ref.current?.querySelector<HTMLElement>("#palette-list button[data-active]")?.scrollIntoView?.({ block: "nearest" });
