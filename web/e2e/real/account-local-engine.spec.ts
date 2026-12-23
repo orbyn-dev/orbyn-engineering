@@ -210,11 +210,12 @@ test("real browser sign-up, sign-in, device approval, sign-out and settings sync
     await expect(page2.locator(".ac-devs > li")).toHaveCount(2);
 
     // 3. Update a synced setting on device #1 and verify it syncs onto device #2's UI and API.
-    await page1.goto(`${service1.page}#/settings/chat`);
-    const streaming1 = page1.getByLabel("Show answers", { exact: true });
-    await expect(streaming1).toBeVisible({ timeout: 30_000 });
-    await streaming1.selectOption("turn");
-    await expect(streaming1).toHaveValue("turn");
+    await page1.goto(`${service1.page}#/settings/source-control?tab=worktrees`);
+    const prefix1 = page1.getByRole("textbox", { name: "Branch prefix", exact: true });
+    await expect(prefix1).toBeVisible({ timeout: 30_000 });
+    await prefix1.fill("sync-check");
+    await prefix1.blur();
+    await expect(prefix1).toHaveValue("sync-check");
 
     await service1!.api("POST", "/api/account/sync/now", {});
     await expect
@@ -234,16 +235,16 @@ test("real browser sign-up, sign-in, device approval, sign-out and settings sync
           const pref = await service2!.api<{ rows: Array<{ key: string; value: unknown }> }>(
             "POST",
             "/api/settings/preferences/query",
-            { scope: {}, keys: ["response_streaming_mode"] },
+            { scope: {}, keys: ["branch_name_prefix"] },
           );
-          return pref.rows.find((row) => row.key === "response_streaming_mode")?.value;
+          return pref.rows.find((row) => row.key === "branch_name_prefix")?.value;
         },
         { timeout: 30_000, intervals: [1000] },
       )
-      .toBe("turn");
+      .toBe("sync-check");
 
-    await page2.goto(`${service2.page}#/settings/chat`);
-    await expect(page2.getByLabel("Show answers", { exact: true })).toHaveValue("turn", {
+    await page2.goto(`${service2.page}#/settings/source-control?tab=worktrees`);
+    await expect(page2.getByRole("textbox", { name: "Branch prefix", exact: true })).toHaveValue("sync-check", {
       timeout: 30_000,
     });
 

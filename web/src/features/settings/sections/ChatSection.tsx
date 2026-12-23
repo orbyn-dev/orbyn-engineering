@@ -1,29 +1,42 @@
-import { settingsLabel } from "../settingsSearch";
+import type { PermissionMode } from "../../../api/types";
+import { ACCESS } from "../../../product/composer/access";
 import { useUi } from "../../../product/state/ui";
 import { NativeSelect } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
-import { SettingGroup, SettingRow } from "../rows/SettingRow";
+import { HistoryImport } from "../maintenance/HistoryImport";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { PreferenceGroups } from "../rows/PreferenceRows";
+import { SettingGroup, SettingRow } from "../rows/SettingRow";
+import { settingsLabel } from "../settingsSearch";
 import { Toggle } from "./parts";
 
 const MOD = typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘" : "Ctrl";
 
+const AFTER_DAYS: { value: number | null; label: string }[] = [
+  { value: null, label: "Never" },
+  { value: 1, label: "After 1 day" },
+  { value: 3, label: "After 3 days" },
+  { value: 7, label: "After 7 days" },
+  { value: 30, label: "After 30 days" },
+];
+
+const accessDescription = (mode: unknown) =>
+  typeof mode === "string" && mode in ACCESS
+    ? ACCESS[mode as PermissionMode].description
+    : "How much freedom agents get before asking you.";
+
 export function ChatSection() {
-  const math = useUi((state) => state.mathRendering);
   const wordWrap = useUi((state) => state.wordWrap);
   const chatWidth = useUi((state) => state.chatWidth);
-  const timestampFormat = useUi((state) => state.timestampFormat);
   const sendShortcut = useUi((state) => state.sendShortcut);
   const followUpBehavior = useUi((state) => state.followUpBehavior);
-  const persistent = useUi((state) => state.persistentComposerContext);
   const contextMeter = useUi((state) => state.contextMeter);
   const proactive = useUi((state) => state.proactivePanels);
-  const skillsInSlash = useUi((state) => state.skillsInSlashMenu);
   const setPrefs = useUi((state) => state.setPrefs);
+
   return (
     <>
-      <SettingGroup>
+      <SettingGroup title="Composer & reading (this device)">
         <SettingRow title={settingsLabel("chat-chat-width")} description="How wide messages stretch across the screen.">
           <Segmented
             label="Chat width"
@@ -48,9 +61,9 @@ export function ChatSection() {
             onChange={(next) => setPrefs({ sendShortcut: next as "enter" | "mod-enter-multiline" | "mod-enter" })}
           />
         </SettingRow>
-        <SettingRow title={settingsLabel("chat-while-a-turn-runs-enter")} description="Steer sends it into the turn that is running.">
+        <SettingRow title={settingsLabel("chat-enter-while-running")} description="Steer sends it into the turn that is running.">
           <NativeSelect
-            ariaLabel="While a turn runs, Enter"
+            ariaLabel="Enter while running"
             value={followUpBehavior}
             options={[
               { value: "queue", label: "Queues the message" },
@@ -59,61 +72,127 @@ export function ChatSection() {
             onChange={(next) => setPrefs({ followUpBehavior: next as "queue" | "steer" })}
           />
         </SettingRow>
+        <Toggle
+          title={settingsLabel("chat-word-wrap")}
+          description="Wrap long lines in code"
+          on={wordWrap}
+          set={(on) => setPrefs({ wordWrap: on })}
+        />
+        <Toggle
+          title={settingsLabel("chat-context-window-indicator")}
+          description="Shows how full the context is, as a circle in the composer."
+          on={contextMeter}
+          set={(on) => setPrefs({ contextMeter: on })}
+        />
       </SettingGroup>
-      <PreferenceGroups groups={[{ title: "", rows: [
-        { key: "response_streaming_mode", title: settingsLabel("chat-show-answers"),
-          description: "Stream replies paragraph by paragraph, or show once finished.",
-          options: [
-            { value: "paragraph", label: "By paragraph" },
-            { value: "turn", label: "When the turn ends" },
-          ] },
-        { key: "default_permission_mode", title: settingsLabel("chat-default-access-mode"),
-          description: "How much freedom agents get before asking you.",
-          options: [
-            { value: "supervised", label: "Supervised" },
-            { value: "auto_edits", label: "Auto-accept edits" },
-            { value: "auto", label: "Auto" },
-            { value: "full_access", label: "Full access" },
-          ] },
-      ] }]} />
-      <AdvancedGroup id="chat-more" label="More chat">
-        <SettingGroup>
-          <Toggle title={settingsLabel("chat-math-rendering")} on={math} set={(on) => setPrefs({ mathRendering: on })} />
-          <SettingRow title={settingsLabel("chat-timestamp-format")}>
-            <Segmented
-              label="Timestamp format"
-              value={timestampFormat}
-              options={[
-                { value: "locale", label: "System default" },
-                { value: "12-hour", label: "12-hour" },
-                { value: "24-hour", label: "24-hour" },
-              ]}
-              onChange={(next) => setPrefs({ timestampFormat: next })}
-            />
-          </SettingRow>
-          <Toggle title={settingsLabel("chat-word-wrap")} description="Wrap long lines in code" on={wordWrap} set={(on) => setPrefs({ wordWrap: on })} />
-          <Toggle title={settingsLabel("chat-keep-checkout-and-branch-visible")} description="In the composer’s context line" on={persistent} set={(on) => setPrefs({ persistentComposerContext: on })} />
-          <Toggle title={settingsLabel("chat-context-window-indicator")} description="Shows how full the context is, as a circle in the composer." on={contextMeter} set={(on) => setPrefs({ contextMeter: on })} />
-          <Toggle title={settingsLabel("chat-show-skills-in-the-slash-menu")} description="List installed skills when you type / in chat." on={skillsInSlash} set={(on) => setPrefs({ skillsInSlashMenu: on })} />
-          <Toggle title={settingsLabel("chat-open-changes-after-large-turns")} description="Opens the Changes panel by itself" on={proactive} set={(on) => setPrefs({ proactivePanels: on })} />
-        </SettingGroup>
-        <PreferenceGroups groups={[{ title: "", rows: [
-          { key: "warm_next_turn", title: settingsLabel("chat-warm-next-turn"),
-            description: "Start the next Claude process early after a turn finishes. A process you never use still runs Claude’s launch hooks and MCP servers." },
-        ] }]} />
-      </AdvancedGroup>
-      <p className="set-grp">Idle threads and limits</p>
+
       <PreferenceGroups
         groups={[
           {
-            title: "",
+            title: "New threads & access",
             rows: [
-              { key: "snooze_limited_threads", title: settingsLabel("chat-snooze-until-limits-reset") },
-              { key: "auto_resume_limited_threads", title: settingsLabel("chat-resume-after-usage-limits") },
+              {
+                key: "default_permission_mode",
+                title: settingsLabel("chat-default-access-mode"),
+                describe: (valueOf) => accessDescription(valueOf("default_permission_mode")),
+                options: [
+                  { value: "supervised", label: "Supervised" },
+                  { value: "auto_edits", label: "Auto-accept edits" },
+                  { value: "auto", label: "Auto" },
+                  { value: "full_access", label: "Full access" },
+                ],
+              },
+              {
+                key: "default_thread_env_mode",
+                title: settingsLabel("chat-new-threads-start-in"),
+                description: "Work in your current folder, or in an isolated copy (worktree).",
+                options: [
+                  { value: "local", label: "Current checkout" },
+                  { value: "worktree", label: "A new worktree" },
+                ],
+              },
+            ],
+          },
+          {
+            title: "Thread lifecycle",
+            rows: [
+              {
+                key: "auto_thread_titles",
+                title: settingsLabel("chat-name-new-threads"),
+                description: "From the first message",
+              },
+              {
+                key: "project_title_instructions",
+                title: "Title instructions",
+                description: "How a thread’s name is written",
+                multiline: true,
+                showWhen: (valueOf) => valueOf("auto_thread_titles") !== false,
+              },
+              {
+                key: "auto_settle_after_days",
+                title: settingsLabel("chat-settle-idle-threads"),
+                description: "Move a thread out of the way after it has been idle",
+                options: AFTER_DAYS.map((entry) => ({
+                  value: entry.value === null ? "" : String(entry.value),
+                  label: entry.label,
+                })),
+                parse: (value) => (value === "" ? null : Number(value)),
+              },
+              {
+                key: "auto_settle_on_merge",
+                title: settingsLabel("chat-settle-on-merge"),
+                description: "When its pull request merges",
+              },
+              {
+                key: "auto_settle_keep_pull_requests",
+                title: settingsLabel("chat-keep-pull-requests"),
+                description: "Never settle a thread whose pull request is still open",
+                disabledWhen: (rowOf) => {
+                  const settle = rowOf("auto_settle_after_days");
+                  return Boolean(settle && (!settle.mixed ? settle.value == null : settle.members.every((member) => member.view.value == null)));
+                },
+              },
+              {
+                key: "snooze_limited_threads",
+                title: settingsLabel("chat-snooze-until-limits-reset"),
+                description: "Hide a thread from active lists until its provider usage limit resets.",
+              },
+              {
+                key: "auto_resume_limited_threads",
+                title: settingsLabel("chat-resume-after-usage-limits"),
+                description: "Continue a paused thread automatically once its provider usage limit resets.",
+              },
             ],
           },
         ]}
       />
+
+      <AdvancedGroup id="chat-advanced" label="Advanced">
+        <SettingGroup>
+          <Toggle
+            title={settingsLabel("chat-open-changes-after-large-turns")}
+            description="Opens the Changes panel by itself"
+            note="This device"
+            on={proactive}
+            set={(on) => setPrefs({ proactivePanels: on })}
+          />
+        </SettingGroup>
+        <PreferenceGroups
+          groups={[
+            {
+              title: "",
+              rows: [
+                {
+                  key: "context_recovery_host_trigger",
+                  title: settingsLabel("chat-recover-context"),
+                  description: "Compact a finished thread automatically when the host finds its context nearly full",
+                },
+              ],
+            },
+          ]}
+        />
+        <HistoryImport inSettings />
+      </AdvancedGroup>
     </>
   );
 }

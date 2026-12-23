@@ -20,7 +20,7 @@ describe("a deep link to a row (pb-k55-row-anchor)", () => {
     expect(row.id).toBe("chat-word-wrap");
     expect(row).toHaveFocus();
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "center" });
-    expect(screen.getByRole("link", { name: "Chat" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Chat & Threads" })).toHaveAttribute("aria-current", "page");
   });
 
   it("keeps the ring with no timer, and takes it away on the next click", async () => {
@@ -63,7 +63,7 @@ describe("a deep link to a row (pb-k55-row-anchor)", () => {
         await Promise.resolve();
       });
       expect(ringed()).toBeNull();
-      expect(screen.getByText("This setting is unavailable. Showing Chat instead.")).toBeVisible();
+      expect(screen.getByText("This setting is unavailable. Showing Chat & Threads instead.")).toBeVisible();
       unmount();
     }
   });
@@ -86,7 +86,13 @@ describe("a deep link to a row (pb-k55-row-anchor)", () => {
     first.unmount();
 
     window.location.hash = "#/settings/labs/context-window-indicator";
-    render(<SettingsPage section="chat" row="context-window-indicator" onClose={() => undefined} />);
+    const second = render(<SettingsPage section="chat" row="context-window-indicator" onClose={() => undefined} />);
     await waitFor(() => expect(window.location.hash).toBe("#/settings/chat/context-window-indicator"));
+    second.unmount();
+
+    window.location.hash = "#/settings/threads/recover-context";
+    render(<SettingsPage section="chat" row="recover-context" onClose={() => undefined} />);
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/chat/recover-context"));
+    await waitFor(() => expect(ringed()?.id).toBe("chat-recover-context"));
   });
 });

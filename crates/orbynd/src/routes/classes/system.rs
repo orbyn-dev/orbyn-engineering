@@ -38,6 +38,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/diagnostics/storage-hygiene/prune",
+        "prunes old tool-call payloads from the local database behind local_only",
+    ),
+    (
+        "POST",
         "/api/keybindings/reset",
         "the person resets one of their own keybindings to its built-in default",
     ),

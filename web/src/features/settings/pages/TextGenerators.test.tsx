@@ -12,7 +12,7 @@ const KEY = "text_generation_models";
 /** The checkout the project-scoped tests read and write: the mock service's first project. */
 const PROJECT = "p-app";
 const PROJECT_GROUP = `mock:${PROJECT}`;
-const PROJECT_HASH = `#/settings/threads?project=${PROJECT_GROUP}&checkout=${PROJECT}`;
+const PROJECT_HASH = `#/settings/chat?project=${PROJECT_GROUP}&checkout=${PROJECT}`;
 
 let mock: MockApi;
 const rowOf = (title: string) =>
@@ -177,7 +177,7 @@ describe("Settings › Threads › Text generators", () => {
   it("draws the empty line and opens Providers", async () => {
     const user = userEvent.setup();
     mock.handle("PUT", "/api/preferences", { values: { disabled_engines: ["claude", "codex", "opencode", "cursor"] } });
-    window.location.hash = "#/settings/threads";
+    window.location.hash = "#/settings/chat";
     render(<TextGenerators />);
     expect(await screen.findByText("No engine is on for this project")).toBeVisible();
     expect(screen.getByText("Titles and commit text need one. Turn an engine on in Providers.")).toBeVisible();
@@ -199,7 +199,7 @@ describe("Settings › Threads › Text generators", () => {
     store({ claude: "haiku-5-5", ghost: "global-ghost" });
     store({ codex: "gpt-5.2-codex-max", ghost: "own-ghost" }, PROJECT);
     window.location.hash = PROJECT_HASH;
-    render(<SettingsScopeProvider section="threads"><TextGenerators /></SettingsScopeProvider>);
+    render(<SettingsScopeProvider section="chat"><TextGenerators /></SettingsScopeProvider>);
 
     await findRowTitle("Codex");
     const codexRow = rowOf("Codex");
@@ -221,7 +221,7 @@ describe("Settings › Threads › Text generators", () => {
     store({ claude: "haiku-5-5", ghost: "global-ghost" });
     store({ codex: "gpt-5.2-codex-max", ghost: "own-ghost" }, PROJECT);
     window.location.hash = PROJECT_HASH;
-    render(<SettingsScopeProvider section="threads"><TextGenerators /></SettingsScopeProvider>);
+    render(<SettingsScopeProvider section="chat"><TextGenerators /></SettingsScopeProvider>);
 
     await findRowTitle("Codex");
     const codexRow = rowOf("Codex");
@@ -238,7 +238,7 @@ describe("Settings › Threads › Text generators", () => {
     store({ claude: "haiku-5-5" });
     store({ codex: "gpt-5.2-codex-max" }, PROJECT);
     window.location.hash = PROJECT_HASH;
-    render(<SettingsScopeProvider section="threads"><TextGenerators /></SettingsScopeProvider>);
+    render(<SettingsScopeProvider section="chat"><TextGenerators /></SettingsScopeProvider>);
 
     await findRowTitle("Codex");
     expect(within(rowOf("Codex")).getByLabelText("Set for this project")).toBeVisible();
