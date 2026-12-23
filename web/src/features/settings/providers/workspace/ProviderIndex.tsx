@@ -121,16 +121,16 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
     </span>
   );
   return (
-    <tr>
-      <th scope="row" className="pw-row-provider">{rowButton}</th>
-      <td data-label="Runtime">{runtimeCell(engine, record)}</td>
-      <td data-label="Readiness">
+    <tr role="row">
+      <th scope="row" role="rowheader" className="pw-row-provider">{rowButton}</th>
+      <td role="cell" data-label="Runtime">{runtimeCell(engine, record)}</td>
+      <td role="cell" data-label="Readiness">
         <TonePill tone={status.tone} label={status.label} />
         {limited && record ? <small className="pw-cell-note">Limited support</small> : null}
       </td>
-      <td data-label="Account">{account.map((line, index) => <span key={index} className="pw-account-line" title={line}>{line}</span>)}</td>
-      <td data-label="Default model"><b>{model.main}</b><small>{model.small}</small></td>
-      <td data-label="In use">
+      <td role="cell" data-label="Account">{account.map((line, index) => <span key={index} className="pw-account-line" title={line}>{line}</span>)}</td>
+      <td role="cell" data-label="Default model"><b>{model.main}</b><small>{model.small}</small></td>
+      <td role="cell" data-label="In use">
         {engine ? (
           <ToggleSwitch
             checked={!inUse.off.includes(engine.id)}
@@ -404,36 +404,36 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
       {offline ? <p className="pw-muted">Showing the last known readiness and model lists while offline.</p> : null}
       <SetupCards engines={engines} epoch={epoch} onOpen={onOpen} onRecheckProvider={onRecheckProvider} />
       <div className="pw-table-wrap">
-        <table className="pw-table" aria-label="Providers">
-          <thead>
-            <tr>
-              <th scope="col">Provider</th>
-              <th scope="col">Runtime</th>
-              <th scope="col">Readiness</th>
-              <th scope="col">Account</th>
-              <th scope="col">Default model</th>
-              <th scope="col">In use</th>
+        <table className="pw-table" role="table" aria-label="Providers">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th scope="col" role="columnheader">Provider</th>
+              <th scope="col" role="columnheader">Runtime</th>
+              <th scope="col" role="columnheader">Readiness</th>
+              <th scope="col" role="columnheader">Account</th>
+              <th scope="col" role="columnheader">Default model</th>
+              <th scope="col" role="columnheader">In use</th>
             </tr>
           </thead>
-          <tbody>{priorityCustom}</tbody>
+          <tbody role="rowgroup">{priorityCustom}</tbody>
         </table>
       </div>
       {otherRows.length > 0 ? (
         <>
           <h3 className="pw-h">Other providers on this computer</h3>
           <div className="pw-table-wrap">
-            <table className="pw-table" aria-label="Other providers">
-              <thead>
-                <tr>
-                  <th scope="col">Provider</th>
-                  <th scope="col">Runtime</th>
-                  <th scope="col">Readiness</th>
-                  <th scope="col">Account</th>
-                  <th scope="col">Default model</th>
-                  <th scope="col">In use</th>
+            <table className="pw-table" role="table" aria-label="Other providers">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">Provider</th>
+                  <th scope="col" role="columnheader">Runtime</th>
+                  <th scope="col" role="columnheader">Readiness</th>
+                  <th scope="col" role="columnheader">Account</th>
+                  <th scope="col" role="columnheader">Default model</th>
+                  <th scope="col" role="columnheader">In use</th>
                 </tr>
               </thead>
-              <tbody>{otherRows}</tbody>
+              <tbody role="rowgroup">{otherRows}</tbody>
             </table>
           </div>
         </>

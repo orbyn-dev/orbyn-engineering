@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { readKeybindings, resetKeybinding, saveKeybinding } from "../api";
 import { inDesktopApp } from "../api";
 import type { KeybindingViewRule } from "../../../generated/KeybindingViewRule";
+import type { KeybindingsView } from "../../../generated/KeybindingsView";
 import { commandLabel, whenClause, whenPhrase } from "./commandLabels";
 import { formatShortcut, runHandlers, shortcutForEvent } from "../../../product/shell/shortcuts";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -69,6 +70,7 @@ export function KeybindingsSection() {
   // The service stops listing a removed built-in key, so the page keeps the rows it unbound itself, where they were, until the page is left.
   const [unbound, setUnbound] = useState<{ rule: KeybindingViewRule; at: number }[]>([]);
   const menuIsUnbound = menu ? unbound.some((one) => sameRow(one.rule, menu.rule)) : false;
+  const menuHasDefault = menu ? ((menu.rule.default_keys?.length ?? 0) > 0 || !isCustom(menu.rule)) : false;
   const menuDefaultKey = menu ? (menu.rule.default_keys?.[0] || (!isCustom(menu.rule) ? menu.rule.key : undefined)) : undefined;
   const menuReset = menuIsUnbound ? menuDefaultKey : menu && isCustom(menu.rule) ? menu.rule.default_keys?.[0] || undefined : undefined;
 
@@ -96,20 +98,23 @@ export function KeybindingsSection() {
   };
 
   /** Unbinds a shortcut (built-in or custom). The service stops listing a removed rule, so the Undo on the toast is the way back; no confirm. */
-  const removeShortcut = (rule: KeybindingViewRule) => {
+  const removeShortcut = async (rule: KeybindingViewRule) => {
     const label = commandLabel(rule.command);
     const at = view.data?.rules.findIndex((one) => sameRow(one, rule)) ?? -1;
-    // When removing a custom override of a built-in shortcut, suppress the built-in default too so it doesn't reappear.
-    const key = isCustom(rule) && rule.default_keys?.[0] ? rule.default_keys[0] : rule.key;
-    saveKeybinding({ key, command: rule.command, when: rule.when, remove: true }).then(
-      (next) => {
-        view.setData(next);
-        runHandlers("keybindings.reload");
-        setUnbound((now) => [...now.filter((one) => !sameRow(one.rule, rule)), { rule, at: Math.max(at, 0) }]);
-        pushToast(`Removed the shortcut for ${label}`, undefined, { label: "Undo", run: () => putBack(rule) });
-      },
-      (failure: unknown) => setError(toFailure(failure).message),
-    );
+    // When removing a custom override of a built-in shortcut, suppress every built-in default key so none reappear.
+    const keys = isCustom(rule) && rule.default_keys?.length ? rule.default_keys : [rule.key];
+    try {
+      let next: KeybindingsView | null = null;
+      for (const key of keys) {
+        next = await saveKeybinding({ key, command: rule.command, when: rule.when, remove: true });
+      }
+      if (next) view.setData(next);
+      runHandlers("keybindings.reload");
+      setUnbound((now) => [...now.filter((one) => !sameRow(one.rule, rule)), { rule, at: Math.max(at, 0) }]);
+      pushToast(`Removed the shortcut for ${label}`, undefined, { label: "Undo", run: () => putBack(rule) });
+    } catch (failure: unknown) {
+      setError(toFailure(failure).message);
+    }
   };
 
   /** Saves a built-in key back; the service's own reset keeps a removed default removed, so this is the way back. */
@@ -236,11 +241,11 @@ export function KeybindingsSection() {
                 onSelect: () => void navigator.clipboard?.writeText(menu.rule.command).then(() => pushToast(`Copied ${menu.rule.command}`)),
               }, ...(menuIsUnbound ? [] : [{
                 label: "Remove shortcut",
-                onSelect: () => removeShortcut(menu.rule),
+                onSelect: () => void removeShortcut(menu.rule),
               }]), {
                 label: "Reset to default",
                 disabled: menuReset === undefined,
-                title: menuReset === undefined ? "Already the default" : undefined,
+                title: menuReset === undefined ? (menuHasDefault ? "Already the default" : "No built-in default") : undefined,
                 shortcut: menuReset === undefined ? undefined : formatShortcut(menuReset),
                 onSelect: () => {
                   if (menuReset === undefined) return;

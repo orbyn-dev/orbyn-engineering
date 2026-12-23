@@ -228,3 +228,40 @@ it("does not fetch /api/settings/project-scopes on device-only pages while proje
     unmount();
   }
 });
+
+it("fetches /api/settings/project-scopes only after transitioning a mounted provider from general to threads and stops again on return", async () => {
+  const projectScopesCalls = () => vi.mocked(fetch).mock.calls
+    .filter(([url]) => String(url) === "/api/settings/project-scopes");
+
+  vi.mocked(fetch).mockClear();
+  window.location.hash = "#/settings/general";
+  const { rerender } = render(
+    <SettingsScopeProvider section="general">
+      <GlobalProbe />
+    </SettingsScopeProvider>,
+  );
+  expect(screen.getByTestId("global-active")).toHaveTextContent("false");
+  expect(screen.getByTestId("global-kind")).toHaveTextContent("all_projects");
+  expect(projectScopesCalls()).toHaveLength(0);
+
+  window.location.hash = "#/settings/threads";
+  rerender(
+    <SettingsScopeProvider section="threads">
+      <GlobalProbe />
+    </SettingsScopeProvider>,
+  );
+  await waitFor(() => expect(projectScopesCalls()).toHaveLength(1));
+  await waitFor(() => expect(screen.getByTestId("global-kind")).toHaveTextContent("all_projects"));
+  expect(screen.getByTestId("global-active")).toHaveTextContent("true");
+
+  vi.mocked(fetch).mockClear();
+  window.location.hash = "#/settings/general";
+  rerender(
+    <SettingsScopeProvider section="general">
+      <GlobalProbe />
+    </SettingsScopeProvider>,
+  );
+  expect(screen.getByTestId("global-active")).toHaveTextContent("false");
+  expect(screen.getByTestId("global-kind")).toHaveTextContent("all_projects");
+  expect(projectScopesCalls()).toHaveLength(0);
+});

@@ -221,7 +221,7 @@ it("leaves Reset to default off for the person's own rule with no built-in defau
   const menu = await openMenu("Stash the draft");
   const reset = within(menu).getByRole("menuitem", { name: /Reset to default/ });
   expect(reset).toBeDisabled();
-  expect(reset).toHaveAttribute("title", "Already the default");
+  expect(reset).toHaveAttribute("title", "No built-in default");
   expect(reset.querySelector(".menu-shortcut")).toBeNull();
 });
 
@@ -439,13 +439,32 @@ it("removes a user-added custom rule with no built-in default directly and resto
   expect(within(row).queryByText(/^Default:/)).toBeNull();
 
   const menu = await openMenu("Stash the draft");
-  expect(within(menu).getByRole("menuitem", { name: /Reset to default/ })).toBeDisabled();
+  const reset = within(menu).getByRole("menuitem", { name: /Reset to default/ });
+  expect(reset).toBeDisabled();
+  expect(reset).toHaveAttribute("title", "No built-in default");
   await closeMenu(menu);
 
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
   await waitFor(() => expect(keybindingSaves().at(-1)).toEqual({
     key: "mod+shift+s", command: "composer.stash", when: "!terminalFocus", remove: false,
   }));
+});
+
+it("suppresses every built-in default key when removing a custom override of a multi-default command", async () => {
+  mock.setKeybindings({
+    path: "keys.json", issues: [], conflicts: [],
+    rules: [viewRule("mod+shift+enter", "composer.sendBackground", {
+      when: "composerFocus && draftRoute", custom: true, default_keys: ["mod+enter", "mod+alt+enter"],
+    })],
+  });
+  render(<><KeybindingsSection /><Toasts /></>);
+  fireEvent.click(within(await openMenu("Send in the background")).getByRole("menuitem", { name: "Remove shortcut" }));
+
+  await waitFor(() => expect(keybindingSaves()).toEqual([
+    { key: "mod+enter", command: "composer.sendBackground", when: "composerFocus && draftRoute", remove: true },
+    { key: "mod+alt+enter", command: "composer.sendBackground", when: "composerFocus && draftRoute", remove: true },
+  ]));
+  expect(await screen.findByText("Not set")).toBeVisible();
 });
 
 it("removes a built-in key with one save, no confirm, and a toast with Undo", async () => {

@@ -358,22 +358,22 @@ impl Core {
         let same_key = |known: &KeybindingRule| {
             crate::account::settings_record::normalize_key(&known.key) == key
         };
+        let replaces_existing = |known: &KeybindingRule| {
+            (known.command == rule.command
+                && known.when == rule.when
+                && !(rule.remove && known.remove))
+                || (same_key(known) && known.command == rule.command)
+        };
         let displaced: Vec<KeybindingRule> = own
             .iter()
-            .filter(|known| {
-                (known.command == rule.command && known.when == rule.when)
-                    || (same_key(known) && known.command == rule.command)
-            })
+            .filter(|known| replaces_existing(known))
             .filter(|known| !(same_key(known) && known.when == rule.when))
             .map(|known| KeybindingRule {
                 remove: true,
                 ..known.clone()
             })
             .collect();
-        own.retain(|known| {
-            !(known.command == rule.command && known.when == rule.when)
-                && !(same_key(known) && known.command == rule.command)
-        });
+        own.retain(|known| !replaces_existing(known));
         own.push(rule.clone());
         write_rules(&path, &own)?;
         // Queued for sync when the account is on; the file is already saved, so a
@@ -862,5 +862,28 @@ mod tests {
         assert_eq!(conflicts(&merged_rules(&blank))[0].commands, ["one", "two"]);
         let same = [rule("a", "one", None), rule("a", "two", None)];
         assert_eq!(conflicts(&same)[0].commands, ["one", "two"]);
+    }
+
+    #[test]
+    fn removing_all_default_keys_of_a_multi_default_command_keeps_every_removal_marker() {
+        let (_dir, core) = core_with_account();
+        let when = Some("composerFocus && draftRoute");
+        core.save_keybinding(&rule("mod+shift+enter", "composer.sendBackground", when))
+            .unwrap();
+        for key in ["mod+enter", "mod+alt+enter"] {
+            core.save_keybinding(&KeybindingRule {
+                remove: true,
+                ..rule(key, "composer.sendBackground", when)
+            })
+            .unwrap();
+        }
+        let view = core.keybindings();
+        assert!(
+            !view
+                .rules
+                .iter()
+                .any(|r| r.command == "composer.sendBackground" && r.when.as_deref() == when),
+            "expected all defaults for composer.sendBackground to be unbound"
+        );
     }
 }
