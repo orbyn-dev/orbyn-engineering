@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    AgUiEvent, BotQueueItem, BotSessionState, CrewBotConfig, CrewBotRole, DelegationOrigin,
-    ProjectCrewProfile,
+    AgUiEvent, BotSessionState, CrewBotConfig, CrewBotRole, DelegationOrigin, ProjectCrewProfile,
 };
 use serde_json::json;
 
@@ -11,19 +10,6 @@ use crate::app::Core;
 use crate::crew::channel_wake::BotWakeOutcome;
 use crate::crew::guard::redact;
 use crate::util::new_id;
-
-pub(super) struct TurnBudgetPause<'a> {
-    pub(super) thread_id: &'a str,
-    pub(super) project_id: &'a str,
-    pub(super) bot_id: &'a str,
-    pub(super) bot_cfg: &'a CrewBotConfig,
-    pub(super) item: &'a BotQueueItem,
-    pub(super) caller_thread_id: Option<&'a str>,
-    pub(super) worktree_path: Option<&'a str>,
-    pub(super) turn_budget: u32,
-    pub(super) execution_policy: orbyn_contracts::CrewExecutionPolicy,
-    pub(super) turns_used: u32,
-}
 
 impl Core {
     /// Resolves which thread receives a settled bot's outcome event/message and auto-wake note:
@@ -91,86 +77,6 @@ impl Core {
             let bot_cfg = profile.roster.iter().find(|b| b.id == bot_id);
             self.fail_acquiring(&thread_id, project_id, &bot_id, &task_id, bot_cfg, &reason);
         }
-    }
-
-    pub(super) fn pause_turn_budget_exceeded(self: &Arc<Self>, pause: TurnBudgetPause<'_>) {
-        let TurnBudgetPause {
-            thread_id,
-            project_id,
-            bot_id,
-            bot_cfg,
-            item,
-            caller_thread_id,
-            worktree_path,
-            turn_budget,
-            execution_policy,
-            turns_used,
-        } = pause;
-        {
-            let mut reg = self
-                .crew
-                .channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.retain_last_launch_turns(
-                &item.task_id,
-                crate::crew::channel_runner::LastLaunchTurns {
-                    execution_policy,
-                    turn_budget,
-                    turns_used,
-                    turn_budget_hit: true,
-                },
-            );
-        }
-        let budget_msg = format!(
-            "Turn budget ({turn_budget}) reached for task '{}'. Open {}'s conversation and choose Continue to grant another turn window and resume.",
-            item.task_id, bot_cfg.name
-        );
-        let _ = self.crew.channels.pause_bot_task(
-            thread_id,
-            bot_id,
-            &item.task_id,
-            "Stopped · turn budget".to_owned(),
-            None,
-            Some(budget_msg.clone()),
-        );
-        self.sync_session_plan_step_status(
-            thread_id,
-            &item.task_id,
-            bot_id,
-            "cancelled",
-            None,
-            false,
-        );
-        let outcome_target =
-            self.resolve_bot_outcome_target(thread_id, &item.origin, caller_thread_id);
-        self.post_bot_outcome_to_parent(
-            &outcome_target,
-            bot_id,
-            &bot_cfg.name,
-            bot_cfg.role,
-            &item.task_id,
-            None,
-            worktree_path,
-            "Stopped",
-            None,
-            Some(&budget_msg),
-            None,
-            item.batch_run_id.as_deref(),
-        );
-        self.record_cos_wake_outcome(
-            &outcome_target,
-            project_id,
-            BotWakeOutcome {
-                review_notice: None,
-                bot_id: bot_id.to_owned(),
-                bot_name: bot_cfg.name.clone(),
-                task_id: item.task_id.clone(),
-                status: "Stopped".to_owned(),
-                summary: None,
-                error: Some(budget_msg),
-            },
-        );
     }
 
     pub(super) fn fail_acquiring(

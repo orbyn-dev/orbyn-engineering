@@ -146,7 +146,6 @@ pub(super) async fn channel_fixture(origin: DelegationOrigin, mode: &str) -> Cha
                 turn_budget: 20,
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }

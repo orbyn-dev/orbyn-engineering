@@ -222,7 +222,6 @@ impl Core {
             turn_budget: profile.turn_budget,
             turns_used,
             step_count: 0,
-            turn_budget_hit: false,
         };
 
         let reusable_child =

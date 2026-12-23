@@ -1,4 +1,4 @@
-use orbyn_contracts::{AgUiEvent, CrewExecutionMode, FlowSubagents, ThreadUsage};
+use orbyn_contracts::{AgUiEvent, FlowSubagents, ThreadUsage};
 use serde_json::Value;
 
 use super::ChannelRunRegistry;
@@ -171,10 +171,8 @@ impl Core {
         crate::crew::stall::note_event(self, child_thread_id, event);
     }
 
-    /// Mirrors context usage percentage from a channel bot's child run onto its parent thread,
-    /// and enforces the per-task `turn_budget` (`TurnBudgetHit`) across engine steps under a
-    /// finite launch policy. A continuous launch still counts steps and mirrors context, but
-    /// never hits or cancels for the window.
+    /// Mirrors context usage percentage from a channel bot's child run onto its parent thread
+    /// and counts non-compaction engine steps under continuous execution.
     pub(crate) fn crew_channel_observe_usage(
         &self,
         child_thread_id: &str,
@@ -185,7 +183,7 @@ impl Core {
                 || u.raw.get("used").is_some()
                 || u.raw.pointer("/last/totalTokens").is_some()
         });
-        let (parent_thread_id, bot_id, hit_budget) = {
+        let (parent_thread_id, bot_id) = {
             let mut reg = self
                 .crew
                 .channel_runs
@@ -194,22 +192,10 @@ impl Core {
             let Some(entry) = reg.active_by_child.get_mut(child_thread_id) else {
                 return;
             };
-            let mut hit = false;
             if usage.is_some() && !is_post_compaction {
                 entry.step_count = entry.step_count.saturating_add(1);
-                let effective_turns = entry
-                    .turns_used
-                    .saturating_add(entry.step_count.saturating_sub(1));
-                if entry.execution_policy.mode == CrewExecutionMode::Finite
-                    && entry.turn_budget > 0
-                    && effective_turns > entry.turn_budget
-                    && !entry.turn_budget_hit
-                {
-                    entry.turn_budget_hit = true;
-                    hit = true;
-                }
             }
-            (entry.parent_thread_id.clone(), entry.bot_id.clone(), hit)
+            (entry.parent_thread_id.clone(), entry.bot_id.clone())
         };
         let percent = usage.and_then(|u| match (u.total_tokens, u.context_window) {
             (Some(total), Some(window)) if window > 0 => {
@@ -221,12 +207,6 @@ impl Core {
         self.crew
             .channels
             .record_bot_context_percent(&parent_thread_id, &bot_id, percent);
-        if hit_budget
-            && let Ok(child) = self.store.thread(child_thread_id)
-            && let Some(active_run) = child.active_run
-        {
-            let _ = self.runs.cancel(&active_run.id);
-        }
     }
 
     /// Mirrors approval wait/resume transitions from a channel bot's child run onto its parent

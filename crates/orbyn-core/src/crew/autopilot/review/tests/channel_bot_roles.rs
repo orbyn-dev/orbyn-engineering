@@ -132,7 +132,6 @@ async fn channel_bot_autopilot_enforces_sensitive_whole_worktree_readonly_roles_
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
         reg.active_by_child.insert(
@@ -161,7 +160,6 @@ async fn channel_bot_autopilot_enforces_sensitive_whole_worktree_readonly_roles_
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
         // Persistent-only Researcher (not currently in active_by_child) still resolves its role.
@@ -354,7 +352,6 @@ async fn goal_check_tester_denies_n3_curl_and_allows_sem_read_tools() {
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
         reg.goal_proofs.insert(
@@ -385,7 +382,6 @@ async fn goal_check_tester_denies_n3_curl_and_allows_sem_read_tools() {
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }

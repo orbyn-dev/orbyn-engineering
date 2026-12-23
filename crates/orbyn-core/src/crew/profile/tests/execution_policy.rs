@@ -1,4 +1,4 @@
-//! Explicit execution policy: versioned finite/continuous choice, legacy reads and saves.
+//! Continuous-only execution policy: legacy reads, unknown versions, and wake ceiling preservation.
 
 use std::sync::Arc;
 
@@ -95,7 +95,6 @@ fn stored_json(store: &Store, project_id: &str) -> String {
         .unwrap()
 }
 
-const FINITE_JSON: &str = r#""execution_policy":{"version":1,"mode":"finite"}"#;
 const CONTINUOUS_JSON: &str = r#""execution_policy":{"version":1,"mode":"continuous"}"#;
 
 #[test]
@@ -125,11 +124,10 @@ fn new_probe_pins_explicit_continuous_version_one() {
     );
     let raw = stored_json(&store, &project_id);
     assert_eq!(raw.matches(CONTINUOUS_JSON).count(), 1, "{raw}");
-    assert!(!raw.contains(FINITE_JSON), "{raw}");
 }
 
 #[test]
-fn legacy_profile_reads_finite_without_rewriting_and_first_save_pins_finite() {
+fn legacy_profile_reads_continuous_without_rewriting_and_first_save_pins_continuous() {
     let dir = TempDir::new();
     let (store, project_id) = open_project(&dir);
     let crew_store = ProjectCrewStore::new(store.clone());
@@ -138,48 +136,77 @@ fn legacy_profile_reads_finite_without_rewriting_and_first_save_pins_finite() {
     store.save_project_crew_profile(&legacy, "test").unwrap();
     assert!(!stored_json(&store, &project_id).contains("execution_policy"));
 
-    // Reading preserves raw None for saved policy while resolving effective finite v1 without rewriting stored JSON.
+    // Reading preserves raw None for saved policy while resolving effective continuous v1.
     let read = crew_store.profile(&project_id).unwrap();
     assert_eq!(read.execution_policy, None);
     assert_eq!(read.policy_read().saved_policy, None);
     assert_eq!(
         read.effective_execution_policy().mode,
-        CrewExecutionMode::Finite
+        CrewExecutionMode::Continuous
     );
     assert_eq!(read.turn_budget, 20);
     assert!(!stored_json(&store, &project_id).contains("execution_policy"));
 
-    // An old-client save that omits the field pins finite v1 and keeps the saved window.
+    // An old-client save that omits the field pins continuous v1.
     let mut save = read;
     save.state = ProjectCrewProfileState::Ready;
     save.execution_policy = None;
     let saved = crew_store
         .save_profile(&project_id, save, None, "person")
         .unwrap();
-    assert_eq!(saved.execution_policy, Some(CrewExecutionPolicy::default()));
+    assert_eq!(saved.execution_policy, Some(continuous()));
     assert_eq!(saved.turn_budget, 20);
     let raw = stored_json(&store, &project_id);
-    assert_eq!(raw.matches(FINITE_JSON).count(), 1, "{raw}");
+    assert_eq!(raw.matches(CONTINUOUS_JSON).count(), 1, "{raw}");
 }
 
 #[test]
-fn legacy_twenty_turn_window_reads_finite() {
+fn legacy_stored_finite_json_loads_cleanly_as_continuous() {
     let dir = TempDir::new();
     let (store, project_id) = open_project(&dir);
     let crew_store = ProjectCrewStore::new(store.clone());
-    let legacy = legacy_profile(&project_id, 20);
-    store.save_project_crew_profile(&legacy, "test").unwrap();
+    for raw_policy in [
+        serde_json::json!("finite"),
+        serde_json::json!({"version": 1, "mode": "finite"}),
+    ] {
+        let raw_row = serde_json::json!({
+            "project_id": project_id,
+            "state": "ready",
+            "roster": [{
+                "id": "builder",
+                "name": "Builder",
+                "role": "builder",
+                "provider": "codex",
+                "model": "default",
+                "face_shape": "squircle",
+                "face_color": "#4F8EF7",
+                "effort": "medium",
+                "enabled": true
+            }],
+            "max_parallel_bots": 4,
+            "turn_budget": 30,
+            "execution_policy": raw_policy,
+            "cleanup_worktrees": true,
+            "max_depth": 1
+        })
+        .to_string();
+        rusqlite::Connection::open(dir.path().join("state.db"))
+            .unwrap()
+            .execute(
+                "INSERT INTO project_preferences (project_id, key, value) VALUES (?1, 'crew_profile', ?2)
+                 ON CONFLICT (project_id, key) DO UPDATE SET value = excluded.value",
+                rusqlite::params![project_id, raw_row],
+            )
+            .unwrap();
 
-    let read = crew_store.profile(&project_id).unwrap();
-    assert_eq!(read.turn_budget, 20);
-    assert_eq!(
-        read.effective_execution_policy(),
-        CrewExecutionPolicy::default()
-    );
-    assert_eq!(
-        read.effective_execution_policy().mode,
-        CrewExecutionMode::Finite
-    );
+        let read = crew_store.profile(&project_id).unwrap();
+        assert_eq!(read.execution_policy, Some(continuous()));
+        assert_eq!(
+            read.effective_execution_policy().mode,
+            CrewExecutionMode::Continuous
+        );
+        assert_eq!(read.effective_chief_wake_ceiling(), 30);
+    }
 }
 
 #[test]
@@ -200,8 +227,6 @@ fn explicit_continuous_round_trips_and_omitted_save_preserves_it() {
     let raw = stored_json(&store, &project_id);
     assert_eq!(raw.matches(CONTINUOUS_JSON).count(), 1, "{raw}");
 
-    // An old-client save that omits the policy preserves the stored continuous policy while
-    // editing the turn window; the window keeps its saved value for a later finite switch.
     let mut edit = saved;
     edit.execution_policy = None;
     edit.turn_budget = 10;
@@ -217,23 +242,6 @@ fn explicit_continuous_round_trips_and_omitted_save_preserves_it() {
     let raw = stored_json(&store, &project_id);
     assert_eq!(raw.matches(CONTINUOUS_JSON).count(), 1, "{raw}");
     assert!(raw.contains("\"turn_budget\":10"), "{raw}");
-
-    // Switching back to explicit finite restores the saved window.
-    let mut back = edited;
-    back.execution_policy = Some(CrewExecutionPolicy::default());
-    back.turn_budget = 20;
-    let finite = crew_store
-        .save_profile(&project_id, back, None, "person")
-        .unwrap();
-    assert_eq!(
-        finite.execution_policy,
-        Some(CrewExecutionPolicy::default())
-    );
-    assert_eq!(
-        finite.effective_execution_policy().mode,
-        CrewExecutionMode::Finite
-    );
-    assert_eq!(finite.turn_budget, 20);
 }
 
 #[test]
@@ -241,7 +249,6 @@ fn new_profile_saved_without_policy_inherits_continuous_default() {
     let dir = TempDir::new();
     let (store, project_id) = open_project(&dir);
     let crew_store = ProjectCrewStore::new(store.clone());
-    // Brand-new project: omitted policy keeps the unconfigured default (continuous v1).
     let mut profile = ready_profile(&project_id, None);
     profile.turn_budget = 10;
     let saved = crew_store
@@ -254,67 +261,7 @@ fn new_profile_saved_without_policy_inherits_continuous_default() {
 }
 
 #[test]
-fn explicit_finite_stays_finite_across_save_and_reprobe() {
-    let dir = TempDir::new();
-    let (store, project_id) = open_project(&dir);
-    let crew_store = ProjectCrewStore::new(store.clone());
-    let saved = crew_store
-        .save_profile(
-            &project_id,
-            ready_profile(&project_id, Some(CrewExecutionPolicy::default())),
-            None,
-            "person",
-        )
-        .unwrap();
-    assert_eq!(saved.execution_policy, Some(CrewExecutionPolicy::default()));
-    assert_eq!(
-        saved.effective_execution_policy().mode,
-        CrewExecutionMode::Finite
-    );
-    let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
-    let proposal = crew_store
-        .probe_and_propose(&project_id, None, &statuses, "person")
-        .unwrap();
-    assert_eq!(
-        proposal.profile.execution_policy,
-        Some(CrewExecutionPolicy::default()),
-        "an existing explicit finite policy stays finite across re-probe"
-    );
-    assert_eq!(
-        crew_store.profile(&project_id).unwrap().execution_policy,
-        Some(CrewExecutionPolicy::default())
-    );
-    let raw = stored_json(&store, &project_id);
-    assert_eq!(raw.matches(FINITE_JSON).count(), 1, "{raw}");
-    assert!(!raw.contains(CONTINUOUS_JSON), "{raw}");
-}
-
-#[test]
-fn reprobe_preserves_continuous() {
-    let dir = TempDir::new();
-    let (store, project_id) = open_project(&dir);
-    let crew_store = ProjectCrewStore::new(store.clone());
-    crew_store
-        .save_profile(
-            &project_id,
-            ready_profile(&project_id, Some(continuous())),
-            None,
-            "person",
-        )
-        .unwrap();
-    let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
-    let proposal = crew_store
-        .probe_and_propose(&project_id, None, &statuses, "person")
-        .unwrap();
-    assert_eq!(proposal.profile.execution_policy, Some(continuous()));
-    assert_eq!(
-        crew_store.profile(&project_id).unwrap().execution_policy,
-        Some(continuous())
-    );
-}
-
-#[test]
-fn reprobe_pins_finite_for_legacy() {
+fn reprobe_pins_continuous_for_existing_and_legacy_profiles() {
     let dir = TempDir::new();
     let (store, project_id) = open_project(&dir);
     let crew_store = ProjectCrewStore::new(store.clone());
@@ -326,12 +273,13 @@ fn reprobe_pins_finite_for_legacy() {
     let proposal = crew_store
         .probe_and_propose(&project_id, None, &statuses, "person")
         .unwrap();
+    assert_eq!(proposal.profile.execution_policy, Some(continuous()));
     assert_eq!(
-        proposal.profile.execution_policy,
-        Some(CrewExecutionPolicy::default())
+        crew_store.profile(&project_id).unwrap().execution_policy,
+        Some(continuous())
     );
     let raw = stored_json(&store, &project_id);
-    assert_eq!(raw.matches(FINITE_JSON).count(), 1, "{raw}");
+    assert_eq!(raw.matches(CONTINUOUS_JSON).count(), 1, "{raw}");
 }
 
 #[test]
@@ -359,7 +307,6 @@ fn save_rejects_unknown_execution_policy_version_or_mode() {
     );
     assert!(store.project_crew_profile(&project_id).unwrap().is_none());
 
-    // A future mode under this build's version is refused too, never treated as finite.
     let unknown_mode: CrewExecutionPolicy = serde_json::from_value(serde_json::json!({
         "version": EXECUTION_POLICY_VERSION,
         "mode": "adaptive",
@@ -383,7 +330,7 @@ fn save_rejects_unknown_execution_policy_version_or_mode() {
 }
 
 #[test]
-fn unknown_version_and_mode_read_preserve_stored_value_and_reprobe_pins_finite() {
+fn unknown_version_and_mode_read_preserve_stored_value_and_reprobe_pins_continuous() {
     let dir = TempDir::new();
     let (store, project_id) = open_project(&dir);
     let crew_store = ProjectCrewStore::new(store.clone());
@@ -394,43 +341,25 @@ fn unknown_version_and_mode_read_preserve_stored_value_and_reprobe_pins_finite()
     .unwrap();
     let stored = ready_profile(&project_id, Some(unknown.clone()));
     store.save_project_crew_profile(&stored, "test").unwrap();
-    let raw = stored_json(&store, &project_id);
-    assert!(raw.contains(r#""version":2"#), "{raw}");
-    assert!(raw.contains(r#""mode":"adaptive""#), "{raw}");
 
-    // A future version with a future mode decodes, preserves the stored value, and is finite.
     let read = crew_store.profile(&project_id).unwrap();
     assert_eq!(read.execution_policy, Some(unknown.clone()));
-    assert_eq!(
-        read.effective_execution_policy(),
-        CrewExecutionPolicy::default()
-    );
-    let raw = stored_json(&store, &project_id);
-    assert!(raw.contains(r#""version":2"#), "{raw}");
-    assert!(raw.contains(r#""mode":"adaptive""#), "{raw}");
+    assert_eq!(read.effective_execution_policy(), continuous());
 
-    // A staleness write keeps the stored future policy intact rather than rewriting finite.
     let signed_out = vec![fake_engine("codex", true, AuthState::LoggedOut, true)];
     let stale = crew_store
         .profile_with_staleness(&project_id, &signed_out)
         .unwrap();
     assert_eq!(stale.state, ProjectCrewProfileState::Stale);
     assert_eq!(stale.execution_policy, Some(unknown));
-    let raw = stored_json(&store, &project_id);
-    assert!(raw.contains(r#""version":2"#), "{raw}");
-    assert!(raw.contains(r#""mode":"adaptive""#), "{raw}");
 
-    // Re-probing this build pins explicit finite v1, replacing the unsupported policy.
     let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
     let proposal = crew_store
         .probe_and_propose(&project_id, None, &statuses, "person")
         .unwrap();
-    assert_eq!(
-        proposal.profile.execution_policy,
-        Some(CrewExecutionPolicy::default())
-    );
+    assert_eq!(proposal.profile.execution_policy, Some(continuous()));
     let raw = stored_json(&store, &project_id);
-    assert_eq!(raw.matches(FINITE_JSON).count(), 1, "{raw}");
+    assert_eq!(raw.matches(CONTINUOUS_JSON).count(), 1, "{raw}");
     assert!(!raw.contains(r#""version":2"#), "{raw}");
     assert!(!raw.contains(r#""adaptive""#), "{raw}");
 }
@@ -449,7 +378,6 @@ fn old_client_save_omitting_policy_preserves_unknown_stored_policy() {
         .save_project_crew_profile(&ready_profile(&project_id, Some(unknown.clone())), "test")
         .unwrap();
 
-    // An old client reads the profile, omits execution_policy on save, and edits the window.
     let mut omitted = crew_store.profile(&project_id).unwrap();
     omitted.execution_policy = None;
     omitted.turn_budget = 10;
@@ -457,52 +385,12 @@ fn old_client_save_omitting_policy_preserves_unknown_stored_policy() {
         .save_profile(&project_id, omitted, None, "person")
         .unwrap();
     assert_eq!(saved.execution_policy, Some(unknown));
-    assert_eq!(
-        saved.effective_execution_policy(),
-        CrewExecutionPolicy::default()
-    );
+    assert_eq!(saved.effective_execution_policy(), continuous());
     assert_eq!(saved.turn_budget, 10);
     let raw = stored_json(&store, &project_id);
     assert!(raw.contains(r#""version":2"#), "{raw}");
     assert!(raw.contains(r#""mode":"adaptive""#), "{raw}");
     assert!(raw.contains(r#""turn_budget":10"#), "{raw}");
-}
-
-#[test]
-fn unknown_stored_version_reads_finite_and_reprobe_pins_finite() {
-    let dir = TempDir::new();
-    let (store, project_id) = open_project(&dir);
-    let crew_store = ProjectCrewStore::new(store.clone());
-    let unknown = CrewExecutionPolicy {
-        version: EXECUTION_POLICY_VERSION + 1,
-        mode: CrewExecutionMode::Continuous,
-    };
-    let mut stored = ready_profile(&project_id, Some(unknown.clone()));
-    stored.state = ProjectCrewProfileState::Proposed;
-    store.save_project_crew_profile(&stored, "test").unwrap();
-    let raw = stored_json(&store, &project_id);
-    assert!(raw.contains("\"version\":2"), "{raw}");
-
-    // The unknown stored version stays as written for the wire, but never runs continuous.
-    let read = crew_store.profile(&project_id).unwrap();
-    assert_eq!(read.execution_policy, Some(unknown));
-    assert_eq!(
-        read.effective_execution_policy(),
-        CrewExecutionPolicy::default()
-    );
-
-    // Re-probing this build replaces the unknown version with explicit finite v1.
-    let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
-    let proposal = crew_store
-        .probe_and_propose(&project_id, None, &statuses, "person")
-        .unwrap();
-    assert_eq!(
-        proposal.profile.execution_policy,
-        Some(CrewExecutionPolicy::default())
-    );
-    let raw = stored_json(&store, &project_id);
-    assert_eq!(raw.matches(FINITE_JSON).count(), 1, "{raw}");
-    assert!(!raw.contains("\"version\":2"), "{raw}");
 }
 
 #[test]

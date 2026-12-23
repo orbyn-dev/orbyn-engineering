@@ -402,7 +402,6 @@ async fn live_channel_bots_are_listed_and_cancelled_when_closing_a_lead() {
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
         reg.wake
@@ -431,7 +430,6 @@ async fn live_channel_bots_are_listed_and_cancelled_when_closing_a_lead() {
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }

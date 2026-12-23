@@ -42,7 +42,6 @@ async fn continuous_run_crosses_twenty_and_one_hundred_steps_without_window_paus
     // Crossing 20 and then 100 productive steps never hits or cancels the window.
     let at_25 = wait_for_step(&core, &task_id, 25).await;
     assert_eq!(at_25.step_count, 25);
-    assert!(!at_25.turn_budget_hit);
     assert_eq!(at_25.turn_budget, 20);
     assert_eq!(at_25.execution_policy.mode, CrewExecutionMode::Continuous);
     let bots = core.crew_thread_bots(&parent_id).unwrap();
@@ -53,7 +52,6 @@ async fn continuous_run_crosses_twenty_and_one_hundred_steps_without_window_paus
 
     let at_101 = wait_for_step(&core, &task_id, 101).await;
     assert_eq!(at_101.step_count, 101);
-    assert!(!at_101.turn_budget_hit);
     assert_eq!(at_101.execution_policy.mode, CrewExecutionMode::Continuous);
     let run_id = core
         .store
@@ -109,7 +107,6 @@ async fn human_stop_ends_a_continuous_run() {
     wait_for_driver_started(&driver, 1).await;
     let active = wait_for_step(&core, &task_id, 25).await;
     assert_eq!(active.step_count, 25);
-    assert!(!active.turn_budget_hit);
     let run_id = core
         .store
         .thread(&active.child_id)
@@ -155,7 +152,6 @@ async fn stop_all_ends_a_continuous_run() {
     wait_for_driver_started(&driver, 1).await;
     let active = wait_for_step(&core, &task_id, 25).await;
     assert_eq!(active.step_count, 25);
-    assert!(!active.turn_budget_hit);
     let run_id = core
         .store
         .thread(&active.child_id)

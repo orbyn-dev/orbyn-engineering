@@ -344,7 +344,7 @@ impl ThreadChannelService {
         })
     }
 
-    /// Pauses an active bot task (e.g. on user `Stop bot`, `TurnBudgetHit`, or interrupted run)
+    /// Pauses an active bot task (e.g. on user `Stop bot`, stall pause, or interrupted run)
     /// so deterministic `"continue"` can resume it, updating summary fields and emitting SSE.
     pub fn pause_bot_task(
         &self,

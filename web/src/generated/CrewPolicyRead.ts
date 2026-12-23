@@ -12,16 +12,15 @@ export type CrewPolicyRead = {
  */
 saved_policy?: CrewExecutionPolicy | null, 
 /**
- * The policy this build actually runs: a known `finite` or `continuous` version.
+ * The policy this build actually runs: always continuous version 1.
  */
 effective_policy: CrewExecutionPolicy, 
 /**
- * True only when a saved policy is present but unsupported, so the effective policy fell
- * back to finite. Missing/legacy and supported saved policies are not fallbacks.
+ * Legacy fallback indicator; always `false` under continuous-only execution.
  */
 fallback: boolean, 
 /**
- * The effective saved per-task turn window; not a sentinel and never inferred from usage.
+ * Legacy per-task turn budget value kept for backward-compatible profile reads.
  */
 turn_budget: number, 
 /**

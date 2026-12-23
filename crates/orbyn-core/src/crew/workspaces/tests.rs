@@ -371,7 +371,6 @@ fn channel_browser_requires_live_host_binding_and_fences_takeover_and_revocation
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     let permit = || core.crew_workspace_permit(&project, "child", "turn", "orbyn_preview_open");
