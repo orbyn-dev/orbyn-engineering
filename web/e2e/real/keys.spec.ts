@@ -63,10 +63,11 @@ test("composer keys open the model picker, effort and the branch switcher", asyn
 
 test("alt+up edits the last queued message without changing the draft, and a terminal key opens one", async ({ page }) => {
   await fresh(page, "[hang]");
-  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible({ timeout: 15_000 });
   await expect.poll(async () => (await service.api<{ active_run: { state: string } | null }>("GET", `/api/threads/${threadIdOf(page)}`)).active_run?.state).toBe("running");
   await box(page).fill("come back");
   await box(page).press("Enter");
+  await page.getByRole("button", { name: "Show mission details" }).click();
   await expect(page.getByLabel("Queued messages").getByText("come back")).toBeVisible();
   await expect(box(page)).toHaveValue("");
   await box(page).fill("separate draft");
@@ -79,7 +80,7 @@ test("alt+up edits the last queued message without changing the draft, and a ter
   await page.getByRole("button", { name: "Remove: come back" }).click();
   await expect(page.getByLabel("Queued messages")).toBeHidden();
   await box(page).fill("");
-  await page.getByRole("button", { name: "Stop" }).click();
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
   await settled(service, threadIdOf(page));
 
   await toggleTerminal(page);
