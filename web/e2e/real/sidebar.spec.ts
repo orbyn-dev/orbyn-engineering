@@ -307,7 +307,7 @@ test("every settings section loads from the real service", async ({ page }) => {
     ["General", ["Keybindings", "About"]],
     ["Projects", ["Git & Pull Requests"]],
     ["Account & usage", ["Maintenance"]],
-    ["Chat & Code", ["Chat"]],
+    ["Chat & Code", ["Chat & Threads"]],
   ] as const) {
     const pages = nav.getByRole("group", { name: group, exact: true });
     for (const name of sections) {

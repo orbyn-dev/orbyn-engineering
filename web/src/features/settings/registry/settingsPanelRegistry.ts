@@ -6,7 +6,6 @@ import { createCompiledPanelRegistry, type CompiledPanelEntry } from "../../plug
 import { MaintenanceSection } from "../maintenance/Maintenance";
 import { AppearanceSection } from "../pages/Appearance";
 import { KeybindingsSection } from "../pages/Keybindings";
-import { ThreadsSection } from "../pages/Threads";
 import { ProjectsSection } from "../projects/Projects";
 import { ProvidersSection } from "../providers/Providers";
 import { SecretsSection } from "../secrets/SecretsSection";
@@ -31,7 +30,6 @@ export const SETTINGS_PANELS: readonly SettingsPanelEntry[] = Object.freeze([
   { id: "about", Component: AboutSection },
   { id: "keybindings", Component: KeybindingsSection },
   { id: "providers", Component: ProvidersSection },
-  { id: "threads", Component: ThreadsSection },
   { id: "projects", Component: ProjectsSection },
   { id: "maintenance", Component: MaintenanceSection },
 ] as const);

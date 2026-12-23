@@ -184,18 +184,31 @@ it("indexes the missing settings keywords and drops the removed idle-compaction 
     ["guide model", "source-control-review-guides"],
     ["guide instructions", "source-control-review-guides"],
     ["saved login", "general-prefer-saved-login"],
-    ["warm next turn", "chat-warm-next-turn"],
+    ["title instructions", "chat-name-new-threads"],
     ["context window indicator", "chat-context-window-indicator"],
     ["app updates", "about-app-update-mode"],
-    ["recover context", "threads-recover-context"],
+    ["recover context", "chat-recover-context"],
     ["device notifications", "crew-device-notifications"],
   ];
   for (const [query, id] of expected) {
     expect(searchSettings(query, false).map((item) => item.id), query).toContain(id);
   }
-  expect(searchSettings("Compact idle threads", false)).toEqual([]);
-  expect(searchSettings("Diff view", false)).toEqual([]);
-  expect(searchSettings("Ignore whitespace changes", false)).toEqual([]);
+  expect(searchSettings("warm next turn", false)).toEqual([]);
+  for (const retired of [
+    "Compact idle threads",
+    "Diff view",
+    "Ignore whitespace changes",
+    "Show answers",
+    "Render maths",
+    "Timestamp format",
+    "Keep checkout and branch visible",
+    "Show skills in the slash menu",
+    "Group threads by project",
+    "Add a preset",
+    "Text generators",
+  ]) {
+    expect(searchSettings(retired, false), retired).toEqual([]);
+  }
 });
 
 it("opens Settings → Crew and auto-expands CrewAdvancedGroup when picking an Advanced Crew setting", async () => {
@@ -331,7 +344,7 @@ it("focuses top-level Contrast and auto-expands Fonts & code size when navigatin
   });
 });
 
-it("auto-expands More chat when navigating from search to Word wrap", async () => {
+it("auto-expands Advanced in Chat & Threads when navigating from search to Recover context automatically", async () => {
   const user = userEvent.setup();
   installMockFetch();
   window.location.hash = "#/settings/general";
@@ -340,10 +353,10 @@ it("auto-expands More chat when navigating from search to Word wrap", async () =
     return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
   }
   render(<Harness />);
-  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Word wrap");
-  await user.click(screen.getByRole("link", { name: "Word wrap · Chat" }));
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Recover context automatically");
+  await user.click(screen.getByRole("link", { name: "Recover context automatically · Chat & Threads" }));
   const row = await waitFor(() => {
-    const element = document.getElementById("chat-word-wrap");
+    const element = document.getElementById("chat-recover-context");
     expect(element).not.toBeNull();
     return element!;
   });

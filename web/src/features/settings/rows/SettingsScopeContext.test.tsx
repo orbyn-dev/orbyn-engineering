@@ -165,7 +165,7 @@ it("does not label a missing physical checkout as its logical group", async () =
 });
 
 it("shows the scope line on all project-scoped sections so overrides stay switchable", async () => {
-  expect([...SCOPE_LINE_SECTIONS]).toEqual(["providers", "threads", "projects", "source-control"]);
+  expect([...SCOPE_LINE_SECTIONS]).toEqual(["providers", "chat", "projects", "source-control"]);
 
   const user = userEvent.setup();
   window.location.hash = "#/settings/source-control?project=mock%3Ap-app&checkout=p-app";
@@ -214,7 +214,7 @@ it("does not fetch /api/settings/project-scopes on device-only pages while proje
     unmount();
   }
 
-  for (const section of ["threads", "projects"] as const) {
+  for (const section of ["chat", "projects"] as const) {
     vi.mocked(fetch).mockClear();
     window.location.hash = `#/settings/${section}`;
     const { unmount } = render(
@@ -229,7 +229,7 @@ it("does not fetch /api/settings/project-scopes on device-only pages while proje
   }
 });
 
-it("fetches /api/settings/project-scopes only after transitioning a mounted provider from general to threads and stops again on return", async () => {
+it("fetches /api/settings/project-scopes only after transitioning a mounted provider from general to chat and stops again on return", async () => {
   const projectScopesCalls = () => vi.mocked(fetch).mock.calls
     .filter(([url]) => String(url) === "/api/settings/project-scopes");
 
@@ -244,9 +244,9 @@ it("fetches /api/settings/project-scopes only after transitioning a mounted prov
   expect(screen.getByTestId("global-kind")).toHaveTextContent("all_projects");
   expect(projectScopesCalls()).toHaveLength(0);
 
-  window.location.hash = "#/settings/threads";
+  window.location.hash = "#/settings/chat";
   rerender(
-    <SettingsScopeProvider section="threads">
+    <SettingsScopeProvider section="chat">
       <GlobalProbe />
     </SettingsScopeProvider>,
   );

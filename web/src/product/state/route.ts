@@ -2,10 +2,7 @@ import { useSyncExternalStore } from "react";
 import { deferNavigation, navigationSnapshot } from "./navigationGuard";
 import type { ProjectSettingsSelection } from "../../generated/ProjectSettingsSelection";
 
-export const SETTINGS_SECTIONS = [
-  "general", "account", "appearance", "chat", "keybindings", "providers",
-  "threads", "projects", "source-control", "crew", "secrets", "maintenance", "about",
-] as const;
+export const SETTINGS_SECTIONS = ["general", "account", "appearance", "chat", "keybindings", "providers", "projects", "source-control", "crew", "secrets", "maintenance", "about"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 export const SOURCE_CONTROL_TABS = ["git-prs", "worktrees", "forges"] as const;
 export type SourceControlTab = (typeof SOURCE_CONTROL_TABS)[number];
@@ -14,6 +11,8 @@ const RETIRED_GIT_ROWS: Record<string, string> = {
   "automatic-cleanup": "automatic-worktree-cleanup", "delete-settled": "delete-settled-worktrees",
   "guide-instructions": "review-guides", "guide-model": "review-guides",
 };
+const DROPPED_THREAD_ROWS = new Set(["group-by-project", "add-a-preset", "text-generators", "continue-after-update"]);
+const RETIRED_THREAD_ROWS: Record<string, string> = { "title-instructions": "name-new-threads" };
 
 /** Active pages inside a Settings page, keyed by parent section. Retired `#/settings/appearance/theme-editor` redirects to Appearance. */
 const SETTINGS_SUBPAGES = new Map<SettingsSection, readonly string[]>();
@@ -439,9 +438,13 @@ export function parseRoute(hash: string): Route {
         const dropped = first === "diffs" && (second === "diff-view" || second === "ignore-whitespace-changes");
         return { name: "settings", section: "source-control", ...(first === "worktrees" ? { tab: "worktrees" as const } : {}), ...(mapped && !dropped ? { row: mapped } : {}), ...(selection ? { selection } : {}), ...machineProp };
       }
-      if (first === "general" && second === "poll-pull-requests") {
-        return { name: "settings", section: "source-control", row: "poll-pull-requests", ...(selection ? { selection } : {}), ...machineProp };
+      if (first === "general" && second === "poll-pull-requests") return { name: "settings", section: "source-control", row: "poll-pull-requests", ...(selection ? { selection } : {}), ...machineProp };
+      if (first === "threads") {
+        const mapped = second && ROW_KEY.test(second) && !DROPPED_THREAD_ROWS.has(second) ? (RETIRED_THREAD_ROWS[second] ?? second) : undefined;
+        return { name: "settings", section: "chat", ...(mapped ? { row: mapped } : {}), ...(selection ? { selection } : {}), ...machineProp };
       }
+      if (first === "chat" && second === "while-a-turn-runs-enter") return { name: "settings", section: "chat", row: "enter-while-running", ...(selection ? { selection } : {}), ...machineProp };
+      if (first === "chat" && second === "warm-next-turn") return { name: "settings", section: "providers", ...(selection ? { selection } : {}), ...machineProp };
       const retiredThemeEditor = first === "appearance" && second === "theme-editor";
       const section = SETTINGS_SECTIONS.find((entry) => entry === first) ?? null;
       const tab = section === "source-control" ? SOURCE_CONTROL_TABS.find((entry) => entry === params.get("tab")) : undefined;
