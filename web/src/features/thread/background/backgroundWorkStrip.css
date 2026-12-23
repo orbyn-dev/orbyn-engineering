@@ -1,0 +1,197 @@
+/* Inline expandable background work strip rendered under the thread status line.
+   Uses Orbyn theme CSS custom properties so Light, Dark, and Dim themes match. */
+
+.bg-work-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 0 4px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.bg-work-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  max-width: 100%;
+  padding: 3px 10px 3px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-textSoft);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  line-height: 1.35;
+  cursor: pointer;
+  transition:
+    background var(--m-fast) var(--m-out),
+    border-color var(--m-fast) var(--m-out),
+    color var(--m-fast) var(--m-out);
+}
+
+.bg-work-pill:hover {
+  background: var(--color-chip);
+  color: var(--color-text);
+}
+
+.bg-work-pill:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.bg-work-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--color-primary);
+}
+
+.bg-work-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bg-work-pill-chevron {
+  flex: 0 0 auto;
+  color: var(--color-muted);
+}
+
+.bg-work-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-sizing: border-box;
+}
+
+.bg-work-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bg-work-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--color-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.bg-work-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bg-work-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-meta);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--m-fast) var(--m-out);
+}
+
+.bg-work-item:hover {
+  background: var(--color-sunken);
+}
+
+.bg-work-item:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+  background: var(--color-sunken);
+}
+
+.bg-work-item-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.bg-work-item-icon {
+  flex: 0 0 auto;
+  color: var(--color-muted);
+}
+
+.bg-work-item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.bg-work-item-title {
+  font-weight: 500;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bg-work-item-sub {
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bg-work-item-status {
+  flex: 0 0 auto;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.bg-work-item-status[data-tone="running"] {
+  color: var(--color-primary);
+}
+
+.bg-work-item-status[data-tone="warn"] {
+  color: var(--color-warnText);
+}
+
+.bg-work-item-status[data-tone="pass"] {
+  color: var(--color-green);
+}
+
+.bg-work-item-status[data-tone="fail"] {
+  color: var(--color-danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bg-work-pill,
+  .bg-work-item {
+    transition: none;
+  }
+}
