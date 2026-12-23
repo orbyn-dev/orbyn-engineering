@@ -1,16 +1,11 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import type { ScopedPreferencesResult } from "../../src/generated/ScopedPreferencesResult";
 import type { ShellStatus } from "../../src/generated/ShellStatus";
 import { startProject, type Service } from "./service";
 
 /**
- * K26: Settings › General background activity profile and typed interval controls
+ * K26: Settings › General Activity profile and background interval preference contracts
  * against the real `orbynd` service and a real browser.
- *
- * The 1-minute minimum background loop period is not waited out here; this covers the
- * Settings › General controls, `GET /api/shell` profile reporting, client-side min-1
- * clamping and empty/non-number recovery, `PUT /api/settings/preferences` persistence,
- * `Reset` inheritance, and server refusal of below-minimum values.
  */
 
 const KEYS = [
@@ -22,9 +17,7 @@ const KEYS = [
 type SettingKey = (typeof KEYS)[number];
 
 const ACTIVITY = "Activity profile";
-const GIT = "Git fetch interval";
-const HEALTH = "Provider health interval";
-const CADENCE = "Saver waits 3× longer, Performance half as long (min 1 min).";
+const CADENCE = "Balances refresh speed and battery use.";
 const PAGE_READY = 30_000;
 
 type PreferenceWrite = {
@@ -86,7 +79,6 @@ const waitForPreferenceWrite = (page: Page) =>
 const profileGroup = (page: Page) => page.getByRole("radiogroup", { name: ACTIVITY, exact: true });
 const profileRadio = (page: Page, name: "Balanced" | "Saver" | "Performance") =>
   profileGroup(page).getByRole("radio", { name, exact: true });
-const intervalField = (page: Page, name: string) => page.getByRole("spinbutton", { name, exact: true });
 const resetButton = (page: Page, title: string) =>
   page.getByRole("button", { name: `Reset ${title} to default`, exact: true });
 const rowOf = (page: Page, title: string) =>
@@ -94,15 +86,7 @@ const rowOf = (page: Page, title: string) =>
 
 async function openGeneral(page: Page) {
   await page.goto(`${service.page}#/settings/general`);
-  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
   await expect(profileGroup(page)).toBeVisible({ timeout: PAGE_READY });
-  await expect(intervalField(page, GIT)).toBeVisible();
-  await expect(intervalField(page, HEALTH)).toBeVisible();
-}
-
-async function reloadGeneral(page: Page) {
-  await page.reload();
-  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
 }
 
 async function storedRow(key: SettingKey) {
@@ -112,14 +96,7 @@ async function storedRow(key: SettingKey) {
   return row;
 }
 
-async function commitInterval(page: Page, field: Locator, text: string) {
-  const saved = waitForPreferenceWrite(page);
-  await field.fill(text);
-  await field.blur();
-  expect((await saved).status()).toBe(200);
-}
-
-test("choosing Activity profile shows the cadence hint, reveals Reset, reports through /api/shell, and persists across reload", async ({
+test("choosing Activity profile shows the concise description, reveals Reset, reports through /api/shell, and persists across reload", async ({
   page,
 }) => {
   const writes = recordPreferenceWrites(page);
@@ -130,8 +107,8 @@ test("choosing Activity profile shows the cadence hint, reveals Reset, reports t
   await expect(profileRadio(page, "Performance")).not.toBeChecked();
   await expect(rowOf(page, ACTIVITY).getByText(CADENCE)).toBeVisible();
   await expect(resetButton(page, ACTIVITY)).toHaveCount(0);
-  await expect(intervalField(page, GIT)).toHaveValue("5");
-  await expect(intervalField(page, HEALTH)).toHaveValue("5");
+  await expect(page.getByRole("spinbutton", { name: "Git fetch interval", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("spinbutton", { name: "Provider health interval", exact: true })).toHaveCount(0);
 
   const saverWrite = waitForPreferenceWrite(page);
   await profileRadio(page, "Saver").click();
@@ -140,9 +117,6 @@ test("choosing Activity profile shows the cadence hint, reveals Reset, reports t
   await expect(profileRadio(page, "Saver")).toBeChecked();
   await expect(resetButton(page, ACTIVITY)).toBeVisible();
   await expect(rowOf(page, ACTIVITY).getByText(CADENCE)).toBeVisible();
-  // Interval rows hold the stored minutes rather than multiplying by 3 in the UI.
-  await expect(intervalField(page, GIT)).toHaveValue("5");
-  await expect(intervalField(page, HEALTH)).toHaveValue("5");
 
   expect(writes).toHaveLength(1);
   expect(writes[0]!.edits).toEqual({
@@ -154,12 +128,10 @@ test("choosing Activity profile shows the cadence hint, reveals Reset, reports t
     profile: "saver",
   });
 
-  await reloadGeneral(page);
+  await page.reload();
   await expect(profileRadio(page, "Saver")).toBeChecked({ timeout: PAGE_READY });
   await expect(resetButton(page, ACTIVITY)).toBeVisible();
   await expect(rowOf(page, ACTIVITY).getByText(CADENCE)).toBeVisible();
-  await expect(intervalField(page, GIT)).toHaveValue("5");
-  await expect(intervalField(page, HEALTH)).toHaveValue("5");
 
   const perfWrite = waitForPreferenceWrite(page);
   await profileRadio(page, "Performance").click();
@@ -169,7 +141,7 @@ test("choosing Activity profile shows the cadence hint, reveals Reset, reports t
   await expect(resetButton(page, ACTIVITY)).toBeVisible();
   expect((await service.api<ShellStatus>("GET", "/api/shell")).background.profile).toBe("performance");
 
-  await reloadGeneral(page);
+  await page.reload();
   await expect(profileRadio(page, "Performance")).toBeChecked({ timeout: PAGE_READY });
   await expect(resetButton(page, ACTIVITY)).toBeVisible();
 
@@ -185,116 +157,18 @@ test("choosing Activity profile shows the cadence hint, reveals Reset, reports t
   await expect(resetButton(page, ACTIVITY)).toHaveCount(0);
   expect((await storedRow("background_activity_profile")).environment.source).toBe("default");
 
-  await reloadGeneral(page);
+  await page.reload();
   await expect(profileRadio(page, "Balanced")).toBeChecked({ timeout: PAGE_READY });
   await expect(resetButton(page, ACTIVITY)).toHaveCount(0);
 });
 
-test("typed Git fetch and Provider health intervals write once per row, keep stored values under Saver, persist, and Reset restores defaults", async ({
-  page,
-}) => {
-  await openGeneral(page);
-  const writes = recordPreferenceWrites(page);
-
-  const saverWrite = waitForPreferenceWrite(page);
-  await profileRadio(page, "Saver").click();
-  expect((await saverWrite).status()).toBe(200);
-  await expect(resetButton(page, ACTIVITY)).toBeVisible();
-
-  await commitInterval(page, intervalField(page, GIT), "12");
-  await expect(resetButton(page, GIT)).toBeVisible();
-  await commitInterval(page, intervalField(page, HEALTH), "30");
-  await expect(resetButton(page, HEALTH)).toBeVisible();
-
-  expect(writes.map((write) => write.edits)).toEqual([
-    { background_activity_profile: { op: "set", value: "saver" } },
-    { automatic_git_fetch_minutes: { op: "set", value: 12 } },
-    { provider_health_refresh_minutes: { op: "set", value: 30 } },
-  ]);
-
-  expect((await storedRow("automatic_git_fetch_minutes")).value).toBe(12);
-  expect((await storedRow("provider_health_refresh_minutes")).value).toBe(30);
-
-  await reloadGeneral(page);
-  await expect(profileRadio(page, "Saver")).toBeChecked({ timeout: PAGE_READY });
-  await expect(rowOf(page, ACTIVITY).getByText(CADENCE)).toBeVisible();
-  await expect(intervalField(page, GIT)).toHaveValue("12");
-  await expect(intervalField(page, HEALTH)).toHaveValue("30");
-  await expect(resetButton(page, ACTIVITY)).toBeVisible();
-  await expect(resetButton(page, GIT)).toBeVisible();
-  await expect(resetButton(page, HEALTH)).toBeVisible();
-
-  for (const [title, key] of [
-    [GIT, "automatic_git_fetch_minutes"],
-    [HEALTH, "provider_health_refresh_minutes"],
-    [ACTIVITY, "background_activity_profile"],
-  ] as const) {
-    const resetWrite = waitForPreferenceWrite(page);
-    await resetButton(page, title).click();
-    expect((await resetWrite).status()).toBe(200);
-    await expect(resetButton(page, title)).toHaveCount(0);
-    expect((await storedRow(key)).environment.source).toBe("default");
-  }
-
-  await expect(profileRadio(page, "Balanced")).toBeChecked();
-  await expect(intervalField(page, GIT)).toHaveValue("5");
-  await expect(intervalField(page, HEALTH)).toHaveValue("5");
-
-  await reloadGeneral(page);
-  await expect(profileRadio(page, "Balanced")).toBeChecked({ timeout: PAGE_READY });
-  await expect(intervalField(page, GIT)).toHaveValue("5");
-  await expect(intervalField(page, HEALTH)).toHaveValue("5");
-  await expect(resetButton(page, ACTIVITY)).toHaveCount(0);
-  await expect(resetButton(page, GIT)).toHaveCount(0);
-  await expect(resetButton(page, HEALTH)).toHaveCount(0);
-});
-
-test("0 and below-minimum inputs clamp to 1 before writing, while non-number and emptied fields send nothing and restore stored values", async ({
-  page,
-}) => {
-  await openGeneral(page);
-  const writes = recordPreferenceWrites(page);
-  const git = intervalField(page, GIT);
-  const health = intervalField(page, HEALTH);
-
-  // Non-number input ("e" leaves number input invalid/empty) and emptying both restore 5 with no request.
-  await git.selectText();
-  await git.press("e");
-  await git.blur();
-  await expect(git).toHaveValue("5");
-
-  await health.fill("");
-  await health.blur();
-  await expect(health).toHaveValue("5");
-
-  expect(writes).toEqual([]);
-  expect((await storedRow("automatic_git_fetch_minutes")).environment.source).toBe("default");
-  expect((await storedRow("provider_health_refresh_minutes")).environment.source).toBe("default");
-
-  await commitInterval(page, git, "-5");
-  await expect(git).toHaveValue("1");
-  await expect(resetButton(page, GIT)).toBeVisible();
-
-  await commitInterval(page, health, "0");
-  await expect(health).toHaveValue("1");
-  await expect(resetButton(page, HEALTH)).toBeVisible();
-
-  expect(writes.map((write) => write.edits)).toEqual([
-    { automatic_git_fetch_minutes: { op: "set", value: 1 } },
-    { provider_health_refresh_minutes: { op: "set", value: 1 } },
-  ]);
-
-  await reloadGeneral(page);
-  await expect(intervalField(page, GIT)).toHaveValue("1", { timeout: PAGE_READY });
-  await expect(intervalField(page, HEALTH)).toHaveValue("1");
-});
-
-test("the service refuses below-minimum intervals and surfaces a failed write on the failing row without overwriting", async ({
+test("the service refuses below-minimum intervals and surfaces a stale-revision conflict on Activity profile", async ({
   page,
 }) => {
   const current = await queryBackground();
   const gitRow = current.rows.find((entry) => entry.key === "automatic_git_fetch_minutes")!;
   const healthRow = current.rows.find((entry) => entry.key === "provider_health_refresh_minutes")!;
+  const profileRow = current.rows.find((entry) => entry.key === "background_activity_profile")!;
 
   for (const [key, revision, bad, expectedError] of [
     ["automatic_git_fetch_minutes", gitRow.revision, 0, "The shortest background interval is 1 minute."],
@@ -320,22 +194,20 @@ test("the service refuses below-minimum intervals and surfaces a failed write on
   expect((await storedRow("automatic_git_fetch_minutes")).value).toBe(5);
   expect((await storedRow("provider_health_refresh_minutes")).value).toBe(5);
 
-  // Stale revision conflict from real `orbynd` renders the alert on the failing row and keeps the stored 8.
+  // Stale revision conflict from real `orbynd` renders the alert on the failing row and keeps the stored value.
   await openGeneral(page);
-  await expect(intervalField(page, GIT)).toHaveValue("5");
+  await expect(profileRadio(page, "Balanced")).toBeChecked();
   await service.api("PUT", "/api/settings/preferences", {
     scope: {},
     membership_version: current.catalog.version,
-    if_match: { automatic_git_fetch_minutes: gitRow.revision },
-    edits: { automatic_git_fetch_minutes: { op: "set", value: 8 } },
+    if_match: { background_activity_profile: profileRow.revision },
+    edits: { background_activity_profile: { op: "set", value: "performance" } },
   });
 
   const conflict = waitForPreferenceWrite(page);
-  await intervalField(page, GIT).fill("15");
-  await intervalField(page, GIT).blur();
+  await profileRadio(page, "Saver").click();
   expect((await conflict).status()).toBe(409);
 
-  await expect(rowOf(page, GIT).getByRole("alert")).toBeVisible();
-  await expect(rowOf(page, HEALTH).getByRole("alert")).toHaveCount(0);
-  expect((await storedRow("automatic_git_fetch_minutes")).value).toBe(8);
+  await expect(rowOf(page, ACTIVITY).getByRole("alert")).toBeVisible();
+  expect((await storedRow("background_activity_profile")).value).toBe("performance");
 });

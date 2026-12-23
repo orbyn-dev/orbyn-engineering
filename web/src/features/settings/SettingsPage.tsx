@@ -19,19 +19,19 @@ import { useUi } from "../../product/state/ui";
 import { NativeButton } from "../../ui/native";
 import { useAccountGate } from "../account";
 import { useCrewFlag } from "../crew";
-import { resolveSettingsSectionPanel, type SettingsPanelComponent } from "./registry/settingsPanelRegistry";
+import { resolveSettingsSectionPanel } from "./registry/settingsPanelRegistry";
 
 export const labels: Record<SettingsSection, string> = {
   general: "General",
-  account: "Account",
+  account: "Account & Sync",
   appearance: "Appearance",
   chat: "Chat & Threads",
   keybindings: "Keybindings",
-  providers: "Providers",
+  providers: "Providers & Models",
   projects: "Projects",
   "source-control": "Git & Pull Requests",
   crew: "Crew",
-  secrets: "Secrets",
+  secrets: "Privacy & Redaction",
   maintenance: "System & About",
 };
 
@@ -39,12 +39,18 @@ const groupOf = new Map(groups.flatMap(({ label, sections }) => sections.map((se
 const aliases: Partial<Record<SettingsSection, readonly string[]>> = {
   "source-control": ["pr", "prs", "git", "diff", "diffs", "worktree", "worktrees", "source control"],
   keybindings: ["shortcut", "shortcuts", "keyboard shortcuts"],
-  providers: ["warm next turn", "warm the next turn", "prewarm"],
+  providers: ["providers", "models", "engines", "ai", "warm next turn", "warm the next turn", "prewarm"],
   crew: ["bot", "bots", "agent", "agents"],
+  secrets: ["secrets", "secret", "redaction", "masking", "privacy"],
+  account: ["account", "sync", "sign in", "login"],
   maintenance: ["about", "maintenance", "system", "updates", "version", "licences", "licenses"],
 };
 
-class SettingsFallbackGuard extends Component<{ section: SettingsSection; children: ReactNode }, { failed: boolean }> {
+/** Per-section error boundary: shows an unavailable fallback without unmounting SettingsPage. */
+export class SettingsPanelBoundary extends Component<
+  { section: SettingsSection; children: ReactNode },
+  { failed: boolean }
+> {
   override state = { failed: false };
   static getDerivedStateFromError = () => ({ failed: true });
   override render() {
@@ -53,24 +59,6 @@ class SettingsFallbackGuard extends Component<{ section: SettingsSection; childr
         <span>Unable to render “{labels[this.props.section]}” settings right now.</span>
       </div>
     ) : this.props.children;
-  }
-}
-
-/** Per-section error boundary: falls back to the compiled legacy panel without unmounting SettingsPage. */
-export class SettingsPanelBoundary extends Component<
-  { section: SettingsSection; fallback: SettingsPanelComponent; children: ReactNode },
-  { failed: boolean }
-> {
-  override state = { failed: false };
-  static getDerivedStateFromError = () => ({ failed: true });
-  override render() {
-    if (!this.state.failed) return this.props.children;
-    const Fallback = this.props.fallback;
-    return (
-      <SettingsFallbackGuard section={this.props.section}>
-        <Fallback />
-      </SettingsFallbackGuard>
-    );
   }
 }
 
@@ -99,6 +87,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   const collapsed = useUi((state) => state.sidebarCollapsed);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [activeSearchIndex, setActiveSearchIndex] = useState(0);
   const [navOpen, setNavOpen] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const navToggle = useRef<HTMLButtonElement>(null);
@@ -106,6 +95,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   const focusSearch = useRef(false);
   const restoreFocus = useRef(false);
   const navId = useId();
+  const searchMenuId = useId();
   const [target, setTarget] = useState<{ id: string; anchor?: boolean } | null>(null);
   const shell = useAsync("settings-search-shell", (signal, how) => api.shell(signal, how.force), { keep: true });
   // A row that exists only on macOS is left out of search elsewhere, so a result never lands on a missing row.
@@ -135,7 +125,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     : unavailableRow ? { key: `row:${section}:${addressRow}`, text: `This setting is unavailable. Showing ${labels[section]} instead.` }
     : unavailableCrew ? { key: "crew-page", text: "This Crew page is unavailable. Showing its parent page instead." }
     : off && section && offKnown ? { key: `off:${section}`, text: `That page is off on this device: “${shown(labels[section])}”. Showing General instead.` } : null;
-  const { Component: View, fallback } = resolveSettingsSectionPanel(current);
+  const { Component: View } = resolveSettingsSectionPanel(current);
   // A sub-page belongs to its own page only.
   const open = sub && SUBPAGES[sub].parent === current ? sub : null;
   const closeNav = useCallback((returnFocus = false) => {
@@ -218,8 +208,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
       if (permission.id === "accessibility" || permission.id === "screen_recording") available.add(permission.id);
     }
     return searchSettings(query, shell.data?.attached === true, available, info.data?.platform === "macos")
-      .filter((item) => (item.section !== "account" || accountOn) && (item.section !== "crew" || crewOn)
-        && (item.id !== "general-crew-turn-budget" || crewOn));
+      .filter((item) => (item.section !== "account" || accountOn) && (item.section !== "crew" || crewOn));
   }, [query, shell.data, info.data, accountOn, crewOn]);
 
   // An address that names a row on the open page: reveal it, and ring it until the next click or key.
@@ -275,6 +264,13 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
 
   // The section list scrolls on a short window, so the open section is kept in view.
   const searching = Boolean(query.trim());
+  const totalSearchItems = results.length + sectionResults.length + destinationResults.length;
+  const safeActiveSearchIndex = searching && totalSearchItems > 0 ? Math.min(activeSearchIndex, totalSearchItems - 1) : -1;
+  const activeOptionId = safeActiveSearchIndex >= 0 ? `${searchMenuId}-opt-${safeActiveSearchIndex}` : undefined;
+  useEffect(() => {
+    if (!searching || safeActiveSearchIndex < 0) return;
+    ref.current?.querySelector<HTMLElement>('.settings-search-menu a[data-active="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [searching, safeActiveSearchIndex]);
   useEffect(() => {
     if (searching || (narrow && !navOpen)) return;
     const nav = ref.current?.querySelector<HTMLElement>(".settings-nav");
@@ -304,34 +300,68 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
           <input
             ref={searchInput}
             type="search"
+            role="combobox"
             aria-label="Search settings"
+            aria-expanded={searching}
+            aria-autocomplete="list"
+            aria-controls={searching ? searchMenuId : undefined}
+            aria-activedescendant={activeOptionId}
             placeholder="Search settings"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActiveSearchIndex(0);
+            }}
             onKeyDown={(event) => {
+              if (event.key === "ArrowDown" && searching && totalSearchItems > 0) {
+                event.preventDefault();
+                setActiveSearchIndex((safeActiveSearchIndex + 1) % totalSearchItems);
+                return;
+              }
+              if (event.key === "ArrowUp" && searching && totalSearchItems > 0) {
+                event.preventDefault();
+                setActiveSearchIndex((safeActiveSearchIndex - 1 + totalSearchItems) % totalSearchItems);
+                return;
+              }
               if (event.key === "Escape") {
                 event.preventDefault();
-                if (searching) setQuery("");
-                else if (narrow && navOpen) closeNav(true);
+                if (searching) {
+                  setQuery("");
+                  setActiveSearchIndex(0);
+                } else if (narrow && navOpen) closeNav(true);
                 else onClose();
               }
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) ref.current?.querySelector<HTMLElement>(".settings-search-menu a")?.click();
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                const active = ref.current?.querySelector<HTMLElement>('.settings-search-menu a[data-active="true"]')
+                  ?? ref.current?.querySelector<HTMLElement>(".settings-search-menu a");
+                active?.click();
+              }
             }}
           />
           {query ? <button type="button" className="settings-clear-search" aria-label="Clear search" title="Clear search"
-            onClick={() => { setQuery(""); searchInput.current?.focus(); }}><X size={14} strokeWidth={1.5} aria-hidden /></button> : null}
+            onClick={() => { setQuery(""); setActiveSearchIndex(0); searchInput.current?.focus(); }}><X size={14} strokeWidth={1.5} aria-hidden /></button> : null}
         </div>
         {searching ? (
-          <div className="settings-search-menu" aria-label="Search results">
-            {results.length || sectionResults.length || destinationResults.length ? <>
-              {results.length ? <p className="mh">Settings</p> : null}
-              {results.map((item) => (
-                <a className="settings-search-result" key={item.id} aria-label={`${item.title} · ${labels[item.section]}`} href={routeHref(sectionRoute(item.section, item.id))}
+          <div id={searchMenuId} className="settings-search-menu" role="listbox" aria-label="Search results">
+            {totalSearchItems ? <>
+              {results.length ? <p className="mh" role="presentation">Settings</p> : null}
+              {results.map((item, index) => (
+                <a
+                  id={`${searchMenuId}-opt-${index}`}
+                  role="option"
+                  aria-selected={safeActiveSearchIndex === index}
+                  className="settings-search-result"
+                  key={item.id}
+                  data-active={safeActiveSearchIndex === index ? "true" : undefined}
+                  aria-label={`${item.title} · ${labels[item.section]}`}
+                  href={routeHref(sectionRoute(item.section, item.id))}
                   aria-description={groupOf.get(item.section)}
+                  onPointerEnter={() => setActiveSearchIndex(index)}
                   onClick={(event) => {
                     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                     event.preventDefault();
                     setQuery("");
+                    setActiveSearchIndex(0);
                     setTarget({ id: item.id });
                     if (narrow) closeNav();
                     navigate(sectionRoute(item.section, item.id));
@@ -340,17 +370,46 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
                   <ChevronRight size={14} aria-hidden />
                 </a>
               ))}
-              {sectionResults.length ? <p className="mh">Sections</p> : null}
-              {sectionResults.map((section) => <a key={section} aria-label={labels[section]} aria-description={groupOf.get(section)}
-                onClick={() => { setQuery(""); setTarget(null); if (narrow) closeNav(); }} href={routeHref(sectionRoute(section))}>
-                <span>{labels[section]}</span><small>{groupOf.get(section)}</small>
-                <ChevronRight size={14} aria-hidden />
-              </a>)}
-              {destinationResults.length ? <p className="mh">Open</p> : null}
-              {destinationResults.map(item => <a key={item.name} href={routeHref({ name: item.name })}
-                aria-label={item.label} onClick={() => { setQuery(""); if (narrow) closeNav(); }}>
-                <span>{item.label}</span><small>{item.group}</small><ArrowUpRight size={14} aria-hidden />
-              </a>)}
+              {sectionResults.length ? <p className="mh" role="presentation">Sections</p> : null}
+              {sectionResults.map((section, index) => {
+                const flatIndex = results.length + index;
+                return (
+                  <a
+                    id={`${searchMenuId}-opt-${flatIndex}`}
+                    role="option"
+                    aria-selected={safeActiveSearchIndex === flatIndex}
+                    key={section}
+                    data-active={safeActiveSearchIndex === flatIndex ? "true" : undefined}
+                    aria-label={labels[section]}
+                    aria-description={groupOf.get(section)}
+                    onPointerEnter={() => setActiveSearchIndex(flatIndex)}
+                    onClick={() => { setQuery(""); setActiveSearchIndex(0); setTarget(null); if (narrow) closeNav(); }}
+                    href={routeHref(sectionRoute(section))}
+                  >
+                    <span>{labels[section]}</span><small>{groupOf.get(section)}</small>
+                    <ChevronRight size={14} aria-hidden />
+                  </a>
+                );
+              })}
+              {destinationResults.length ? <p className="mh" role="presentation">Open</p> : null}
+              {destinationResults.map((item, index) => {
+                const flatIndex = results.length + sectionResults.length + index;
+                return (
+                  <a
+                    id={`${searchMenuId}-opt-${flatIndex}`}
+                    role="option"
+                    aria-selected={safeActiveSearchIndex === flatIndex}
+                    key={item.name}
+                    data-active={safeActiveSearchIndex === flatIndex ? "true" : undefined}
+                    href={routeHref({ name: item.name })}
+                    aria-label={item.label}
+                    onPointerEnter={() => setActiveSearchIndex(flatIndex)}
+                    onClick={() => { setQuery(""); setActiveSearchIndex(0); if (narrow) closeNav(); }}
+                  >
+                    <span>{item.label}</span><small>{item.group}</small><ArrowUpRight size={14} aria-hidden />
+                  </a>
+                );
+              })}
             </> : <p role="status">No settings found</p>}
           </div>
         ) : null}
@@ -397,7 +456,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             {SCOPE_LINE_SECTIONS.has(current) ? <ScopeSentence /> : null}
             <SettingRowIds.Provider value={(title) => settingSearchId(current, title)}>
               <SettingsSubPageContext.Provider value={open}>
-                <SettingsPanelBoundary key={current} section={current} fallback={fallback}>
+                <SettingsPanelBoundary key={current} section={current}>
                   <View />
                 </SettingsPanelBoundary>
               </SettingsSubPageContext.Provider>

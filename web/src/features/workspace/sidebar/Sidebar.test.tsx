@@ -74,7 +74,7 @@ it("shell-project-controls: Projects get filter and add buttons, a chosen-icon o
   expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
   const tools = screen.getByRole("button", { name: "Filter threads by project" }).closest<HTMLElement>(".sidebar-proj-hd")!;
   expect(within(tools).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
-    "Filter threads by project", "Active chats only", "Add project",
+    "Filter threads by project", "Active chats only", "Sidebar display options", "Add project",
   ]);
   const first = screen.getByRole("button", { name: /orbyn-engineering/ }).closest("li")!;
   expect(first.querySelector(".project-swatch")).not.toBeNull();
@@ -490,4 +490,55 @@ it("centers narrow trailing indicators, aligns 2-line row-rest, and tightens nes
   expect(body).toMatch(/\.sidebar \.teammate-row\s*\{\s*gap:\s*7px;\s*\}/);
   expect(body).toMatch(/\.sidebar \.teammate-row \.sb-bot-face\s*\{\s*width:\s*20px;\s*height:\s*20px;\s*\}/);
   expect(body).toMatch(/\.sidebar \.teammate-row \.row-trailing\s*\{\s*align-self:\s*center;\s*padding-top:\s*0;\s*\}/);
+});
+
+it("exposes project grouping, project order, thread order, working section, and wrap long titles in the sidebar display menu", async () => {
+  useUi.setState({
+    projectGrouping: "separate",
+    projectSort: "updated_at",
+    threadSort: "updated_at",
+    workingSection: false,
+    multilineRows: false,
+  });
+  render(<Sidebar route={{ name: "home" }} />);
+  await flushMicrotasks();
+
+  const trigger = screen.getByRole("button", { name: "Sidebar display options" });
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+  const menu = screen.getByRole("menu", { name: "Sidebar display options" });
+  const workingItem = within(menu).getByRole("menuitemcheckbox", { name: "Working section" });
+  const wrapItem = within(menu).getByRole("menuitemcheckbox", { name: "Wrap long chat titles" });
+  expect(workingItem).toHaveAttribute("aria-checked", "false");
+  expect(wrapItem).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(workingItem);
+  fireEvent.click(wrapItem);
+  expect(useUi.getState().workingSection).toBe(true);
+  expect(useUi.getState().multilineRows).toBe(true);
+
+  const groupingTrigger = within(menu).getByRole("menuitem", { name: "Project grouping" });
+  fireEvent.click(groupingTrigger);
+  const groupingMenu = screen.getByRole("menu", { name: "Project grouping" });
+  const separateRadio = within(groupingMenu).getByRole("menuitemradio", { name: "Separate" });
+  const repoRadio = within(groupingMenu).getByRole("menuitemradio", { name: "Repository" });
+  expect(separateRadio).toHaveAttribute("aria-checked", "true");
+  expect(repoRadio).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(repoRadio);
+  expect(useUi.getState().projectGrouping).toBe("repository");
+  // Live submenu stays open and reflects the updated checked state immediately without stale snapshot.
+  expect(groupingTrigger).toHaveAttribute("aria-expanded", "true");
+  expect(within(groupingMenu).getByRole("menuitemradio", { name: "Repository" })).toHaveAttribute("aria-checked", "true");
+  expect(within(groupingMenu).getByRole("menuitemradio", { name: "Separate" })).toHaveAttribute("aria-checked", "false");
+
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Project order" }));
+  const projectOrderMenu = screen.getByRole("menu", { name: "Project order" });
+  fireEvent.click(within(projectOrderMenu).getByRole("menuitemradio", { name: "Created" }));
+  expect(useUi.getState().projectSort).toBe("created_at");
+
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Thread order" }));
+  const threadOrderMenu = screen.getByRole("menu", { name: "Thread order" });
+  fireEvent.click(within(threadOrderMenu).getByRole("menuitemradio", { name: "Created" }));
+  expect(useUi.getState().threadSort).toBe("created_at");
 });

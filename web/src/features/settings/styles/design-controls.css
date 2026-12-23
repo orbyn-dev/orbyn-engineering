@@ -124,9 +124,8 @@
   align-self: center;
   color: var(--color-muted);
 }
-.settings-search-menu a:hover,
 .settings-search-menu a:focus-visible,
-.settings-search-menu:not(:has(a:hover, a:focus-visible)) a:first-of-type {
+.settings-search-menu a[data-active="true"] {
   background: var(--color-selected);
   color: var(--color-text);
 }

@@ -5,7 +5,7 @@ import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
 import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
 import { ChatSection } from "./ChatSection";
-import { GeneralSection } from "./GeneralSection";
+import { ProjectsSection } from "../projects/Projects";
 import { sentEdits, preferenceWrites } from "../rows/preferenceWrites.test-support";
 
 beforeEach(() => {
@@ -34,9 +34,9 @@ it("reads and writes New threads start in at the device scope and marks device-o
   expect(screen.getAllByText("Applies to this device").length).toBeGreaterThanOrEqual(2);
 });
 
-it("picks the base directory with the folder browser", async () => {
+it("picks the base directory with the folder browser in Projects", async () => {
   const user = userEvent.setup();
-  render(<GeneralSection />);
+  render(<SettingsScopeProvider section="projects"><ProjectsSection /></SettingsScopeProvider>);
   await user.click(await screen.findByRole("button", { name: "Choose…" }));
   const use = await screen.findByRole("button", { name: "Use this folder" });
   await waitFor(() => expect(use).toBeEnabled());

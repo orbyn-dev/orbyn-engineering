@@ -9,8 +9,7 @@ import type { ShellStatus } from "../../../generated/ShellStatus";
 export const BACKGROUND_PAUSE_POLL_MS = 15_000;
 
 /** Concise cadence and pause summary shown on the Activity profile row. */
-export const ACTIVITY_PROFILE_DESCRIPTION =
-  "Saver waits 3× longer, Performance half as long (min 1 min). Pauses on screen lock, and on battery or Low Power Mode in Saver.";
+export const ACTIVITY_PROFILE_DESCRIPTION = "Balances refresh speed and battery use.";
 
 const PAUSED_TEXT: Record<BackgroundPauseRule, string> = {
   screen_locked: "Background work is paused: the screen is locked. It resumes when you unlock.",
@@ -76,7 +75,7 @@ export function useBackgroundPause(): BackgroundPauseState {
   };
 }
 
-/** The one-line state at the top of General while a rule pauses background work. */
+/** The one-line state in General while a rule pauses background work. */
 export function BackgroundPauseStatus({ state }: { state: BackgroundPauseState }) {
   const { background, attached } = state;
   if (!attached || !background?.paused || !background.rule) return null;

@@ -14,7 +14,7 @@ for (const platform of ["windows", "linux"] as const) {
     installMockFetch().reset(`platform-${platform}`);
     render(<GeneralSection />);
     // The other General rows draw once the preferences arrive.
-    expect(await screen.findByRole("switch", { name: "Archive confirmation" })).toBeVisible();
+    expect(await screen.findByRole("switch", { name: "Keep the computer awake during runs" })).toBeVisible();
     expect(screen.queryByRole("radiogroup", { name: "Quit confirmation" })).toBeNull();
     expect(screen.queryByText(/How ⌘Q quits the desktop app on macOS/)).toBeNull();
   });

@@ -75,7 +75,8 @@ function MenuList({
   onBack?(): void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState<{ item: MenuItem; x: number; y: number } | null>(null);
+  const [open, setOpen] = useState<{ label: string; x: number; y: number } | null>(null);
+  const activeItem = open ? items.find((entry) => entry.label === open.label && entry.children) : undefined;
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
   useEffect(() => {
@@ -102,11 +103,11 @@ function MenuList({
   const openSubmenu = (item: MenuItem, button: HTMLElement) => {
     const rect = button.getBoundingClientRect();
     const fits = rect.right + 200 < window.innerWidth;
-    setOpen({ item, x: fits ? rect.right + 4 : rect.left - 204, y: rect.top - 4 });
+    setOpen({ label: item.label, x: fits ? rect.right + 4 : rect.left - 204, y: rect.top - 4 });
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (open) return;
+    if (activeItem) return;
     const buttons = [...(ref.current?.querySelectorAll<HTMLElement>(":scope > button:not(:disabled)") ?? [])];
     const at = buttons.indexOf(document.activeElement as HTMLElement);
     if (event.key === "Escape") {
@@ -163,7 +164,7 @@ function MenuList({
               aria-label={item.content ? item.label : undefined}
               data-destructive={item.destructive || undefined}
               aria-haspopup={item.children ? "menu" : undefined}
-              aria-expanded={item.children ? open?.item === item : undefined}
+              aria-expanded={item.children ? activeItem?.label === item.label : undefined}
               disabled={item.disabled}
               aria-disabled={item.disabled || undefined}
               title={item.title}
@@ -202,18 +203,18 @@ function MenuList({
         ))}
         {footer ? <div className="menu-heading" role="presentation">{footer}</div> : null}
       </div>
-      {open?.item.children ? (
+      {open && activeItem?.children ? (
         <MenuList
           x={open.x}
           y={open.y}
           origin="top left"
-          label={open.item.label}
-          items={open.item.children}
+          label={activeItem.label}
+          items={activeItem.children}
           submenu
           closing={closing}
           onClose={onClose}
           onBack={() => {
-            const label = open.item.label;
+            const label = activeItem.label;
             setOpen(null);
             ref.current?.querySelector<HTMLElement>(`[data-label="${CSS.escape(label)}"]`)?.focus();
           }}

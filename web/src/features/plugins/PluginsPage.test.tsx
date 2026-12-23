@@ -233,13 +233,13 @@ describe("PluginsPage Hub", () => {
   it("keeps Snap Shot out of Settings General while Settings search still opens Plugins", async () => {
     const user = userEvent.setup();
     const general = render(<GeneralSection />);
-    await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
+    expect(await screen.findByRole("heading", { level: 2, name: "App & power" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "Configure in Plugins" })).toBeNull();
     expect(screen.queryByText("Snap Shot")).toBeNull();
     general.unmount();
 
     const { container } = render(<SettingsPage section="general" onClose={() => undefined} />);
-    await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "plugins");
+    await user.type(screen.getByRole("combobox", { name: "Search settings" }), "plugins");
     expect(
       container.querySelector('.settings-search-menu a[aria-label="Plugins"]'),
     ).toHaveAttribute("href", "#/plugins");

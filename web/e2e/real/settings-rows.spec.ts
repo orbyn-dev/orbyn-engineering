@@ -61,8 +61,8 @@ test("Chat and Labs have no Plan mode switch, and Shift+Tab does not switch the 
 test("new worktrees use the fixed sibling location without a custom-location setting", async ({ page }) => {
   await page.goto(`${service.page}#/settings/worktrees`);
   await expect(settings(page).getByLabel("Worktree location")).toHaveCount(0);
-  await page.getByRole("searchbox", { name: "Search settings" }).fill("Worktree location");
-  await expect(page.getByRole("link", { name: "Worktree location · Worktrees", exact: true })).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Search settings" }).fill("Worktree location");
+  await expect(page.getByRole("option", { name: "Worktree location · Worktrees", exact: true })).toHaveCount(0);
   const preferences = await service.api<{ key: string }[]>("GET", "/api/preferences");
   expect(preferences.some((row) => row.key === "worktree_location")).toBe(false);
   await expect(service.api("PUT", "/api/preferences", { values: { worktree_location: join(service.dataDir, "elsewhere") } })).rejects.toThrow(/400/);
