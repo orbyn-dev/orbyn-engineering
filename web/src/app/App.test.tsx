@@ -708,14 +708,14 @@ describe("App against the mock API", () => {
     const notice = failure.closest<HTMLElement>('[role="alert"]');
     if (!notice) throw new Error("Expected an actionable provider error");
     await user.click(within(notice).getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("button", { name: "Claude Code" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Open Claude Code" })).toBeInTheDocument();
   });
 
   it("confirms an engine update and refuses during an active run", async () => {
     const user = userEvent.setup();
     renderSettings("providers");
-    await user.click(await screen.findByRole("button", { name: "Claude Code" }));
-    await user.click(await screen.findByRole("button", { name: "Update to 2.1.20" }));
+    await user.click(await screen.findByRole("button", { name: "Open Claude Code" }));
+    await user.click(await screen.findByRole("tab", { name: "Advanced" })); await user.click(await screen.findByRole("button", { name: "Update to 2.1.20" }));
     const dialog = await screen.findByRole("dialog", { name: "Update Claude Code?" });
     expect(within(dialog).getByText("npm install -g @anthropic-ai/claude-code")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Update" }));
@@ -726,9 +726,9 @@ describe("App against the mock API", () => {
   it("keeps native sign-in separate from the explicit Codex API key choice", async () => {
     const user = userEvent.setup();
     renderSettings("providers");
-    await user.click(await screen.findByRole("button", { name: "Codex" }));
-    await screen.findByRole("heading", { name: "Codex" });
-    await user.click(await screen.findByRole("tab", { name: "Connections" }));
+    await user.click(await screen.findByRole("button", { name: "Open Codex" }));
+    await screen.findByRole("heading", { name: "Codex", level: 2 });
+    await user.click(await screen.findByRole("tab", { name: "Account & Connection" }));
     expect(screen.getByRole("button", { name: "Copy sign-in command" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign in with ChatGPT" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Use device code" })).toBeInTheDocument();
@@ -751,21 +751,21 @@ describe("App against the mock API", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.getByRole("button", { name: "Add provider" })).toHaveFocus());
     expect(window.location.hash).toBe("#/settings/providers");
-    const codex = await screen.findByRole("button", { name: "Codex" });
+    const codex = await screen.findByRole("button", { name: "Open Codex" });
     codex.focus();
     await user.keyboard("{Enter}");
-    const heading = await screen.findByRole("heading", { name: "Codex" });
+    const heading = await screen.findByRole("heading", { name: "Codex", level: 2 });
     await waitFor(() => expect(heading).toHaveFocus());
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Codex" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open Codex" })).toHaveFocus());
     expect(window.location.hash).toBe("#/settings/providers");
   });
 
   it("keeps Codex terminal login separate from optional API key sign-in", async () => {
     const user = userEvent.setup();
     renderSettings("providers");
-    await user.click(await screen.findByRole("button", { name: "Codex" }));
-    await user.click(await screen.findByRole("tab", { name: "Connections" }));
+    await user.click(await screen.findByRole("button", { name: "Open Codex" }));
+    await user.click(await screen.findByRole("tab", { name: "Account & Connection" }));
     const copy = screen.getByRole("button", { name: "Copy sign-in command" });
     expect(copy).toBeEnabled();
     const login = copy.closest(".pw-row-actions");
