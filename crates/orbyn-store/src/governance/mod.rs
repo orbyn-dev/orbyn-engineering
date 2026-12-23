@@ -6,3 +6,4 @@ pub(crate) mod automations;
 pub(crate) mod gate_history;
 pub(crate) mod questions;
 pub(crate) mod redaction;
+pub(crate) mod vault;

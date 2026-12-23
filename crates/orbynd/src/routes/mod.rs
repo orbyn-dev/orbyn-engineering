@@ -173,6 +173,7 @@ mod ui;
 mod updates;
 #[path = "engines/usage.rs"]
 pub mod usage;
+mod vault;
 #[path = "scm/workspace.rs"]
 mod workspace;
 
@@ -367,6 +368,9 @@ mod transcripts_tests;
 #[cfg(test)]
 #[path = "engines/usage_cursor_tests.rs"]
 mod usage_cursor_tests;
+#[cfg(test)]
+#[path = "vault/tests.rs"]
+mod vault_tests;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
@@ -387,6 +391,7 @@ pub fn router(state: AppState) -> Router {
         .merge(media::routes())
         .merge(settings::routes(state.clone()))
         .merge(secrets::routes(state.clone()))
+        .merge(vault::routes(state.clone()))
         .merge(engine_credentials::routes(state.clone()))
         .merge(instance_secrets::routes(state.clone()))
         .merge(provider_config::routes(state.clone()))

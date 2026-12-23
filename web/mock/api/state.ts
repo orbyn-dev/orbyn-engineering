@@ -49,6 +49,7 @@ import { createPluginsMock } from "./plugins.ts";
 import { createQuestionsMock } from "../questions.ts";
 import { createReviewControlsMock } from "../reviewControls.ts";
 import { createSecretsMock } from "../secrets.ts";
+import { createVaultMock } from "../vault/index.ts";
 import { createSemMock } from "../sem.ts";
 import { createSessionPlansMock } from "../sessionPlans.ts";
 import { createSkillProposalsMock } from "../skillProposals.ts";
@@ -157,6 +158,7 @@ export function createMockContext(options: MockOptions = {}) {
     crewNotifyMock: null as unknown as ReturnType<typeof createCrewNotifyMock>,
     workflowsMock: null as unknown as ReturnType<typeof createWorkflowsMock>,
     deviceToolsMock: createDeviceToolsMock(),
+    vaultMock: createVaultMock(),
     semMock: createSemMock(),
     pluginsMock: createPluginsMock(),
 

@@ -4,6 +4,8 @@
 use std::collections::BTreeSet;
 
 use orbyn_contracts::{PatternKind, PatternScope};
+use orbyn_store::VaultRedactionNeedle;
+use regex::RegexBuilder;
 use serde::{Deserialize, Serialize};
 
 use super::builtin::BUILTINS;
@@ -158,6 +160,70 @@ impl Stored {
                 })
                 .collect(),
         )
+    }
+
+    pub fn with_vault(
+        &self,
+        surface: Option<(Surface, Option<&str>)>,
+        include_builtins: bool,
+        needles: &[VaultRedactionNeedle],
+    ) -> Redactor {
+        let on = match surface {
+            None => true,
+            Some((Surface::Terminal, _)) => self.terminal,
+            Some((Surface::Agents, p)) => {
+                self.agents && p.is_none_or(|i| !self.projects_off.contains(i))
+            }
+        };
+        if needles.is_empty() && !on {
+            return Redactor::default();
+        }
+        let pats: &[StoredPattern] = if on { &self.patterns } else { &[] };
+        let mut compiled: Vec<_> = pats
+            .iter()
+            .filter_map(|p| {
+                custom::compile(p.kind, &p.pattern)
+                    .ok()
+                    .map(|r| (p.name.clone(), r, p.applies_to))
+            })
+            .collect();
+        let mut v: Vec<_> = needles
+            .iter()
+            .filter(|n| n.value.chars().count() >= 4)
+            .collect();
+        v.sort_by(|a, b| {
+            b.value
+                .len()
+                .cmp(&a.value.len())
+                .then(a.label.cmp(&b.label))
+        });
+        let mut seen = std::collections::HashSet::new();
+        for n in v.into_iter().filter(|n| seen.insert(n.value.as_str())) {
+            if let Ok(r) = RegexBuilder::new(&regex::escape(&n.value))
+                .size_limit(2 * 1024 * 1024)
+                .build()
+            {
+                compiled.push((format!("Vault: {}", n.label), r, PatternScope::Anywhere));
+            }
+        }
+        let cs = compiled
+            .iter()
+            .map(|(n, r, s)| Custom {
+                name: n,
+                regex: r.clone(),
+                applies_to: *s,
+            })
+            .collect();
+        if include_builtins && on {
+            let off = if surface.is_some() {
+                self.known_formats_off()
+            } else {
+                BTreeSet::new()
+            };
+            Redactor::with(&off, cs)
+        } else {
+            Redactor::only(cs)
+        }
     }
 }
 

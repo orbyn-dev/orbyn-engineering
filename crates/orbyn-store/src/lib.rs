@@ -86,6 +86,7 @@ pub use devices::grants::{DeviceGrant, DeviceGrantFacts};
 pub use devices::usage_snapshots::StoredPeerUsageSnapshot;
 pub use governance::approvals::{NewApproval, RememberRule};
 pub use governance::redaction::StoredRedactionLedgerRow;
+pub use governance::vault::{VaultItemRecord, VaultRedactionNeedle};
 pub use hub::EventHub;
 /// The ordered schema list, so an edge test can build a database at a chosen older version from
 /// the same list a start applies. Test support only: nothing in a normal build reads it.
@@ -158,6 +159,8 @@ pub struct Store {
     /// One lock per Crew task being cancelled, so two cancels of a task run one after the other.
     pub(crate) cancels:
         Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    /// In-memory-only cache of active decrypted Vault secret needles for automatic redaction.
+    pub(crate) vault_needles: governance::vault::VaultRedactionCache,
 }
 
 pub struct NewThread {

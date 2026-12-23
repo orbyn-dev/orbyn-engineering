@@ -91,6 +91,7 @@ export function createMockApi(options: MockOptions = {}) {
       }
       if (parsed.pathname.startsWith("/api/account")) return ctx.accountMock.handle(method, parsed.pathname, body);
       if (parsed.pathname.startsWith("/api/settings/secrets")) return ctx.secretsMock.handle(method, parsed.pathname, body, parsed.searchParams);
+      if (parsed.pathname.startsWith("/api/vault")) return ctx.vaultMock.handle(method, parsed.pathname, body, parsed.searchParams);
       if (
         parsed.pathname === "/api/plugins" ||
         parsed.pathname.startsWith("/api/plugins/") ||

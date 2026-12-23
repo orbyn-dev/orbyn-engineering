@@ -2,15 +2,23 @@
 //! table (`engine_credentials.<engine>`, never synced, default off); the key lives only in the keychain
 //! through [`Credentials`]. The routes and a driver's spawn call these and nothing else.
 
+use std::path::Path;
+use std::sync::Arc;
+
 use orbyn_contracts::{EngineCredentialsState, EngineCredentialsStatus};
 
+#[cfg(any(test, feature = "test-support"))]
+use super::VaultKeyProvider;
 #[cfg(debug_assertions)]
 use super::backend::{DebugMemory, Failure};
 use super::{
     CredentialError, Credentials, ENGINES, EnvSets, InstanceSecretError, InstanceSecretStatus,
-    InstanceSecrets, SpawnSecret, Status,
+    InstanceSecrets, MemoryVaultKeyProvider, SecretBackend, SpawnSecret, Status, VaultService,
 };
+#[cfg(any(not(test), feature = "test-support"))]
+use super::{KeychainOrFileKeyProvider, default_vault_service};
 use crate::app::Core;
+use crate::store::Store;
 
 fn setting_key(engine: &str) -> String {
     format!("engine_credentials.{engine}")
@@ -67,8 +75,58 @@ impl Core {
         ));
         self.antigravity.set_credentials(credentials.clone());
         self.org_billing_credentials = credentials.clone();
+        self.vault = Arc::new(Self::keychain_vault(
+            self.store.clone(),
+            &self.config.data_dir,
+            credentials.backend().clone(),
+        ));
+        let _ = self.vault.sync_redaction_needles();
         self.credentials = credentials;
         self
+    }
+
+    #[cfg(any(not(test), feature = "test-support"))]
+    fn keychain_vault(
+        store: Arc<Store>,
+        dir: &Path,
+        backend: Arc<dyn SecretBackend>,
+    ) -> VaultService {
+        VaultService::new(
+            store,
+            Arc::new(KeychainOrFileKeyProvider::new(
+                backend,
+                default_vault_service(),
+                dir.join(".vault-master.key"),
+            )),
+        )
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_vault_key_provider(mut self, provider: Arc<dyn VaultKeyProvider>) -> Self {
+        self.vault = Arc::new(VaultService::new(self.store.clone(), provider));
+        let _ = self.vault.sync_redaction_needles();
+        self
+    }
+
+    pub(crate) fn build_vault_service(
+        store: Arc<Store>,
+        dir: &Path,
+        backend: Arc<dyn SecretBackend>,
+    ) -> VaultService {
+        #[cfg(test)]
+        {
+            let _ = (dir, backend);
+            VaultService::new(store, Arc::new(MemoryVaultKeyProvider::new()))
+        }
+        #[cfg(not(test))]
+        {
+            #[cfg(debug_assertions)]
+            if std::env::var("ORBYN_E2E_MEMORY_CREDENTIALS").as_deref() == Ok("1") {
+                return VaultService::new(store, Arc::new(MemoryVaultKeyProvider::new()));
+            }
+            let _ = MemoryVaultKeyProvider::new;
+            Self::keychain_vault(store, dir, backend)
+        }
     }
 
     /// Replaces the environment-set keychain, for tests: they use memory and never the real keychain.
@@ -330,5 +388,9 @@ impl Core {
     ) -> Result<Option<SpawnSecret>, CredentialError> {
         self.credentials
             .claude_router_token_for_spawn_bound(instance_id, endpoint)
+    }
+
+    pub fn vault(&self) -> &VaultService {
+        &self.vault
     }
 }
