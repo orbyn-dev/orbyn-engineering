@@ -465,24 +465,24 @@
   --bf-period: calc(2.4s + var(--bf-phase, 0) * .22s);
   --bf-loop: var(--bf-period) ease-in-out 400ms infinite;
 }
-.bf-root[data-animated="true"][data-state="thinking"] .bf-eyes { animation: bf-look var(--bf-loop); }
+.bf-root[data-animated="true"][data-state="thinking"] .bf-eyes:not(.bb-shades) { animation: bf-look var(--bf-loop); }
 .bf-root[data-animated="true"][data-state="thinking"] .bf-halo { animation: bf-halo-think var(--bf-loop); }
 .bf-root[data-animated="true"][data-state="thinking"] .bf-think-dots i { animation: bf-think-dot 1.2s ease-in-out infinite; }
 .bf-root[data-animated="true"][data-state="thinking"] .bf-think-dots i:nth-child(2) { animation-delay: 160ms; }
 .bf-root[data-animated="true"][data-state="thinking"] .bf-think-dots i:nth-child(3) { animation-delay: 320ms; }
 .bf-root[data-animated="true"][data-state="waiting"] .bf-halo { animation: bf-halo-wait 1.9s ease-in-out infinite; }
-.bf-root[data-animated="true"][data-state="working"] .bf-eyes { animation: bf-eye-focus var(--bf-loop); }
+.bf-root[data-animated="true"][data-state="working"] .bf-eyes:not(.bb-shades) { animation: bf-eye-focus var(--bf-loop); }
 .bf-root[data-animated="true"][data-state="working"] .bf-halo { animation: bf-halo-work var(--bf-loop); }
-.bf-root[data-animated="true"][data-state="working"]:is([data-activity="read"], [data-role="reviewer"]:not([data-activity]), [data-role="researcher"]:not([data-activity])) .bf-eyes {
+.bf-root[data-animated="true"][data-state="working"]:not([data-face-style="peek_a_boo"]):is([data-activity="read"], [data-role="reviewer"]:not([data-activity]), [data-role="researcher"]:not([data-activity])) .bf-eyes:not(.bb-shades) {
   animation-name: bf-scan;
 }
-.bf-root[data-animated="true"][data-state="working"]:is([data-activity="edit"], [data-role="builder"]:not([data-activity])) .bf-eyes {
+.bf-root[data-animated="true"][data-state="working"]:not([data-face-style="peek_a_boo"]):is([data-activity="edit"], [data-role="builder"]:not([data-activity])) .bf-eyes:not(.bb-shades) {
   animation-name: bf-type;
 }
-.bf-root[data-animated="true"][data-state="working"][data-activity="run"] .bf-head { animation: bf-bob var(--bf-loop); }
-.bf-root[data-animated="true"][data-state="compacting"] .bf-head { animation: bf-compact var(--bf-loop); }
+.bf-root:not([data-face-style])[data-animated="true"][data-state="working"][data-activity="run"] .bf-head { animation: bf-bob var(--bf-loop); }
+.bf-root:not([data-face-style])[data-animated="true"][data-state="compacting"] .bf-head { animation: bf-compact var(--bf-loop); }
 .bf-root[data-anim-mode="expressive"][data-state="compacting"] .bf-halo { animation: bf-halo-compact var(--bf-loop); }
-.bf-root[data-anim-mode="expressive"][data-state="thinking"] .bf-shell { animation: bf-tilt var(--bf-loop); }
+.bf-root:not([data-face-style])[data-anim-mode="expressive"][data-state="thinking"] .bf-shell { animation: bf-tilt var(--bf-loop); }
 .bf-root[data-anim-mode="expressive"][data-state="working"] .bf-sheen { animation: bf-sheen var(--bf-loop); }
 .bf-root[data-anim-mode="expressive"][data-state="working"] .bf-visor { animation: bf-visor var(--bf-loop); }
 .bf-root[data-anim-mode="expressive"][data-state="working"] .bf-accent { animation: bf-accent var(--bf-loop); }

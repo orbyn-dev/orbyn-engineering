@@ -26,10 +26,10 @@ const BABY_BOSS_EYES: OpenEyesGeometry = {
 const PEEK_A_BOO_EYES: OpenEyesGeometry = {
   lx: 22.5,
   rx: 41.5,
-  cy: 27.2,
-  rxRadius: 4.1,
-  ryRadius: 4.5,
-  glintR: 1.6,
+  cy: 27.6,
+  rxRadius: 3.9,
+  ryRadius: 4.0,
+  glintR: 1.5,
 };
 
 const CAP_BABY_EYES: OpenEyesGeometry = {
@@ -147,7 +147,7 @@ export function renderPeekABooStyle(ctx: BabyRenderContext) {
             fill="var(--bb-hair)"
           />
           <path
-            d="M16 23 C17 14 25 11 33 11.5 C42 12 48 16.5 48 23 C42 19 35 18 26 19.2 C21 20 18 21.5 16 23 Z"
+            d="M16 21 C17 13 25 10.5 33 11 C42 11.5 48 15.5 48 21 C42 17 35 16 26 17.2 C21 18 18 19.5 16 21 Z"
             fill="var(--bb-hair)"
           />
         </>
@@ -156,9 +156,9 @@ export function renderPeekABooStyle(ctx: BabyRenderContext) {
       <ellipse cx={18.8} cy={41.2} rx={4.4} ry={2.7} fill="var(--bb-blush)" opacity={0.58} />
       <ellipse cx={45.2} cy={41.2} rx={4.4} ry={2.7} fill="var(--bb-blush)" opacity={0.58} />
       <g data-low-shades="true" aria-hidden="true">
-        <path d="M12 34.2 H52" stroke="var(--bb-shades)" strokeWidth={2.4} strokeLinecap="round" />
-        <rect x={13.5} y={33} width={15.5} height={7.6} rx={3.2} fill="var(--bb-shades)" stroke="var(--bb-shades-rim)" strokeWidth={1} />
-        <rect x={35} y={33} width={15.5} height={7.6} rx={3.2} fill="var(--bb-shades)" stroke="var(--bb-shades-rim)" strokeWidth={1} />
+        <path d="M12 35.6 H52" stroke="var(--bb-shades)" strokeWidth={2.4} strokeLinecap="round" />
+        <rect x={13.5} y={34.4} width={15.5} height={7.2} rx={3.2} fill="var(--bb-shades)" stroke="var(--bb-shades-rim)" strokeWidth={1} />
+        <rect x={35} y={34.4} width={15.5} height={7.2} rx={3.2} fill="var(--bb-shades)" stroke="var(--bb-shades-rim)" strokeWidth={1} />
       </g>
       <ReactiveMouth
         state={state}

@@ -432,9 +432,7 @@ article.crew-rcard[data-studio-dispatch="true"] .studio-bot-mention {
   }
 
   /* Calm left-to-right luminance shimmer sweep using AA-safe Light/Dark/Dim tokens. */
-  .studio-live-shimmer[data-shimmer="true"],
-  .tcr.s-run .tla,
-  .tcr.s-run .tlb {
+  .studio-live-shimmer[data-shimmer="true"] {
     background-image: linear-gradient(
       110deg,
       var(--color-textSoft) 0%,
@@ -491,19 +489,26 @@ article.crew-rcard[data-studio-dispatch="true"] .studio-bot-mention {
 @media (prefers-reduced-motion: reduce) {
   .studio-live-dots i,
   .studio-live-shimmer,
-  .tcr.s-run .tla,
-  .tcr.s-run .tlb,
   .studio-status-warn {
     animation: none;
   }
 
-  .studio-live-shimmer,
-  .tcr.s-run .tla,
-  .tcr.s-run .tlb {
+  .studio-live-shimmer {
     background-image: none;
     -webkit-background-clip: border-box;
     background-clip: border-box;
     color: var(--color-textSoft);
+  }
+}
+
+@media (forced-colors: active) {
+  .studio-live-shimmer,
+  .studio-live-shimmer[data-shimmer="true"] {
+    animation: none;
+    background-image: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    color: CanvasText;
   }
 }
 

@@ -308,8 +308,10 @@ describe("studioTimeline.css token hygiene", () => {
     expect(stripped).not.toContain("--color-faint");
   });
 
-  it("uses AA --color-warnText token and prefers-reduced-motion pause rule", () => {
+  it("uses AA --color-warnText token, prefers-reduced-motion pause, and forced-colors CanvasText fallback", () => {
     expect(stripped).toContain("var(--color-warnText)");
     expect(stripped).toMatch(/@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)/);
+    expect(stripped).toMatch(/@media\s*\(\s*forced-colors:\s*active\s*\)[\s\S]*color:\s*CanvasText/);
+    expect(stripped).not.toContain(".tcr.s-run");
   });
 });

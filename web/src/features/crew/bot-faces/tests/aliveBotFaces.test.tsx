@@ -1,10 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../../../product/state/ui";
 import { defaults } from "../../../../product/state/ui/defaults";
 import { savedPrefs } from "../../../../product/state/ui/savedPrefs";
 import { DEFAULT_CREW_GLOBAL } from "../../home/crewProfileModel";
-import { BotFace, resetBotReactionHistory, type BotSize } from "../index";
+import { BotFace, resetBotReactionHistory, useBotStateReaction, type BotSize, type BotState } from "../index";
 
 beforeEach(() => {
   localStorage.clear();
@@ -105,5 +107,57 @@ describe("Alive Crew BotFaces (#4636)", () => {
     expect(root).not.toHaveAttribute("data-reaction");
     expect(root).toHaveAttribute("data-reaction-static", "verified");
     expect(container.querySelector('.bb-eyes-happy[data-eye-mark="happy"]')).not.toBeNull();
+  });
+
+  it("useBotStateReaction never fires verified on config-load thinking->idle or failed/cancelled runs", () => {
+    function Harness({
+      seedId,
+      state,
+      lastRunState,
+      activeRunId,
+    }: {
+      seedId: string;
+      state: BotState;
+      lastRunState?: string | null;
+      activeRunId?: string | null;
+    }) {
+      const reaction = useBotStateReaction(seedId, state, { lastRunState, activeRunId });
+      return <BotFace role="chief_of_staff" size={28} state={state} reaction={reaction} />;
+    }
+
+    // Draft config finishes loading (thinking -> idle with no completed run): must NOT celebrate.
+    const loadView = render(<Harness seedId="draft:p1" state="thinking" lastRunState={null} />);
+    loadView.rerender(<Harness seedId="draft:p1" state="idle" lastRunState={null} />);
+    expect(loadView.container.querySelector(".bf-root")).not.toHaveAttribute("data-reaction");
+    loadView.unmount();
+
+    // Cancelled / failed / interrupted runs returning to idle: must NOT celebrate.
+    for (const outcome of ["cancelled", "failed", "interrupted", null] as const) {
+      const view = render(<Harness seedId={`run-${outcome}`} state="working" activeRunId="r1" />);
+      view.rerender(<Harness seedId={`run-${outcome}`} state="idle" lastRunState={outcome} activeRunId={null} />);
+      expect(view.container.querySelector(".bf-root")).not.toHaveAttribute("data-reaction");
+      view.unmount();
+    }
+
+    // Explicit completed run transitioning working -> idle: DOES celebrate verified.
+    const okView = render(<Harness seedId="run-ok" state="working" activeRunId="r-ok" />);
+    okView.rerender(<Harness seedId="run-ok" state="idle" lastRunState="completed" activeRunId={null} />);
+    expect(okView.container.querySelector(".bf-root")).toHaveAttribute("data-reaction", "verified");
+    okView.unmount();
+  });
+
+  it("keeps single motion ownership across botFaces, botFacesReactions, and babyFounder stylesheets", () => {
+    const dir = join(process.cwd(), "src/features/crew/bot-faces");
+    const facesCss = readFileSync(join(dir, "botFaces.css"), "utf8");
+    const reactionsCss = readFileSync(join(dir, "botFacesReactions.css"), "utf8");
+    const babyCss = readFileSync(join(dir, "styles/babyFounder.css"), "utf8");
+
+    expect(facesCss).toContain('.bf-root:not([data-face-style])[data-animated="true"][data-state="working"][data-activity="run"] .bf-head');
+    expect(facesCss).toContain('.bf-root:not([data-face-style])[data-animated="true"][data-state="compacting"] .bf-head');
+    expect(facesCss).toContain('.bf-root:not([data-face-style])[data-anim-mode="expressive"][data-state="thinking"] .bf-shell');
+    expect(facesCss).toContain('.bf-eyes:not(.bb-shades)');
+    expect(reactionsCss).toContain('.bf-root:not([data-face-style])[data-reaction="verified"] .bf-head');
+    expect(babyCss).toContain('.bf-root[data-face-style][data-animated="true"][data-state="working"]:not([data-reaction]) .bb-head');
+    expect(babyCss).toContain(".bb-eyes,\n.bb-eye {\n  transform-box: fill-box;\n  transform-origin: center;\n}");
   });
 });

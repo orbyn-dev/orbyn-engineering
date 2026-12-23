@@ -136,7 +136,7 @@
   .bf-root[data-reaction="handoff"][data-reaction-side="sender"][data-reaction-direction="down"] .bf-eyes { animation: bf-rx-handoff-send-down-eyes var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
   .bf-root[data-reaction="handoff"][data-reaction-side="recipient"] .bf-head { animation: bf-rx-handoff-receive var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
   .bf-root[data-reaction="handoff"][data-reaction-side="recipient"] .bf-eyes { animation: bf-rx-handoff-receive-eyes var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
-  .bf-root[data-reaction="verified"] .bf-head { animation: bf-rx-verified var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
+  .bf-root:not([data-face-style])[data-reaction="verified"] .bf-head { animation: bf-rx-verified var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
   .bf-root[data-reaction="verified"] .bf-eyes { animation: bf-rx-verified-eyes var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
   .bf-root[data-reaction="verified"] .bf-smile { animation: bf-rx-verified-smile var(--bf-rx-duration) var(--bf-rx-ease) both; }
   .bf-root[data-reaction="verified"] .bb-eyes-open { opacity: 0; }

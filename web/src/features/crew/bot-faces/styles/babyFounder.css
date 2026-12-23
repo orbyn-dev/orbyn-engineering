@@ -150,13 +150,13 @@
 }
 
 .bb-head,
-.bb-eyes,
 .bb-shades,
 .bb-sprout,
 .bb-glint {
   transform-box: view-box;
 }
 
+.bb-eyes,
 .bb-eye {
   transform-box: fill-box;
   transform-origin: center;
@@ -166,7 +166,6 @@
   transform-origin: 32px 44px;
 }
 
-.bb-eyes,
 .bb-shades {
   transform-origin: 32px 33px;
 }
@@ -361,11 +360,11 @@
   animation: bb-eye-blink calc(4.2s + var(--bf-phase, 0) * 0.5s) ease-in-out calc(var(--bf-phase, 0) * -1.1s) infinite;
 }
 
-.bf-root[data-face-style][data-animated="true"][data-state="thinking"] .bb-head {
+.bf-root[data-face-style][data-animated="true"][data-state="thinking"]:not([data-reaction]) .bb-head {
   animation: bb-think-tilt calc(var(--bb-speed) * (2.2s + var(--bf-phase, 0) * 0.16s)) ease-in-out 400ms infinite;
 }
 
-.bf-root[data-face-style][data-animated="true"][data-state="working"] .bb-head {
+.bf-root[data-face-style][data-animated="true"][data-state="working"]:not([data-reaction]) .bb-head {
   animation: bb-hop calc(var(--bb-speed) * (1.1s + var(--bf-phase, 0) * 0.12s)) var(--bb-ease-bounce) 400ms infinite;
 }
 
@@ -374,15 +373,15 @@
   animation: bb-eye-glance-right calc(var(--bb-speed) * 1.6s) ease-in-out infinite;
 }
 
-.bf-root[data-face-style][data-animated="true"][data-state="working"] .bb-glint {
+.bf-root[data-face-style][data-animated="true"][data-state="working"]:not([data-reaction]) .bb-glint {
   animation: bb-glint-sweep calc(var(--bb-speed) * (1.2s + var(--bf-phase, 0) * 0.12s)) ease-in-out 400ms infinite;
 }
 
-.bf-root[data-face-style][data-animated="true"][data-state="compacting"] .bb-head {
+.bf-root[data-face-style][data-animated="true"][data-state="compacting"]:not([data-reaction]) .bb-head {
   animation: bb-compact calc(var(--bb-speed) * (1.8s + var(--bf-phase, 0) * 0.14s)) ease-in-out 400ms infinite;
 }
 
-.bf-root[data-face-style][data-animated="true"][data-state="waiting"] .bb-head {
+.bf-root[data-face-style][data-animated="true"][data-state="waiting"]:not([data-reaction]) .bb-head {
   animation: bb-wave calc(var(--bb-speed) * (1.5s + var(--bf-phase, 0) * 0.14s)) ease-in-out 400ms infinite;
 }
 

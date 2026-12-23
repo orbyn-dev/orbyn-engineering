@@ -34,7 +34,7 @@ export const BOT_FACE_STYLES: readonly FaceStyleMeta[] = [
   {
     id: "baby_boss",
     label: "Baby Boss",
-    description: "Chubby rosy-cheeked baby head with hair tuft and optional signature Wayfarers.",
+    description: "Chubby rosy-cheeked baby head with hair tuft and signature Wayfarers, toggleable.",
   },
   {
     id: "peek_a_boo",

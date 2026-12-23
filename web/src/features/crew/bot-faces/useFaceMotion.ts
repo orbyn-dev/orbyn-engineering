@@ -115,15 +115,17 @@ export function useFaceMotion(
 
 /**
  * Derives one-shot reactions from live durable state transitions (never on initial mount/hydration).
- * Used to keep Chief of Staff rows in the sidebar, rail, and composer alive on state changes.
+ * Celebrates "verified" only on explicit completion evidence (e.g. `lastRunState === "completed"`),
+ * never on config-load `thinking -> idle`, cancellation, or failed sends.
  */
 export function useBotStateReaction(
   seedId: string,
   state: BotState,
-  options?: { lastRunState?: string | null; activeRunId?: string | null },
+  options?: { lastRunState?: string | null; activeRunId?: string | null; verified?: boolean },
 ): BotReaction | undefined {
   const lastRunState = options?.lastRunState ?? null;
   const activeRunId = options?.activeRunId ?? null;
+  const verified = options?.verified === true;
   const prevRef = useRef<{ seedId: string; state: BotState; runId: string | null } | null>(null);
   const seqRef = useRef(0);
   const [reaction, setReaction] = useState<BotReaction | undefined>(undefined);
@@ -144,13 +146,7 @@ export function useBotStateReaction(
       prev.state === "waiting";
     const nextSeq = ++seqRef.current;
 
-    if (
-      state === "idle" &&
-      wasLive &&
-      lastRunState !== "failed" &&
-      lastRunState !== "cancelled" &&
-      lastRunState !== "interrupted"
-    ) {
+    if (state === "idle" && wasLive && (lastRunState === "completed" || verified)) {
       setReaction({
         id: JSON.stringify(["state-verified", seedId, prev.runId ?? "", nextSeq]),
         kind: "verified",
@@ -177,7 +173,7 @@ export function useBotStateReaction(
         kind: "assigned",
       });
     }
-  }, [seedId, state, lastRunState, activeRunId]);
+  }, [seedId, state, lastRunState, activeRunId, verified]);
 
   return reaction;
 }
