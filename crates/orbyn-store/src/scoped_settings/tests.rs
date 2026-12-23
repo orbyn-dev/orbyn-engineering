@@ -304,3 +304,26 @@ fn a_refused_action_write_leaves_no_audit_row() {
     assert!(result.is_err());
     assert!(store.list_audit(None, 20).unwrap().is_empty());
 }
+
+#[test]
+fn partial_server_settings_blob_in_sqlite_preserves_fields_instead_of_wiping_to_defaults() {
+    let (_dir, store, _, _) = fixture();
+    store
+        .set_setting(
+            "server_settings",
+            r#"{"background_update_checks":false,"update_track":"beta","title_instructions":"Keep short"}"#,
+        )
+        .unwrap();
+    let loaded = store.settings().unwrap();
+    assert_eq!(loaded.background_update_checks, Some(false));
+    assert_eq!(
+        loaded.update_track,
+        Some(orbyn_contracts::UpdateTrack::Beta)
+    );
+    assert_eq!(loaded.title_instructions.as_deref(), Some("Keep short"));
+    assert_eq!(
+        loaded.auto_settle,
+        orbyn_contracts::AutoSettleSettings::default()
+    );
+    assert!(loaded.snooze_presets.is_empty());
+}

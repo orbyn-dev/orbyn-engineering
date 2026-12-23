@@ -17,10 +17,31 @@ pub enum AutoSettleChoice {
 wire! {
 pub struct AutoSettleSettings {
     /// Idle days before settling; `None` turns the idle rule off.
+    #[serde(default = "default_auto_settle_after_days")]
     pub after_days: Option<u32>,
+    #[serde(default = "default_true")]
     pub on_merge: bool,
+    #[serde(default)]
     pub keep_pull_requests: bool,
 }
+}
+
+impl Default for AutoSettleSettings {
+    fn default() -> Self {
+        Self {
+            after_days: default_auto_settle_after_days(),
+            on_merge: true,
+            keep_pull_requests: false,
+        }
+    }
+}
+
+fn default_auto_settle_after_days() -> Option<u32> {
+    Some(3)
+}
+
+fn default_true() -> bool {
+    true
 }
 
 wire! {
@@ -34,8 +55,11 @@ pub struct SnoozePreset {
 wire! {
 /// Service-wide settings. Fields only ever get added, with defaults.
 pub struct ServerSettings {
+    #[serde(default)]
     pub auto_settle: AutoSettleSettings,
+    #[serde(default)]
     pub snooze_presets: Vec<SnoozePreset>,
+    #[serde(default)]
     pub title_instructions: Option<String>,
     /// `false` turns background update checks off. Absent means on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -432,4 +456,49 @@ pub struct CursorAuthCancelResponse {
     #[ts(optional)]
     pub instance_id: Option<String>,
 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_server_settings_json_deserializes_with_defaults_without_wiping_preserved_fields() {
+        let empty: ServerSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty.auto_settle, AutoSettleSettings::default());
+        assert_eq!(empty.auto_settle.after_days, Some(3));
+        assert!(empty.auto_settle.on_merge);
+        assert!(!empty.auto_settle.keep_pull_requests);
+        assert!(empty.snooze_presets.is_empty());
+        assert_eq!(empty.title_instructions, None);
+
+        let partial: ServerSettings = serde_json::from_str(
+            r#"{
+                "background_update_checks": false,
+                "update_track": "beta",
+                "title_instructions": "Keep titles concise"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(partial.auto_settle, AutoSettleSettings::default());
+        assert!(partial.snooze_presets.is_empty());
+        assert_eq!(
+            partial.title_instructions.as_deref(),
+            Some("Keep titles concise")
+        );
+        assert_eq!(partial.background_update_checks, Some(false));
+        assert_eq!(partial.update_track, Some(UpdateTrack::Beta));
+
+        let partial_auto_settle: ServerSettings = serde_json::from_str(
+            r#"{
+                "auto_settle": { "after_days": null },
+                "background_update_checks": false
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(partial_auto_settle.auto_settle.after_days, None);
+        assert!(partial_auto_settle.auto_settle.on_merge);
+        assert!(!partial_auto_settle.auto_settle.keep_pull_requests);
+        assert_eq!(partial_auto_settle.background_update_checks, Some(false));
+    }
 }
