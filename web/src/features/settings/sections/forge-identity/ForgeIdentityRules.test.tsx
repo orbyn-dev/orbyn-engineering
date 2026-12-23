@@ -160,6 +160,21 @@ describe("ForgeIdentityRules", () => {
     expect(alerts.some((el) => el.textContent?.includes("Unavailable"))).toBe(true);
     expect(alerts.some((el) => el.textContent?.includes("@red is unavailable"))).toBe(true);
   });
+
+  it("auto-collapses inside a disclosure when there is at most one GitHub account and zero custom rules", async () => {
+    const user = userEvent.setup();
+    const singleAccount: ForgeHostAccount[] = [{ host: "github.com", account: "blue", active: true, available: true }];
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json([])));
+    render(<ForgeIdentityRules forges={makeGitHubForge(singleAccount)} offline={false} />);
+
+    const toggle = await screen.findByRole("button", { name: "GitHub account rules" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region", { name: "GitHub account rules" })).toBeNull();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("region", { name: "GitHub account rules" })).toBeVisible();
+  });
 });
 
 describe("RepositoryAccess identity override", () => {

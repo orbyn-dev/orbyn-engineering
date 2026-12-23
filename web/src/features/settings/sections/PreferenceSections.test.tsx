@@ -1,14 +1,17 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { MockApi } from "../../../../mock/api";
 import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
+import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
 import { ChatSection } from "./ChatSection";
-import { DiffsSection } from "./DiffsSection";
+import { GitPrsTab } from "./source-control/GitPrsTab";
 import { preferenceWrites, sentEdits } from "../rows/preferenceWrites.test-support";
 
+let mock: MockApi;
 beforeEach(() => {
-  installMockFetch();
+  mock = installMockFetch();
   window.location.hash = "";
 });
 afterEach(() => vi.restoreAllMocks());
@@ -24,30 +27,49 @@ it("offers the reference usage-limit defaults with their existing preference key
   expect(Object.keys(write?.if_match ?? {})).toEqual(["auto_resume_limited_threads"]);
 });
 
-it("turns review guides on and sets the guide model", async () => {
+it("gates guide instructions and guide model behind Review guides and defaults Guide model to Automatic", async () => {
   const user = userEvent.setup();
-  render(<DiffsSection />);
-  await user.click(await screen.findByRole("switch", { name: "Review guides" }));
+  render(<GitPrsTab />);
+  const toggle = await screen.findByRole("switch", { name: "Review guides" });
+  expect(toggle).not.toBeChecked();
+  expect(screen.queryByLabelText("Guide instructions")).toBeNull();
+  expect(screen.queryByText("Guide model")).toBeNull();
+  await user.click(toggle);
   await waitFor(() => expect(sentEdits()).toEqual([{ review_guides_enabled: { op: "set", value: true } }]));
-  expect(screen.getByLabelText("Guide instructions")).toBeInTheDocument();
-  await user.type(screen.getByLabelText("Guide model"), "big-model");
-  await user.tab();
-  await waitFor(() => expect(sentEdits()).toEqual([
-    { review_guides_enabled: { op: "set", value: true } },
-    { review_guide_model: { op: "set", value: "big-model" } },
-  ]));
+  expect(await screen.findByLabelText("Guide instructions")).toBeInTheDocument();
+  expect(screen.getByText("Guide model")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Guide model" })).toHaveTextContent("Automatic");
 });
 
-it("sets the diff view from settings and follows the diff panel's stored layout", async () => {
+it("saves Guide model cleanly when starting from a Mixed project-group state without duplicating Mixed", async () => {
   const user = userEvent.setup();
-  useUi.getState().setPrefs({ diffLayout: "stacked" });
-  render(<DiffsSection />);
-  const group = await screen.findByRole("radiogroup", { name: "Diff view" });
-  expect(within(group).getByRole("radio", { name: "Unified" })).toBeChecked();
-  await user.click(within(group).getByRole("radio", { name: "Split" }));
-  expect(useUi.getState().diffLayout).toBe("split");
-  act(() => useUi.getState().setPrefs({ diffLayout: "stacked" }));
-  expect(within(group).getByRole("radio", { name: "Unified" })).toBeChecked();
+  mock.groupProjects(["p-app", "p-site"]);
+  mock.handle("PUT", "/api/projects/p-app/preferences", { values: { review_guides_enabled: true, review_guide_model: "claude-sonnet" } });
+  mock.handle("PUT", "/api/projects/p-site/preferences", { values: { review_guides_enabled: true, review_guide_model: "gpt-5" } });
+  window.location.hash = `#/settings/source-control?project=${encodeURIComponent("mock:group:p-app+p-site")}`;
+
+  render(
+    <SettingsScopeProvider section="source-control">
+      <GitPrsTab />
+    </SettingsScopeProvider>,
+  );
+
+  const select = await screen.findByRole("button", { name: "Guide model" });
+  expect(select).toHaveTextContent("Mixed");
+  const row = select.closest(".setting-line") as HTMLElement;
+  expect(row.querySelectorAll("fieldset span")).toHaveLength(1);
+
+  await user.click(select);
+  await user.click(screen.getByRole("option", { name: "Automatic" }));
+  await waitFor(() => expect(sentEdits()).toContainEqual({ review_guide_model: { op: "set", value: "" } }));
+});
+
+it("drops Diff view and Ignore whitespace duplicates from Settings (they live inline in Changes)", async () => {
+  useUi.getState().setPrefs({ diffLayout: "stacked", diffIgnoreWhitespace: false });
+  render(<GitPrsTab />);
+  expect(await screen.findByRole("button", { name: "Merge method" })).toBeVisible();
+  expect(screen.queryByRole("radiogroup", { name: "Diff view" })).toBeNull();
+  expect(screen.queryByRole("switch", { name: "Ignore whitespace changes" })).toBeNull();
 });
 
 it("drops the no-op Compact idle threads row and accepts no idle-compaction override", async () => {

@@ -50,7 +50,7 @@ test("opening Advanced cannot scroll its panel before provenance opens", async (
     // Provenance sits in the Worktrees rows, which are no longer folded.
     await page.clock.resume();
     await page.goto(`${service.page}#/settings/worktrees`);
-    const row = page.locator("#worktrees-branch-prefix");
+    const row = page.locator("#source-control-branch-prefix");
     await row.getByRole("button", { name: "Default", exact: true }).click();
     const popup = row.getByRole("dialog", { name: "Branch prefix", exact: true });
     await expect(popup).toBeVisible(); await expect(popup.getByText("Overridden by", { exact: true })).toBeVisible();

@@ -105,7 +105,9 @@ function RuleSelect({ label, current, disabled, set }: { label: string; current:
 }
 
 /** The mode of one project: Off, Custom or Inherit (Mixed while the checkouts of one project disagree). */
-function ModeSelect({ label, mode, mixed, disabled, set }: { label: string; mode: Mode; mixed?: boolean; disabled: boolean; set(next: Mode): void }) {
+function ModeSelect({ label, mode, mixed, disabled, allowInherit = true, set }: {
+  label: string; mode: Mode; mixed?: boolean; disabled: boolean; allowInherit?: boolean; set(next: Mode): void;
+}) {
   return <NativeSelect
     ariaLabel={label}
     disabled={disabled}
@@ -114,7 +116,7 @@ function ModeSelect({ label, mode, mixed, disabled, set }: { label: string; mode
       ...(mixed ? [{ value: "mixed", label: "Mixed", disabled: true }] : []),
       { value: "off", label: "Off" },
       { value: "custom", label: "Custom" },
-      { value: "inherit", label: "Inherit" },
+      ...(allowInherit ? [{ value: "inherit", label: "Inherit" }] : []),
     ]}
     onChange={(next) => set(next as Mode)}
   />;
@@ -237,7 +239,14 @@ function CleanupRules({ query }: { query: ProjectScopesQuery }) {
       scope: target, membership_version: version, if_match: { [current.key]: current.revision }, edits: { [current.key]: edit } });
   const environmentValue = row.environment.value;
   const retry = error ? <p role="alert" className="field-error">{error} <NativeButton size="sm" disabled={disabled} onClick={read.reload}>Retry</NativeButton></p> : null;
-  if (all) return <ProjectsTable row={row} groups={snapshot.catalog.groups} rulesOf={rulesOf} from={from} disabled={disabled} retry={retry}
+  const saveGlobal = (edit: PreferenceEdit, withLegacy = false) => {
+    void guard(async () => {
+      if (withLegacy) await checkLegacyAge(query, legacyAge);
+      await put(query, snapshot.catalog.version, row, edit);
+    });
+  };
+  if (all) return <ProjectsTable row={row} groups={snapshot.catalog.groups} rulesOf={rulesOf} legacyAge={legacyAge} from={from} disabled={disabled} retry={retry}
+    writeGlobal={saveGlobal}
     write={(group, steps) => guard(async () => {
       for (const step of steps) {
         const target: ProjectScopesQuery = { selection: step.projectId === null ? { kind: "project_group", group_key: group.key }
@@ -291,18 +300,43 @@ function CleanupRules({ query }: { query: ProjectScopesQuery }) {
   </SettingGroup>;
 }
 
-/** Every project with its own mode and rules (s-x-worktrees-cleanup-rules). The settled-worktree counts and sizes have no data yet, so that column is left out. */
-function ProjectsTable({ row, groups, rulesOf, from, write, disabled, retry }: {
+/** Global default plus per-project overrides in All projects scope so users can edit the device default directly. */
+function ProjectsTable({ row, groups, rulesOf, legacyAge, from, writeGlobal, write, disabled, retry }: {
   row: ScopedPreferenceRow;
   groups: ProjectScopeGroup[];
   rulesOf(value: unknown): Rules;
+  legacyAge: number | null;
   from: string;
+  writeGlobal(edit: PreferenceEdit, withLegacy?: boolean): void;
   write(group: ProjectScopeGroup, steps: CleanupStep[]): Promise<boolean>;
   disabled: boolean;
   retry: React.ReactNode;
 }) {
-  return <div id="worktrees-automatic-cleanup" tabIndex={-1}><SettingGroup>
+  const envPolicy = policy(row.environment.value);
+  const envRules = rulesOf(row.environment.value);
+  const envMode: "off" | "custom" = envPolicy.mode === "custom" || (!envPolicy.mode && legacyAge !== null) ? "custom" : "off";
+  return <div id="source-control-automatic-worktree-cleanup" tabIndex={-1}><SettingGroup>
     {retry}
+    <SettingRow
+      title={`Default (${from})`}
+      description="Applies to every project set to Inherit."
+    >
+      <ModeSelect
+        label={`${TITLE} default (${from})`}
+        mode={envMode}
+        allowInherit={false}
+        disabled={disabled}
+        set={(next) => {
+          if (next === "off") writeGlobal(modeEdit("off", null));
+          else if (next === "custom") writeGlobal(modeEdit("custom", envRules), !envPolicy.mode);
+        }}
+      />
+    </SettingRow>
+    {envMode === "custom" ? (
+      <div role="table" aria-label={`Default worktree cleanup rules (${from})`} className="set-tbl cleanup">
+        <RuleRows mode="custom" rules={envRules} scopeLabel={from} disabled={disabled} setRule={(key, days) => writeGlobal(ruleEdit(key, days))} />
+      </div>
+    ) : null}
     <div role="table" aria-label="Automatic worktree cleanup by project" className="set-tbl cleanup">
       <div role="row" className="set-tr h"><span role="columnheader">Project and cleanup rules</span><span role="columnheader">{TITLE}</span></div>
       {groups.map((group) => {

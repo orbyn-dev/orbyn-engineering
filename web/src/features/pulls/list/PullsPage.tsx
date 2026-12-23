@@ -392,7 +392,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
       {signedOut ? (
         <SignedOut
           forge={forgeLabel}
-          onSignIn={() => navigate({ name: "settings", section: "source-control" })}
+          onSignIn={() => navigate({ name: "settings", section: "source-control", tab: "forges" })}
           onLater={() => (window.history.length > 1 ? window.history.back() : navigate({ name: "home" }))}
         />
       ) : (

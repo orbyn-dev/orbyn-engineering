@@ -46,11 +46,11 @@ function TrackerGroup({ query, trackers, onPick, dismiss }: { query: IssueQuery;
             {query.tracker === row.tracker ? <Check size={14} aria-hidden /> : null}
           </button>
           {row.connected ? null : (
-            <Button small onClick={() => { navigate({ name: "settings", section: "source-control" }); dismiss?.(); }}>Connect</Button>
+            <Button small onClick={() => { navigate({ name: "settings", section: "source-control", tab: "forges" }); dismiss?.(); }}>Connect</Button>
           )}
         </div>
       ))}
-      <button type="button" className="iss-pop-foot" onClick={() => navigate({ name: "settings", section: "source-control" })}>Manage trackers in Settings</button>
+      <button type="button" className="iss-pop-foot" onClick={() => navigate({ name: "settings", section: "source-control", tab: "forges" })}>Manage trackers in Settings</button>
     </div>
   );
 }

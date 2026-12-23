@@ -66,11 +66,11 @@ it("ignores a checkout selection in Maintenance and keeps CrewDiskGuard active i
 
 it("does not expose a device write inside a project-scoped checkout provider", async () => {
   installMockFetch();
-  window.location.hash = "#/settings/worktrees?project=mock%3Ap-app&checkout=p-app";
+  window.location.hash = "#/settings/source-control?project=mock%3Ap-app&checkout=p-app";
   function Scope() {
     return <span>{useSettingsScope()?.catalog?.selection.kind}</span>;
   }
-  render(<SettingsScopeProvider section="worktrees"><Scope /><CrewDiskGuard /></SettingsScopeProvider>);
+  render(<SettingsScopeProvider section="source-control"><Scope /><CrewDiskGuard /></SettingsScopeProvider>);
   await screen.findByText("checkout");
   expect(screen.queryByRole("spinbutton", { name })).toBeNull();
   expect(writes()).toHaveLength(0);
