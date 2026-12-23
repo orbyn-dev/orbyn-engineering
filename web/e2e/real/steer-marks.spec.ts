@@ -125,7 +125,6 @@ test("the queued steer shortcut delivers plain text from outside the composer", 
   const id = await threadOn(page, "codex", "[hang]");
   await box(page).fill("plain follow-up");
   await box(page).press("Enter");
-  await page.getByRole("button", { name: "Show mission details" }).click();
   // Focus Edit so a native button activation cannot masquerade as a successful shortcut.
   const edit = page.getByRole("button", { name: "Edit: plain follow-up", exact: true });
   await edit.press("ControlOrMeta+Shift+Enter");
@@ -150,8 +149,6 @@ test("queued attachments stay first when a running turn accepts text steering", 
   for (const prompt of ["read the note", "later text"]) {
     await box(page).fill(prompt);
     await box(page).press("Enter");
-    const showDetails = page.getByRole("button", { name: "Show mission details" });
-    if (await showDetails.isVisible().catch(() => false)) await showDetails.click();
     await expect(queue.getByText(prompt, { exact: true })).toBeVisible();
   }
   const readQueue = () => service.api<QueuedRow[]>("GET", `${base}/queue`);
@@ -205,7 +202,6 @@ test("a steer the engine cannot take settles queued with the service's own queue
   });
   await box(page).fill(direct);
   await box(page).press("ControlOrMeta+Enter");
-  await page.getByRole("button", { name: "Show mission details" }).click();
   await expect(queue.getByText(direct, { exact: true })).toBeVisible();
   expect(writes).toEqual([`/api/threads/${id}/queue`]);
   const addToTurn = queue.getByRole("button", { name: `Add to the running turn: ${direct}`, exact: true });
@@ -220,7 +216,6 @@ test("a steer the engine cannot take settles queued with the service's own queue
       : item) });
   });
   await page.reload();
-  await page.getByRole("button", { name: "Show mission details" }).click();
   await expect(addToTurn).toBeVisible();
 
   const answer = await steer(page, "hold this for the next turn");
@@ -258,7 +253,6 @@ test("a refused steer settles failed, goes back to the held queue and stays mark
   // never starts and the failed mark stays readable. The held run below is a sub-agent that never ends.
   await box(page).fill("wait behind the stop");
   await box(page).press("Enter");
-  await page.getByRole("button", { name: "Show mission details" }).click();
   await expect(page.getByLabel("Queued messages").getByText("wait behind the stop")).toBeVisible();
   await stop(page).click();
   await settled(service, id);

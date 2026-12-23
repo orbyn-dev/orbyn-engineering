@@ -19,7 +19,6 @@ import { threadRunState } from "./RunState";
 import { deriveChiefState, mapThreadToBotState, type DelegatedBotSummary } from "./threadBots";
 import { useThreadWaiting } from "../../../product/state/waitingThreads";
 import { warmThread } from "../../../product/state/threadLogs";
-import { ThreadCrewCluster } from "./studio/ThreadCrewCluster";
 
 const HOVER_DELAY_MS = 150;
 const EMPTY_BOTS: readonly DelegatedBotSummary[] = [];
@@ -530,7 +529,6 @@ export const ThreadRow = memo(function ThreadRow({
         <span className="thread-row-body">
           {title}
           <span className="thread-row-name">Chief of Staff</span>
-          {hasBots ? <ThreadCrewCluster bots={bots} /> : null}
         </span>
         {wokeMark}
         {pinMark}

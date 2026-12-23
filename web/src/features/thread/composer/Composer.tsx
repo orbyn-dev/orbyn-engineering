@@ -28,8 +28,6 @@ import { useComposerCrew } from "../crew/useComposerCrew";
 import { useCrewGoalEntry } from "../crew/useCrewGoalEntry";
 import { HarnessStatusStrip } from "../harness/HarnessStatusStrip";
 import { useHarnessChatStatus } from "../harness/harnessStatus";
-import { ComposerMetaFooter } from "../studio/ComposerMetaFooter";
-import type { MissionDockConfig } from "../studio/MissionDock";
 import { ComposerBar } from "./ComposerBar";
 import { ComposerContext } from "./ComposerContext";
 import { ComposerField } from "./ComposerField";
@@ -72,7 +70,6 @@ export function Composer({
   keepSession = false,
   fieldRef,
   actionContributions,
-  missionDock,
 }: {
   thread: Thread;
   engine: EngineStatus | null;
@@ -88,8 +85,6 @@ export function Composer({
   fieldRef?: RefObject<HTMLTextAreaElement | null>;
   /** Optional override for composer bar action contributions (primarily for tests). */
   actionContributions?: readonly ContributionEntry<ComposerActionContributionProps>[];
-  /** Unified Mission Dock configuration for active main threads. */
-  missionDock?: MissionDockConfig;
 }) {
   const draft = useUi((state) => state.drafts[thread.id] ?? "");
   const setDraft = useUi((state) => state.setDraft);
@@ -106,8 +101,6 @@ export function Composer({
   const [caret, setCaret] = useState(0);
   const [recall, setRecall] = useState<RecallPosition | null>(null);
   const [limitsOpen, setLimitsOpen] = useState(false);
-  const [modelPickerOpen, setModelPickerOpen] = useState(false);
-  const openModelRef = useRef<((trigger: HTMLElement) => void) | null>(null);
   const [editingQueue, setEditingQueue] = useState(false);
   const editingQueueRef = useRef(false);
   const reorderingQueueRef = useRef(false);
@@ -469,11 +462,6 @@ export function Composer({
             onRestoreStash={restoreStash}
             onDeleteStash={dropStash}
             onCloseStash={() => setStashOpen(false)}
-            missionDock={missionDock}
-            editingQueue={editingQueue}
-            stoppingRun={stopping}
-            serviceDown={serviceDown}
-            onStopRun={stop}
           />
           <LiveVoiceHeader threadId={thread.id} />
           <div className="composer-box" {...boxProps}>
@@ -557,8 +545,6 @@ export function Composer({
               setStashOpen={setStashOpen}
               pickModel={controls.pickModel}
               stop={stop}
-              openModelRef={openModelRef}
-              onModelPickerOpenChange={setModelPickerOpen}
               optionalActions={
                 <ComposerActionContributions
                   props={actionProps}
@@ -579,13 +565,6 @@ export function Composer({
             busy={busy}
             traits={controls.traits}
           />
-          {!showContext && !persistentContext && !controls.unmanaged && !side ? (
-            <ComposerMetaFooter
-              thread={thread} engine={engine} engineName={controls.engineName} model={controls.model}
-              busy={busy} crewEnabled={crew.crewEnabled} crewMode={crew.mode}
-              modelPickerOpen={modelPickerOpen} onOpenModel={(trigger) => openModelRef.current?.(trigger)}
-            />
-          ) : null}
           {controls.traits.menu}
         </div>
       </form>

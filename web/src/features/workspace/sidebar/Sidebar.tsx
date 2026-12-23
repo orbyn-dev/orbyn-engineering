@@ -49,10 +49,6 @@ import { folderMenuItems } from "./folderMenu";
 import { handleTreeKey } from "./treeKeys";
 import { useJumpHeld, useSelectionDismiss, useSidebarCatalog, useStableActions } from "./sidebarHooks";
 import { excludeNestedSubagents, useSyncFocusedBot, useThreadBots } from "./threadBots";
-import { ProjectDock } from "./studio/ProjectDock";
-import { ProjectCrewStrip } from "./studio/ProjectCrewStrip";
-import { CrossProjectNudge } from "./studio/SidebarStudioFooter";
-import { useSidebarStudio } from "./studio/useSidebarStudio";
 
 const SETTLED_PAGE = 10;
 
@@ -134,15 +130,11 @@ function ChatSidebar({ route, inert }: SidebarProps) {
 
   const { presets, groupingCatalog } = useSidebarCatalog(list, projectFolders, projectGrouping, projectGroupingOverrides);
 
-  const allThreads = useMemo(() => Object.values(threads), [threads]);
-  const scoped = useMemo(
-    () => (projectFilter.length === 0 ? allThreads : allThreads.filter((thread) => projectFilter.includes(thread.project_id))),
-    [allThreads, projectFilter],
-  );
-  const threadBots = useThreadBots(allThreads, crewPreview);
-  const studio = useSidebarStudio({
-    route, projects: list, allThreads, threadsById: threads, projectFilter, waitingTerminals, botsByThread: threadBots.byThread, crewPreview,
-  });
+  const scoped = useMemo(() => {
+    const all = Object.values(threads);
+    return projectFilter.length === 0 ? all : all.filter((thread) => projectFilter.includes(thread.project_id));
+  }, [threads, projectFilter]);
+  const threadBots = useThreadBots(scoped, crewPreview);
   useSyncFocusedBot(threads, threadsLoaded);
 
   // Sectioning reads the clock, so an expired snooze returns on its own; memoized, a keystroke
@@ -470,27 +462,9 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   }, [folders, emptyProjects, projectGroupingOverrides, setPrefs, closedGroups, shown, waitingTerminals, toggleGroup, projectGrouping]);
 
   return (
-    <nav
-      ref={nav}
-      className="sidebar"
-      aria-label="Workspace"
-      aria-hidden={inert || undefined}
-      inert={inert || undefined}
-      data-project-dock={studio.dockSummaries.length > 0 ? studio.dockVariant : undefined}
-    >
-      {studio.dockVariant === "rail" ? (
-        <ProjectDock variant="rail" summaries={studio.dockSummaries} projectFilter={projectFilter} route={route}
-          onSelectAll={studio.onSelectAll} onSelectProject={studio.onSelectProject} onAddProject={studio.onAddProject} />
-      ) : null}
-      <div className="sidebar-studio-body">
+    <nav ref={nav} className="sidebar" aria-label="Workspace" aria-hidden={inert || undefined} inert={inert || undefined}>
       <SidebarTopBar route={route} onQuickJump={() => setPalette("root")} />
-      {studio.dockVariant === "strip" ? (
-        <ProjectDock variant="strip" summaries={studio.dockSummaries} projectFilter={projectFilter} route={route}
-          onSelectAll={studio.onSelectAll} onSelectProject={studio.onSelectProject} onAddProject={studio.onAddProject} />
-      ) : null}
       <SidebarNav route={route} />
-      <ProjectCrewStrip focusedProjectId={studio.focusedProjectId} crewPreview={crewPreview} threads={allThreads}
-        botsByThread={threadBots.byThread} unconfiguredProjects={threadBots.unconfiguredProjects} />
       <SidebarProjectsHeader
         activeOnly={activeOnly}
         onActiveOnlyChange={setActiveOnly}
@@ -576,9 +550,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
             </>
           )}
         </div>
-      <CrossProjectNudge attention={studio.crossAttention} crewPreview={crewPreview} onJump={studio.onJumpAttention} />
       <SidebarFoot route={route} />
-      </div>
       <SidebarRail />
       <Presence>{menu ? <Menu {...menu} onClose={() => setMenu(null)} /> : null}</Presence>
       {renamingThread ? <RenameThreadDialog thread={renamingThread} onClose={() => setRenaming(null)} /> : null}
