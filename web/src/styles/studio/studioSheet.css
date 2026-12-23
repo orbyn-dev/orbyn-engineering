@@ -17,11 +17,10 @@
 }
 
 @media (max-width: 640px) {
-  .shell:not([data-layout="phone"]):not([data-ide-integrated="true"]):not([data-settings="true"]) > .main {
+  .shell:not([data-layout="phone"]):not([data-ide-integrated="true"]):not([data-settings="true"]) > .main,
+  .shell[data-nav="hidden"]:not([data-layout="phone"]):not([data-ide-integrated="true"]):not([data-settings="true"]):not(:has(> .sidebar-slim)) > .main {
     margin: 0;
-    border-top: 0;
-    border-right: 0;
-    border-bottom: 0;
+    border: 0;
     border-radius: 0;
     box-shadow: none;
   }

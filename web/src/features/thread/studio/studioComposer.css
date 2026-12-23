@@ -81,6 +81,12 @@
   }
 }
 
+@media (max-height: 640px) {
+  .studio-composer-footer {
+    padding-top: 2px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .studio-cf-model-btn {
     transition: none;

@@ -1,17 +1,22 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineModels, EngineStatus, QueuedMessage, Run, Thread } from "../../../api/types";
+import type { CrewPolicyRead } from "../../../generated/CrewPolicyRead";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { SessionPlan } from "../../../generated/SessionPlan";
+import { runHandlers } from "../../../product/shell/shortcuts";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { botAllStopKey, runPendingStop } from "../../crew";
 import { Composer } from "../composer/Composer";
 import { installComposerTransport } from "../composer/support/composerTransport";
+import { useCrewStopQueue } from "../crew/continuity/useCrewStopQueue";
 import { QueuedMessages } from "../messages/QueuedMessages";
 import { MissionDock } from "./MissionDock";
 
@@ -284,6 +289,108 @@ describe("MissionDock", () => {
     expect(within(dock).getByRole("button", { name: "Resume" })).toBeVisible();
     expect(within(dock).queryByRole("button", { name: /^Stop/ })).toBeNull();
   });
+
+  it("disables Stop when serviceDown or botAllStopKey is pending, and requestStopAll skips re-confirming while pending", async () => {
+    stubPlanFetch(null);
+    const onStopBots = vi.fn();
+
+    const offlineView = render(
+      <MissionDock
+        thread={baseThread}
+        engine={claudeEngine}
+        bots={[liveBot]}
+        queued={[]}
+        serviceDown
+        onStopBots={onStopBots}
+      />,
+    );
+    const offlineStop = await screen.findByRole("button", { name: "Stop active bots" });
+    expect(offlineStop).toBeDisabled();
+    offlineView.unmount();
+
+    let finishPending!: () => void;
+    const inflight = new Promise<void>((resolve) => {
+      finishPending = resolve;
+    });
+    const pendingPromise = runPendingStop(botAllStopKey(baseThread.id), () => inflight);
+
+    render(
+      <MissionDock
+        thread={baseThread}
+        engine={claudeEngine}
+        bots={[liveBot]}
+        queued={[]}
+        onStopBots={onStopBots}
+      />,
+    );
+    const stopBtn = await screen.findByRole("button", { name: "Stop active bots" });
+    expect(stopBtn).toBeDisabled();
+
+    const continuousPolicy = {
+      project_id: baseThread.project_id,
+      resolved_kind: "continuous",
+      fallback: false,
+      label: "Continuous",
+      source: "project",
+    } as unknown as CrewPolicyRead;
+    const { result } = renderHook(() =>
+      useCrewStopQueue({
+        threadId: baseThread.id,
+        bots: [liveBot],
+        policy: continuousPolicy,
+        stopBot: vi.fn(async () => ({})),
+        stopAll: vi.fn(async () => ({})),
+      }),
+    );
+    act(() => {
+      result.current.requestStopAll();
+    });
+    expect(result.current.pendingStop).toBeNull();
+
+    await act(async () => {
+      finishPending();
+      await pendingPromise;
+    });
+    await waitFor(() => expect(stopBtn).toBeEnabled());
+  });
+
+  it("auto-expands and focuses the queue editor textarea when thread.editQueuedMessage fires while collapsed", async () => {
+    stubPlanFetch(null);
+
+    function Harness() {
+      const [editingQueue, setEditingQueue] = useState(false);
+      return (
+        <MissionDock
+          thread={baseThread}
+          engine={claudeEngine}
+          bots={[]}
+          queued={[sampleQueued]}
+          editingQueue={editingQueue}
+          queuedContent={
+            <QueuedMessages
+              threadId={baseThread.id}
+              items={[sampleQueued]}
+              running
+              onChange={vi.fn()}
+              onEditingChange={setEditingQueue}
+            />
+          }
+        />
+      );
+    }
+
+    render(<Harness />);
+    const dock = await screen.findByRole("region", { name: "Mission dock" });
+    expect(dock).toHaveAttribute("data-mission-dock", "collapsed");
+
+    await act(async () => {
+      expect(runHandlers("thread.editQueuedMessage")).toBe(true);
+    });
+
+    await waitFor(() => expect(dock).toHaveAttribute("data-mission-dock", "expanded"));
+    const editor = await screen.findByLabelText("Edit queued message");
+    await waitFor(() => expect(editor).toHaveFocus());
+  });
 });
 
 describe("Quiet ComposerMetaFooter", () => {
@@ -363,6 +470,14 @@ describe("Floating workspace sheet & studio CSS contracts", () => {
     expect(sheetCss).toMatch(
       /\.shell:is\(\[data-layout="phone"\],\s*\[data-ide-integrated="true"\],\s*\[data-settings="true"\]\) > \.main\s*\{[^}]*margin:\s*0;[^}]*border-radius:\s*0;[^}]*box-shadow:\s*none;/s,
     );
-    expect(sheetCss).toMatch(/@media \(max-width: 640px\)\s*\{[\s\S]*margin:\s*0;[\s\S]*border-radius:\s*0;[\s\S]*box-shadow:\s*none;/);
+    expect(sheetCss).toMatch(
+      /@media \(max-width: 640px\)\s*\{[\s\S]*\.shell\[data-nav="hidden"\][^}]*margin:\s*0;[\s\S]*border:\s*0;[\s\S]*border-radius:\s*0;[\s\S]*box-shadow:\s*none;/,
+    );
+
+    const dockCss = readStripped("src/features/thread/studio/studioMissionDock.css");
+    expect(dockCss).toMatch(/@media \(max-width: 520px\)\s*\{[\s\S]*\.studio-mission-dock\s*\{/);
+    expect(dockCss).toMatch(
+      /@container \(max-width: 420px\)\s*\{[\s\S]*\.studio-mission-dock \.queue\s*\{[^}]*padding:\s*6px 8px;[^}]*overflow-x:\s*hidden;/,
+    );
   });
 });

@@ -157,10 +157,11 @@ test("a damaged WebP is refused through the real convert route with the damaged-
 
 test("a queued message edits in place, is removed, or waits held after a stop", async ({ page }) => {
   const id = await started(page, "[hang]");
-  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible({ timeout: 15_000 });
   await expect.poll(async () => (await service.api<{ active_run: { state: string } | null }>("GET", `/api/threads/${id}`)).active_run?.state).toBe("running");
   await box(page).fill("edit me");
   await box(page).press("Enter");
+  await page.getByRole("button", { name: "Show mission details" }).click();
   await expect(page.getByRole("button", { name: "Edit: edit me" })).toBeVisible();
   await box(page).fill("separate draft");
   await page.getByRole("button", { name: "Edit: edit me" }).click();
@@ -175,14 +176,16 @@ test("a queued message edits in place, is removed, or waits held after a stop", 
   await box(page).fill("remove me");
   await box(page).press("Enter");
   await expect(box(page)).toHaveValue("");
+  await page.getByRole("button", { name: "Show mission details" }).click();
   await page.getByRole("button", { name: "Remove: remove me" }).click();
   await expect(page.getByLabel("Queued messages")).toBeHidden();
 
   await box(page).fill("wait for me");
   await box(page).press("Enter");
+  await page.getByRole("button", { name: "Show mission details" }).click();
   await expect(page.getByLabel("Queued messages").getByText("wait for me")).toBeVisible();
   await expect(box(page)).toHaveValue("");
-  await page.getByRole("button", { name: "Stop" }).click();
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(page.getByText("Held after the last run stopped.")).toBeVisible({ timeout: 15_000 });
   await page.reload();
   await expect(page.getByText("Held after the last run stopped.")).toBeVisible();

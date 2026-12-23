@@ -205,12 +205,14 @@
   max-height: max(128px, 24dvh);
 }
 
-@container (max-width: 520px) {
+@media (max-width: 520px) {
   .studio-mission-dock {
     padding: 8px 10px;
     gap: 8px;
   }
+}
 
+@container (max-width: 520px) {
   .studio-md-head {
     gap: 8px;
   }
@@ -222,6 +224,50 @@
   .studio-md-btn {
     padding: 0 8px;
     font-size: 11.5px;
+  }
+}
+
+@container (max-width: 420px) {
+  .studio-mission-dock .queue {
+    padding: 6px 8px;
+    overflow-x: hidden;
+  }
+}
+
+/* Keep the conversation readable above an expanded Mission Dock on short screens (e.g. 320x568). */
+@media (max-height: 640px) {
+  .studio-mission-dock {
+    padding: 5px 10px;
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+
+  .studio-mission-dock.is-expanded .studio-md-sub {
+    display: none;
+  }
+
+  .studio-md-sub {
+    white-space: nowrap;
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+
+  .studio-md-panels {
+    gap: 4px;
+    padding-top: 4px;
+  }
+
+  .studio-mission-dock .crew-todo-pill .crew-todo-body {
+    padding: 4px 8px;
+    gap: 4px;
+  }
+
+  .studio-mission-dock .crew-todo-pill .crew-todo-list {
+    max-height: 9dvh;
+  }
+
+  .studio-mission-dock .crew-chief-plan.is-embedded .crew-chief-plan-actions {
+    padding: 2px 8px;
   }
 }
 

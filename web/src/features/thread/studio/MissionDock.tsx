@@ -1,10 +1,11 @@
 import { ChevronDown, ChevronUp, ListTodo, Loader2 } from "lucide-react";
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { EngineStatus, QueuedMessage, Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { toFailure } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { botAllStopKey, usePendingStop } from "../../crew";
 import { api } from "../api";
 import { isDelegatedBotLive } from "../crew/botMapping";
 import { ChiefPlanDockView, useChiefPlanData } from "../crew/todos/ChiefPlanDock";
@@ -94,9 +95,11 @@ export function MissionDock({
   queuedContent?: ReactNode;
 }) {
   const detailsId = useId();
+  const panelsRef = useRef<HTMLDivElement>(null);
   const planData = useChiefPlanData(thread.id);
   const refreshThread = useWorkspace((state) => state.refreshThread);
   const pushToast = useUi((state) => state.pushToast);
+  const pendingStopBots = usePendingStop(botAllStopKey(thread.id));
   const [expanded, setExpanded] = useState(false);
   const [togglingGoal, setTogglingGoal] = useState(false);
 
@@ -116,6 +119,14 @@ export function MissionDock({
   useEffect(() => {
     if (editingQueue || hasHeldQueue) setExpanded(true);
   }, [editingQueue, hasHeldQueue]);
+
+  useEffect(() => {
+    if (!expanded || !editingQueue) return;
+    const editor = panelsRef.current?.querySelector<HTMLTextAreaElement>("textarea");
+    if (editor && document.activeElement !== editor) {
+      editor.focus();
+    }
+  }, [expanded, editingQueue]);
 
   const elapsed = useElapsedLabel(thread.active_run?.started_at, isLive);
 
@@ -146,7 +157,10 @@ export function MissionDock({
       .finally(() => setTogglingGoal(false));
   };
 
+  const stopDisabled = liveBots.length > 0 ? pendingStopBots || serviceDown : stoppingRun || serviceDown;
+
   const handleStop = () => {
+    if (stopDisabled) return;
     if (liveBots.length > 0 && onStopBots) {
       onStopBots();
       return;
@@ -239,7 +253,7 @@ export function MissionDock({
               type="button"
               className="studio-md-btn is-stop"
               aria-label={liveBots.length > 0 ? "Stop active bots" : "Stop active run"}
-              disabled={liveBots.length === 0 && (stoppingRun || serviceDown)}
+              disabled={stopDisabled}
               onClick={handleStop}
             >
               Stop
@@ -248,7 +262,7 @@ export function MissionDock({
         </div>
       </div>
       {hasDetails ? (
-        <div id={detailsId} className="studio-md-panels" hidden={!expanded}>
+        <div id={detailsId} ref={panelsRef} className="studio-md-panels" hidden={!expanded}>
           {hasSteps ? (
             <div data-dock-section="todos">
               <ChiefPlanDockView threadId={thread.id} {...planData} embedded defaultExpanded />
