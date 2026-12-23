@@ -357,6 +357,9 @@ mod secrets_tests;
 #[cfg(test)]
 mod snapshot_tests;
 #[cfg(test)]
+#[path = "system/storage_hygiene_tests.rs"]
+mod storage_hygiene_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 #[path = "threads/transcripts_tests.rs"]
@@ -382,7 +385,7 @@ pub fn router(state: AppState) -> Router {
         .merge(devices::routes())
         .merge(agent_device::person_routes())
         .merge(media::routes())
-        .merge(settings::routes())
+        .merge(settings::routes(state.clone()))
         .merge(secrets::routes(state.clone()))
         .merge(engine_credentials::routes(state.clone()))
         .merge(instance_secrets::routes(state.clone()))
