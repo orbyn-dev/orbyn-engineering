@@ -239,6 +239,11 @@ impl DesktopDriver for MacOsDriver {
         run_blocking(move || apps::launch_app(&app_ref)).await
     }
 
+    async fn close_app(&self, app_id: &str) -> Result<(), ComputerError> {
+        let app_id = app_id.to_string();
+        run_blocking(move || apps::close_app(&app_id)).await
+    }
+
     async fn list_displays(&self) -> Result<Vec<NativeDisplay>, ComputerError> {
         run_blocking(capture::list_displays).await
     }

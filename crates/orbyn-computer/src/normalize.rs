@@ -147,6 +147,34 @@ fn rect_is_finite(rect: Rect) -> bool {
     rect.x.is_finite() && rect.y.is_finite() && rect.width.is_finite() && rect.height.is_finite()
 }
 
+/// Validates that every normalized coordinate in a [`PointerAction`] maps cleanly inside `bounds`.
+pub fn validate_pointer_action(
+    action: &crate::types::PointerAction,
+    bounds: Rect,
+) -> Result<(), ComputerError> {
+    use crate::types::PointerAction;
+    match action {
+        PointerAction::Move { x, y }
+        | PointerAction::Click { x, y, .. }
+        | PointerAction::Down { x, y, .. }
+        | PointerAction::Up { x, y, .. }
+        | PointerAction::Scroll { x, y, .. } => {
+            denormalize_point(*x, *y, bounds)?;
+        }
+        PointerAction::Drag {
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+            ..
+        } => {
+            denormalize_point(*from_x, *from_y, bounds)?;
+            denormalize_point(*to_x, *to_y, bounds)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

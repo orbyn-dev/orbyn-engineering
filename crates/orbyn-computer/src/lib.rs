@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 
 pub mod fake;
+pub mod helper_protocol;
 pub mod normalize;
 pub mod screenshot;
 pub mod stream;
@@ -13,6 +14,13 @@ pub mod macos;
 pub mod windows;
 
 pub use fake::{FakeDesktopDriver, FakeState, RecordedAction};
+pub use helper_protocol::{
+    ComputerErrorDetail, FrameReadError, HELPER_PROTOCOL_VERSION, HelperErrorKind, HelperEvent,
+    HelperHealth, HelperPayload, HelperPermissionPane, HelperPermissionsStatus, HelperRequest,
+    HelperRequestEnvelope, HelperResponseEnvelope, HelperResult, HelperSafetyStatus,
+    HelperWireMessage, MAX_HELPER_FRAME_BYTES, constant_time_eq, encode_ndjson_line,
+    read_bounded_line,
+};
 pub use stream::{
     CapturedFrame, FrameGate, FrameRing, StreamConfig, StreamStats, is_excluded_overlay_window,
     is_excluded_stream_app, is_protected_stream_app,
@@ -52,6 +60,15 @@ pub trait DesktopDriver: Send + Sync {
     ) -> Result<PasteResult, ComputerError>;
     async fn activate_window(&self, window_id: u64) -> Result<(), ComputerError>;
     async fn launch_app(&self, app_ref: &str) -> Result<NativeApp, ComputerError>;
+
+    /// Requests graceful termination of a running application identified by `app_id`.
+    async fn close_app(&self, app_id: &str) -> Result<(), ComputerError> {
+        let _ = app_id;
+        Err(ComputerError::UnsupportedPlatform(
+            "close_app is not supported by this driver".to_string(),
+        ))
+    }
+
     async fn list_displays(&self) -> Result<Vec<NativeDisplay>, ComputerError>;
     async fn capture_display(
         &self,

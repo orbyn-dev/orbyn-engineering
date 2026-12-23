@@ -5,7 +5,8 @@ use async_trait::async_trait;
 
 use crate::DesktopDriver;
 use crate::normalize::{
-    denormalize_point, is_secure_role, make_element_id, make_snapshot_id, redact_element_value,
+    is_secure_role, make_element_id, make_snapshot_id, redact_element_value,
+    validate_pointer_action,
 };
 use crate::stream::{CapturedFrame, FrameRing, StreamConfig};
 use crate::types::{
@@ -40,6 +41,9 @@ pub enum RecordedAction {
     },
     LaunchApp {
         app_ref: String,
+    },
+    CloseApp {
+        app_id: String,
     },
     StreamStart {
         display_id: u32,
@@ -175,32 +179,6 @@ impl FakeDesktopDriver {
     }
 }
 
-fn validate_pointer_action(
-    action: &PointerAction,
-    bounds: crate::types::Rect,
-) -> Result<(), ComputerError> {
-    match action {
-        PointerAction::Move { x, y }
-        | PointerAction::Click { x, y, .. }
-        | PointerAction::Down { x, y, .. }
-        | PointerAction::Up { x, y, .. }
-        | PointerAction::Scroll { x, y, .. } => {
-            denormalize_point(*x, *y, bounds)?;
-        }
-        PointerAction::Drag {
-            from_x,
-            from_y,
-            to_x,
-            to_y,
-            ..
-        } => {
-            denormalize_point(*from_x, *from_y, bounds)?;
-            denormalize_point(*to_x, *to_y, bounds)?;
-        }
-    }
-    Ok(())
-}
-
 #[async_trait]
 impl DesktopDriver for FakeDesktopDriver {
     async fn permissions(&self) -> Result<PermissionDiagnostics, ComputerError> {
@@ -314,7 +292,9 @@ impl DesktopDriver for FakeDesktopDriver {
             truncated,
             max_depth_reached,
         };
-        state.latest_snapshots.insert(window_id, snapshot.clone());
+        if options.max_elements > 0 {
+            state.latest_snapshots.insert(window_id, snapshot.clone());
+        }
 
         let ocr = if options.include_ocr {
             state.ocr_boxes.get(&window_id).cloned().unwrap_or_default()
@@ -481,6 +461,20 @@ impl DesktopDriver for FakeDesktopDriver {
         };
         state.apps.push(launched.clone());
         Ok(launched)
+    }
+
+    async fn close_app(&self, app_id: &str) -> Result<(), ComputerError> {
+        let mut state = self.lock();
+        let before = state.apps.len();
+        state.apps.retain(|app| app.id != app_id);
+        if state.apps.len() == before {
+            return Err(ComputerError::AppNotFound(app_id.to_string()));
+        }
+        state.windows.retain(|window| window.app_id != app_id);
+        state.recorded_actions.push(RecordedAction::CloseApp {
+            app_id: app_id.to_string(),
+        });
+        Ok(())
     }
 
     async fn list_displays(&self) -> Result<Vec<NativeDisplay>, ComputerError> {
