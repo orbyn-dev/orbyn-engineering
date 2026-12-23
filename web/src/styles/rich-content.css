@@ -352,6 +352,10 @@ button.context-meter[aria-expanded="true"] {
   align-items: center;
   justify-content: space-between;
 }
+.composer-panel header .limits-age {
+  margin-left: auto;
+  margin-right: 8px;
+}
 .composer-panel ul {
   display: flex;
   flex-direction: column;

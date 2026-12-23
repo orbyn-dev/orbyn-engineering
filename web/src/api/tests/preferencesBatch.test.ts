@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../test-support";
 import { ApiFailure } from "../client";
-import { queryPreferences, updatePreferences } from "../preferences";
+import { queryPreferences, readPreferences, updatePreferences } from "../preferences";
 import { resetSharedReadsForTests } from "../singleFlight";
 
 const postedQueries = () =>
@@ -273,5 +273,48 @@ describe("queryPreferences microtask batching", () => {
       { scope: { selection: { kind: "checkout", group_key: "mock:p-app", project_id: "p-app" } }, keys: ["auto_pull"] },
     ]);
     expect(result.rows.map((row) => row.key)).toEqual(["auto_pull"]);
+  });
+
+  it("keeps detached pre-write batches from evicting unrelated post-write shared reads", async () => {
+    installMockFetch();
+    const through = vi.mocked(fetch).getMockImplementation()!;
+    const releaseQuery: Array<() => void> = [];
+    let releaseRead!: () => void;
+    const readGate = new Promise<void>((resolve) => { releaseRead = resolve; });
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/settings/preferences/query" && method === "POST") {
+        await new Promise<void>((resolve) => releaseQuery.push(resolve));
+      }
+      if (url === "/api/preferences" && method === "GET") {
+        await readGate;
+      }
+      return through(input, init);
+    });
+
+    // Queue a query, then start a write so that batch is marked detached before its microtask flushes.
+    const detachedBefore = queryPreferences({ scope: {}, keys: ["auto_pull"] });
+    const write = updatePreferences({ scope: {}, membership_version: "bad", if_match: {}, edits: {} }).catch(() => undefined);
+    await write;
+
+    // Start a shared read after the write settles, then let the detached pre-write query flush and settle.
+    const sharedFirst = readPreferences();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(postedQueries()).toHaveLength(1);
+    for (const release of releaseQuery) release();
+    await detachedBefore;
+
+    // A concurrent shared read must still join `sharedFirst` in singleFlight rather than being evicted by the detached read.
+    const sharedSecond = readPreferences();
+    releaseRead();
+    await Promise.all([sharedFirst, sharedSecond]);
+
+    const preferenceGets = vi.mocked(fetch).mock.calls.filter(
+      ([url, init]) => String(url) === "/api/preferences" && (init?.method ?? "GET") === "GET",
+    );
+    expect(preferenceGets).toHaveLength(1);
   });
 });

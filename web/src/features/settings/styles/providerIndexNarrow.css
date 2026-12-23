@@ -1,3 +1,25 @@
+/* Narrow index table compaction at <= 720px so IN USE and toggles stay inside 640px viewports without clipping. */
+@container (max-width: 720px) {
+  .pw-main .pw-table[aria-label="Providers"] th[scope="col"],
+  .pw-main .pw-table[aria-label="Other providers"] th[scope="col"] { padding: 6px 4px; font-size: var(--text-micro); white-space: normal; }
+  .pw-main .pw-table[aria-label="Providers"] :is(td, th[scope="row"]),
+  .pw-main .pw-table[aria-label="Other providers"] :is(td, th[scope="row"]) { padding: 8px 4px; font-size: var(--text-meta); }
+  .pw-main .pw-table[aria-label="Providers"] .pw-row-provider,
+  .pw-main .pw-table[aria-label="Other providers"] .pw-row-provider,
+  .pw-main .pw-table[aria-label="Providers"] td:nth-child(4),
+  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(4),
+  .pw-main .pw-table[aria-label="Providers"] td:nth-child(5),
+  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(5) { min-width: 0; }
+  .pw-main .pw-table[aria-label="Providers"] td:nth-child(2),
+  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(2) { white-space: normal; }
+  .pw-main .pw-table[aria-label="Providers"] td:nth-child(6),
+  .pw-main .pw-table[aria-label="Other providers"] td:nth-child(6) { width: auto; }
+  .pw-main .pw-table[aria-label="Providers"] :is(.pw-row-open, .pw-row-static),
+  .pw-main .pw-table[aria-label="Other providers"] :is(.pw-row-open, .pw-row-static) { gap: 6px; }
+  .pw-main .pw-table[aria-label="Providers"] .pw-mark,
+  .pw-main .pw-table[aria-label="Other providers"] .pw-mark { width: 28px; height: 28px; }
+}
+
 /* Narrow stacked card layout at <= 620px so provider names, readiness pills, default models, and In use switches
    all stay readable at 390px with zero horizontal overflow. */
 @container (max-width: 620px) {
