@@ -272,7 +272,8 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const crewRole = toCrewBotRole(item.role);
   const role = botFaceRoleOf(crewRole, item.botId);
-  const roleTag = DISPATCH_ROLE_TAG[crewRole];
+  const rawRoleTag = DISPATCH_ROLE_TAG[crewRole];
+  const roleTag = rawRoleTag.toLowerCase() === item.botName.trim().toLowerCase() ? null : rawRoleTag;
   const faceStyle = useCrewProfiles((state) => {
     const profile = projectId ? state.projects[projectId] : undefined;
     const match = resolveEffectiveRoles(state.global, profile).find(
@@ -362,7 +363,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
             animated={false}
           />
           <span className="crew-rname">{item.botName}</span>
-          <span className="studio-role-tag">{roleTag}</span>
+          {roleTag ? <span className="studio-role-tag">{roleTag}</span> : null}
           {item.status === "Done" ? (
             <span className="crew-fpill crew-fpill-ok" data-non-color-status="done">
               <Check size={12} aria-hidden="true" />

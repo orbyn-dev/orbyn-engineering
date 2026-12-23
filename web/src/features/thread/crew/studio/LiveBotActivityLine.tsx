@@ -48,7 +48,7 @@ function formatActionLabel(raw: string): string {
 }
 
 export function liveActivityCopyOf(bot: DelegatedBotSummary, faceState: BotState): string {
-  if (faceState === "waiting") return "waiting for approval";
+  if (faceState === "waiting") return "needs your review";
   const runningTool = bot.active_tool_calls?.find((tool) => tool.running);
   if (runningTool?.label?.trim()) {
     return formatActionLabel(runningTool.label);
@@ -106,8 +106,8 @@ export function LiveBotActivityLine({ bots }: LiveBotActivityLineProps) {
   const profileMotion = useCrewProfiles((state) => state.global.botAnimations !== "off");
   const uiMotion = useUi((state) => state.botAnimations && state.botAnimMode !== "off");
   const offline = useConnectionKind();
-  const hasStart = Boolean(primary?.started_at);
-  const now = useNow(Boolean(primary && hasStart));
+  const hasValidStart = Boolean(primary?.started_at && !Number.isNaN(Date.parse(primary.started_at)));
+  const now = useNow(Boolean(primary && hasValidStart));
 
   if (!primary) return null;
 
@@ -116,17 +116,16 @@ export function LiveBotActivityLine({ bots }: LiveBotActivityLineProps) {
   const waiting = faceState === "waiting";
   const runningTool = primary.active_tool_calls?.find((tool) => tool.running);
   const actionCopy = liveActivityCopyOf(primary, faceState);
-  const elapsedText = primary.started_at ? elapsed(primary.started_at, now) : "";
+  const elapsedText = hasValidStart && primary.started_at ? elapsed(primary.started_at, now) : "";
 
   return (
     <div
       className="studio-live-line"
+      data-studio-live-line="true"
       data-live-activity="true"
       data-live-state={faceState}
       data-role={role}
       data-animated={animated ? "true" : "false"}
-      role="status"
-      aria-live="polite"
     >
       <span className="studio-live-face" aria-hidden="true">
         <BotFace
@@ -146,7 +145,7 @@ export function LiveBotActivityLine({ bots }: LiveBotActivityLineProps) {
         <i />
       </span>
       <span className="studio-live-copy">
-        <strong>{primary.bot_name}</strong> is {actionCopy}
+        <strong>{primary.bot_name}</strong> {waiting ? actionCopy : `is ${actionCopy}`}
         {elapsedText ? (
           <>
             <span aria-hidden="true"> · </span>

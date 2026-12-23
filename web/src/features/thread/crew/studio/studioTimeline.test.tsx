@@ -78,10 +78,23 @@ describe("Studio Dispatch Cards (BotResultRow)", () => {
     const errCard = container.querySelector("article.crew-rcard");
     expect(errCard).toHaveAttribute("data-role", "qa");
     expect(errCard).toHaveClass("is-err");
-    expect(container.querySelector(".studio-role-tag")).toHaveTextContent("QA");
+    // Omit redundant role tag when botName already matches the tag case-insensitively.
+    expect(container.querySelector(".studio-role-tag")).toBeNull();
     const failedPill = container.querySelector('[data-non-color-status="failed"]');
     expect(failedPill).toHaveTextContent("Failed");
     expect(failedPill?.querySelector("svg")).not.toBeNull();
+
+    rerender(
+      <BotResultRow
+        item={makeResult({
+          botId: "qa",
+          botName: "Tester",
+          role: "tester",
+          status: "Done",
+        })}
+      />,
+    );
+    expect(container.querySelector(".studio-role-tag")).toHaveTextContent("QA");
 
     rerender(
       <BotResultRow
@@ -169,7 +182,7 @@ describe("LiveBotActivityLine", () => {
     vi.useRealTimers();
   });
 
-  it("renders active bot name, current tool action, and live elapsed seconds", () => {
+  it("renders active bot name, current tool action, and live elapsed seconds without duplicating role=status", () => {
     const { container } = render(
       <LiveBotActivityLine
         bots={[
@@ -185,16 +198,19 @@ describe("LiveBotActivityLine", () => {
       />,
     );
 
-    const status = screen.getByRole("status");
-    expect(status).toHaveAttribute("data-live-activity", "true");
-    expect(status).toHaveAttribute("data-role", "builder");
-    expect(status).toHaveAttribute("data-animated", "true");
-    expect(status).toHaveTextContent("Builder is editing ThreadRow.tsx · 14s");
+    expect(screen.queryByRole("status")).toBeNull();
+    const line = container.querySelector('[data-studio-live-line="true"]');
+    expect(line).not.toBeNull();
+    expect(line).toHaveAttribute("data-live-activity", "true");
+    expect(line).toHaveAttribute("data-role", "builder");
+    expect(line).toHaveAttribute("data-animated", "true");
+    expect(line).toHaveTextContent("Builder is editing ThreadRow.tsx · 14s");
+    expect(container.querySelector(".studio-live-elapsed")).toHaveAttribute("aria-live", "off");
     expect(container.querySelector(".studio-live-face .bf-root")).not.toBeNull();
     expect(container.querySelectorAll(".studio-live-dots i")).toHaveLength(3);
   });
 
-  it("renders waiting-for-approval state with non-color-only amber badge", () => {
+  it("renders waiting-for-approval state with non-color-only amber badge and non-repetitive copy", () => {
     const { container } = render(
       <LiveBotActivityLine
         bots={[
@@ -209,12 +225,33 @@ describe("LiveBotActivityLine", () => {
       />,
     );
 
-    const status = screen.getByRole("status");
-    expect(status).toHaveAttribute("data-live-state", "waiting");
-    expect(status).toHaveTextContent("Reviewer is waiting for approval");
+    expect(screen.queryByRole("status")).toBeNull();
+    const line = container.querySelector('[data-studio-live-line="true"]');
+    expect(line).toHaveAttribute("data-live-state", "waiting");
+    expect(line).toHaveTextContent("Reviewer needs your review");
+    expect(line?.textContent).not.toContain("is waiting for approval");
     const badge = container.querySelector('[data-non-color-status="waiting"]');
     expect(badge).toHaveTextContent("Waiting for approval");
     expect(badge?.querySelector("svg")).not.toBeNull();
+  });
+
+  it("ignores malformed started_at timestamps cleanly without rendering elapsed noise", () => {
+    const { container } = render(
+      <LiveBotActivityLine
+        bots={[
+          makeBot({
+            bot_id: "build",
+            bot_name: "Builder",
+            role: "builder",
+            state: "executing",
+            started_at: "not-a-timestamp",
+          }),
+        ]}
+      />,
+    );
+    const line = container.querySelector('[data-studio-live-line="true"]');
+    expect(line).toHaveTextContent("Builder is working");
+    expect(container.querySelector(".studio-live-elapsed")).toBeNull();
   });
 
   it("returns null when all workers are idle, failed, or only Chief is listed", () => {
@@ -246,9 +283,9 @@ describe("LiveBotActivityLine", () => {
       />,
     );
 
-    const status = screen.getByRole("status");
-    expect(status).toHaveAttribute("data-animated", "false");
-    expect(status).toHaveTextContent("QA is thinking");
+    const line = container.querySelector('[data-studio-live-line="true"]');
+    expect(line).toHaveAttribute("data-animated", "false");
+    expect(line).toHaveTextContent("QA is thinking");
     expect(container.querySelector(".studio-live-dots")).toHaveAttribute("data-animated", "false");
     expect(container.querySelector(".studio-live-face .bf-root")).toHaveAttribute("data-animated", "false");
   });
@@ -264,8 +301,8 @@ describe("studioTimeline.css token hygiene", () => {
     expect(stripped).not.toContain("--color-faint");
   });
 
-  it("includes AA amber waiting contrast mix and prefers-reduced-motion pause rule", () => {
-    expect(stripped).toContain("color-mix(in srgb, var(--color-warn) 80%, var(--color-text))");
+  it("uses AA --color-warnText token and prefers-reduced-motion pause rule", () => {
+    expect(stripped).toContain("var(--color-warnText)");
     expect(stripped).toMatch(/@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)/);
   });
 });
