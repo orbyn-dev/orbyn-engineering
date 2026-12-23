@@ -10,6 +10,7 @@ import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../test-support";
 import { useFocusView } from "../../product/shell/focusView";
+import { getScreenSharePrivacy, setScreenSharePrivacy } from "../../lib/privacy/screenSharePrivacy";
 import { onShellEvent } from "./events";
 import { editing, openThread, runShellCommand } from "./commands";
 
@@ -356,6 +357,17 @@ describe("the shell's other commands", () => {
     expect(parseRoute(window.location.hash)).toMatchObject({ name: "new", projectId: null });
     expect(runShellCommand("chat.newWithoutProject", route("#/threads/t1"))).toBe(true);
     expect(parseRoute(window.location.hash)).toMatchObject({ name: "new", projectId: null });
+  });
+
+  it("toggles screen-sharing privacy mode and announces the state", () => {
+    setScreenSharePrivacy(false);
+    useUi.setState({ toasts: [] });
+    expect(runShellCommand("privacy.toggle", route("#/"))).toBe(true);
+    expect(getScreenSharePrivacy()).toBe(true);
+    expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Screen-sharing privacy mode on");
+    expect(runShellCommand("privacy.toggle", route("#/"))).toBe(true);
+    expect(getScreenSharePrivacy()).toBe(false);
+    expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Screen-sharing privacy mode off");
   });
 
   it("returns false for a command this shell does not own", () => {

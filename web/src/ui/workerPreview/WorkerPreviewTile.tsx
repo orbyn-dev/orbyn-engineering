@@ -1,5 +1,6 @@
 import { EyeOff, MousePointer2, ShieldAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useScreenSharePrivacy } from "../../lib/privacy/screenSharePrivacy";
 import {
   matchesActiveLease,
   transformWorkerPointer,
@@ -133,8 +134,11 @@ export function WorkerPreviewTile({
       ? frame
       : null;
 
-  const isRedacted = Boolean(activeFrame?.meta.redacted);
-  const redactReason = activeFrame?.meta.redact_reason || "Private origin hidden";
+  const { enabled: screenSharePrivacy } = useScreenSharePrivacy();
+  const isRedacted = screenSharePrivacy || Boolean(activeFrame?.meta.redacted);
+  const redactReason = screenSharePrivacy
+    ? "Screen-sharing privacy mode is active"
+    : activeFrame?.meta.redact_reason || "Private origin hidden";
 
   const clockNow = nowMs ?? liveClockMs;
   const thresholdMs = STALE_THRESHOLD_MS[mode];

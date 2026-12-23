@@ -1,7 +1,8 @@
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { canFocusChat, useFocusView } from "../../../product/shell/focusView";
 import { openProjectOverview } from "../overview/overviewState";
-import { File, FolderPlus, GitPullRequest, LayoutDashboard, ListChecks, MessageSquare, RotateCcw, Search, Settings, Sparkles, SquarePen, SunMoon, TextSearch } from "lucide-react";
+import { EyeOff, File, FolderPlus, GitPullRequest, LayoutDashboard, ListChecks, MessageSquare, RotateCcw, Search, Settings, Sparkles, SquarePen, SunMoon, TextSearch } from "lucide-react";
+import { useScreenSharePrivacy } from "../../../lib/privacy/screenSharePrivacy";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../api";
 import { compactAge } from "../../../lib/format";
@@ -35,6 +36,8 @@ interface Entry {
   search?: string;
   /** Picking this row counts toward its frecency (threads and pull requests only). */
   track?: boolean;
+  /** Toggle state exposed as aria-pressed for stateful command entries. */
+  pressed?: boolean;
   route:
     | Route
     | "add-project"
@@ -43,6 +46,7 @@ interface Entry {
     | "search-steps"
     | { overview: string }
     | "toggle-focus"
+    | "toggle-privacy"
     | "toggle-theme"
     | "restart-session"
     | "welcome-steps"
@@ -66,6 +70,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const route = useRoute();
   const layout = useLayoutWidth();
   const focused = useFocusView((state) => state.active);
+  const { enabled: privacyMode, toggle: togglePrivacyMode } = useScreenSharePrivacy();
   const focusAllowed = start === "root" && canFocusChat(route.name === "thread" ? threads[route.id] : undefined, layout);
   const connection = useConnectionKind();
   const remote = useConnection((state) => state.remote);
@@ -153,6 +158,16 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         meta: focused ? "Restore chat panes" : "Hide sidebar and side panel",
         icon: <MessageSquare size={16} aria-hidden />, route: "toggle-focus" as const,
       }] : []),
+      {
+        key: "privacy",
+        group: "Commands",
+        label: privacyMode ? "Turn off screen-sharing privacy mode" : "Turn on screen-sharing privacy mode",
+        meta: privacyMode ? "On" : "Off",
+        pressed: privacyMode,
+        search: "privacy screen share redact hide mask sensitive",
+        icon: <EyeOff size={16} aria-hidden />,
+        route: "toggle-privacy",
+      },
       { key: "theme", group: "Commands", label: "Toggle theme", icon: <SunMoon size={16} aria-hidden />, route: "toggle-theme" },
       { key: "new", group: "Commands", label: "New chat", icon: <SquarePen size={16} aria-hidden />, route: { name: "new", projectId: null } },
       { key: "new-in", group: "Commands", label: "New chat in...", icon: <SquarePen size={16} aria-hidden />, route: "new-in" },
@@ -231,7 +246,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         }));
     const matching = needle ? [...all, ...inPulls].filter(found) : all;
     return [...rankEntries(matching, query, book, Date.now()).slice(0, 50), ...inMessages];
-  }, [chatIndex, focusAllowed, focused, query, picker, pickingProject, projects, allProjects, fileFound, start, messages, accountOn, crewPreview, pulls, book, plans.rows, canSearch]);
+  }, [chatIndex, focusAllowed, focused, privacyMode, query, picker, pickingProject, projects, allProjects, fileFound, start, messages, accountOn, crewPreview, pulls, book, plans.rows, canSearch]);
 
   useLayoutEffect(() => {
     ref.current?.querySelector<HTMLElement>("#palette-list button[data-active]")?.scrollIntoView?.({ block: "nearest" });
@@ -277,6 +292,12 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
     if (entry.route === "welcome-steps") {
       onClose();
       reopenWelcome(welcome.next?.at ?? null);
+      return;
+    }
+    if (entry.route === "toggle-privacy") {
+      const next = togglePrivacyMode();
+      useUi.getState().pushToast(next ? "Screen-sharing privacy mode on" : "Screen-sharing privacy mode off");
+      onClose();
       return;
     }
     if (entry.route === "toggle-theme") {
@@ -393,6 +414,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
                 type="button"
                 id={"palette-entry-" + at}
                 aria-label={entry.context ? [entry.label, entry.context, entry.meta].filter(Boolean).join(" ") : undefined}
+                aria-pressed={entry.pressed}
                 data-active={at === Math.min(active, entries.length - 1) || undefined}
                 onMouseEnter={() => setActive((prev) => (prev === at ? prev : at))}
                 onClick={() => choose(entry)}

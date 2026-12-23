@@ -10,6 +10,7 @@ import { beginStopRun } from "../../product/runs/stopRunRegistry";
 import { useWorkspace } from "../../product/state/workspace";
 import { canFocusChat, useFocusView } from "../../product/shell/focusView";
 import { toggleSidebarDrawer } from "../../product/shell/sidebarDrawer";
+import { toggleScreenSharePrivacy } from "../../lib/privacy/screenSharePrivacy";
 import { acceptsCommand } from "./navigation/surface";
 
 const NEXT_THEME: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
@@ -140,6 +141,11 @@ export function runShellCommand(command: string, route: Route): boolean {
       if (route.name !== "thread" || !canFocusChat(thread, layoutForWidth(window.innerWidth))) return false;
       useFocusView.getState().toggle(route.id);
       return true;
+    case "privacy.toggle": {
+      const enabled = toggleScreenSharePrivacy();
+      ui.pushToast(enabled ? "Screen-sharing privacy mode on" : "Screen-sharing privacy mode off");
+      return true;
+    }
     default:
       break;
   }
