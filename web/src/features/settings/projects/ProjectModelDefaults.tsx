@@ -110,7 +110,7 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
   return <SettingGroup>
     {review && <ModelResetReview result={data} ids={affected} disabled={blocked || !affected.length}
       onCancel={() => setReview(null)} onConfirm={() => { setReview(null); void commit(review); }} />}
-    <SettingRow title="Default model" description={all ? "Default model for new threads. Projects can override it." : "Overrides General"} actions={
+    <SettingRow title="Default model" description={all ? "Default model for new threads. Projects can override it." : hasOverride ? "Overrides All projects" : "Default for new threads in this project."} actions={
       <div className="setting-inheritance-actions">
         {inheritance(primaryModelInheritance, "Default model")}
         {!all && hasOverride ? <NativeButton size="sm" variant="ghost" disabled={blocked} onClick={() => setReview("inherit")}>Inherit</NativeButton> : null}

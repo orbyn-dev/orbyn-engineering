@@ -13,6 +13,7 @@ import { AntigravityCard } from "../../antigravity/AntigravityCard";
 import { ClaudeRouterTokenRow } from "../../claude/ClaudeRouterTokenRow";
 import { ClaudeSignInPanel } from "../../claude/ClaudeSignInPanel";
 import { CodexCard } from "../../codex/CodexCard";
+import { CursorCard } from "../../cursor/CursorCard";
 import { KeyStorageRow, type KeyStorageState } from "../../../engineHost/KeyStorage";
 import { useKeyStorage } from "../../../../enginehost";
 import { useProvidersInUse } from "../../ProviderTable";
@@ -322,12 +323,14 @@ function hasSignInBody(engine: EngineStatus, hasDeepSeekKeyStorage: boolean): bo
     || family === "claude"
     || family === "codex"
     || family === "antigravity"
+    || family === "cursor"
     || (family === "deepseek" && hasDeepSeekKeyStorage)
     || needsDeepSeekKey(engine);
 }
 
-function SignInSection({ engine, hasDeepSeekKeyStorage, keyStorage, onRecheck, focusToken, focusRef }: {
+function SignInSection({ engine, store, hasDeepSeekKeyStorage, keyStorage, onRecheck, focusToken, focusRef }: {
   engine: EngineStatus;
+  store: InstanceStore;
   hasDeepSeekKeyStorage: boolean;
   keyStorage: KeyStorageState;
   onRecheck(): void;
@@ -362,6 +365,8 @@ function SignInSection({ engine, hasDeepSeekKeyStorage, keyStorage, onRecheck, f
         <CodexCard engine={engine} onChanged={onRecheck} />
       ) : family === "antigravity" ? (
         <AntigravityCard instanceId={engine.instance_of ? engine.id : undefined} onRefresh={onRecheck} />
+      ) : family === "cursor" ? (
+        <CursorCard engine={engine} store={store} />
       ) : family === "deepseek" ? (
         <>
           {needsDeepSeekKey(engine) ? (
@@ -452,6 +457,7 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
           {hasSignIn ? (
             <SignInSection
               engine={engine}
+              store={store}
               hasDeepSeekKeyStorage={hasDeepSeekKeyStorage}
               keyStorage={keyStorage}
               onRecheck={onRecheck}
@@ -459,7 +465,9 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
               focusRef={signInRef}
             />
           ) : null}
-          {family === "deepseek" ? null : <KeyStorageRow engineId={engine.id} onChanged={onRecheck} storage={keyStorage} />}
+          {family === "deepseek" || family === "codex" || family === "antigravity" ? null : (
+            <KeyStorageRow engineId={engine.id} onChanged={onRecheck} storage={keyStorage} />
+          )}
           {methods.length > 0 ? (
             <>
               <h3 className="pw-h">Add an account</h3>

@@ -12,7 +12,7 @@ import { NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import { Presence } from "../../../ui/Presence";
 import { listTextGenerators, queryPreferences, updatePreferences } from "../api";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
-import { SettingRow } from "../rows/SettingRow";
+import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { settingsLabel } from "../settingsSearch";
 import {
@@ -131,8 +131,8 @@ function Row({ engine, project, chosen, resolved, reason, disabled, error, save 
   </>;
 }
 
-/** Settings › Threads: one model per engine for thread titles and source-control text. */
-export function TextGenerators() {
+/** Shared hook for reading and saving per-provider utility (text generation) models in the current settings scope. */
+function useTextGeneratorState() {
   const scope = useSettingsScope();
   const selection = scope?.query.selection;
   const project = selection?.kind === "checkout" ? selection.project_id : null;
@@ -194,6 +194,65 @@ export function TextGenerators() {
     return options;
   })();
 
+  return {
+    project, list, engines, capableEngines, activeEngine, activeChoice, providerOptions, modelOptions,
+    setSelectedEngineId, error, saving, save,
+  };
+}
+
+/** Compact Utility model row for Settings › Providers › Model defaults. */
+export function UtilityModelRow() {
+  const {
+    list, capableEngines, activeEngine, activeChoice, providerOptions, modelOptions,
+    setSelectedEngineId, error, saving, save,
+  } = useTextGeneratorState();
+  if (list.status === "loading" && !list.data) return null;
+  if (list.status === "error" && !list.data) return null;
+  if (!activeEngine || !activeChoice) return null;
+  const activeNote = sentence(activeEngine, activeChoice.resolved, activeChoice.reason);
+  const rowError = error?.source === "unified" && error.engine === activeEngine.engine ? error.message : undefined;
+  return (
+    <SettingGroup>
+      <SettingRow
+        title="Utility model"
+        description={`Fast model for thread titles and commit/PR text for ${activeEngine.name} (${activeNote}). Saved per provider.`}
+        error={rowError}
+      >
+        <div className="textgen-compact-controls" role="group" aria-label="Utility model picker">
+          {capableEngines.length > 1 ? (
+            <NativeSelect
+              className="textgen-compact-select"
+              ariaLabel="Utility model provider"
+              options={providerOptions}
+              value={activeEngine.engine}
+              disabled={saving !== null}
+              onChange={(nextEngine) => setSelectedEngineId(nextEngine)}
+            />
+          ) : null}
+          <NativeSelect
+            className="textgen-compact-select"
+            ariaLabel="Utility model"
+            options={modelOptions}
+            value={activeEngine.models.length === 0 ? "" : (activeChoice.chosen ?? "")}
+            disabled={saving !== null || activeEngine.models.length === 0}
+            onChange={(nextModel) => {
+              const model = nextModel === "" ? null : nextModel;
+              if (model !== activeChoice.chosen) save(activeEngine, model, "unified");
+            }}
+          />
+        </div>
+      </SettingRow>
+    </SettingGroup>
+  );
+}
+
+/** Settings › Threads: one model per engine for thread titles and source-control text. */
+export function TextGenerators() {
+  const {
+    project, list, engines, activeEngine, activeChoice, providerOptions, modelOptions,
+    setSelectedEngineId, error, saving, save,
+  } = useTextGeneratorState();
+
   const heading = settingsLabel("threads-text-generators");
   return (
     <section className="setting-group text-generators" aria-labelledby="threads-text-generators">
@@ -219,7 +278,7 @@ export function TextGenerators() {
                 <>
                   <div className="textgen-unified" role="group" aria-label="Provider and model picker">
                     <div className="textgen-unified-field">
-                      <span className="textgen-unified-label" aria-hidden="true">Provider</span>
+                      <span className="textgen-unified-label" aria-hidden="true">Provider (saved per provider)</span>
                       <NativeSelect
                         className="textgen-unified-select"
                         ariaLabel="Text generator provider"
@@ -230,7 +289,7 @@ export function TextGenerators() {
                       />
                     </div>
                     <div className="textgen-unified-field">
-                      <span className="textgen-unified-label" aria-hidden="true">Model</span>
+                      <span className="textgen-unified-label" aria-hidden="true">Model for {activeEngine.name}</span>
                       <NativeSelect
                         className="textgen-unified-select"
                         ariaLabel="Text generator model"
@@ -243,6 +302,9 @@ export function TextGenerators() {
                         }}
                       />
                     </div>
+                    <p className="textgen-unified-note">
+                      Applies to threads running on {activeEngine.name}: {sentence(activeEngine, activeChoice.resolved, activeChoice.reason)}.
+                    </p>
                   </div>
                   {error?.source === "unified" && error.engine === activeEngine.engine ? (
                     <p className="field-error textgen-unified-error" role="alert">{error.message}</p>

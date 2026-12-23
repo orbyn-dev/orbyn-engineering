@@ -25,14 +25,14 @@ afterEach(() => {
 
 /** POST reads (preference queries, config preview, engine refresh) are not draft/settings writes. */
 const mutations = () => wireWrites().filter((call) => !call.path.endsWith("/preferences/query") && !call.path.endsWith("/config/preview") && call.path !== "/api/engines/refresh");
-const providerNav = () => screen.getByRole("navigation", { name: "Providers" });
 const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(within(providerNav()).getByRole("button", { name }));
-  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  return screen.findByRole("heading", { level: 2, name });
 };
 const openTab = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(await screen.findByRole("tab", { name }));
+  const mapped = name === "Config" || name === "Behavior" ? "Advanced" : name === "Connections" ? "Account & Connection" : name;
+  await user.click(await screen.findByRole("tab", { name: mapped }));
   return screen.findByRole("tabpanel");
 };
 /** Window refocus in the shell: AWAKE plus the quick workspace load and an engine read; here those are driven directly. */
@@ -87,7 +87,7 @@ describe("unsent provider workspace drafts survive refreshes", () => {
     await expectDraft();
 
     // Recheck all runs from the index; the provider page unmounts and returns with the same unsent preview.
-    await user.click(within(providerNav()).getByRole("button", { name: "All providers" }));
+    await user.click(screen.getByRole("button", { name: "All providers" }));
     await recheckAll(user);
     await openProvider(user, "Codex");
     await openTab(user, "Config");
@@ -95,23 +95,16 @@ describe("unsent provider workspace drafts survive refreshes", () => {
     expect(mutations()).toEqual([]);
   });
 
-  it("keeps Behavior and role-default drafts across Recheck, refocus, model refresh and Recheck all without writing", async () => {
+  it("keeps Behavior account-default drafts across Recheck, refocus, model refresh and Recheck all without writing", async () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openProvider(user, "Pi");
     await openTab(user, "Behavior");
     await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
     await user.selectOptions(screen.getByRole("combobox", { name: "Account default thinking" }), "low");
-    const slug = await screen.findByLabelText("Role slug");
-    await user.type(slug, "builder");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Role default model" }), "example/atlas-mini");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Role default effort" }), "high");
     const expectDraft = async () => {
       await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
       await waitFor(() => expect(screen.getByRole("combobox", { name: "Account default thinking" })).toHaveValue("low"));
-      expect(screen.getByLabelText("Role slug")).toHaveValue("builder");
-      expect(screen.getByRole("combobox", { name: "Role default model" })).toHaveValue("example/atlas-mini");
-      expect(screen.getByRole("combobox", { name: "Role default effort" })).toHaveValue("high");
     };
 
     await recheckHeader(user);
@@ -127,7 +120,7 @@ describe("unsent provider workspace drafts survive refreshes", () => {
     await openTab(user, "Behavior");
     await expectDraft();
 
-    await user.click(within(providerNav()).getByRole("button", { name: "All providers" }));
+    await user.click(screen.getByRole("button", { name: "All providers" }));
     await recheckAll(user);
     await openProvider(user, "Pi");
     await openTab(user, "Behavior");

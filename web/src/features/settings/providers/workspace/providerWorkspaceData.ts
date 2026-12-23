@@ -42,9 +42,14 @@ export const PRIORITY_PROVIDERS = [
   { id: "opencode", name: "OpenCode", kind: "External server" },
 ] as const;
 
-export const PROVIDER_TABS = ["Runtime", "Connections", "Models", "Behavior", "Config", "Usage"] as const;
+export const PROVIDER_TABS = ["Account & Connection", "Models", "Advanced"] as const;
 export type ProviderTab = (typeof PROVIDER_TABS)[number];
-export const LIMITED_TABS: readonly ProviderTab[] = ["Runtime", "Connections", "Usage"];
+export const LIMITED_TABS: readonly ProviderTab[] = ["Account & Connection", "Advanced"];
+export const TAB_SLUGS: Record<ProviderTab, string> = {
+  "Account & Connection": "account-connection",
+  Models: "models",
+  Advanced: "advanced",
+};
 
 export const STEP_LABELS: Record<ReadinessStep, string> = {
   runtime_installed: "Installed",

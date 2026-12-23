@@ -24,6 +24,26 @@
   width: 100%;
   min-width: 0;
 }
+.textgen-unified-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  line-height: 1.4;
+}
+.textgen-compact-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.textgen-compact-select {
+  min-width: 0;
+  max-width: 100%;
+}
 .textgen-unified-error {
   margin: -6px 0 12px;
 }
