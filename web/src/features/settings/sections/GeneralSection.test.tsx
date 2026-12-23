@@ -4,7 +4,8 @@ import { expect, it, vi } from "vitest";
 import type { EngineStatus, Project } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { BaseDirectory, NumberWithUnit } from "./GeneralSection";
+import { installMockFetch } from "../../../test-support";
+import { GeneralSection, NumberWithUnit } from "./GeneralSection";
 import { WelcomeStepsRows } from "./WelcomeStepsRows";
 
 function field(value: unknown, save = vi.fn()) {
@@ -81,18 +82,30 @@ it("follows a value that changes asynchronously and a reverted save", () => {
   expect(save).not.toHaveBeenCalled();
 });
 
-it("keeps the base directory draft in step with async values and saves a changed draft on blur", async () => {
-  const user = userEvent.setup();
-  const save = vi.fn();
-  const view = render(<BaseDirectory value="/one" save={save} disabled={false} />);
-  const input = screen.getByRole("textbox", { name: "Base directory" });
-  expect(input).toHaveValue("/one");
-  view.rerender(<BaseDirectory value="/two" save={save} disabled={false} />);
-  expect(input).toHaveValue("/two");
-  await user.clear(input);
-  await user.type(input, "/three");
-  await user.tab();
-  expect(save).toHaveBeenCalledWith("/three");
+it("streamlines General to Notifications and App & power and omits removed controls", async () => {
+  installMockFetch();
+  render(<GeneralSection />);
+  expect(screen.getByRole("heading", { level: 2, name: "Notifications" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 2, name: "App & power" })).toBeVisible();
+  expect(screen.getByRole("switch", { name: "In-app toasts" })).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Scheduled run alerts" })).toBeVisible();
+  expect(await screen.findByRole("switch", { name: "Terminal agents waiting for you" })).toBeVisible();
+  for (const removed of [
+    "Base directory",
+    "Unpin confirmation",
+    "Archive confirmation",
+    "Delete confirmation",
+    "Project grouping",
+    "Project order",
+    "Thread order",
+    "Working section",
+    "Details tab rows",
+    "Git fetch interval",
+    "Provider health interval",
+    "Quiet time before it counts as waiting",
+  ]) {
+    expect(screen.queryByText(removed), removed).toBeNull();
+  }
 });
 
 it("hides WelcomeStepsRows once every onboarding step is finished", () => {

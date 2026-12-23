@@ -106,7 +106,7 @@ it("matches PR as an initialism, shows the full path and highlights the selected
   const results = within(screen.getByLabelText("Search results"));
   expect(results.queryByText("Project grouping")).toBeNull();
   const link = results.getByRole("link", { name: "Open pull request links here · Diffs & pull requests" });
-  expect(link).toHaveTextContent("Chat & Code › Diffs & pull requests");
+  expect(link).toHaveTextContent("Workspace & AI › Diffs & pull requests");
   const row = document.getElementById("diffs-open-pull-request-links-here")!;
   const original = row.querySelector('[aria-checked="true"]');
   await user.keyboard("{Enter}");
@@ -366,4 +366,60 @@ it("auto-expands Automatic worktree cleanup when navigating from search in All p
     expect(advButton).toHaveAttribute("aria-expanded", "true");
     expect(target).toHaveFocus();
   });
+});
+
+it("navigates Settings search results with ArrowDown, ArrowUp, and Enter while tracking active highlight", async () => {
+  const user = userEvent.setup();
+  installMockFetch();
+  window.location.hash = "#/settings/general";
+  function Harness() {
+    const route = useRoute();
+    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
+  }
+  render(<Harness />);
+  const search = screen.getByRole("searchbox", { name: "Search settings" });
+  await user.type(search, "notification");
+  const menu = screen.getByLabelText("Search results");
+  const links = within(menu).getAllByRole("link");
+  expect(links.length).toBeGreaterThanOrEqual(2);
+  expect(links[0]).toHaveAttribute("data-active", "true");
+  expect(search).toHaveAttribute("aria-activedescendant", links[0]!.id);
+
+  await user.keyboard("{ArrowDown}");
+  expect(links[0]).not.toHaveAttribute("data-active");
+  expect(links[1]).toHaveAttribute("data-active", "true");
+  expect(search).toHaveAttribute("aria-activedescendant", links[1]!.id);
+
+  await user.keyboard("{ArrowUp}");
+  expect(links[0]).toHaveAttribute("data-active", "true");
+  expect(search).toHaveAttribute("aria-activedescendant", links[0]!.id);
+
+  await user.keyboard("{ArrowDown}{Enter}");
+  const targetId = links[1]!.getAttribute("aria-label")?.startsWith("In-app toasts")
+    ? "general-in-app-notifications"
+    : "general-scheduled-run-alerts";
+  await waitFor(() => expect(document.getElementById(targetId)).toHaveFocus());
+  expect(search).toHaveValue("");
+});
+
+it("resolves renamed section aliases and updated General/Projects/Keybindings search items", async () => {
+  const user = userEvent.setup();
+  installMockFetch();
+  render(<SettingsPage section="general" onClose={() => undefined} />);
+  const search = screen.getByRole("searchbox", { name: "Search settings" });
+
+  await user.type(search, "secrets");
+  expect(within(screen.getByLabelText("Search results")).getByRole("link", { name: "Privacy & Redaction" })).toHaveAttribute("href", "#/settings/secrets");
+
+  await user.clear(search);
+  await user.type(search, "engines");
+  expect(within(screen.getByLabelText("Search results")).getByRole("link", { name: "Providers & Models" })).toHaveAttribute("href", "#/settings/providers");
+
+  expect(searchSettings("base directory", false).map((item) => item.id)).toEqual(["projects-base-directory"]);
+  expect(searchSettings("quick launcher", true).map((item) => item.id)).toEqual(["keybindings-quick-launcher"]);
+  expect(searchSettings("scheduled run alerts", false).map((item) => item.id)).toEqual(["general-scheduled-run-alerts"]);
+  expect(searchSettings("in-app toasts", false).map((item) => item.id)).toEqual(["general-in-app-notifications"]);
+  for (const removed of ["unpin confirmation", "archive confirmation", "delete confirmation", "details tab rows", "project grouping", "project order", "thread order", "working section", "git fetch interval", "provider health interval", "quiet time before"]) {
+    expect(searchSettings(removed, true), removed).toEqual([]);
+  }
 });

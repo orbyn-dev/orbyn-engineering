@@ -14,7 +14,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it("s-general: Startup, notifications and quitting show New threads start in, the four-way Thread notifications choice, In-app notifications and Quit confirmation", async () => {
+it("s-general: Notifications and App & power show Thread notifications, In-app toasts, Scheduled run alerts, Terminal agents waiting, New threads start in, Quit confirmation, and Activity profile", async () => {
   const user = userEvent.setup();
   useUi.setState({ threadNotifications: false, threadSound: false });
   render(<GeneralSection />);
@@ -30,14 +30,19 @@ it("s-general: Startup, notifications and quitting show New threads start in, th
   for (const name of ["Off", "Notifications", "Sound", "Both"]) expect(within(notifications).getByRole("radio", { name })).toBeVisible();
   expect(within(notifications).getByRole("radio", { name: "Off" })).toBeChecked();
 
-  expect(screen.getByText("In-app notifications", { selector: ".setting-line-title" })).toBeVisible();
+  expect(screen.getByText("In-app toasts", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("A toast when another thread finishes, fails or needs input")).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Scheduled run alerts" })).toBeVisible();
+  expect(await screen.findByRole("switch", { name: "Terminal agents waiting for you" })).toBeVisible();
 
   // The mock service is a macOS one, so the ⌘Q row is drawn.
   expect(await screen.findByText("Quit confirmation")).toBeVisible();
   expect(screen.getByText("How ⌘Q quits the desktop app on macOS. The Quit menu item quits.")).toBeVisible();
   const quit = screen.getByRole("radiogroup", { name: "Quit confirmation" });
   for (const name of ["Quit at once", "Hold ⌘Q", "Press ⌘Q twice"]) expect(within(quit).getByRole("radio", { name })).toBeVisible();
+
+  const profile = screen.getByRole("radiogroup", { name: "Activity profile" });
+  for (const name of ["Balanced", "Saver", "Performance"]) expect(within(profile).getByRole("radio", { name })).toBeVisible();
 
   // Open at launch and Send anonymous crash reports are Planned in the design: the app has neither row.
   expect(screen.queryByText("Open at launch")).toBeNull();

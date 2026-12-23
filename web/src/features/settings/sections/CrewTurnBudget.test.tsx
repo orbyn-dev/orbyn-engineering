@@ -62,6 +62,6 @@ it("hides the crew turn budget while Crew Preview is off", async () => {
   useConnection.setState({ crewPreview: false });
   render(<GeneralSection />);
   await userEvent.setup().click(screen.getByRole("button", { name: /^Advanced/ }));
-  expect(await screen.findByRole("spinbutton", { name: "Git fetch interval" })).toBeVisible();
+  expect(await screen.findByRole("switch", { name: "Check providers for updates" })).toBeVisible();
   expect(screen.queryByRole("spinbutton", { name: "Crew turn budget" })).toBeNull();
 });

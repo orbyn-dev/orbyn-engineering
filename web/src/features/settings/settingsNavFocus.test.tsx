@@ -35,11 +35,9 @@ describe("the wide settings panel", () => {
     ]);
     // Crew and Account stay out until the service says they are on; outbound eject links stay out of the sidebar.
     expect(listed).toEqual([
-      ["General", ["Overview", "Appearance", "Keybindings", "About"]],
-      ["Chat & Code", ["Chat", "Threads", "Diffs & pull requests"]],
-      ["Projects", ["Projects", "Source control", "Worktrees"]],
-      ["Connections & access", ["Providers", "Secrets"]],
-      ["Account & usage", ["Maintenance"]],
+      ["Preferences", ["General", "Appearance", "Keybindings"]],
+      ["Workspace & AI", ["Chat", "Threads", "Providers & Models", "Projects", "Source control", "Diffs & pull requests", "Worktrees"]],
+      ["Privacy & System", ["Privacy & Redaction", "Maintenance", "About"]],
     ]);
     expect(within(nav).getAllByRole("link", { current: "page" }).map((link) => link.textContent)).toEqual(["Chat"]);
     expect(nav.querySelectorAll(".settings-leaves")).toHaveLength(0);
@@ -73,9 +71,9 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     expect(nav).toBeVisible();
-    expect(within(nav).getAllByRole("group")).toHaveLength(5);
+    expect(within(nav).getAllByRole("group")).toHaveLength(3);
     expect(within(nav).getByRole("link", { name: "Chat" })).toHaveAttribute("aria-current", "page");
-    expect(within(nav).getByRole("link", { name: "Providers" })).toHaveAttribute("href", "#/settings/providers");
+    expect(within(nav).getByRole("link", { name: "Providers & Models" })).toHaveAttribute("href", "#/settings/providers");
     expect(within(nav).getByRole("link", { name: "Maintenance" })).toHaveAttribute("href", "#/settings/maintenance");
     expect(nav.querySelectorAll(".settings-leaves")).toHaveLength(0);
     expect(within(nav).getByRole("link", { name: "Chat" })).toHaveFocus();

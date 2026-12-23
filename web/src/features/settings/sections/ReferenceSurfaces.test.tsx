@@ -19,8 +19,10 @@ const requested = (method: string, path: string) =>
 
 it("keeps provider update preferences without a saved-login choice", async () => {
   // A saved-login choice stored by an older version stays stored; the row for it is gone.
+  const user = userEvent.setup();
   mock.handle("PUT", "/api/preferences", { values: { prefer_saved_login: true } });
   render(<GeneralSection />);
+  await user.click(screen.getByRole("button", { name: /^Advanced/ }));
   expect(await screen.findByRole("switch", { name: "Check providers for updates" })).toBeChecked();
   expect(screen.queryByRole("switch", { name: "Prefer saved login" })).toBeNull();
 });

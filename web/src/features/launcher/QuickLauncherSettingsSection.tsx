@@ -115,7 +115,7 @@ export function QuickLauncherSettingsSection() {
       <div className="setting-list">
         {recording ? (
           <Row
-            settingId="general-quick-launcher"
+            settingId="keybindings-quick-launcher"
             title="Shortcut"
             description="Press the keys you want, with at least one modifier. Escape cancels."
           >
@@ -130,7 +130,7 @@ export function QuickLauncherSettingsSection() {
           </Row>
         ) : (
           <Row
-            settingId="general-quick-launcher"
+            settingId="keybindings-quick-launcher"
             title="Shortcut"
             description="Open the quick launcher from any app."
           >

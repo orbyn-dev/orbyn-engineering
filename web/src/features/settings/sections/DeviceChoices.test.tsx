@@ -4,7 +4,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
 import { ChatSection } from "./ChatSection";
-import { GeneralSection } from "./GeneralSection";
+import { ProjectsSection } from "../projects/Projects";
+import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
 import { sentEdits, preferenceWrites } from "../rows/preferenceWrites.test-support";
 
 beforeEach(() => {
@@ -32,9 +33,9 @@ it("reads and writes Show answers at the device scope with no inheritance icon",
   expect(screen.queryByRole("button", { name: /Set for this project|From this device/ })).toBeNull();
 });
 
-it("picks the base directory with the folder browser", async () => {
+it("picks the base directory with the folder browser in Projects", async () => {
   const user = userEvent.setup();
-  render(<GeneralSection />);
+  render(<SettingsScopeProvider section="projects"><ProjectsSection /></SettingsScopeProvider>);
   await user.click(await screen.findByRole("button", { name: "Choose…" }));
   const use = await screen.findByRole("button", { name: "Use this folder" });
   await waitFor(() => expect(use).toBeEnabled());

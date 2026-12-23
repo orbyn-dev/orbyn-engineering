@@ -1,12 +1,15 @@
 import { SyncFooter, useSignedInAccount } from "../../account";
 import { useLayoutWidth } from "../../../lib/useLayout";
-import { Activity, Archive, BriefcaseBusiness, Plus, Search, Settings } from "lucide-react";
+import { Activity, Archive, BriefcaseBusiness, Plus, Search, Settings, SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import { routeHref, type Route } from "../../../product/state/route";
 import { SidebarRail } from "../../../product/shell/SidebarRail";
 import { useUi } from "../../../product/state/ui";
 import { useConnection } from "../../../product/state/connection";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
+import { Menu, type MenuItem } from "../../../ui/Menu";
+import { Presence } from "../../../ui/Presence";
 import { DisclosureRow, NativeButton } from "../../../ui/native";
 import { UpdatePill } from "../app-chrome/Updates";
 import { BotFace, CrewNavRow, resolveConfiguredFaceStyle, useCrewProfiles } from "../../crew";
@@ -133,6 +136,17 @@ export function SlimSidebar({ route }: { route: Route }) {
   );
 }
 
+const GROUPING_OPTIONS: readonly { value: ProjectGroupingMode; label: string }[] = [
+  { value: "repository", label: "Repository" },
+  { value: "repository_path", label: "Repository path" },
+  { value: "separate", label: "Separate" },
+];
+
+const SORT_OPTIONS = [
+  { value: "updated_at", label: "Last user message" },
+  { value: "created_at", label: "Created" },
+] as const;
+
 export function SidebarProjectsHeader({
   activeOnly,
   onActiveOnlyChange,
@@ -144,6 +158,62 @@ export function SidebarProjectsHeader({
   onAddProject: () => void;
   filterSlot: ReactNode;
 }) {
+  const projectGrouping = useUi((state) => state.projectGrouping);
+  const projectSort = useUi((state) => state.projectSort);
+  const threadSort = useUi((state) => state.threadSort);
+  const workingSection = useUi((state) => state.workingSection);
+  const multilineRows = useUi((state) => state.multilineRows);
+  const setPrefs = useUi((state) => state.setPrefs);
+  const [displayAnchor, setDisplayAnchor] = useState<{ x: number; y: number; trigger?: HTMLElement } | null>(null);
+
+  const displayItems: MenuItem[] = [
+    {
+      label: "Project grouping",
+      children: GROUPING_OPTIONS.map((option) => ({
+        label: option.label,
+        keepOpen: true,
+        radio: true,
+        selected: projectGrouping === option.value,
+        onSelect: () => setPrefs({ projectGrouping: option.value }),
+      })),
+    },
+    {
+      label: "Project order",
+      children: SORT_OPTIONS.map((option) => ({
+        label: option.label,
+        keepOpen: true,
+        radio: true,
+        selected: projectSort === option.value,
+        onSelect: () => setPrefs({ projectSort: option.value }),
+      })),
+    },
+    {
+      label: "Thread order",
+      children: SORT_OPTIONS.map((option) => ({
+        label: option.label,
+        keepOpen: true,
+        radio: true,
+        selected: threadSort === option.value,
+        onSelect: () => setPrefs({ threadSort: option.value }),
+      })),
+    },
+    {
+      label: "Working section",
+      title: "Group active threads at the top of the sidebar.",
+      separatorBefore: true,
+      keepOpen: true,
+      selected: workingSection,
+      onSelect: () => setPrefs({ workingSection: !workingSection }),
+    },
+    {
+      label: "Wrap long chat titles",
+      title: "Show full chat titles across multiple lines in the sidebar.",
+      keepOpen: true,
+      selected: multilineRows,
+      onSelect: () => setPrefs({ multilineRows: !multilineRows }),
+    },
+  ];
+
   return (
     <div className="side-label sidebar-proj-hd">
       {filterSlot}
@@ -153,9 +223,39 @@ export function SidebarProjectsHeader({
           onClick={() => onActiveOnlyChange(!activeOnly)}>
           <Activity size={14} aria-hidden />
         </button>
+        <button
+          type="button"
+          className="sidebar-hd-ic"
+          aria-label="Sidebar display options"
+          aria-haspopup="menu"
+          aria-expanded={displayAnchor !== null}
+          title="Display & sort"
+          onClick={(event) => {
+            if (displayAnchor) {
+              setDisplayAnchor(null);
+              return;
+            }
+            const rect = event.currentTarget.getBoundingClientRect();
+            setDisplayAnchor({ x: rect.left, y: rect.bottom + 4, trigger: event.currentTarget });
+          }}
+        >
+          <SlidersHorizontal size={14} aria-hidden />
+        </button>
         <NativeButton variant="ghost" size="sm" className="icon-btn" aria-label="Add project"
           title="Add project" onClick={onAddProject} icon={<Plus size={14} aria-hidden />} />
       </span>
+      <Presence>
+        {displayAnchor ? (
+          <Menu
+            x={displayAnchor.x}
+            y={displayAnchor.y}
+            trigger={displayAnchor.trigger}
+            label="Sidebar display options"
+            items={displayItems}
+            onClose={() => setDisplayAnchor(null)}
+          />
+        ) : null}
+      </Presence>
     </div>
   );
 }
