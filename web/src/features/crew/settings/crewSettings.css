@@ -474,63 +474,20 @@
   }
 }
 
-/* Per-project teams */
-.crew-projects-list {
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--color-border);
-}
-
-.crew-project-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
-  min-height: 52px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--color-border);
-}
-
-.crew-project-info {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1 1 200px;
-}
-
-.crew-project-name {
-  font-family: var(--font-mono);
-  font-size: var(--text-small);
-  font-weight: 500;
-  color: var(--color-text);
-  overflow-wrap: anywhere;
-}
-
-.crew-project-status {
-  font-size: var(--text-meta);
-  color: var(--color-muted);
-}
-
-.crew-project-info .native-status-pill {
-  width: max-content;
-}
-
-.crew-project-cta {
-  display: flex;
-  align-items: center;
-  flex: none;
-}
-
-.crew-projects-empty {
-  padding: 14px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-14, 14px);
-  background: var(--color-sunken);
-  color: var(--color-muted);
-  font-size: var(--text-meta);
-}
+/* Per-project teams summary & disclosure */
+.crew-projects-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.crew-projects-bar > a { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.crew-projects-toggle { flex: 1 1 200px; width: auto; }
+.crew-projects-compact { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 8px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-sunken); }
+.crew-projects-list { display: flex; flex-direction: column; border-top: 1px solid var(--color-border); }
+.crew-projects-list[hidden] { display: none; }
+.crew-project-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; min-height: 44px; padding: 8px 0; border-bottom: 1px solid var(--color-border); }
+.crew-project-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; flex: 1 1 200px; }
+.crew-project-name { font-family: var(--font-mono); font-size: var(--text-small); font-weight: 500; color: var(--color-text); overflow-wrap: anywhere; }
+.crew-project-status { font-size: var(--text-meta); color: var(--color-muted); }
+.crew-project-info .native-status-pill { width: max-content; }
+.crew-project-cta { display: flex; align-items: center; gap: 6px; flex: none; }
+.crew-projects-empty { padding: 12px 14px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-sunken); color: var(--color-muted); font-size: var(--text-meta); }
 
 /* Advanced collapsible section */
 .crew-adv {
