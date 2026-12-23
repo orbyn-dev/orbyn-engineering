@@ -305,6 +305,41 @@ describe("MissionDock", () => {
     );
   });
 
+  it("surfaces non-active thread goal statuses when idle, live, or alongside steps and queued prompts", async () => {
+    for (const [status, expectedLabel] of [
+      ["paused", "Paused"],
+      ["blocked", "Blocked"],
+      ["budget_limited", "Budget limited"],
+      ["usage_limited", "Usage limited"],
+      ["complete", "Complete"],
+    ] as const) {
+      stubPlanFetch(null);
+      const idleGoalThread: Thread = {
+        ...baseThread,
+        goal: { objective: `Goal in ${status}`, status },
+      } as Thread;
+      const idleView = render(<MissionDock thread={idleGoalThread} engine={claudeEngine} bots={[]} queued={[]} />);
+      const idleDock = await screen.findByRole("region", { name: "Mission dock" });
+      expect(within(idleDock).getByText(expectedLabel)).toBeVisible();
+      expect(idleDock.querySelector(`[data-goal-status="${status}"]`)).toHaveTextContent(expectedLabel);
+      idleView.unmount();
+    }
+
+    // Alongside plan steps and a queued item, a non-active status stays visible and never collapses to "Running".
+    stubPlanFetch(samplePlan);
+    const liveBlockedThread: Thread = {
+      ...baseThread,
+      active_run: { id: "run-2", state: "running", started_at: new Date().toISOString() } as Run,
+      goal: { objective: "Finish migration safely", status: "blocked" },
+    } as Thread;
+    render(<MissionDock thread={liveBlockedThread} engine={claudeEngine} bots={[]} queued={[sampleQueued]} />);
+    const dock = await screen.findByRole("region", { name: "Mission dock" });
+    expect(within(dock).getByText("Blocked")).toBeVisible();
+    expect(await within(dock).findByText("2/3 done")).toBeVisible();
+    expect(within(dock).getByText("1 queued")).toBeVisible();
+    expect(within(dock).queryByText("Running")).toBeNull();
+  });
+
   it("delegates Stop to onStopBots when delegated bots are live so continuous-policy confirmation is preserved", async () => {
     const user = userEvent.setup();
     stubPlanFetch(null);

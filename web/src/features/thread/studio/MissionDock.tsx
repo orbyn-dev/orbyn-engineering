@@ -48,6 +48,12 @@ function formatElapsed(ms: number): string {
   return `${hours}h ${String(remMinutes).padStart(2, "0")}m`;
 }
 
+function formatGoalStatus(status: string): string {
+  const words = status.trim().replace(/_/g, " ");
+  if (!words) return "";
+  return words[0]!.toUpperCase() + words.slice(1);
+}
+
 function goalSummaryOf(
   goalObjective: string | null | undefined,
   planTitle: string | null | undefined,
@@ -190,7 +196,19 @@ export function MissionDock({
     }
   };
 
+  const nonActiveGoalStatus =
+    hasThreadGoal && thread.goal?.status && thread.goal.status !== "active"
+      ? formatGoalStatus(thread.goal.status)
+      : null;
+
   const subParts: ReactNode[] = [];
+  if (nonActiveGoalStatus) {
+    subParts.push(
+      <span key="goal-status" className="studio-md-pill" data-goal-status={thread.goal!.status}>
+        {nonActiveGoalStatus}
+      </span>,
+    );
+  }
   if (hasSteps) {
     subParts.push(<span key="steps">{`${doneCount}/${planData.steps.length} done`}</span>);
   }
@@ -213,7 +231,7 @@ export function MissionDock({
     subParts.push(<span key="elapsed">{elapsed}</span>);
   }
   if (subParts.length === 0 && isLive) {
-    subParts.push(<span key="running">{goalPaused ? "Paused" : "Running"}</span>);
+    subParts.push(<span key="running">Running</span>);
   }
 
   return (
