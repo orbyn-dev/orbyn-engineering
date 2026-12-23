@@ -9,6 +9,12 @@
   padding: 0 14px;
   background: var(--color-surface);
 }
+.plugins-page .plugins-detail-card > .setting-list {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+}
 .plugins-page .setting-line {
   display: flex;
   align-items: center;
@@ -18,9 +24,13 @@
   border-top: 1px solid var(--color-border);
 }
 .plugins-page .setting-line:first-child { border-top: 0; }
+.plugins-page .setting-line:last-child { border-bottom: 0; }
 .plugins-page .setting-line-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .plugins-page .setting-line-title { color: var(--color-text); font-weight: 500; }
 .plugins-page .setting-line-desc { color: var(--color-muted); font-size: var(--text-caption); line-height: 1.4; }
+.plugins-page .setting-line-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 4px; }
+.plugins-page .setting-line-note { color: var(--color-muted); font-size: var(--text-caption); }
+.plugins-page .plugins-save-error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .plugins-page .setting-line-control { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .plugins-page .unit-field { display: inline-flex; align-items: center; gap: 6px; }
 .plugins-page .unit-field input[type="number"] {

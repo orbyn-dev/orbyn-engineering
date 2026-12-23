@@ -88,8 +88,8 @@ const shown = (name: string) => (name.length > 40 ? `${name.slice(0, 40)}…` : 
 function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }: { section: SettingsSection | null; sub: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
   const route = useRoute();
   useEffect(() => {
-    if (/^#\/settings\/connections(?:\/|\?|$)/.test(window.location.hash)) {
-      redirect({ name: "settings", section: "maintenance" });
+    if (route.name === "settings" && /^#\/settings\/(?:connections(?:\/|\?|$)|labs\/(?:multiline-rows|context-window-indicator)(?:\/|\?|$))/.test(window.location.hash)) {
+      redirect(route);
     }
   }, [route]);
   const sectionRoute = (next: SettingsSection, id?: string) => settingsLink(route, next, id);

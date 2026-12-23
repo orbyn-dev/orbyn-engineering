@@ -143,7 +143,6 @@
   }
   .settings-page .settings-side .settings-group-list:first-child > .settings-group { padding-top: 4px; }
   .settings-page .settings-side .settings-nav a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-  .settings-page .settings-side .settings-leaves { margin-left: auto; }
   .settings-page > .sidebar-rail-wrap {
     display: none;
   }

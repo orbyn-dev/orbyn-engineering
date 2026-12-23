@@ -78,4 +78,15 @@ describe("a deep link to a row (pb-k55-row-anchor)", () => {
     });
     expect(ringed()).toBeNull();
   });
+
+  it("canonicalizes retired labs row hashes to their live Settings addresses", async () => {
+    window.location.hash = "#/settings/labs/multiline-rows";
+    const first = render(<SettingsPage section="appearance" row="wrap-titles" onClose={() => undefined} />);
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/appearance/wrap-titles"));
+    first.unmount();
+
+    window.location.hash = "#/settings/labs/context-window-indicator";
+    render(<SettingsPage section="chat" row="context-window-indicator" onClose={() => undefined} />);
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/chat/context-window-indicator"));
+  });
 });
