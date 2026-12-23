@@ -65,17 +65,6 @@ describe("Order 5 S2 direct stopped labels", () => {
     rerender(<DirectStopNotice threadId="t1" botId="u2" statusLabel="Building" policy={continuous()} />);
     expect(screen.queryByRole("status", { name: "Stopped bot" })).toBeNull();
   });
-  it("does not show the stopped-bot notice for a paused-at-turn-budget worker", () => {
-    render(<DirectStopNotice threadId="t1" botId="u2" statusLabel="Paused" stopCode="turn_budget" policy={continuous()} />);
-    expect(screen.queryByRole("status", { name: "Stopped bot" })).toBeNull();
-  });
-  it("does not render the stopped notice for the real P0 paused-at-budget label, even with a stale live mark", () => {
-    markLiveHumanStop("t1", "u2");
-    const { rerender } = render(<DirectStopNotice threadId="t1" botId="u2" botState="paused" statusLabel="Stopped · turn budget" stopCode="turn_budget" policy={continuous()} />);
-    expect(screen.queryByRole("status", { name: "Stopped bot" })).toBeNull();
-    rerender(<DirectStopNotice threadId="t1" botId="u2" botState="paused" statusLabel="Stopped · turn budget" stopCode={null} policy={continuous()} />);
-    expect(screen.queryByRole("status", { name: "Stopped bot" })).toBeNull();
-  });
   it("shows Failed with its danger heading only for a failed stop", () => {
     render(<DirectStopNotice threadId="t1" botId="u2" statusLabel="Failed" stopCode="failed" policy={continuous()} />);
     const note = screen.getByRole("status", { name: "Stopped bot" });

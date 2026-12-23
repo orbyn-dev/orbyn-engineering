@@ -1,6 +1,5 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
 import type { DelegatedBotSummary } from "../../../../../generated/DelegatedBotSummary";
 import { resetPendingStopsForTests } from "../../../../crew";
 import { BotSessionPanel } from "../../BotSessionPanel";
@@ -12,13 +11,7 @@ import * as sessionHook from "../../session/useThreadSessionView";
 import { clearLiveHumanStopsForTest } from "../liveStop";
 import { useBotStopDelivery, useCrewStopQueue } from "../useCrewStopQueue";
 
-const finite: CrewPolicyRead = {
-  saved_policy: { mode: "finite", version: 1 },
-  effective_policy: { mode: "finite", version: 1 },
-  fallback: false,
-  turn_budget: 20,
-  chief_wake_ceiling: 4,
-};
+const directPolicy = null;
 
 const bot = (botId: string): DelegatedBotSummary => ({
   thread_id: "t-remount",
@@ -80,7 +73,7 @@ describe("pending stop remount and dual-instance guards", () => {
     let resolveAll!: () => void;
     const stopAll = vi.fn(() => new Promise<void>((res) => { resolveAll = res; }));
     const stopBot = vi.fn(async () => {});
-    const queue = renderHook(() => useCrewStopQueue({ threadId: "t-remount", bots, policy: finite, stopBot, stopAll }));
+    const queue = renderHook(() => useCrewStopQueue({ threadId: "t-remount", bots, policy: directPolicy, stopBot, stopAll }));
     const allPending = queue.result.current.requestStopAll();
     expect(queue.result.current.requestStopBot("build")).toBeUndefined();
     expect(stopBot).not.toHaveBeenCalled();
@@ -98,8 +91,8 @@ describe("pending stop remount and dual-instance guards", () => {
     const stopAll = vi.fn(() => new Promise<void>((res) => { resolve = res; }));
 
     function Harness() {
-      const queue = useCrewStopQueue({ threadId: "t-remount", bots, policy: finite, stopBot: vi.fn(async () => {}), stopAll });
-      return <ThreadDelegationCard threadId="t-remount" bots={bots} policy={finite} onSelectBot={vi.fn()} onStopAll={queue.requestStopAll} />;
+      const queue = useCrewStopQueue({ threadId: "t-remount", bots, policy: directPolicy, stopBot: vi.fn(async () => {}), stopAll });
+      return <ThreadDelegationCard threadId="t-remount" bots={bots} policy={directPolicy} onSelectBot={vi.fn()} onStopAll={queue.requestStopAll} />;
     }
 
     const first = render(<Harness />);

@@ -50,15 +50,11 @@ function viewOf(thread: Thread, ctx: CrewSessionMockContext): ThreadSessionView 
   return ctx.scenario === "crew-exact-source" && thread.id === "t-done" ? { ...withExplain, background_jobs: exactSourceJobs() } : withExplain;
 }
 
-/** Capture fixture: a non-goal Team thread with paused/stopped siblings and a past-window Continuous run. */
+/** Capture fixture: a non-goal Team thread with stopped siblings and a long-running Continuous run. */
 function continuityView(thread: Thread, ctx: CrewSessionMockContext): ThreadSessionView | null {
   const base = genericView(thread, ctx);
   const template = base.workers.find((worker) => worker.bot_id === "build") ?? base.workers[0];
   if (!template) return null;
-  const finite: CrewPolicyRead = {
-    saved_policy: { version: 1, mode: "finite" }, effective_policy: { version: 1, mode: "finite" },
-    fallback: false, turn_budget: 20, chief_wake_ceiling: 20,
-  };
   const continuous: CrewPolicyRead = {
     saved_policy: { version: 1, mode: "continuous" }, effective_policy: { version: 1, mode: "continuous" },
     fallback: false, turn_budget: 20, chief_wake_ceiling: 20,
@@ -69,9 +65,9 @@ function continuityView(thread: Thread, ctx: CrewSessionMockContext): ThreadSess
     attempt_id: "task-build", plan: [], ...over,
   });
   if (thread.id === "t-tools-live") {
-    return { ...base, policy: finite, workers: [
+    return { ...base, policy: continuous, workers: [
       worker({ group: "settled", status_label: "Stopped", stop_code: "stopped" }),
-      worker({ worker_thread_id: "w-qa", task_id: "task-qa", bot_id: "qa", bot_name: "QA", role: "tester", group: "waiting", status_label: "Paused", stop_code: "turn_budget", turns_used: 20, policy: finite }),
+      worker({ worker_thread_id: "w-qa", task_id: "task-qa", bot_id: "qa", bot_name: "QA", role: "tester", group: "waiting", status_label: "Stopped · stalled", stop_code: "stalled", turns_used: 20, policy: continuous }),
       worker({ worker_thread_id: "w-review", task_id: "task-review", bot_id: "review", bot_name: "Reviewer", role: "reviewer", stop_code: "stopped" }),
     ] };
   }

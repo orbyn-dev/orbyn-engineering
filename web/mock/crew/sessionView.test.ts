@@ -151,16 +151,16 @@ describe("job log mock", () => {
     expect(running).toMatchObject({ available: true, ended: false, truncated: true });
   });
 
-  it("crew-continuity seeds a finite reset profile, paused siblings and a past-window Continuous run", () => {
+  it("crew-continuity seeds a continuous profile, stopped/stalled siblings and a past-window Continuous run", () => {
     api.reset("crew-continuity");
     const live = session("t-tools-live").body;
-    expect(live.policy?.effective_policy.mode).toBe("finite");
-    expect(live.workers.map((worker) => worker.stop_code)).toEqual(["stopped", "turn_budget", "stopped"]);
+    expect(live.policy?.effective_policy.mode).toBe("continuous");
+    expect(live.workers.map((worker) => worker.stop_code)).toEqual(["stopped", "stalled", "stopped"]);
     const approval = session("t-approval").body;
     expect(approval.policy?.effective_policy.mode).toBe("continuous");
     expect(approval.workers[0]).toMatchObject({ group: "running", turns_used: 24 });
     const profile = api.handle("GET", "/api/crew/projects/p-app/profile").body as { execution_policy?: unknown };
-    expect(profile.execution_policy).toEqual({ version: 1, mode: "finite" });
+    expect(profile.execution_policy).toEqual({ version: 1, mode: "continuous" });
     const bots = api.handle("GET", "/api/crew/threads/t-tools-live/bots").body as { bots: { bot_id: string; last_summary?: string }[] };
     expect(bots.bots.find((bot) => bot.bot_id === "build")?.last_summary).toBe("Stopped");
   });

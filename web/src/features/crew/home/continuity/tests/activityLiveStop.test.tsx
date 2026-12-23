@@ -20,18 +20,18 @@ const project: Project = {
   managed: false, scratch: false, created_at: "2026-11-01T00:00:00Z",
 };
 
-const finite: CrewPolicyRead = {
-  saved_policy: { mode: "finite", version: 1 }, effective_policy: { mode: "finite", version: 1 },
+const continuous: CrewPolicyRead = {
+  saved_policy: { mode: "continuous", version: 1 }, effective_policy: { mode: "continuous", version: 1 },
   fallback: false, turn_budget: 20, chief_wake_ceiling: 4,
 };
 
 const session = {
   thread_id: "t-live",
-  policy: finite,
+  policy: continuous,
   workers: [{ bot_id: "build", bot_name: "Builder", group: "settled", status_label: "Stopped", stop_code: "stopped", queue_depth: 0, source: "channel" }],
 } as unknown as ThreadSessionView;
 
-const bots = { thread_id: "t-live", state: "idle", bots: [], goal: null, goal_status: null, policy: finite } as unknown as ThreadBotsResponse;
+const bots = { thread_id: "t-live", state: "idle", bots: [], goal: null, goal_status: null, policy: continuous } as unknown as ThreadBotsResponse;
 
 const item = {
   id: "task-live", taskId: "task-live", threadId: "t-live", role: "build", botRole: "builder",

@@ -339,23 +339,23 @@ describe("BotSessionPanel execution view", () => {
   });
 
   it("moves run status out of the pill and switches it expanded from the Bot pill", async () => {
-    const finitePolicy = {
-      saved_policy: { mode: "finite", version: 1 },
-      effective_policy: { mode: "finite", version: 1 },
+    const continuousPolicy = {
+      saved_policy: { mode: "continuous", version: 1 },
+      effective_policy: { mode: "continuous", version: 1 },
       fallback: false,
       turn_budget: 20,
-      chief_wake_ceiling: 4,
+      chief_wake_ceiling: 20,
     };
     const pausedView = {
       ...sessionView,
-      policy: finitePolicy,
+      policy: continuousPolicy,
       workers: [{
         ...sessionView.workers[0],
         group: "waiting",
-        status_label: "Paused",
-        stop_code: "turn_budget",
+        status_label: "Stopped",
+        stop_code: "stopped",
         turns_used: 20,
-        policy: finitePolicy,
+        policy: continuousPolicy,
         plan: [
           { text: "Read the dialog code and keyboard fixture", status: "completed" },
           { text: "Add the focus trap to the settings dialog", status: "in_progress" },
