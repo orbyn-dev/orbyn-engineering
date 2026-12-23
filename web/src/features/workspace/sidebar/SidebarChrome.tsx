@@ -13,6 +13,7 @@ import { BotFace, CrewNavRow, resolveConfiguredFaceStyle, useCrewProfiles } from
 import { SidebarWorkLinks } from "./contributions/sidebarWorkContributions";
 import { undoLabel, undoLatest, useUndoNotice } from "./threadUndo";
 import { deriveChiefState, isCrewSubagentThread, isNestedSubagentThread, useThreadBots } from "./threadBots";
+import { ConnectionsFooterPill } from "./studio/SidebarStudioFooter";
 import "./sidebarRedesign.css";
 
 export { SidebarRail };
@@ -170,6 +171,7 @@ export function SidebarFoot({ route }: { route: Route }) {
   return (
     <div className="sidebar-foot">
       <UndoNotice />
+      <ConnectionsFooterPill route={route} />
       <NavRow label="Archived chats" icon={<Archive size={16} aria-hidden />} route={{ name: "archive" }} current={route.name === "archive"} />
       <UpdatePill />
       {synced ? (
