@@ -41,7 +41,7 @@ describe("routes", () => {
     { name: "settings", section: "projects" },
     { name: "settings", section: "chat", row: "search-engine" },
     { name: "settings", section: "threads", machine: "remote/missing" },
-    { name: "settings", section: "worktrees", selection: { kind: "project_group", group_key: "group:/one?x" } },
+    { name: "settings", section: "source-control", tab: "worktrees", selection: { kind: "project_group", group_key: "group:/one?x" } },
     { name: "settings", section: "threads", selection: { kind: "checkout", group_key: "group:/one", project_id: "id/2" } },
     { name: "archive" },
     { name: "settings", section: "crew", crewPage: "areas" },
@@ -252,17 +252,35 @@ describe("routes", () => {
   });
 
   it("preserves explicit malformed IDs and selection across settings navigation", () => {
-    expect(parseRoute("#/settings/worktrees?project=g?bad")).toEqual({ name: "settings", section: "worktrees", selection: { kind: "project_group", group_key: "g?bad" } });
-    expect(parseRoute("#/settings/worktrees?checkout=gone")).toEqual({ name: "settings", section: "worktrees", selection: { kind: "checkout", group_key: "", project_id: "gone" } });
-    expect(parseRoute("#/settings/worktrees?project=")).toEqual({ name: "settings", section: "worktrees", selection: { kind: "project_group", group_key: "" } });
-    window.location.hash = "#/settings/worktrees?project=g&checkout=p";
+    expect(parseRoute("#/settings/source-control?tab=worktrees&project=g?bad")).toEqual({ name: "settings", section: "source-control", tab: "worktrees", selection: { kind: "project_group", group_key: "g?bad" } });
+    expect(parseRoute("#/settings/source-control?tab=worktrees&checkout=gone")).toEqual({ name: "settings", section: "source-control", tab: "worktrees", selection: { kind: "checkout", group_key: "", project_id: "gone" } });
+    expect(parseRoute("#/settings/source-control?project=")).toEqual({ name: "settings", section: "source-control", selection: { kind: "project_group", group_key: "" } });
+    window.location.hash = "#/settings/source-control?project=g&checkout=p";
     navigate({ name: "settings", section: "threads" });
     expect(window.location.hash).toBe("#/settings/threads?project=g&checkout=p");
-    window.location.hash = "#/settings/worktrees?machine=missing&project=g";
+    window.location.hash = "#/settings/source-control?machine=missing&project=g";
     navigate({ name: "settings", section: "threads" });
     expect(parseRoute(window.location.hash)).toEqual({ name: "settings", section: "threads", machine: "missing", selection: { kind: "project_group", group_key: "g" } });
     navigate({ name: "settings", section: "threads", selection: undefined });
     expect(window.location.hash).toBe("#/settings/threads");
+  });
+
+  it("redirects retired diffs and worktrees routes to Git & Pull Requests while preserving scope and rows", () => {
+    expect(parseRoute("#/settings/diffs")).toEqual({ name: "settings", section: "source-control" });
+    expect(parseRoute("#/settings/diffs/merge-method?project=g")).toEqual({ name: "settings", section: "source-control", row: "merge-method", selection: { kind: "project_group", group_key: "g" } });
+    expect(parseRoute("#/settings/diffs/diff-view")).toEqual({ name: "settings", section: "source-control" });
+    expect(parseRoute("#/settings/diffs/remove-agent-credits-on-merge")).toEqual({ name: "settings", section: "source-control", row: "coauthor-attribution" });
+    expect(parseRoute("#/settings/diffs/guide-model")).toEqual({ name: "settings", section: "source-control", row: "review-guides" });
+    expect(parseRoute("#/settings/diffs/guide-instructions")).toEqual({ name: "settings", section: "source-control", row: "review-guides" });
+    expect(parseRoute("#/settings/worktrees")).toEqual({ name: "settings", section: "source-control", tab: "worktrees" });
+    expect(parseRoute("#/settings/worktrees/branch-prefix?project=g&checkout=p")).toEqual({
+      name: "settings", section: "source-control", tab: "worktrees", row: "branch-prefix",
+      selection: { kind: "checkout", group_key: "g", project_id: "p" },
+    });
+    expect(parseRoute("#/settings/worktrees/naming")).toEqual({ name: "settings", section: "source-control", tab: "worktrees", row: "branch-naming" });
+    expect(parseRoute("#/settings/general/poll-pull-requests")).toEqual({ name: "settings", section: "source-control", row: "poll-pull-requests" });
+    expect(routeHref({ name: "settings", section: "source-control", tab: "worktrees" })).toBe("#/settings/source-control?tab=worktrees");
+    expect(routeHref({ name: "settings", section: "source-control", tab: "git-prs" })).toBe("#/settings/source-control");
   });
 
   it("redirects retired Settings sections (connections, tools, labs, tasks, browser, archive) cleanly without 404", () => {

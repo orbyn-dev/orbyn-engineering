@@ -190,7 +190,7 @@ export function IssueTrackersSettings({ projectId = null, projectName = null }: 
   const trackers = knownTrackers(rows);
   const changed = () => { bound.reload(); refresh(); };
   return (
-    <section aria-labelledby="trk-head">
+    <section id="source-control-issue-trackers" tabIndex={-1} aria-labelledby="trk-head">
       {trackers.filter((row) => trackerStatus(row) === "attention").map((row) => <TrackerBanner key={row.tracker} row={row} refresh={refresh} />)}
       <div className="set-grp" id="trk-head">Issue trackers <StatusPill tone="preview" label="Beta" /></div>
       <p className="setting-line-desc">GitHub uses gh; other tracker tokens are saved in your keychain and never shown again.</p>

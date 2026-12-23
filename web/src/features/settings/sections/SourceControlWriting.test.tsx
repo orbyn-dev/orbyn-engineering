@@ -13,7 +13,7 @@ it("preserves custom instructions when changing style and templates", async () =
   await user.type(screen.getByLabelText("Custom source control writing instructions"), "Use short French summaries");
   await user.tab();
   expect(save).toHaveBeenLastCalledWith({ mode: "custom", custom_instructions: "Use short French summaries", follow_templates: true });
-  await user.click(screen.getByRole("switch", { name: "Follow change request templates" }));
+  await user.click(screen.getByRole("switch", { name: "Use PR / MR templates" }));
   expect(save).toHaveBeenLastCalledWith({ mode: "custom", custom_instructions: "Use short French summaries", follow_templates: false });
 });
 
@@ -24,10 +24,10 @@ it("represents mixed settings without silently choosing a mode", () => {
   expect(save).not.toHaveBeenCalled();
 });
 
-it("renders Writing style and Follow change request templates in separate setting rows", () => {
+it("renders Writing style and Use PR / MR templates in separate setting rows", () => {
   render(<WritingStyleControl value={{ mode: "repo_conventions", custom_instructions: "", follow_templates: true }} save={vi.fn()} />);
   const styleRow = screen.getByRole("button", { name: "Source control writing style" }).closest(".setting-line");
-  const templatesRow = screen.getByRole("switch", { name: "Follow change request templates" }).closest(".setting-line");
+  const templatesRow = screen.getByRole("switch", { name: "Use PR / MR templates" }).closest(".setting-line");
   expect(styleRow).not.toBeNull();
   expect(templatesRow).not.toBeNull();
   expect(styleRow).not.toBe(templatesRow);

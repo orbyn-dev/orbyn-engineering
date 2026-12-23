@@ -297,7 +297,7 @@ describe("the error page", () => {
     expect(screen.getByRole("heading", { name: "Sign in to GitHub" })).toBeInTheDocument();
     expect(screen.getByText(/Your GitHub sign-in ended/)).toHaveTextContent("pull request #12");
     await user.click(screen.getByRole("button", { name: "Sign in to GitHub" }));
-    expect(window.location.hash).toBe("#/settings/source-control");
+    expect(window.location.hash).toBe("#/settings/source-control?tab=forges");
   });
 
   it("offers Try again when the forge did not answer", async () => {

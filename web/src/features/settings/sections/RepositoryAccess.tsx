@@ -41,7 +41,7 @@ export function RepositoryAccess({ project, projects, onSelectProject, offline, 
   if (!project) return null;
   const title = settingsLabel("source-control-repository-access");
   return (
-    <section aria-label={title}>
+    <section id="source-control-repository-access" tabIndex={-1} aria-label={title}>
       <div className="set-hosts-head"><b>{title}</b></div>
       <div className="set-repo-access">
         {projects && projects.length > 1 && onSelectProject ? (

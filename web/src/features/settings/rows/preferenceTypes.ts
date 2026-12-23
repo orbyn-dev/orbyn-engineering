@@ -32,6 +32,8 @@ export interface PreferenceRow {
   stacked?: boolean;
   /** Hides the row unless this holds, given any row's current value by key. */
   showWhen?(valueOf: (key: string) => unknown): boolean;
+  /** Set when `render` displays its own Mixed state so `ScopedRows` does not prepend a duplicate label. */
+  handlesMixed?: boolean;
   /** For a value none of the plain controls fit. */
   render?(value: unknown, save: (next: unknown) => void, control: PreferenceControl): React.ReactNode;
 }
