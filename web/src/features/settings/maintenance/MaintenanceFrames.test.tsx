@@ -4,7 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import { wireWrites } from "../../../wire.test-support";
+import { api, ApiFailure } from "../api";
 import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
 import { SettingsPage } from "../SettingsPage";
 import { MaintenanceSection } from "./Maintenance";
@@ -137,4 +140,40 @@ it("redirects retired #/settings/about and #/settings/about/triage routes to Sys
   expect(await screen.findByRole("heading", { level: 1, name: "System & About" })).toBeInTheDocument();
   await waitFor(() => expect(window.location.hash).toBe("#/settings/maintenance/triage"));
   expect(await screen.findByRole("button", { name: "Start triage" })).toBeVisible();
+});
+
+it("rolls back app_update_mode if background_update_checks write fails, and surfaces sync mismatch + Continue threads errors on no-channel builds", async () => {
+  const user = userEvent.setup();
+  const failSettings = vi.spyOn(api, "updateSettings").mockRejectedValueOnce(new ApiFailure("internal", "Settings disk full.", 500));
+  const first = render(<MaintenanceSection />);
+  const manual = await screen.findByRole("radio", { name: "Manual" });
+  await waitFor(() => expect(manual).toBeEnabled());
+  await user.click(manual);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Settings disk full.");
+  const prefEdits = wireWrites()
+    .filter((call) => call.path === "/api/settings/preferences")
+    .map((call) => (call.body as { edits?: { app_update_mode?: { value?: string } } })?.edits?.app_update_mode?.value);
+  expect(prefEdits).toEqual(["off", "notify"]);
+  failSettings.mockRestore();
+  first.unmount();
+
+  // Out-of-sync state (background_update_checks=false while app_update_mode=notify) shows note and re-clicking Manual syncs both.
+  await api.updateSettings((current) => ({ ...current, background_update_checks: false }));
+  const second = render(<MaintenanceSection />);
+  expect(await screen.findByText("Update settings are out of sync; pick a mode to save both.")).toBeVisible();
+  const manualSynced = screen.getByRole("radio", { name: "Manual" });
+  await waitFor(() => expect(manualSynced).toBeEnabled());
+  await user.click(manualSynced);
+  await waitFor(() => expect(screen.queryByText("Update settings are out of sync; pick a mode to save both.")).toBeNull());
+  second.unmount();
+
+  // Continue threads after an update save failure stays visible even when the build has no update channel.
+  mock.patchUpdates({ app: { ...mock.updates.app, unconfigured: true, blocked_reason: "This build has no update channel." } });
+  await useWorkspace.getState().refreshUpdates();
+  mock.fail("/api/settings/preferences", 1, 500, "internal", "Couldn't save preference.", "PUT");
+  render(<MaintenanceSection />);
+  const toggle = await screen.findByRole("switch", { name: "Continue threads after an update" });
+  await waitFor(() => expect(toggle).toBeEnabled());
+  await user.click(toggle);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save preference.");
 });

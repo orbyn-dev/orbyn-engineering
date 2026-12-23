@@ -210,6 +210,14 @@
   gap: 12px;
 }
 .skills-library-body[hidden] { display: none; }
+.set-library-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-block: 6px 14px;
+}
+.skills-library-panel .facts-block { overflow: hidden; }
+.skills-library-panel .form-actions { padding-block: 4px; flex-wrap: wrap; }
 .skills-library-retry {
   display: flex;
   align-items: center;

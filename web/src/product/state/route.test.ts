@@ -40,9 +40,9 @@ describe("routes", () => {
     { name: "settings", section: null },
     { name: "settings", section: "projects" },
     { name: "settings", section: "chat", row: "search-engine" },
-    { name: "settings", section: "threads", machine: "remote/missing" },
+    { name: "settings", section: "chat", machine: "remote/missing" },
     { name: "settings", section: "source-control", tab: "worktrees", selection: { kind: "project_group", group_key: "group:/one?x" } },
-    { name: "settings", section: "threads", selection: { kind: "checkout", group_key: "group:/one", project_id: "id/2" } },
+    { name: "settings", section: "chat", selection: { kind: "checkout", group_key: "group:/one", project_id: "id/2" } },
     { name: "archive" },
     { name: "settings", section: "crew", crewPage: "areas" },
     { name: "settings", section: "crew", crewPage: "areas", repo: "p/app" },
@@ -256,13 +256,30 @@ describe("routes", () => {
     expect(parseRoute("#/settings/source-control?tab=worktrees&checkout=gone")).toEqual({ name: "settings", section: "source-control", tab: "worktrees", selection: { kind: "checkout", group_key: "", project_id: "gone" } });
     expect(parseRoute("#/settings/source-control?project=")).toEqual({ name: "settings", section: "source-control", selection: { kind: "project_group", group_key: "" } });
     window.location.hash = "#/settings/source-control?project=g&checkout=p";
-    navigate({ name: "settings", section: "threads" });
-    expect(window.location.hash).toBe("#/settings/threads?project=g&checkout=p");
+    navigate({ name: "settings", section: "chat" });
+    expect(window.location.hash).toBe("#/settings/chat?project=g&checkout=p");
     window.location.hash = "#/settings/source-control?machine=missing&project=g";
-    navigate({ name: "settings", section: "threads" });
-    expect(parseRoute(window.location.hash)).toEqual({ name: "settings", section: "threads", machine: "missing", selection: { kind: "project_group", group_key: "g" } });
-    navigate({ name: "settings", section: "threads", selection: undefined });
-    expect(window.location.hash).toBe("#/settings/threads");
+    navigate({ name: "settings", section: "chat" });
+    expect(parseRoute(window.location.hash)).toEqual({ name: "settings", section: "chat", machine: "missing", selection: { kind: "project_group", group_key: "g" } });
+    navigate({ name: "settings", section: "chat", selection: undefined });
+    expect(window.location.hash).toBe("#/settings/chat");
+  });
+
+  it("redirects retired threads routes and renamed chat row links cleanly while preserving scope", () => {
+    expect(parseRoute("#/settings/threads")).toEqual({ name: "settings", section: "chat" });
+    expect(parseRoute("#/settings/threads/recover-context?project=g&checkout=p")).toEqual({
+      name: "settings", section: "chat", row: "recover-context",
+      selection: { kind: "checkout", group_key: "g", project_id: "p" },
+    });
+    expect(parseRoute("#/settings/threads/settle-idle-threads?machine=away")).toEqual({
+      name: "settings", section: "chat", row: "settle-idle-threads", machine: "away",
+    });
+    for (const dropped of ["group-by-project", "add-a-preset", "text-generators", "continue-after-update"]) {
+      expect(parseRoute(`#/settings/threads/${dropped}`)).toEqual({ name: "settings", section: "chat" });
+    }
+    expect(parseRoute("#/settings/threads/title-instructions")).toEqual({ name: "settings", section: "chat", row: "name-new-threads" });
+    expect(parseRoute("#/settings/chat/while-a-turn-runs-enter")).toEqual({ name: "settings", section: "chat", row: "enter-while-running" });
+    expect(parseRoute("#/settings/chat/warm-next-turn")).toEqual({ name: "settings", section: "providers" });
   });
 
   it("redirects retired diffs and worktrees routes to Git & Pull Requests while preserving scope and rows", () => {
@@ -288,6 +305,7 @@ describe("routes", () => {
     expect(parseRoute("#/settings/about")).toEqual({ name: "settings", section: "maintenance" });
     expect(parseRoute("#/settings/about/triage")).toEqual({ name: "settings", section: "maintenance", row: "triage" });
     expect(parseRoute("#/settings/about/app-update-mode")).toEqual({ name: "settings", section: "maintenance", row: "app-update-mode" });
+    expect(parseRoute("#/settings/about/constructor")).toEqual({ name: "settings", section: "maintenance" });
     expect(parseRoute("#/settings/appearance/default-theme")).toEqual({ name: "settings", section: "maintenance", row: "default-theme" });
     expect(parseRoute("#/settings/appearance/environment-icon")).toEqual({ name: "settings", section: "maintenance", row: "environment-icon" });
     expect(parseRoute("#/settings/tools")).toEqual({ name: "plugins", plugin: "mcp" });

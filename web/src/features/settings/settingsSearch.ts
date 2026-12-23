@@ -55,23 +55,23 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "general-delete-confirmation", "title": "Delete confirmation", "section": "general"},
   {"id": "general-quit-confirmation", "title": "Quit confirmation", "section": "general", "macosOnly": true, "keywords": "close exit shortcut"},
   {"id": "general-quick-launcher", "title": "Quick launcher", "section": "general", "desktopOnly": true, "keywords": "hotkey shortcut command palette"},
-  {"id": "threads-import-history", "title": "Import history", "section": "threads"},
+  {"id": "chat-import-history", "title": "Import history", "section": "chat", "keywords": "threads conversations sessions claude codex"},
   {"id": "maintenance-triage", "title": "Triage a problem", "section": "maintenance", "keywords": "support bug report about"},
   {"id": "chat-chat-width", "title": "Chat width", "section": "chat", "keywords": "column reading width narrow wide"},
-  {"id": "chat-timestamp-format", "title": "Timestamp format", "section": "chat", "keywords": "time clock 12 24"},
   {"id": "chat-word-wrap", "title": "Word wrap", "section": "chat", "keywords": "line wrap scroll"},
-  {"id": "chat-math-rendering", "title": "Render maths", "section": "chat", "keywords": "latex katex equations"},
   {"id": "chat-open-changes-after-large-turns", "title": "Open Changes after large turns", "section": "chat", "keywords": "diff panel auto"},
   {"id": "chat-context-window-indicator", "title": "Context window indicator", "section": "chat", "keywords": "composer meter token usage"},
-  {"id": "chat-keep-checkout-and-branch-visible", "title": "Keep checkout and branch visible", "section": "chat", "keywords": "folder path composer"},
-  {"id": "chat-show-skills-in-the-slash-menu", "title": "Show skills in the slash menu", "section": "chat", "keywords": "commands autocomplete"},
   {"id": "chat-send-shortcut", "title": "Send shortcut", "section": "chat", "keywords": "enter key submit"},
-  {"id": "chat-while-a-turn-runs-enter", "title": "While a turn runs, Enter", "section": "chat", "keywords": "queue steer interrupt"},
+  {"id": "chat-enter-while-running", "title": "Enter while running", "section": "chat", "keywords": "while a turn runs queue steer interrupt"},
   {"id": "chat-default-access-mode", "title": "Default access mode", "section": "chat", "keywords": "permissions approval trust"},
-  {"id": "chat-show-answers", "title": "Show answers", "section": "chat", "keywords": "streaming response output"},
-  {"id": "chat-warm-next-turn", "title": "Warm the next turn", "section": "chat", "keywords": "prewarm process claude start early"},
-  {"id": "chat-snooze-until-limits-reset", "title": "Snooze until limits reset", "section": "chat", "keywords": "rate limit pause wait"},
-  {"id": "chat-resume-after-usage-limits", "title": "Resume after usage limits", "section": "chat", "keywords": "rate limit continue auto"},
+  {"id": "chat-new-threads-start-in", "title": "New threads start in", "section": "chat", "keywords": "folder directory workspace copy worktree checkout"},
+  {"id": "chat-name-new-threads", "title": "Name new threads automatically", "section": "chat", "keywords": "threads titles auto title instructions prompt"},
+  {"id": "chat-settle-idle-threads", "title": "Settle idle threads", "section": "chat", "keywords": "threads auto settle inactive"},
+  {"id": "chat-settle-on-merge", "title": "Settle on merge", "section": "chat", "keywords": "threads pull request merged"},
+  {"id": "chat-keep-pull-requests", "title": "Keep threads with open pull requests", "section": "chat", "keywords": "threads settle pr open"},
+  {"id": "chat-snooze-until-limits-reset", "title": "Snooze until limits reset", "section": "chat", "keywords": "threads rate limit pause wait"},
+  {"id": "chat-resume-after-usage-limits", "title": "Resume after usage limits", "section": "chat", "keywords": "threads rate limit continue auto"},
+  {"id": "chat-recover-context", "title": "Recover context automatically", "section": "chat", "keywords": "threads host trigger compaction context recovery memory summarize"},
   {"id": "source-control-writing-style", "title": "Writing style", "section": "source-control", "keywords": "git commit message description"},
   {"id": "source-control-pr-templates", "title": "Use PR / MR templates", "section": "source-control", "keywords": "pull request merge request template follow change request templates"},
   {"id": "source-control-coauthor-attribution", "title": "Agent attribution", "section": "source-control", "keywords": "co-author co-authored-by attribution trailer credits remove agent credits on merge commit pull request issue"},
@@ -101,15 +101,6 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "appearance-contrast", "title": "Contrast", "section": "appearance", "keywords": "high borders readability"},
   {"id": "maintenance-default-theme", "title": "Default theme", "section": "maintenance", "keywords": "this device remote viewer theme"},
   {"id": "maintenance-environment-icon", "title": "Environment icon", "section": "maintenance", "keywords": "this device remote viewer icon"},
-  {"id": "threads-group-by-project", "title": "Group threads by project", "section": "threads"},
-  {"id": "threads-add-a-preset", "title": "Add a preset", "section": "threads"},
-  {"id": "threads-settle-idle-threads", "title": "Settle idle threads", "section": "threads"},
-  {"id": "threads-settle-on-merge", "title": "Settle on merge", "section": "threads"},
-  {"id": "threads-keep-pull-requests", "title": "Keep threads with open pull requests", "section": "threads"},
-  {"id": "threads-title-instructions", "title": "Title instructions", "section": "threads"},
-  {"id": "threads-name-new-threads", "title": "Name new threads automatically", "section": "threads"},
-  {"id": "threads-recover-context", "title": "Recover context automatically", "section": "threads", "keywords": "host trigger compaction context recovery memory summarize"},
-  {"id": "threads-text-generators", "title": "Text generators", "section": "threads"},
   {"id": "secrets-terminal-blocks", "title": "Terminal blocks", "section": "secrets"},
   {"id": "secrets-projects-off", "title": "Projects with redaction off", "section": "secrets", "keywords": "what agents read mask redact"},
   {"id": "maintenance-traces", "title": "Traces", "section": "maintenance"},
@@ -134,13 +125,8 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   { id: "appearance-panel-animations", title: "Reduce motion", section: "appearance", keywords: "motion reduce animations panel slide speed" },
 ];
 
-const LEGACY_LABEL_ALIASES: Record<string, string> = {
-  "threads-continue-after-update": "maintenance-continue-after-update",
-};
-
 export function settingsLabel(id: string): string {
-  const resolved = LEGACY_LABEL_ALIASES[id] ?? id;
-  const item = SETTINGS.find((entry) => entry.id === resolved);
+  const item = SETTINGS.find((entry) => entry.id === id);
   if (!item) throw new Error(`Unknown setting: ${id}`);
   return item.title;
 }

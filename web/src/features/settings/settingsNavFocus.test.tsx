@@ -36,12 +36,12 @@ describe("the wide settings panel", () => {
     // Crew and Account stay out until the service says they are on; outbound eject links stay out of the sidebar.
     expect(listed).toEqual([
       ["General", ["Overview", "Appearance", "Keybindings"]],
-      ["Chat & Code", ["Chat", "Threads"]],
+      ["Chat & Code", ["Chat & Threads"]],
       ["Projects", ["Projects", "Git & Pull Requests"]],
       ["Connections & access", ["Providers", "Secrets"]],
       ["Account & usage", ["System & About"]],
     ]);
-    expect(within(nav).getAllByRole("link", { current: "page" }).map((link) => link.textContent)).toEqual(["Chat"]);
+    expect(within(nav).getAllByRole("link", { current: "page" }).map((link) => link.textContent)).toEqual(["Chat & Threads"]);
     expect(nav.querySelectorAll(".settings-leaves")).toHaveLength(0);
     for (const removed of ["Skills", "Memory", "Usage", "Scheduled tasks", "Archive", "Plugins", "Connections", "Tools and connectors", "Browser", "Labs", "Schedule defaults"]) {
       expect(within(nav).queryByRole("link", { name: removed })).toBeNull();
@@ -65,7 +65,7 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
     const toggle = await screen.findByRole("button", { name: "Open Settings navigation" });
     expect(toggle).toBeVisible();
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByText("Settings · Chat")).toBeVisible();
+    expect(screen.getByText("Settings · Chat & Threads")).toBeVisible();
     // Closed, the drawer is hidden from the accessibility tree; the old chip strip and its page row are gone.
     expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
     expect(screen.queryByRole("navigation", { name: "Settings pages" })).toBeNull();
@@ -74,11 +74,11 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     expect(nav).toBeVisible();
     expect(within(nav).getAllByRole("group")).toHaveLength(5);
-    expect(within(nav).getByRole("link", { name: "Chat" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("link", { name: "Chat & Threads" })).toHaveAttribute("aria-current", "page");
     expect(within(nav).getByRole("link", { name: "Providers" })).toHaveAttribute("href", "#/settings/providers");
     expect(within(nav).getByRole("link", { name: "System & About" })).toHaveAttribute("href", "#/settings/maintenance");
     expect(nav.querySelectorAll(".settings-leaves")).toHaveLength(0);
-    expect(within(nav).getByRole("link", { name: "Chat" })).toHaveFocus();
+    expect(within(nav).getByRole("link", { name: "Chat & Threads" })).toHaveFocus();
     expect(document.querySelector(".settings-scrim")).not.toBeNull();
     expect(document.querySelector(".settings-main")).toHaveAttribute("inert");
   });

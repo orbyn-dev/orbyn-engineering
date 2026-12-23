@@ -96,9 +96,12 @@ export function ScopedRows({ groups, query, inheritance }: {
       {group.rows.map((row) => {
         const value = result.rows.find((entry) => entry.key === row.key);
         if (!value) return null;
-        if (row.showWhen && !row.showWhen((key) => result.rows.find((entry) => entry.key === key)?.value)) return null;
+        const rowOf = (key: string) => result.rows.find((entry) => entry.key === key);
+        const valueOf = (key: string) => rowOf(key)?.value;
+        if (row.showWhen && !row.showWhen(valueOf)) return null;
+        const rowDisabled = row.disabledWhen ? row.disabledWhen(rowOf) : false;
         const hasOverride = value.members.some((member) => member.view.source === "project");
-        const description = row.describe?.((key) => result.rows.find((entry) => entry.key === key)?.value) ?? row.description;
+        const description = row.describe?.(valueOf) ?? row.description;
         const status = feedback?.key === row.key ? feedback : null;
         const draft = failures.get(row.key);
         const failure = status ? undefined : draft;
@@ -125,16 +128,18 @@ export function ScopedRows({ groups, query, inheritance }: {
               aria-label={`Reset ${row.title} to default`} onClick={() => save(value, { op: "inherit" })}>Reset</NativeButton> : null}
           </div>
         ) : undefined;
+        const controlDisabled = disabled || rowDisabled || (!all && !value.project_scoped);
         return <SettingRow key={row.key} title={row.title} description={description} stacked={row.stacked}
           note={source}
+          muted={rowDisabled}
           tag={status && !failure ? <span role="status" className="setting-line-desc">{status.state === "saving" ? "Saving…" : "Saved"}</span> : null}
           error={failure && <>{failure.message} {retry
             ? <NativeButton size="sm" variant="ghost" disabled={disabled} onClick={() => save(value, retry)}>Retry</NativeButton>
             : <NativeButton size="sm" variant="ghost" disabled={list.refreshing} onClick={() => { clearFailure(row.key); list.reload(); }}>Reload</NativeButton>}</>}
           actions={actions}>
-          <fieldset className="preference-control" disabled={disabled || (!all && !value.project_scoped)} aria-busy={status?.state === "saving" || undefined}>
+          <fieldset className="preference-control" disabled={controlDisabled} aria-busy={status?.state === "saving" || undefined}>
             {/* Action dialogs own their drafts and return focus after the saved list refreshes. */}
-            <ValueControl key={row.key === "default_project_scripts" ? row.key : value.revision} row={row} value={displayed} control={{ disabled: disabled || (!all && !value.project_scoped), mixed: displayed.mixed, all, hasOverride, commit: (edit) => commit(value, edit) }} save={(next) => save(value, { op: "set", value: next as JsonValue })} />
+            <ValueControl key={row.key === "default_project_scripts" ? row.key : value.revision} row={row} value={displayed} control={{ disabled: controlDisabled, mixed: displayed.mixed, all, hasOverride, commit: (edit) => commit(value, edit) }} save={(next) => save(value, { op: "set", value: next as JsonValue })} />
           </fieldset>
 
         </SettingRow>;

@@ -113,6 +113,7 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     // Browser profiles: a rename is the person's own action; the other profile routes stay Local.
     ("POST", "/api/browser-profiles/{id}/rename"),
     // Preferences, policy and redaction.
+    ("POST", "/api/diagnostics/storage-hygiene/prune"),
     ("POST", "/api/keybindings/reset"),
     ("POST", "/api/policy/rules"),
     ("DELETE", "/api/policy/rules/{id}"),
@@ -318,6 +319,8 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ("PUT", "/api/computer/config"),
     ("PUT", "/api/computer/grants"),
     ("DELETE", "/api/computer/grants/{app_id}"),
+    ("POST", "/api/computer/permissions/open"),
+    ("POST", "/api/computer/helper/restart"),
     ("PUT", "/api/voice/config"),
     ("POST", "/api/voice/live/start"),
     ("POST", "/api/voice/live/stop"),

@@ -15,6 +15,7 @@ use crate::crew::workspaces::GuestDesktopPlatformSupport;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetPlatform {
+    #[serde(rename = "macos")]
     MacOs,
     Linux,
     Windows,

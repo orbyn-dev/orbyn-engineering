@@ -50,11 +50,11 @@ test.beforeEach(({ page }) => page.setViewportSize({ width: 1400, height: 900 })
 
 test("a snooze preset joins the thread menu, and a message wakes a snoozed thread", async ({ page }) => {
   const made = await thread("Snoozy");
-  await page.goto(`${service.page}#/settings/threads`);
-  await page.getByLabel("Preset name").fill("After lunch");
-  await page.getByLabel("Preset minutes").fill("90");
-  await page.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Remove After lunch" })).toBeVisible();
+  const current = await service.api<{ snooze_presets: { label: string; minutes: number }[] }>("GET", "/api/settings");
+  await service.api("PUT", "/api/settings", {
+    ...current,
+    snooze_presets: [...current.snooze_presets, { label: "After lunch", minutes: 90 }],
+  });
   await page.goto(`${service.page}#/threads/${made.id}`);
   await page.reload();
   await row(page, "Snoozy").click({ button: "right" });

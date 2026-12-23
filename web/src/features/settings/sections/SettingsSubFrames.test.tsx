@@ -52,10 +52,10 @@ it("s-x-diffs-more: pull request links show This device, Agent attribution is un
   expect(screen.getByText("Guide model")).toBeVisible();
 });
 
-it("s-x-chat-steer: While a turn runs, Enter offers Queues the message and Steers the running turn", async () => {
+it("s-x-chat-steer: Enter while running offers Queues the message and Steers the running turn", async () => {
   const user = userEvent.setup();
   render(<ChatSection />);
-  const select = screen.getByRole("button", { name: "While a turn runs, Enter" });
+  const select = screen.getByRole("button", { name: "Enter while running" });
   expect(screen.getByText("Steer sends it into the turn that is running.")).toBeVisible();
   await user.click(select);
   expect(screen.getByRole("option", { name: "Queues the message" })).toBeInTheDocument();
@@ -77,23 +77,23 @@ it("s-x-chat-shortcut: Send shortcut offers Enter, Enter with several lines, and
   expect(useUi.getState().sendShortcut).toBe("mod-enter");
 });
 
-it("s-x-chat-display: reading and composer rows carry the design's labels and notes", async () => {
+it("s-x-chat-display: reading and composer rows sit top-level and Open Changes sits under Advanced without retired micro-toggles", async () => {
   const user = userEvent.setup();
   render(<ChatSection />);
-  await user.click(screen.getByRole("button", { name: "More chat" }));
-  const stamp = screen.getByRole("radiogroup", { name: "Timestamp format" });
-  for (const name of ["System default", "12-hour", "24-hour"]) expect(within(stamp).getByRole("radio", { name })).toBeVisible();
-  const rows: [string, string | null][] = [
+  for (const [name, note] of [
     ["Word wrap", "Wrap long lines in code"],
-    ["Keep checkout and branch visible", "In the composer’s context line"],
     ["Context window indicator", "Shows how full the context is, as a circle in the composer."],
-    ["Show skills in the slash menu", null],
-    ["Open Changes after large turns", "Opens the Changes panel by itself"],
-  ];
-  for (const [name, note] of rows) {
+  ] as const) {
     expect(screen.getByRole("switch", { name })).toBeVisible();
-    if (note) expect(screen.getByText(note)).toBeVisible();
+    expect(screen.getByText(note)).toBeVisible();
   }
+  await user.click(screen.getByRole("button", { name: "Advanced" }));
+  expect(screen.getByRole("switch", { name: "Open Changes after large turns" })).toBeVisible();
+  expect(screen.getByText("Opens the Changes panel by itself")).toBeVisible();
+  expect(screen.queryByRole("radiogroup", { name: "Timestamp format" })).toBeNull();
+  expect(screen.queryByRole("switch", { name: "Render maths" })).toBeNull();
+  expect(screen.queryByRole("switch", { name: "Keep checkout and branch visible" })).toBeNull();
+  expect(screen.queryByRole("switch", { name: "Show skills in the slash menu" })).toBeNull();
 });
 
 it("s-x-appearance-display: curated theme presets, top-level Contrast and Reduce motion, without retired controls", () => {

@@ -25,10 +25,9 @@ export const labels: Record<SettingsSection, string> = {
   general: "General",
   account: "Account",
   appearance: "Appearance",
-  chat: "Chat",
+  chat: "Chat & Threads",
   keybindings: "Keybindings",
   providers: "Providers",
-  threads: "Threads",
   projects: "Projects",
   "source-control": "Git & Pull Requests",
   crew: "Crew",
@@ -40,6 +39,7 @@ const groupOf = new Map(groups.flatMap(({ label, sections }) => sections.map((se
 const aliases: Partial<Record<SettingsSection, readonly string[]>> = {
   "source-control": ["pr", "prs", "git", "diff", "diffs", "worktree", "worktrees", "source control"],
   keybindings: ["shortcut", "shortcuts", "keyboard shortcuts"],
+  providers: ["warm next turn", "warm the next turn", "prewarm"],
   crew: ["bot", "bots", "agent", "agents"],
   maintenance: ["about", "maintenance", "system", "updates", "version", "licences", "licenses"],
 };
@@ -88,7 +88,7 @@ const shown = (name: string) => (name.length > 40 ? `${name.slice(0, 40)}…` : 
 function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }: { section: SettingsSection | null; sub: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
   const route = useRoute();
   useEffect(() => {
-    if (route.name === "settings" && /^#\/settings\/(?:about(?:\/|\?|$)|connections(?:\/|\?|$)|diffs(?:\/|\?|$)|worktrees(?:\/|\?|$)|general\/poll-pull-requests(?:\/|\?|$)|appearance\/(?:default-theme|environment-icon)(?:\/|\?|$)|labs\/(?:multiline-rows|context-window-indicator)(?:\/|\?|$))/.test(window.location.hash)) {
+    if (route.name === "settings" && /^#\/settings\/(?:about(?:\/|\?|$)|connections(?:\/|\?|$)|diffs(?:\/|\?|$)|worktrees(?:\/|\?|$)|threads(?:\/|\?|$)|chat\/(?:while-a-turn-runs-enter|warm-next-turn)(?:\/|\?|$)|general\/poll-pull-requests(?:\/|\?|$)|appearance\/(?:default-theme|environment-icon)(?:\/|\?|$)|labs\/(?:multiline-rows|context-window-indicator)(?:\/|\?|$))/.test(window.location.hash)) {
       redirect(route);
     }
   }, [route]);

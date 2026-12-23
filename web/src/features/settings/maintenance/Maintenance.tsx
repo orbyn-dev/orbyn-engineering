@@ -1,3 +1,4 @@
+import { StorageHygieneCard } from "./storage/StorageHygieneCard";
 import { useCleanupSafety } from "./CleanupSafety";
 import { settingsLabel } from "../settingsSearch";
 import { Copy, RefreshCw } from "lucide-react";
@@ -385,6 +386,7 @@ export function MaintenanceSection() {
   const offline = useConnection((state) => state.offline);
   const [updating, setUpdating] = useState(false);
   const [savingPref, setSavingPref] = useState<string | null>(null);
+  const [prefError, setPrefError] = useState<string | null>(null);
   const actionPending = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -407,23 +409,34 @@ export function MaintenanceSection() {
   const activeRuns = !noChannel && app?.blocked_reason === "Finish or stop active runs first.";
   const modeRow = prefs.data?.rows.find((entry) => entry.key === "app_update_mode");
   const continueRow = prefs.data?.rows.find((entry) => entry.key === "continue_threads_after_update");
-  const effectiveMode: AppUpdateMode = settings.data?.background_update_checks === false ? "off" : parseUpdateMode(modeRow?.value);
+  const storedMode = parseUpdateMode(modeRow?.value);
+  const bgOff = settings.data?.background_update_checks === false;
+  const modesOutOfSync = !noChannel && Boolean(modeRow && settings.data && ((storedMode === "off") !== bgOff));
+  const effectiveMode: AppUpdateMode = bgOff ? "off" : storedMode;
   const continueAfterUpdate = continueRow?.value !== false;
   const savePref = async (key: "app_update_mode" | "continue_threads_after_update", value: AppUpdateMode | boolean) => {
     const row = key === "app_update_mode" ? modeRow : continueRow;
-    if (savingPref || !prefs.data || !row || (key === "app_update_mode" && noChannel)) return;
+    if (savingPref || !prefs.data || !row || (key === "app_update_mode" && (noChannel || !settings.data))) return;
     setSavingPref(key);
-    setActionError(null);
+    setPrefError(null);
+    let updated: Awaited<ReturnType<typeof updatePreferences>> | null = null;
     try {
-      const changed = await updatePreferences({ scope: {}, membership_version: prefs.data.catalog.version, if_match: { [key]: row.revision }, edits: { [key]: { op: "set", value } } });
+      updated = await updatePreferences({ scope: {}, membership_version: prefs.data.catalog.version, if_match: { [key]: row.revision }, edits: { [key]: { op: "set", value } } });
       useUi.getState().bumpPreferencesRevision();
-      if (mounted.current) prefs.setData({ ...prefs.data, catalog: changed.catalog, rows: prefs.data.rows.map((prev) => changed.rows.find((entry) => entry.key === prev.key) ?? prev) });
-      if (key === "app_update_mode" && settings.data) {
+      if (mounted.current) prefs.setData({ ...prefs.data, catalog: updated.catalog, rows: prefs.data.rows.map((prev) => updated!.rows.find((entry) => entry.key === prev.key) ?? prev) });
+      if (key === "app_update_mode") {
         const savedSettings = await api.updateSettings((current) => ({ ...current, background_update_checks: value !== "off" }));
         if (mounted.current) settings.setData(savedSettings);
       }
     } catch (problem) {
-      if (mounted.current) { setActionError(toFailure(problem).message); prefs.reload(); settings.reload(); }
+      if (key === "app_update_mode" && updated) {
+        const fresh = updated.rows.find((entry) => entry.key === "app_update_mode");
+        if (fresh) {
+          await updatePreferences({ scope: {}, membership_version: updated.catalog.version, if_match: { app_update_mode: fresh.revision }, edits: { app_update_mode: { op: "set", value: storedMode } } }).catch(() => undefined);
+          useUi.getState().bumpPreferencesRevision();
+        }
+      }
+      if (mounted.current) { setPrefError(toFailure(problem).message); prefs.reload(); settings.reload(); }
     } finally { if (mounted.current) setSavingPref(null); }
   };
   const act = async (install: boolean) => {
@@ -480,11 +493,13 @@ export function MaintenanceSection() {
           {app.failed_phase && SIGNATURE_REASON.test(app.update_error) ? <><br /><span>{app.update_error}</span></> : null}
         </SettingsBanner> : null}
         {!noChannel && actionError ? <SettingsBanner tone="err">{actionError}</SettingsBanner> : null}
+        {prefError ? <SettingsBanner tone="err">{prefError}</SettingsBanner> : null}
         <SettingRow title={modeTitle} settingId="maintenance-app-update-mode" description="Automatic installs while idle. Check & notify checks in the background and waits for you. Manual checks only when you ask.">
           <Segmented<AppUpdateMode> label={modeTitle} value={effectiveMode}
-            options={UPDATE_MODES.map((option) => ({ ...option, disabled: noChannel || savingPref === "app_update_mode" || !modeRow }))}
+            options={UPDATE_MODES.map((option) => ({ ...option, disabled: noChannel || savingPref !== null || !modeRow || !settings.data }))}
             onChange={(next) => void savePref("app_update_mode", next)} />
         </SettingRow>
+        {modesOutOfSync ? <p className="set-muted" role="note">Update settings are out of sync; pick a mode to save both.</p> : null}
         <SettingRow title="Version" settingId="maintenance-check-for-updates" description={versionDescription}>
           {noChannel ? <NativeButton size="sm" disabled>Check for updates</NativeButton>
             : downloading || preparing ? <span className="set-checking" role="status">
@@ -516,6 +531,7 @@ export function MaintenanceSection() {
           <ToggleSwitch checked={continueAfterUpdate} disabled={savingPref === "continue_threads_after_update" || !continueRow} label={continueTitle} className="setting-toggle-bare" onChange={(on) => void savePref("continue_threads_after_update", on)} />
         </SettingRow>
       </SettingGroup>
+      <StorageHygieneCard />
       <CleanupGroup />
       <AdvancedGroup id="maintenance-diagnostics" label="Service & diagnostics" summary="Service status, connections, recent problems, processes, requests, and Compute">
         <DiagnosticsGroup />

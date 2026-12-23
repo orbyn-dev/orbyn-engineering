@@ -14,7 +14,6 @@ import { listTextGenerators, queryPreferences, updatePreferences } from "../api"
 import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
-import { settingsLabel } from "../settingsSearch";
 import {
   capabilityLabel,
   defaultTextGeneratorEngine,
@@ -269,10 +268,10 @@ export function TextGenerators() {
     setSelectedEngineId, error, saving, save,
   } = useTextGeneratorState();
 
-  const heading = settingsLabel("threads-text-generators");
+  const heading = "Text generators";
   return (
-    <section className="setting-group text-generators" aria-labelledby="threads-text-generators">
-      <h2 id="threads-text-generators" tabIndex={-1}>{heading}</h2>
+    <section className="setting-group text-generators" aria-labelledby="text-generators-heading">
+      <h2 id="text-generators-heading" tabIndex={-1}>{heading}</h2>
       {list.status === "loading" ? <Loading label="Loading text generators" rows={3} /> : null}
       {list.status === "error" ? (
         <ErrorState title="Couldn’t load text generators" failure={list.error} onRetry={list.reload} />

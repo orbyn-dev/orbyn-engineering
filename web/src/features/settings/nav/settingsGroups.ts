@@ -1,6 +1,6 @@
 import {
   Archive, Bot, Brain, ChartColumn, CircleUserRound, Clock, Cpu, Folder, GitBranch,
-  KeyRound, Keyboard, List, MessageSquare, Palette, Plug, Puzzle, SlidersHorizontal, Sparkles, Wrench, type LucideIcon,
+  KeyRound, Keyboard, MessageSquare, Palette, Plug, Puzzle, SlidersHorizontal, Sparkles, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { SettingsSection } from "../../../product/state/route";
 
@@ -9,7 +9,7 @@ type Group = { label: string; icon: LucideIcon; sections: SettingsSection[] };
 /** The six groups in order, each with its pages in order. The icon is the group's phone chip. */
 export const groups: Group[] = [
   { label: "General", icon: SlidersHorizontal, sections: ["general", "appearance", "keybindings"] },
-  { label: "Chat & Code", icon: MessageSquare, sections: ["chat", "threads"] },
+  { label: "Chat & Code", icon: MessageSquare, sections: ["chat"] },
   { label: "Projects", icon: Folder, sections: ["projects", "source-control"] },
   { label: "Crew & automation", icon: Bot, sections: ["crew"] },
   { label: "Connections & access", icon: Plug, sections: ["providers", "secrets"] },
@@ -32,7 +32,6 @@ export const sectionIcons: Record<SettingsSection, LucideIcon> = {
   appearance: Palette,
   keybindings: Keyboard,
   chat: MessageSquare,
-  threads: List,
   projects: Folder,
   "source-control": GitBranch,
   crew: Bot,

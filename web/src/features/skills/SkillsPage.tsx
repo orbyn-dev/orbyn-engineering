@@ -120,8 +120,12 @@ export function SkillsPage({ skill }: { skill?: string }) {
         <NarrowBack to={skill === undefined ? undefined : { name: "skills", projectId }} />
         <h1 tabIndex={-1} data-page-title>{skill ?? "Skills"}</h1>
       </header>
-      {result.error ? <ErrorState title="Couldn't load skills" failure={result.error} onRetry={() => void result.reload()} />
-        : slow ? <div className="skills-loading" role="status" aria-label="Loading skills">
+      {result.error ? (
+        <div className="skills-content">
+          <ErrorState title="Couldn't load skills" failure={result.error} onRetry={() => void result.reload()} />
+          {skill === undefined ? <SkillsLibraryPanel /> : null}
+        </div>
+      ) : slow ? <div className="skills-loading" role="status" aria-label="Loading skills">
           {Array.from({ length: 6 }, (_, index) => <div className="skills-placeholder" key={index} />)}
         </div> : null}
     </section>;
