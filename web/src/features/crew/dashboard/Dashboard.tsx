@@ -4,6 +4,7 @@ import { routeHref } from "../../../product/state/route";
 import { AllRepos } from "./AllRepos";
 import { AreaModes } from "./AreaModes";
 import { PeriodChoice, ProjectMenu, type Choosable } from "./Controls";
+import { OutcomeDigestCard } from "../brief/OutcomeDigestCard";
 import { Failure } from "./Failure";
 import { Bars, Tile } from "./parts";
 import { AreaTable, EngineTable } from "./Tables";
@@ -303,17 +304,22 @@ export function Dashboard({ projects, client: given, sample, compact, wanted, wa
       ) : !compact && project === ALL ? (
         <AllRepos client={client} projects={projects} days={PERIODS.find((period) => period === shown) ?? 60} onOpen={(id) => choose(id, days)} />
       ) : (
-        <ProjectView
-          key={`${project}:${days}`}
-          client={client}
-          id={project}
-          name={text(current?.name) || "this project"}
-          days={days}
-          compact={compact === true}
-          metric={metric}
-          onMetric={setMetric}
-          onWindow={setWindow}
-        />
+        <>
+          <ProjectView
+            key={`${project}:${days}`}
+            client={client}
+            id={project}
+            name={text(current?.name) || "this project"}
+            days={days}
+            compact={compact === true}
+            metric={metric}
+            onMetric={setMetric}
+            onWindow={setWindow}
+          />
+          {!sample && !compact && project !== "" && client.outcomeDigest ? (
+            <OutcomeDigestCard projectId={project} days={shown} fetcher={client.outcomeDigest} />
+          ) : null}
+        </>
       )}
     </section>
   );

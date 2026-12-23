@@ -21,6 +21,11 @@ import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
 import type { AutopilotThresholds } from "../../../generated/AutopilotThresholds";
 import type { AutopilotTrust } from "../../../generated/AutopilotTrust";
 import { crewApi } from "../autopilot/approvals/api";
+import {
+  fetchOutcomeDigest,
+  type OutcomeDigestQuery,
+  type OutcomeDigestReport,
+} from "../brief/outcomeDigestApi";
 
 /** The periods the page offers. */
 export const PERIODS = [30, 60, 90] as const;
@@ -105,6 +110,8 @@ export interface DashboardClient {
   history: ((query: { project: string; days: Period }, signal: AbortSignal) => Promise<DashboardHistory>) | null;
   /** The project menu's merges per repository for one window. */
   projectCounts(days: Period, signal: AbortSignal): Promise<CrewDashboardProjects>;
+  /** Outcome, intervention, and cost digest for one repository. Optional for mock clients. */
+  outcomeDigest?: (project: string, query?: OutcomeDigestQuery) => Promise<OutcomeDigestReport>;
 }
 
 /** The service's answer with its omitted fields made explicit: the page reads `null` for "not measured", never a missing key. */
@@ -140,6 +147,7 @@ const production: DashboardClient = {
       ),
     ),
   projectCounts: (days, signal) => request<CrewDashboardProjects>("GET", `/api/crew/dashboard/projects?${new URLSearchParams({ days: String(days) })}`, undefined, signal),
+  outcomeDigest: (project, query) => fetchOutcomeDigest(project, query),
 };
 
 let current: DashboardClient = production;

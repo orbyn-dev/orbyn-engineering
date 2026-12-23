@@ -3,6 +3,8 @@ import type { BriefingItem } from "../../../generated/BriefingItem";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import type { CrewRoutineChain } from "../../../generated/CrewRoutineChain";
 import type { CrewRoutineReceipt } from "../../../generated/CrewRoutineReceipt";
+import { OutcomeDigestCard } from "../brief/OutcomeDigestCard";
+import type { OutcomeDigestQuery, OutcomeDigestReport } from "../brief/outcomeDigestApi";
 import { ReturnBriefingProofRows } from "../home/proof/ProofRows";
 import { ReturnBriefingRunRows } from "../home/continuity/ActivityRunRows";
 import type { ActivityRunRow } from "../home/continuity/activityRunRowsModel";
@@ -16,6 +18,10 @@ export interface ReturnBriefingCardProps {
   proofRows?: readonly ProofRow[];
   /** S2 run-state rows (turn budget, fallback, stopped, goal pause/stop); separate from ledger/proof. */
   runRows?: readonly ActivityRunRow[];
+  /** Optional preloaded outcome digest report for this project. */
+  outcomeDigest?: OutcomeDigestReport | null;
+  /** Optional live outcome digest fetcher; hides cleanly on 404 when absent on server. */
+  outcomeDigestFetcher?: (projectId: string, query?: OutcomeDigestQuery) => Promise<OutcomeDigestReport>;
   onApproveRoutine?: (routine: CrewRoutineChain, receipt: CrewRoutineReceipt) => void;
   onKeepRoutinePaused?: (routine: CrewRoutineChain, receipt: CrewRoutineReceipt) => void;
   onStopRoutine?: (routine: CrewRoutineChain) => void;
@@ -57,6 +63,8 @@ export function ReturnBriefingCard({
   briefing,
   proofRows = [],
   runRows = [],
+  outcomeDigest,
+  outcomeDigestFetcher,
   onApproveRoutine,
   onKeepRoutinePaused,
   onStopRoutine,
@@ -156,6 +164,14 @@ export function ReturnBriefingCard({
         ) : null}
       </div>
 
+      {briefing.projectId && (outcomeDigest !== undefined || outcomeDigestFetcher !== undefined) ? (
+        <OutcomeDigestCard
+          projectId={briefing.projectId}
+          report={outcomeDigest}
+          fetcher={outcomeDigestFetcher}
+        />
+      ) : null}
+
       {pausedEntries.map(({ routine, receipt }) => (
         <div
           key={`${routine.id}:${receipt.sourceRevision}`}
@@ -211,7 +227,17 @@ export function ReturnBriefingCard({
 }
 
 /** Destination view for the While you were away receipt; Back to Activity lives in RecordDestination. */
-export function ProjectReturnBriefing({ projectId, proofRows = [], runRows = [] }: { projectId: string; proofRows?: readonly ProofRow[]; runRows?: readonly ActivityRunRow[] }): JSX.Element {
+export function ProjectReturnBriefing({
+  projectId,
+  proofRows = [],
+  runRows = [],
+  outcomeDigestFetcher,
+}: {
+  projectId: string;
+  proofRows?: readonly ProofRow[];
+  runRows?: readonly ActivityRunRow[];
+  outcomeDigestFetcher?: (projectId: string, query?: OutcomeDigestQuery) => Promise<OutcomeDigestReport>;
+}): JSX.Element {
   const api = crewNextGenApi(projectId);
   const [briefing, setBriefing] = useState<CrewReturnBriefing | null>(null);
   const [error, setError] = useState(false);
@@ -237,8 +263,13 @@ export function ProjectReturnBriefing({ projectId, proofRows = [], runRows = [] 
   if (!briefing) return <p role="status" className="cng-dest-loading">Loading…</p>;
   return <>{writeError ? <p className="cng-rec-alert" role="alert">Could not refresh while you were away. <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></p> : null}
     {proofRows.length > 0 || runRows.length > 0 || hasBriefingContent(briefing) ? (
-      <ReturnBriefingCard briefing={briefing} proofRows={proofRows} runRows={runRows} disabled={pending > 0}
+      <ReturnBriefingCard briefing={briefing} proofRows={proofRows} runRows={runRows} outcomeDigestFetcher={outcomeDigestFetcher} disabled={pending > 0}
         onApproveRoutine={(routine, receipt) => write(() => api.approveRoutineChain(routine.id, { sourceRevision: receipt.sourceRevision }))}
         onStopRoutine={(routine) => write(() => api.deleteRoutineChain(routine.id))} />
-    ) : <p>No updates yet.</p>}</>;
+    ) : (
+      <>
+        <p>No updates yet.</p>
+        {outcomeDigestFetcher ? <OutcomeDigestCard projectId={projectId} fetcher={outcomeDigestFetcher} /> : null}
+      </>
+    )}</>;
 }
