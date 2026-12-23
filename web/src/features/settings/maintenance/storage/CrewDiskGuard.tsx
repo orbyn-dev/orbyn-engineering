@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { NativeButton } from "../../../../ui/native";
 import { ScopedRows } from "../../rows/ScopedPreferenceRows";
 import { useSettingsScope } from "../../rows/SettingsScopeContext";
@@ -10,6 +10,7 @@ function DiskFloor({ value, save }: { value: unknown; save(next: number): void }
   // The service treats a legacy zero as the 5 GB default.
   const current = typeof value === "number" && value > 0 ? value : 5;
   const [draft, setDraft] = useState(String(current));
+  useEffect(() => { setDraft(String(current)); }, [current]);
   const gb = Number(draft);
   const valid = Number.isInteger(gb) && gb >= 1 && gb <= 500;
   return <form className="unit-field" aria-label={title} onSubmit={event => {

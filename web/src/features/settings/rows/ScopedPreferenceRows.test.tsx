@@ -1,8 +1,9 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { ScopedPreferencesResult } from "../../../generated/ScopedPreferencesResult";
+import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
 import { PreferenceGroups } from "./PreferenceRows";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
@@ -168,5 +169,89 @@ describe("quiet provenance in All projects scope", () => {
     const row = rowOf("Automatically pull");
     expect(row.querySelector(".setting-inheritance-actions .icon-btn")).not.toBeNull();
     expect(within(row).getByText("Default")).toBeVisible();
+  });
+});
+
+describe("post-save merging and stable input identity", () => {
+  const countCalls = (method: string, path: string) =>
+    vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url) === path && (init?.method ?? "GET") === method).length;
+
+  it("merges PUT response directly with 0 redundant post-save query refetches", async () => {
+    const user = userEvent.setup();
+    render(<PreferenceGroups groups={[{ title: "", rows: ROWS }]} />);
+    const toggle = await screen.findByRole("switch", { name: "Check providers for updates" });
+    expect(toggle).toBeChecked();
+
+    const queriesBeforeSave = countCalls("POST", "/api/settings/preferences/query");
+    const revisionBefore = useUi.getState().preferencesRevision;
+
+    await user.click(toggle);
+    await waitFor(() => expect(within(rowOf("Check providers for updates")).getByRole("status")).toHaveTextContent("Saved"));
+
+    expect(toggle).not.toBeChecked();
+    expect(countCalls("PUT", "/api/settings/preferences")).toBe(1);
+    expect(countCalls("POST", "/api/settings/preferences/query")).toBe(queriesBeforeSave);
+    expect(useUi.getState().preferencesRevision).toBe(revisionBefore + 1);
+  });
+
+  it("falls back to reloading when PUT returns a partial response missing the edited row", async () => {
+    const user = userEvent.setup();
+    render(<PreferenceGroups groups={[{ title: "", rows: ROWS }]} />);
+    const toggle = await screen.findByRole("switch", { name: "Check providers for updates" });
+    const queriesBeforeSave = countCalls("POST", "/api/settings/preferences/query");
+
+    const through = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementationOnce(async (input, init) => {
+      const response = await through(input, init);
+      const body = (await response.json()) as ScopedPreferencesResult;
+      return new Response(JSON.stringify({ catalog: body.catalog, rows: [] }), { status: 200 });
+    });
+
+    await user.click(toggle);
+    await waitFor(() => expect(countCalls("POST", "/api/settings/preferences/query")).toBe(queriesBeforeSave + 1));
+    await waitFor(() => expect(toggle).not.toBeChecked());
+  });
+
+  it("keeps the same input element mounted and preserves focus across save", async () => {
+    const user = userEvent.setup();
+    const rows: PreferenceRow[] = [
+      {
+        key: "automatic_git_fetch_minutes",
+        title: "Git fetch interval",
+        render: (value, save) => (
+          <input
+            aria-label="Git fetch interval"
+            defaultValue={String(value ?? "")}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") save(Number(event.currentTarget.value));
+            }}
+          />
+        ),
+      },
+      { key: "branch_name_prefix", title: "Branch prefix" },
+    ];
+    render(<PreferenceGroups groups={[{ title: "", rows }]} />);
+    const customInput = await screen.findByRole("textbox", { name: "Git fetch interval" });
+    const plainInput = screen.getByRole("textbox", { name: "Branch prefix" });
+
+    // Edit plain text input, save via blur, and verify DOM identity stays stable.
+    await user.clear(plainInput);
+    await user.type(plainInput, "work");
+    await user.click(customInput);
+    await waitFor(() => expect(within(rowOf("Branch prefix")).getByRole("status")).toHaveTextContent("Saved"));
+    expect(screen.getByRole("textbox", { name: "Branch prefix" })).toBe(plainInput);
+    expect(plainInput).toHaveValue("work");
+
+    // Resetting the row syncs the controlled draft back to default without remounting the input.
+    await user.click(screen.getByRole("button", { name: "Reset Branch prefix to default" }));
+    await waitFor(() => expect(plainInput).toHaveValue("feat"));
+    expect(screen.getByRole("textbox", { name: "Branch prefix" })).toBe(plainInput);
+
+    // Focus stays on the custom input when a save completes while it holds focus.
+    await user.clear(customInput);
+    await user.type(customInput, "12{Enter}");
+    await waitFor(() => expect(within(rowOf("Git fetch interval")).getByRole("status")).toHaveTextContent("Saved"));
+    expect(screen.getByRole("textbox", { name: "Git fetch interval" })).toBe(customInput);
+    expect(customInput).toHaveFocus();
   });
 });
