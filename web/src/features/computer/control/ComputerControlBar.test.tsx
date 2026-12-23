@@ -157,7 +157,7 @@ describe("ComputerControlBar", () => {
     expect(screen.queryByTestId("computer-control-bar")).toBeNull();
   });
 
-  it("subscribes to all 5 Tauri events with target Any, updates on paused_by_human/aborted, and unlistens on unmount", async () => {
+  it("subscribes to all 7 Tauri events with target Any, updates on paused_by_human/aborted, and unlistens on unmount", async () => {
     const tauri = installMockTauriControl();
     const update = vi.spyOn(api, "updateComputerConfig").mockImplementation(async (cfg) => cfg);
     const { unmount } = render(<ComputerControlBar />);
@@ -173,6 +173,8 @@ describe("ComputerControlBar", () => {
         { event: COMPUTER_PAUSED_EVENT, target: { kind: "Any" } },
         { event: COMPUTER_INTERRUPTED_EVENT, target: { kind: "Any" } },
         { event: COMPUTER_ABORTED_EVENT, target: { kind: "Any" } },
+        { event: COMPUTER_CONTROL_EVENTS.previewThumbnail, target: { kind: "Any" } },
+        { event: COMPUTER_CONTROL_EVENTS.tccUpdated, target: { kind: "Any" } },
       ]),
     );
 
@@ -224,6 +226,8 @@ describe("ComputerControlBar", () => {
       COMPUTER_CONTROL_EVENTS.overlayCommand,
       COMPUTER_CONTROL_EVENTS.overlayMode,
       COMPUTER_PAUSED_EVENT,
+      COMPUTER_CONTROL_EVENTS.previewThumbnail,
+      COMPUTER_CONTROL_EVENTS.tccUpdated,
     ]);
     tauri.cleanup();
   });
@@ -408,7 +412,7 @@ describe("ComputerControlBar", () => {
 
     const { unmount } = render(<ComputerControlBar disableConfigSync />);
     unmount();
-    expect(unregisterCallback).toHaveBeenCalledTimes(5);
+    expect(unregisterCallback).toHaveBeenCalledTimes(7);
     await act(async () => {
       resolveListen(1);
       await Promise.resolve();

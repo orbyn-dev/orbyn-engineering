@@ -1,0 +1,89 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installMockFetch } from "../../../test-support";
+import { BotsComputerCard } from "./BotsComputerCard";
+import { ComputerControlBar } from "./ComputerControlBar";
+import { COMPUTER_PREVIEW_THUMBNAIL_EVENT, COMPUTER_TCC_UPDATED_EVENT } from "./computerTccBridge";
+import { resetComputerControlStore, useComputerControlStore } from "./useComputerControl";
+
+const clearBridge = () => { delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; };
+
+describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
+  beforeEach(() => { clearBridge(); resetComputerControlStore(); installMockFetch(); });
+  afterEach(() => { clearBridge(); resetComputerControlStore(); vi.restoreAllMocks(); });
+
+  it("renders sleeping - - zZz bot thumbnail when Asleep and switches to live 192x120 preview when Awake", () => {
+    const { rerender } = render(<BotsComputerCard desktopSupported accessibilityGranted screenRecordingGranted />);
+    expect(screen.getByTestId("bots-computer-card")).toHaveAttribute("data-computer-state", "asleep");
+    expect(screen.getByTestId("bots-computer-state-pill")).toHaveTextContent("Asleep");
+    expect(screen.getByTestId("bots-computer-asleep-thumb")).toHaveTextContent("- - zZz");
+    expect(screen.queryByTestId("bots-computer-live-img")).toBeNull();
+    act(() => {
+      const s = useComputerControlStore.getState();
+      s.syncConfig({ enabled: true, mode: "controlled", pointer_pause: true, double_esc_abort: true });
+      s.setActiveApp({ appName: "Safari", appId: "com.apple.Safari" });
+      s.applyPreviewThumbnail({ data_url: "data:image/jpeg;base64,/9j/2wBDAA==", width: 192, height: 120, awake: true, masked: false, app_name: "Safari", captured_at_ms: 1 });
+    });
+    rerender(<BotsComputerCard desktopSupported accessibilityGranted screenRecordingGranted />);
+    expect(screen.getByTestId("bots-computer-card")).toHaveAttribute("data-computer-state", "awake");
+    expect(screen.getByTestId("bots-computer-state-pill")).toHaveTextContent("Awake");
+    expect(screen.getByTestId("bots-computer-live-img")).toHaveAttribute("src", "data:image/jpeg;base64,/9j/2wBDAA==");
+    expect(screen.getByRole("button", { name: "Pause" })).toBeVisible(); expect(screen.getByRole("button", { name: "Stop" })).toBeVisible();
+  });
+
+  it("masks preview when a protected app is frontmost, rejects non-data URLs, and clears on Asleep/disable", () => {
+    render(<BotsComputerCard desktopSupported accessibilityGranted screenRecordingGranted />);
+    act(() => {
+      const s = useComputerControlStore.getState();
+      s.setActiveApp({ appName: "Safari", appId: "com.apple.Safari" });
+      s.applyPreviewThumbnail({ data_url: "https://evil.example/leak.jpg", width: 192, height: 120, awake: true, masked: false, captured_at_ms: 1 });
+    });
+    expect(useComputerControlStore.getState().previewThumbnailUrl).toBeNull();
+    act(() => useComputerControlStore.getState().applyPreviewThumbnail({ data_url: null, width: 192, height: 120, awake: true, masked: true, masked_reason: "Protected app active — preview masked", captured_at_ms: 2 }));
+    expect(screen.queryByTestId("bots-computer-live-img")).toBeNull(); expect(screen.getByTestId("bots-computer-masked")).toHaveTextContent("Protected app active — preview masked");
+    act(() => useComputerControlStore.getState().syncConfig({ enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true }));
+    expect(useComputerControlStore.getState().previewMasked).toBe(false);
+    act(() => useComputerControlStore.getState().applyPreviewThumbnail({ data_url: "data:image/jpeg;base64,/9j/2wBDAA==", width: 192, height: 120, awake: true, masked: false, app_name: "StaleApp", captured_at_ms: 3 }));
+    expect(useComputerControlStore.getState().activeAppName).toBeNull();
+  });
+
+  it("triggers 1-click Grant Computer Access companion and progresses 1/2 -> 2/2 -> Complete", async () => {
+    const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => cmd === "open_computer_use_grant_companion"
+      ? { supported: true, open: true, accessibility: false, screen_recording: false, all_granted: false, step: "accessibility", step_index: 1, total_steps: 2, helper_bundle_path: args?.helperBundlePath } : null);
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+    const onTccUpdated = vi.fn();
+    render(<BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} helperBundlePath="/Applications/Orbyn Computer Use.app" onTccUpdated={onTccUpdated} />);
+    expect(screen.getByTestId("bots-computer-tcc-steps")).toHaveTextContent("1/2 Accessibility → 2/2 Screen Recording");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Grant Computer Access" }));
+    expect(invoke).toHaveBeenCalledWith("open_computer_use_grant_companion", { helperBundlePath: "/Applications/Orbyn Computer Use.app" });
+    await waitFor(() => expect(onTccUpdated).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "Companion open" })).toBeDisabled(); expect(screen.getByRole("button", { name: "Dismiss guide" })).toBeVisible();
+    act(() => useComputerControlStore.getState().applyTccStatus({ supported: true, open: true, accessibility: true, screen_recording: false, all_granted: false, step: "screen_recording", step_index: 2, total_steps: 2 }));
+    expect(screen.getByTestId("bots-computer-tcc-steps")).toHaveTextContent("✓ Accessibility → 2/2 Screen Recording");
+    act(() => useComputerControlStore.getState().applyTccStatus({ supported: true, open: false, accessibility: true, screen_recording: true, all_granted: true, step: "complete", step_index: 2, total_steps: 2 }));
+    expect(screen.queryByRole("button", { name: "Grant Computer Access" })).toBeNull();
+  });
+
+  it("subscribes to computer:preview_thumbnail and computer:tcc_updated in ComputerControlBar", async () => {
+    const listeners = new Map<string, (e: unknown) => void>();
+    const cbs = new Map<number, (e: unknown) => void>();
+    let nextId = 1;
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+      invoke: vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+        if (cmd === "plugin:event|listen" && typeof args?.event === "string") { const cb = cbs.get(args.handler as number); if (cb) listeners.set(args.event, cb); return args.handler; }
+        return null;
+      }),
+      transformCallback: (cb: (e: unknown) => void) => { const id = nextId++; cbs.set(id, cb); return id; },
+    };
+    render(<ComputerControlBar disableConfigSync />);
+    await waitFor(() => { expect(listeners.has(COMPUTER_PREVIEW_THUMBNAIL_EVENT)).toBe(true); expect(listeners.has(COMPUTER_TCC_UPDATED_EVENT)).toBe(true); });
+    act(() => {
+      useComputerControlStore.getState().setActiveApp({ appName: "Figma", appId: "figma" });
+      listeners.get(COMPUTER_PREVIEW_THUMBNAIL_EVENT)!({ payload: { data_url: null, width: 192, height: 120, awake: true, masked: true, masked_reason: "Protected app active — preview masked", captured_at_ms: 42 } });
+      listeners.get(COMPUTER_TCC_UPDATED_EVENT)!({ payload: { supported: true, open: false, accessibility: true, screen_recording: true, all_granted: true, step: "complete", step_index: 2, total_steps: 2 } });
+    });
+    expect(screen.getByTestId("computer-control-thumb-masked")).toBeVisible();
+    expect(useComputerControlStore.getState().tccStatus?.all_granted).toBe(true);
+  });
+});

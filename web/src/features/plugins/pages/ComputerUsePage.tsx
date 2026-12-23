@@ -10,18 +10,14 @@ import type {
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
-import { computerSafetyConfigure } from "../../computer";
+import { BotsComputerCard, computerSafetyConfigure } from "../../computer";
 import { invokeLivePillShow } from "../../live-pill";
-import {
-  isPermissionsBridgeAvailable,
-  subscribePermissionsUpdates,
-  type PermissionPane,
-} from "../state/permissionsBridge";
+import { isPermissionsBridgeAvailable, subscribePermissionsUpdates } from "../state/permissionsBridge";
 import { hasActivePermissionPollListener, usePluginsStore } from "../state/pluginsStore";
 import { ComputerHelperRow } from "../ui/ComputerHelperRow";
 import { ComputerHistorySection } from "../ui/ComputerHistorySection";
 import { PluginDetailChrome } from "../ui/PluginDetailChrome";
-import { formatAppDisplayName, resolveGrantDisplay } from "./computerUseAppFormat";
+import { PERMISSION_PANES, formatAppDisplayName, resolveGrantDisplay } from "./computerUseAppFormat";
 
 export { formatAppDisplayName };
 
@@ -42,24 +38,6 @@ const DECISION_OPTIONS: readonly { value: AppConsentDecision; label: string }[] 
   { value: "allow_once", label: "Allow once" },
   { value: "always_allow", label: "Always allow" },
   { value: "deny", label: "Deny" },
-];
-
-const PERMISSION_PANES: readonly { pane: PermissionPane; label: string; detail: string }[] = [
-  {
-    pane: "accessibility",
-    label: "Accessibility",
-    detail: "Required to inspect UI elements and dispatch consented actions.",
-  },
-  {
-    pane: "screen_recording",
-    label: "Screen Recording",
-    detail: "Required for visual observation and guidance overlays.",
-  },
-  {
-    pane: "microphone",
-    label: "Microphone",
-    detail: "Optional audio input check; Streaming Voice works independently.",
-  },
 ];
 
 function AppIcon({
@@ -269,6 +247,15 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
           Computer Use off never disables voice capture.
         </span>
       </div>
+
+      <BotsComputerCard
+        desktopSupported={isDesktop}
+        accessibilityGranted={permissions?.accessibility === true}
+        screenRecordingGranted={permissions?.screen_recording === true}
+        helperBundlePath={permissions?.helper_bundle_path}
+        onWake={() => handleModeChange("controlled")}
+        onTccUpdated={() => void refreshPermissions()}
+      />
 
       {storeError && storeError.message !== grantServerError ? (
         <div className="plugins-banner plugins-banner-err" role="alert">

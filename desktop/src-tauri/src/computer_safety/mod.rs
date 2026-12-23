@@ -1,6 +1,10 @@
 //! Computer Use physical input safety monitor, held-key release, panic-stop, and
 //! floating macOS System Settings permission guide.
 
+mod commands;
+pub mod drag_companion;
+#[cfg(target_os = "macos")]
+pub mod drag_companion_macos;
 pub mod held_keys;
 #[cfg(target_os = "macos")]
 mod hooks_macos;
@@ -9,18 +13,22 @@ mod hooks_windows;
 pub mod permissions_guide;
 #[cfg(target_os = "macos")]
 mod permissions_macos;
+pub mod preview_emitter;
 pub mod state;
 
 use serde::Deserialize;
 use serde_json::json;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
+pub use self::commands::*;
+pub use self::drag_companion::DragCompanionController;
 pub use self::held_keys::{HeldInputRelease, HeldKey, PlatformKeyReleaseDispatcher};
 pub use self::permissions_guide::{PermissionPane, PermissionsGuide, PermissionsGuideStatus};
+pub use self::preview_emitter::PreviewEmitter;
 pub use self::state::{
     ExecutionPhase, PhysicalInputMonitorState, PointerPos, SafetyEvent, SafetyStatus,
 };
@@ -57,7 +65,7 @@ pub struct SafetyConfigUpdate {
     pub double_esc_abort: Option<bool>,
 }
 
-fn parse_optional_body<T: Default + serde::de::DeserializeOwned>(
+pub(super) fn parse_optional_body<T: Default + serde::de::DeserializeOwned>(
     body: &InvokeBody,
 ) -> Result<T, &'static str> {
     match body {
@@ -90,7 +98,8 @@ impl PlatformHook {
     fn stop(&self) {}
 }
 
-/// Managed Tauri state for Computer Use safety hooks, held-key tracking, and permission polling.
+/// Managed Tauri state for Computer Use safety hooks, held-key tracking, permission polling,
+/// native macOS drag-to-grant companion, and Awake/Asleep preview thumbnail emitter.
 pub struct ComputerSafety {
     clock: Arc<Instant>,
     generation: Arc<AtomicU64>,
@@ -98,6 +107,9 @@ pub struct ComputerSafety {
     held: Arc<HeldInputRelease>,
     hooks: Arc<Mutex<Option<PlatformHook>>>,
     permissions: PermissionsGuide,
+    drag_companion: DragCompanionController,
+    preview: Arc<PreviewEmitter>,
+    safety_preview_held: Arc<AtomicBool>,
 }
 
 impl Default for ComputerSafety {
@@ -109,6 +121,9 @@ impl Default for ComputerSafety {
             held: Arc::new(HeldInputRelease::default()),
             hooks: Arc::new(Mutex::new(None)),
             permissions: PermissionsGuide::default(),
+            drag_companion: DragCompanionController::default(),
+            preview: Arc::new(PreviewEmitter::default()),
+            safety_preview_held: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -188,8 +203,22 @@ impl ComputerSafety {
         let held = Arc::clone(&self.held);
         let hooks = Arc::clone(&self.hooks);
         let generation = Arc::clone(&self.generation);
+        let preview = Arc::clone(&self.preview);
+        let safety_preview_held = Arc::clone(&self.safety_preview_held);
+        if !self.safety_preview_held.swap(true, Ordering::SeqCst) {
+            let _ = self.preview.acquire(app.clone());
+        }
         let on_event: Arc<dyn Fn(SafetyEvent) + Send + Sync> = Arc::new(move |event| {
-            handle_safety_event(&app_handle, &held, &hooks, &generation, run_gen, event);
+            handle_safety_event(
+                &app_handle,
+                &held,
+                &hooks,
+                &preview,
+                &safety_preview_held,
+                &generation,
+                run_gen,
+                event,
+            );
         });
 
         if let Ok(Some(handle)) =
@@ -202,11 +231,14 @@ impl ComputerSafety {
         self.status()
     }
 
-    /// Stops monitoring physical input, unhooks native OS hooks, and releases any held keys.
-    pub fn stop(&self) -> SafetyStatus {
+    /// Stops monitoring physical input and emits an Asleep preview frame when an `AppHandle` is present.
+    pub fn stop_with_app(&self, app: Option<&AppHandle>) -> SafetyStatus {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.stop_hooks();
         self.held.release_all(&PlatformKeyReleaseDispatcher);
+        if self.safety_preview_held.swap(false, Ordering::SeqCst) {
+            let _ = self.preview.release(app);
+        }
         if let Ok(mut guard) = self.state.lock() {
             guard.stop();
         }
@@ -214,7 +246,7 @@ impl ComputerSafety {
     }
 
     /// Immediate panic-stop: aborts state, unhooks native hooks, releases all held keys,
-    /// clears & hides `DesktopDrawingOverlay`, and emits `"computer:aborted"`.
+    /// stops live preview capture, clears & hides `DesktopDrawingOverlay`, and emits `"computer:aborted"`.
     pub fn panic_stop(&self, app: &AppHandle) -> SafetyStatus {
         self.generation.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut guard) = self.state.lock() {
@@ -222,6 +254,8 @@ impl ComputerSafety {
         }
         self.stop_hooks();
         self.held.release_all(&PlatformKeyReleaseDispatcher);
+        self.safety_preview_held.store(false, Ordering::SeqCst);
+        let _ = self.preview.force_sleep(Some(app));
         crate::computer_overlay::clear_and_hide(app);
         emit_safety_event(app, EVENT_ABORTED, json!({}));
         self.status()
@@ -261,6 +295,16 @@ impl ComputerSafety {
         &self.permissions
     }
 
+    /// Accesses the managed native macOS `DragCompanionController`.
+    pub fn drag_companion(&self) -> &DragCompanionController {
+        &self.drag_companion
+    }
+
+    /// Accesses the managed refcounted `PreviewEmitter`.
+    pub fn preview(&self) -> &PreviewEmitter {
+        &self.preview
+    }
+
     fn stop_hooks(&self) {
         if let Ok(mut slot) = self.hooks.lock()
             && let Some(hook) = slot.take()
@@ -275,10 +319,13 @@ fn emit_safety_event(app: &AppHandle, event: &str, payload: serde_json::Value) {
     let _ = app.emit_to(crate::live_pill::LIVE_PILL_WINDOW, event, payload);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_safety_event(
     app: &AppHandle,
     held: &HeldInputRelease,
     hooks: &Mutex<Option<PlatformHook>>,
+    preview: &PreviewEmitter,
+    safety_preview_held: &AtomicBool,
     generation: &AtomicU64,
     run_gen: u64,
     event: SafetyEvent,
@@ -296,6 +343,11 @@ fn handle_safety_event(
             {
                 hook.stop();
             }
+            if generation.load(Ordering::SeqCst) == run_gen
+                && safety_preview_held.swap(false, Ordering::SeqCst)
+            {
+                let _ = preview.release(Some(app));
+            }
             emit_safety_event(app, EVENT_PAUSED_BY_HUMAN, json!({ "message": message }));
         }
         SafetyEvent::Interrupted => {
@@ -309,13 +361,17 @@ fn handle_safety_event(
             {
                 hook.stop();
             }
+            if generation.load(Ordering::SeqCst) == run_gen {
+                safety_preview_held.store(false, Ordering::SeqCst);
+                let _ = preview.force_sleep(Some(app));
+            }
             crate::computer_overlay::clear_and_hide(app);
             emit_safety_event(app, EVENT_ABORTED, json!({}));
         }
     }
 }
 
-/// Refreshes shell facts and emits fresh permission status to the main window on focus.
+/// Refreshes shell facts and emits fresh permission & TCC status to the main window on focus.
 pub fn on_focus(app: &AppHandle) {
     crate::system::report(app);
     if let Some(safety) = app.try_state::<ComputerSafety>() {
@@ -325,20 +381,24 @@ pub fn on_focus(app: &AppHandle) {
             permissions_guide::EVENT_PERMISSIONS_UPDATED,
             &status,
         );
+        let tcc_status = safety.drag_companion().status();
+        let _ = app.emit_to("main", drag_companion::EVENT_TCC_UPDATED, &tcc_status);
     }
 }
 
 /// Clean shutdown called on `RunEvent::Exit` to unhook input monitors, release any held keys,
-/// stop permission polling, and destroy the drawing overlay window.
+/// stop permission polling, close the drag companion, force preview Asleep, and destroy the drawing overlay.
 pub fn shutdown(app: &AppHandle) {
     if let Some(safety) = app.try_state::<ComputerSafety>() {
         safety.permissions().stop_poll();
-        let _ = safety.stop();
+        let _ = safety.drag_companion().close(Some(app));
+        let _ = safety.preview().force_sleep(Some(app));
+        let _ = safety.stop_with_app(Some(app));
     }
     crate::computer_overlay::shutdown(app);
 }
 
-fn require_caller(window: &WebviewWindow) -> Result<(), &'static str> {
+pub(super) fn require_caller(window: &WebviewWindow) -> Result<(), &'static str> {
     crate::presence::require_caller(window).map_err(|_| FORBIDDEN)
 }
 
@@ -379,11 +439,12 @@ pub fn computer_safety_configure(
 
 #[tauri::command]
 pub fn computer_safety_stop(
+    app: AppHandle,
     window: WebviewWindow,
     safety: State<'_, ComputerSafety>,
 ) -> Result<SafetyStatus, &'static str> {
     require_safety_surface_caller(&window)?;
-    Ok(safety.stop())
+    Ok(safety.stop_with_app(Some(&app)))
 }
 
 #[tauri::command]

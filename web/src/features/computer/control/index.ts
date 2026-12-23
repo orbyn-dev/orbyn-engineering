@@ -1,3 +1,4 @@
+export { BotsComputerCard, type BotsComputerCardProps } from "./BotsComputerCard";
 export { ComputerControlBar } from "./ComputerControlBar";
 export type { ComputerControlBarProps } from "./ComputerControlBar";
 export {
@@ -6,6 +7,7 @@ export {
   setComputerSafetyHelperOwned,
   type ComputerSafetyConfigureOptions,
 } from "./computerSafety";
+export * from "./computerTccBridge";
 export {
   COMPUTER_ABORTED_EVENT,
   COMPUTER_CONTROL_EVENTS,

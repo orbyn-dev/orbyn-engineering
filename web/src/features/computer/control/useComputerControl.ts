@@ -14,6 +14,10 @@ import {
   setComputerSafetyHelperOwned,
   subscribeComputerSafetyHelperOwned,
 } from "./computerSafety";
+import {
+  COMPUTER_PREVIEW_THUMBNAIL_EVENT, COMPUTER_TCC_UPDATED_EVENT,
+  parsePreviewThumbnail, parseTccStatus, type TccCompanionStatus,
+} from "./computerTccBridge";
 import { toFailure } from "../../../lib/useAsync";
 import {
   OVERLAY_COMMAND_EVENT,
@@ -32,6 +36,8 @@ export const COMPUTER_CONTROL_EVENTS = {
   pausedByHuman: COMPUTER_PAUSED_EVENT,
   interrupted: COMPUTER_INTERRUPTED_EVENT,
   aborted: COMPUTER_ABORTED_EVENT,
+  previewThumbnail: COMPUTER_PREVIEW_THUMBNAIL_EVENT,
+  tccUpdated: COMPUTER_TCC_UPDATED_EVENT,
 } as const;
 
 const DEFAULT_CONFIG: ComputerUseConfig = {
@@ -54,16 +60,17 @@ export interface ComputerControlState {
   resumeMode: ComputerMode;
   pauseReason: string | null;
   previewThumbnailUrl: string | null;
+  previewMasked: boolean;
+  previewMaskedReason: string | null;
+  tccStatus: TccCompanionStatus | null;
   busy: boolean;
   error: string | null;
   syncConfig(config: ComputerUseConfig): void;
-  setActiveApp(app: {
-    appId?: string | null;
-    appName?: string | null;
-    previewThumbnailUrl?: string | null;
-  }): void;
+  setActiveApp(app: { appId?: string | null; appName?: string | null; previewThumbnailUrl?: string | null }): void;
   applyOverlayMode(mode: ComputerMode): void;
   applyOverlayCommand(payload: unknown): void;
+  applyPreviewThumbnail(payload: unknown): void;
+  applyTccStatus(payload: unknown): void;
   handleInterrupted(): void;
   pause(reason?: string): Promise<void>;
   resume(): Promise<void>;
@@ -157,6 +164,9 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
   resumeMode: "off",
   pauseReason: null,
   previewThumbnailUrl: null,
+  previewMasked: false,
+  previewMaskedReason: null,
+  tccStatus: null,
   busy: false,
   error: null,
 
@@ -183,6 +193,8 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
         activeAppName,
         activeAppId,
         previewThumbnailUrl,
+        previewMasked: config.enabled || pausedByHuman ? state.previewMasked : false,
+        previewMaskedReason: config.enabled || pausedByHuman ? state.previewMaskedReason : null,
         pausedByHuman,
         resumeMode: config.enabled ? "off" : state.resumeMode,
         visible: computeVisible(pausedByHuman, activeAppName, operating, state.error),
@@ -297,6 +309,21 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
     }
   },
 
+  applyPreviewThumbnail(payload) {
+    const p = parsePreviewThumbnail(payload);
+    if (!p) return;
+    set((s) =>
+      !p.awake
+        ? { previewThumbnailUrl: null, previewMasked: false, previewMaskedReason: null }
+        : p.masked
+          ? { previewThumbnailUrl: null, previewMasked: true, previewMaskedReason: p.masked_reason }
+          : { previewThumbnailUrl: p.data_url ?? s.previewThumbnailUrl, previewMasked: false, previewMaskedReason: null, activeAppName: s.operating ? (p.app_name ?? s.activeAppName) : s.activeAppName },
+    );
+  },
+  applyTccStatus(payload) {
+    const p = parseTccStatus(payload);
+    if (p) set({ tccStatus: p });
+  },
   handleInterrupted() {
     mutationSeq += 1;
     set((state) => ({
@@ -425,6 +452,8 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
         activeAppName: null,
         activeAppId: null,
         previewThumbnailUrl: null,
+        previewMasked: false,
+        previewMaskedReason: null,
         visible: false,
       });
     } catch (failure) {
@@ -451,6 +480,9 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       resumeMode: "off",
       pauseReason: null,
       previewThumbnailUrl: null,
+      previewMasked: false,
+      previewMaskedReason: null,
+      tccStatus: null,
       busy: false,
       error: null,
     });
@@ -550,39 +582,17 @@ export function useComputerControl(options: UseComputerControlOptions = {}): Com
 
   useEffect(() => {
     if (disableTauriBridge) return;
-    const store = useComputerControlStore.getState();
-
-    const unlistenMode = listenComputerEvent(OVERLAY_MODE_EVENT, (payload) => {
-      const mode = parseOverlayModePayload(payload);
-      if (mode === "guide_only" || mode === "controlled") {
-        store.applyOverlayMode(mode);
-      }
-    });
-
-    const unlistenCommand = listenComputerEvent(OVERLAY_COMMAND_EVENT, (payload) => {
-      store.applyOverlayCommand(payload);
-    });
-
-    const unlistenPaused = listenComputerEvent(COMPUTER_PAUSED_EVENT, (payload) => {
-      const msg = isRecord(payload) ? readOptionalString(payload.message) : null;
-      void store.pause(msg ?? DEFAULT_PAUSE_REASON);
-    });
-
-    const unlistenInterrupted = listenComputerEvent(COMPUTER_INTERRUPTED_EVENT, () => {
-      store.handleInterrupted();
-    });
-
-    const unlistenAborted = listenComputerEvent(COMPUTER_ABORTED_EVENT, () => {
-      void store.stopPanic(true);
-    });
-
-    return () => {
-      unlistenMode();
-      unlistenCommand();
-      unlistenPaused();
-      unlistenInterrupted();
-      unlistenAborted();
-    };
+    const s = useComputerControlStore.getState();
+    const off = [
+      listenComputerEvent(OVERLAY_MODE_EVENT, (p) => { const m = parseOverlayModePayload(p); if (m === "guide_only" || m === "controlled") s.applyOverlayMode(m); }),
+      listenComputerEvent(OVERLAY_COMMAND_EVENT, (p) => s.applyOverlayCommand(p)),
+      listenComputerEvent(COMPUTER_PAUSED_EVENT, (p) => void s.pause((isRecord(p) ? readOptionalString(p.message) : null) ?? DEFAULT_PAUSE_REASON)),
+      listenComputerEvent(COMPUTER_INTERRUPTED_EVENT, () => s.handleInterrupted()),
+      listenComputerEvent(COMPUTER_ABORTED_EVENT, () => void s.stopPanic(true)),
+      listenComputerEvent(COMPUTER_PREVIEW_THUMBNAIL_EVENT, (p) => s.applyPreviewThumbnail(p)),
+      listenComputerEvent(COMPUTER_TCC_UPDATED_EVENT, (p) => s.applyTccStatus(p)),
+    ];
+    return () => { for (const u of off) u(); };
   }, [disableTauriBridge]);
 
   return state;
