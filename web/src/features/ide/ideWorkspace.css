@@ -232,3 +232,6 @@ dialog.code-compare { width: min(90vw, 1080px); }
   .code-tools, .code-terminal { animation: code-reveal var(--m-fast) var(--m-out); }
   @keyframes code-reveal { from { opacity: 0; transform: translateY(2px); } }
 }
+@media (prefers-reduced-motion: reduce) {
+  .code-launchpad-card { transition: none; }
+}

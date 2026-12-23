@@ -254,8 +254,8 @@ describe("queued message edit and remove", () => {
     // Park is deferred and must not be faked as a control or copy.
     expect(screen.queryByRole("button", { name: /park/i })).toBeNull();
     expect(screen.queryByText(/park/i)).toBeNull();
-    // Single calm Send button sits alongside the queue controls.
-    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+    // Single calm Send button (with screen-reader Steer intent) sits alongside the queue controls.
+    expect(screen.getByRole("button", { name: "Steer U2" })).toHaveTextContent("Send");
     expect(screen.queryByRole("button", { name: "Queue for U2" })).toBeNull();
   });
 

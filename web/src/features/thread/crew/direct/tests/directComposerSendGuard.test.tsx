@@ -133,7 +133,7 @@ describe("DirectComposer send guard and scope isolation", () => {
     });
     const { user } = setup();
     await user.type(textbox(), "send once");
-    const sendButton = screen.getByRole("button", { name: "Send" });
+    const sendButton = screen.getByRole("button", { name: "Send to U2" });
     act(() => {
       fireEvent.click(sendButton);
       fireEvent.click(sendButton);
@@ -173,7 +173,7 @@ describe("DirectComposer send guard and scope isolation", () => {
     });
     const { user, rerender, onSent, onRefreshBots } = setup();
     await user.type(textbox(), "for U2");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]!.botId).toBe("U2");
 
@@ -193,12 +193,12 @@ describe("DirectComposer send guard and scope isolation", () => {
     );
 
     await user.type(textbox(), "for U3");
-    const sendU3 = screen.getByRole("button", { name: "Send" });
+    const sendU3 = screen.getByRole("button", { name: "Send to U3" });
     expect(sendU3).toBeEnabled();
     await user.click(sendU3);
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1]!.botId).toBe("U3");
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send to U3" })).toBeDisabled();
 
     // Bot A (U2) resolves late while Bot B (U3) is still sending.
     await act(async () => {
@@ -206,7 +206,7 @@ describe("DirectComposer send guard and scope isolation", () => {
     });
 
     expect(screen.queryByRole("status")).toBeNull();
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send to U3" })).toBeDisabled();
     expect(onSent).not.toHaveBeenCalled();
     expect(onRefreshBots).not.toHaveBeenCalled();
 
@@ -230,7 +230,7 @@ describe("DirectComposer send guard and scope isolation", () => {
     });
     const { user, rerender } = setup();
     await user.type(textbox(), "fail on U2");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(posts).toHaveLength(1));
 
     rerender(
@@ -247,16 +247,16 @@ describe("DirectComposer send guard and scope isolation", () => {
     );
 
     await user.type(textbox(), "still sending on U3");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(screen.getByRole("button", { name: "Send to U3" }));
     await waitFor(() => expect(posts).toHaveLength(2));
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send to U3" })).toBeDisabled();
 
     await act(async () => {
       rejectU2(new TypeError("Failed to fetch"));
     });
 
     expect(screen.queryByRole("status")).toBeNull();
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send to U3" })).toBeDisabled();
 
     await act(async () => {
       resolveU3(json({ message: messageFor(posts[1]!.body, "queued", "U3"), replayed: false, delegated_bots: [] }));

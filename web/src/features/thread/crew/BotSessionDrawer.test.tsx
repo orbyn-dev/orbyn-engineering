@@ -80,7 +80,7 @@ describe("Interactive BotSessionPanel", () => {
     expect(within(panel).queryByRole("radio")).toBeNull();
     expect(within(panel).getByRole("button", { name: "Ask Chief instead" })).toBeInTheDocument();
     expect(within(panel).getByRole("textbox", { name: "Message Builder" })).toBeInTheDocument();
-    expect(within(panel).getByRole("button", { name: "Send" })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Steer Builder" })).toHaveTextContent("Send");
     expect(within(panel).queryByRole("button", { name: "Close drawer" })).toBeNull();
     expect(container.querySelector(".crew-dstrip")).toBeNull();
 

@@ -497,6 +497,7 @@ export function DirectComposer({
               <Button
                 small
                 tone="primary"
+                aria-label={primaryTitle}
                 title={primaryTitle}
                 disabled={!canSubmit}
                 busy={sending}

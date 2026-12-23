@@ -1,26 +1,26 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../../api/client";
-import * as sse from "../../api/sse";
-import type { EngineModels, EngineStatus, Project, QuestionRequest, Thread, WireThreadEvent } from "../../api/types";
-import { useConnection } from "../../product/state/connection";
-import { useModelStore } from "../../product/state/modelStore";
-import { useUi } from "../../product/state/ui";
-import { useWorkspace } from "../../product/state/workspace";
-import { installMockFetch } from "../../test-support";
-import { RootPicker } from "../ide/RootPicker";
-import { useQuickLauncher } from "../launcher";
-import { NoProjects } from "../onboarding/NoProjects";
-import { SidebarNav } from "../workspace/sidebar/SidebarChrome";
-import { Composer } from "./composer/Composer";
-import { ROUTINE_PROMPT_TEMPLATE } from "./composer/menu/composerQuickActions";
-import { BotSessionPanel } from "./crew/BotSessionPanel";
-import type { DelegatedBotSummaryExt } from "./crew/botSessionTypes";
-import { clearBotTranscriptCacheForTest } from "./crew/useBotSessionTranscript";
-import { parseWorkerPrompt } from "./crew/workerPromptFormat";
-import { QuestionCard } from "./prompts/QuestionCard";
-import { TopBar } from "./view/ThreadTopBar";
+import { api } from "../../../api/client";
+import * as sse from "../../../api/sse";
+import type { EngineModels, EngineStatus, Project, QuestionRequest, Thread, WireThreadEvent } from "../../../api/types";
+import { useConnection } from "../../../product/state/connection";
+import { useModelStore } from "../../../product/state/modelStore";
+import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
+import { installMockFetch } from "../../../test-support";
+import { RootPicker } from "../../ide/RootPicker";
+import { useQuickLauncher } from "../../launcher";
+import { NoProjects } from "../../onboarding/NoProjects";
+import { SidebarNav } from "../../workspace/sidebar/SidebarChrome";
+import { Composer } from "../composer/Composer";
+import { ROUTINE_PROMPT_TEMPLATE } from "../composer/menu/composerQuickActions";
+import { BotSessionPanel } from "../crew/BotSessionPanel";
+import type { DelegatedBotSummaryExt } from "../crew/botSessionTypes";
+import { clearBotTranscriptCacheForTest } from "../crew/useBotSessionTranscript";
+import { parseWorkerPrompt } from "../crew/drawer/workerPromptFormat";
+import { QuestionCard } from "../prompts/QuestionCard";
+import { TopBar } from "./ThreadTopBar";
 
 const RAW_WORKER_PROMPT = [
   "You are Crew bot **Builder** (`@builder`, role: Builder) executing delegated task `task-42`.",
@@ -216,13 +216,50 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
     expect(within(panel).getByText("Queue depth")).toBeVisible();
     expect(within(panel).getByRole("button", { name: /Explain execution/ })).toBeVisible();
 
-    // Footer has ONE clean composer input + single Send button + compact Ask Chief instead chip.
+    // Footer has ONE clean composer input + single Send button (preserving screen-reader intent via aria-label) + Ask Chief chip.
     expect(within(panel).queryByRole("radio")).toBeNull();
     expect(within(panel).queryByRole("button", { name: "Send as new message" })).toBeNull();
-    expect(within(panel).queryByRole("button", { name: "Continue Builder" })).toBeNull();
     expect(within(panel).getByRole("textbox", { name: "Message Builder" })).toBeVisible();
-    expect(within(panel).getByRole("button", { name: "Send" })).toBeVisible();
+    const sendBtn = within(panel).getByRole("button", { name: "Continue Builder" });
+    expect(sendBtn).toBeVisible();
+    expect(sendBtn).toHaveTextContent("Send");
     expect(within(panel).getByRole("button", { name: "Ask Chief instead" })).toBeVisible();
+  });
+
+  it("preserves ordinary human prose, fenced code blocks, and unclosed tag mentions in parseWorkerPrompt", () => {
+    const prose = "Dependencies: bump vite\nOwnership: frontend\nNext_action: deploy after review";
+    expect(parseWorkerPrompt(prose)).toEqual({ task: prose, rawPrompt: null });
+
+    const fenced = [
+      "Please review this snippet:",
+      "```xml",
+      '<crew-worker-brief trust="data">',
+      "evidence_gaps: none",
+      "</crew-worker-brief>",
+      "```",
+    ].join("\n");
+    expect(parseWorkerPrompt(fenced)).toEqual({ task: fenced, rawPrompt: null });
+
+    const casualMention = "Check how <crew-worker-brief> is serialized in prompts.rs";
+    expect(parseWorkerPrompt(casualMention)).toEqual({ task: casualMention, rawPrompt: null });
+
+    const delegatedWithFence = [
+      "You are Crew bot **Builder** (`@builder`, role: Builder) executing delegated task `t-9`.",
+      "",
+      "Task:",
+      "Keep this config block intact:",
+      "~~~yaml",
+      "dependencies: [vite]",
+      "ownership: web",
+      "~~~",
+      "",
+      '<crew-worker-brief trust="data" version="1">',
+      "evidence_gaps: none",
+      "</crew-worker-brief>",
+    ].join("\n");
+    const parsedDelegated = parseWorkerPrompt(delegatedWithFence);
+    expect(parsedDelegated.task).toBe("Keep this config block intact:\n~~~yaml\ndependencies: [vite]\nownership: web\n~~~");
+    expect(parsedDelegated.rawPrompt).toContain("<crew-worker-brief");
   });
 
   it("declutters Left Sidebar into Inbox, Crew, and Tools & Apps preserving every secondary route", async () => {
@@ -363,6 +400,16 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
     await user.click(screen.getByRole("menuitem", { name: "Create a routine" }));
     await waitFor(() => {
       expect(useUi.getState().drafts[SAMPLE_THREAD.id]).toBe(ROUTINE_PROMPT_TEMPLATE);
+    });
+
+    // Does not clobber an existing non-empty draft: appends cleanly with a blank line separator.
+    act(() => {
+      useUi.getState().setDraft(SAMPLE_THREAD.id, "Check CI every morning");
+    });
+    await user.click(plus);
+    await user.click(screen.getByRole("menuitem", { name: "Create a routine" }));
+    await waitFor(() => {
+      expect(useUi.getState().drafts[SAMPLE_THREAD.id]).toBe(`Check CI every morning\n\n${ROUTINE_PROMPT_TEMPLATE}`);
     });
   });
 

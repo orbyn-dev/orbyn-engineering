@@ -123,8 +123,8 @@ export function clearBotTranscriptCacheForTest(): void {
   evidenceCache.clear();
 }
 
-import { parseWorkerPrompt, stripDelegationPreamble } from "./workerPromptFormat";
-export { parseWorkerPrompt, stripDelegationPreamble } from "./workerPromptFormat";
+import { parseWorkerPrompt, stripDelegationPreamble } from "./drawer/workerPromptFormat";
+export { parseWorkerPrompt, stripDelegationPreamble } from "./drawer/workerPromptFormat";
 const BOILERPLATE_SUMMARY_RE = /^(?:user:\s*|You are Crew bot\b|<crew-worker-brief\b)/i;
 
 function isGenuineAssistantSummary(

@@ -197,7 +197,7 @@ describe("DirectComposer", () => {
   it("sends one direct message with a durable client id, clears the draft and reports the real acknowledgment", async () => {
     const { user, onSent, onRefreshBots } = setup();
     await user.type(textbox(), "hello U2");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]!.body).toMatchObject({ project_id: "p1", text: "hello U2", action: "send" });
     expect(posts[0]!.body.client_message_id).toMatch(/^cmsg-/);
@@ -213,11 +213,11 @@ describe("DirectComposer", () => {
 
   it("offers one single Send button (steering while running) and Stop while running", async () => {
     const { user, onStop } = setup({ botState: "executing", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
-    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Steer U2" })).toHaveTextContent("Send");
     expect(screen.queryByRole("button", { name: "Queue for U2" })).toBeNull();
     expect(screen.queryByText("Press Enter to steer U2.")).toBeNull();
     await user.type(textbox(), "keep Escape returning focus");
-    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Steer U2" })).toBeEnabled();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]!.body.action).toBe("steer");
@@ -233,7 +233,7 @@ describe("DirectComposer", () => {
     postHandler = (body) => json({ message: messageFor(body, "declined", "This bot is paused."), replayed: false, delegated_bots: [] });
     const { user } = setup();
     await user.type(textbox(), "restore me");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(screen.getByText("Declined · This bot is paused.")).toBeInTheDocument());
     expect(textbox().value).toBe("restore me");
     const row = screen.getByText("Send · restore me").closest("[role='listitem']") as HTMLElement;
@@ -254,7 +254,7 @@ describe("DirectComposer", () => {
     postHandler = (body) => json({ message: messageFor(body, "declined", reason), replayed: false, delegated_bots: [] });
     const { user } = setup();
     await user.type(textbox(), "start this turn");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(screen.getByText("Not started")).toBeInTheDocument());
     expect(screen.getByText("Not started · " + reason)).toBeInTheDocument();
     expect(screen.queryByText("Declined")).toBeNull();
@@ -278,7 +278,7 @@ describe("DirectComposer", () => {
     };
     const { user } = setup();
     await user.type(textbox(), "code says not started");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(screen.getByText("Not started")).toBeInTheDocument());
     const row = screen.getByText("Send · code says not started").closest("[role='listitem']") as HTMLElement;
     expect(row).toHaveAttribute("data-status", "declined");
@@ -298,7 +298,7 @@ describe("DirectComposer", () => {
     });
     const { user } = setup();
     await user.type(textbox(), "first message");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     await user.clear(textbox());
     await user.type(textbox(), "newer text");
@@ -314,7 +314,7 @@ describe("DirectComposer", () => {
     postHandler = () => Promise.reject(new TypeError("Failed to fetch"));
     const { user } = setup();
     await user.type(textbox(), "did you get this?");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(screen.getByText(/Retrying uses the same message id/)).toBeInTheDocument());
     expect(textbox().value).toBe("did you get this?");
     expect(screen.getByText("Uncertain")).toBeInTheDocument();
@@ -339,7 +339,7 @@ describe("DirectComposer", () => {
     postHandler = (body) => json({ message: messageFor(body, "uncertain", "run admission failed"), replayed: false, delegated_bots: [] });
     const { user } = setup();
     await user.type(textbox(), "maybe delivered");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(screen.getByRole("button", { name: "Send to U2" }));
     await waitFor(() => expect(screen.getByText("Uncertain")).toBeInTheDocument());
     expect(screen.getByText("Delivery uncertain · run admission failed")).toBeInTheDocument();
     const row = screen.getByText("Send · maybe delivered").closest("[role='listitem']") as HTMLElement;
@@ -390,7 +390,7 @@ describe("DirectComposer", () => {
     useConnection.setState({ offline: true });
     const { user } = setup();
     expect(screen.getByRole("status")).toHaveTextContent("Offline · your message stays in this draft and is not rerouted.");
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send to U2" })).toBeDisabled();
     expect(textbox()).toBeDisabled();
     // The independent drafts still exist when the connection returns.
     await act(async () => {
@@ -398,16 +398,16 @@ describe("DirectComposer", () => {
     });
     await user.type(textbox(), "write offline then send");
     expect(textbox().value).toBe("write offline then send");
-    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send to U2" })).toBeEnabled();
   });
 
   it("continues a paused session instead of offering a send the backend declines", async () => {
     const { user } = setup({ botState: "paused", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
-    expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute("title", "Continue U2");
+    expect(screen.getByRole("button", { name: "Continue U2" })).toHaveTextContent("Send");
     expect(screen.queryByRole("button", { name: "Steer U2" })).toBeNull();
     expect(textbox()).toHaveAccessibleName("Message U2");
     await user.type(textbox(), "resume with this");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(screen.getByRole("button", { name: "Continue U2" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]!.body.action).toBe("continue");
     expect(posts[0]!.body.text).toBe("resume with this");
@@ -463,8 +463,8 @@ describe("DirectComposer", () => {
       await user.type(textbox(), "Focus the dialog when it opens.");
       act(() => setDirectQuote(quoteKey, quote));
       expect(posts).toHaveLength(0);
-      expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
-      await user.click(screen.getByRole("button", { name: "Send" }));
+      expect(screen.getByRole("button", { name: "Send to U2" })).toBeEnabled();
+      await user.click(screen.getByRole("button", { name: "Send to U2" }));
       await waitFor(() => expect(posts).toHaveLength(1));
       const outbound = `${directQuoteBlock(quote)}\n\nFocus the dialog when it opens.`;
       expect(posts[0]!.body).toMatchObject({ project_id: "p1", text: outbound, action: "send" });
@@ -477,8 +477,8 @@ describe("DirectComposer", () => {
     it("allows an explicit Send of a quote with no typed text", async () => {
       const { user } = setup();
       act(() => setDirectQuote(quoteKey, quote));
-      expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
-      await user.click(screen.getByRole("button", { name: "Send" }));
+      expect(screen.getByRole("button", { name: "Send to U2" })).toBeEnabled();
+      await user.click(screen.getByRole("button", { name: "Send to U2" }));
       await waitFor(() => expect(posts).toHaveLength(1));
       expect(posts[0]!.body.text).toBe(directQuoteBlock(quote));
       await waitFor(() => expect(screen.queryByText(quoteChipHeader(quote))).toBeNull());
@@ -538,7 +538,7 @@ describe("DirectComposer", () => {
       const { user } = setup();
       await user.type(textbox(), "retry this with the quote");
       act(() => setDirectQuote(quoteKey, quote));
-      await user.click(screen.getByRole("button", { name: "Send" }));
+      await user.click(screen.getByRole("button", { name: "Send to U2" }));
       await waitFor(() => expect(posts).toHaveLength(1));
       expect(await screen.findByText("Declined · This bot is paused.")).toBeInTheDocument();
       expect(textbox().value).toBe("retry this with the quote");

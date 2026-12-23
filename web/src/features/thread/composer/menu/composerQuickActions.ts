@@ -7,6 +7,13 @@ import { useSnapshot } from "../../../snapshot";
 export const ROUTINE_PROMPT_TEMPLATE =
   "Create a recurring routine for this project:\n- Goal: \n- Schedule (e.g. weekdays at 9:00 AM): \n- Checks to run: ";
 
+/** Appends the routine prompt template without clobbering any existing non-empty draft. */
+export function appendRoutinePrompt(currentDraft: string): string {
+  return currentDraft.trim()
+    ? `${currentDraft.trimEnd()}\n\n${ROUTINE_PROMPT_TEMPLATE}`
+    : ROUTINE_PROMPT_TEMPLATE;
+}
+
 /** Platform-appropriate shortcut badge shown beside "Point and Chat". */
 export function pointAndChatShortcut(): string {
   const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform);

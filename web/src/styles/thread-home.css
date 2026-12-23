@@ -83,7 +83,7 @@
 .question-options button[aria-pressed="true"] .question-key {
   background: var(--color-primary);
   border-color: var(--color-primary);
-  color: var(--color-primaryText);
+  color: var(--color-onAccent);
 }
 .question-options strong {
   font-weight: 400;

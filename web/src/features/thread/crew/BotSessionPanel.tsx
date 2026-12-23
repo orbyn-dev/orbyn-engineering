@@ -44,7 +44,7 @@ import { useBotSessionTranscript } from "./useBotSessionTranscript";
 import { DirectStopNotice } from "./continuity/DirectStopNotice";
 import { clearLiveHumanStop } from "./continuity/liveStop";
 import "./crewThread.css";
-import "./workerDrawer.css";
+import "./drawer/workerDrawer.css";
 
 export type { BotSessionPanelProps, BotToolCallItem, DelegatedBotSummaryExt };
 
