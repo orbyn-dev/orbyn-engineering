@@ -46,7 +46,9 @@ import { handleComposerKey } from "./input/composerKeys";
 import { composerMarkup } from "./input/composerMarkup";
 import { handleComposerPaste } from "./input/composerPaste";
 import { useComposerDrop } from "./input/useComposerDrop";
-import { PasteKeyReview, usePasteKeyGuard } from "./pasteGuard";
+import { detectApiKeys, PasteKeyReview, usePasteKeyGuard } from "./pasteGuard";
+import { ComposerSecretBanner } from "./secretGuard/ComposerSecretBanner";
+import { scanComposerSecrets, vaultComposerSecrets } from "./secretGuard/composerSecretScan";
 import { ComposerBannersStack } from "./view/ComposerBannersStack";
 import { ComposerBoxShelf } from "./view/ComposerBoxShelf";
 import { useComposerControls } from "./view/useComposerControls";
@@ -132,6 +134,54 @@ export function Composer({
   const overBy = charactersOver(outbound);
   const styled = useMemo(() => (draft && draft.length <= STYLED_CHARS ? composerMarkup(draft) : null), [draft]);
   const fence = openFenceAt(draft, caret);
+  const secretFindings = useMemo(() => scanComposerSecrets(draft), [draft]);
+  const [dismissedByThread, setDismissedByThread] = useState<Map<string, ReadonlySet<string>>>(() => new Map());
+  const activeDismissedIds = dismissedByThread.get(thread.id) ?? null;
+  const visibleSecretFindings = useMemo(
+    () =>
+      activeDismissedIds
+        ? secretFindings.filter((item) => !activeDismissedIds.has(item.id))
+        : secretFindings,
+    [activeDismissedIds, secretFindings],
+  );
+  useEffect(() => {
+    setDismissedByThread((prev) => {
+      const currentSet = prev.get(thread.id);
+      if (!currentSet || currentSet.size === 0) return prev;
+      const presentIds = new Set(secretFindings.map((item) => item.id));
+      let changed = false;
+      const retained = new Set<string>();
+      for (const id of currentSet) {
+        if (presentIds.has(id)) retained.add(id);
+        else changed = true;
+      }
+      if (!changed) return prev;
+      const next = new Map(prev);
+      if (retained.size === 0) next.delete(thread.id);
+      else next.set(thread.id, retained);
+      return next;
+    });
+  }, [secretFindings, thread.id]);
+  const vaultAllSecrets = useCallback(() => {
+    const current = useUi.getState().drafts[thread.id] ?? "";
+    const currentFindings = scanComposerSecrets(current);
+    const toVault = activeDismissedIds
+      ? currentFindings.filter((item) => !activeDismissedIds.has(item.id))
+      : currentFindings;
+    if (toVault.length === 0) return;
+    setDraft(thread.id, vaultComposerSecrets(current, toVault));
+    field.current?.focus();
+  }, [activeDismissedIds, field, setDraft, thread.id]);
+  const dismissSecretBanner = useCallback(() => {
+    setDismissedByThread((prev) => {
+      const next = new Map(prev);
+      const merged = new Set(prev.get(thread.id));
+      for (const item of visibleSecretFindings) merged.add(item.id);
+      next.set(thread.id, merged);
+      return next;
+    });
+    field.current?.focus();
+  }, [field, thread.id, visibleSecretFindings]);
   const pasteGuard = usePasteKeyGuard({
     scopeKey: thread.id,
     fieldRef: field,
@@ -141,6 +191,22 @@ export function Composer({
         return;
       }
       if (!text) return;
+      const reviewedSpans = detectApiKeys(text);
+      const keptFindings =
+        reviewedSpans.length > 0
+          ? scanComposerSecrets(text).filter((finding) =>
+              reviewedSpans.some((span) => finding.start < span.end && finding.end > span.start),
+            )
+          : [];
+      if (keptFindings.length > 0) {
+        setDismissedByThread((prev) => {
+          const next = new Map(prev);
+          const merged = new Set(prev.get(thread.id));
+          for (const item of keptFindings) merged.add(item.id);
+          next.set(thread.id, merged);
+          return next;
+        });
+      }
       const current = useUi.getState().drafts[thread.id] ?? "";
       const start = Math.max(0, Math.min(selectionStart, current.length));
       const end = Math.max(start, Math.min(selectionEnd, current.length));
@@ -369,6 +435,15 @@ export function Composer({
             crewSetupBanner={crew.setupBanner}
             crewReplyBanner={crew.replyBanner}
             pasteReview={pasteGuard.hasPending ? <PasteKeyReview guard={pasteGuard} /> : null}
+            secretBanner={
+              !pasteGuard.hasPending && visibleSecretFindings.length > 0 ? (
+                <ComposerSecretBanner
+                  findings={visibleSecretFindings}
+                  onVaultAll={vaultAllSecrets}
+                  onDismiss={dismissSecretBanner}
+                />
+              ) : null
+            }
             onReloadQueue={reloadQueue}
             onQueueSaved={(saved) => {
               const current = queue.data;
