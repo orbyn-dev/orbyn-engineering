@@ -418,4 +418,24 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "/api/crew/threads/{id}/stop-all",
         "core crew_stop_all_thread_bots: Preview, person transport, cancels all active bot runs on the thread, clears queued bot tasks and wakes, and resets ThreadChannelService::stop_all; local only",
     ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals",
+        "core propose_project_rule_from_correction: Preview, person transport, validates project ownership, provenance, secret scan, and authority-escalation guard; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/approve",
+        "core approve_proposed_rule: Preview, person transport, verifies project ownership, human-only approval with optimistic rev check and conflict/escalation guards; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/reject",
+        "core reject_proposed_rule: Preview, person transport, verifies project ownership, human-only rejection with optimistic rev check and secret-scanned reason; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/disable",
+        "core retire_proposed_rule: Preview, person transport, verifies project ownership, human-only disable/retire of an active rule with optimistic rev check; local only",
+    ),
 ];

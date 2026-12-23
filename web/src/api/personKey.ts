@@ -96,6 +96,11 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   // Crew skill proposals (docs/crew-lessons.md, KC9): both writes are Person-class; the read is Local.
   ["POST", "/api/crew/skill-proposals/{id}/approve"],
   ["POST", "/api/crew/skill-proposals/{id}/dismiss"],
+  // Crew reviewable project rule proposals (#4578): all four writes are Person-class; the read is Local.
+  ["POST", "/api/crew/projects/{id}/rule-proposals"],
+  ["POST", "/api/crew/projects/{id}/rule-proposals/{proposal_id}/approve"],
+  ["POST", "/api/crew/projects/{id}/rule-proposals/{proposal_id}/reject"],
+  ["POST", "/api/crew/projects/{id}/rule-proposals/{proposal_id}/disable"],
   ["POST", "/api/crew/projects/{id}/pinned-ref/confirm"],
   ["POST", "/api/crew/projects/{id}/pinned-ref/reset"],
   ["POST", "/api/crew/projects/{id}/worker-provider/set"],
