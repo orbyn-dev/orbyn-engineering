@@ -21,14 +21,14 @@ test("exact setting search reveals its row and saves through the real service", 
     await page.screenshot({ path: info.outputPath("settings-search-desktop.png") });
     await page.reload();
     await search.fill("Branch prefix");
-    await page.getByRole("link", { name: "Branch prefix · Git & Pull Requests", exact: true }).click();
+    await page.getByRole("option", { name: "Branch prefix · Git & Pull Requests", exact: true }).click();
     await expect(prefix).toHaveValue("search-proof");
     await expect(row).toBeFocused();
     await page.setViewportSize({ width: 720, height: 480 });
     await search.fill("Command line tool");
     await expect(page.getByLabel("Search results").getByRole("status")).toHaveText("No settings found");
     await search.fill("Branch prefix");
-    await page.getByRole("link", { name: "Branch prefix · Git & Pull Requests", exact: true }).click();
+    await page.getByRole("option", { name: "Branch prefix · Git & Pull Requests", exact: true }).click();
     await expect(row).toBeFocused();
     await page.screenshot({ path: info.outputPath("settings-search-narrow.png") });
   } finally {
