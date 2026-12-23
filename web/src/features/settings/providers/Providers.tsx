@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { EngineStatus } from "../../../api/types";
 import type { ProviderInstance } from "../../../generated/ProviderInstance";
-import { toFailure, useAsync } from "../../../lib/useAsync";
+import { toFailure } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { NativeButton } from "../../../ui/native";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { SettingRow } from "../rows/SettingRow";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
+import { PreferenceGroups } from "../rows/PreferenceRows";
+import { settingsLabel } from "../settingsSearch";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { InstanceEditor, useProviderInstances } from "./ProviderInstances";
 import { AcpRegistryView } from "./AcpRegistry";
@@ -33,25 +35,6 @@ function wantsUpdate(engine: EngineStatus) {
 }
 
 type View = { page: "list" } | { page: "history" } | { page: "registry" } | { page: "add-provider" };
-
-/** How many conversations Claude and Codex keep on this computer, as the service counts them. Hidden until it answers, and when there are none. */
-function NativeSessionsRow({ engines, onReview }: { engines: EngineStatus[]; onReview(): void }) {
-  const ids = ["claude", "codex"].filter((id) => engines.some((engine) => engine.id === id));
-  const counts = useAsync(`native-session-counts:${ids.join()}`, async (signal) => {
-    // One engine that cannot count must not hide the others.
-    const settled = await Promise.allSettled(ids.map((id) => api.nativeSessionCount(id, signal)));
-    if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-    return settled.flatMap((entry) => (entry.status === "fulfilled" ? [entry.value] : []));
-  }, { keep: true });
-  if (counts.status !== "ready") return null;
-  const total = counts.data.reduce((sum, entry) => sum + entry.count, 0);
-  if (total === 0) return null;
-  return (
-    <SettingRow title="Native sessions" description="Past conversations stored on this computer.">
-      <NativeButton size="sm" onClick={onReview}>Review {total}{counts.data.some((entry) => entry.truncated) ? "+" : ""}</NativeButton>
-    </SettingRow>
-  );
-}
 
 export function ProvidersSection() {
   const engines = useWorkspace((state) => state.engines);
@@ -283,11 +266,14 @@ export function ProvidersSection() {
           footer={(
             <>
               <HarnessConnectionsSection offline={offline} />
-              <AdvancedGroup id="providers-advanced" label="Advanced" summary="History import, ACP registry, engine host, and key storage">
+              <AdvancedGroup id="providers-advanced" label="Advanced" summary="Update checks, saved logins, history import, ACP registry, engine host, and key storage">
+                <PreferenceGroups groups={[{ title: "", rows: [
+                  { key: "enable_provider_update_checks", title: settingsLabel("general-check-providers-for-updates"), description: "Look for newer versions of installed AI providers." },
+                  { key: "prefer_saved_login", title: settingsLabel("general-prefer-saved-login"), description: "Ignore API keys and endpoint overrides inherited from this computer’s environment so engines use their saved sign-in." },
+                ] }]} />
                 <SettingRow title="Agent history import" description="Import past local agent sessions without changing original files.">
                   <NativeButton size="sm" onClick={() => openView({ page: "history" })}>Import…</NativeButton>
                 </SettingRow>
-                <NativeSessionsRow engines={engines.data} onReview={() => openView({ page: "history" })} />
                 <SettingRow title="ACP registry" description="Install extra agents that support the Agent Client Protocol.">
                   <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>Browse</NativeButton>
                 </SettingRow>

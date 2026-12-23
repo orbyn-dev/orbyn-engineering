@@ -10,6 +10,8 @@ import { useComposerChips } from "../../../product/state/composerChipStore";
 import { charactersOver, chipId, promptWithChips, terminalSelection } from "../../../product/composer/composerContext";
 import { Button } from "../../../ui/controls";
 import { terminalBrowser } from "./browser/terminalBrowser";
+import { detectLoopbackServerUrls } from "./browser/localhostDetector";
+import { LocalhostPreviewPill } from "./browser/LocalhostPreviewPill";
 import { terminalUrl } from "./terminalSocket";
 import { registerTerminal, terminalKey } from "./terminalControls";
 import { captureFocusReturn } from "../../../ui/focusReturn";
@@ -127,6 +129,7 @@ export function TerminalPanel({
   const [connection, setConnection] = useState<Connection>("connecting");
   const [attempt, setAttempt] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [loopbackUrls, setLoopbackUrls] = useState<string[]>([]);
   const theme = useUi((state) => state.theme);
   const applyThemeRef = useRef<() => void>(() => undefined);
   /** A line for a shell that has just opened, held until a socket can take it: the next one that opens, after a close. */
@@ -142,6 +145,7 @@ export function TerminalPanel({
     let disposed = false;
     let cleanup = () => {};
     setConnection("connecting");
+    setLoopbackUrls([]);
 
     // The key for the shell goes as a subprotocol: a socket has no headers and the key never goes in the URL.
     void Promise.all([loadXterm(), personKeyProtocols()]).then(([{ Terminal, FitAddon, SearchAddon }, protocols]) => {
@@ -206,6 +210,7 @@ export function TerminalPanel({
       const browser = observe ? null : terminalBrowser(threadId, terminalId, () => !disposed && socket.readyState === WebSocket.OPEN);
       socket.binaryType = "arraybuffer";
       const encoder = new TextEncoder();
+      const decoder = new TextDecoder();
 
       let sentSize = "";
       const resize = () => {
@@ -235,7 +240,25 @@ export function TerminalPanel({
       socket.onmessage = (message: MessageEvent<ArrayBuffer | string>) => {
         if (disposed) return;
         if (typeof message.data === "string" && browser?.(message.data)) return;
-        terminal.write(typeof message.data === "string" ? message.data : new Uint8Array(message.data));
+        const payload = typeof message.data === "string" ? message.data : new Uint8Array(message.data);
+        terminal.write(payload);
+        if (!observe) {
+          const textChunk = typeof payload === "string" ? payload : decoder.decode(payload, { stream: true });
+          if (textChunk.includes("://")) {
+            const detected = detectLoopbackServerUrls(textChunk);
+            if (detected.length > 0) {
+              setLoopbackUrls((prev) => {
+                const next = [...prev];
+                for (const url of detected) {
+                  const existing = next.indexOf(url);
+                  if (existing !== -1) next.splice(existing, 1);
+                  next.push(url);
+                }
+                return next.slice(-8);
+              });
+            }
+          }
+        }
       };
       const input = terminal.onData((data) => {
         if (!observe && socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
@@ -279,6 +302,7 @@ export function TerminalPanel({
         clear: () => {
           marks.clear();
           clearReportedCommands(key);
+          setLoopbackUrls([]);
           terminal.clear();
         },
         fit: resize,
@@ -344,6 +368,7 @@ export function TerminalPanel({
           Reconnect
         </Button>
       ) : null}
+      {observe ? null : <LocalhostPreviewPill threadId={threadId} urls={loopbackUrls} />}
       {observe ? null : (
         <Button
           small

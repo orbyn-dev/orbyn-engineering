@@ -28,12 +28,12 @@ const mutations = () => wireWrites().filter((call) => !call.path.endsWith("/pref
 const restoreRequests = () => wireWrites().filter((call) => call.method === "POST" && call.path === "/api/engines/codex/config/restore");
 const configReads = () => wire().filter((call) => call.method === "GET" && call.path === "/api/engines/codex/config").length;
 const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name }));
-  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  return screen.findByRole("heading", { level: 2, name });
 };
 const openTab = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(await screen.findByRole("tab", { name }));
+  await user.click(await screen.findByRole("tab", { name: name === "Config" ? "Advanced" : name }));
   return screen.findByRole("tabpanel");
 };
 const alertWith = async (text: RegExp) => {
@@ -258,7 +258,7 @@ describe("Restore previous version", () => {
     expect(screen.queryByText(/Previous version · snapshot available/)).toBeNull();
     expect(screen.getByText("No snapshot · nothing to restore")).toBeVisible();
     expect(screen.getByText("Not available · no snapshot")).toBeVisible();
-    await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name: "All providers" }));
+    await user.click(screen.getByRole("button", { name: "All providers" }));
     await openProvider(user, "OpenCode");
     await openTab(user, "Config");
     expect(await screen.findByText(/OpenCode keeps its configuration in its own JSON profile/)).toBeVisible();

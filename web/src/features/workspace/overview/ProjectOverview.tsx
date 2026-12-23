@@ -130,7 +130,7 @@ function Overview({ project, PlanDialog }: { project: Project; PlanDialog: PlanR
   }));
   const review = pullRows.filter((_, i) => !openPulls[i]!.draft && openPulls[i]!.review_state === "review_required");
   const jobs = (tasks.data ?? []).filter((job) => job.project_id === id).map((job) => ({
-    key: job.id, title: job.name, open: () => go({ name: "settings", section: "tasks", task: job.id }),
+    key: job.id, title: job.name, open: () => go({ name: "tasks", task: job.id }),
     note: !job.enabled ? "Paused" : job.next_run_at ? `Next run · ${new Date(job.next_run_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : job.schedule.kind.replaceAll("_", " "),
   }));
   const linked = issues.items.map((issue) => ({

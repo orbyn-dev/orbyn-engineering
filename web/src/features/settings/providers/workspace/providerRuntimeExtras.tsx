@@ -1,16 +1,14 @@
-/** Mature runtime controls kept beside the readiness view: install/update, engine host, native sessions, Code Mode, feedback and removal. */
+/** Mature runtime controls kept beside the readiness view: install/update, engine host, native sessions, feedback and removal. */
 import { useState } from "react";
 import type { EngineStatus } from "../../../../api/types";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { ConfirmDialog } from "../../../../ui/Dialog";
 import { NativeButton } from "../../../../ui/native";
-import { CodeModeSetting } from "../../../codemode";
 import { api, ApiFailure } from "../../api";
 import { EngineHostCard } from "../../engineHost/HostCard";
 import { SettingGroup, SettingRow } from "../../rows/SettingRow";
 import { NativeSessions } from "../../maintenance/NativeSessions";
 import { familyOf, isCustomAdapter } from "./providerWorkspaceData";
-import { CursorCard } from "../cursor/CursorCard";
 import { InstallBanner, InstallBody, InstallLog, useInstallView, VendorInstall } from "../InstallPanel";
 import { FeedbackAction, hasFeedback } from "../ProviderParts";
 import type { InstanceStore } from "../ProviderInstances";
@@ -39,10 +37,8 @@ export function RuntimeExtras({ engine, store, onRecheck, onRemoved }: RuntimeEx
       <InstallBanner engine={engine} view={install} />
       {!engine.installed && failed && install.shown ? <InstallLog command={install.shown.command ?? null} lines={install.shown.output} failed /> : null}
       {engine.installed ? <InstallBody view={install} /> : null}
-      {family === "cursor" ? <CursorCard engine={engine} store={store} /> : null}
       {family !== "claude" ? <EngineHostCard engineId={family} /> : null}
       {engine.installed && !opencode ? <NativeSessions engine={engine} /> : null}
-      {engine.installed && !opencode ? <CodeModeSetting engine={engine} /> : null}
       {hasFeedback(engine) ? <SettingGroup><FeedbackAction engine={engine} /></SettingGroup> : null}
       {removable ? (
         <SettingGroup>

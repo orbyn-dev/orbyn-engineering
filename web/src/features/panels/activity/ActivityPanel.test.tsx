@@ -427,13 +427,13 @@ describe("contextual links from Activity rows", () => {
     expect(within(failedItem).queryByRole("button", { name: "Open in Skills" })).toBeNull();
     expect(within(failedItem).getByRole("button", { name: "Locate original event" })).toBeVisible();
     await user.click(within(failedItem).getByRole("button", { name: "Tools & connectors" }));
-    expect(parseRoute(window.location.hash)).toEqual({ name: "settings", section: "tools" });
+    expect(parseRoute(window.location.hash)).toEqual({ name: "plugins", plugin: "mcp" });
 
     window.history.replaceState(null, "", "#/");
     const mcpItem = document.querySelector<HTMLElement>('[data-activity-seq="2"]')!;
     await user.click(within(mcpItem).getByText("Show details"));
     await user.click(within(mcpItem).getByRole("button", { name: "Tools & connectors" }));
-    expect(parseRoute(window.location.hash)).toEqual({ name: "settings", section: "tools" });
+    expect(parseRoute(window.location.hash)).toEqual({ name: "plugins", plugin: "mcp" });
   });
 
   it("omits contextual links on non-tool, non-skill, and ordinary successful built-in rows", async () => {

@@ -33,15 +33,14 @@ it("s-threads: groups threads by project, names new threads, settles idle ones a
   expect(screen.queryByText("Show thread costs in the sidebar")).toBeNull();
 });
 
-it("s-x-threads-settle: the settling rows, the browser row and Continue threads after an update each carry the design's words", async () => {
+it("s-x-threads-settle: the settling rows and Continue threads after an update carry the design's words without the moved browser row", async () => {
   render(page());
   expect(await screen.findByText("Settle idle threads")).toBeVisible();
   expect(screen.getByText("Settle on merge", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("When its pull request merges")).toBeVisible();
   expect(screen.getByText("Keep threads with open pull requests", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("Never settle a thread whose pull request is still open")).toBeVisible();
-  expect(screen.getByText("Let agents use the browser", { selector: ".setting-line-title" })).toBeVisible();
-  expect(screen.getByText("Agents can open pages and click in the Browser panel")).toBeVisible();
+  expect(screen.queryByText("Let agents use the browser")).toBeNull();
   expect(screen.getByText("Continue threads after an update", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("Resume threads the update interrupted")).toBeVisible();
 });

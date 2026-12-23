@@ -34,11 +34,10 @@ const inUseWrites = () => changes().flatMap((change) => change.edits.disabled_en
 const probes = () => wire().filter((call) => call.path === "/api/engines/probe-binary");
 // The provider index draws inside the Providers workspace; wait for its table before acting.
 const settled = () => screen.findByRole("table", { name: "Providers" });
-/** Opens a provider's Connections tab, where named accounts are edited, renamed and removed. */
+/** Opens a provider's Account & Connection tab, where named accounts are edited, renamed and removed. */
 async function openAccounts(user: ReturnType<typeof userEvent.setup>, provider: string) {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name: provider }));
-  await user.click(await screen.findByRole("tab", { name: "Connections" }));
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: `Open ${provider}` }));
   return screen.findByRole("tabpanel");
 }
 
@@ -199,8 +198,8 @@ describe("provider pages", () => {
       engine({ id: "work", name: "Claude Code · Work", tier: "native", instance_of: "claude", account: "sam@acme.com" }),
       engine({ id: "codex", name: "Codex", tier: "native", auth: "logged_out" })]);
     render(<ProvidersSection />);
-    await screen.findByRole("table", { name: "Providers" });
-    expect(await screen.findByRole("button", { name: "Claude Code" })).toBeVisible();
+    const table = await screen.findByRole("table", { name: "Providers" });
+    expect(within(table).getByRole("button", { name: "Open Claude Code" })).toBeVisible();
     expect(screen.getByText("Signed in · sam@example.com")).toBeVisible();
     expect(screen.getByText("Work · sam@acme.com")).toBeVisible();
     expect(screen.getAllByText("Sign in required").length).toBeGreaterThan(0);
@@ -209,52 +208,27 @@ describe("provider pages", () => {
     const user = userEvent.setup();
     await report([engine({ id: "claude", name: "Claude Code", tier: "native", account: "sam@example.com" })]);
     render(<ProvidersSection />);
-    await screen.findByRole("table", { name: "Providers" });
-    await user.click(await screen.findByRole("button", { name: "Claude Code" }));
-    await user.click(await screen.findByRole("tab", { name: "Connections" }));
+    await openAccounts(user, "Claude Code");
     expect(await screen.findByText("Signed in as sam@example.com")).toBeVisible();
   });
-  it("offers Review with the count of sessions the service finds, and opens the history import", async () => {
+  it("shows provider globals and Agent history import in Advanced without duplicating Native sessions", async () => {
     const user = userEvent.setup();
     await report([engine({ id: "claude", name: "Claude Code", tier: "native" }), engine({ id: "codex", name: "Codex", tier: "native" })]);
     mock.setNativeSessionCount("claude", 12);
     mock.setNativeSessionCount("codex", 6);
     render(<ProvidersSection />);
     await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
-    expect(await screen.findByText("Past conversations stored on this computer.")).toBeVisible();
-    await user.click(await screen.findByRole("button", { name: "Review 18" }));
-    expect(await screen.findByRole("button", { name: "Providers" })).toBeVisible();
-  });
-  it("marks the count as a lower bound when the history folder was too large to count to the end", async () => {
-    const user = userEvent.setup();
-    await report([engine({ id: "claude", name: "Claude Code", tier: "native" }), engine({ id: "codex", name: "Codex", tier: "native" })]);
-    mock.setNativeSessionCount("claude", 12, true);
-    mock.setNativeSessionCount("codex", 0);
-    render(<ProvidersSection />);
-    await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
-    expect(await screen.findByRole("button", { name: "Review 12+" })).toBeVisible();
-  });
-  it("still shows Native sessions when only one engine fails to count", async () => {
-    const user = userEvent.setup();
-    await report([engine({ id: "claude", name: "Claude Code", tier: "native" }), engine({ id: "codex", name: "Codex", tier: "native" })]);
-    mock.setNativeSessionCount("claude", 12);
-    mock.fail("/api/engines/codex/native-sessions/count", 99, 422, "unsupported", "This engine cannot count its sessions.");
-    render(<ProvidersSection />);
-    await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
-    expect(await screen.findByRole("button", { name: "Review 12" })).toBeVisible();
-  });
-  it("hides Native sessions when the service has no count to give", async () => {
-    for (const id of ["claude", "work", "acp-base"]) mock.fail(`/api/engines/${id}/native-sessions/count`, 99, 422, "unsupported", "This engine cannot count its sessions.");
-    render(<ProvidersSection />);
-    await screen.findByRole("table", { name: "Providers" });
+    expect(await screen.findByRole("switch", { name: "Check providers for updates" })).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Prefer saved logins" })).toBeVisible();
     expect(screen.queryByText("Native sessions")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Import…" }));
+    expect(await screen.findByRole("button", { name: "Providers" })).toBeVisible();
   });
   it("opens a provider and returns to the index", async () => {
     const user = userEvent.setup(); render(<ProvidersSection />);
-    await screen.findByRole("table", { name: "Providers" });
-    await user.click(await screen.findByRole("button", { name: "Claude Code" }));
+    const table = await screen.findByRole("table", { name: "Providers" });
+    await user.click(within(table).getByRole("button", { name: "Open Claude Code" }));
     expect(await screen.findByRole("heading", { name: "Claude Code" })).toBeVisible();
-    await user.click(await screen.findByRole("tab", { name: "Connections" }));
     expect(await screen.findByText("/opt/work")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "All providers" }));
     expect(await screen.findByRole("table", { name: "Providers" })).toBeVisible();
@@ -269,15 +243,15 @@ describe("provider pages", () => {
   });
   it("opens a provider from the keyboard and Escape returns focus to its trigger", async () => {
     const user = userEvent.setup(); render(<ProvidersSection />);
-    await screen.findByRole("table", { name: "Providers" });
-    const trigger = await screen.findByRole("button", { name: "Claude Code" });
+    const table = await screen.findByRole("table", { name: "Providers" });
+    const trigger = within(table).getByRole("button", { name: "Open Claude Code" });
     trigger.focus();
     expect(trigger).toHaveFocus();
     await user.keyboard("{Enter}");
     const heading = await screen.findByRole("heading", { name: "Claude Code" });
     await waitFor(() => expect(heading).toHaveFocus());
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Claude Code" })).toHaveFocus());
+    await waitFor(() => expect(within(screen.getByRole("table", { name: "Providers" })).getByRole("button", { name: "Open Claude Code" })).toHaveFocus());
     expect(await screen.findByRole("table", { name: "Providers" })).toBeVisible();
   });
 });
@@ -560,8 +534,8 @@ describe("extended instance editor fields", () => {
     }));
 
     // Antigravity: auth_method, gcp_project, gcp_location
-    await user.click(await screen.findByRole("button", { name: "Antigravity" }));
-    await user.click(await screen.findByRole("tab", { name: "Connections" }));
+    await user.click(screen.getByRole("button", { name: "All providers" }));
+    await openAccounts(user, "Antigravity");
     await user.click(await screen.findByRole("button", { name: "Edit Antigravity · Enterprise" }));
     dialog = await screen.findByRole("dialog");
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "Auth method" }), "vertex");

@@ -186,8 +186,7 @@ function RenameDialog({
 }
 
 /**
- * Shared Browser profiles table + dialogs used in both Plugins (`#/plugins/browser`) and
- * Settings (`#/settings/browser`).
+ * Browser profiles table + dialogs owned by Plugins (`#/plugins/browser`).
  */
 export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
   const pushToast = useUi((state) => state.pushToast);

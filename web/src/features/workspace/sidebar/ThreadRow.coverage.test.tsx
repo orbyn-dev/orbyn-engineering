@@ -4,6 +4,7 @@ import type { Project, Thread } from "../../../api/types";
 import type { ThreadLifecycle } from "../../../generated/ThreadLifecycle";
 import { useWorkspace } from "../../../product/state/workspace";
 import type { DropVerb, SidebarSection } from "./groups";
+import type { DelegatedBotSummary } from "./threadBots";
 import { ThreadRow, type RowActions } from "./ThreadRow";
 
 const lifecycle = (patch: Partial<ThreadLifecycle> = {}): ThreadLifecycle => ({
@@ -76,6 +77,7 @@ interface Options {
   jumpHint?: number | null;
   multiline?: boolean;
   multiSelected?: boolean;
+  bots?: readonly DelegatedBotSummary[];
 }
 
 const row = (thread: Thread, options: Options = {}) => {
@@ -97,6 +99,7 @@ const row = (thread: Thread, options: Options = {}) => {
         showProject={options.showProject}
         ledger={options.ledger}
         jumpHint={options.jumpHint}
+        bots={options.bots}
         actions={actions as unknown as RowActions}
       />
     </ul>,
@@ -385,5 +388,66 @@ describe("dropping files on a thread row", () => {
     expect(li).not.toHaveAttribute("data-file-over");
     fireEvent.drop(li, { dataTransfer: { types: ["text/plain"], files: [] } });
     expect(actions.onFiles).not.toHaveBeenCalled();
+  });
+});
+
+describe("parent thread Chief of Staff identity with delegated bots", () => {
+  it.each<{
+    label: string;
+    bot: DelegatedBotSummary;
+    expectedState: "failed" | "working" | "idle";
+    expectedDetail?: string;
+  }>([
+    {
+      label: "failed Reviewer",
+      bot: {
+        id: "rev-1",
+        parentThreadId: "t1",
+        role: "reviewer",
+        faceStyle: "pixel",
+        name: "Reviewer",
+        state: "failed",
+        statusLabel: "Failed",
+        color: "#c04b3c",
+      },
+      expectedState: "failed",
+      expectedDetail: "Delegated bot failed",
+    },
+    {
+      label: "working Builder",
+      bot: {
+        id: "bld-1",
+        parentThreadId: "t1",
+        role: "builder",
+        faceStyle: "peek_a_boo",
+        name: "Builder",
+        state: "working",
+        statusLabel: "Building",
+      },
+      expectedState: "working",
+    },
+    {
+      label: "idle Builder",
+      bot: {
+        id: "bld-2",
+        parentThreadId: "t1",
+        role: "builder",
+        faceStyle: "peek_a_boo",
+        name: "Builder",
+        state: "idle",
+        statusLabel: "Done",
+      },
+      expectedState: "idle",
+    },
+  ])("keeps parent row as Chief of Staff when delegating to a $label", ({ bot, expectedState, expectedDetail }) => {
+    const { container } = row(baseThread(), { bots: [bot] });
+    const link = screen.getByRole("link");
+    expect(link.querySelector(".thread-row-name")).toHaveTextContent("Chief of Staff");
+    const face = container.querySelector(".sb-bot-face .bf-root");
+    expect(face).toHaveAttribute("data-role", "chief_of_staff");
+    expect(face).toHaveAttribute("data-state", expectedState);
+    if (expectedDetail) {
+      expect(document.getElementById("thread-row-details-t1")).toHaveTextContent(expectedDetail);
+    }
   });
 });

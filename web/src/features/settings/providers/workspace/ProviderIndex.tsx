@@ -1,17 +1,20 @@
-/** Settings → Providers index (frame providers-index): six priority harnesses, the truthful limited adapter and other providers. */
+/** Settings → Providers index: top Model defaults card, single-column master list with inline quick-fix actions. */
 import { Plus, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
-import type { ReadinessStep } from "../../../../generated/ReadinessStep";
 import type { ProviderEntry } from "../../../../generated/ProviderEntry";
 import type { ProviderList } from "../../../../generated/ProviderList";
+import type { ReadinessStep } from "../../../../generated/ReadinessStep";
 import { useEngineModels } from "../../../../product/state/modelStore";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { NativeButton, ToggleSwitch } from "../../../../ui/native";
+import { UtilityModelRow } from "../../pages/TextGenerators";
+import { FallbackModel, ProjectModelDefaults } from "../../projects/ProjectModelDefaults";
+import { useSettingsScope } from "../../rows/SettingsScopeContext";
 import { useProvidersInUse } from "../ProviderTable";
 import {
-  PRIORITY_PROVIDERS, STEP_LABELS, authRequired, authText, baseEngineFor, defaultModelSummary, familyOf, formatProbeTime,
-  isCustomAdapter, priorityFamilyOf, readinessStatus, setupFailure, stageOf, useReadiness,
+  PRIORITY_PROVIDERS, authRequired, authText, baseEngineFor, defaultModelSummary, familyOf,
+  isCustomAdapter, priorityFamilyOf, readinessStatus, setupFailure, useReadiness,
   type ProviderOpenOptions,
 } from "./providerWorkspaceData";
 import { Mark, TonePill } from "./providerReadinessUi";
@@ -94,9 +97,22 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
   epoch: number;
 } & Openable) {
   const { record, checking, error } = useReadiness(engine, epoch);
-  // While setup (install/executable/sign-in) is failing, the setup card owns the recovery actions and Use waits for Recheck;
-  // the provider row stays clickable so users can always inspect detail, runtime, connections, and custom instances.
   const setup = setupFailure(record, engine, limited);
+  const refreshEngines = useWorkspace((state) => state.refreshEngines);
+  const [seenFailure, setSeenFailure] = useState<ReadinessStep | null>(null);
+  const synced = useRef<string | null>(null);
+  useEffect(() => {
+    if (setup && setup.step !== seenFailure) setSeenFailure(setup.step);
+  }, [setup, seenFailure]);
+  // If Recheck observes setup completed in another window, re-read engines so the row matches.
+  useEffect(() => {
+    if (setup || !seenFailure || !record) return;
+    const key = `${record.first_failing_step ?? "ready"}:${record.runtime.path ?? ""}:${record.runtime.version ?? ""}:${record.account ?? ""}`;
+    if (synced.current === key) return;
+    synced.current = key;
+    void refreshEngines();
+  }, [setup, seenFailure, record, refreshEngines]);
+
   const canModels = engine !== null && engine.installed && engine.auth !== "logged_out" && engine.start_issue?.kind !== "signed_out";
   const models = useEngineModels(canModels ? engine.id : null);
   const status = engine
@@ -106,6 +122,21 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
       : { label: "Not found", tone: "muted" as const };
   const model = defaultModelCell({ engine, models, limited, status, canModels });
   const account = accountLines(engine, record, allEngines, instances, limited);
+  const quickFix = setup && record ? (
+    setup.action === "sign_in" ? (
+      <NativeButton size="sm" variant="primary" data-provider-action={openId} onClick={() => onOpen(openId, { tab: "Account & Connection", signIn: true })}>
+        Sign in
+      </NativeButton>
+    ) : setup.action === "connections" ? (
+      <NativeButton size="sm" variant="primary" data-provider-action={openId} onClick={() => onOpen(openId, { tab: "Account & Connection", signIn: true })}>
+        Add key
+      </NativeButton>
+    ) : setup.action === "locate_executable" ? (
+      <NativeButton size="sm" variant="primary" data-provider-action={openId} onClick={() => onOpen(openId, { tab: "Advanced", dialog: "locate" })}>
+        Locate
+      </NativeButton>
+    ) : null
+  ) : null;
   const rowButton = openable ? (
     <button type="button" className="pw-row-open" data-pw-open={openId} aria-label={`Open ${title}`} onClick={() => onOpen(openId)}>
       <Mark engine={engine ?? { id: title, name: title }} />
@@ -121,11 +152,14 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
     </span>
   );
   return (
-    <tr role="row">
+    <tr role="row" data-provider-row={openId}>
       <th scope="row" role="rowheader" className="pw-row-provider">{rowButton}</th>
       <td role="cell" data-label="Runtime">{runtimeCell(engine, record)}</td>
       <td role="cell" data-label="Readiness">
-        <TonePill tone={status.tone} label={status.label} />
+        <div className="pw-readiness-cell">
+          <TonePill tone={status.tone} label={status.label} />
+          {quickFix}
+        </div>
         {limited && record ? <small className="pw-cell-note">Limited support</small> : null}
       </td>
       <td role="cell" data-label="Account">{account.map((line, index) => <span key={index} className="pw-account-line" title={line}>{line}</span>)}</td>
@@ -145,112 +179,7 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
   );
 }
 
-/** One recoverable setup card: its provider's first failing step is install/executable/sign-in. Another window may finish
- * setup; Recheck refreshes the shared readiness record and enables the existing Use/Open actions without a reload. */
-function SetupWatcher({ engine, epoch, onOpen, onRecheckProvider }: {
-  engine: EngineStatus;
-  epoch: number;
-  onOpen(id: string, options?: ProviderOpenOptions): void;
-  onRecheckProvider(id: string): Promise<void>;
-}) {
-  const { record, checking, error } = useReadiness(engine, epoch);
-  const [seen, setSeen] = useState<ReadinessStep | null>(null);
-  const [rechecking, setRechecking] = useState(false);
-  const [recheckFailure, setRecheckFailure] = useState<string | null>(null);
-  const setup = setupFailure(record, engine, isCustomAdapter(engine));
-  // A failed Recheck keeps the last record visible but is never silent: the card names the failure and offers Recheck again.
-  const failure = recheckFailure ?? error;
-  const refreshEngines = useWorkspace((state) => state.refreshEngines);
-  const synced = useRef<string | null>(null);
-  useEffect(() => { if (setup && setup.step !== seen) setSeen(setup.step); }, [setup, seen]);
-  // A Recheck can see an installation or sign-in another window finished; read the engine list again so the rows match the record.
-  useEffect(() => {
-    if (setup || !seen || !record) return;
-    const key = `${record.first_failing_step ?? "ready"}:${record.runtime.path ?? ""}:${record.runtime.version ?? ""}:${record.account ?? ""}`;
-    if (synced.current === key) return;
-    synced.current = key;
-    void refreshEngines();
-  }, [setup, seen, record, refreshEngines]);
-  const recheck = async () => {
-    setRechecking(true);
-    setRecheckFailure(null);
-    try {
-      await onRecheckProvider(engine.id);
-    } catch (cause) {
-      setRecheckFailure(cause instanceof Error && cause.message ? cause.message : "Couldn't recheck this provider.");
-    } finally {
-      setRechecking(false);
-    }
-  };
-  // A manual Recheck is never disabled by another probe in flight: clicking it starts a fresh probe that supersedes the old one.
-  const checkingNote = checking && !rechecking ? <span className="pw-muted" role="status">Checking…</span> : null;
-  const failureNote = failure ? (
-    <span className="pw-setup-error" role="alert">Couldn’t recheck {engine.name}: {failure}</span>
-  ) : null;
-  if (setup && record) {
-    const stage = stageOf(record, setup.step);
-    const reason = setup.step === "authenticated"
-      ? authRequired(engine)
-      : stage?.detail?.replace(/\.+$/, "") || "Setup required";
-    return (
-      <section className="pw-setup-card" aria-label={`${engine.name} setup`} data-pw-setup={engine.id}>
-        <div className="pw-setup-summary">
-          <strong>{engine.name}</strong>
-          <span className="pw-setup-sep" aria-hidden="true">·</span>
-          <span className="pw-setup-reason">{reason}</span>
-        </div>
-        <div className="pw-setup-actions">
-          {checkingNote}
-          {setup.action === "connections" ? (
-            <NativeButton size="sm" variant="primary" onClick={() => onOpen(engine.id, { tab: "Connections" })}>Open connections</NativeButton>
-          ) : null}
-          {setup.action === "sign_in" ? (
-            <NativeButton size="sm" variant="primary" onClick={() => onOpen(engine.id, { tab: "Connections", signIn: true })}>Sign in</NativeButton>
-          ) : null}
-          {setup.action === "locate_executable" ? (
-            <NativeButton size="sm" variant="primary" onClick={() => onOpen(engine.id, { tab: "Runtime", dialog: "locate" })}>Locate executable</NativeButton>
-          ) : null}
-          <NativeButton size="sm" busy={rechecking} onClick={() => void recheck()}>Recheck</NativeButton>
-        </div>
-        {failureNote}
-      </section>
-    );
-  }
-  if (!seen || !record) return null;
-  const status = readinessStatus(record, { limited: false, engine });
-  return (
-    <section className="pw-setup-card" data-pw-setup={engine.id} data-pw-setup-done="true" aria-label={`${engine.name} setup`}>
-      <div className="pw-setup-summary">
-        <strong>{engine.name}</strong>
-        <TonePill tone={status.tone} label={status.label} />
-        <span className="pw-setup-reason">{STEP_LABELS[seen]} completed at {formatProbeTime(record.probed_at)}</span>
-      </div>
-      <div className="pw-setup-actions">
-        {checkingNote}
-        <NativeButton size="sm" busy={rechecking} onClick={() => void recheck()}>Recheck</NativeButton>
-      </div>
-      {failureNote}
-    </section>
-  );
-}
-
-/** One strip per base provider whose first failing step is install/executable/sign-in. Instances share their base provider. */
-function SetupCards({ engines, epoch, onOpen, onRecheckProvider }: {
-  engines: readonly EngineStatus[];
-  epoch: number;
-  onOpen(id: string, options?: ProviderOpenOptions): void;
-  onRecheckProvider(id: string): Promise<void>;
-}) {
-  return (
-    <div className="pw-setup-cards">
-      {engines.filter((engine) => !engine.instance_of).map((engine) => (
-        <SetupWatcher key={engine.id} engine={engine} epoch={epoch} onOpen={onOpen} onRecheckProvider={onRecheckProvider} />
-      ))}
-    </div>
-  );
-}
-
-export function ProviderIndex({ engines, catalog, store, onEditInstance, offline, checking, epoch, onOpen, onAddProvider, onRecheckAll, onRecheckProvider, note, footer }: {
+export function ProviderIndex({ engines, catalog, store, onEditInstance, offline, checking, epoch, onOpen, onAddProvider, onRecheckAll, note, footer }: {
   engines: readonly EngineStatus[];
   catalog: ProviderList | null;
   store: InstanceStore;
@@ -261,11 +190,11 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
   onOpen(id: string, options?: ProviderOpenOptions): void;
   onAddProvider(): void;
   onRecheckAll(): Promise<void>;
-  /** Recheck one provider: read engines again, then refresh the shared readiness records. */
-  onRecheckProvider(id: string): Promise<void>;
   note?: ReactNode;
   footer?: ReactNode;
 } & Openable) {
+  const scope = useSettingsScope();
+  const query = scope?.active ? scope.query : {};
   const [rechecking, setRechecking] = useState(false);
   const inUse = useProvidersInUse();
   const busy = checking || rechecking;
@@ -387,10 +316,22 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
   };
 
   return (
-    <div className="pw-index">
+    <div className="pw-index" data-layout-mode="single-column">
+      <section className="pw-defaults-card" aria-label="Model defaults" data-section="model-defaults">
+        <div className="pw-defaults-head">
+          <h2 className="pw-card-title">Model defaults</h2>
+          <span className="pw-defaults-hint">Applies to new threads</span>
+        </div>
+        <ProjectModelDefaults query={query} />
+        <FallbackModel />
+        <UtilityModelRow />
+      </section>
       {inUse.error ? <p className="pw-error" role="alert">{inUse.error}</p> : null}
       <div className="pw-index-head">
-        <p className="pw-subtitle">Connect and manage your AI coding providers.</p>
+        <div>
+          <h2 className="pw-card-title">Providers</h2>
+          <p className="pw-subtitle">Connect accounts, API keys, or local executables inline.</p>
+        </div>
         <div className="pw-head-actions" data-pw-index-actions="">
           <NativeButton size="sm" busy={busy} icon={!busy ? <RefreshCw size={13} strokeWidth={1.5} aria-hidden /> : undefined} onClick={() => void recheck()}>
             Recheck
@@ -402,7 +343,6 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
       </div>
       {note}
       {offline ? <p className="pw-muted">Showing the last known readiness and model lists while offline.</p> : null}
-      <SetupCards engines={engines} epoch={epoch} onOpen={onOpen} onRecheckProvider={onRecheckProvider} />
       <div className="pw-table-wrap">
         <table className="pw-table" role="table" aria-label="Providers">
           <thead role="rowgroup">

@@ -1,5 +1,4 @@
 import { settingsLabel } from "../settingsSearch";
-import { isMacClient } from "../../../lib/platform";
 import { useUi } from "../../../product/state/ui";
 import { NativeSelect } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
@@ -7,7 +6,6 @@ import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { Toggle } from "./parts";
-import { SearchEngineRows } from "./SearchEngineRows";
 
 const MOD = typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘" : "Ctrl";
 
@@ -19,9 +17,8 @@ export function ChatSection() {
   const sendShortcut = useUi((state) => state.sendShortcut);
   const followUpBehavior = useUi((state) => state.followUpBehavior);
   const persistent = useUi((state) => state.persistentComposerContext);
+  const contextMeter = useUi((state) => state.contextMeter);
   const proactive = useUi((state) => state.proactivePanels);
-  const linkTarget = useUi((state) => state.linkTarget);
-  const autoFloat = useUi((state) => state.autoFloatPreview);
   const skillsInSlash = useUi((state) => state.skillsInSlashMenu);
   const setPrefs = useUi((state) => state.setPrefs);
   return (
@@ -79,7 +76,7 @@ export function ChatSection() {
             { value: "full_access", label: "Full access" },
           ] },
       ] }]} />
-      <AdvancedGroup id="chat-more" label="More chat & links">
+      <AdvancedGroup id="chat-more" label="More chat">
         <SettingGroup>
           <Toggle title={settingsLabel("chat-math-rendering")} on={math} set={(on) => setPrefs({ mathRendering: on })} />
           <SettingRow title={settingsLabel("chat-timestamp-format")}>
@@ -96,36 +93,10 @@ export function ChatSection() {
           </SettingRow>
           <Toggle title={settingsLabel("chat-word-wrap")} description="Wrap long lines in code" on={wordWrap} set={(on) => setPrefs({ wordWrap: on })} />
           <Toggle title={settingsLabel("chat-keep-checkout-and-branch-visible")} description="In the composer’s context line" on={persistent} set={(on) => setPrefs({ persistentComposerContext: on })} />
+          <Toggle title={settingsLabel("chat-context-window-indicator")} description="Shows how full the context is, as a circle in the composer." on={contextMeter} set={(on) => setPrefs({ contextMeter: on })} />
           <Toggle title={settingsLabel("chat-show-skills-in-the-slash-menu")} description="List installed skills when you type / in chat." on={skillsInSlash} set={(on) => setPrefs({ skillsInSlashMenu: on })} />
-          <Toggle title={settingsLabel("chat-float-pages-agents-open")} description="Float a page over the chat instead of replacing the panel" on={autoFloat} set={(on) => setPrefs({ autoFloatPreview: on })} />
           <Toggle title={settingsLabel("chat-open-changes-after-large-turns")} description="Opens the Changes panel by itself" on={proactive} set={(on) => setPrefs({ proactivePanels: on })} />
         </SettingGroup>
-        <SettingGroup>
-          <SearchEngineRows />
-          <SettingRow title={settingsLabel("chat-open-links-in")} description="Where web links inside chat messages open.">
-            <Segmented
-              label="Open links in"
-              value={linkTarget}
-              options={[
-                { value: "system", label: "System browser" },
-                { value: "in-app", label: "Browser panel" },
-              ]}
-              onChange={(next) => setPrefs({ linkTarget: next })}
-            />
-          </SettingRow>
-        </SettingGroup>
-        {isMacClient() ? (
-          <PreferenceGroups
-            groups={[
-              {
-                title: "",
-                rows: [
-                  { key: "open_web_links_in_app", title: settingsLabel("chat-open-links-from-other-apps"), description: "macOS links open in the Browser panel" },
-                ],
-              },
-            ]}
-          />
-        ) : null}
         <PreferenceGroups groups={[{ title: "", rows: [
           { key: "warm_next_turn", title: settingsLabel("chat-warm-next-turn"),
             description: "Start the next Claude process early after a turn finishes. A process you never use still runs Claude’s launch hooks and MCP servers." },

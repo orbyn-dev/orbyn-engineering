@@ -182,7 +182,7 @@ it("shows the scope line on all project-scoped sections so overrides stay switch
 });
 
 it("global-only sections ignore sticky project selection and treat effective scope as all_projects", async () => {
-  for (const section of ["maintenance", "tasks", "crew"] as const) {
+  for (const section of ["maintenance", "crew"] as const) {
     window.location.hash = `#/settings/${section}?project=mock%3Ap-app&checkout=p-app`;
     const { unmount } = render(
       <SettingsScopeProvider section={section}>

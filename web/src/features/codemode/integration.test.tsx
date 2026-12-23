@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../mock/api";
 import type { EngineStatus, EngineTools } from "../../api/types";
+import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch } from "../../test-support";
+import { CodeModePluginPage } from "../plugins/surfaces/BuiltinPluginPages";
 import { RuntimeExtras } from "../settings/providers/workspace/providerRuntimeExtras";
 import { ToolsList } from "../tools/ToolsList";
 
@@ -14,36 +16,42 @@ const store = { raw: [], instances: [], disabled: false, error: null, conflict: 
 let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
+  useWorkspace.setState({ engines: { data: [engine()], error: null, loading: false } });
 });
 
-describe("Settings › Providers › an engine", () => {
-  it("has a Code Mode group without the Planned pill once the service answers", async () => {
+describe("Code Mode ownership: Plugins › Code Mode only (not Settings › Providers)", () => {
+  it("keeps Code Mode out of Settings › Providers › RuntimeExtras", async () => {
     render(<RuntimeExtras engine={engine()} store={store as never} onRecheck={() => undefined} onRemoved={() => undefined} />);
-    const toggle = await screen.findByRole("switch", { name: "Use Code Mode" });
-    await waitFor(() => expect(toggle).toBeEnabled());
-    const heads = [...document.querySelectorAll(".set-grp")].map((node) => node.textContent ?? "");
-    const code = heads.findIndex((text) => text.startsWith("Code Mode"));
-    expect(code).toBeGreaterThanOrEqual(0);
-    expect(heads[code]).not.toContain("Planned");
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
   });
 
-  it("draws no Code Mode group and no error when the service does not offer Code Mode (every route 404)", async () => {
+  it("renders Code Mode in CodeModePluginPage without the Planned pill once the service answers", async () => {
+    render(<CodeModePluginPage />);
+    const toggle = await screen.findByRole("switch", { name: "Use Code Mode" });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(screen.queryByText("Planned")).toBeNull();
+  });
+
+  it("draws no Code Mode toggle and no error when the service does not offer Code Mode (every route 404)", async () => {
     mock.codeMode.setOffered(false);
-    render(<RuntimeExtras engine={engine()} store={store as never} onRecheck={() => undefined} onRemoved={() => undefined} />);
+    render(<CodeModePluginPage />);
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
     });
-    const heads = [...document.querySelectorAll(".set-grp")].map((node) => node.textContent ?? "");
-    expect(heads.some((text) => text.startsWith("Code Mode"))).toBe(false);
     expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
     expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("has no Code Mode group for an engine that is not installed", () => {
-    render(<RuntimeExtras engine={engine({ installed: false, path: null, version: null })} store={store as never} onRecheck={() => undefined} onRemoved={() => undefined} />);
+  it("has no Code Mode toggle for an engine that is not installed", () => {
+    useWorkspace.setState({ engines: { data: [engine({ installed: false, path: null, version: null })], error: null, loading: false } });
+    render(<CodeModePluginPage />);
     expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
   });
 });

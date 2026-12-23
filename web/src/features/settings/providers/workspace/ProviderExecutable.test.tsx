@@ -21,9 +21,11 @@ afterEach(() => {
 });
 
 const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name }));
-  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  await screen.findByRole("heading", { level: 2, name });
+  await user.click(await screen.findByRole("tab", { name: "Advanced" }));
+  return screen.findByRole("tabpanel");
 };
 
 describe("chosen executable", () => {

@@ -6,7 +6,7 @@ import { SETTINGS, searchSettings, settingSearchId } from "./settingsSearch";
 import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
-import { navigate, useRoute } from "../../product/state/route";
+import { navigate, redirect, routeHref, useRoute, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
 import { ArrowLeft, ArrowUpRight, ChevronRight, PanelLeft, Search, X } from "lucide-react";
 import { Component, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNarrowPage } from "./useNarrowPage";
@@ -14,7 +14,6 @@ import { SettingsCrumbs } from "./SettingsCrumbs";
 import { SettingsPanelList } from "./nav/SettingsPanelList";
 import { destinations, groups } from "./nav/settingsGroups";
 import { SettingsSubPageContext, SUBPAGES } from "./subPage";
-import { routeHref, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
 import { SidebarRail } from "../../product/shell/SidebarRail";
 import { useUi } from "../../product/state/ui";
 import { NativeButton } from "../../ui/native";
@@ -25,23 +24,18 @@ import { resolveSettingsSectionPanel, type SettingsPanelComponent } from "./regi
 export const labels: Record<SettingsSection, string> = {
   general: "General",
   account: "Account",
-  connections: "Connections",
   appearance: "Appearance",
   chat: "Chat",
   diffs: "Diffs & pull requests",
   keybindings: "Keybindings",
   providers: "Providers",
-  tools: "Tools and connectors",
   threads: "Threads",
-  tasks: "Schedule defaults",
   projects: "Projects",
   "source-control": "Source control",
   worktrees: "Worktrees",
-  browser: "Browser",
   crew: "Crew",
   secrets: "Secrets",
   maintenance: "Maintenance",
-  labs: "Labs",
   about: "About",
 };
 
@@ -85,7 +79,7 @@ export function SettingsPage({ section, sub = null, unknown, row, onClose }: { s
   return <SettingsScopeProvider section={section ?? "general"}><SettingsPageContent section={section} sub={sub} unknown={unknown} row={row} onClose={onClose} /></SettingsScopeProvider>;
 }
 
-/** The rows an address can name: `chat/search-engine` is the row `chat-search-engine`. A Map, so a key such as `constructor` finds nothing. */
+/** The rows an address can name: `chat/word-wrap` is the row `chat-word-wrap`. A Map, so a key such as `constructor` finds nothing. */
 const ADDRESS_ROWS = new Map<string, string>(SETTINGS.flatMap((item) => (item.id.startsWith(`${item.section}-`) ? [[`${item.section}/${item.id.slice(item.section.length + 1)}`, item.id] as [string, string]] : [])));
 
 /** A page name from an address, as the note shows it: plain text, shortened. */
@@ -93,6 +87,11 @@ const shown = (name: string) => (name.length > 40 ? `${name.slice(0, 40)}…` : 
 
 function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }: { section: SettingsSection | null; sub: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
   const route = useRoute();
+  useEffect(() => {
+    if (route.name === "settings" && /^#\/settings\/(?:connections(?:\/|\?|$)|labs\/(?:multiline-rows|context-window-indicator)(?:\/|\?|$))/.test(window.location.hash)) {
+      redirect(route);
+    }
+  }, [route]);
   const sectionRoute = (next: SettingsSection, id?: string) => settingsLink(route, next, id);
   const ref = useRef<HTMLElement | null>(null);
   const [measure, narrow] = useNarrowPage();

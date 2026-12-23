@@ -1,7 +1,6 @@
-import { ArrowUpRight } from "lucide-react";
 import { useId } from "react";
-import { routeHref, type SettingsSection } from "../../../product/state/route";
-import { destinations, groups, sectionIcons } from "./settingsGroups";
+import type { SettingsSection } from "../../../product/state/route";
+import { groups, sectionIcons } from "./settingsGroups";
 
 /** The wide side panel's list: every page under its group's heading, so each one is a single click away. */
 export function SettingsPanelList({ current, visible, labelOf, hrefOf, onOpen }: {
@@ -14,8 +13,7 @@ export function SettingsPanelList({ current, visible, labelOf, hrefOf, onOpen }:
   const id = useId();
   return groups.map((group, index) => {
     const pages = group.sections.filter(visible);
-    const related = destinations.filter((item) => item.group === group.label);
-    if (!pages.length && !related.length) return null;
+    if (!pages.length) return null;
     return (
       <div className="settings-group-list" role="group" aria-labelledby={`${id}-${index}`} key={group.label}>
         <p className="settings-group" id={`${id}-${index}`}>{group.label}</p>
@@ -27,11 +25,6 @@ export function SettingsPanelList({ current, visible, labelOf, hrefOf, onOpen }:
             </a>
           );
         })}
-        {related.map(({ name, label, icon: Icon }) => (
-          <a key={name} href={routeHref({ name })}>
-            <Icon size={16} strokeWidth={1.5} aria-hidden />{label}<ArrowUpRight className="settings-leaves" size={14} strokeWidth={1.5} aria-hidden />
-          </a>
-        ))}
       </div>
     );
   });

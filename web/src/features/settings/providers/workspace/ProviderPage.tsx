@@ -1,4 +1,5 @@
-/** One selected harness: header, tabs, area content and the executable dialog (frames provider-*). */
+/** One selected harness: back header, 3 tabs (Account & Connection, Models, Advanced), and executable dialog. */
+import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { EngineHostBanner } from "../../engineHost/HostCard";
 import { NativeButton } from "../../../../ui/native";
@@ -7,6 +8,7 @@ import type { ProviderExecutableView } from "../../../../generated/ProviderExecu
 import { useAsync } from "../../../../lib/useAsync";
 import { useEngineCapabilities } from "../../../../product/engines/readiness";
 import { useEngineModels, useModelStore } from "../../../../product/state/modelStore";
+import { routeHref } from "../../../../product/state/route";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { api } from "../../api";
 import { BehaviorArea } from "./areas/providerBehaviorArea";
@@ -16,18 +18,19 @@ import { ModelsArea } from "./areas/providerModelsArea";
 import { ExecutableNotice, LocateDialog } from "./providerExecutable";
 import { RuntimeArea } from "./providerRuntimeArea";
 import { RuntimeExtras } from "./providerRuntimeExtras";
-import { UsageArea } from "./areas/providerUsageArea";
 import { Mark, TonePill } from "./providerReadinessUi";
 import {
-  LIMITED_TABS, PROVIDER_TABS, displayedActions, familyOf, isCustomAdapter,
-  readinessStatus, shortenHome, useProviderUsage, useReadiness,
+  LIMITED_TABS, PROVIDER_TABS, TAB_SLUGS, displayedActions, familyOf, isCustomAdapter,
+  readinessStatus, shortenHome, useReadiness,
   useHostOsText, localServiceOnLabel, type ProviderTab,
 } from "./providerWorkspaceData";
 import type { ProviderInstanceRecord } from "../providerInstanceData";
 import type { InstanceStore } from "../ProviderInstances";
 
 const AREA_TITLE: Record<ProviderTab, string> = {
-  Runtime: "", Connections: "Connections", Models: "Models", Behavior: "Behavior", Config: "Config", Usage: "Usage",
+  "Account & Connection": "",
+  Models: "Models",
+  Advanced: "Advanced",
 };
 
 export interface ProviderPageProps {
@@ -37,11 +40,12 @@ export interface ProviderPageProps {
   store: InstanceStore;
   offline: boolean;
   tab: ProviderTab;
-  /** Incremented by the workspace when another page (such as the shared record) asks to land on the sign-in controls. */
+  /** Incremented by the workspace when a quick-fix action asks to land on the sign-in controls. */
   signInToken: number;
-  /** A recoverable setup card can open the existing Locate executable dialog directly. */
+  /** A quick-fix Locate action can open the existing Locate executable dialog directly. */
   initialDialog?: "locate" | null;
   onTab(tab: ProviderTab): void;
+  onBack(): void;
   headingRef: RefObject<HTMLHeadingElement | null>;
   onAddProvider(): void;
   onEditInstance(id: string): void;
@@ -51,8 +55,8 @@ export interface ProviderPageProps {
 
 export function ProviderPage(props: ProviderPageProps) {
   const {
-    engines, engine, instances, store, offline, tab, signInToken, initialDialog, onTab, headingRef, onAddProvider, onEditInstance, onAddAccount,
-    onGone,
+    engines, engine, instances, store, offline, tab, signInToken, initialDialog, onTab, onBack, headingRef,
+    onAddProvider, onEditInstance, onAddAccount, onGone,
   } = props;
   const { record, checking, error: readinessError, refresh } = useReadiness(engine);
   const { entry } = useEngineCapabilities(engine.id);
@@ -68,13 +72,14 @@ export function ProviderPage(props: ProviderPageProps) {
   const status = readinessStatus(record, { limited, loading: checking && !record, error: readinessError !== null, offline, engine });
   const displayName = engine.name;
   const localServiceOn = localServiceOnLabel(useHostOsText());
-  const title = `${displayName}${tab === "Runtime" ? "" : ` · ${AREA_TITLE[tab]}`}`;
   const tabs = limited ? LIMITED_TABS : PROVIDER_TABS;
-  const usage = useProviderUsage(engine, tab === "Usage");
+  const activeTab: ProviderTab = tabs.includes(tab) ? tab : tabs[0]!;
+  const activeSlug = TAB_SLUGS[activeTab];
+  const title = `${displayName}${AREA_TITLE[activeTab] ? ` · ${AREA_TITLE[activeTab]}` : ""}`;
   const [dialog, setDialog] = useState<"locate" | null>(initialDialog ?? null);
   const [localSignIn, setLocalSignIn] = useState(0);
   const signInFocus = signInToken + localSignIn;
-  useEffect(() => { if (tab !== "Connections") setLocalSignIn(0); }, [tab]);
+  useEffect(() => { if (activeTab !== "Account & Connection") setLocalSignIn(0); }, [activeTab]);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const refreshEngines = useWorkspace((state) => state.refreshEngines);
   const lastEngineSync = useRef("");
@@ -100,8 +105,8 @@ export function ProviderPage(props: ProviderPageProps) {
     if (accountId === engine.id) { await refreshEngines(); refresh(); }
   };
   const signIn = () => {
-    if (tab === "Connections") setLocalSignIn((value) => value + 1);
-    else { onTab("Connections"); setLocalSignIn(1); }
+    if (activeTab === "Account & Connection") setLocalSignIn((value) => value + 1);
+    else { onTab("Account & Connection"); setLocalSignIn(1); }
   };
   const moveTab = (next: ProviderTab) => {
     onTab(next);
@@ -131,15 +136,16 @@ export function ProviderPage(props: ProviderPageProps) {
     subtitle = [runtimeKind, version ?? "version unknown", record && record.host !== "local" ? record.host : localServiceOn].join(" · ");
   }
 
-  const headerActions: ReactNode[] = [];
+  const headerActions: ReactNode[] = [
+    <a key="usage" className="native-btn native-btn-ghost native-btn-sm pw-usage-link" href={routeHref({ name: "usage" })}>
+      View usage &amp; limits →
+    </a>,
+  ];
   if (acts.includes("locate_executable")) {
     headerActions.push(<NativeButton key="locate" size="sm" onClick={() => setDialog("locate")}>Locate executable</NativeButton>);
   }
-  if (!limited && canModels && (tab === "Runtime" || tab === "Models")) {
+  if (!limited && canModels && (activeTab === "Models" || activeTab === "Advanced")) {
     headerActions.push(<NativeButton key="refresh" size="sm" busy={modelLoading} onClick={() => void refreshModels()}>Refresh models</NativeButton>);
-  }
-  if (tab === "Usage") {
-    headerActions.push(<NativeButton key="refresh-usage" size="sm" busy={usage.refreshing} onClick={usage.refresh}>Refresh usage</NativeButton>);
   }
   headerActions.push(<NativeButton key="recheck" size="sm" busy={checking} onClick={() => void recheck()}>Recheck</NativeButton>);
   if (acts.includes("sign_in")) {
@@ -147,7 +153,13 @@ export function ProviderPage(props: ProviderPageProps) {
   }
 
   return (
-    <div className="pw-provider">
+    <div className="pw-provider" data-provider-detail={engine.id}>
+      <div className="pw-back-bar">
+        <button type="button" className="pw-back-btn" onClick={onBack}>
+          <ArrowLeft size={14} strokeWidth={1.75} aria-hidden />
+          <span>All providers</span>
+        </button>
+      </div>
       <h2 ref={headingRef} tabIndex={-1} className="pw-title">{title}</h2>
       <div className="pw-head">
         <Mark engine={engine} />
@@ -157,18 +169,19 @@ export function ProviderPage(props: ProviderPageProps) {
         <span className="pw-head-actions">{headerActions}</span>
       </div>
       {family !== "claude" ? <EngineHostBanner engineId={family} /> : null}
-      <div className="pw-tabs" role="tablist" aria-label="Provider settings">
+      <div className="pw-tabs" role="tablist" aria-label="Provider settings" data-provider-tabs={tabs.length}>
         {tabs.map((name, index) => {
-          const selected = name === tab;
+          const selected = name === activeTab;
+          const slug = TAB_SLUGS[name];
           return (
             <button
               key={name}
               ref={(element) => { tabRefs.current[name] = element; }}
               type="button"
               role="tab"
-              id={`pw-tab-${name}`}
+              id={`pw-tab-${slug}`}
               aria-selected={selected}
-              aria-controls={`pw-panel-${name}`}
+              aria-controls={`pw-panel-${slug}`}
               tabIndex={selected ? 0 : -1}
               onClick={() => selectTab(name)}
               onKeyDown={(event) => onTabKeys(event, index)}
@@ -178,32 +191,8 @@ export function ProviderPage(props: ProviderPageProps) {
           );
         })}
       </div>
-      <div className="pw-panel" role="tabpanel" id={`pw-panel-${tab}`} aria-labelledby={`pw-tab-${tab}`}>
-        {tab === "Runtime" ? (
-          <ExecutableNotice engine={engine} view={executable.data} loading={executable.status === "loading"} error={executable.error?.message ?? null} onLocate={() => setDialog("locate")} />
-        ) : null}
-        {tab === "Runtime" ? (
-          <RuntimeArea
-            engine={engine}
-            record={record}
-            models={models}
-            matrix={entry}
-            checking={checking}
-            error={readinessError}
-            offline={offline}
-            limited={limited}
-            status={status}
-            onRecheck={() => void recheck()}
-            onRefreshModels={() => void refreshModels()}
-            onSignIn={signIn}
-            onLocate={() => setDialog("locate")}
-            onAddProvider={onAddProvider}
-          />
-        ) : null}
-        {tab === "Runtime" ? (
-          <RuntimeExtras engine={engine} store={store} onRecheck={() => void recheck()} onRemoved={onGone} />
-        ) : null}
-        {tab === "Connections" ? (
+      <div className="pw-panel" role="tabpanel" id={`pw-panel-${activeSlug}`} aria-labelledby={`pw-tab-${activeSlug}`}>
+        {activeTab === "Account & Connection" ? (
           <ConnectionsArea
             engine={engine}
             engines={engines}
@@ -218,33 +207,55 @@ export function ProviderPage(props: ProviderPageProps) {
             onAddProvider={onAddProvider}
           />
         ) : null}
-        {tab === "Models" ? (
+        {activeTab === "Models" ? (
           <ModelsArea
             engine={engine}
             engines={engines}
             instances={instances}
             matrix={entry}
-            onOpenConnections={() => onTab("Connections")}
-            onOpenBehavior={() => onTab("Behavior")}
+            onOpenConnections={() => onTab("Account & Connection")}
+            onOpenBehavior={() => onTab("Advanced")}
           />
         ) : null}
-        {tab === "Behavior" ? (
-          <BehaviorArea
-            engine={engine}
-            engines={engines}
-            instances={instances}
-            matrix={entry}
-            record={record}
-            onOpenModels={() => onTab("Models")}
-            onRefreshModels={(accountId) => void refreshModels(accountId)}
-            onOpenConfig={() => onTab("Config")}
-          />
-        ) : null}
-        {tab === "Config" ? (
-          <ConfigArea engine={engine} engines={engines} matrix={entry} />
-        ) : null}
-        {tab === "Usage" ? (
-          <UsageArea engine={engine} matrix={entry} record={record} usage={usage} />
+        {activeTab === "Advanced" ? (
+          <div className="pw-advanced">
+            <ExecutableNotice engine={engine} view={executable.data} loading={executable.status === "loading"} error={executable.error?.message ?? null} onLocate={() => setDialog("locate")} />
+            <RuntimeArea
+              engine={engine}
+              record={record}
+              models={models}
+              matrix={entry}
+              checking={checking}
+              error={readinessError}
+              offline={offline}
+              limited={limited}
+              status={status}
+              onRecheck={() => void recheck()}
+              onRefreshModels={() => void refreshModels()}
+              onSignIn={signIn}
+              onLocate={() => setDialog("locate")}
+              onAddProvider={onAddProvider}
+            />
+            <RuntimeExtras engine={engine} store={store} onRecheck={() => void recheck()} onRemoved={onGone} />
+            {!limited ? (
+              <>
+                <section className="pw-advanced-section" aria-label="Account default behavior">
+                  <BehaviorArea
+                    engine={engine}
+                    engines={engines}
+                    instances={instances}
+                    matrix={entry}
+                    record={record}
+                    onOpenModels={() => onTab("Models")}
+                    onRefreshModels={(accountId) => void refreshModels(accountId)}
+                  />
+                </section>
+                <section className="pw-advanced-section" aria-label="Profile configuration">
+                  <ConfigArea engine={engine} engines={engines} matrix={entry} />
+                </section>
+              </>
+            ) : null}
+          </div>
         ) : null}
       </div>
       {dialog === "locate" ? (

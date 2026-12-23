@@ -115,16 +115,14 @@ export function SlimSidebar({ route }: { route: Route }) {
       <div className="sidebar-rail-bots">
         {recent.map((thread) => {
           const bots = byThread.get(thread.id) ?? [];
-          const primary = bots.find((bot) => bot.state === "working" || bot.state === "waiting" || bot.state === "failed") ?? bots[0];
-          const role = primary?.role ?? "chief_of_staff";
-          const faceStyle = primary?.faceStyle ?? resolveConfiguredFaceStyle(globalProfile, projectProfiles[thread.project_id], role, primary?.id);
-          const state = primary?.state ?? deriveChiefState(thread, bots);
+          const faceStyle = resolveConfiguredFaceStyle(globalProfile, projectProfiles[thread.project_id], "chief_of_staff");
+          const state = deriveChiefState(thread, bots);
           return (
             <a key={thread.id} className="sidebar-rail-face" href={routeHref({ name: "thread", id: thread.id })}
               aria-label={thread.title}
-              title={primary ? `${primary.name} · ${primary.statusLabel}` : thread.title}
+              title={thread.title}
               aria-current={thread.id === activeId ? "page" : undefined}>
-              <BotFace role={role} faceStyle={faceStyle} state={state} size={28} halo={false} color={primary?.color} />
+              <BotFace role="chief_of_staff" faceStyle={faceStyle} state={state} size={28} halo={false} />
             </a>
           );
         })}

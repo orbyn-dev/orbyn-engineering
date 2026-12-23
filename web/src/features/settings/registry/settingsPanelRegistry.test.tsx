@@ -14,23 +14,18 @@ import {
 const ALL_SECTIONS: readonly SettingsSection[] = [
   "general",
   "account",
-  "connections",
   "appearance",
   "chat",
   "diffs",
   "keybindings",
   "providers",
-  "tools",
   "threads",
-  "tasks",
   "projects",
   "source-control",
   "worktrees",
-  "browser",
   "crew",
   "secrets",
   "maintenance",
-  "labs",
   "about",
 ];
 
@@ -53,7 +48,7 @@ describe("settingsPanelRegistry", () => {
     vi.restoreAllMocks();
   });
 
-  it("keeps one compiled table for all 21 sections", () => {
+  it("keeps one compiled table for all 15 sections", () => {
     expect(SETTINGS_PANELS).toHaveLength(ALL_SECTIONS.length);
     expect(SETTINGS_PANELS.map((entry) => entry.id).sort()).toEqual([...ALL_SECTIONS].sort());
     for (const section of ALL_SECTIONS) {

@@ -503,11 +503,7 @@ it("s-x-maint-updates: App updates reads Version with Check for updates, then th
   // The nightly track is dimmed and unavailable: clicking it changes nothing.
   expect(within(tracks).getByRole("radio", { name: /Nightly/ })).toHaveAttribute("aria-disabled", "true");
   expect(screen.queryByText("This build has no update channel.")).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Semantic Code (sem)" }));
-  const semGroup = screen.getByRole("heading", { name: "Semantic Code" }).closest("section");
-  const updatesGroup = screen.getByRole("heading", { name: "App updates" }).closest("section");
-  expect(semGroup).not.toBeNull();
-  expect(semGroup).not.toBe(updatesGroup);
+  expect(screen.queryByRole("button", { name: "Semantic Code (sem)" })).toBeNull();
 });
 
 it("s-x-maint-updates-states: each state of the update row says its own words, with the Update track below it every time", async () => {

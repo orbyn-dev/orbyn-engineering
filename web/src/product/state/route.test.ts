@@ -44,7 +44,6 @@ describe("routes", () => {
     { name: "settings", section: "worktrees", selection: { kind: "project_group", group_key: "group:/one?x" } },
     { name: "settings", section: "threads", selection: { kind: "checkout", group_key: "group:/one", project_id: "id/2" } },
     { name: "archive" },
-    { name: "settings", section: "tasks" },
     { name: "settings", section: "crew", crewPage: "areas" },
     { name: "settings", section: "crew", crewPage: "areas", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "capacity" },
@@ -266,14 +265,19 @@ describe("routes", () => {
     expect(window.location.hash).toBe("#/settings/threads");
   });
 
-  it("moves archived chats and selected schedules out of preferences while retaining defaults", () => {
+  it("redirects retired Settings sections (connections, tools, labs, tasks, browser, archive) cleanly without 404", () => {
+    expect(parseRoute("#/settings/connections")).toEqual({ name: "settings", section: "maintenance" });
+    expect(parseRoute("#/settings/tools")).toEqual({ name: "plugins", plugin: "mcp" });
+    expect(parseRoute("#/settings/tools/streaming-voice")).toEqual({ name: "plugins", plugin: "streaming_voice" });
+    expect(parseRoute("#/settings/tools/computer-use")).toEqual({ name: "plugins", plugin: "computer_use" });
+    expect(parseRoute("#/settings/browser")).toEqual({ name: "plugins", plugin: "browser" });
+    expect(parseRoute("#/settings/labs")).toEqual({ name: "plugins", plugin: "labs" });
+    expect(parseRoute("#/settings/labs/multiline-rows")).toEqual({ name: "settings", section: "appearance", row: "wrap-titles" });
+    expect(parseRoute("#/settings/labs/context-window-indicator")).toEqual({ name: "settings", section: "chat", row: "context-window-indicator" });
+    expect(parseRoute("#/settings/tasks")).toEqual({ name: "tasks" });
     expect(parseRoute("#/settings/tasks?task=")).toEqual({ name: "tasks", task: "" });
     expect(parseRoute("#/settings/tasks?task=a%2Fb&edit=1")).toEqual({ name: "tasks", task: "a/b", edit: true });
-    expect(routeHref({ name: "settings", section: "tasks", task: "task-2", edit: true })).toBe("#/tasks?task=task-2&edit=1");
-    expect(parseRoute("#/settings/tasks/notify-runs?project=g")).toEqual({
-      name: "settings", section: "tasks", row: "notify-runs", selection: { kind: "project_group", group_key: "g" },
-    });
-    expect(parseRoute("#/settings/labs/multiline-rows")).toEqual({ name: "settings", section: "appearance", row: "wrap-titles" });
+    expect(parseRoute("#/settings/tasks/notify-runs?project=g")).toEqual({ name: "tasks" });
     expect(parseRoute("#/settings/archive")).toEqual({ name: "archive" });
   });
 

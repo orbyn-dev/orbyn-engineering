@@ -1,4 +1,4 @@
-/** Settings → Providers → Behavior: live requested/sent/confirmed readback, account-default writes, role defaults and provider-specific controls (frames provider-behavior, provider-behavior-variant, provider-antigravity-behavior, provider-claude, provider-pi). */
+/** Settings → Providers → Advanced (behavior): live requested/sent/confirmed readback, account-default writes and provider-specific controls. */
 import { useEffect, useRef, useState } from "react";
 import type { EngineStatus } from "../../../../../api/types";
 import type { ProviderBehaviorView } from "../../../../../generated/ProviderBehaviorView";
@@ -6,14 +6,11 @@ import type { SetProviderBehavior } from "../../../../../generated/SetProviderBe
 import { useAsync } from "../../../../../lib/useAsync";
 import { effortOption, useEngineModels } from "../../../../../product/state/modelStore";
 import { useEngineCapabilities } from "../../../../../product/engines/readiness";
-import { useWorkspace } from "../../../../../product/state/workspace";
 import { NativeButton } from "../../../../../ui/native";
 import { ApiFailure, api } from "../../../api";
 import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { authText, familyOf, formatProbeTime, relativeFrom, useInstanceSecretKeys, type MatrixEntry, type ReadinessRecord } from "../providerWorkspaceData";
 import { useDraftValue } from "../state/providerDrafts";
-import { NativePolicySection } from "./providerNativePolicy";
-import { RoleDefaults } from "./providerRoleDefaults";
 import {
   buildRows, labelOf, offeredLabels, optionsForModel, otherRowsOf, reasoningRowOf,
 } from "./providerBehaviorModel";
@@ -26,14 +23,11 @@ export interface BehaviorAreaProps {
   record: ReadinessRecord | null;
   onOpenModels(): void;
   onRefreshModels(accountId: string): void;
-  onOpenConfig(): void;
 }
 
 type ProviderInstanceRecord = { id: string; name?: string; server_url?: string; base_url?: string; endpoint_origin?: string };
 
 interface BehaviorDraft { modelChoice: string; effortChoice: string; optionChoices: Record<string, string> }
-
-const NO_PROJECTS: readonly { id: string; name: string }[] = [];
 
 const LAYER_LABEL: Record<string, string> = {
   turn_override: "Turn override",
@@ -43,12 +37,12 @@ const LAYER_LABEL: Record<string, string> = {
   harness_default: "Harness default",
 };
 
-export function BehaviorArea({ engine, engines, instances, matrix, record, onOpenModels, onRefreshModels, onOpenConfig }: BehaviorAreaProps) {
+export function BehaviorArea({ engine, engines, instances, matrix, record, onOpenModels, onRefreshModels }: BehaviorAreaProps) {
   const family = familyOf(engine);
   const instanceEngines = engines.filter((entry) => entry.instance_of === family);
   const showBase = instanceEngines.length === 0 || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
   const accounts = [...(showBase ? [engine] : []), ...instanceEngines];
-  // The chosen account, project, layer preview and unsent editor/role drafts survive Recheck, Recheck all, model refresh,
+  // The chosen account and unsent editor drafts survive Recheck, Recheck all, model refresh,
   // window refocus and tab or page switches inside Settings → Providers.
   const [storedAccount, setSelectedId] = useDraftValue<string>(`behavior-account:${engine.id}`, accounts[0]?.id ?? engine.id);
   const selectedId = accounts.some((entry) => entry.id === storedAccount) ? storedAccount : accounts[0]?.id ?? engine.id;
@@ -56,17 +50,10 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const instance = instances.find((entry) => entry.id === account.id) ?? null;
   const accountName = instance?.name ?? account.name;
   const models = useEngineModels(account.id);
-  const baseModels = useEngineModels(engine.id);
   const { entry: accountEntry } = useEngineCapabilities(account.id);
   const effectiveMatrix = accountEntry ?? matrix;
   const keys = useInstanceSecretKeys(instance?.id ?? null);
   const list = models?.models ?? [];
-  const workspaceProjects = useWorkspace((state) => state.projects.data);
-  const projects = workspaceProjects ?? NO_PROJECTS;
-  const [storedProject, setProjectId] = useDraftValue<string>(`behavior-project:${engine.id}`, "");
-  const projectId = storedProject !== "" && projects.some((project) => project.id === storedProject) ? storedProject : "";
-  const [roleFocus, setRoleFocus] = useDraftValue<string>(`behavior-role:${engine.id}`, "");
-  useEffect(() => { if (projectId === "" && projects.length > 0) setProjectId(projects[0]!.id); }, [projects, projectId, setProjectId]);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -84,11 +71,9 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
 
   const query = {
     ...(account.id !== engine.id ? { account: account.id } : {}),
-    ...(projectId ? { project_id: projectId } : {}),
-    ...(roleFocus ? { role: roleFocus } : {}),
   };
   const behavior = useAsync<ProviderBehaviorView>(
-    `provider-behavior:${engine.id}:${account.id}:${projectId}:${roleFocus}`,
+    `provider-behavior:${engine.id}:${account.id}`,
     (signal) => api.providerBehavior(engine.id, query, signal),
     { fresh: true },
   );
@@ -109,9 +94,6 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const savedMissingTitle = firstBad ? (firstBad.option === "model" ? `Saved model ${badLabel} isn’t in the model list` : `Saved choice ${badLabel} isn’t offered for ${modelLabel}`) : "";
   const isVariant = effectiveMatrix?.reasoning.kind === "named_variant";
   const missing = effectiveMatrix?.missing ?? [];
-  // The role table marks the applied role when the behavior view reports its saved selection as unavailable.
-  const projectRoleLayer = view?.layers.find((layer) => layer.layer === "project_role");
-  const replacementRole = projectRoleLayer?.applied && unavailable.length > 0 ? roleFocus || null : null;
   const roleCaps = record?.role_capabilities ?? null;
   const roleFit = roleCaps ? (roleCaps.follow_up && roleCaps.steer && roleCaps.stop && roleCaps.resume && roleCaps.skills ? "Chat · Chief · Crew roles" : "Chat only") : "Unknown";
   const offers = reasonRowOffers();
@@ -148,9 +130,9 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
     setOptionChoices(next);
     // Re-seed only when there is no unsent draft and the saved default or the layer changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view?.generation, view?.selection.model, view?.selection.effort?.id, selectedId, roleFocus, storedDraft]);
+  }, [view?.generation, view?.selection.model, view?.selection.effort?.id, selectedId, storedDraft]);
 
-  useEffect(() => { setError(null); setNotice(null); }, [selectedId, roleFocus, projectId]);
+  useEffect(() => { setError(null); setNotice(null); }, [selectedId]);
 
   const reloadView = async (): Promise<void> => {
     try {
@@ -308,27 +290,6 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
           </div>
           {error ? <Callout title="Account default wasn’t saved" tone="alert" role="alert"><p>{error}</p></Callout> : null}
           {notice ? <Callout title="Account default updated" tone="ok"><p>{notice}</p></Callout> : null}
-
-          <RoleDefaults
-            family={family}
-            engineId={engine.id}
-            providerLabel={engine.name}
-            models={baseModels}
-            projects={projects}
-            projectId={projectId}
-            onProjectChange={setProjectId}
-            roleFocus={roleFocus}
-            onRoleFocus={setRoleFocus}
-            replacementRole={replacementRole}
-            onChanged={() => { void reloadView(); }}
-          />
-
-          <NativePolicySection
-            policy={view.native_policy ?? null}
-            accountName={view.account ? accountName : undefined}
-            provider={family}
-            onOpenConfig={onOpenConfig}
-          />
 
           <details className="pw-disclosure">
             <summary>Resolution details</summary>
