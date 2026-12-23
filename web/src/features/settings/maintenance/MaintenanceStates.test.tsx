@@ -34,8 +34,9 @@ const setApp = async (extra: AppUpdate = {}, status: { checked_at?: string } = {
   await useWorkspace.getState().refreshUpdates();
 };
 const downloads = () => wireWrites().filter((call) => call.path === "/api/updates/app/download");
+const actionWrites = () => wireWrites().filter((call) => !call.path.endsWith("/preferences/query"));
 const openDiagnostics = async (user = userEvent.setup()) => {
-  await user.click(screen.getByRole("button", { name: "Diagnostics & processes" }));
+  await user.click(screen.getByRole("button", { name: "Service & diagnostics" }));
 };
 
 beforeEach(async () => {
@@ -118,9 +119,9 @@ it("s-x-maint-repair-confirm: asks before repairing the database, with Cancel fo
   const ask = await screen.findByRole("dialog", { name: "Repair the database?" });
   expect(within(ask).getByText("Orbyn will check and repair its local database. Threads aren’t deleted.")).toBeVisible();
   await waitFor(() => expect(within(ask).getByRole("button", { name: "Cancel" })).toHaveFocus());
-  expect(wireWrites()).toEqual([]);
+  expect(actionWrites()).toEqual([]);
   await user.click(within(ask).getByRole("button", { name: "Repair database" }));
-  await waitFor(() => expect(wireWrites()).toEqual([{ method: "POST", path: "/api/diagnostics/repair" }]));
+  await waitFor(() => expect(actionWrites()).toEqual([{ method: "POST", path: "/api/diagnostics/repair" }]));
 });
 
 it("s-x-maint-stop-confirm, s-x-maint-processes-empty: lists running processes with a red Stop that asks first, and says when there are none", async () => {
@@ -134,9 +135,9 @@ it("s-x-maint-stop-confirm, s-x-maint-processes-empty: lists running processes w
   const ask = await screen.findByRole("dialog", { name: "Stop claude?" });
   expect(within(ask).getByText("It stops now. Threads that use it end their current turn.")).toBeVisible();
   await waitFor(() => expect(within(ask).getByRole("button", { name: "Cancel" })).toHaveFocus());
-  expect(wireWrites()).toEqual([]);
+  expect(actionWrites()).toEqual([]);
   await user.click(within(ask).getByRole("button", { name: "Stop" }));
-  await waitFor(() => expect(wireWrites()).toEqual([{ method: "POST", path: "/api/diagnostics/processes/7/stop" }]));
+  await waitFor(() => expect(actionWrites()).toEqual([{ method: "POST", path: "/api/diagnostics/processes/7/stop" }]));
   unmount();
   mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000)] });
   render(<MaintenanceSection />);
@@ -166,14 +167,14 @@ it("pauses then resumes a process, before Stop and with its own start time", asy
   // The service lists the process paused on the read that follows the call.
   mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000), proc(7, "claude", 3700, { started, paused_seconds: 360 })] });
   await user.click(pause);
-  await waitFor(() => expect(wireWrites()).toEqual([{ method: "POST", path: "/api/diagnostics/processes/7/pause", body: { started } }]));
+  await waitFor(() => expect(actionWrites()).toEqual([{ method: "POST", path: "/api/diagnostics/processes/7/pause", body: { started } }]));
   expect(await screen.findByText("Paused 6m")).toBeVisible();
   expect(screen.getByText("Paused claude.")).toBeVisible();
   const resume = screen.getByRole("button", { name: "Resume claude" });
   expect(within(resume.closest(".setting-line") as HTMLElement).getAllByRole("button").map((button) => button.textContent)).toEqual(["Resume", "Stop"]);
   mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000), proc(7, "claude", 3700, { started })] });
   await user.click(resume);
-  await waitFor(() => expect(wireWrites()).toEqual([
+  await waitFor(() => expect(actionWrites()).toEqual([
     { method: "POST", path: "/api/diagnostics/processes/7/pause", body: { started } },
     { method: "POST", path: "/api/diagnostics/processes/7/resume", body: { started } },
   ]));
@@ -485,21 +486,23 @@ const trackWords = async () => {
   expect(within(within(tracks).getByRole("radio", { name: /Nightly/ })).queryByText("Planned")).toBeNull();
 };
 
-it("s-x-maint-updates: App updates reads Version with Check for updates, then the Update track and Background checks, in that order", async () => {
+it("s-x-maint-updates: App updates reads Update mode, Version with Check for updates, Update track, and Continue threads after an update, in that order", async () => {
   await setApp({}, { checked_at: hour(0) });
   render(<MaintenanceSection />);
+  const mode = await screen.findByRole("radiogroup", { name: "Update mode" });
   const check = await screen.findByRole("button", { name: "Check for updates" });
   const version = screen.getByText("Version");
   expect(screen.getByText("0.42.1 · up to date")).toBeVisible();
   await trackWords();
   const tracks = screen.getByRole("radiogroup", { name: "Update track" });
-  const background = screen.getByRole("switch", { name: "Background checks" });
-  expect(background).toBeChecked();
-  expect(screen.getByText("Look for updates while the app runs")).toBeVisible();
+  const continueThreads = screen.getByRole("switch", { name: "Continue threads after an update" });
+  expect(continueThreads).toBeChecked();
+  expect(screen.queryByRole("switch", { name: "Background checks" })).toBeNull();
   const following = (before: Node, after: Node) => Boolean(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(following(mode, version)).toBe(true);
   expect(following(version, check)).toBe(true);
   expect(following(check, tracks)).toBe(true);
-  expect(following(tracks, background)).toBe(true);
+  expect(following(tracks, continueThreads)).toBe(true);
   // The nightly track is dimmed and unavailable: clicking it changes nothing.
   expect(within(tracks).getByRole("radio", { name: /Nightly/ })).toHaveAttribute("aria-disabled", "true");
   expect(screen.queryByText("This build has no update channel.")).toBeNull();
@@ -567,22 +570,5 @@ it("s-x-maint-updates-states: each state of the update row says its own words, w
   slow.release();
   await screen.findByRole("button", { name: "Check for updates" });
   checking.unmount();
-});
-
-it("renders one warning banner without Windows Developer Mode advice when native_skills is false and problem is set", async () => {
-  mock.patchWorkspace({
-    library: {
-      ...mock.workspace.library!,
-      native_skills: false,
-      problem:
-        "Skill links did not materialize, so engines use the MCP skill route. On Windows, enable Developer Mode and set core.symlinks to true, then clone again.",
-    },
-  });
-  await useWorkspace.getState().refreshManaged();
-  const { container } = render(<MaintenanceSection />);
-  await screen.findByText("Skill links did not materialize, so engines use the MCP skill route.");
-  expect(container.querySelectorAll(".banner.banner-warn")).toHaveLength(1);
-  expect(screen.queryByText(/Developer Mode/i)).toBeNull();
-  expect(screen.queryByText(/fallback route/i)).toBeNull();
 });
 

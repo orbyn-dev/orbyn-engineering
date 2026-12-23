@@ -305,7 +305,7 @@ test("every settings section loads from the real service", async ({ page }) => {
   const nav = page.getByRole("navigation", { name: "Settings sections" });
   for (const [group, sections] of [
     ["Preferences", ["Keybindings"]],
-    ["Privacy & System", ["Maintenance", "About"]],
+    ["Privacy & System", ["System & About"]],
     ["Workspace & AI", ["Git & Pull Requests", "Chat & Threads"]],
   ] as const) {
     const pages = nav.getByRole("group", { name: group, exact: true });

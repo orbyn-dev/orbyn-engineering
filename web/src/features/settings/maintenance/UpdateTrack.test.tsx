@@ -228,9 +228,8 @@ describe("update-tracks-switch", () => {
     expect(stable).toBeChecked();
     expect(trackWrites()).toEqual([]);
 
-    const background = screen.getByRole("switch", { name: "Background checks" });
-    expect(background).toBeChecked();
-    expect(background).toBeDisabled();
+    const mode = screen.getByRole("radiogroup", { name: "Update mode" });
+    for (const radio of within(mode).getAllByRole("radio")) expect(radio).toBeDisabled();
     expect(screen.queryByText(/with no update channel no check runs/)).toBeNull();
     expect(auditA11y(container)).toEqual([]);
   });
@@ -283,9 +282,8 @@ it("s-x-maint-updates-unavailable: packaged no-channel builds (R32 unconfigured 
     expect(within(group).queryByRole("button", { name: "Back to Stable" })).toBeNull();
     expect(within(group).queryByText(/Stable will be installed/)).toBeNull();
 
-    const background = screen.getByRole("switch", { name: "Background checks" });
-    expect(background).toBeChecked();
-    expect(background).toBeDisabled();
+    const mode = screen.getByRole("radiogroup", { name: "Update mode" });
+    for (const radio of within(mode).getAllByRole("radio")) expect(radio).toBeDisabled();
     expect(screen.queryByText(/with no update channel no check runs/)).toBeNull();
     view.unmount();
   }
@@ -311,6 +309,7 @@ it("s-x-maint-updates-unavailable: stale release/phase/error fields never overri
   const tracks = within(group).getByRole("radiogroup", { name: "Update track" });
   expect(within(tracks).getByRole("radio", { name: /^Stable/ })).toHaveAttribute("aria-disabled", "true");
   expect(within(tracks).getByRole("radio", { name: /Nightly/ })).toHaveAttribute("aria-disabled", "true");
-  expect(screen.getByRole("switch", { name: "Background checks" })).toBeDisabled();
+  const mode = screen.getByRole("radiogroup", { name: "Update mode" });
+  for (const radio of within(mode).getAllByRole("radio")) expect(radio).toBeDisabled();
 });
 });

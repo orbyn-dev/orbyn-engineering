@@ -38,8 +38,7 @@ describe("the Account category in Settings", () => {
     expect(within(group).getAllByRole("link").map((link) => link.textContent)).toEqual([
       "Privacy & Redaction",
       "Account & Sync",
-      "Maintenance",
-      "About",
+      "System & About",
     ]);
   });
 });

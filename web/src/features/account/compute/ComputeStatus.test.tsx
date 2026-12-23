@@ -7,6 +7,7 @@ import { installMockFetch } from "../../../test-support";
 import { accountApi } from "../api";
 import { announceAccountChange } from "../changes";
 import { SignedInPage } from "../SignedInPage";
+import { AccountComputeStatus } from "./ComputeStatus";
 
 const snapshot: AccountCompute = {
   active_nodes: 3, total_nodes: 17, ready_nodes: 4, queued_jobs: 7, running_shards: 18, paused: false,
@@ -38,15 +39,17 @@ afterEach(() => {
 
 it("reads only on demand, hides backend errors and clears results when the session changes", async () => {
   const view = await account();
-  const read = vi.mocked(fetch).mockClear()
-    .mockResolvedValueOnce(Response.json({ message: "private details" }, { status: 503 }))
-    .mockResolvedValueOnce(Response.json(snapshot));
+  let current: AccountView = view;
+  vi.spyOn(accountApi, "view").mockImplementation(async () => current);
+  const read = vi.spyOn(accountApi, "compute")
+    .mockRejectedValueOnce(new Error("private details"))
+    .mockResolvedValueOnce(snapshot);
   const user = userEvent.setup();
-  const { rerender } = render(page(view));
-  const check = screen.getByRole("button", { name: "Check status" });
+  render(<AccountComputeStatus />);
+  const check = await screen.findByRole("button", { name: "Check status" });
   expect(read).not.toHaveBeenCalled();
   await user.click(check);
-  expect(read).toHaveBeenCalledWith("/api/account/compute", expect.objectContaining({ method: "GET" }));
+  expect(read).toHaveBeenCalledTimes(1);
   expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t check Compute status. Try again.");
   expect(screen.queryByText(/private details/)).toBeNull();
   await user.click(check);
@@ -56,18 +59,19 @@ it("reads only on demand, hides backend errors and clears results when the sessi
   expect(screen.queryByText("17")).toBeNull();
   expect(screen.queryByText("18")).toBeNull();
   expect(screen.queryByText(/fanout/)).toBeNull();
-  rerender(page({ ...view, session: { email: "other@example.com", device_name: "This computer" } }));
-  expect(screen.queryByText("Active nodes")).toBeNull();
+  current = { ...view, session: { email: "other@example.com", device_name: "This computer" } };
+  act(announceAccountChange);
+  await waitFor(() => expect(screen.queryByText("Active nodes")).toBeNull());
   expect(read).toHaveBeenCalledTimes(2);
 });
 
 it("cancels an outstanding check on sign-out and ignores its late response", async () => {
-  const view = await account();
+  await account();
   let resolve!: (value: AccountCompute) => void;
   const pending = new Promise<AccountCompute>((done) => { resolve = done; });
   const read = vi.spyOn(accountApi, "compute").mockReturnValue(pending);
-  render(page(view));
-  const check = screen.getByRole("button", { name: "Check status" });
+  render(<AccountComputeStatus />);
+  const check = await screen.findByRole("button", { name: "Check status" });
   await userEvent.click(check);
   await waitFor(() => expect(check).toBeDisabled());
   act(announceAccountChange);
@@ -77,19 +81,22 @@ it("cancels an outstanding check on sign-out and ignores its late response", asy
   await waitFor(() => expect(check).toBeEnabled());
 });
 
-it("withholds Compute from stale, unsigned, unverified and remote views", async () => {
+it("withholds Compute from Account SignedInPage and from stale, unsigned, unverified and remote views", async () => {
   const view = await account();
-  const { rerender } = render(page(view, true));
+  render(page(view)).unmount();
   expect(screen.queryByText("Compute")).toBeNull();
-  rerender(page({ ...view, session: undefined }));
-  expect(screen.queryByText("Compute")).toBeNull();
-  rerender(page({ ...view, available: false }));
-  expect(screen.queryByText("Compute")).toBeNull();
-  rerender(page({ ...view, approval: { state: "waiting", expires_in_secs: 30 } }));
-  expect(screen.queryByText("Compute")).toBeNull();
-  rerender(page({ ...view, needs_second_factor: true }));
-  expect(screen.queryByText("Compute")).toBeNull();
-  vi.stubGlobal("location", new URL("https://remote.example.com"));
-  rerender(page(view));
-  expect(screen.queryByText("Compute")).toBeNull();
+  for (const stub of [
+    () => vi.spyOn(accountApi, "view").mockRejectedValueOnce(new Error("offline")),
+    () => vi.spyOn(accountApi, "view").mockResolvedValueOnce({ ...view, session: undefined }),
+    () => vi.spyOn(accountApi, "view").mockResolvedValueOnce({ ...view, available: false }),
+    () => vi.spyOn(accountApi, "view").mockResolvedValueOnce({ ...view, approval: { state: "waiting", expires_in_secs: 30 } }),
+    () => vi.spyOn(accountApi, "view").mockResolvedValueOnce({ ...view, needs_second_factor: true }),
+    () => { vi.spyOn(accountApi, "view").mockResolvedValueOnce(view); vi.stubGlobal("location", new URL("https://remote.example.com")); },
+  ]) {
+    stub();
+    const mounted = render(<AccountComputeStatus />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.queryByText("Compute")).toBeNull();
+    mounted.unmount();
+  }
 });
