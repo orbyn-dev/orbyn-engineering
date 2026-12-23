@@ -350,7 +350,7 @@ async fn put_settings(
             "Settings must be a JSON object.",
         ));
     };
-    for required in ["auto_settle", "snooze_presets"] {
+    for required in ["auto_settle", "snooze_presets", "title_instructions"] {
         if !object.contains_key(required) {
             return Err(ApiFailure::new(
                 StatusCode::BAD_REQUEST,
@@ -359,13 +359,21 @@ async fn put_settings(
             ));
         }
     }
-    let settings: ServerSettings = serde_json::from_value(raw).map_err(|error| {
-        ApiFailure::new(
-            StatusCode::BAD_REQUEST,
-            "invalid_input",
-            &format!("Invalid settings document: {error}"),
-        )
-    })?;
+    if let Some(auto_settle) = object
+        .get("auto_settle")
+        .and_then(serde_json::Value::as_object)
+    {
+        for required in ["after_days", "on_merge", "keep_pull_requests"] {
+            if !auto_settle.contains_key(required) {
+                return Err(ApiFailure::new(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_input",
+                    &format!("Missing required auto_settle field `{required}`."),
+                ));
+            }
+        }
+    }
+    let settings: ServerSettings = crate::http::deserialize_json_value(raw)?;
     state.core.save_settings(&settings, LOCAL_USER)?;
     state.core.updates.invalidate_status();
     Ok(Json(settings))

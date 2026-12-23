@@ -228,7 +228,7 @@
     "crates/orbynd/tests/service_routes/rpc_writes.rs": 729,
     "crates/orbynd/tests/service_routes/service.rs": 830,
     "crates/orbynd/tests/settings_security/scoped_preferences.rs": 868,
-    "crates/orbynd/tests/settings_security/settings.rs": 1275,
+    "crates/orbynd/tests/settings_security/settings.rs": 1186,
     "crates/orbynd/tests/settings_security/updates.rs": 879,
     "crates/orbynd/tests/settings_security/usage.rs": 836,
     "crates/orbynd/tests/settings_security/usage_accuracy.rs": 1120,
