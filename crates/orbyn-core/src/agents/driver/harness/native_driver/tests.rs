@@ -62,7 +62,7 @@ async fn descriptor_probe_models_and_tools_are_honest_readonly_beta() {
 
     let desc = driver.descriptor();
     assert_eq!(desc.id, ORBYN_HARNESS_ENGINE_ID);
-    assert_eq!(desc.name, "Orbyn Harness (Read-only Beta)");
+    assert_eq!(desc.name, "Orbyn Harness (Read-only)");
     assert_eq!(desc.tier, EngineTier::Native);
     assert!(desc.capabilities.streaming);
     assert!(!desc.capabilities.mcp);
@@ -79,7 +79,7 @@ async fn descriptor_probe_models_and_tools_are_honest_readonly_beta() {
 
     let probe = driver.probe().await;
     assert!(probe.path.is_some());
-    assert_eq!(probe.version.as_deref(), Some("read-only beta"));
+    assert_eq!(probe.version.as_deref(), Some("read-only"));
     assert_eq!(probe.auth, Some(AuthState::NotApplicable));
     assert!(probe.problem.is_none());
 
@@ -97,17 +97,18 @@ async fn descriptor_probe_models_and_tools_are_honest_readonly_beta() {
 }
 
 #[test]
-fn engine_manager_disabled_by_default_and_leaves_builtins_untouched() {
+fn engine_manager_opt_out_disables_harness_and_leaves_builtins_untouched() {
     assert!(EngineConfig::default().harness_readonly_beta.is_none());
 
     let dir = TempDir::new();
     let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
     config.engines.lookup_latest = false;
+    config.engines.harness_beta = false;
     let core = Core::open(config).expect("core opens");
 
     assert!(
         core.engines.driver(ORBYN_HARNESS_ENGINE_ID).is_err(),
-        "orbyn-harness must not be registered by default"
+        "orbyn-harness must not be registered when opted out"
     );
     assert!(core.engines.driver("claude").is_ok());
     assert!(core.engines.driver("codex").is_ok());
@@ -174,6 +175,7 @@ fn engine_manager_registers_readonly_beta_when_opted_in_without_collision() {
     let dir = TempDir::new();
     let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
     config.engines.lookup_latest = false;
+    config.engines.harness_coding_mode = false;
     config.engines.harness_readonly_beta = Some(OrbynHarnessConfig::new(
         "http://127.0.0.1:18080/v1/chat/completions",
         "beta-model",
@@ -186,7 +188,7 @@ fn engine_manager_registers_readonly_beta_when_opted_in_without_collision() {
         .expect("orbyn-harness resolves");
     let desc = resolved.descriptor();
     assert_eq!(desc.id, ORBYN_HARNESS_ENGINE_ID);
-    assert_eq!(desc.name, "Orbyn Harness (Read-only Beta)");
+    assert_eq!(desc.name, "Orbyn Harness (Read-only)");
     assert_eq!(desc.tier, EngineTier::Native);
     assert!(!resolved.supports_writing());
 
@@ -202,21 +204,28 @@ fn engine_manager_registers_readonly_beta_when_opted_in_without_collision() {
 }
 
 #[test]
-fn engine_manager_registers_harness_beta_flag_without_local_endpoint() {
-    assert!(!EngineConfig::default().harness_beta);
+fn engine_manager_registers_harness_by_default_without_local_endpoint() {
+    let defaults = EngineConfig::default();
+    assert!(defaults.harness_beta);
+    assert!(defaults.harness_coding_mode);
+    assert!(defaults.harness_crew_delegation.is_some());
+    assert!(!defaults.harness_scripted_test);
 
     let dir = TempDir::new();
     let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
     config.engines.lookup_latest = false;
-    config.engines.harness_beta = true;
-    let core = Core::open(config).expect("core opens with harness_beta");
+    let core = Core::open(config).expect("core opens with default harness");
 
     let resolved = core
         .engines
         .driver(ORBYN_HARNESS_ENGINE_ID)
-        .expect("orbyn-harness resolves under harness_beta");
-    assert_eq!(resolved.descriptor().id, ORBYN_HARNESS_ENGINE_ID);
-    assert_eq!(resolved.descriptor().tier, EngineTier::Native);
+        .expect("orbyn-harness resolves by default");
+    let desc = resolved.descriptor();
+    assert_eq!(desc.id, ORBYN_HARNESS_ENGINE_ID);
+    assert_eq!(desc.name, "Orbyn Harness");
+    assert_eq!(desc.tier, EngineTier::Native);
+    assert!(desc.capabilities.approvals);
+    assert!(desc.capabilities.managed);
 }
 
 fn local_profile_spec(

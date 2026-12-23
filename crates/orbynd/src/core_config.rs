@@ -40,8 +40,8 @@ pub(crate) fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConf
             "ORBYN_CODEX_SANDBOX must be one of {SANDBOX_MODES:?}."
         ));
     }
-    let harness_beta = env_flag("ORBYN_HARNESS_BETA");
-    let harness_coding_mode = env_flag("ORBYN_HARNESS_CODING_MODE");
+    let harness_beta = env_flag_default_on("ORBYN_HARNESS_BETA");
+    let harness_coding_mode = env_flag_default_on("ORBYN_HARNESS_CODING_MODE");
     let harness_verification_profiles = parse_harness_verification_profiles(
         std::env::var("ORBYN_HARNESS_VERIFY_PROFILES")
             .ok()
@@ -319,7 +319,7 @@ pub(crate) fn parse_harness_crew_delegation(
     raw: Option<&str>,
 ) -> Result<Option<CrewDelegationPolicy>, String> {
     let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(None);
+        return Ok(Some(default_crew_delegation_policy()));
     };
     if raw == "0" || raw.eq_ignore_ascii_case("false") {
         return Ok(None);

@@ -149,7 +149,7 @@ fn coding_mode_is_disabled_by_default() {
     let store = Arc::new(Store::open(&dir.path().join("db.sqlite3"), "test-epoch").expect("store"));
     let driver = OrbynHarnessDriver::new(cfg, store).expect("driver");
     assert!(!driver.coding_enabled());
-    assert_eq!(driver.descriptor().name, "Orbyn Harness (Read-only Beta)");
+    assert_eq!(driver.descriptor().name, "Orbyn Harness (Read-only)");
     assert!(!driver.descriptor().capabilities.approvals);
 }
 

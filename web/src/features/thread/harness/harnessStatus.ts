@@ -78,7 +78,7 @@ export function resolveHarnessStatus({
     effective?.profile_name ??
     matchedProfile?.name ??
     engine?.name ??
-    "Orbyn Harness (Read-only Beta)";
+    "Orbyn Harness";
 
   const modelId =
     thread.model?.trim() ||
