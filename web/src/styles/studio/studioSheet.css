@@ -1,0 +1,28 @@
+/* Floating main workspace sheet (Phase 1 · #4609, frames: studio-shell-workspace, studio-narrow-drawer). */
+.shell:not([data-layout="phone"]):not([data-ide-integrated="true"]):not([data-settings="true"]) > .main {
+  margin: 8px 8px 8px 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-14);
+  box-shadow: 0 4px 18px color-mix(in srgb, var(--color-shadow) 28%, transparent);
+}
+
+.shell[data-nav="hidden"]:not([data-layout="phone"]):not([data-ide-integrated="true"]):not([data-settings="true"]):not(:has(> .sidebar-slim)) > .main {
+  margin: 8px;
+}
+
+.shell:is([data-layout="phone"], [data-ide-integrated="true"], [data-settings="true"]) > .main {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+@media (max-width: 640px) {
+  .shell:not([data-layout="phone"]):not([data-ide-integrated="true"]):not([data-settings="true"]) > .main {
+    margin: 0;
+    border-top: 0;
+    border-right: 0;
+    border-bottom: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
