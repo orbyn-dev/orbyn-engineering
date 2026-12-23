@@ -4,6 +4,8 @@ import { useUi } from "../../../../product/state/ui";
 import { hiddenValues } from "../../../../product/composer/hiddenValues";
 import { StartCrewDialog, lineCountOf, useCrewFlag, type CrewBrief } from "../../../crew";
 import { addTerminalChip } from "../terminalChip";
+import { detectLoopbackServerUrls } from "../browser/localhostDetector";
+import { LocalhostPreviewPill } from "../browser/LocalhostPreviewPill";
 import { Button, IconButton } from "../../../../ui/controls";
 import { Menu, type MenuItem } from "../../../../ui/Menu";
 import { Presence } from "../../../../ui/Presence";
@@ -81,6 +83,7 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
   const keeps = !block.fullscreen && !collapsed;
   const refresh = running ? tick : 0;
   const text = reading.status === "ready" ? reading.output.text : "";
+  const loopbackUrls = useMemo(() => (text.includes("://") ? detectLoopbackServerUrls(text) : []), [text]);
   const filtered = useMemo(() => (filter === null ? null : filterBlockLines(text, filter)), [filter, text]);
   const matches = useMemo(() => (find === null ? [] : findTextMatches(text, find)), [find, text]);
   const current = matches.length === 0 ? -1 : Math.min(findAt, matches.length - 1);
@@ -329,12 +332,15 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
           <HiddenMark count={underHidden} />
         </>
       )}
-      {!collapsed && running && interrupt ? (
+      {!collapsed && running && (interrupt || loopbackUrls.length > 0) ? (
         <div className="cb-foot">
-          <Button small onClick={stop(interrupt)}>
-            <Square size={12} aria-hidden />
-            Stop
-          </Button>
+          {interrupt ? (
+            <Button small onClick={stop(interrupt)}>
+              <Square size={12} aria-hidden />
+              Stop
+            </Button>
+          ) : null}
+          <LocalhostPreviewPill threadId={terminal.threadId} urls={loopbackUrls} />
         </div>
       ) : null}
       {!collapsed && !running && !block.fullscreen && command !== null ? (
@@ -342,6 +348,7 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
           <Button small onClick={stop(() => void sendToAgent())}>
             Send to agent
           </Button>
+          <LocalhostPreviewPill threadId={terminal.threadId} urls={loopbackUrls} />
           {failed && brief ? (
             <Button small tone="quiet" onClick={stop(() => setCrewOpen(true))}>
               {brief.hasCrew ? "Ask Crew to fix" : "Start a crew with this brief"}

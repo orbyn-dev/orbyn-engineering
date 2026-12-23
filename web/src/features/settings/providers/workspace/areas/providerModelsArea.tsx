@@ -372,7 +372,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
         <Callout
           title={`Saved choice ${savedEffortLabel ?? savedEffort} isn’t offered for ${effortSource?.label ?? "this model"}`}
           tone="warn"
-          actions={<NativeButton size="sm" variant="primary" onClick={onOpenBehavior}>Review behavior</NativeButton>}
+          actions={<NativeButton size="sm" variant="primary" onClick={onOpenBehavior}>Advanced</NativeButton>}
         >
           <p>
             {savedEffortLabel ?? savedEffort} stays preserved and visible. Orbyn will not downgrade it to another level. Choose a replacement before
@@ -415,7 +415,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
       </details>
       <div className="pw-row-actions">
         <NativeButton size="sm" busy={refreshing} onClick={() => void reload(account.id)}>Refresh models</NativeButton>
-        <NativeButton size="sm" onClick={onOpenConnections}>Connection and binding</NativeButton>
+        <NativeButton size="sm" onClick={onOpenConnections}>Account &amp; Connection</NativeButton>
       </div>
     </div>
   );

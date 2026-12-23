@@ -208,7 +208,7 @@ it("s-x-projects-general: a project's Default model, Effort and options and Fall
   window.location.hash = "#/settings/projects?project=mock:p-app&checkout=p-app";
   render(<SettingsScopeProvider section="projects"><ProjectsSection /></SettingsScopeProvider>);
   expect(await screen.findByText("Default model")).toBeVisible();
-  expect(screen.getByText("Overrides General")).toBeVisible();
+  expect(screen.getByText("Default for new threads in this project.")).toBeVisible();
   expect(screen.getByText("Effort and options")).toBeVisible();
   const fallback = await screen.findByRole("button", { name: "Fallback model" });
   expect(screen.getByText("Used when the default model is unavailable")).toBeVisible();

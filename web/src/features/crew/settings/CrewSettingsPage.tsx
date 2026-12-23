@@ -3,13 +3,11 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { useModelStore } from "../../../product/state/modelStore";
 import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
-import { LinkButton } from "../../../ui/controls";
 import { NativeButton, NativeSelect, StatusPill, ToggleSwitch, type StatusPillTone } from "../../../ui/native";
 import { FaceStylePicker } from "../bot-faces";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
   isCoreRoleId,
-  isWriterBotRole,
   type CustomBotRole,
 } from "../home/botRole";
 import {
@@ -35,13 +33,14 @@ import {
   type WorktreeCleanup,
 } from "../home/crewProfileStore";
 import { DeviceNotifications } from "../notify/DeviceNotifications";
-import { CrewPagesCard } from "./CrewPagesCard";
+import { CrewAdvancedLimits } from "./CrewAdvancedLimits";
 import { CrewTemplateTable } from "./CrewTemplateTable";
 import {
   CrewAdvancedGroup,
   CrewContinuousConfirm,
   CrewExecutionPolicyCard,
   CrewGlobalPolicyNote,
+  CrewProjectsSummary,
   CrewSaveFeedback,
   CrewSegmented,
   SettingLine,
@@ -85,6 +84,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
   const [localProjectId, setLocalProjectId] = useState("");
   const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
   const [continuousConfirm, setContinuousConfirm] = useState<"policy" | "reset" | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const selectedProject = useMemo(() => projectsList.find((project) => project.id === (projectId ?? localProjectId)) ?? null, [projectsList, projectId, localProjectId]);
   const isProjectScope = selectedProject !== null;
   const projectIdsKey = useMemo(() => projectsList.map((project) => project.id).join(","), [projectsList]);
@@ -137,6 +137,11 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
       ? scopedProfile.worktreeCleanup
       : global.worktreeCleanup;
   const { policy: projectPolicy, unsupported: policyUnsupported, mode: policyMode, legacy: legacyLimits, wakeCeiling } = projectPolicyView(isProjectScope ? scopedProfile : null, activeTurnLimit);
+
+  const selectProject = (value: string) => {
+    (onProjectChange ?? setLocalProjectId)(value);
+    setContinuousConfirm(null);
+  };
 
   const patchScopedProject = (patch: Partial<ProjectCrewProfile>) => {
     if (!selectedProject || !scopedProfile) return;
@@ -271,7 +276,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
     return (
       <div className="empty">
         <p role="alert">This project is unavailable. Crew settings for other projects are unchanged.</p>
-        <NativeButton variant="secondary" size="sm" onClick={() => (onProjectChange ?? setLocalProjectId)("")}>Open All projects</NativeButton>
+        <NativeButton variant="secondary" size="sm" onClick={() => selectProject("")}>Open All projects</NativeButton>
       </div>
     );
   }
@@ -284,7 +289,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
   return (
     <div className="crew-settings">
       <header className="crew-settings-head">
-        <p className="crew-settings-subtitle">Set default team roles and behavior for new threads, or customize individual projects.</p>
+        <p className="crew-settings-subtitle">Configure team roles, execution policy, and limits globally or per project.</p>
       </header>
 
       <section className="crew-scope-bar" role="region" aria-label="Settings scope">
@@ -299,10 +304,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
               ...projectsList.map((project) => ({ value: project.id, label: project.name })),
             ]}
             value={isProjectScope ? selectedProject.id : ""}
-            onChange={(value) => {
-              (onProjectChange ?? setLocalProjectId)(value);
-              setContinuousConfirm(null);
-            }}
+            onChange={selectProject}
           />
           <StatusPill tone={scopeBadgeTone} label={scopeBadgeText} />
         </div>
@@ -326,7 +328,6 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
           }}>Retry</NativeButton>
         </div>
       )}
-      <CrewPagesCard projectId={selectedProject?.id ?? null} />
 
       {!reads.failed && <fieldset key={reads.editorKey} disabled={!reads.ready} style={{ display: "contents" }}>
       {isProjectScope && selectedProject && scopedProfile ? (
@@ -366,45 +367,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
             }
           />
         </SettingLine>
-
-        <SettingLine id="crew-auto-setup-new-projects" title="Auto-setup new projects" scope={hasProjectOverride ? "Applies to all new projects" : undefined} description="Let Chief of Staff detect installed providers and propose a team when a project isn't set up yet.">
-          <div className="crew-switch-wrap">
-            <span className="crew-switch-label">{global.autoSetupProjects ? "On" : "Off"}</span>
-            <ToggleSwitch
-              className="crew-table-toggle"
-              label="Auto-setup new projects"
-              checked={global.autoSetupProjects}
-              onChange={(checked) => setGlobal({ autoSetupProjects: checked })}
-            />
-          </div>
-        </SettingLine>
-
-        <SettingLine id="crew-bot-face-animations" title="Bot face animations" scope={hasProjectOverride ? "Applies to all projects" : undefined} description="Always respects your system Reduced Motion setting.">
-          <CrewSegmented<BotAnimMode>
-            label="Bot face animations"
-            value={global.botAnimations}
-            options={[{ value: "subtle", label: "Subtle" }, { value: "expressive", label: "Expressive" }, { value: "off", label: "Off" }]}
-            onChange={(next) => setGlobal({ botAnimations: next })}
-          />
-        </SettingLine>
-
-        <SettingLine
-          id="crew-default-bot-face-style"
-          layout="stacked"
-          title="Default bot face style"
-          scope={hasProjectOverride ? "Applies to all projects" : undefined}
-          description="Applied to new bots and default-style faces. Customize individual bots below."
-        >
-          <FaceStylePicker
-            value={global.defaultFaceStyle}
-            previewRole="chief_of_staff"
-            animated={global.botAnimations !== "off"}
-            onChange={(defaultFaceStyle) => setGlobal({ defaultFaceStyle })}
-          />
-        </SettingLine>
       </div>
-
-      <DeviceNotifications />
 
       <section id="crew-default-team-template" tabIndex={-1} className="crew-block" aria-labelledby="crew-template-heading">
         <div className="crew-block-head">
@@ -438,106 +401,19 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
         />
       </section>
 
-      <section id="crew-per-project-teams" tabIndex={-1} className="crew-block" aria-labelledby="crew-projects-heading">
-        <div className="crew-block-head">
-          <div className="crew-block-titles">
-            <h2 id="crew-projects-heading" className="crew-block-title">Per-project teams</h2>
-            <p className="crew-block-subtitle">Global defaults vs per-project overrides</p>
-          </div>
-        </div>
-
-        {projectsList.length === 0 ? (
-          <div className="crew-projects-empty">No projects yet. Open a project to set up its team or customize global defaults.</div>
-        ) : (
-          <div className="crew-projects-list">
-            {projectsList.map((project) => {
-              const profile = projects[project.id];
-              const setupHref = routeHref({ name: "crew", tab: "setup", repo: project.id });
-
-              if (!profile || profile.status === "unconfigured") {
-                return (
-                  <div key={project.id} className="crew-project-row">
-                    <div className="crew-project-info">
-                      <span className="crew-project-name">{project.name}</span>
-                      <StatusPill tone="waiting" label="Not set up yet" />
-                    </div>
-                    <div className="crew-project-cta">
-                      <LinkButton tone="primary" small href={setupHref}>Set up with Chief of Staff</LinkButton>
-                    </div>
-                  </div>
-                );
-              }
-
-              if (profile.status === "stale") {
-                return (
-                  <div key={project.id} className="crew-project-row">
-                    <div className="crew-project-info">
-                      <span className="crew-project-name">{project.name}</span>
-                      <StatusPill tone="waiting" label="Needs re-check" />
-                    </div>
-                    <div className="crew-project-cta">
-                      <LinkButton small href={setupHref}>Re-scan</LinkButton>
-                    </div>
-                  </div>
-                );
-              }
-
-              if (profile.status === "proposed" || profile.status === "probing") {
-                return (
-                  <div key={project.id} className="crew-project-row">
-                    <div className="crew-project-info">
-                      <span className="crew-project-name">{project.name}</span>
-                      <StatusPill
-                        tone={profile.status === "probing" ? "working" : "waiting"}
-                        label={profile.status === "probing" ? "Scanning…" : "Proposal ready"}
-                      />
-                    </div>
-                    <div className="crew-project-cta">
-                      <LinkButton tone="primary" small href={setupHref}>Review setup</LinkButton>
-                    </div>
-                  </div>
-                );
-              }
-
-              if (profile.useGlobalDefaults) {
-                const count = global.roles.filter((role) => role.enabled).length;
-                return (
-                  <div key={project.id} className="crew-project-row">
-                    <div className="crew-project-info">
-                      <span className="crew-project-name">{project.name}</span>
-                      <span className="crew-project-status">Using global defaults · {count} {count === 1 ? "bot" : "bots"}</span>
-                    </div>
-                    <div className="crew-project-cta">
-                      <LinkButton small href={setupHref}>Customize</LinkButton>
-                    </div>
-                  </div>
-                );
-              }
-
-              const count = profile.roles.filter((role) => role.enabled).length;
-              const isolated =
-                profile.workMode === "isolated" ||
-                profile.roles.some((role) => role.enabled && isWriterBotRole(role.role) && role.isolatedWorktree);
-              return (
-                <div key={project.id} className="crew-project-row">
-                  <div className="crew-project-info">
-                    <span className="crew-project-name">{project.name}</span>
-                    <span className="crew-project-status">Custom team · {count} {count === 1 ? "bot" : "bots"}{isolated ? " · Isolated" : ""}</span>
-                  </div>
-                  <div className="crew-project-cta">
-                    <LinkButton small href={setupHref}>Edit team</LinkButton>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+      <CrewProjectsSummary
+        projects={projectsList}
+        profiles={projects}
+        globalRoles={global.roles}
+        selectedProject={selectedProject}
+        onSelectProject={selectProject}
+      />
 
       <CrewAdvancedGroup
         id="crew-advanced"
         label="Advanced"
-        summary={isProjectScope ? "Concurrency, worktree cleanup, and delegation depth" : "Concurrency, turn limits, worktree cleanup, and delegation depth"}
+        summary={isProjectScope ? "Concurrency, worktrees, limits, lessons, and review capacity" : "Concurrency, turn limits, budgets, disk space, and review capacity"}
+        onOpenChange={setAdvancedOpen}
       >
         <div className="crew-basics-list">
           <SettingLine id="crew-max-parallel-bots" title="Max parallel bots" description="How many bots can work at the same time in one repository.">
@@ -549,7 +425,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
           </SettingLine>
 
           {!isProjectScope ? (
-            <SettingLine id="crew-turn-limit-per-task" title="Turn limit per task" description="Pause and ask you before a bot runs past this limit.">
+            <SettingLine id="crew-turn-limit-per-task" title="Turn limit per task" description="Pause and ask before a bot passes this limit.">
               <NativeSelect
                 ariaLabel="Turn limit per task"
                 options={turnLimits.map((turns) => ({ value: String(turns), label: `${turns} turns` }))}
@@ -572,17 +448,65 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
             />
           </SettingLine>
 
-          <SettingLine
-            id="crew-sub-bot-delegation"
-            title="Sub-bot delegation"
-            description="Workers finish their assigned slice and never spawn nested teams."
-          >
-            <span className="crew-role-readonly">1 level (Chief of Staff only)</span>
-          </SettingLine>
+          <CrewAdvancedLimits
+            active={advancedOpen}
+            projectId={selectedProject?.id ?? null}
+            projectName={selectedProject?.name ?? null}
+            fallbackRepoId={projectsList[0]?.id}
+          />
         </div>
       </CrewAdvancedGroup>
 
       </fieldset>}
+
+      {!reads.failed && (
+        <section className="crew-global-section" aria-labelledby="crew-global-heading">
+          <div className="crew-block-titles">
+            <h2 id="crew-global-heading" className="crew-block-title">Global preferences</h2>
+            <p className="crew-block-subtitle">Applies across all projects on this device.</p>
+          </div>
+          <fieldset key={`global-${reads.editorKey}`} disabled={!reads.globalReady} style={{ display: "contents" }}>
+            <div className="crew-basics-list">
+              <SettingLine id="crew-auto-setup-new-projects" title="Auto-setup new projects" description="Let Chief of Staff detect installed providers and propose a team for unconfigured projects.">
+                <div className="crew-switch-wrap">
+                  <span className="crew-switch-label">{global.autoSetupProjects ? "On" : "Off"}</span>
+                  <ToggleSwitch
+                    className="crew-table-toggle"
+                    label="Auto-setup new projects"
+                    checked={global.autoSetupProjects}
+                    onChange={(checked) => setGlobal({ autoSetupProjects: checked })}
+                  />
+                </div>
+              </SettingLine>
+
+              <SettingLine id="crew-bot-face-animations" title="Bot face animations" description="Always respects your system Reduced Motion setting.">
+                <CrewSegmented<BotAnimMode>
+                  label="Bot face animations"
+                  value={global.botAnimations}
+                  options={[{ value: "subtle", label: "Subtle" }, { value: "expressive", label: "Expressive" }, { value: "off", label: "Off" }]}
+                  onChange={(next) => setGlobal({ botAnimations: next })}
+                />
+              </SettingLine>
+
+              <SettingLine
+                id="crew-default-bot-face-style"
+                layout="stacked"
+                title="Default bot face style"
+                description="Applied to new bots and default-style faces. Customize individual bots above."
+              >
+                <FaceStylePicker
+                  value={global.defaultFaceStyle}
+                  previewRole="chief_of_staff"
+                  animated={global.botAnimations !== "off"}
+                  onChange={(defaultFaceStyle) => setGlobal({ defaultFaceStyle })}
+                />
+              </SettingLine>
+            </div>
+          </fieldset>
+          <DeviceNotifications />
+        </section>
+      )}
+
       {reads.ready && continuousConfirm && selectedProject ? (
         <CrewContinuousConfirm
           turnLimit={activeTurnLimit}

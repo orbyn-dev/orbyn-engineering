@@ -1,15 +1,15 @@
-/** Settings → Providers workspace: left provider navigation, index and selected harness. */
+/** Settings → Providers workspace: single-column master list and full-width selected provider detail view. */
+import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { EngineStatus } from "../../../../api/types";
 import type { ProviderList } from "../../../../generated/ProviderList";
-import { refreshEngineReadiness } from "../../../../product/engines/readiness";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { NativeButton } from "../../../../ui/native";
 import { ProviderIndex } from "./ProviderIndex";
 import { ProviderPage } from "./ProviderPage";
 import { Callout, Mark, TonePill } from "./providerReadinessUi";
 import {
-  PRIORITY_PROVIDERS, baseEngineFor, isCustomAdapter, type ProviderOpenOptions, type ProviderTab,
+  PRIORITY_PROVIDERS, type ProviderOpenOptions, type ProviderTab,
 } from "./providerWorkspaceData";
 import type { ProviderInstanceRecord } from "../providerInstanceData";
 import type { InstanceStore } from "../ProviderInstances";
@@ -36,13 +36,14 @@ type WsPage =
   | { kind: "index" }
   | { kind: "provider"; id: string };
 
-interface Opener { nav?: string; row?: string; label?: string }
+interface Opener { row?: string; label?: string }
 
-function MissingProvider({ id, engines, catalog, headingRef, onAddProvider, onRecheckAll }: {
+function MissingProvider({ id, engines, catalog, headingRef, onBack, onAddProvider, onRecheckAll }: {
   id: string;
   engines: readonly EngineStatus[];
   catalog: ProviderList | null;
   headingRef: RefObject<HTMLHeadingElement | null>;
+  onBack(): void;
   onAddProvider(): void;
   onRecheckAll(): Promise<void>;
 }) {
@@ -57,6 +58,12 @@ function MissingProvider({ id, engines, catalog, headingRef, onAddProvider, onRe
   const recheck = async () => { setRechecking(true); try { await onRecheckAll(); } finally { setRechecking(false); } };
   return (
     <div className="pw-provider">
+      <div className="pw-back-bar">
+        <button type="button" className="pw-back-btn" onClick={onBack}>
+          <ArrowLeft size={14} strokeWidth={1.75} aria-hidden />
+          <span>All providers</span>
+        </button>
+      </div>
       <h2 ref={headingRef} tabIndex={-1} className="pw-title">{name}</h2>
       <div className="pw-head">
         <Mark engine={{ id: id === "__custom" ? "custom" : id, name }} />
@@ -79,7 +86,7 @@ function MissingProvider({ id, engines, catalog, headingRef, onAddProvider, onRe
           actions={<NativeButton size="sm" variant="primary" onClick={onAddProvider}>Add provider</NativeButton>}
         >
           <p>
-            {cantStart && entry?.note ? entry.note : `Add ${name} to configure its runtime, connections, models and usage.`}
+            {cantStart && entry?.note ? entry.note : `Add ${name} to configure its connection, models and advanced settings.`}
           </p>
         </Callout>
       )}
@@ -93,17 +100,21 @@ export function ProviderWorkspace({
   const instances = store.instances as readonly ProviderInstanceRecord[];
   const [page, setPage] = useState<WsPage>({ kind: "index" });
   const [epoch, setEpoch] = useState(0);
-  const [tab, setTab] = useState<ProviderTab>("Runtime");
+  const [tab, setTab] = useState<ProviderTab>("Account & Connection");
   const [signInToken, setSignInToken] = useState(0);
   const [openDialog, setOpenDialog] = useState<"locate" | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const opener = useRef<Opener | null>(null);
   const restoreFocus = useRef(false);
-  const customEngines = engines.filter((engine) => !engine.instance_of && isCustomAdapter(engine));
+  const skipHeadingFocus = useRef(false);
 
   useEffect(() => {
     if (page.kind !== "index") {
+      if (skipHeadingFocus.current) {
+        skipHeadingFocus.current = false;
+        return;
+      }
       headingRef.current?.focus();
       return;
     }
@@ -113,12 +124,11 @@ export function ProviderWorkspace({
     opener.current = null;
     const root = rootRef.current;
     if (!root || !wanted) return;
-    const byNav = wanted.nav ? root.querySelector<HTMLElement>(`[data-pw-nav="${wanted.nav}"]`) : null;
-    const byRow = !byNav && wanted.row ? root.querySelector<HTMLElement>(`[data-pw-open="${wanted.row}"]`) : null;
-    const byLabel = !byNav && !byRow && wanted.label
+    const byRow = wanted.row ? root.querySelector<HTMLElement>(`[data-pw-open="${wanted.row}"]`) : null;
+    const byLabel = !byRow && wanted.label
       ? [...root.querySelectorAll<HTMLElement>("button")].find((element) => (element.getAttribute("aria-label") ?? element.textContent ?? "").trim() === wanted.label) ?? null
       : null;
-    (byNav ?? byRow ?? byLabel)?.focus();
+    (byRow ?? byLabel)?.focus();
   }, [page]);
 
   useEffect(() => {
@@ -138,22 +148,23 @@ export function ProviderWorkspace({
 
   const openProvider = (id: string, options: ProviderOpenOptions & { opener?: Opener | null } = {}) => {
     restoreFocus.current = false;
-    setTab(options.tab ?? "Runtime");
+    skipHeadingFocus.current = Boolean(options.signIn || options.dialog);
+    setTab(options.tab ?? "Account & Connection");
     setSignInToken(options.signIn ? 1 : 0);
     setOpenDialog(options.dialog ?? null);
     setPage({ kind: "provider", id });
     if (options.opener !== undefined) opener.current = options.opener;
   };
 
-  const onIndex = () => {
-    restoreFocus.current = false;
-    opener.current = null;
+  const goBack = () => {
+    restoreFocus.current = true;
     setPage({ kind: "index" });
   };
 
-  const navProvider = (id: string, label: string, options: ProviderOpenOptions = {}) => {
-    const navHas = PRIORITY_PROVIDERS.some((provider) => provider.id === id) || customEngines.some((engine) => engine.id === id);
-    openProvider(id, { ...options, opener: { nav: navHas ? id : undefined, row: id, label } });
+  const onGone = () => {
+    restoreFocus.current = false;
+    opener.current = null;
+    setPage({ kind: "index" });
   };
 
   const recheckAll = async () => {
@@ -166,21 +177,9 @@ export function ProviderWorkspace({
     setEpoch((value) => value + 1);
   };
 
-  // One provider's Recheck: read engines again, then ask for a fresh readiness probe for that provider only. Every mounted
-  // reader of its shared record updates; other providers are not probed and no catalog or preference is written.
-  const recheckProvider = async (id: string) => {
-    await useWorkspace.getState().refreshEngines();
-    await refreshEngineReadiness(id);
-  };
-
   const currentTab = (next: ProviderTab) => {
     setTab(next);
-    if (next !== "Connections") setSignInToken(0);
-  };
-
-  const navCurrent = (key: string) => {
-    if (page.kind === "index") return key === "all";
-    return page.id === key;
+    if (next !== "Account & Connection") setSignInToken(0);
   };
 
   let content: ReactNode;
@@ -194,10 +193,9 @@ export function ProviderWorkspace({
         offline={offline}
         checking={checking}
         epoch={epoch}
-        onOpen={(id, options) => navProvider(id, id, options)}
+        onOpen={(id, options) => openProvider(id, { ...options, opener: { row: id, label: id } })}
         onAddProvider={onAddProvider}
         onRecheckAll={recheckAll}
-        onRecheckProvider={recheckProvider}
         note={note}
         footer={footer}
       />
@@ -216,11 +214,12 @@ export function ProviderWorkspace({
         signInToken={signInToken}
         initialDialog={openDialog}
         onTab={currentTab}
+        onBack={goBack}
         headingRef={headingRef}
         onAddProvider={onAddProvider}
         onEditInstance={onEditInstance}
         onAddAccount={onAddAccount}
-        onGone={onIndex}
+        onGone={onGone}
       />
     ) : (
       <MissingProvider
@@ -229,6 +228,7 @@ export function ProviderWorkspace({
         engines={engines}
         catalog={catalog}
         headingRef={headingRef}
+        onBack={goBack}
         onAddProvider={onAddProvider}
         onRecheckAll={recheckAll}
       />
@@ -237,49 +237,7 @@ export function ProviderWorkspace({
 
   return (
     <div ref={rootRef} className="provider-workspace">
-      <div className="pw-layout">
-        <nav className="pw-nav" aria-label="Providers">
-          <button type="button" className="pw-nav-item" data-pw-nav="all" aria-current={navCurrent("all") ? "page" : undefined} onClick={onIndex}>All providers</button>
-          {PRIORITY_PROVIDERS.map((provider) => {
-            const label = baseEngineFor(engines, provider.id)?.name ?? provider.name;
-            return (
-              <button
-                key={provider.id}
-                type="button"
-                className="pw-nav-item"
-                data-pw-nav={provider.id}
-                aria-current={navCurrent(provider.id) ? "page" : undefined}
-                onClick={() => navProvider(provider.id, label)}
-              >
-                {label}
-              </button>
-            );
-          })}
-          {customEngines.length > 0 ? customEngines.map((engine) => (
-            <button
-              key={engine.id}
-              type="button"
-              className="pw-nav-item"
-              data-pw-nav={engine.id}
-              aria-current={navCurrent(engine.id) ? "page" : undefined}
-              onClick={() => navProvider(engine.id, engine.name)}
-            >
-              {engine.name}
-            </button>
-          )) : (
-            <button
-              type="button"
-              className="pw-nav-item"
-              data-pw-nav="__custom"
-              aria-current={navCurrent("__custom") ? "page" : undefined}
-              onClick={() => navProvider("__custom", "Custom adapter")}
-            >
-              Custom adapter
-            </button>
-          )}
-        </nav>
-        <main className="pw-main">{content}</main>
-      </div>
+      <div className="pw-main">{content}</div>
     </div>
   );
 }

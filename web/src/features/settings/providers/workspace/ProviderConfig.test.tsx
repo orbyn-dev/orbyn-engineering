@@ -21,13 +21,13 @@ afterEach(() => {
 });
 
 const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name }));
-  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  return screen.findByRole("heading", { level: 2, name });
 };
 
 const openTab = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(await screen.findByRole("tab", { name }));
+  await user.click(await screen.findByRole("tab", { name: name === "Config" ? "Advanced" : name }));
   return screen.findByRole("tabpanel");
 };
 
@@ -113,7 +113,7 @@ describe("config ownership and conflict", () => {
     expect(wire().some((call) => call.path === "/api/engines/opencode/config")).toBe(true);
 
     // DeepSeek is a standard external CLI with no editable profile: Orbyn says so and points to its own config.
-    await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name: "All providers" }));
+    await user.click(screen.getByRole("button", { name: "All providers" }));
     await openProvider(user, "DeepSeek Harness");
     await openTab(user, "Config");
     expect(await screen.findByText(/Orbyn does not edit DeepSeek Harness's configuration yet/)).toBeVisible();
@@ -215,7 +215,7 @@ describe("config ownership and conflict", () => {
     await user.click(screen.getByRole("button", { name: "Apply changes" }));
     await screen.findByText("Conflict: model differs");
 
-    await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name: "All providers" }));
+    await user.click(screen.getByRole("button", { name: "All providers" }));
     await openProvider(user, "Codex");
     await openTab(user, "Config");
     expect(await screen.findByRole("radio", { name: /Orbyn-only defaults/ })).toBeVisible();
@@ -241,7 +241,7 @@ describe("config ownership and conflict", () => {
     await user.click(screen.getByRole("button", { name: "Apply changes" }));
     expect(await screen.findByText("Written · 1 change")).toBeVisible();
 
-    await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name: "All providers" }));
+    await user.click(screen.getByRole("button", { name: "All providers" }));
     await openProvider(user, "Codex");
     await openTab(user, "Config");
     expect(await screen.findByRole("radio", { name: /Orbyn-only defaults/ })).toBeVisible();
@@ -270,7 +270,7 @@ describe("config ownership and conflict", () => {
     // Backend notes are shown as plain text (markdown backticks stripped).
     expect(screen.getByText(/Codex admin requirements set new-thread defaults: model gpt-6-astra, reasoning effort high; explicit profile values override them, so these keys stay editable\./)).toBeVisible();
     expect(screen.getByText("Cloud-managed or macOS MDM requirements", { selector: "b" })).toBeVisible();
-    expect((document.body.textContent ?? "").replaceAll("`mcp_servers`", "")).not.toContain("`");
+    expect((document.querySelector(".pw-config")?.textContent ?? "").replaceAll("`mcp_servers`", "")).not.toContain("`");
 
     // Edit: model is disabled with locked_by + reason; reasoning effort stays editable.
     await user.click(screen.getByRole("radio", { name: /Edit supported profile/ }));

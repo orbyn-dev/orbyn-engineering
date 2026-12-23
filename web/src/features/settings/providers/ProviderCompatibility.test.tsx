@@ -16,10 +16,11 @@ beforeEach(() => {
 /** What the page asked the engine routes to change. */
 const engineWrites = () => wireWrites().filter((call) => call.path.startsWith("/api/engines"));
 
-/** Opens a provider's page from the provider navigation once the index table has drawn. */
+/** Opens a provider's Advanced tab (runtime install/update/compatibility) from the master list. */
 async function openProvider(name: string) {
-  await screen.findByRole("table", { name: "Providers" });
-  await userEvent.click(await screen.findByRole("button", { name }));
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await userEvent.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  await userEvent.click(await screen.findByRole("tab", { name: "Advanced" }));
 }
 
 /** The service reports these engines, and the page has read them. */

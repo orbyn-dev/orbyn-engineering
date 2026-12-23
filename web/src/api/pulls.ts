@@ -85,6 +85,8 @@ export const pullsApi = {
       ...(force ? ["refresh=1"] : []), ...(expectedHead ? [`expected_head=${q(expectedHead)}`] : [])), undefined, signal),
   checkLog: (projectId: string, number: number, check: string, signal?: AbortSignal, repoId?: string) =>
     request<PullCheckLog>("GET", withQuery(`${base(projectId, number)}/checks/log`, repoId, `check=${q(check)}`), undefined, signal),
+  artifacts: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
+    request<unknown>("GET", withQuery(`${base(projectId, number)}/artifacts`, repoId), undefined, signal),
   timeline: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
     request<PullTimelineEvent[]>("GET", withQuery(`${base(projectId, number)}/timeline`, repoId), undefined, signal),
   files: (projectId: string, number: number, signal?: AbortSignal, repoId?: string, force = false, expectedHead?: string) =>
@@ -227,6 +229,7 @@ export const pullsIn = (repoId?: string, expectedHead?: string): typeof pullsApi
     detail: (project, number, signal, options, force) => a.detail(project, number, signal, options, force, repoId),
     checks: (project, number, signal, _repo, ...options) => a.checks(project, number, signal, repoId, ...options),
     checkLog: (project, number, check, signal) => a.checkLog(project, number, check, signal, repoId),
+    artifacts: (project, number, signal) => a.artifacts(project, number, signal, repoId),
     timeline: (project, number, signal) => a.timeline(project, number, signal, repoId),
     files: (project, number, signal, _repo, force, ...options) => a.files(project, number, signal, repoId, force, ...options),
     breakdown: (project, number, signal) => a.breakdown(project, number, signal, repoId),

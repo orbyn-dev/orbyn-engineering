@@ -193,6 +193,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       );
     });
     expect(screen.getByRole("switch", { name: "Auto-setup new projects" })).not.toBeChecked();
+    await userEvent.setup().click(screen.getByRole("button", { name: /Per-project teams/ }));
     expect(screen.getByText("Proposal ready")).toBeVisible();
     expect(fetchSpy.mock.calls.some(([url]) => String(url).includes("/api/crew/settings"))).toBe(true);
     expect(
@@ -244,53 +245,6 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(within(table).getAllByRole("row").slice(1)).toHaveLength(5);
   });
 
-  it("renders Per-project teams CTAs linking to #/crew/setup?project=<id>, including stale status", () => {
-    const customProfile = buildDefaultProjectProfile("p-app", DEFAULT_CREW_GLOBAL, "ready");
-    customProfile.useGlobalDefaults = false;
-    const globalProfile = buildDefaultProjectProfile("p-global", DEFAULT_CREW_GLOBAL, "ready");
-    globalProfile.useGlobalDefaults = true;
-    const staleProfile = buildDefaultProjectProfile("p-stale", DEFAULT_CREW_GLOBAL, "stale");
-    staleProfile.useGlobalDefaults = false;
-
-    useWorkspace.setState({
-      projects: {
-        data: [
-          makeProject("p-app", "orbyn-app"),
-          makeProject("p-global", "orbyn-global"),
-          makeProject("p-stale", "orbyn-stale"),
-          makeProject("p-web", "orbyn-web"),
-        ],
-        error: null,
-        loading: false,
-      },
-    });
-
-    useCrewProfiles.setState({
-      projects: {
-        "p-app": customProfile,
-        "p-global": globalProfile,
-        "p-stale": staleProfile,
-      },
-    });
-
-    render(<CrewSettingsPage />);
-
-    expect(screen.getByText("Custom team · 4 bots · Isolated")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Edit team" })).toHaveAttribute("href", "#/crew/setup?project=p-app");
-
-    expect(screen.getByText("Using global defaults · 4 bots")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Customize" })).toHaveAttribute("href", "#/crew/setup?project=p-global");
-
-    expect(screen.getByText("Needs re-check")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Re-scan" })).toHaveAttribute("href", "#/crew/setup?project=p-stale");
-
-    expect(screen.getByText("Not set up yet")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Set up with Chief of Staff" })).toHaveAttribute(
-      "href",
-      "#/crew/setup?project=p-web",
-    );
-  });
-
   it("toggles Advanced and updates Max parallel bots, Turn limit, and Clean up bot worktrees", async () => {
     const user = userEvent.setup();
     render(<CrewSettingsPage />);
@@ -317,7 +271,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(document.getElementById("crew-advanced")).not.toBeNull();
   });
 
-  it("shows the active Advanced controls at global scope, including read-only Sub-bot delegation, and does not mount retired legacy doors", async () => {
+  it("shows the active Advanced controls at global scope, drops static Sub-bot delegation, and mounts Crew limits and links", async () => {
     const user = userEvent.setup();
     render(<CrewSettingsPage />);
 
@@ -326,16 +280,17 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(screen.getByRole("group", { name: "Max parallel bots" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Turn limit per task" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Clean up bot worktrees" })).toBeVisible();
-    expect(screen.getByText("Sub-bot delegation")).toBeVisible(); expect(screen.getByText("1 level (Chief of Staff only)")).toBeVisible();
+    expect(screen.queryByText("Sub-bot delegation")).toBeNull();
+    expect(screen.queryByText("1 level (Chief of Staff only)")).toBeNull();
 
-    expect(screen.queryByRole("region", { name: "Review capacity" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Escapes" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Independent oracle" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Reviewer backtest" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Free disk space Crew needs" })).toBeNull();
-    expect(screen.queryByText(/Independent oracle|Reviewer backtest|Free disk space Crew needs/i)).toBeNull();
+    expect(await screen.findByLabelText("Crew turn budget")).toBeVisible();
+    expect(screen.getByRole("spinbutton", { name: "Free disk space Crew needs" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-app");
+    expect(screen.getByRole("link", { name: "Open Crew" })).toHaveAttribute("href", "#/crew/team");
+
+    expect(screen.queryByRole("region", { name: "Crew pages" })).toBeNull();
+    expect(screen.queryByText(/Independent oracle|Reviewer backtest/i)).toBeNull();
     expect(screen.queryByRole("link", { name: /Open Independent oracle|Open Reviewer backtest/ })).toBeNull();
-    expect(document.getElementById("crew-free-disk-space")).toBeNull();
   });
 
   it("renders Provider default, live engine model IDs, unrecognized options, and picks Claude Sonnet 4.6 via cross-provider picker", async () => {
