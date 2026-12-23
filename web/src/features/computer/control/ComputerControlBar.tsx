@@ -1,3 +1,4 @@
+import { EyeOff } from "lucide-react";
 import { useMemo, type JSX } from "react";
 import type { Approval, ComputerMode } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -50,6 +51,8 @@ export function ComputerControlBar({
     resumeMode,
     pauseReason,
     previewThumbnailUrl,
+    previewMasked,
+    previewMaskedReason,
     busy,
     error,
     pause,
@@ -93,8 +96,17 @@ export function ComputerControlBar({
         <span>{MODE_LABELS[effectiveMode]}</span>
       </span>
 
-      {safeThumb ? (
+      {safeThumb && !previewMasked ? (
         <img className="cc-control-thumb" src={safeThumb} alt="" width={36} height={24} />
+      ) : previewMasked ? (
+        <span
+          className="cc-control-thumb cc-control-thumb-masked"
+          role="img"
+          aria-label={previewMaskedReason ?? "Protected app active — preview masked"}
+          data-testid="computer-control-thumb-masked"
+        >
+          <EyeOff size={13} aria-hidden />
+        </span>
       ) : null}
 
       {pausedByHuman ? (

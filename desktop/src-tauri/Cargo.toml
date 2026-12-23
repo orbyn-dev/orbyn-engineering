@@ -43,8 +43,8 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com"
 # Snap Shot window capture (docs/snapshots.md, security queue row 30). Exact pin; no default features, so no async or version flags beyond macOS 14.
 screencapturekit = { version = "=11.1.2", default-features = false, features = ["macos_14_0"] }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSResponder", "NSBitmapImageRep", "NSEvent", "NSImage", "NSImageRep", "NSGraphics", "NSPanel", "NSWindow", "NSWorkspace", "NSRunningApplication", "block2"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSDictionary", "NSError", "NSObject", "NSString", "NSThread", "NSValue", "NSURL", "NSURLRequest", "NSURLResponse"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSAttributedString", "NSBezierPath", "NSBitmapImageRep", "NSColor", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScreen", "NSStringDrawing", "NSView", "NSWindow", "NSWorkspace", "block2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSString", "NSThread", "NSValue", "NSURL", "NSURLRequest", "NSURLResponse", "objc2-core-foundation"] }
 # A page check guards and snapshots the hidden WKWebView directly (issue #1964).
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKContentRuleList", "WKContentRuleListStore", "WKDownload", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKSnapshotConfiguration", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration"] }
 block2 = { version = "0.6", default-features = false, features = ["std"] }

@@ -411,15 +411,17 @@ mod tests {
             .collect();
         granted.sort();
         let expected_perms: Vec<&str> = "\
+            allow-close-computer-use-grant-companion \
             allow-code-quit-guard allow-computer-overlay-clear allow-computer-overlay-dispatch \
             allow-computer-overlay-set-mode allow-computer-overlay-state \
             allow-computer-permissions-open-pane allow-computer-permissions-start-poll \
             allow-computer-permissions-status allow-computer-permissions-stop-poll \
+            allow-computer-preview-acquire allow-computer-preview-release allow-computer-preview-status \
             allow-computer-safety-configure allow-computer-safety-panic-stop allow-computer-safety-start \
-            allow-computer-safety-status allow-computer-safety-stop allow-crew-presence \
+            allow-computer-safety-status allow-computer-safety-stop allow-computer-use-tcc-status allow-crew-presence \
             allow-live-pill-hide allow-live-pill-set-bounds allow-live-pill-show \
             allow-live-pill-state allow-live-pill-sync allow-live-pill-toggle \
-            allow-menubar-action allow-person-key allow-pick-folder \
+            allow-menubar-action allow-open-computer-use-grant-companion allow-person-key allow-pick-folder \
             allow-quick-launcher-configure allow-quick-launcher-hide allow-quick-launcher-open \
             allow-quick-launcher-setup allow-quick-launcher-state allow-quit-core \
             allow-restart-core allow-reveal-saved-run-page allow-save-run-page \
@@ -449,12 +451,10 @@ mod tests {
             chrome::window_set_theme computer_overlay::computer_overlay_dispatch \
             computer_overlay::computer_overlay_clear computer_overlay::computer_overlay_set_mode \
             computer_overlay::computer_overlay_state computer_safety::computer_safety_start computer_safety::computer_safety_configure \
-            computer_safety::computer_safety_stop computer_safety::computer_safety_status \
-            computer_safety::computer_safety_panic_stop \
-            computer_safety::computer_permissions_status \
-            computer_safety::computer_permissions_open_pane \
-            computer_safety::computer_permissions_start_poll \
-            computer_safety::computer_permissions_stop_poll \
+            computer_safety::computer_safety_stop computer_safety::computer_safety_status computer_safety::computer_safety_panic_stop \
+            computer_safety::computer_permissions_status computer_safety::computer_permissions_open_pane computer_safety::computer_permissions_start_poll computer_safety::computer_permissions_stop_poll \
+            computer_safety::open_computer_use_grant_companion computer_safety::close_computer_use_grant_companion computer_safety::computer_use_tcc_status \
+            computer_safety::computer_preview_acquire computer_safety::computer_preview_release computer_safety::computer_preview_status \
             voice::voice_status voice::voice_start voice::voice_stop voice::voice_cancel voice::voice_configure_hotkey voice::voice_list_models \
             live_pill::live_pill_show live_pill::live_pill_hide live_pill::live_pill_toggle live_pill::live_pill_set_bounds live_pill::live_pill_state live_pill::live_pill_sync live_pill::live_pill_action"
             .split_whitespace()

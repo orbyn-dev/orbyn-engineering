@@ -1,4 +1,11 @@
 import type { AppConsentGrant, RunningDesktopApp } from "../../../api/types";
+import type { PermissionPane } from "../state/permissionsBridge";
+
+export const PERMISSION_PANES: readonly { pane: PermissionPane; label: string; detail: string }[] = [
+  { pane: "accessibility", label: "Accessibility", detail: "Required to inspect UI elements and dispatch consented actions." },
+  { pane: "screen_recording", label: "Screen Recording", detail: "Required for visual observation and guidance overlays." },
+  { pane: "microphone", label: "Microphone", detail: "Optional audio input check; Streaming Voice works independently." },
+];
 
 const REVERSE_DNS_TLDS = new Set([
   "com",
