@@ -96,6 +96,12 @@
   color: var(--color-green);
 }
 
+.thread-main > .topbar[data-studio-topbar] .crumbs .pr-chip:has(.pr-dot[data-tone="ok"]):hover {
+  background: color-mix(in srgb, var(--color-green) 16%, var(--color-background));
+  border-color: color-mix(in srgb, var(--color-green) 44%, transparent);
+  color: var(--color-green);
+}
+
 .thread-main > .topbar[data-studio-topbar] .crumbs .pr-chip:has(.pr-dot[data-tone="ok"]) .pr-dot {
   background: var(--color-greenSolid);
 }
@@ -106,15 +112,33 @@
   color: var(--color-danger);
 }
 
+.thread-main > .topbar[data-studio-topbar] .crumbs .pr-chip:has(.pr-dot[data-tone="red"]):hover {
+  background: color-mix(in srgb, var(--color-danger) 15%, var(--color-background));
+  border-color: color-mix(in srgb, var(--color-danger) 42%, transparent);
+  color: var(--color-danger);
+}
+
 .thread-main > .topbar[data-studio-topbar] .crumbs .pr-chip:has(.pr-dot[data-tone="blue"]) {
   background: var(--color-blueSoft);
   border-color: color-mix(in srgb, var(--color-blue) 30%, transparent);
   color: var(--color-blue);
 }
 
+.thread-main > .topbar[data-studio-topbar] .crumbs .pr-chip:has(.pr-dot[data-tone="blue"]):hover {
+  background: color-mix(in srgb, var(--color-blue) 16%, var(--color-background));
+  border-color: color-mix(in srgb, var(--color-blue) 42%, transparent);
+  color: var(--color-blue);
+}
+
 .thread-main > .topbar[data-studio-topbar] .crumbs .pr-chip:not(:has(.pr-dot)) {
   background: var(--color-warnSoft);
   border-color: var(--color-warnBorder);
+  color: var(--color-warnText);
+}
+
+.thread-main > .topbar[data-studio-topbar] .crumbs .pr-chip:not(:has(.pr-dot)):hover {
+  background: color-mix(in srgb, var(--color-warn) 14%, var(--color-background));
+  border-color: color-mix(in srgb, var(--color-warn) 44%, transparent);
   color: var(--color-warnText);
 }
 
@@ -278,6 +302,10 @@
   flex: none;
 }
 
+.studio-access-label {
+  line-height: 1;
+}
+
 /* Keep the desktop header calm and unclipped when a docked side panel narrows the thread column. */
 @container (max-width: 720px) {
   .studio-diff-counts {
@@ -292,12 +320,29 @@
   }
 }
 
-@container (max-width: 540px) {
-  .studio-diff-seg {
-    padding: 0 7px;
+@container (max-width: 600px) {
+  .thread-main > .topbar[data-studio-topbar] {
+    gap: 6px;
+    padding-left: 14px;
+  }
+
+  .studio-access-label {
+    display: none;
   }
 
   .studio-access-pill {
     padding: 0 7px;
+  }
+}
+
+@media (min-width: 600px) {
+  @container (max-width: 560px) {
+    .thread-main > .topbar[data-studio-topbar] .topbar-branch {
+      display: none;
+    }
+
+    .studio-diff-seg {
+      padding: 0 7px;
+    }
   }
 }

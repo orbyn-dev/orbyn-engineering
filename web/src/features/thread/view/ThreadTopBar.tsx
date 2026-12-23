@@ -96,7 +96,7 @@ export function TopBar({
       </div>
       <GitActions thread={thread} />
       {branch ? <BranchShortcut thread={thread} /> : null}
-      {!narrow && !inIde ? <TopBarDiffSwitch threadId={thread.id} /> : null}
+      {!narrow && !inIde ? <TopBarDiffSwitch threadId={thread.id} trusted={project?.trusted ?? true} /> : null}
       {!narrow ? <TopBarAccessPill thread={thread} onToggleDetails={onToggleDetails} /> : null}
       {!narrow || privacyMode ? (
         <button

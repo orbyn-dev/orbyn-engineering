@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../../../../api/client";
-import type { EngineStatus, PermissionMode, Thread } from "../../../../api/types";
+import { api, ApiFailure } from "../../../../api/client";
+import type { EngineStatus, FileDiff, PermissionMode, Thread } from "../../../../api/types";
 import { useFocusView } from "../../../../product/shell/focusView";
+import { useConnection } from "../../../../product/state/connection";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
@@ -91,7 +92,7 @@ describe("TopBarDiffSwitch", () => {
     installMockFetch();
     setViewportWidth(1400);
     useFocusView.setState({ threadId: null });
-    useThreadLogs.setState({ logs: {}, streams: {}, prompts: {} });
+    useThreadLogs.setState({ logs: {}, streams: {}, prompts: {}, diffVersion: {} });
     useUi.setState({
       ideIntegrated: false,
       panelOpen: false,
@@ -107,6 +108,7 @@ describe("TopBarDiffSwitch", () => {
   });
 
   it("reflects active Chat/Diff state and switches cleanly between Chat and Diff panel tab", async () => {
+    vi.spyOn(api, "diff").mockResolvedValue([]);
     const user = userEvent.setup();
     render(<TopBarDiffSwitch threadId="t-studio" />);
 
@@ -129,7 +131,40 @@ describe("TopBarDiffSwitch", () => {
     expect(diffBtn).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("shows live +N -N diff counts when present in thread logs and clean Diff label when absent", () => {
+  it("leaves Focus view when clicking Diff so the Diff panel opens cleanly", async () => {
+    vi.spyOn(api, "diff").mockResolvedValue([]);
+    useFocusView.setState({ threadId: "t-studio" });
+    useUi.setState({ panelOpen: true, panelTab: "diff" });
+    const user = userEvent.setup();
+
+    render(<TopBarDiffSwitch threadId="t-studio" />);
+    const diffBtn = screen.getByRole("button", { name: "Diff" });
+    expect(diffBtn).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(diffBtn);
+    expect(useFocusView.getState().threadId).toBeNull();
+    expect(useUi.getState().panelOpen).toBe(true);
+    expect(useUi.getState().panelTab).toBe("diff");
+    expect(diffBtn).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("reads live working-tree diff totals from api.diff and uses plain aria-description wording", async () => {
+    const files: FileDiff[] = [
+      { path: "a.tsx", status: "modified", patch: "", additions: 30, deletions: 12 },
+      { path: "b.css", status: "modified", patch: "", additions: 18, deletions: 7 },
+    ];
+    vi.spyOn(api, "diff").mockResolvedValue(files);
+
+    render(<TopBarDiffSwitch threadId="t-studio" />);
+    const diffBtn = screen.getByRole("button", { name: "Diff" });
+
+    await waitFor(() => expect(diffBtn).toHaveTextContent("+48"));
+    expect(diffBtn).toHaveTextContent("-19");
+    expect(diffBtn).toHaveAttribute("aria-description", "48 additions, 19 deletions");
+  });
+
+  it("falls back to timeline diff counts while live working-tree diff is pending", () => {
+    vi.spyOn(api, "diff").mockReturnValue(new Promise(() => {}));
     const { rerender } = render(<TopBarDiffSwitch threadId="t-studio" />);
     const diffBtn = screen.getByRole("button", { name: "Diff" });
     expect(diffBtn).toHaveTextContent(/^Diff$/);
@@ -146,10 +181,7 @@ describe("TopBarDiffSwitch", () => {
                 seq: 1,
                 runId: null,
                 ts: "2026-12-23T00:00:00Z",
-                files: [
-                  { path: "a.tsx", additions: 30, deletions: 12 },
-                  { path: "b.css", additions: 18, deletions: 7 },
-                ],
+                files: [{ path: "a.tsx", additions: 14, deletions: 3 }],
               },
             ],
           },
@@ -157,11 +189,13 @@ describe("TopBarDiffSwitch", () => {
       });
     });
     rerender(<TopBarDiffSwitch threadId="t-studio" />);
-    expect(diffBtn).toHaveTextContent("+48");
-    expect(diffBtn).toHaveTextContent("-19");
+    expect(diffBtn).toHaveTextContent("+14");
+    expect(diffBtn).toHaveTextContent("-3");
+    expect(diffBtn).toHaveAttribute("aria-description", "14 additions, 3 deletions");
   });
 
   it("hides TopBarDiffSwitch on phone viewports and in integrated IDE mode", () => {
+    vi.spyOn(api, "diff").mockResolvedValue([]);
     const thread = makeThread();
     useWorkspace.setState({
       threads: { [thread.id]: thread },
@@ -194,7 +228,11 @@ describe("TopBarAccessPill", () => {
   beforeEach(() => {
     installMockFetch();
     setViewportWidth(1400);
+    window.location.hash = "";
+    useConnection.setState({ offline: false, serviceDown: false });
+    useUi.setState({ toasts: [] });
     useWorkspace.setState({
+      threads: {},
       engines: { data: [managedEngine, unmanagedEngine], loading: false, error: null },
     });
   });
@@ -228,24 +266,86 @@ describe("TopBarAccessPill", () => {
     expect(unmanagedBtn.querySelector("svg")).not.toBeNull();
   });
 
-  it("opens the access menu and updates the thread permission mode via api.patchThread", async () => {
+  it("updates thread via api.patchThread and putThread, keeping items focusable during save, and links to Chat & Threads settings", async () => {
     const user = userEvent.setup();
     const thread = makeThread("supervised");
     const updated = makeThread("auto_edits");
-    const patch = vi.spyOn(api, "patchThread").mockResolvedValue(updated);
-    const onToggleDetails = vi.fn();
+    useWorkspace.setState({ threads: { [thread.id]: thread } });
+    let resolvePatch!: (value: Thread) => void;
+    const patch = vi.spyOn(api, "patchThread").mockImplementation(
+      () => new Promise<Thread>((resolve) => { resolvePatch = resolve; }),
+    );
 
-    render(<TopBarAccessPill thread={thread} onToggleDetails={onToggleDetails} />);
+    render(<TopBarAccessPill thread={thread} onToggleDetails={() => {}} />);
     await user.click(screen.getByRole("button", { name: "Access: Supervised" }));
 
     const menu = await screen.findByRole("menu", { name: "Thread access" });
     expect(within(menu).getByRole("menuitemradio", { name: "Supervised" })).toHaveAttribute("aria-checked", "true");
-    await user.click(within(menu).getByRole("menuitemradio", { name: "Auto-accept edits" }));
+    const autoEdits = within(menu).getByRole("menuitemradio", { name: "Auto-accept edits" });
+    await user.click(autoEdits);
 
-    await waitFor(() => expect(patch).toHaveBeenCalledWith(thread.id, { permission_mode: "auto_edits" }));
+    // While saving is in flight, items stay focusable (not disabled) so keyboard focus is preserved.
+    expect(patch).toHaveBeenCalledWith(thread.id, { permission_mode: "auto_edits" });
+    expect(autoEdits).not.toBeDisabled();
+
+    await act(async () => { resolvePatch(updated); });
+    await waitFor(() => expect(useWorkspace.getState().threads[thread.id]?.lifecycle?.permission_mode).toBe("auto_edits"));
+
+    // Settings action opens the current Chat & Threads section (#/settings/chat).
+    await user.click(screen.getByRole("button", { name: "Access: Supervised" }));
+    const reopened = await screen.findByRole("menu", { name: "Thread access" });
+    await user.click(within(reopened).getByRole("menuitem", { name: "Chat & Threads settings" }));
+    expect(window.location.hash).toBe("#/settings/chat");
+  });
+
+  it("pushes an error toast and keeps the menu open when api.patchThread rejects", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread("supervised");
+    vi.spyOn(api, "patchThread").mockRejectedValue(new ApiFailure("bad", "Mode refused by daemon.", 422));
+
+    render(<TopBarAccessPill thread={thread} />);
+    await user.click(screen.getByRole("button", { name: "Access: Supervised" }));
+    const menu = await screen.findByRole("menu", { name: "Thread access" });
+    await user.click(within(menu).getByRole("menuitemradio", { name: "Full access" }));
+
+    await waitFor(() => expect(useUi.getState().toasts.some((toast) => toast.text.includes("Mode refused by daemon."))).toBe(true));
+    expect(screen.getByRole("menu", { name: "Thread access" })).toBeInTheDocument();
+  });
+
+  it("disables mode changes when offline, busy, or missing lifecycle with distinct reasons", async () => {
+    const user = userEvent.setup();
+    const thread = makeThread("supervised");
+
+    useConnection.setState({ offline: true });
+    const offlineView = render(<TopBarAccessPill thread={thread} />);
+    await user.click(screen.getByRole("button", { name: "Access: Supervised" }));
+    const offlineItem = within(await screen.findByRole("menu", { name: "Thread access" })).getByRole("menuitemradio", { name: "Full access" });
+    expect(offlineItem).toBeDisabled();
+    expect(offlineItem).toHaveAttribute("title", "Unavailable while offline.");
+    offlineView.unmount();
+
+    useConnection.setState({ offline: false });
+    const busyThread: Thread = {
+      ...thread,
+      active_run: { id: "r1", thread_id: thread.id, state: "running", error: null, started_at: "", ended_at: null } as unknown as Thread["active_run"],
+    };
+    const busyView = render(<TopBarAccessPill thread={busyThread} />);
+    await user.click(screen.getByRole("button", { name: "Access: Supervised" }));
+    const busyItem = within(await screen.findByRole("menu", { name: "Thread access" })).getByRole("menuitemradio", { name: "Full access" });
+    expect(busyItem).toBeDisabled();
+    expect(busyItem).toHaveAttribute("title", "Available after the current run finishes.");
+    busyView.unmount();
+
+    const noLifecycle: Thread = { ...thread, lifecycle: undefined };
+    render(<TopBarAccessPill thread={noLifecycle} />);
+    await user.click(screen.getByRole("button", { name: "Access: Full access" }));
+    const noLifeItem = within(await screen.findByRole("menu", { name: "Thread access" })).getByRole("menuitemradio", { name: "Supervised" });
+    expect(noLifeItem).toBeDisabled();
+    expect(noLifeItem).toHaveAttribute("title", "Access mode isn't available for this thread yet.");
   });
 
   it("hides TopBarAccessPill on phone viewports", () => {
+    vi.spyOn(api, "diff").mockResolvedValue([]);
     const thread = makeThread("supervised");
     setViewportWidth(1400);
     const desktop = render(
