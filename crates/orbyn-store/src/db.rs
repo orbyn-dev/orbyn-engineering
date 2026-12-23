@@ -18,8 +18,14 @@ use crate::{Store, crew_escape_retention, migrations, plan_preview_upgrade};
 pub(crate) mod integrity;
 pub(crate) mod migration_checksum;
 pub(crate) mod read_pool;
+pub(crate) mod tool_call_hygiene;
+#[cfg(test)]
+mod tool_call_hygiene_tests;
 
 pub use read_pool::ReadGuard;
+pub use tool_call_hygiene::{
+    MAX_TOOL_CALL_RETENTION_DAYS, MIN_TOOL_CALL_RETENTION_DAYS, ToolCallHygieneReport,
+};
 
 use read_pool::READ_POOL_SIZE;
 

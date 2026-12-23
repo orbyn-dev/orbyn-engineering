@@ -54,3 +54,30 @@ export function onlyKinds(preview: CleanupPreview, kinds: string[] | null): Clea
     bytes: groups.reduce((sum, group) => sum + group.bytes, 0),
   };
 }
+
+/** Dry-run or prune report for `/api/diagnostics/storage-hygiene`. */
+export function storageHygieneReport(retentionDays: number, dryRun: boolean) {
+  const scale = retentionDays <= 7 ? 3 : retentionDays <= 30 ? 2 : 1;
+  const candidate_events = 40 * scale;
+  const candidate_items = 15 * scale;
+  const reclaimable_bytes = 2_400_000 * scale;
+  return {
+    retention_days: retentionDays,
+    candidate_events,
+    candidate_items,
+    reclaimable_bytes,
+    total_tool_payload_bytes: 9_600_000,
+    protected_active_threads: 2,
+    deleted_events: dryRun ? 0 : candidate_events,
+    deleted_items: dryRun ? 0 : candidate_items,
+    dry_run: dryRun,
+  };
+}
+
+export function storageHygieneReply(rawDays: unknown, dryRun: boolean): { status: number; body: unknown } {
+  const days = Number(rawDays);
+  if (!Number.isInteger(days) || days < 1 || days > 36_500) {
+    return { status: 400, body: { code: "invalid_input", message: "retention_days must be a whole number from 1 to 36500." } };
+  }
+  return { status: 200, body: storageHygieneReport(days, dryRun) };
+}
