@@ -75,6 +75,24 @@ pub struct SystemPermissionStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub helper_running: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub helper_bundle_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub helper_bundle_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub helper_installed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ad_hoc_signed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub screen_recording_requires_relaunch: Option<bool>,
 }
 }
 
@@ -219,10 +237,23 @@ mod tests {
             microphone: true,
             platform: "macos".into(),
             detail: Some("Screen recording requires restart".into()),
+            helper_running: Some(true),
+            helper_bundle_id: Some("com.orbyn.computer-use".into()),
+            helper_bundle_path: Some("/Applications/Orbyn Computer Use.app".into()),
+            helper_installed: Some(true),
+            ad_hoc_signed: Some(false),
+            screen_recording_requires_relaunch: Some(true),
         };
         let encoded = serde_json::to_string(&perms).unwrap();
         let decoded: SystemPermissionStatus = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, perms);
+
+        let minimal: SystemPermissionStatus = serde_json::from_str(
+            r#"{"accessibility":false,"screen_recording":false,"microphone":false,"platform":"linux"}"#,
+        )
+        .unwrap();
+        assert!(minimal.helper_running.is_none());
+        assert!(minimal.helper_installed.is_none());
 
         let history = ComputerHistoryEntry {
             id: "hist_1".into(),
