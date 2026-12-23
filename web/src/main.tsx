@@ -12,7 +12,6 @@ import "./product/ui/styles/fields-dialogs.css";
 import "./product/ui/styles/popovers-toasts.css";
 import "./product/ui/styles/menus-motion.css";
 import "./styles/shell.css";
-import "./styles/studio/studioSheet.css";
 import "./app/shell/styles/shell-chrome.css";
 import "./styles/windowFrame.css";
 import "./styles/thread-ask.css";

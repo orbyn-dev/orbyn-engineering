@@ -9,7 +9,6 @@ import { threadHeldByTask } from "../../crew/session/sessionNotices";
 import { useThreadSessionView } from "../../crew/session/useThreadSessionView";
 import { QuestionCard } from "../../prompts/QuestionCard";
 import { SubagentChips } from "../../prompts/SubagentBar";
-import { MissionDock, type MissionDockConfig } from "../../studio/MissionDock";
 import { CompactOffer, ComposerBanners, InlineLimits, StashDrawer, StopNotice } from "./ComposerExtras";
 
 export function ComposerBannersStack({
@@ -45,11 +44,6 @@ export function ComposerBannersStack({
   onRestoreStash,
   onDeleteStash,
   onCloseStash,
-  missionDock,
-  editingQueue = false,
-  stoppingRun = false,
-  serviceDown = false,
-  onStopRun,
 }: {
   thread: Thread;
   engine: EngineStatus | null;
@@ -83,11 +77,6 @@ export function ComposerBannersStack({
   onRestoreStash: (id: string) => void;
   onDeleteStash: (id: string) => void;
   onCloseStash: () => void;
-  missionDock?: MissionDockConfig;
-  editingQueue?: boolean;
-  stoppingRun?: boolean;
-  serviceDown?: boolean;
-  onStopRun?: () => Promise<void>;
 }) {
   const log = useThreadLogs((state) => state.logs[thread.id]);
   // Only a held queued prompt needs the session view: if the thread's task is held needs_person
@@ -97,27 +86,6 @@ export function ComposerBannersStack({
   const session = useThreadSessionView(crewPreview && heldQueue ? thread.id : "", "held-queue");
   const heldByTask = heldQueue && threadHeldByTask(session.view);
 
-  const queuedNode = (
-    <QueuedMessages
-      threadId={thread.id}
-      items={queued}
-      running={busy}
-      canSteer={canSteer}
-      heldByTask={heldByTask}
-      onChange={onReloadQueue}
-      onSaved={onQueueSaved}
-      onReordered={onQueueReordered}
-      onClose={onQueueClose}
-      steeringQueue={steeringQueue}
-      isSteeringQueue={isSteeringQueue}
-      acquireSteerQueue={acquireSteerQueue}
-      onEditingChange={onEditingQueueChange}
-      onReorderingChange={onReorderingQueueChange}
-      key={thread.id}
-      side={side}
-    />
-  );
-
   return (
     <>
       {error ? (
@@ -126,23 +94,24 @@ export function ComposerBannersStack({
         </p>
       ) : null}
       {busy ? <SubagentChips agents={log?.subagents ?? []} /> : null}
-      {missionDock ? (
-        <MissionDock
-          thread={thread}
-          engine={engine}
-          bots={missionDock.bots}
-          goalObjective={missionDock.goalObjective}
-          queued={queued}
-          editingQueue={editingQueue}
-          serviceDown={serviceDown}
-          stoppingRun={stoppingRun}
-          onStopRun={onStopRun}
-          onStopBots={missionDock.onStopBots}
-          queuedContent={queuedNode}
-        />
-      ) : (
-        queuedNode
-      )}
+      <QueuedMessages
+        threadId={thread.id}
+        items={queued}
+        running={busy}
+        canSteer={canSteer}
+        heldByTask={heldByTask}
+        onChange={onReloadQueue}
+        onSaved={onQueueSaved}
+        onReordered={onQueueReordered}
+        onClose={onQueueClose}
+        steeringQueue={steeringQueue}
+        isSteeringQueue={isSteeringQueue}
+        acquireSteerQueue={acquireSteerQueue}
+        onEditingChange={onEditingQueueChange}
+        onReorderingChange={onReorderingQueueChange}
+        key={thread.id}
+        side={side}
+      />
       <QuestionCard threadId={thread.id} waiting={thread.active_run?.state === "awaiting_approval"} />
       {gateCards}
       {hostLine ? <ComposerHostLine line={hostLine} /> : null}

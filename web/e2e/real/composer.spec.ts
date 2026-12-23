@@ -207,14 +207,13 @@ test("a follow-up steers or queues by setting, and the opposite key flips it", a
   await page.goto(`${service.page}#/new/${projectId}`);
   await send(page, "[hang]");
   await expect(page).toHaveURL(/#\/threads\//);
-  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible({ timeout: 15_000 });
   const id = threadIdOf(page);
   await expect
     .poll(async () => (await service.api<{ active_run: { state: string } | null }>("GET", `/api/threads/${id}`)).active_run?.state)
     .toBe("running");
   await box(page).fill("queued one");
   await box(page).press("Enter");
-  await page.getByRole("button", { name: "Show mission details" }).click();
   await expect(page.getByLabel("Queued messages").getByText("queued one")).toBeVisible();
   await expect(box(page)).toHaveValue("");
   await box(page).fill("steered now");

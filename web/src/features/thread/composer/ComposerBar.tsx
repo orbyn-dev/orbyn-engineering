@@ -1,5 +1,5 @@
 import { ArrowUp, ListPlus, Plus, Square } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { EngineStatus, ModelInfo, Thread } from "../../../api/types";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
@@ -45,8 +45,6 @@ export function ComposerBar({
   pickModel,
   stop,
   optionalActions,
-  openModelRef,
-  onModelPickerOpenChange,
 }: {
   followUp: "Decline and reply" | "Steer" | "Queue";
   field: ReactNode;
@@ -78,9 +76,6 @@ export function ComposerBar({
   stop(): Promise<void>;
   /** The action contributions, rendered through the contribution host inside the + menu. */
   optionalActions?: ReactNode;
-  /** Exposes the model-picker opener for external triggers such as the quiet composer footer. */
-  openModelRef?: MutableRefObject<((trigger: HTMLElement) => void) | null>;
-  onModelPickerOpenChange?: (open: boolean) => void;
 }) {
   const menuId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
@@ -115,24 +110,11 @@ export function ComposerBar({
     setModelPicker((current) => current ? null : { anchor: anchor.getBoundingClientRect(), trigger: anchor });
   });
 
-  const openModel = useCallback((trigger: HTMLElement) => {
+  const openModel = (trigger: HTMLElement) => {
     const target = trigger.closest("[hidden]") ? plus.current : trigger;
-    if (!target || busy || !engine) return;
-    if (!menuRef.current?.contains(trigger)) setMenuOpen(false);
+    if (!target) return;
     setModelPicker((current) => current?.trigger === target ? null : { anchor: target.getBoundingClientRect(), trigger: target });
-  }, [busy, engine, plus]);
-
-  useEffect(() => {
-    if (!openModelRef) return;
-    openModelRef.current = openModel;
-    return () => {
-      if (openModelRef.current === openModel) openModelRef.current = null;
-    };
-  }, [openModel, openModelRef]);
-
-  useEffect(() => {
-    onModelPickerOpenChange?.(modelPicker !== null);
-  }, [modelPicker, onModelPickerOpenChange]);
+  };
 
   return (
     <>

@@ -122,16 +122,14 @@ export function ToDoDock({
   steps,
   title = "To-dos",
   expanded: controlledExpanded,
-  defaultExpanded = false,
   onExpandedChange,
 }: {
   steps: readonly TodoStep[];
   title?: string;
   expanded?: boolean;
-  defaultExpanded?: boolean;
   onExpandedChange?: (expanded: boolean) => void;
 }) {
-  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(defaultExpanded);
+  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(false);
   const listId = useId();
   const head = useRef<HTMLButtonElement>(null);
   if (steps.length === 0) return null;
