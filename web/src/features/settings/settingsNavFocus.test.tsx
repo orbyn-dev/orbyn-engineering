@@ -26,24 +26,26 @@ function observeWidth(width: number) {
 }
 
 describe("the wide settings panel", () => {
-  it("lists every page under its group heading, and the pages outside Settings after them", async () => {
+  it("lists only live Settings pages under their group headings with zero outbound eject links", async () => {
     render(<SettingsPage section="chat" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     const listed = within(nav).getAllByRole("group").map((group) => [
       document.getElementById(group.getAttribute("aria-labelledby")!)?.textContent,
       within(group).getAllByRole("link").map((link) => link.textContent),
     ]);
-    // Crew and Account stay out until the service says they are on.
+    // Crew and Account stay out until the service says they are on; outbound eject links stay out of the sidebar.
     expect(listed).toEqual([
       ["General", ["Overview", "Appearance", "Keybindings", "About"]],
-      ["Chat & Code", ["Chat", "Threads", "Diffs & pull requests", "Archive"]],
-      ["Projects", ["Projects", "Source control", "Worktrees", "Skills", "Memory"]],
-      ["Crew & automation", ["Schedule defaults", "Scheduled tasks"]],
-      ["Connections & access", ["Providers", "Connections", "Tools and connectors", "Browser", "Secrets", "Plugins"]],
-      ["Account & usage", ["Maintenance", "Labs", "Usage"]],
+      ["Chat & Code", ["Chat", "Threads", "Diffs & pull requests"]],
+      ["Projects", ["Projects", "Source control", "Worktrees"]],
+      ["Connections & access", ["Providers", "Secrets"]],
+      ["Account & usage", ["Maintenance"]],
     ]);
     expect(within(nav).getAllByRole("link", { current: "page" }).map((link) => link.textContent)).toEqual(["Chat"]);
-    expect(within(nav).getByRole("link", { name: "Archive" })).toHaveAttribute("href", "#/archive");
+    expect(nav.querySelectorAll(".settings-leaves")).toHaveLength(0);
+    for (const removed of ["Skills", "Memory", "Usage", "Scheduled tasks", "Archive", "Plugins", "Connections", "Tools and connectors", "Browser", "Labs", "Schedule defaults"]) {
+      expect(within(nav).queryByRole("link", { name: removed })).toBeNull();
+    }
     expect(screen.queryByRole("navigation", { name: "Settings pages" })).toBeNull();
   });
 
@@ -51,13 +53,6 @@ describe("the wide settings panel", () => {
     render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     expect(within(nav).getByRole("link", { current: "page" })).toHaveTextContent("Appearance");
-  });
-
-  it("marks only the section link current when a destination shares its name", async () => {
-    render(<SettingsPage section="tasks" onClose={() => undefined} />);
-    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    expect(within(nav).getByRole("link", { name: "Schedule defaults" })).toHaveAttribute("aria-current", "page");
-    expect(within(nav).getByRole("link", { name: "Scheduled tasks" })).not.toHaveAttribute("aria-current");
     expect(within(nav).getAllByRole("link", { current: "page" })).toHaveLength(1);
   });
 });
@@ -78,11 +73,11 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     expect(nav).toBeVisible();
-    expect(within(nav).getAllByRole("group")).toHaveLength(6);
+    expect(within(nav).getAllByRole("group")).toHaveLength(5);
     expect(within(nav).getByRole("link", { name: "Chat" })).toHaveAttribute("aria-current", "page");
     expect(within(nav).getByRole("link", { name: "Providers" })).toHaveAttribute("href", "#/settings/providers");
-    expect(within(nav).getByRole("link", { name: "Connections" })).toHaveAttribute("href", "#/settings/connections");
-    expect(within(nav).getByRole("link", { name: "Archive" })).toHaveAttribute("href", "#/archive");
+    expect(within(nav).getByRole("link", { name: "Maintenance" })).toHaveAttribute("href", "#/settings/maintenance");
+    expect(nav.querySelectorAll(".settings-leaves")).toHaveLength(0);
     expect(within(nav).getByRole("link", { name: "Chat" })).toHaveFocus();
     expect(document.querySelector(".settings-scrim")).not.toBeNull();
     expect(document.querySelector(".settings-main")).toHaveAttribute("inert");
@@ -140,7 +135,7 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
     render(<SettingsPage section="general" onClose={() => undefined} />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Settings navigation" }));
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
-    const last = within(nav).getByRole("link", { name: "Labs" });
+    const last = within(nav).getByRole("link", { name: "Maintenance" });
     vi.mocked(Element.prototype.scrollIntoView).mockClear();
     last.focus();
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);

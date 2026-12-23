@@ -13,6 +13,7 @@ import { api, deviceTools } from "../api";
 import { usePluginsStore } from "../state/pluginsStore";
 import { PluginDetailChrome } from "../ui/PluginDetailChrome";
 import { BrowserProfilesPanel } from "./BrowserProfilesPanel";
+import { BrowserSettingsGroup } from "./BrowserSettingsGroup";
 import { SemStatusPanel } from "./SemStatusPanel";
 
 interface SurfaceProps {
@@ -165,6 +166,8 @@ export function BrowserPluginPage({ descriptor }: SurfaceProps) {
           </div>
         ) : null}
       </section>
+
+      <BrowserSettingsGroup />
 
       <section className="plugins-detail-card" aria-label="Browser profiles">
         <h2>Browser profiles</h2>

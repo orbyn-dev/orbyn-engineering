@@ -370,6 +370,26 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/workflow-changes/preview",
+        "core create_workflow_change_proposal: Preview, person transport, local only, secret-screened, policy-capped, stages pending diff without mutating live settings",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/apply",
+        "core apply_workflow_change_proposal: Preview, person transport, local only, actor_is_person=true, optimistic revision + ledger baseline check, returns undo_token",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/reject",
+        "core reject_workflow_change_proposal: Preview, person transport, local only, actor_is_person=true, marks pending proposal rejected without mutating live settings",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/undo",
+        "core undo_workflow_change_proposal: Preview, person transport, local only, actor_is_person=true, verifies undo_token and revision, reverts as new monotonic revision",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/maintenance/features",
         "core register_feature_health: Preview, person transport, trusted project, secret-screened, audited before mutation; local only",
     ),

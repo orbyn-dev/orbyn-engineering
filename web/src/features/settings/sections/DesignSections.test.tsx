@@ -90,12 +90,13 @@ it("leads the About card with the 40 px mark tile, not a lettered placeholder", 
   expect(container.querySelector(".set-card img")).toBeNull();
 });
 
-it("s-about: lists the five About rows the design draws, and the orbyn.dev link, with no platform line", async () => {
+it("s-about: lists the About rows and the orbyn.dev link, without a duplicate update-checks toggle or platform line", async () => {
   useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
   render(<AboutSection />);
   expect(await screen.findByText(/^Orbyn Engineering/)).toBeVisible();
   expect(screen.queryByText(/^Platform /)).toBeNull();
-  expect(screen.getByText("Check for updates automatically", { selector: ".setting-line-title" })).toBeVisible();
+  expect(screen.queryByText("Check for updates automatically")).toBeNull();
+  expect(screen.getByRole("radiogroup", { name: "Install app updates" })).toBeVisible();
   expect(screen.getByText("Agent CLIs")).toBeVisible();
   expect(screen.getByText("Open-source licences")).toBeVisible();
   expect(screen.getByText("Website, documentation and release notes")).toBeVisible();
@@ -134,44 +135,13 @@ it("turns whitespace-only changes out of the diff from Settings, the same switch
   useUi.getState().setPrefs({ diffIgnoreWhitespace: false });
 });
 
-it("shows Font smoothing on a Mac client", async () => {
+it("leaves removed Appearance bloat out of AppearanceSection", () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   render(<AppearanceSection />);
-  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
-  expect(screen.getByRole("switch", { name: "Font smoothing" })).toBeInTheDocument();
-});
-
-it("leaves Font smoothing out on a Windows client", async () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-  render(<AppearanceSection />);
-  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
   expect(screen.queryByRole("switch", { name: "Font smoothing" })).toBeNull();
-});
-
-it("shows Font smoothing through a Mac user agent when navigator.platform is empty", async () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("");
-  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X)");
-  render(<AppearanceSection />);
-  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
-  expect(screen.getByRole("switch", { name: "Font smoothing" })).toBeInTheDocument();
-});
-
-it("leaves Font smoothing out for an iPhone user agent that says like Mac OS X", async () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("");
-  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)");
-  render(<AppearanceSection />);
-  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
-  expect(screen.queryByRole("switch", { name: "Font smoothing" })).toBeNull();
-});
-
-it("changes sidebar visibility without resetting a migrated width, reading column or ordering", async () => {
-  useUi.setState({ workspaceLayout: "reading", sidebarCollapsed: true, sidebarWidth: 267, sidebarWidthCustom: true,
-    threadSort: "created_at", chatWidth: "wide", multilineRows: true });
-  render(<AppearanceSection />);
-  await userEvent.click(screen.getByRole("switch", { name: "Show sidebar" }));
-  expect(useUi.getState()).toMatchObject({ sidebarCollapsed: false, sidebarWidth: 267, sidebarWidthCustom: true,
-    threadSort: "created_at", chatWidth: "wide", multilineRows: true });
-  expect(screen.getAllByText("Any installed font name")).toHaveLength(2);
+  expect(screen.queryByRole("switch", { name: "Show sidebar" })).toBeNull();
+  expect(screen.queryByRole("radiogroup", { name: "Effort display" })).toBeNull();
+  expect(screen.queryByRole("radiogroup", { name: "Environment identification" })).toBeNull();
 });
 
 it("labels every action and context in words, keeps the ids in a tooltip, copies an id from the row menu, and searches both", async () => {
@@ -245,7 +215,7 @@ it("says why triage couldn't start and opens no draft", async () => {
   expect(useUi.getState().drafts[DRAFT_KEY]).toBeUndefined();
 });
 
-it("s-x-about: About draws the card with the version, Platform, Check for updates automatically, Agent CLIs with Check, Triage a problem, Open-source licences and orbyn.dev, in that order", async () => {
+it("s-x-about: About draws the card with the version, Install app updates, Platform, Agent CLIs with Check, Triage a problem, Open-source licences and orbyn.dev, in that order", async () => {
   mock.patchInfo({ platform: "macos" });
   useWorkspace.setState({ engines: { data: [engine({}), engine({ id: "codex", name: "Codex", version: "0.166.0" })], error: null, loading: false } });
   const { container } = render(<AboutSection />);
@@ -254,12 +224,12 @@ it("s-x-about: About draws the card with the version, Platform, Check for update
   const titles = lines.map((line) => line.querySelector(".setting-line-title, [class*='title']")?.textContent ?? line.textContent ?? "");
   const at = (text: string) => lines.findIndex((line) => line.textContent?.startsWith(text));
   expect(at("Platform")).toBeGreaterThanOrEqual(0);
-  const order = ["Platform", "Check for updates automatically", "Agent CLIs", "Triage a problem", "Open-source licences", "orbyn.dev"].map(at);
+  const order = ["Install app updates", "Platform", "Agent CLIs", "Triage a problem", "Open-source licences", "orbyn.dev"].map(at);
   expect(order.every((index) => index >= 0), titles.join(" | ")).toBe(true);
   expect([...order].sort((a, b) => a - b)).toEqual(order);
   expect(lines[at("Platform")]).toHaveTextContent("macOS");
   expect(screen.getByText(/^Orbyn Engineering /)).toBeVisible();
-  expect(screen.getByRole("switch", { name: /Check for updates automatically/ })).toBeInTheDocument();
+  expect(screen.queryByRole("switch", { name: /Check for updates automatically/ })).toBeNull();
   expect(screen.getByText("Claude Code 2.1.318 · Codex 0.166.0")).toBeVisible();
   expect(screen.getByRole("button", { name: "Check" })).toBeVisible();
   expect(screen.getByText("Opens a support draft for this version. Review it before sending.")).toBeVisible();

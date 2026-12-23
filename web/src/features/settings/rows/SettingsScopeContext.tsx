@@ -8,8 +8,8 @@ import { navigate, useRoute, type SettingsSection } from "../../../product/state
 
 // Device and global-only pages deliberately edit this client's/environment's defaults and ignore project selection.
 export const DEVICE_SETTINGS_SECTIONS: ReadonlySet<SettingsSection> = new Set([
-  "general", "account", "connections", "appearance", "chat", "keybindings",
-  "tools", "tasks", "browser", "crew", "secrets", "maintenance", "labs", "about",
+  "general", "account", "appearance", "chat", "keybindings",
+  "crew", "secrets", "maintenance", "about",
 ]);
 
 /** Pages that show the scope line under the title (Applying settings for a project on a device). */
@@ -30,6 +30,13 @@ export interface SettingsScopeContextValue {
   reload(): void;
 }
 
+const DEVICE_SCOPE_CATALOG: ProjectScopeCatalog = {
+  version: "",
+  groups: [],
+  metadata_complete: true,
+  selection: { kind: "all_projects" },
+};
+
 const SettingsScopeContext = createContext<SettingsScopeContextValue | null>(null);
 
 export function SettingsScopeProvider({ section, children }: { section: SettingsSection; children: ReactNode }) {
@@ -46,22 +53,26 @@ export function SettingsScopeProvider({ section, children }: { section: Settings
     } catch (error) {
       return { key, catalog: null, error: toFailure(error) };
     }
-  }, { keep: true });
+  }, { keep: true, enabled: active });
   // Never expose the preceding selection while its replacement request starts.
-  const current = result.data?.key === key;
+  const current = active && result.data?.key === key;
   const row = route.name === "settings" && route.section === section ? route.row : undefined;
   const select = useCallback((next: ProjectSettingsSelection | undefined) => {
     navigate({ name: "settings", section, row, selection: next, machine: undefined });
   }, [section, row]);
+  const { reload: reloadScope } = result;
+  const reload = useCallback(() => {
+    if (active) void reloadScope();
+  }, [active, reloadScope]);
   const value: SettingsScopeContextValue = {
     inheritance: INHERITANCE_SECTIONS.has(section),
     query,
-    catalog: current ? result.data!.catalog : null,
-    loading: !current || result.refreshing,
-    error: current ? result.data!.error : null,
+    catalog: active ? (current ? result.data!.catalog : null) : DEVICE_SCOPE_CATALOG,
+    loading: active ? (!current || result.refreshing) : false,
+    error: active && current ? result.data!.error : null,
     active,
     select,
-    reload: result.reload,
+    reload,
   };
   return <SettingsScopeContext.Provider value={value}>{children}</SettingsScopeContext.Provider>;
 }

@@ -1,3 +1,14 @@
+.kb-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.kb-toolbar .set-find {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
 /* Keybindings rows. The Action and When tracks keep a minimum width (see COLUMNS in
    Keybindings.tsx): a table narrower than those minimums scrolls sideways here rather than
    squeezing a track to nothing and letting one column's text draw over the next. */

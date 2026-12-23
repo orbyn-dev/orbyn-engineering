@@ -25,13 +25,12 @@ import { FallbackNotice, Library } from "../projects/Projects";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { useEngineHostCrashes } from "../../enginehost";
-import { PluginAliasBanner } from "../../plugins";
 import { useHostProcesses } from "../engineHost/HostProcesses";
 import { ProblemLine, mergeProblems, problemReport } from "../engineHost/HostCrashRow";
+import { ConnectionStatusBlock } from "./ConnectionStatusBlock";
 import { ServiceProcesses } from "./Processes";
 import { problemTime, RecentRequestsGroup } from "./RecentRequests";
 import { ResetAppGroup } from "./ResetAppGroup";
-import { SemStatusCard } from "./SemStatusCard";
 import { TelemetryGroup } from "./Telemetry";
 import { UpdateTrack } from "./UpdateTrack";
 
@@ -490,8 +489,9 @@ export function MaintenanceSection() {
       </SettingGroup>
       <CrewDiskGuard />
       <CleanupGroup />
-      <AdvancedGroup id="maintenance-diagnostics" label="Diagnostics & processes" summary="Service status, recent problems, running processes, and recent requests">
+      <AdvancedGroup id="maintenance-diagnostics" label="Diagnostics & processes" summary="Service status, connections, recent problems, running processes, and recent requests">
         <DiagnosticsGroup />
+        <ConnectionStatusBlock />
       </AdvancedGroup>
       <AdvancedGroup id="maintenance-telemetry" label="OpenTelemetry export" summary="Traces, metrics, and logs OTLP endpoints">
         <TelemetryGroup />
@@ -500,16 +500,6 @@ export function MaintenanceSection() {
         {library?.native_skills === false && !library.problem ? <FallbackNotice /> : null}
         {library ? <Library library={library} /> : null}
         <LibraryChoice />
-      </AdvancedGroup>
-      <AdvancedGroup id="maintenance-semantic-code" label="Semantic Code (sem)" summary="Local semantic diff and impact engine">
-        <SettingGroup title="Semantic Code">
-          <SemStatusCard />
-          <PluginAliasBanner
-            route={{ name: "plugins", plugin: "sem" }}
-            label="Semantic Code (sem)"
-            prefix="Open in Plugins"
-          />
-        </SettingGroup>
       </AdvancedGroup>
       <ResetAppGroup />
     </>

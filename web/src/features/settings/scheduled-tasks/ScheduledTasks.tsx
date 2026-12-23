@@ -1,7 +1,8 @@
 import { ScheduledTaskDefaults } from "./ScheduledTaskDefaults";
 export { ScheduledTaskDefaults };
+import "../rows/advancedGroup.css";
 import { chooseDraftEngine } from "../../../product/engines/draftEngine";
-import { AlertTriangle, Check, Clock, CloudOff, Plus, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Clock, CloudOff, Plus, RefreshCw, X } from "lucide-react";
 import "../ScheduledTasks.css";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { NETWORK_ERROR, deleteScheduledTask, saveScheduledTask, setScheduledTaskEnabled } from "../api";
@@ -460,11 +461,12 @@ function LastRun({ task }: { task: ScheduledTask }) {
 export function ScheduledTasksPage() {
   const tasks = useTaskList();
   const [creating, setCreating] = useState(false);
+  const [defaultsOpen, setDefaultsOpen] = useState(false);
   const offline = useConnectionKind() !== null;
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
   const route = useRoute();
-  const selection = route.name === "tasks" || (route.name === "settings" && route.section === "tasks") ? route : undefined;
+  const selection = route.name === "tasks" ? route : undefined;
   const linkedId = selection?.task;
   const openTask = linkedId === undefined ? undefined : tasks.data?.find((task) => task.id === linkedId);
   const select = (task?: string, edit?: boolean) => {
@@ -555,6 +557,22 @@ export function ScheduledTasksPage() {
             })}
           </div>
         )}
+        <section className="set-adv" aria-label="Defaults">
+          <button
+            type="button"
+            className="set-adv-toggle"
+            aria-expanded={defaultsOpen}
+            aria-controls="tasks-defaults-body"
+            onClick={() => setDefaultsOpen((open) => !open)}
+          >
+            <ChevronRight size={14} strokeWidth={1.75} className="set-adv-chevron" data-open={defaultsOpen ? "true" : undefined} aria-hidden />
+            <span className="set-adv-label">Defaults</span>
+            {!defaultsOpen ? <span className="set-adv-summary">Usage limit guard and run notifications</span> : null}
+          </button>
+          <div id="tasks-defaults-body" className="set-adv-body" hidden={!defaultsOpen}>
+            {defaultsOpen ? <ScheduledTaskDefaults /> : null}
+          </div>
+        </section>
       </div>
     </>
   );

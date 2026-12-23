@@ -182,7 +182,7 @@ it("shows the scope line on all project-scoped sections so overrides stay switch
 });
 
 it("global-only sections ignore sticky project selection and treat effective scope as all_projects", async () => {
-  for (const section of ["maintenance", "tasks", "crew"] as const) {
+  for (const section of ["maintenance", "crew"] as const) {
     window.location.hash = `#/settings/${section}?project=mock%3Ap-app&checkout=p-app`;
     const { unmount } = render(
       <SettingsScopeProvider section={section}>
@@ -194,4 +194,74 @@ it("global-only sections ignore sticky project selection and treat effective sco
     expect(screen.getByTestId("global-query")).toHaveTextContent("{}");
     unmount();
   }
+});
+
+it("does not fetch /api/settings/project-scopes on device-only pages while project-scoped pages still fetch normally", async () => {
+  const projectScopesCalls = () => vi.mocked(fetch).mock.calls
+    .filter(([url]) => String(url) === "/api/settings/project-scopes");
+
+  for (const section of ["general", "appearance", "maintenance", "about"] as const) {
+    vi.mocked(fetch).mockClear();
+    window.location.hash = `#/settings/${section}`;
+    const { unmount } = render(
+      <SettingsScopeProvider section={section}>
+        <GlobalProbe />
+      </SettingsScopeProvider>,
+    );
+    expect(screen.getByTestId("global-active")).toHaveTextContent("false");
+    expect(screen.getByTestId("global-kind")).toHaveTextContent("all_projects");
+    expect(projectScopesCalls()).toHaveLength(0);
+    unmount();
+  }
+
+  for (const section of ["threads", "projects"] as const) {
+    vi.mocked(fetch).mockClear();
+    window.location.hash = `#/settings/${section}`;
+    const { unmount } = render(
+      <SettingsScopeProvider section={section}>
+        <GlobalProbe />
+      </SettingsScopeProvider>,
+    );
+    await waitFor(() => expect(projectScopesCalls().length).toBeGreaterThanOrEqual(1));
+    await waitFor(() => expect(screen.getByTestId("global-kind")).toHaveTextContent("all_projects"));
+    expect(screen.getByTestId("global-active")).toHaveTextContent("true");
+    unmount();
+  }
+});
+
+it("fetches /api/settings/project-scopes only after transitioning a mounted provider from general to threads and stops again on return", async () => {
+  const projectScopesCalls = () => vi.mocked(fetch).mock.calls
+    .filter(([url]) => String(url) === "/api/settings/project-scopes");
+
+  vi.mocked(fetch).mockClear();
+  window.location.hash = "#/settings/general";
+  const { rerender } = render(
+    <SettingsScopeProvider section="general">
+      <GlobalProbe />
+    </SettingsScopeProvider>,
+  );
+  expect(screen.getByTestId("global-active")).toHaveTextContent("false");
+  expect(screen.getByTestId("global-kind")).toHaveTextContent("all_projects");
+  expect(projectScopesCalls()).toHaveLength(0);
+
+  window.location.hash = "#/settings/threads";
+  rerender(
+    <SettingsScopeProvider section="threads">
+      <GlobalProbe />
+    </SettingsScopeProvider>,
+  );
+  await waitFor(() => expect(projectScopesCalls()).toHaveLength(1));
+  await waitFor(() => expect(screen.getByTestId("global-kind")).toHaveTextContent("all_projects"));
+  expect(screen.getByTestId("global-active")).toHaveTextContent("true");
+
+  vi.mocked(fetch).mockClear();
+  window.location.hash = "#/settings/general";
+  rerender(
+    <SettingsScopeProvider section="general">
+      <GlobalProbe />
+    </SettingsScopeProvider>,
+  );
+  expect(screen.getByTestId("global-active")).toHaveTextContent("false");
+  expect(screen.getByTestId("global-kind")).toHaveTextContent("all_projects");
+  expect(projectScopesCalls()).toHaveLength(0);
 });

@@ -2,10 +2,9 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
 import { useUi } from "../../../product/state/ui";
-import { SearchEngineRows } from "./SearchEngineRows";
-import { SettingGroup } from "../rows/SettingRow";
+import { SearchEngineRows } from "./BrowserSearchEngineRows";
 
-const mount = () => render(<SettingGroup><SearchEngineRows /></SettingGroup>);
+const mount = () => render(<SearchEngineRows />);
 const engine = () => screen.getByRole("button", { name: "Search engine" });
 
 beforeEach(() => {

@@ -77,14 +77,14 @@ it("s-x-chat-shortcut: Send shortcut offers Enter, Enter with several lines, and
 it("s-x-chat-display: reading and composer rows carry the design's labels and notes", async () => {
   const user = userEvent.setup();
   render(<ChatSection />);
-  await user.click(screen.getByRole("button", { name: "More chat & links" }));
+  await user.click(screen.getByRole("button", { name: "More chat" }));
   const stamp = screen.getByRole("radiogroup", { name: "Timestamp format" });
   for (const name of ["System default", "12-hour", "24-hour"]) expect(within(stamp).getByRole("radio", { name })).toBeVisible();
   const rows: [string, string | null][] = [
     ["Word wrap", "Wrap long lines in code"],
     ["Keep checkout and branch visible", "In the composer’s context line"],
+    ["Context window indicator", "Shows how full the context is, as a circle in the composer."],
     ["Show skills in the slash menu", null],
-    ["Float pages agents open", "Float a page over the chat instead of replacing the panel"],
     ["Open Changes after large turns", "Opens the Changes panel by itself"],
   ];
   for (const [name, note] of rows) {
@@ -93,34 +93,29 @@ it("s-x-chat-display: reading and composer rows carry the design's labels and no
   }
 });
 
-it("s-x-appearance-display: Light and Dark theme, Contrast, Font smoothing, Effort display, Panel animations and the Theme editor row", async () => {
-  const user = userEvent.setup();
+it("s-x-appearance-display: curated theme presets, top-level Contrast and Reduce motion, without retired controls", () => {
+  useUi.setState({ theme: "system", darkPreset: null, lightPreset: null });
   render(<AppearanceSection />);
-  await user.click(screen.getByRole("button", { name: /^More appearance/ }));
-  expect(screen.getByRole("button", { name: "Light theme" })).toHaveTextContent("Orbyn Light");
-  expect(screen.getByRole("button", { name: "Dark theme" })).toHaveTextContent("Orbyn Dark");
+  expect(within(screen.getByRole("radiogroup", { name: "Light theme" })).getByRole("radio", { name: "Orbyn Light" })).toBeChecked();
+  expect(within(screen.getByRole("radiogroup", { name: "Dark theme" })).getByRole("radio", { name: "Orbyn Dark" })).toBeChecked();
   const contrast = screen.getByRole("radiogroup", { name: "Contrast" });
   expect(within(contrast).getByRole("radio", { name: "Standard" })).toBeVisible();
   expect(within(contrast).getByRole("radio", { name: "Higher" })).toBeVisible();
-  expect(screen.getByRole("switch", { name: "Font smoothing" })).toBeVisible();
-  expect(screen.getByText("Smooth text on macOS")).toBeVisible();
-  const effort = screen.getByRole("radiogroup", { name: "Effort display" });
-  expect(within(effort).getByRole("radio", { name: "Name" })).toBeVisible();
-  expect(within(effort).getByRole("radio", { name: "Bars" })).toBeVisible();
-  expect(screen.getByText("How effort shows in the composer")).toBeVisible();
-  expect(screen.getByRole("spinbutton", { name: "Panel animations" })).toBeVisible();
-  expect(screen.getByText("How long the side panel takes to open. 0 turns it off.")).toBeVisible();
-  expect(screen.getByText("Theme editor")).toBeVisible();
-  expect(screen.getByText("Edit a theme as a file or token by token")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Edit…" })).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Reduce motion" })).toBeVisible();
+  expect(screen.queryByRole("switch", { name: "Font smoothing" })).toBeNull();
+  expect(screen.queryByRole("radiogroup", { name: "Effort display" })).toBeNull();
+  expect(screen.queryByText("Theme editor")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Edit…" })).toBeNull();
 });
 
-it("s-x-appearance-sizes: each size has a px field, hides Reset at default, shows Reset when changed, and updates the Preview card", async () => {
+it("s-x-appearance-sizes: Interface scale maps to uiSize and Fonts & code size holds chat/code/terminal px fields and Preview", async () => {
   const user = userEvent.setup();
   useUi.getState().setPrefs({ typography: { ...useUi.getState().typography, uiSize: 16, chatSize: 16, codeSize: 13, terminalSize: 12 } });
   render(<AppearanceSection />);
+  const scale = screen.getByRole("radiogroup", { name: "Interface scale" });
+  expect(within(scale).getByRole("radio", { name: "100%" })).toBeChecked();
+  await user.click(screen.getByRole("button", { name: /^Fonts & code size/ }));
   const expected: [string, string][] = [
-    ["Interface size", "Sidebar, settings and menus. Applied as page zoom: 16 = 100%."],
     ["Chat size", "Messages and tool calls"],
     ["Code size", "Diffs, code blocks and files"],
     ["Terminal size", "The terminal tab"],
@@ -130,7 +125,6 @@ it("s-x-appearance-sizes: each size has a px field, hides Reset at default, show
     expect(screen.getByText(note)).toBeVisible();
     expect(screen.queryByRole("button", { name: `Reset ${title}` })).toBeNull();
   }
-  expect(screen.queryByText(/default 16/)).toBeNull();
   expect(screen.getByText("Preview")).toBeVisible();
   expect(screen.getByText("The redirect ignores the next parameter.")).toBeVisible();
   expect(screen.getByText('const next = params.get("next");')).toBeVisible();
@@ -142,10 +136,10 @@ it("s-x-appearance-sizes: each size has a px field, hides Reset at default, show
   expect(screen.queryByRole("button", { name: "Reset Chat size" })).toBeNull();
 });
 
-it("s-x-appearance-env: the environment group says it is published to every viewer and offers Default theme, Environment icon and Environment identification", async () => {
+it("s-x-appearance-env: the environment group says it is published to every viewer and offers Default theme and Environment icon without Environment identification", async () => {
   const user = userEvent.setup();
   render(<AppearanceSection />);
-  await user.click(screen.getByRole("button", { name: /^More appearance/ }));
+  await user.click(screen.getByRole("button", { name: /^Fonts & code size/ }));
   expect(screen.getByText("Published to every viewer of this computer.")).toBeVisible();
   expect(screen.queryByText("Anyone who opens this computer’s threads from another device sees this theme and icon.")).toBeNull();
   const theme = await screen.findByRole("button", { name: "Default theme" });
@@ -158,9 +152,7 @@ it("s-x-appearance-env: the environment group says it is published to every view
   expect(screen.getByRole("option", { name: "Laptop" })).toBeInTheDocument();
   await user.click(icon);
   expect(screen.getByText("Shown next to this computer’s name")).toBeVisible();
-  const identification = screen.getByRole("radiogroup", { name: "Environment identification" });
-  for (const name of ["Artwork", "Version pill", "None"]) expect(within(identification).getByRole("radio", { name })).toBeVisible();
-  expect(screen.getByText("How the sidebar marks a Dev or Nightly build of this environment.")).toBeVisible();
+  expect(screen.queryByRole("radiogroup", { name: "Environment identification" })).toBeNull();
 });
 
 it("s-x-general-lists: Project grouping, Project order, Thread order, Working section, Rows and Activity profile", async () => {

@@ -13,24 +13,6 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it("shows Open links from other apps here on a Mac client", async () => {
-  const user = userEvent.setup();
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-  render(<ChatSection />);
-  await user.click(screen.getByRole("button", { name: "More chat & links" }));
-  expect(await screen.findByRole("switch", { name: "Open links from other apps here" })).toBeInTheDocument();
-  expect(screen.getByText("macOS links open in the Browser panel")).toBeVisible();
-});
-
-it("leaves Open links from other apps here out on a Windows client", async () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-  render(<ChatSection />);
-  // Wait for the preferences to arrive before calling the row absent.
-  expect(await screen.findByRole("switch", { name: "Snooze until limits reset" })).toBeInTheDocument();
-  expect(screen.queryByRole("switch", { name: "Open links from other apps here" })).toBeNull();
-  expect(screen.queryByText("macOS links open in the Browser panel")).toBeNull();
-});
-
 it("offers the reference usage-limit defaults with their existing preference keys", async () => {
   const user = userEvent.setup();
   render(<ChatSection />);
@@ -76,36 +58,20 @@ it("drops the no-op Compact idle threads row and accepts no idle-compaction over
   expect(screen.queryByText(/idle compaction uses unrequested model tokens/)).toBeNull();
 });
 
-it("exposes warm next turn under Chat advanced", async () => {
+it("exposes warm next turn and context window indicator under More chat without browser link rows", async () => {
   const user = userEvent.setup();
   render(<ChatSection />);
-  await user.click(screen.getByRole("button", { name: "More chat & links" }));
+  await user.click(screen.getByRole("button", { name: "More chat" }));
   const warm = await screen.findByRole("switch", { name: "Warm the next turn" });
   expect(warm).not.toBeChecked();
   await user.click(warm);
   await waitFor(() => expect(sentEdits()).toEqual([{ warm_next_turn: { op: "set", value: true } }]));
-});
-
-it("s-x-chat-links: draws the search engine, where links open, links from other apps on a Mac, and the idle-thread and usage-limit rows", async () => {
-  const user = userEvent.setup();
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-  render(<ChatSection />);
-  await user.click(screen.getByRole("button", { name: "More chat & links" }));
-  const engine = await screen.findByRole("button", { name: "Search engine" });
-  expect(engine).toHaveTextContent("Google");
-  await user.click(engine);
-  expect(within(screen.getByRole("listbox")).getAllByRole("option").map((option) => option.textContent)).toEqual(["Google", "DuckDuckGo", "Bing", "Brave", "Kagi", "Startpage", "Custom…"]);
-  await user.click(engine);
-  expect(screen.getByText("For the Browser panel’s address bar")).toBeVisible();
-  const links = screen.getByRole("radiogroup", { name: "Open links in" });
-  expect(within(links).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["System browser", "Browser panel"]);
-  expect(within(links).getByRole("radio", { name: "System browser" })).toBeChecked();
-  expect(screen.getByRole("switch", { name: "Open links from other apps here" })).toBeInTheDocument();
-  expect(screen.getByText("macOS links open in the Browser panel")).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Context window indicator" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Search engine" })).toBeNull();
+  expect(screen.queryByRole("radiogroup", { name: "Open links in" })).toBeNull();
+  expect(screen.queryByRole("switch", { name: "Float pages agents open" })).toBeNull();
+  expect(screen.queryByRole("switch", { name: "Open links from other apps here" })).toBeNull();
   expect(screen.getByText("Idle threads and limits")).toBeVisible();
-  expect(screen.getByRole("switch", { name: "Warm the next turn" })).toBeInTheDocument();
-  expect(screen.queryByRole("switch", { name: "Compact idle threads" })).toBeNull();
-  expect(screen.queryByRole("radiogroup", { name: "Idle compaction" })).toBeNull();
   expect(screen.getByRole("switch", { name: "Snooze until limits reset" })).toBeInTheDocument();
   expect(screen.getByRole("switch", { name: "Resume after usage limits" })).toBeInTheDocument();
 });

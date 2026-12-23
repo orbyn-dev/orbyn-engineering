@@ -39,13 +39,11 @@ describe("routes", () => {
     { name: "trust", projectId: "p", threadId: "t" },
     { name: "settings", section: null },
     { name: "settings", section: "projects" },
-    { name: "settings", section: "appearance", sub: "theme-editor" },
     { name: "settings", section: "chat", row: "search-engine" },
     { name: "settings", section: "threads", machine: "remote/missing" },
     { name: "settings", section: "worktrees", selection: { kind: "project_group", group_key: "group:/one?x" } },
     { name: "settings", section: "threads", selection: { kind: "checkout", group_key: "group:/one", project_id: "id/2" } },
     { name: "archive" },
-    { name: "settings", section: "tasks" },
     { name: "settings", section: "crew", crewPage: "areas" },
     { name: "settings", section: "crew", crewPage: "areas", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "capacity" },
@@ -192,9 +190,13 @@ describe("routes", () => {
     expect(parseRoute("#/settings/crew/escapes?area=web%2Fauth")).toEqual({ name: "settings", section: "crew", crewPage: "escapes" });
   });
 
-  it("reads a row key from a Settings address, only a plain one, and never on Crew or over a sub-page", () => {
+  it("reads a row key from a Settings address, only a plain one, and redirects retired theme-editor to Appearance", () => {
     expect(parseRoute("#/settings/chat/search-engine")).toEqual({ name: "settings", section: "chat", row: "search-engine" });
-    expect(parseRoute("#/settings/appearance/theme-editor")).toEqual({ name: "settings", section: "appearance", sub: "theme-editor" });
+    expect(parseRoute("#/settings/appearance/theme-editor")).toEqual({ name: "settings", section: "appearance" });
+    expect(parseRoute("#/settings/appearance/theme-editor?machine=away&project=g")).toEqual({
+      name: "settings", section: "appearance", machine: "away", selection: { kind: "project_group", group_key: "g" },
+    });
+    expect(routeHref({ name: "settings", section: "appearance", sub: "theme-editor" })).toBe("#/settings/appearance");
     for (const bad of ["__proto__", "Search_Engine", "a%2Fb", "a b", "-a", "a--b", "a".repeat(5) + "-", ""]) {
       expect(parseRoute(`#/settings/chat/${bad}`)).toEqual({ name: "settings", section: "chat" });
     }
@@ -263,19 +265,24 @@ describe("routes", () => {
     expect(window.location.hash).toBe("#/settings/threads");
   });
 
-  it("moves archived chats and selected schedules out of preferences while retaining defaults", () => {
+  it("redirects retired Settings sections (connections, tools, labs, tasks, browser, archive) cleanly without 404", () => {
+    expect(parseRoute("#/settings/connections")).toEqual({ name: "settings", section: "maintenance" });
+    expect(parseRoute("#/settings/tools")).toEqual({ name: "plugins", plugin: "mcp" });
+    expect(parseRoute("#/settings/tools/streaming-voice")).toEqual({ name: "plugins", plugin: "streaming_voice" });
+    expect(parseRoute("#/settings/tools/computer-use")).toEqual({ name: "plugins", plugin: "computer_use" });
+    expect(parseRoute("#/settings/browser")).toEqual({ name: "plugins", plugin: "browser" });
+    expect(parseRoute("#/settings/labs")).toEqual({ name: "plugins", plugin: "labs" });
+    expect(parseRoute("#/settings/labs/multiline-rows")).toEqual({ name: "settings", section: "appearance", row: "wrap-titles" });
+    expect(parseRoute("#/settings/labs/context-window-indicator")).toEqual({ name: "settings", section: "chat", row: "context-window-indicator" });
+    expect(parseRoute("#/settings/tasks")).toEqual({ name: "tasks" });
     expect(parseRoute("#/settings/tasks?task=")).toEqual({ name: "tasks", task: "" });
     expect(parseRoute("#/settings/tasks?task=a%2Fb&edit=1")).toEqual({ name: "tasks", task: "a/b", edit: true });
-    expect(routeHref({ name: "settings", section: "tasks", task: "task-2", edit: true })).toBe("#/tasks?task=task-2&edit=1");
-    expect(parseRoute("#/settings/tasks/notify-runs?project=g")).toEqual({
-      name: "settings", section: "tasks", row: "notify-runs", selection: { kind: "project_group", group_key: "g" },
-    });
-    expect(parseRoute("#/settings/labs/multiline-rows")).toEqual({ name: "settings", section: "appearance", row: "wrap-titles" });
+    expect(parseRoute("#/settings/tasks/notify-runs?project=g")).toEqual({ name: "tasks" });
     expect(parseRoute("#/settings/archive")).toEqual({ name: "archive" });
   });
 
-  it("reads a page inside a page, and keeps an unknown page name as data, never as a lookup key", () => {
-    expect(parseRoute("#/settings/appearance/theme-editor")).toEqual({ name: "settings", section: "appearance", sub: "theme-editor" });
+  it("redirects retired theme-editor to Appearance and keeps an unknown page name as data, never as a lookup key", () => {
+    expect(parseRoute("#/settings/appearance/theme-editor")).toEqual({ name: "settings", section: "appearance" });
     // A sub-page the section does not have is read as a row key, which Settings looks up and ignores when it has no such row.
     expect(parseRoute("#/settings/appearance/nope")).toEqual({ name: "settings", section: "appearance", row: "nope" });
     expect(parseRoute("#/settings/chat/theme-editor")).toEqual({ name: "settings", section: "chat", row: "theme-editor" });
