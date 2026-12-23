@@ -117,6 +117,8 @@ describe("which requests carry the person key", () => {
   it("sends the key on the keybinding reset and not on the plain keybindings write", () => {
     expect(sendsPersonKey("POST", "/api/keybindings/reset")).toBe(true);
     expect(sendsPersonKey("POST", "/api/keybindings")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/diagnostics/storage-hygiene/prune")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/diagnostics/storage-hygiene?retention_days=30")).toBe(false);
   });
 
   it("is exactly the service's person rows plus its field-level rows", () => {

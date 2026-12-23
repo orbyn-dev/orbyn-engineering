@@ -33,7 +33,9 @@ pub mod crew_reality;
 pub mod crew_routines;
 mod crew_workspaces;
 mod db;
-pub use db::ReadGuard;
+pub use db::{
+    MAX_TOOL_CALL_RETENTION_DAYS, MIN_TOOL_CALL_RETENTION_DAYS, ReadGuard, ToolCallHygieneReport,
+};
 mod devices;
 mod governance;
 mod hub;

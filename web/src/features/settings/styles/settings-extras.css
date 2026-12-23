@@ -156,3 +156,7 @@
     padding-right: 16px;
   }
 }
+
+.setting-line[data-muted="true"] .setting-line-text {
+  opacity: 0.55;
+}

@@ -36,14 +36,14 @@ it("s-x-archive-delete: Delete asks Delete “<title>”? with Cancel focused, s
   await waitFor(() => expect(remove).toHaveBeenCalledWith("a1"));
 });
 
-it("Chat keeps the context window indicator while title wrapping stays in Appearance", async () => {
+it("Chat keeps the context window indicator top-level while title wrapping stays in Appearance", async () => {
   installMockFetch();
   const user = userEvent.setup();
   useUi.getState().setPrefs({ multilineRows: false, contextMeter: false });
   render(<ChatSection />);
-  await user.click(screen.getByRole("button", { name: "More chat" }));
   expect(screen.queryByRole("switch", { name: "Multiline rows" })).toBeNull();
   const toggle = screen.getByRole("switch", { name: "Context window indicator" });
+  expect(toggle).toBeVisible();
   expect(toggle).not.toBeChecked();
   expect(screen.getByText("Shows how full the context is, as a circle in the composer.")).toBeVisible();
   await user.click(toggle);

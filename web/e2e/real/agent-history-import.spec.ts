@@ -29,7 +29,8 @@ test("a saved Claude conversation goes from found to added, trusted, and importe
     `${JSON.stringify({ type: "user", uuid: crypto.randomUUID(), sessionId: SESSION, cwd: service.repo, message: { role: "user", content: PROMPT } })}\n${JSON.stringify({ type: "assistant", uuid: crypto.randomUUID(), sessionId: SESSION, cwd: service.repo, message: { role: "assistant", content: "Looking at it." } })}\n`,
   );
 
-  await page.goto(`${service.page}#/settings/threads`);
+  await page.goto(`${service.page}#/settings/chat`);
+  await page.getByRole("button", { name: "Advanced" }).click();
   await page.getByRole("button", { name: "Import…" }).click();
   const row = page.getByText(PROMPT, { exact: true });
   await expect(row).toBeVisible({ timeout: 30_000 });

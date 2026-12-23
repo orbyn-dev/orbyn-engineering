@@ -1,4 +1,5 @@
 import { CrewDiskGuard } from "./storage/CrewDiskGuard";
+import { StorageHygieneCard } from "./storage/StorageHygieneCard";
 import { useCleanupSafety } from "./CleanupSafety";
 import { settingsLabel } from "../settingsSearch";
 import { Copy, RefreshCw } from "lucide-react";
@@ -488,6 +489,7 @@ export function MaintenanceSection() {
         </SettingRow>
       </SettingGroup>
       <CrewDiskGuard />
+      <StorageHygieneCard />
       <CleanupGroup />
       <AdvancedGroup id="maintenance-diagnostics" label="Diagnostics & processes" summary="Service status, connections, recent problems, running processes, and recent requests">
         <DiagnosticsGroup />
