@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
+import { MaintenanceSection } from "../maintenance/Maintenance";
 import { AppearanceSection } from "../pages/Appearance";
 import { ACTIVITY_PROFILE_DESCRIPTION } from "./BackgroundPauseBlock";
 import { ChatSection } from "./ChatSection";
@@ -138,10 +139,10 @@ it("s-x-appearance-sizes: Interface scale maps to uiSize and Fonts & code size h
   expect(screen.queryByRole("button", { name: "Reset Chat size" })).toBeNull();
 });
 
-it("s-x-appearance-env: the environment group says it is published to every viewer and offers Default theme and Environment icon without Environment identification", async () => {
+it("s-x-appearance-env: This device in System & About says it is published to every viewer and offers Default theme and Environment icon without Environment identification", async () => {
   const user = userEvent.setup();
-  render(<AppearanceSection />);
-  await user.click(screen.getByRole("button", { name: /^Fonts & code size/ }));
+  render(<MaintenanceSection />);
+  await user.click(screen.getByRole("button", { name: /^This device/ }));
   expect(screen.getByText("Published to every viewer of this computer.")).toBeVisible();
   expect(screen.queryByText("Anyone who opens this computer’s threads from another device sees this theme and icon.")).toBeNull();
   const theme = await screen.findByRole("button", { name: "Default theme" });

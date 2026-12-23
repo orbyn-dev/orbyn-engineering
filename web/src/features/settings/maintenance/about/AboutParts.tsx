@@ -1,25 +1,33 @@
 import { ChevronLeft, Search } from "lucide-react";
-import { settingsLabel } from "../settingsSearch";
+import { settingsLabel } from "../../settingsSearch";
 import { Fragment, useRef, useState } from "react";
-import { api, readTriagePlaybook } from "../api";
-import { toFailure, useAsync } from "../../../lib/useAsync";
-import { useUi } from "../../../product/state/ui";
-import { useWorkspace } from "../../../product/state/workspace";
-import { Button, LinkButton } from "../../../ui/controls";
-import licenses from "../licenses.json";
-import { Segmented } from "../../../ui/Segmented";
-import { SettingGroup, SettingRow } from "../rows/SettingRow";
-import { PreferenceGroups } from "../rows/PreferenceRows";
-import { navigate } from "../../../product/state/route";
-import { AppDataNoticeButton, AppDataNoticePanel } from "../../../product/dataNotice/AppDataNotice";
-import { LogoTile } from "../../../product/ui/Logo";
-import { DRAFT_KEY, SCRATCH } from "../../../product/state/draftStore";
+import { api, readTriagePlaybook } from "../../api";
+import type { ServerInfo } from "../../../../generated/ServerInfo";
+import { toFailure } from "../../../../lib/useAsync";
+import { useUi, type ThemeChoice } from "../../../../product/state/ui";
+import { noUpdateChannel, useWorkspace } from "../../../../product/state/workspace";
+import { Button, LinkButton } from "../../../../ui/controls";
+import licenses from "../../licenses.json";
+import { Segmented } from "../../../../ui/Segmented";
+import { SettingGroup, SettingRow } from "../../rows/SettingRow";
+import { PreferenceGroups } from "../../rows/PreferenceRows";
+import { navigate } from "../../../../product/state/route";
+import { AppDataNoticeButton, AppDataNoticePanel } from "../../../../product/dataNotice/AppDataNotice";
+import { LogoTile } from "../../../../product/ui/Logo";
+import { DRAFT_KEY, SCRATCH } from "../../../../product/state/draftStore";
+import { THEME_PRESETS } from "../../../../styles/themes";
+import { ENVIRONMENT_ICON_CHOICES } from "../../EnvironmentIcon";
 
 /** Text the service chose: cut so no line grows the card. React escapes it; it is never markup. Each feature keeps its own copy of this cap. */
 const plain = (text: string, max = 80): string => (text.length > max ? `${text.slice(0, max)}…` : text);
 
 const PLATFORM_NAMES: Record<string, string> = { macos: "macOS", windows: "Windows", linux: "Linux" };
 
+const THEME_BASE_CHOICES: { value: ThemeChoice; label: string }[] = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
 
 /** A licence file a package ships, kept whole: the copyright statement and the licence text. */
 interface Notice {
@@ -53,7 +61,7 @@ export function LicenceLists({ onBack }: { onBack(): void }) {
   return (
     <>
       <div className="set-back">
-        <Button small tone="quiet" icon={<ChevronLeft size={13} aria-hidden />} onClick={onBack}>About</Button>
+        <Button small tone="quiet" icon={<ChevronLeft size={13} aria-hidden />} onClick={onBack}>System &amp; About</Button>
         <h2 className="set-back-title">Open-source licences</h2>
       </div>
       <div className="set-licence-bar">
@@ -125,7 +133,7 @@ function TriageRow() {
     }
   };
   return (
-    <SettingRow title={settingsLabel("about-triage")} description="Opens a support draft for this version. Review it before sending.">
+    <SettingRow title={settingsLabel("maintenance-triage")} description="Opens a support draft for this version. Review it before sending.">
       <Button small onClick={() => void start()}>
         Start triage
       </Button>
@@ -133,31 +141,29 @@ function TriageRow() {
   );
 }
 
-/** The agent CLIs Orbyn found and their versions, with a re-check. */
-function AgentClis() {
-  const engines = useWorkspace((state) => state.engines.data);
-  const refresh = useWorkspace((state) => state.refreshEngines);
-  const [checking, setChecking] = useState(false);
-  const found = (engines ?? []).filter((engine) => !engine.instance_of && engine.installed && engine.version);
-  if (found.length === 0) return null;
-  return (
-    <SettingRow title="Agent CLIs" description={found.map((engine) => `${engine.name} ${engine.version}`).join(" · ")}>
-      <Button small busy={checking} onClick={() => { setChecking(true); void api.refreshEngines().then(refresh).finally(() => setChecking(false)); }}>Check</Button>
-    </SettingRow>
-  );
+export interface DownloadedUpdate {
+  latest: string;
+  error: string | null;
+  disabled: boolean;
+  later(): void;
+  restart(): void;
 }
 
-/** The app update, once downloaded: the card says so and offers a restart, as Maintenance does. Later hides it until the page opens again. */
-function useDownloadedUpdate() {
-  const app = useWorkspace((state) => state.updates.data?.app);
+/** The app update, once downloaded: the card says so and offers a restart. Later hides it until the page opens again. */
+export function useDownloadedUpdate(): DownloadedUpdate | null {
+  const updates = useWorkspace((state) => state.updates.data);
+  const unsupported = useWorkspace((state) => state.updatesUnsupported);
+  const noChannel = unsupported || noUpdateChannel(updates);
+  const app = updates?.app;
   const [later, setLater] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const submitting = useRef(false);
-  const done = !!app?.latest && (app.phase === "ready" || app.phase === "installing");
-  if (!done || later) return null;
+  const latest = app?.latest ?? null;
+  const done = !noChannel && latest !== null && (app?.phase === "ready" || app?.phase === "installing");
+  if (!done || !app || latest === null || later) return null;
   return {
-    latest: app.latest,
+    latest,
     error,
     disabled: pending || app.phase === "installing" || !app.can_apply,
     later: () => setLater(true),
@@ -173,19 +179,23 @@ function useDownloadedUpdate() {
   };
 }
 
-export function AboutSection() {
-  const info = useAsync("about-info", (signal) => api.info(signal), { keep: true });
-  const [licences, setLicences] = useState(false);
-  const [notice, setNotice] = useState(false);
-  const update = useDownloadedUpdate();
-  if (licences) return <LicenceLists onBack={() => setLicences(false)} />;
+/** Version & platform identity card at the top of System & About, with conditional downloaded-update actions. */
+export function VersionCard({ info, update }: { info: ServerInfo | null; update: DownloadedUpdate | null }) {
+  const platform = info?.platform ? (PLATFORM_NAMES[info.platform] ?? plain(info.platform)) : null;
+  const version = info?.version ?? "";
   return (
     <>
       <div className="set-card">
         <LogoTile size={40} />
         <div>
-          <b>Orbyn Engineering {info.data?.version ?? ""}</b>
-          {update ? <><br /><span className="t3 sub">Update {update.latest} downloaded</span></> : null}
+          <b>{version ? `Orbyn Engineering ${version}` : "Orbyn Engineering"}</b>
+          {platform || update ? (
+            <div className="t3 sub">
+              {platform ? <span>{platform}</span> : null}
+              {platform && update ? <span aria-hidden> · </span> : null}
+              {update ? <span>Update {update.latest} downloaded</span> : null}
+            </div>
+          ) : null}
         </div>
         {update ? (
           <span className="set-card-end">
@@ -195,36 +205,44 @@ export function AboutSection() {
         ) : null}
       </div>
       {update?.error ? <p className="field-error" role="alert">{update.error}</p> : null}
-      <PreferenceGroups groups={[{ title: "", rows: [{
-        key: "app_update_mode",
-        title: settingsLabel("about-app-update-mode"),
-        description: "Whether Orbyn installs app updates on its own. Automatic installs while Orbyn is idle; Notify and Off wait for you.",
-        segmented: true,
-        options: [
-          { value: "automatic", label: "Automatic" },
-          { value: "notify", label: "Notify me" },
-          { value: "off", label: "Off" },
-        ],
-      }] }]} />
-      <SettingGroup>
-        {info.data ? (
-          <SettingRow title="Platform">
-            <span className="t3">{PLATFORM_NAMES[info.data.platform] ?? plain(info.data.platform)}</span>
-          </SettingRow>
-        ) : null}
-        <AgentClis />
-        <TriageRow />
-        <SettingRow title="Open-source licences">
-          <Button small onClick={() => setLicences(true)}>View</Button>
-        </SettingRow>
-        <SettingRow title="App data notice" description="What this app stores, requests and keeps on this computer, and what is optional">
-          <AppDataNoticeButton open={notice} onToggle={() => setNotice(!notice)} />
-        </SettingRow>
-        {notice ? <AppDataNoticePanel /> : null}
-        <SettingRow title="orbyn.dev" description="Website, documentation and release notes">
-          <LinkButton small href="https://orbyn.dev" target="_blank" rel="noopener noreferrer">Open</LinkButton>
-        </SettingRow>
-      </SettingGroup>
+    </>
+  );
+}
+
+/** Support & legal rows on System & About: triage, licences, offline app data notice, and orbyn.dev. */
+export function SupportLegalGroup({ onOpenLicences }: { onOpenLicences(): void }) {
+  const [notice, setNotice] = useState(false);
+  return (
+    <SettingGroup title="Support & legal">
+      <TriageRow />
+      <SettingRow title="Open-source licences">
+        <Button small onClick={onOpenLicences}>View</Button>
+      </SettingRow>
+      <SettingRow title="App data notice" description="What this app stores, requests and keeps on this computer, and what is optional">
+        <AppDataNoticeButton open={notice} onToggle={() => setNotice(!notice)} />
+      </SettingRow>
+      {notice ? <AppDataNoticePanel /> : null}
+      <SettingRow title="orbyn.dev" description="Website, documentation and release notes">
+        <LinkButton small href="https://orbyn.dev" target="_blank" rel="noopener noreferrer">Open</LinkButton>
+      </SettingRow>
+    </SettingGroup>
+  );
+}
+
+/** What this environment publishes to every viewer of this computer. */
+export function ThisDeviceGroup() {
+  const themeChoices = [
+    { value: "", label: "None" },
+    ...THEME_BASE_CHOICES.map((choice) => ({ value: choice.value, label: choice.label })),
+    ...THEME_PRESETS.map((preset) => ({ value: preset.id, label: preset.name })),
+  ];
+  return (
+    <>
+      <p className="setting-group-desc">Published to every viewer of this computer.</p>
+      <PreferenceGroups groups={[{ title: "", rows: [
+        { key: "default_theme", title: settingsLabel("maintenance-default-theme"), description: "The theme a viewer starts with", options: themeChoices },
+        { key: "environment_icon", title: settingsLabel("maintenance-environment-icon"), description: "Shown next to this computer’s name", options: ENVIRONMENT_ICON_CHOICES },
+      ] }]} />
     </>
   );
 }

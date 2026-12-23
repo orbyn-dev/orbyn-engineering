@@ -127,7 +127,7 @@ test("the wide panel draws its headings and rows at the designed sizes, and keep
   await page.goto("/__mock/scenario/default");
   await page.goto("/#/settings/maintenance");
   const nav = page.getByRole("navigation", { name: "Settings sections" });
-  const open = nav.getByRole("link", { name: "Maintenance" });
+  const open = nav.getByRole("link", { name: "System & About" });
   await expect(open).toHaveAttribute("aria-current", "page");
   // The list is taller than this window, so it scrolls itself while Return to workspace and Search stay put.
   await expect(open).toBeInViewport({ ratio: 1 });

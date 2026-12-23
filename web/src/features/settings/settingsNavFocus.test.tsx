@@ -35,11 +35,11 @@ describe("the wide settings panel", () => {
     ]);
     // Crew and Account stay out until the service says they are on; outbound eject links stay out of the sidebar.
     expect(listed).toEqual([
-      ["General", ["Overview", "Appearance", "Keybindings", "About"]],
+      ["General", ["Overview", "Appearance", "Keybindings"]],
       ["Chat & Code", ["Chat & Threads"]],
       ["Projects", ["Projects", "Git & Pull Requests"]],
       ["Connections & access", ["Providers", "Secrets"]],
-      ["Account & usage", ["Maintenance"]],
+      ["Account & usage", ["System & About"]],
     ]);
     expect(within(nav).getAllByRole("link", { current: "page" }).map((link) => link.textContent)).toEqual(["Chat & Threads"]);
     expect(nav.querySelectorAll(".settings-leaves")).toHaveLength(0);
@@ -76,7 +76,7 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
     expect(within(nav).getAllByRole("group")).toHaveLength(5);
     expect(within(nav).getByRole("link", { name: "Chat & Threads" })).toHaveAttribute("aria-current", "page");
     expect(within(nav).getByRole("link", { name: "Providers" })).toHaveAttribute("href", "#/settings/providers");
-    expect(within(nav).getByRole("link", { name: "Maintenance" })).toHaveAttribute("href", "#/settings/maintenance");
+    expect(within(nav).getByRole("link", { name: "System & About" })).toHaveAttribute("href", "#/settings/maintenance");
     expect(nav.querySelectorAll(".settings-leaves")).toHaveLength(0);
     expect(within(nav).getByRole("link", { name: "Chat & Threads" })).toHaveFocus();
     expect(document.querySelector(".settings-scrim")).not.toBeNull();
@@ -135,7 +135,7 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
     render(<SettingsPage section="general" onClose={() => undefined} />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Settings navigation" }));
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
-    const last = within(nav).getByRole("link", { name: "Maintenance" });
+    const last = within(nav).getByRole("link", { name: "System & About" });
     vi.mocked(Element.prototype.scrollIntoView).mockClear();
     last.focus();
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);

@@ -40,8 +40,9 @@ test("a person's disk floor refuses a background start with the free space in th
   test.setTimeout(180_000);
   await page.setViewportSize(WINDOW);
 
-  // The person sets the floor through Settings › Maintenance; the service holds it and answers the read.
-  await page.goto(`${service.page}#/settings/maintenance`);
+  // The person sets the floor through Settings › Crew › Advanced; the service holds it and answers the read.
+  await page.goto(`${service.page}#/settings/crew`);
+  await page.getByRole("button", { name: "Advanced", exact: true }).click();
   const field = page.getByRole("spinbutton", { name: "Free disk space Crew needs" });
   await expect(field).toBeVisible({ timeout: PAGE_READY });
   await field.fill(String(FLOOR_GB));

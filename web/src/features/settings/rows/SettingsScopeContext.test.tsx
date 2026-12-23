@@ -200,7 +200,7 @@ it("does not fetch /api/settings/project-scopes on device-only pages while proje
   const projectScopesCalls = () => vi.mocked(fetch).mock.calls
     .filter(([url]) => String(url) === "/api/settings/project-scopes");
 
-  for (const section of ["general", "appearance", "maintenance", "about"] as const) {
+  for (const section of ["general", "appearance", "maintenance"] as const) {
     vi.mocked(fetch).mockClear();
     window.location.hash = `#/settings/${section}`;
     const { unmount } = render(

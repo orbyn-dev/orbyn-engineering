@@ -131,7 +131,7 @@ test("a late environment save cannot clear a new draft after scope navigation", 
     await page.evaluate((hash) => { window.location.hash = hash; }, `#/settings/projects?project=${encodeURIComponent(group.key)}`);
     await expect(page.getByRole("button", { name: /^Project scope:/ })).toBeEnabled();
     await expect(form(page)).toHaveCount(0);
-    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Maintenance", exact: true }).click();
+    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "System & About", exact: true }).click();
     await openTelemetry(page);
     await expect(form(page).getByLabel("Traces endpoint")).toHaveValue("http://collector.invalid/authorized-environment-write");
     const metrics = form(page).getByRole("textbox", { name: "Metrics endpoint", exact: true });

@@ -11,12 +11,6 @@
 .settings-page .facts-block {
   overflow: hidden;
 }
-.set-library-block {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-block: 6px 14px;
-}
 .settings-main .form-actions {
   padding-block: 4px;
   flex-wrap: wrap;

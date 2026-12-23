@@ -302,6 +302,12 @@ describe("routes", () => {
 
   it("redirects retired Settings sections (connections, tools, labs, tasks, browser, archive) cleanly without 404", () => {
     expect(parseRoute("#/settings/connections")).toEqual({ name: "settings", section: "maintenance" });
+    expect(parseRoute("#/settings/about")).toEqual({ name: "settings", section: "maintenance" });
+    expect(parseRoute("#/settings/about/triage")).toEqual({ name: "settings", section: "maintenance", row: "triage" });
+    expect(parseRoute("#/settings/about/app-update-mode")).toEqual({ name: "settings", section: "maintenance", row: "app-update-mode" });
+    expect(parseRoute("#/settings/about/constructor")).toEqual({ name: "settings", section: "maintenance" });
+    expect(parseRoute("#/settings/appearance/default-theme")).toEqual({ name: "settings", section: "maintenance", row: "default-theme" });
+    expect(parseRoute("#/settings/appearance/environment-icon")).toEqual({ name: "settings", section: "maintenance", row: "environment-icon" });
     expect(parseRoute("#/settings/tools")).toEqual({ name: "plugins", plugin: "mcp" });
     expect(parseRoute("#/settings/tools/streaming-voice")).toEqual({ name: "plugins", plugin: "streaming_voice" });
     expect(parseRoute("#/settings/tools/computer-use")).toEqual({ name: "plugins", plugin: "computer_use" });
