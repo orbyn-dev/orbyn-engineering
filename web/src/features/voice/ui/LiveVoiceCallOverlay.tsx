@@ -1,0 +1,166 @@
+import { ChevronDown, Mic, MicOff, PhoneOff, SlidersHorizontal } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type JSX } from "react";
+import { BotFace, resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
+import { formatElapsedTimer } from "../../live-pill";
+import { botStateForLiveCall, formatVoiceSpeed, useLiveVoiceCallStore, type LiveCallStatus } from "../state/liveVoiceCallStore";
+import { useVoiceStore } from "../state/voiceStore";
+import { VoicePickerPopover } from "./VoicePickerPopover";
+import "./voiceDuplex.css";
+
+export interface LiveVoiceCallOverlayProps {
+  threadId?: string;
+  projectId?: string;
+}
+
+const WAVE_BARS = [0, 1, 2, 3, 4] as const;
+
+function statusCopy(status: LiveCallStatus, micMuted: boolean): { label: string; tone: "good" | "wait" | "bad" | "idle" } {
+  if (status === "error") return { label: "Voice unavailable", tone: "bad" };
+  if (micMuted) return { label: "Full-duplex · Muted", tone: "idle" };
+  if (status === "connecting") return { label: "Connecting…", tone: "wait" };
+  if (status === "thinking") return { label: "Full-duplex · Thinking…", tone: "wait" };
+  if (status === "speaking") return { label: "Full-duplex · Speaking", tone: "good" };
+  return { label: "Full-duplex streaming · Listening", tone: "good" };
+}
+
+function isEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable;
+}
+
+/** Sleek docked Live Voice Call overlay rendered above the composer during an active full-duplex session. */
+export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverlayProps = {}): JSX.Element | null {
+  const active = useLiveVoiceCallStore((s) => s.active);
+  const status = useLiveVoiceCallStore((s) => s.status);
+  const activeThreadId = useLiveVoiceCallStore((s) => s.threadId);
+  const micMuted = useLiveVoiceCallStore((s) => s.micMuted);
+  const startedAt = useLiveVoiceCallStore((s) => s.startedAt);
+  const voiceId = useLiveVoiceCallStore((s) => s.voiceId);
+  const speed = useLiveVoiceCallStore((s) => s.speed);
+  const catalog = useLiveVoiceCallStore((s) => s.catalog);
+  const userCaption = useLiveVoiceCallStore((s) => s.userCaption);
+  const assistantCaption = useLiveVoiceCallStore((s) => s.assistantCaption);
+  const error = useLiveVoiceCallStore((s) => s.error);
+  const pickerOpen = useLiveVoiceCallStore((s) => s.pickerOpen);
+  const toggleMute = useLiveVoiceCallStore((s) => s.toggleMute);
+  const stopCall = useLiveVoiceCallStore((s) => s.stopCall);
+  const setPickerOpen = useLiveVoiceCallStore((s) => s.setPickerOpen);
+
+  const streamPartial = useVoiceStore((s) => s.partialText);
+  const streamFinal = useVoiceStore((s) => s.finalText);
+  const globalProfile = useCrewProfiles((s) => s.global);
+  const projectProfile = useCrewProfiles((s) => (projectId ? s.projects[projectId] : undefined));
+  const chiefAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, "chief_of_staff");
+
+  const switcherRef = useRef<HTMLButtonElement>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const visible = active && (!threadId || !activeThreadId || activeThreadId === threadId);
+
+  useEffect(() => {
+    if (!visible || startedAt === null) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [visible, startedAt]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key === "Escape") {
+        if (useLiveVoiceCallStore.getState().pickerOpen) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void useLiveVoiceCallStore.getState().stopCall();
+        return;
+      }
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "m" && !isEditable(event.target)) {
+        event.preventDefault();
+        useLiveVoiceCallStore.getState().toggleMute();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [visible]);
+
+  if (!visible) return null;
+
+  const elapsedSec = startedAt !== null ? Math.max(0, Math.floor((nowMs - startedAt) / 1000)) : 0;
+  const voiceName = catalog.find((entry) => entry.id === voiceId)?.name ?? voiceId;
+  const badge = statusCopy(status, micMuted);
+  const waveActive = !micMuted && (status === "listening" || status === "speaking");
+  const liveUserText = userCaption.trim() || streamPartial.trim() || streamFinal.trim();
+  const liveAssistantText =
+    assistantCaption.trim() ||
+    (micMuted ? "Microphone muted — click Mute or press M to resume."
+      : status === "thinking" ? "Thinking through your request…"
+        : status === "connecting" ? "Connecting full-duplex voice channel…"
+          : "Listening — interrupt anytime.");
+
+  return (
+    <section
+      className="lvo-overlay" role="region" aria-label="Live Voice Call" data-testid="live-voice-call-overlay"
+      data-voice-overlay="full-duplex" data-call-status={status}
+      style={{ "--lvo-bot-accent": chiefAvatar.colorHex } as CSSProperties}
+    >
+      <div className="lvo-top">
+        <span className={`lvo-status-pill lvo-tone-${badge.tone}`} role="status" aria-live="polite">
+          <i className="lvo-status-dot" aria-hidden="true" />
+          <span>{badge.label}</span>
+        </span>
+        <span className="lvo-timer" data-testid="live-call-timer">{formatElapsedTimer(elapsedSec)}</span>
+      </div>
+
+      <div className="lvo-body">
+        <div className="lvo-aura" data-active={waveActive ? "true" : "false"}>
+          <BotFace
+            role="chief_of_staff" faceStyle={chiefAvatar.faceStyle} shape={chiefAvatar.silhouetteShape}
+            color={chiefAvatar.colorHex} phaseSeed={threadId || projectId || "chief-live"}
+            size={48} label="Chief of Staff live call" state={botStateForLiveCall(status, micMuted)}
+          />
+        </div>
+        <div className="lvo-info">
+          <div className="lvo-title-row">
+            <strong className="lvo-title">Chief of Staff · {voiceName} ({formatVoiceSpeed(speed)})</strong>
+            <span className="lvo-wave" data-active={waveActive ? "true" : "false"} aria-hidden="true">
+              {WAVE_BARS.map((idx) => <i key={idx} />)}
+            </span>
+          </div>
+          <div className="lvo-captions" aria-live="polite">
+            {error ? (
+              <p className="lvo-caption lvo-caption-error" role="alert">{error}</p>
+            ) : (
+              <>
+                {liveUserText ? (
+                  <p className="lvo-caption lvo-caption-user" data-testid="live-call-user-caption">
+                    <span className="lvo-caption-who">You</span><span>{liveUserText}</span>
+                  </p>
+                ) : null}
+                <p className="lvo-caption lvo-caption-assistant" data-testid="live-call-assistant-caption">{liveAssistantText}</p>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="lvo-controls">
+        <button type="button" className="lvo-btn" aria-label={micMuted ? "Unmute microphone" : "Mute microphone"} aria-pressed={micMuted} onClick={toggleMute}>
+          {micMuted ? <MicOff size={14} aria-hidden /> : <Mic size={14} aria-hidden />}
+          <span>{micMuted ? "Unmute" : "Mute"}</span>
+          <kbd className="lvo-kbd">M</kbd>
+        </button>
+
+        <div className="lvo-switcher-wrap">
+          <button ref={switcherRef} type="button" className="lvo-btn" aria-label="Switch voice" aria-haspopup="dialog" aria-expanded={pickerOpen} onClick={() => setPickerOpen(!pickerOpen)}>
+            <SlidersHorizontal size={13} aria-hidden /><span>{voiceName}</span><ChevronDown size={13} aria-hidden />
+          </button>
+          <VoicePickerPopover open={pickerOpen} trigger={() => switcherRef.current} onClose={() => setPickerOpen(false)} />
+        </div>
+
+        <button type="button" className="lvo-btn lvo-btn-danger" aria-label="End call" onClick={() => void stopCall()}>
+          <PhoneOff size={14} aria-hidden /><span>End call</span><kbd className="lvo-kbd lvo-kbd-danger">Esc</kbd>
+        </button>
+      </div>
+    </section>
+  );
+}

@@ -1,12 +1,13 @@
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useState } from "react";
 import type {
+  LiveTalkerProvider,
   PluginDescriptor,
   VoiceConfig,
   VoiceEngineKind,
   VoiceInputMode,
 } from "../../../api/types";
-import { validateVoiceHotkey } from "../../voice";
+import { VoicePickerContent, useLiveVoiceCallStore, validateVoiceHotkey } from "../../voice";
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import type { ApiFailure } from "../api";
@@ -55,6 +56,24 @@ const ENGINE_OPTIONS: readonly { value: VoiceEngineKind; label: string; descript
   },
 ];
 
+const LIVE_PROVIDER_OPTIONS: readonly { value: LiveTalkerProvider; label: string; description: string }[] = [
+  {
+    value: "openai_realtime",
+    label: "OpenAI Realtime",
+    description: "Low-latency full-duplex speech-to-speech via OpenAI Realtime API.",
+  },
+  {
+    value: "gemini_live",
+    label: "Gemini Live",
+    description: "Streaming bidirectional voice session via Gemini Live.",
+  },
+  {
+    value: "local_hybrid",
+    label: "Local Whisper + macOS Voice",
+    description: "100% local speech recognition paired with native macOS voice playback.",
+  },
+];
+
 export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescriptor | null }) {
   const voice = usePluginsStore((state) => state.overview?.voice ?? DEFAULT_VOICE);
   const overviewLoaded = usePluginsStore((state) => state.overview !== null);
@@ -68,6 +87,9 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   const togglePlugin = usePluginsStore((state) => state.togglePlugin);
   const saveVoiceConfig = usePluginsStore((state) => state.saveVoiceConfig);
   const loadVoiceStatus = usePluginsStore((state) => state.loadVoiceStatus);
+  const liveKeyConfigured = useLiveVoiceCallStore((state) => state.keyConfigured);
+  const refreshLiveStatus = useLiveVoiceCallStore((state) => state.refreshLiveStatus);
+  const setLiveProvider = useLiveVoiceCallStore((state) => state.setProvider);
 
   const [hotkeyDraft, setHotkeyDraft] = useState(voice.hotkey);
   const [hotkeyError, setHotkeyError] = useState<string | null>(null);
@@ -90,7 +112,8 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
 
   useEffect(() => {
     void refreshStatus();
-  }, [refreshStatus]);
+    void refreshLiveStatus();
+  }, [refreshStatus, refreshLiveStatus]);
 
   const updateField = (patch: Partial<VoiceConfig>) => {
     void saveVoiceConfig({ ...voice, ...patch });
@@ -137,6 +160,8 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
             : "Paused";
 
   const controlsDisabled = saving || !overviewLoaded;
+  const activeLiveProvider: LiveTalkerProvider = voice.live_provider ?? "local_hybrid";
+  const liveProviderReady = activeLiveProvider === "local_hybrid" || liveKeyConfigured;
 
   return (
     <PluginDetailChrome
@@ -253,6 +278,56 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
             <span>{voiceStatus.error}</span>
           </div>
         ) : null}
+      </section>
+
+      <section className="plugins-detail-card" aria-label="Full-duplex live voice and voice picker">
+        <div className="plugins-card-head">
+          <h2>Full-duplex live voice &amp; voice picker</h2>
+          <StatusPill
+            tone={liveProviderReady ? "done" : "waiting"}
+            label={
+              activeLiveProvider === "local_hybrid"
+                ? "Local · Ready"
+                : liveKeyConfigured
+                  ? "Key configured"
+                  : "API key needed"
+            }
+          />
+        </div>
+
+        <div className="plugins-form-row">
+          <div className="plugins-field">
+            <label htmlFor="voice-live-provider-select">Live provider</label>
+            <NativeSelect
+              id="voice-live-provider-select"
+              ariaLabel="Live provider"
+              value={activeLiveProvider}
+              disabled={controlsDisabled}
+              options={LIVE_PROVIDER_OPTIONS}
+              onChange={(next) => {
+                const provider = next as LiveTalkerProvider;
+                setLiveProvider(provider);
+                updateField({ live_provider: provider });
+                void refreshLiveStatus();
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="voice-provider-status-row">
+          <span>
+            {activeLiveProvider === "local_hybrid"
+              ? "Runs locally with no cloud API key required."
+              : liveKeyConfigured
+                ? "Provider API key is stored securely in your OS Keychain."
+                : "Add a provider API key in Settings to use cloud full-duplex voice."}
+          </span>
+          <a className="voice-provider-link" href="#/settings/providers">
+            Settings → Providers
+          </a>
+        </div>
+
+        <VoicePickerContent title="Curated voices" />
       </section>
 
       <section className="plugins-detail-card" aria-label="Shortcut and behavior">
