@@ -157,8 +157,6 @@ test("new threads keep their project; the shelf pages; hover shows the card; pre
   await row(page, "Shelf 2").hover();
   await expect(page.getByRole("tooltip")).toBeVisible();
 
-  await page.goto(`${service.page}#/settings/threads`);
-  await page.getByRole("switch", { name: "Group threads by project" }).check();
   await page.goto(`${service.page}#/settings/appearance`);
   await page.getByRole("switch", { name: "Wrap long chat titles" }).check();
   await page.keyboard.press("Escape");

@@ -47,7 +47,7 @@ test("loading Chat preferences do not create an outer scrollbar", async ({ page 
     await route.continue();
   });
   try {
-    await nav.getByRole("link", { name: "Chat", exact: true }).click();
+    await nav.getByRole("link", { name: "Chat & Threads", exact: true }).click();
     await expect(page.locator(".settings-scroll .loading .sr-only").filter({ hasText: "Loading settings" }).first()).toBeAttached();
     await expect.poll(() => page.locator("#main").evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0);
   } finally {
