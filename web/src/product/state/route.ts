@@ -3,23 +3,16 @@ import { deferNavigation, navigationSnapshot } from "./navigationGuard";
 import type { ProjectSettingsSelection } from "../../generated/ProjectSettingsSelection";
 
 export const SETTINGS_SECTIONS = [
-  "general",
-  "account",
-  "appearance",
-  "chat",
-  "diffs",
-  "keybindings",
-  "providers",
-  "threads",
-  "projects",
-  "source-control",
-  "worktrees",
-  "crew",
-  "secrets",
-  "maintenance",
-  "about",
+  "general", "account", "appearance", "chat", "keybindings", "providers",
+  "threads", "projects", "source-control", "crew", "secrets", "maintenance", "about",
 ] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+export const SOURCE_CONTROL_TABS = ["git-prs", "worktrees", "forges"] as const;
+export type SourceControlTab = (typeof SOURCE_CONTROL_TABS)[number];
+const RETIRED_GIT_ROWS: Record<string, string> = {
+  "remove-agent-credits-on-merge": "coauthor-attribution", naming: "branch-naming",
+  "automatic-cleanup": "automatic-worktree-cleanup", "delete-settled": "delete-settled-worktrees",
+};
 
 /** Active pages inside a Settings page, keyed by parent section. Retired `#/settings/appearance/theme-editor` redirects to Appearance. */
 const SETTINGS_SUBPAGES = new Map<SettingsSection, readonly string[]>();
@@ -67,6 +60,8 @@ export type Route =
   | {
       name: "settings";
       section: SettingsSection | null;
+      /** Inner tab on Git & Pull Requests (`#/settings/source-control?tab=worktrees`). */
+      tab?: SourceControlTab;
       /** A page inside the section (the Theme editor in Appearance). */
       sub?: SettingsSubPage;
       /** A row on the page the address names (`#/settings/chat/search-engine`): the page's own row key, never a row id. Settings looks it up in its row list and ignores one it does not have. */
@@ -116,24 +111,11 @@ const enc = encodeURIComponent;
 
 /** Where each Settings › Crew page lives under `#/settings/crew/`. */
 const CREW_PAGE_PATH: Record<CrewSettingsPage, string> = {
-  areas: "areas",
-  thresholds: "areas/thresholds",
-  capacity: "capacity",
-  coverage: "capacity/coverage",
-  escapes: "escapes",
-  possible: "escapes/possible",
-  "escape-dashboard": "escapes/dashboard",
-  "escape-settings": "escapes/settings",
-  escape: "escapes/detail",
-  oracle: "oracle",
-  "oracle-report": "oracle/report",
-  backtest: "backtest",
-  estimate: "backtest/estimate",
-  report: "backtest/report",
-  lessons: "lessons",
-  lesson: "lessons/lesson",
-  "lesson-add": "lessons/add",
-  "skill-proposal": "lessons/proposal",
+  areas: "areas", thresholds: "areas/thresholds", capacity: "capacity", coverage: "capacity/coverage",
+  escapes: "escapes", possible: "escapes/possible", "escape-dashboard": "escapes/dashboard",
+  "escape-settings": "escapes/settings", escape: "escapes/detail", oracle: "oracle", "oracle-report": "oracle/report",
+  backtest: "backtest", estimate: "backtest/estimate", report: "backtest/report",
+  lessons: "lessons", lesson: "lessons/lesson", "lesson-add": "lessons/add", "skill-proposal": "lessons/proposal",
 };
 const CREW_PAGES_WITH_REPO: readonly CrewSettingsPage[] = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-dashboard", "oracle", "oracle-report", "lessons", "lesson", "lesson-add", "skill-proposal"];
 const CREW_PAGES_WITH_ORIGIN: readonly CrewSettingsPage[] = ["coverage"];
@@ -273,6 +255,7 @@ export function routeHref(route: Route): string {
         : route.section && route.sub && SETTINGS_SUBPAGES.get(route.section)?.includes(route.sub) ? `${base}/${route.sub}`
         : route.section && route.section !== "crew" && route.row && ROW_KEY.test(route.row) ? `${base}/${route.row}` : base;
       const params = new URLSearchParams();
+      if (route.section === "source-control" && route.tab && route.tab !== "git-prs") params.set("tab", route.tab);
       if (route.machine !== undefined) params.set("machine", route.machine);
       if (route.selection?.kind === "project_group" || route.selection?.kind === "checkout") params.set("project", route.selection.group_key);
       if (route.selection?.kind === "checkout") params.set("checkout", route.selection.project_id);
@@ -449,18 +432,29 @@ export function parseRoute(hash: string): Route {
       const selection: ProjectSettingsSelection | undefined = params.has("checkout")
         ? { kind: "checkout", group_key: params.get("project") ?? "", project_id: params.get("checkout") ?? "" }
         : params.has("project") ? { kind: "project_group", group_key: params.get("project") ?? "" } : undefined;
+      const machineProp = params.has("machine") ? { machine: params.get("machine") ?? "" } : {};
+      if (first === "diffs" || first === "worktrees") {
+        const mapped = second && ROW_KEY.test(second) ? (RETIRED_GIT_ROWS[second] ?? second) : undefined;
+        const dropped = first === "diffs" && (second === "diff-view" || second === "ignore-whitespace-changes");
+        return { name: "settings", section: "source-control", ...(first === "worktrees" ? { tab: "worktrees" as const } : {}), ...(mapped && !dropped ? { row: mapped } : {}), ...(selection ? { selection } : {}), ...machineProp };
+      }
+      if (first === "general" && second === "poll-pull-requests") {
+        return { name: "settings", section: "source-control", row: "poll-pull-requests", ...(selection ? { selection } : {}), ...machineProp };
+      }
       const retiredThemeEditor = first === "appearance" && second === "theme-editor";
       const section = SETTINGS_SECTIONS.find((entry) => entry === first) ?? null;
+      const tab = section === "source-control" ? SOURCE_CONTROL_TABS.find((entry) => entry === params.get("tab")) : undefined;
       const sub = !retiredThemeEditor && section && second ? SETTINGS_SUBPAGES.get(section)?.find((entry) => entry === second) : undefined;
       const row = retiredThemeEditor ? undefined : section && section !== "crew" && !sub && second && ROW_KEY.test(second) ? second : undefined;
       return {
         name: "settings",
         section,
+        ...(tab && tab !== "git-prs" ? { tab } : {}),
         ...(sub ? { sub: sub as SettingsSubPage } : {}),
         ...(row ? { row } : {}),
         ...(first && !section ? { unknown: first } : {}),
         ...(selection ? { selection } : {}),
-        ...(params.has("machine") ? { machine: params.get("machine") ?? "" } : {}),
+        ...machineProp,
         ...(first === "crew" ? crewPageOf(second, third, params) : {}),
         ...(first === "crew" && legacy.length > 4 ? { unknownCrewPage: true } : {}),
         ...(params.has("task") ? { task: params.get("task") ?? "", ...(params.get("edit") === "1" ? { edit: true } : {}) } : {}),

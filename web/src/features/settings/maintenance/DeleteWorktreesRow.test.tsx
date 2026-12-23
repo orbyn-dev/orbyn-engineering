@@ -65,7 +65,8 @@ it("deletes only the worktrees: the cleanup request names the worktree kind alon
   await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete 4 worktrees" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(cleanups()).toEqual([{ method: "POST", path: "/api/storage/cleanup", body: { kinds: ["worktree"] } }]);
-  await waitFor(() => expect(screen.queryByText("Delete settled worktrees")).toBeNull());
+  await waitFor(() => expect(screen.getByText("No settled worktrees to delete.")).toBeVisible());
+  expect(screen.getByRole("button", { name: "Delete…" })).toBeDisabled();
   expect(wire().filter((call) => call.path === "/api/storage/cleanup/preview?kinds=worktree")).toHaveLength(3);
 });
 
@@ -89,12 +90,13 @@ it("shows the error as Maintenance does when the cleanup fails", async () => {
   expect(screen.getByText(LINE)).toBeVisible();
 });
 
-it("has no row when no worktree matches a rule", async () => {
+it("keeps the row visible with a disabled Delete button when no worktree matches a rule", async () => {
   mock.setCleanupPreview(preview([entry("dirty", "Merged into main", "orbyn-engineering", false)], { held: 1 }));
   render(<DeleteWorktreesRow />);
   await waitFor(() => expect(wire().some((call) => call.path === "/api/storage/cleanup/preview?kinds=worktree")).toBe(true));
-  expect(screen.queryByText("Delete settled worktrees")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Delete…" })).toBeNull();
+  expect(screen.getByText("Delete settled worktrees")).toBeVisible();
+  expect(screen.getByText("No settled worktrees to delete.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Delete…" })).toBeDisabled();
 });
 
 const previewReads = () => wire().filter((call) => call.path === "/api/storage/cleanup/preview?kinds=worktree");
@@ -142,17 +144,19 @@ it("shows the failure and a Retry when the first preview read fails, and the row
   mock.fail("/api/storage/cleanup/preview", 1, 500, "internal", "Preview unavailable.", "GET");
   render(<DeleteWorktreesRow />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Preview unavailable.");
-  expect(screen.queryByText("Delete settled worktrees")).toBeNull();
+  expect(screen.getByText("Delete settled worktrees")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Delete…" })).toBeDisabled();
   await userEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Retry" }));
   expect(await screen.findByText(LINE)).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("shows nothing after a successful preview with no eligible worktree", async () => {
+it("shows the disabled empty state after a successful preview with no eligible worktree", async () => {
   mock.setCleanupPreview(preview([]));
-  const { container } = render(<DeleteWorktreesRow />);
+  render(<DeleteWorktreesRow />);
   await waitFor(() => expect(previewReads()).toHaveLength(1));
-  await waitFor(() => expect(container).toBeEmptyDOMElement());
+  expect(await screen.findByText("No settled worktrees to delete.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Delete…" })).toBeDisabled();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -243,8 +247,7 @@ it("keeps a failed cleanup's alert visible when the preview reloaded empty while
   // A rules save leaves nothing eligible while the deletion is still pending, then the deletion fails.
   mock.setCleanupPreview(preview([]));
   act(() => useUi.getState().bumpPreferencesRevision());
-  // The empty preview hides the row while the cleanup is still gated; only then does the failure land.
-  await waitFor(() => expect(screen.queryByText("Delete settled worktrees")).toBeNull());
+  await waitFor(() => expect(screen.getByText("No settled worktrees to delete.")).toBeVisible());
   release();
   expect(await screen.findByRole("alert")).toHaveTextContent("Disk is read only.");
 });

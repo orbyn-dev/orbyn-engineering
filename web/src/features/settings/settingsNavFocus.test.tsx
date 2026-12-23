@@ -36,8 +36,8 @@ describe("the wide settings panel", () => {
     // Crew and Account stay out until the service says they are on; outbound eject links stay out of the sidebar.
     expect(listed).toEqual([
       ["General", ["Overview", "Appearance", "Keybindings", "About"]],
-      ["Chat & Code", ["Chat", "Threads", "Diffs & pull requests"]],
-      ["Projects", ["Projects", "Source control", "Worktrees"]],
+      ["Chat & Code", ["Chat", "Threads"]],
+      ["Projects", ["Projects", "Git & Pull Requests"]],
       ["Connections & access", ["Providers", "Secrets"]],
       ["Account & usage", ["Maintenance"]],
     ]);

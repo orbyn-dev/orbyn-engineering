@@ -51,7 +51,7 @@ it("navigates from an exact result to an asynchronously loaded row", async () =>
   }
   render(<Harness />);
   await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Branch prefix");
-  await user.click(screen.getByRole("link", { name: "Branch prefix · Worktrees" }));
+  await user.click(screen.getByRole("link", { name: "Branch prefix · Git & Pull Requests" }));
   const control = await screen.findByRole("textbox", { name: "Branch prefix" });
   await waitFor(() => expect(control.closest(".setting-line")).toHaveFocus());
   await user.clear(screen.getByRole("searchbox", { name: "Search settings" }));
@@ -99,17 +99,17 @@ it("auto-expands the Advanced disclosure in General when navigating from search 
 it("matches PR as an initialism, shows the full path and highlights the selected row without editing it", async () => {
   const user = userEvent.setup();
   installMockFetch();
-  window.location.hash = "#/settings/diffs";
-  render(<SettingsPage section="diffs" onClose={() => undefined} />);
+  window.location.hash = "#/settings/source-control";
+  render(<SettingsPage section="source-control" onClose={() => undefined} />);
   const search = screen.getByRole("searchbox", { name: "Search settings" });
   await user.type(search, "PR");
   const results = within(screen.getByLabelText("Search results"));
   expect(results.queryByText("Project grouping")).toBeNull();
-  const link = results.getByRole("link", { name: "Open pull request links here · Diffs & pull requests" });
-  expect(link).toHaveTextContent("Chat & Code › Diffs & pull requests");
-  const row = document.getElementById("diffs-open-pull-request-links-here")!;
+  const link = results.getByRole("link", { name: "Open pull request links here · Git & Pull Requests" });
+  expect(link).toHaveTextContent("Projects › Git & Pull Requests");
+  const row = document.getElementById("source-control-open-pull-request-links-here")!;
   const original = row.querySelector('[aria-checked="true"]');
-  await user.keyboard("{Enter}");
+  await user.click(link);
   await waitFor(() => expect(row).toHaveFocus());
   expect(row).toHaveAttribute("data-anchored", "true");
   expect(row.querySelector('[aria-checked="true"]')).toBe(original);
@@ -176,7 +176,9 @@ it("indexes the missing settings keywords and drops the removed idle-compaction 
     ["default model", "projects-default-model"],
     ["fallback model", "projects-fallback-model"],
     ["effort", "projects-effort-and-options"],
-    ["poll pull requests", "general-poll-pull-requests"],
+    ["poll pull requests", "source-control-poll-pull-requests"],
+    ["pr templates", "source-control-pr-templates"],
+    ["agent attribution", "source-control-coauthor-attribution"],
     ["saved login", "general-prefer-saved-login"],
     ["warm next turn", "chat-warm-next-turn"],
     ["context window indicator", "chat-context-window-indicator"],
@@ -188,6 +190,8 @@ it("indexes the missing settings keywords and drops the removed idle-compaction 
     expect(searchSettings(query, false).map((item) => item.id), query).toContain(id);
   }
   expect(searchSettings("Compact idle threads", false)).toEqual([]);
+  expect(searchSettings("Diff view", false)).toEqual([]);
+  expect(searchSettings("Ignore whitespace changes", false)).toEqual([]);
 });
 
 it("opens Settings → Crew and auto-expands CrewAdvancedGroup when picking an Advanced Crew setting", async () => {
@@ -215,9 +219,10 @@ it("opens Settings → Crew and auto-expands CrewAdvancedGroup when picking an A
 });
 
 it.each([
-  ["Poll pull requests", "Poll pull requests in the background · General", "general-poll-pull-requests"],
+  ["Poll pull requests", "Poll pull requests in the background · Git & Pull Requests", "source-control-poll-pull-requests"],
   ["Prefer saved logins", "Prefer saved logins · General", "general-prefer-saved-login"],
   ["Device notifications", "Device notifications · Crew", "crew-device-notifications"],
+  ["Delete settled worktrees", "Delete settled worktrees · Git & Pull Requests", "source-control-delete-settled-worktrees"],
 ])("search result for %s lands on its row anchor", async (query, linkName, id) => {
   const user = userEvent.setup();
   installMockFetch();
@@ -345,7 +350,7 @@ it("auto-expands More chat when navigating from search to Word wrap", async () =
   });
 });
 
-it("auto-expands Automatic worktree cleanup when navigating from search in All projects scope", async () => {
+it("auto-expands Automatic worktree cleanup and switches to Worktrees tab when navigating from search in All projects scope", async () => {
   const user = userEvent.setup();
   installMockFetch();
   window.location.hash = "#/settings/general";
@@ -355,9 +360,9 @@ it("auto-expands Automatic worktree cleanup when navigating from search in All p
   }
   render(<Harness />);
   await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Automatic worktree cleanup");
-  await user.click(screen.getByRole("link", { name: "Automatic worktree cleanup · Worktrees" }));
+  await user.click(screen.getByRole("link", { name: "Automatic worktree cleanup · Git & Pull Requests" }));
   const target = await waitFor(() => {
-    const element = document.getElementById("worktrees-automatic-cleanup");
+    const element = document.getElementById("source-control-automatic-worktree-cleanup");
     expect(element).not.toBeNull();
     return element!;
   });
@@ -366,4 +371,5 @@ it("auto-expands Automatic worktree cleanup when navigating from search in All p
     expect(advButton).toHaveAttribute("aria-expanded", "true");
     expect(target).toHaveFocus();
   });
+  expect(screen.getByRole("tab", { name: "Worktrees" })).toHaveAttribute("aria-selected", "true");
 });

@@ -6,7 +6,7 @@ import type { EngineStatus } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { KeybindingsSection } from "../pages/Keybindings";
 import { AboutSection } from "./AboutSection";
-import { DiffsSection } from "./DiffsSection";
+import { GitPrsTab } from "./source-control/GitPrsTab";
 import { AppearanceSection } from "../pages/Appearance";
 import { useUi } from "../../../product/state/ui";
 import { ProviderTable } from "../providers/ProviderTable";
@@ -125,14 +125,10 @@ it("says an app update is downloaded on the About card and offers Later and Rest
   useWorkspace.setState({ updates: { data: null, error: null, loading: false } as never });
 });
 
-it("turns whitespace-only changes out of the diff from Settings, the same switch the Changes menu has", async () => {
-  const user = userEvent.setup();
-  render(<DiffsSection />);
-  const toggle = await screen.findByRole("switch", { name: "Ignore whitespace changes" });
-  expect(toggle).not.toBeChecked();
-  await user.click(toggle);
-  expect(useUi.getState().diffIgnoreWhitespace).toBe(true);
-  useUi.getState().setPrefs({ diffIgnoreWhitespace: false });
+it("keeps Ignore whitespace changes out of Git & PRs settings since it lives inline in Changes", async () => {
+  render(<GitPrsTab />);
+  expect(await screen.findByRole("button", { name: "Merge method" })).toBeVisible();
+  expect(screen.queryByRole("switch", { name: "Ignore whitespace changes" })).toBeNull();
 });
 
 it("leaves removed Appearance bloat out of AppearanceSection", () => {

@@ -1,5 +1,5 @@
-import { Plus, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight, Plus, Trash2 } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { canSendPersonKey } from "../../../../api/personKey";
 import type { ForgeHostAccount } from "../../../../generated/ForgeHostAccount";
 import type { ForgeIdentityRule } from "../../../../generated/ForgeIdentityRule";
@@ -8,6 +8,7 @@ import type { ForgeStatus } from "../../../../generated/ForgeStatus";
 import { toFailure, useAsync } from "../../../../lib/useAsync";
 import { NativeButton, NativeSelect, type NativeSelectOption } from "../../../../ui/native";
 import { forgeIdentityEndpoints } from "../../api";
+import "../../rows/advancedGroup.css";
 import "../../../../product/ui/forge-identity/forgeIdentityBanner.css";
 import "./forgeIdentityRules.css";
 
@@ -165,30 +166,67 @@ export function ForgeIdentityRules({
 
   const availableForNewHost = accountsForHost(newHost).filter((entry) => entry.available);
   const controlsDisabled = !canMutate || offline || busyKey !== null;
+  const anyBlocked = rules.some((rule) => !isAvailable(rule.host, rule.account));
+  const shouldAutoExpand = hostAccounts.length > 1 || scopedRules.length > 0 || anyBlocked;
+  const [userOpen, setUserOpen] = useState<boolean | null>(null);
+  const open = userOpen ?? shouldAutoExpand;
+  const bodyId = useId();
+  const summaryId = useId();
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const node = rootRef.current;
+    if (!node) return;
+    const onReveal = () => setUserOpen(true);
+    node.addEventListener("reveal-setting", onReveal);
+    return () => node.removeEventListener("reveal-setting", onReveal);
+  }, []);
+
+  const disclosureSummary = scopedRules.length > 0
+    ? `${scopedRules.length} custom ${scopedRules.length === 1 ? "rule" : "rules"} · ${hosts.join(", ")}`
+    : hostAccounts.length === 1
+      ? `@${hostAccounts[0]!.account} · no custom rules`
+      : hostAccounts.length > 1
+        ? `${hostAccounts.length} accounts · ${hosts.join(", ")}`
+        : "No custom rules";
 
   return (
-    <section
-      className="fi-rules-section"
-      role="region"
-      aria-label="GitHub account rules"
-      data-github-identity-rules="active"
-    >
-      <div className="fi-rules-head">
-        <div className="fi-rules-title">
-          <b>GitHub account rules</b>
-          <p className="fi-rules-sub">
-            Precedence: Repository override → Org/Owner rule → Host default.
-          </p>
-        </div>
-        <NativeButton
-          size="sm"
-          disabled={controlsDisabled || hostAccounts.every((entry) => !entry.available)}
-          icon={<Plus size={13} strokeWidth={1.75} aria-hidden />}
-          onClick={openAddForm}
+    <div ref={rootRef} className="set-adv" id="source-control-github-account-rules" tabIndex={-1}>
+      <button
+        type="button"
+        className="set-adv-toggle"
+        aria-label="GitHub account rules"
+        aria-describedby={summaryId}
+        aria-expanded={open}
+        aria-controls={bodyId}
+        onClick={() => setUserOpen(!open)}
+      >
+        <ChevronRight size={14} aria-hidden className="set-adv-chevron" data-open={open || undefined} />
+        <span className="set-adv-label">GitHub account rules</span>
+        <span id={summaryId} className="set-adv-summary">{disclosureSummary}</span>
+      </button>
+      <div id={bodyId} className="set-adv-body" hidden={!open}>
+        <section
+          className="fi-rules-section"
+          role="region"
+          aria-label="GitHub account rules"
+          data-github-identity-rules="active"
         >
-          Add rule
-        </NativeButton>
-      </div>
+          <div className="fi-rules-head">
+            <div className="fi-rules-title">
+              <p className="fi-rules-sub">
+                Precedence: Repository override → Org/Owner rule → Host default.
+              </p>
+            </div>
+            <NativeButton
+              size="sm"
+              disabled={controlsDisabled || hostAccounts.every((entry) => !entry.available)}
+              icon={<Plus size={13} strokeWidth={1.75} aria-hidden />}
+              onClick={openAddForm}
+            >
+              Add rule
+            </NativeButton>
+          </div>
 
       {!canMutate ? (
         <p className="fi-rules-sub" role="status">Open the desktop app to edit account rules.</p>
@@ -377,6 +415,8 @@ export function ForgeIdentityRules({
           })}
         </ul>
       )}
-    </section>
+        </section>
+      </div>
+    </div>
   );
 }
