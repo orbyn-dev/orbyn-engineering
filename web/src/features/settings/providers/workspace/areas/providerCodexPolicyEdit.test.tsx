@@ -27,10 +27,10 @@ async function openConfig(scenario: string, edit = true) {
   await useWorkspace.getState().refreshEngines();
   const user = userEvent.setup();
   render(<ProvidersSection />);
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name: "Codex" }));
-  await screen.findByRole("heading", { name: /^Codex/ });
-  await user.click(await screen.findByRole("tab", { name: "Config" }));
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: "Open Codex" }));
+  await screen.findByRole("heading", { level: 2, name: "Codex" });
+  await user.click(await screen.findByRole("tab", { name: "Advanced" }));
   await screen.findByRole("tabpanel");
   if (edit) await user.click(await screen.findByRole("radio", { name: /Edit supported profile/ }));
   return user;
@@ -191,7 +191,7 @@ describe("Codex permission editing in Config (Round-27)", () => {
     expect(screen.queryByRole("radio", { name: /Edit supported profile/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Preview changes" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Apply changes" })).toBeNull();
-    expect(document.querySelectorAll("input:not([disabled]), select:not([disabled]), textarea:not([disabled])")).toHaveLength(0);
+    expect(document.querySelector(".pw-config")!.querySelectorAll("input:not([disabled]), select:not([disabled]), textarea:not([disabled])")).toHaveLength(0);
     expect(mutations()).toEqual([]);
     const unknownRefusal = mock.handle("PUT", "/api/engines/codex/config", { edits: [{ key: "approval_policy", value: "never" }], expected_generation: "sha256:codex-7f3a" });
     expect(unknownRefusal.status).toBe(409);
@@ -204,7 +204,7 @@ describe("Codex permission editing in Config (Round-27)", () => {
     expect(await screen.findByText(/This connection's own Codex home could not be isolated/)).toBeVisible();
     expect(screen.queryByRole("radio", { name: /Edit supported profile/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Preview changes" })).toBeNull();
-    expect(document.querySelectorAll("input:not([disabled]), select:not([disabled]), textarea:not([disabled])")).toHaveLength(0);
+    expect(document.querySelector(".pw-config")!.querySelectorAll("input:not([disabled]), select:not([disabled]), textarea:not([disabled])")).toHaveLength(0);
     expect(mutations()).toEqual([]);
     const refusal = mock.handle("PUT", "/api/engines/codex/config", { edits: [{ key: "approval_policy", value: "never" }], expected_generation: "sha256:codex-7f3a" });
     expect(refusal.status).toBe(409);

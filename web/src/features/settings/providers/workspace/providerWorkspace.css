@@ -12,65 +12,49 @@
   min-width: 0;
 }
 
-.pw-layout {
-  display: grid;
-  grid-template-columns: 156px minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-
-.pw-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.pw-main {
   min-width: 0;
-  position: sticky;
-  top: 0;
-  padding-top: 2px;
 }
 
-.pw-nav-item {
+.pw-back-bar {
   display: flex;
   align-items: center;
-  min-height: 32px;
-  padding: 6px 10px;
+  margin: 0 0 8px;
+}
+.pw-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 8px 4px 4px;
+  margin-left: -4px;
   border: 0;
   border-radius: var(--radius-7);
   background: transparent;
   color: var(--color-textSoft);
   font: inherit;
-  font-size: var(--text-nav);
-  font-weight: 400;
-  text-align: left;
+  font-size: var(--text-small);
+  font-weight: 500;
   cursor: pointer;
-  overflow-wrap: anywhere;
   transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
-.pw-nav-item:hover {
+.pw-back-btn:hover {
   background: var(--color-hover);
   color: var(--color-text);
 }
-.pw-nav-item[aria-current="page"] {
-  background: var(--color-selected);
-  color: var(--color-text);
-  font-weight: 600;
-}
-.pw-nav-item:focus-visible {
+.pw-back-btn:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 1px;
 }
-.pw-nav-ref {
-  color: var(--color-muted);
-}
-.pw-nav-sep {
-  height: 1px;
-  margin: 8px 4px;
-  background: var(--color-divider);
-  flex: none;
-}
 
-.pw-main {
-  min-width: 0;
+.pw-usage-link {
+  text-decoration: none;
+  white-space: nowrap;
+}
+.pw-advanced-section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
 }
 
 .pw-grow {

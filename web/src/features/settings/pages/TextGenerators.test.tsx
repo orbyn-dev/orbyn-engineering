@@ -6,7 +6,7 @@ import type { ScopedPreferencesResult } from "../../../generated/ScopedPreferenc
 import { installMockFetch } from "../../../test-support";
 import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
 import { preferenceWrites } from "../rows/preferenceWrites.test-support";
-import { TextGenerators } from "./TextGenerators";
+import { TextGenerators, UtilityModelRow } from "./TextGenerators";
 
 const KEY = "text_generation_models";
 /** The checkout the project-scoped tests read and write: the mock service's first project. */
@@ -383,5 +383,21 @@ describe("Settings › Threads › Text generators", () => {
     expect(within(providerList).getByRole("option", { name: /Titles Only Agent/ })).toBeInTheDocument();
     expect(within(providerList).queryByRole("option", { name: /FX/ })).toBeNull();
     expect(within(providerList).queryByRole("option", { name: /Kiro/ })).toBeNull();
+  });
+
+  it("UtilityModelRow shows inline error with Retry on failure and clarifies project_group scope", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { unmount } = render(<UtilityModelRow />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Can't reach the Orbyn service.");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Utility model" })).toBeVisible();
+    unmount();
+
+    mock.groupProjects(["p-app", "p-site"]);
+    window.location.hash = "#/settings/providers?project=mock:group:p-app+p-site";
+    render(<SettingsScopeProvider section="providers"><UtilityModelRow /></SettingsScopeProvider>);
+    expect(await screen.findByText(/Applies globally \(choose a specific checkout to override\)\./)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Utility model" })).toBeDisabled();
   });
 });

@@ -23,10 +23,10 @@ async function openMcp(scenario: string, edit = true) {
   await useWorkspace.getState().refreshEngines();
   const user = userEvent.setup();
   render(<ProvidersSection />);
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name: "Codex" }));
-  await screen.findByRole("heading", { name: /^Codex/ });
-  await user.click(await screen.findByRole("tab", { name: "Config" }));
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: "Open Codex" }));
+  await screen.findByRole("heading", { level: 2, name: "Codex" });
+  await user.click(await screen.findByRole("tab", { name: "Advanced" }));
   await screen.findByRole("tabpanel");
   if (edit) await user.click(await screen.findByRole("radio", { name: /Edit supported profile/ }));
   await screen.findByRole("heading", { name: /^MCP servers/ });
@@ -115,7 +115,7 @@ describe("Codex MCP server editing in Config (Round-28)", () => {
     await user.click(screen.getByRole("button", { name: "Preview changes" }));
     await screen.findByRole("button", { name: "Apply changes" });
     await user.click(screen.getByRole("tab", { name: "Models" }));
-    await user.click(await screen.findByRole("tab", { name: "Config" }));
+    await user.click(await screen.findByRole("tab", { name: "Advanced" }));
     await screen.findByRole("heading", { name: /^MCP servers/ });
     expect(screen.queryByRole("button", { name: "Apply changes" })).toBeNull();
     expect(puts()).toHaveLength(0);

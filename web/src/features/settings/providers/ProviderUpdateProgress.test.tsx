@@ -22,10 +22,11 @@ async function report(engines: EngineStatus[]) {
   await useWorkspace.getState().refreshEngines();
 }
 
-/** Opens a provider's page from the provider navigation once the index table has drawn. */
+/** Opens a provider's Advanced tab (runtime update controls) from the master list. */
 async function openProvider(name: string) {
-  await screen.findByRole("table", { name: "Providers" });
-  await userEvent.click(await screen.findByRole("button", { name }));
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await userEvent.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  await userEvent.click(await screen.findByRole("tab", { name: "Advanced" }));
 }
 
 function engine(overrides: Partial<EngineStatus> = {}): EngineStatus {
