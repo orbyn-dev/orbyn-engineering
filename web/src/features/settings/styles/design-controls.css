@@ -198,6 +198,61 @@
   gap: 10px;
   padding: 8px 0 12px;
 }
+.theme-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 100%;
+}
+.theme-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill, 999px);
+  border: 1px solid var(--color-border);
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font-family: inherit;
+  font-size: var(--text-meta);
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--m-fast) var(--m-io), background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.theme-preset-chip:hover {
+  border-color: var(--color-borderHover);
+  color: var(--color-text);
+}
+.theme-preset-chip[data-selected="true"] {
+  border-color: var(--color-focus);
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+.theme-preset-chip:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.theme-preset-swatch {
+  display: inline-grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid var(--color-borderStrong);
+  flex-shrink: 0;
+}
+.theme-preset-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+}
+@media (max-width: 640px) {
+  .theme-preset-chips {
+    justify-content: flex-start;
+  }
+}
 .setting-toggle-bare {
   gap: 0;
 }

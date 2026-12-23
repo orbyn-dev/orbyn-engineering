@@ -7,6 +7,7 @@ import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { setIssuesApi } from "../../issues/api";
+import { setReposApi } from "../../repos";
 import { WorktreeCleanup } from "../maintenance/WorktreeCleanup";
 import { ProjectsSection } from "../projects/Projects";
 import { ScopeSentence } from "../rows/ScopeSentence";
@@ -24,6 +25,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   setIssuesApi(null);
+  setReposApi(null);
   useWorkspace.setState({ projects: { data: null, error: null, loading: false } });
   useConnection.setState({ offline: false });
 });
@@ -160,13 +162,12 @@ it("s-x-worktrees-cleanup: with every project in scope, cleanup is a table with 
   await waitFor(() => expect(within(table).getAllByRole("button", { name: /^Automatic worktree cleanup for / }).length).toBeGreaterThan(0));
 });
 
-it("s-projects: a selected project draws its icon, name, checkouts, actions, defaults and the Danger group", async () => {
+it("s-projects: a selected project draws its unified icon button, name, checkouts, actions, defaults and the Danger group", async () => {
   window.location.hash = "#/settings/projects?project=mock:p-app&checkout=p-app";
   render(<SettingsScopeProvider section="projects"><ProjectsSection /></SettingsScopeProvider>);
   expect(await screen.findByText("Project icon")).toBeVisible();
   expect(screen.getByText("Emoji, an icon or your own image")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Choose a project icon" })).toHaveTextContent("Choose icon");
-  expect(screen.getByRole("button", { name: "Choose a project icon file" })).toHaveTextContent("Choose file");
+  expect(screen.getByRole("button", { name: "Change icon…" })).toBeVisible();
   expect(screen.getByText("Name")).toBeVisible();
   expect(screen.getByText("Checkouts")).toBeVisible();
   expect(screen.getByText("Folders for this project")).toBeVisible();
@@ -179,6 +180,23 @@ it("s-projects: a selected project draws its icon, name, checkouts, actions, def
   expect(screen.getByRole("button", { name: "Remove…" })).toBeVisible();
   // The design draws a Planned Add checkout button next to the folders; the app has none.
   expect(screen.queryByRole("button", { name: "Add checkout" })).toBeNull();
+});
+
+it("hides the redundant Checkouts row when Repositories shows the exact same single repository", async () => {
+  const projectPath = (mock.handle("GET", "/api/projects").body as { path: string }[])[0]!.path;
+  setReposApi({
+    list: async () => ({
+      project_id: "p-app",
+      clone_directory: "/Users/dev/code",
+      repositories: [
+        { id: "r-1", name: "app", path: projectPath, branch: "main", trusted: true, is_git: true, has_remote: true, clone: null },
+      ],
+    }),
+  } as never);
+  window.location.hash = "#/settings/projects?project=mock:p-app&checkout=p-app";
+  render(<SettingsScopeProvider section="projects"><ProjectsSection /></SettingsScopeProvider>);
+  expect(await screen.findByRole("region", { name: "Repositories" })).toBeVisible();
+  await waitFor(() => expect(screen.queryByText("Checkouts")).toBeNull());
 });
 
 it("s-x-projects-general: a project's Default model, Effort and options and Fallback model say they override General, and the Danger group ends the page with Remove project", async () => {
@@ -202,11 +220,13 @@ it("s-x-projects-general: a project's Default model, Effort and options and Fall
   expect(screen.queryByText("Workspace")).toBeNull();
 });
 
-it("s-projects-all: All projects renders a clickable list of workspace projects and one inheritance icon per model row", async () => {
+it("s-projects-all: All projects renders a clickable list of workspace projects, Base directory, and one inheritance icon per model row", async () => {
   const user = userEvent.setup();
   render(<SettingsScopeProvider section="projects"><ProjectsSection /></SettingsScopeProvider>);
   const projectsGroup = await screen.findByRole("heading", { level: 2, name: "Projects" });
   expect(projectsGroup).toBeVisible();
+  expect(await screen.findByRole("textbox", { name: "Base directory" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Choose…" })).toBeVisible();
   const manageButtons = await screen.findAllByRole("button", { name: /^Manage / });
   // Project management and model defaults load independently.
   const defaultModelRow = (await screen.findByText("Default model")).closest(".setting-line") as HTMLElement;

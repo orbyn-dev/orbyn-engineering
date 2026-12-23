@@ -39,7 +39,6 @@ describe("routes", () => {
     { name: "trust", projectId: "p", threadId: "t" },
     { name: "settings", section: null },
     { name: "settings", section: "projects" },
-    { name: "settings", section: "appearance", sub: "theme-editor" },
     { name: "settings", section: "chat", row: "search-engine" },
     { name: "settings", section: "threads", machine: "remote/missing" },
     { name: "settings", section: "worktrees", selection: { kind: "project_group", group_key: "group:/one?x" } },
@@ -192,9 +191,13 @@ describe("routes", () => {
     expect(parseRoute("#/settings/crew/escapes?area=web%2Fauth")).toEqual({ name: "settings", section: "crew", crewPage: "escapes" });
   });
 
-  it("reads a row key from a Settings address, only a plain one, and never on Crew or over a sub-page", () => {
+  it("reads a row key from a Settings address, only a plain one, and redirects retired theme-editor to Appearance", () => {
     expect(parseRoute("#/settings/chat/search-engine")).toEqual({ name: "settings", section: "chat", row: "search-engine" });
-    expect(parseRoute("#/settings/appearance/theme-editor")).toEqual({ name: "settings", section: "appearance", sub: "theme-editor" });
+    expect(parseRoute("#/settings/appearance/theme-editor")).toEqual({ name: "settings", section: "appearance" });
+    expect(parseRoute("#/settings/appearance/theme-editor?machine=away&project=g")).toEqual({
+      name: "settings", section: "appearance", machine: "away", selection: { kind: "project_group", group_key: "g" },
+    });
+    expect(routeHref({ name: "settings", section: "appearance", sub: "theme-editor" })).toBe("#/settings/appearance");
     for (const bad of ["__proto__", "Search_Engine", "a%2Fb", "a b", "-a", "a--b", "a".repeat(5) + "-", ""]) {
       expect(parseRoute(`#/settings/chat/${bad}`)).toEqual({ name: "settings", section: "chat" });
     }
@@ -274,8 +277,8 @@ describe("routes", () => {
     expect(parseRoute("#/settings/archive")).toEqual({ name: "archive" });
   });
 
-  it("reads a page inside a page, and keeps an unknown page name as data, never as a lookup key", () => {
-    expect(parseRoute("#/settings/appearance/theme-editor")).toEqual({ name: "settings", section: "appearance", sub: "theme-editor" });
+  it("redirects retired theme-editor to Appearance and keeps an unknown page name as data, never as a lookup key", () => {
+    expect(parseRoute("#/settings/appearance/theme-editor")).toEqual({ name: "settings", section: "appearance" });
     // A sub-page the section does not have is read as a row key, which Settings looks up and ignores when it has no such row.
     expect(parseRoute("#/settings/appearance/nope")).toEqual({ name: "settings", section: "appearance", row: "nope" });
     expect(parseRoute("#/settings/chat/theme-editor")).toEqual({ name: "settings", section: "chat", row: "theme-editor" });
