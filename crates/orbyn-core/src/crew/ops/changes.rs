@@ -243,6 +243,19 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/workspaces/{workspace_id}",
     ),
     ("DELETE", "/api/crew/projects/{id}/workflows/{workflow_id}"),
+    ("POST", "/api/crew/projects/{id}/workflow-changes/preview"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/apply",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/reject",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/undo",
+    ),
     ("PUT", "/api/crew/projects/{id}/profile"),
     ("DELETE", "/api/crew/projects/{id}/profile"),
     (
@@ -385,6 +398,7 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/projects/{id}/reality/{run_id}"),
     ("GET", "/api/crew/projects/{id}/workspaces"),
     ("GET", "/api/crew/projects/{id}/workflows"),
+    ("GET", "/api/crew/projects/{id}/workflow-changes/snapshot"),
     ("POST", "/api/crew/projects/{id}/workflows/dry-run"),
     ("GET", "/api/crew/threads/{id}/bots"),
     ("GET", "/api/crew/threads/{id}/bots/{bot_id}/attachments"),
