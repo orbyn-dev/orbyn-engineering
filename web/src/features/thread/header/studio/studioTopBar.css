@@ -31,6 +31,10 @@
   gap: 7px;
 }
 
+.thread-main > .topbar[data-studio-topbar] .topbar-project {
+  flex: 0 0 auto;
+}
+
 .thread-main > .topbar[data-studio-topbar] .crumbs h1 {
   font-size: 13.5px;
   font-weight: 600;
@@ -343,6 +347,20 @@
 
     .studio-diff-seg {
       padding: 0 7px;
+    }
+  }
+
+  @container (max-width: 520px) {
+    .thread-main > .topbar[data-studio-topbar] .session-follow-title[data-follow] {
+      min-width: min(6ch, 100%);
+    }
+
+    .thread-main > .topbar[data-studio-topbar] .crumbs .pr-chip {
+      flex: 0 0 auto;
+    }
+
+    .thread-main > .topbar[data-studio-topbar] .crumbs .page-sub:not(:has(> :not(.topbar-branch))) {
+      display: none;
     }
   }
 }

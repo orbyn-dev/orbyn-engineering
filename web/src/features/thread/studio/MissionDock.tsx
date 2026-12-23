@@ -18,6 +18,23 @@ export interface MissionDockConfig {
   onStopBots?: () => void;
 }
 
+/**
+ * Single source of truth for whether MissionDock owns the thread's Goal display and controls,
+ * preventing a duplicate inline GoalLine above the composer when MissionDock is mounted.
+ */
+export function shouldMissionDockOwnGoal(params: {
+  record: boolean;
+  hero: boolean;
+  thread: Pick<Thread, "goal" | "lifecycle">;
+}): boolean {
+  return (
+    !params.record &&
+    !params.hero &&
+    !params.thread.lifecycle?.archived_at &&
+    Boolean(params.thread.goal?.objective?.trim())
+  );
+}
+
 function formatElapsed(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
   if (totalSeconds < 60) return `${totalSeconds}s`;
@@ -29,6 +46,12 @@ function formatElapsed(ms: number): string {
   const hours = Math.floor(minutes / 60);
   const remMinutes = minutes % 60;
   return `${hours}h ${String(remMinutes).padStart(2, "0")}m`;
+}
+
+function formatGoalStatus(status: string): string {
+  const words = status.trim().replace(/_/g, " ");
+  if (!words) return "";
+  return words[0]!.toUpperCase() + words.slice(1);
 }
 
 function goalSummaryOf(
@@ -105,6 +128,7 @@ export function MissionDock({
 
   const liveBots = useMemo(() => bots.filter(isDelegatedBotLive), [bots]);
   const hasActiveRun = thread.active_run !== null;
+  const hasThreadGoal = Boolean(thread.goal?.objective?.trim());
   const hasGoal = Boolean(goalObjective?.trim() || thread.goal?.objective?.trim());
   const hasSteps = planData.steps.length > 0;
   const hasQueued = queued.length > 0 || editingQueue;
@@ -130,8 +154,8 @@ export function MissionDock({
 
   const elapsed = useElapsedLabel(thread.active_run?.started_at, isLive);
 
-  // Zero-state contract: reserve zero height when idle with no steps, no queued items, and no live mission.
-  const shouldRender = hasSteps || hasQueued || liveBots.length > 0 || (hasActiveRun && hasGoal);
+  // Zero-state contract: reserve zero height when idle with no steps, no queued items, no goal, and no live mission.
+  const shouldRender = hasSteps || hasQueued || liveBots.length > 0 || hasThreadGoal || (hasActiveRun && hasGoal);
   if (!shouldRender) return null;
 
   const doneCount = planData.steps.filter((step) => todoStateOf(step) === "completed").length;
@@ -144,9 +168,8 @@ export function MissionDock({
   const canPauseGoal = thread.goal != null && engine?.capabilities.goal_control === true;
   const goalPaused = thread.goal?.status === "paused";
 
-  const toggleGoalPause = () => {
+  const sendGoalCommand = (prompt: string) => {
     if (togglingGoal || serviceDown) return;
-    const prompt = goalPaused ? "/goal resume" : "/goal pause";
     setTogglingGoal(true);
     const work = thread.active_run ? api.enqueue(thread.id, prompt, []) : api.startRun(thread.id, prompt);
     void work
@@ -156,6 +179,9 @@ export function MissionDock({
       )
       .finally(() => setTogglingGoal(false));
   };
+
+  const toggleGoalPause = () => sendGoalCommand(goalPaused ? "/goal resume" : "/goal pause");
+  const clearGoal = () => sendGoalCommand("/goal clear");
 
   const stopDisabled = liveBots.length > 0 ? pendingStopBots || serviceDown : stoppingRun || serviceDown;
 
@@ -170,7 +196,19 @@ export function MissionDock({
     }
   };
 
+  const nonActiveGoalStatus =
+    hasThreadGoal && thread.goal?.status && thread.goal.status !== "active"
+      ? formatGoalStatus(thread.goal.status)
+      : null;
+
   const subParts: ReactNode[] = [];
+  if (nonActiveGoalStatus) {
+    subParts.push(
+      <span key="goal-status" className="studio-md-pill" data-goal-status={thread.goal!.status}>
+        {nonActiveGoalStatus}
+      </span>,
+    );
+  }
   if (hasSteps) {
     subParts.push(<span key="steps">{`${doneCount}/${planData.steps.length} done`}</span>);
   }
@@ -193,7 +231,7 @@ export function MissionDock({
     subParts.push(<span key="elapsed">{elapsed}</span>);
   }
   if (subParts.length === 0 && isLive) {
-    subParts.push(<span key="running">{goalPaused ? "Paused" : "Running"}</span>);
+    subParts.push(<span key="running">Running</span>);
   }
 
   return (
@@ -248,6 +286,17 @@ export function MissionDock({
               {goalPaused ? "Resume" : "Pause"}
             </button>
           ) : null}
+          {hasThreadGoal && !hasDetails ? (
+            <button
+              type="button"
+              className="studio-md-btn"
+              aria-label="Clear goal"
+              disabled={serviceDown || togglingGoal}
+              onClick={clearGoal}
+            >
+              Clear
+            </button>
+          ) : null}
           {isLive && (onStopRun || (liveBots.length > 0 && onStopBots)) ? (
             <button
               type="button"
@@ -269,6 +318,19 @@ export function MissionDock({
             </div>
           ) : null}
           {hasQueued && queuedContent ? <div data-dock-section="queued">{queuedContent}</div> : null}
+          {hasThreadGoal ? (
+            <div className="studio-md-goal-foot" data-dock-section="goal-actions">
+              <button
+                type="button"
+                className="studio-md-btn"
+                aria-label="Clear goal"
+                disabled={serviceDown || togglingGoal}
+                onClick={clearGoal}
+              >
+                Clear goal
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </section>

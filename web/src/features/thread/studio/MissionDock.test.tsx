@@ -18,7 +18,7 @@ import { Composer } from "../composer/Composer";
 import { installComposerTransport } from "../composer/support/composerTransport";
 import { useCrewStopQueue } from "../crew/continuity/useCrewStopQueue";
 import { QueuedMessages } from "../messages/QueuedMessages";
-import { MissionDock } from "./MissionDock";
+import { MissionDock, shouldMissionDockOwnGoal } from "./MissionDock";
 
 const claudeEngine: EngineStatus = {
   id: "claude",
@@ -242,6 +242,102 @@ describe("MissionDock", () => {
 
     await user.click(within(dock).getByRole("button", { name: "Stop active run" }));
     expect(onStopRun).toHaveBeenCalledOnce();
+  });
+
+  it("owns goal deduplication for active non-hero threads and exposes Clear goal without duplicating GoalLine", async () => {
+    const user = userEvent.setup();
+    const calls: Array<{ method: string; url: string; body?: unknown }> = [];
+    stubPlanFetch(null, calls);
+
+    const goalThread: Thread = {
+      ...baseThread,
+      goal: { objective: "Polish Studio integrated layout", status: "active" },
+    } as Thread;
+
+    expect(shouldMissionDockOwnGoal({ record: false, hero: false, thread: goalThread })).toBe(true);
+    expect(shouldMissionDockOwnGoal({ record: true, hero: false, thread: goalThread })).toBe(false);
+    expect(shouldMissionDockOwnGoal({ record: false, hero: true, thread: goalThread })).toBe(false);
+    expect(
+      shouldMissionDockOwnGoal({
+        record: false,
+        hero: false,
+        thread: { ...goalThread, lifecycle: { ...goalThread.lifecycle, archived_at: "2026-12-23T00:00:00Z" } } as Thread,
+      }),
+    ).toBe(false);
+    expect(shouldMissionDockOwnGoal({ record: false, hero: false, thread: baseThread })).toBe(false);
+
+    // Goal-only idle thread still renders MissionDock and exposes Clear goal directly in the action bar.
+    const idleGoal = render(<MissionDock thread={goalThread} engine={claudeEngine} bots={[]} queued={[]} />);
+    const dock = await screen.findByRole("region", { name: "Mission dock" });
+    expect(within(dock).getByText("Polish Studio integrated layout")).toBeVisible();
+    await user.click(within(dock).getByRole("button", { name: "Clear goal" }));
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.method === "POST" &&
+            call.url === "/api/threads/t-studio/runs" &&
+            (call.body as { prompt?: string } | undefined)?.prompt === "/goal clear",
+        ),
+      ).toBe(true),
+    );
+    idleGoal.unmount();
+
+    // When plan steps exist, Clear goal sits in the expanded Details panel outside section[aria-label="To-dos"].
+    calls.length = 0;
+    stubPlanFetch(samplePlan, calls);
+    render(<MissionDock thread={goalThread} engine={claudeEngine} bots={[]} queued={[]} />);
+    const dockWithPlan = await screen.findByRole("region", { name: "Mission dock" });
+    await waitFor(() => expect(within(dockWithPlan).getByRole("button", { name: "Show mission details" })).toBeVisible());
+    await user.click(within(dockWithPlan).getByRole("button", { name: "Show mission details" }));
+    const todos = within(dockWithPlan).getByRole("region", { name: "To-dos" });
+    expect(within(todos).queryByRole("button", { name: "Clear goal" })).toBeNull();
+    await user.click(within(dockWithPlan).getByRole("button", { name: "Clear goal" }));
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.method === "POST" &&
+            call.url === "/api/threads/t-studio/runs" &&
+            (call.body as { prompt?: string } | undefined)?.prompt === "/goal clear",
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("surfaces non-active thread goal statuses when idle, live, or alongside steps and queued prompts", async () => {
+    for (const [status, expectedLabel] of [
+      ["paused", "Paused"],
+      ["blocked", "Blocked"],
+      ["budget_limited", "Budget limited"],
+      ["usage_limited", "Usage limited"],
+      ["complete", "Complete"],
+    ] as const) {
+      stubPlanFetch(null);
+      const idleGoalThread: Thread = {
+        ...baseThread,
+        goal: { objective: `Goal in ${status}`, status },
+      } as Thread;
+      const idleView = render(<MissionDock thread={idleGoalThread} engine={claudeEngine} bots={[]} queued={[]} />);
+      const idleDock = await screen.findByRole("region", { name: "Mission dock" });
+      expect(within(idleDock).getByText(expectedLabel)).toBeVisible();
+      expect(idleDock.querySelector(`[data-goal-status="${status}"]`)).toHaveTextContent(expectedLabel);
+      idleView.unmount();
+    }
+
+    // Alongside plan steps and a queued item, a non-active status stays visible and never collapses to "Running".
+    stubPlanFetch(samplePlan);
+    const liveBlockedThread: Thread = {
+      ...baseThread,
+      active_run: { id: "run-2", state: "running", started_at: new Date().toISOString() } as Run,
+      goal: { objective: "Finish migration safely", status: "blocked" },
+    } as Thread;
+    render(<MissionDock thread={liveBlockedThread} engine={claudeEngine} bots={[]} queued={[sampleQueued]} />);
+    const dock = await screen.findByRole("region", { name: "Mission dock" });
+    expect(within(dock).getByText("Blocked")).toBeVisible();
+    expect(await within(dock).findByText("2/3 done")).toBeVisible();
+    expect(within(dock).getByText("1 queued")).toBeVisible();
+    expect(within(dock).queryByText("Running")).toBeNull();
   });
 
   it("delegates Stop to onStopBots when delegated bots are live so continuous-policy confirmation is preserved", async () => {

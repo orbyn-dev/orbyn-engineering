@@ -154,6 +154,13 @@
   display: none;
 }
 
+.studio-md-goal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
 /* Embedded ChiefPlanDock + ToDoDock inside Mission Dock: seamless full-width panel rhythm. */
 .studio-mission-dock .crew-chief-plan.is-embedded {
   display: flex;
