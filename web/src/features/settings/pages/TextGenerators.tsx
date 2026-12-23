@@ -8,7 +8,7 @@ import { useUi } from "../../../product/state/ui";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
-import { NativeSelect, type NativeSelectOption } from "../../../ui/native";
+import { NativeButton, NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import { Presence } from "../../../ui/Presence";
 import { listTextGenerators, queryPreferences, updatePreferences } from "../api";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
@@ -195,7 +195,7 @@ function useTextGeneratorState() {
   })();
 
   return {
-    project, list, engines, capableEngines, activeEngine, activeChoice, providerOptions, modelOptions,
+    selection, project, list, engines, capableEngines, activeEngine, activeChoice, providerOptions, modelOptions,
     setSelectedEngineId, error, saving, save,
   };
 }
@@ -203,19 +203,35 @@ function useTextGeneratorState() {
 /** Compact Utility model row for Settings › Providers › Model defaults. */
 export function UtilityModelRow() {
   const {
-    list, capableEngines, activeEngine, activeChoice, providerOptions, modelOptions,
+    selection, list, capableEngines, activeEngine, activeChoice, providerOptions, modelOptions,
     setSelectedEngineId, error, saving, save,
   } = useTextGeneratorState();
   if (list.status === "loading" && !list.data) return null;
-  if (list.status === "error" && !list.data) return null;
+  if (list.status === "error" && !list.data) {
+    return (
+      <SettingGroup>
+        <SettingRow
+          title="Utility model"
+          description="Fast model for thread titles and commit/PR text."
+          error={list.error.message}
+        >
+          <NativeButton size="sm" onClick={list.reload}>Retry</NativeButton>
+        </SettingRow>
+      </SettingGroup>
+    );
+  }
   if (!activeEngine || !activeChoice) return null;
+  const isProjectGroup = selection?.kind === "project_group";
   const activeNote = sentence(activeEngine, activeChoice.resolved, activeChoice.reason);
   const rowError = error?.source === "unified" && error.engine === activeEngine.engine ? error.message : undefined;
+  const description = isProjectGroup
+    ? `Applies globally (choose a specific checkout to override). Currently ${activeEngine.name} (${activeNote}).`
+    : `Fast model for thread titles and commit/PR text for ${activeEngine.name} (${activeNote}). Saved per provider.`;
   return (
     <SettingGroup>
       <SettingRow
         title="Utility model"
-        description={`Fast model for thread titles and commit/PR text for ${activeEngine.name} (${activeNote}). Saved per provider.`}
+        description={description}
         error={rowError}
       >
         <div className="textgen-compact-controls" role="group" aria-label="Utility model picker">
@@ -225,7 +241,7 @@ export function UtilityModelRow() {
               ariaLabel="Utility model provider"
               options={providerOptions}
               value={activeEngine.engine}
-              disabled={saving !== null}
+              disabled={isProjectGroup || saving !== null}
               onChange={(nextEngine) => setSelectedEngineId(nextEngine)}
             />
           ) : null}
@@ -234,7 +250,7 @@ export function UtilityModelRow() {
             ariaLabel="Utility model"
             options={modelOptions}
             value={activeEngine.models.length === 0 ? "" : (activeChoice.chosen ?? "")}
-            disabled={saving !== null || activeEngine.models.length === 0}
+            disabled={isProjectGroup || saving !== null || activeEngine.models.length === 0}
             onChange={(nextModel) => {
               const model = nextModel === "" ? null : nextModel;
               if (model !== activeChoice.chosen) save(activeEngine, model, "unified");

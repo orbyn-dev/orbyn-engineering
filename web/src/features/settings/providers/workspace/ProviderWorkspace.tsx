@@ -107,9 +107,14 @@ export function ProviderWorkspace({
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const opener = useRef<Opener | null>(null);
   const restoreFocus = useRef(false);
+  const skipHeadingFocus = useRef(false);
 
   useEffect(() => {
     if (page.kind !== "index") {
+      if (skipHeadingFocus.current) {
+        skipHeadingFocus.current = false;
+        return;
+      }
       headingRef.current?.focus();
       return;
     }
@@ -143,6 +148,7 @@ export function ProviderWorkspace({
 
   const openProvider = (id: string, options: ProviderOpenOptions & { opener?: Opener | null } = {}) => {
     restoreFocus.current = false;
+    skipHeadingFocus.current = Boolean(options.signIn || options.dialog);
     setTab(options.tab ?? "Account & Connection");
     setSignInToken(options.signIn ? 1 : 0);
     setOpenDialog(options.dialog ?? null);

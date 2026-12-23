@@ -343,11 +343,11 @@ function SignInSection({ engine, store, hasDeepSeekKeyStorage, keyStorage, onRec
     const root = focusRef.current;
     if (!root) return;
     root.scrollIntoView?.({ block: "nearest" });
-    root.querySelector<HTMLElement>("button, input, select, a[href], [tabindex]")?.focus();
+    (root.querySelector<HTMLElement>("button, input, select, a[href], [tabindex]") ?? root).focus();
   }, [focusToken, focusRef]);
   const showSignInCommand = showsSignInCommand(engine);
   return (
-    <div ref={focusRef} id="pw-sign-in" className="pw-signin" data-pw-signin>
+    <div ref={focusRef} id="pw-sign-in" tabIndex={-1} className="pw-signin" data-pw-signin>
       {!needsDeepSeekKey(engine) ? (
         <h3 className="pw-h">{family === "deepseek" ? "API key settings" : "Sign in and connection"}</h3>
       ) : null}
@@ -425,7 +425,7 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
           <p>
             This adapter reports no authentication state and no native login, so Orbyn shows no Sign in action and no native-login
             methods. Named accounts added for it stay listed here with their endpoint and credential; Locate executable and Recheck
-            remain in the Runtime area because the adapter is external.
+            remain in the Advanced tab because the adapter is external.
           </p>
         </Callout>
       ) : null}

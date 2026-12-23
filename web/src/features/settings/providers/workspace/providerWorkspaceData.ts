@@ -403,7 +403,7 @@ export function displayedActions(record: ReadinessRecord | null, engine: EngineS
   // External providers can pick a path whenever a step fails; a ready provider shows Locate in the Runtime callout.
   if (source === "external" && record.first_failing_step) actions.add("locate_executable");
   const family = engine ? familyOf(engine) : "";
-  if (family === "deepseek" || (!engine?.sign_in_command && !["claude", "codex", "antigravity"].includes(family))) {
+  if (family === "deepseek" || (!engine?.sign_in_command && !["claude", "codex", "antigravity", "cursor"].includes(family))) {
     actions.delete("sign_in");
   }
   return (["sign_in", "refresh_models", "locate_executable", "recheck"] as const).filter((action) => actions.has(action));

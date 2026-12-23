@@ -66,8 +66,12 @@ describe("inline provider quick-fix actions", () => {
     expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeDisabled();
 
     await user.click(within(agyRow).getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByRole("heading", { level: 2, name: "Antigravity" })).toBeVisible();
+    const heading = await screen.findByRole("heading", { level: 2, name: "Antigravity" });
+    expect(heading).toBeVisible();
     expect(screen.getByRole("tab", { name: "Account & Connection", selected: true })).toBeVisible();
+    const signInSection = document.getElementById("pw-sign-in") as HTMLElement;
+    await waitFor(() => expect(signInSection.contains(document.activeElement)).toBe(true));
+    expect(heading).not.toHaveFocus();
 
     await user.click(screen.getByRole("button", { name: "All providers" }));
     expect(await within(row("Antigravity")).findByRole("button", { name: "Sign in" })).toBeVisible();
@@ -94,7 +98,7 @@ describe("inline provider quick-fix actions", () => {
     expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
     await user.click(screen.getByRole("tab", { name: "Advanced" }));
-    expect(screen.getByText("Failed · Check your API key in Connections.")).toBeVisible();
+    expect(screen.getByText("Failed · Check your API key in Account & Connection.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
     expect(writes()).toEqual([]);
   });

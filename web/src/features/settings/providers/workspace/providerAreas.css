@@ -460,9 +460,10 @@
   .pw-defaults-card .setting-line { flex-direction: column; align-items: stretch; gap: 8px; }
   .pw-defaults-card .setting-line:not(.setting-line-stacked) > .setting-line-text { flex: 0 0 auto; width: 100%; }
   .pw-defaults-card .setting-line:not(.setting-line-stacked) > .setting-line-control,
-  .pw-defaults-card .preference-control,
   .pw-defaults-card .textgen-compact-controls { flex: 0 0 auto; width: 100%; max-width: 100%; justify-content: flex-start; }
-  .pw-defaults-card .set-fallback { width: 100%; flex-wrap: wrap; }
+  .pw-defaults-card .setting-line:not(.setting-line-stacked) > .setting-line-control > fieldset.preference-control { flex: 0 1 auto; max-width: 100%; justify-content: flex-start; }
+  .pw-defaults-card .setting-line:not(.setting-line-stacked) > .setting-line-control > fieldset.preference-control:empty { display: none; }
+  .pw-defaults-card .set-fallback { width: 100%; align-items: flex-start; }
   .pw-tabs { gap: 2px; }
   .pw-tabs button { padding: 6px 8px; font-size: var(--text-caption); }
 }
