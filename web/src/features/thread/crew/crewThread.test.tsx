@@ -161,7 +161,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(within(panel).getByText("Edit auth/redirect.ts (+12 -4)")).toBeInTheDocument();
 
     // Expand details via Info toggle to inspect full metadata.
-    const infoBtn = within(panel).getByRole("button", { name: "Toggle session details" });
+    const infoBtn = within(panel).getByRole("button", { name: "Details" });
     expect(infoBtn).toHaveAttribute("aria-expanded", "false");
     await user.click(infoBtn);
     expect(infoBtn).toHaveAttribute("aria-expanded", "true");
@@ -190,7 +190,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     const { rerender } = render(<BotSessionPanel bot={queuedBot} projectId="proj-1" />);
 
     const panel = screen.getByRole("region", { name: "Queued Builder bot session" });
-    await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+    await user.click(within(panel).getByRole("button", { name: "Details" }));
     expect(within(panel).getByText("Waiting to start")).toBeInTheDocument();
     expect(within(panel).queryByText("12%")).toBeNull();
     expect(within(panel).queryByRole("progressbar")).toBeNull();
@@ -198,7 +198,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     rerender(<BotSessionPanel bot={SAMPLE_BOTS[1]!} projectId="proj-1" />);
 
     const activePanel = screen.getByRole("region", { name: "Builder bot session" });
-    await user.click(within(activePanel).getByRole("button", { name: "Toggle session details" }));
+    await user.click(within(activePanel).getByRole("button", { name: "Details" }));
     expect(within(activePanel).getByText("Not reported yet")).toBeInTheDocument();
     expect(within(activePanel).queryByText("42%")).toBeNull();
     expect(within(activePanel).queryByRole("progressbar")).toBeNull();
@@ -209,7 +209,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     render(<BotSessionPanel bot={SAMPLE_BOTS[1]!} projectId="proj-1" contextPercent={68} />);
 
     const panel = screen.getByRole("region", { name: "Builder bot session" });
-    await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+    await user.click(within(panel).getByRole("button", { name: "Details" }));
     expect(within(panel).getByText("68%")).toBeInTheDocument();
     const progressbar = within(panel).getByRole("progressbar", { name: "Context usage" });
     expect(progressbar).toHaveAttribute("aria-valuenow", "68");
@@ -880,7 +880,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(firstEl?.key).toBe("t-parent-1:build");
 
     const { unmount } = render(<>{result.current.renderBotTab("build")}</>);
-    await user.click(screen.getByRole("button", { name: "Toggle session details" }));
+    await user.click(screen.getByRole("button", { name: "Details" }));
     expect(screen.getByText("wt/bot-builder")).toBeVisible();
     expect(screen.queryByText("wt/parent-branch")).toBeNull();
     unmount();
@@ -892,7 +892,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(secondEl?.key).toBe("t-parent-2:build");
 
     render(<>{result.current.renderBotTab("build")}</>);
-    await user.click(screen.getByRole("button", { name: "Toggle session details" }));
+    await user.click(screen.getByRole("button", { name: "Details" }));
     expect(screen.getByText("wt/parent-branch")).toBeVisible();
   });
 

@@ -52,7 +52,54 @@ export const SIDEBAR_WORK_CONTRIBUTIONS: readonly ContributionEntry<SidebarWorkC
   ]),
 );
 
-export function SidebarWorkLinks({ route, entries = SIDEBAR_WORK_CONTRIBUTIONS }: { route: Route; entries?: readonly ContributionEntry<SidebarWorkContributionProps>[] }) {
+export const SIDEBAR_TOOL_ROUTE_NAMES = [
+  "pulls",
+  "issues",
+  "tasks",
+  "plugins",
+  "usage",
+  "skills",
+  "memory",
+  "security-review",
+] as const;
+
+export function SidebarCrewLink({ route }: { route: Route }) {
+  const crew = useCrewFlag();
+  const shared = useSharedNeeds();
+  const repo = (route.name === "crew" ? route.repo : null) ?? shared?.project;
+  const scope = useMemo(() => (repo ? { repo } : {}), [repo]);
+  const inCrew = (route.name === "crew" && route.tab !== "inbox") || route.name === "gate";
+  if (!crew) return null;
+  return (
+    <>
+      <a
+        className="nav-row"
+        data-hub="crew"
+        href={routeHref({ name: "crew", tab: "team", ...scope })}
+        aria-current={inCrew && route.name === "crew" && route.tab === "team" ? "page" : undefined}
+      >
+        <Users size={16} aria-hidden />
+        <span className="nav-row-label">Crew</span>
+      </a>
+      {inCrew ? (
+        <div className="sidebar-ws-list">
+          <WorkNavRow label="Team" icon={null} route={{ name: "crew", tab: "team", ...scope }} current={route.name === "crew" && route.tab === "team"} />
+          <WorkNavRow label="Activity" icon={null} route={{ name: "crew", tab: "activity", ...scope }} current={route.name === "gate" || (route.name === "crew" && route.tab === "activity")} />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+export function SidebarWorkLinks({
+  route,
+  entries = SIDEBAR_WORK_CONTRIBUTIONS,
+  toolsOnly = false,
+}: {
+  route: Route;
+  entries?: readonly ContributionEntry<SidebarWorkContributionProps>[];
+  toolsOnly?: boolean;
+}) {
   const crew = useCrewFlag();
   const shared = useSharedNeeds();
   const repo = (route.name === "crew" ? route.repo : null) ?? shared?.project;
@@ -60,5 +107,6 @@ export function SidebarWorkLinks({ route, entries = SIDEBAR_WORK_CONTRIBUTIONS }
   const inCrew = (route.name === "crew" && route.tab !== "inbox") || route.name === "gate";
   const props = useMemo<SidebarWorkContributionProps>(() => ({ route, crew, scope, inCrew }), [route, crew, scope, inCrew]);
   const ordered = entries === SIDEBAR_WORK_CONTRIBUTIONS ? entries : orderContributions(validateContributionEntries(entries));
-  return <>{ordered.map((entry) => <ContributionHost key={entry.id} entry={entry} props={props} resetKey={props} />)}</>;
+  const visible = toolsOnly ? ordered.filter((entry) => entry.id !== "work.crew") : ordered;
+  return <>{visible.map((entry) => <ContributionHost key={entry.id} entry={entry} props={props} resetKey={props} />)}</>;
 }

@@ -1,5 +1,5 @@
-import { AlertCircle, Eye, FileEdit, Terminal } from "lucide-react";
-import { memo, useEffect, useRef } from "react";
+import { AlertCircle, ChevronRight, Eye, FileEdit, Terminal } from "lucide-react";
+import { memo, useEffect, useRef, useState } from "react";
 import { formatHeartbeatStatus } from "../../../product/timeline/backgroundTasks";
 import type { TimelineEntry } from "../../../product/timeline/timeline";
 import type { RunSpan, ToolHeartbeat, ToolItem } from "../../../product/timeline/types";
@@ -22,6 +22,29 @@ export interface BotSessionTranscriptProps {
   fallbackToolCalls: readonly BotToolCallItem[];
   fallbackSummary: string | null;
   fallbackError: string | null;
+  rawPrompts?: Readonly<Record<string, string>>;
+}
+
+function PromptInspectDisclosure({ raw }: { raw: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="crew-prompt-inspect">
+      <button
+        type="button"
+        className="crew-prompt-inspect-btn"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <ChevronRight size={12} aria-hidden className={open ? "open" : undefined} />
+        Inspect prompt
+      </button>
+      {open ? (
+        <pre className="crew-prompt-inspect-body" tabIndex={0}>
+          {raw}
+        </pre>
+      ) : null}
+    </div>
+  );
 }
 
 const STICKY_BOTTOM_THRESHOLD_PX = 32;
@@ -76,6 +99,7 @@ export function BotSessionTranscript({
   fallbackToolCalls,
   fallbackSummary,
   fallbackError,
+  rawPrompts,
 }: BotSessionTranscriptProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
@@ -140,11 +164,15 @@ export function BotSessionTranscript({
           <ThreadScope.Provider value={workerThreadId}>
             <OpenStateScope.Provider value={`bot-panel:${workerThreadId ?? bot.bot_id}`}>
             <div className="crew-chat">
-              {entries.map((entry) => (
-                <div key={entry.key} className={`item item-${entry.kind}`} data-entry={entry.key}>
-                  <MemoTimelineRow entry={entry} live={live} tools={runningTools} />
-                </div>
-              ))}
+              {entries.map((entry) => {
+                const rawPrompt = entry.kind === "message" ? rawPrompts?.[entry.key] : undefined;
+                return (
+                  <div key={entry.key} className={`item item-${entry.kind}`} data-entry={entry.key}>
+                    <MemoTimelineRow entry={entry} live={live} tools={runningTools} />
+                    {rawPrompt ? <PromptInspectDisclosure raw={rawPrompt} /> : null}
+                  </div>
+                );
+              })}
               {fallbackToolCalls.map((call) => (
                 <div key={call.id} className="crew-tc crew-tc-standalone">
                   {call.running ? (

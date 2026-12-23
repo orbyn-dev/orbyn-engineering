@@ -15,7 +15,6 @@ import { DIRECT_ATTACHMENT_REFUSAL_CODES, DIRECT_ATTACHMENT_STEER_COPY, directMe
 import { attachmentIdsOf, sameAttachmentIds, type DirectAttachmentMeta } from "./attachments/directAttachments";
 import { DirectAttachmentArea } from "./attachments/DirectAttachmentArea";
 import { DirectDeliveryList } from "./DirectDeliveryList";
-import { DirectRecipientSwitch } from "./DirectRecipientSwitch";
 import { directPromptWithQuote, directQuoteKey, restoreFailedDirectDraft, settleDirectSend } from "./directQuote";
 import { DirectQuoteChip } from "./DirectQuoteChip";
 import {
@@ -160,15 +159,17 @@ export function DirectComposer({
   const trimmed = draft.trim();
   const chief = recipient === "chief";
   const directReadOnly = model.readOnly && !chief;
-  const primaryLabel = chief
-    ? (trimmed ? "Ask Chief about " + botName : "Ask Chief about history")
-    : model.primaryLabel;
   const attachmentsReady = !attach.uploading && !attach.blockReason;
   const hasAttachments = attach.attachments.length > 0;
   const steerBlocked = !chief && model.primary === "steer" && hasAttachments;
-  const canSubmit = !sending && !offline && (chief || ((trimmed.length > 0 || Boolean(quote)) && model.primary !== null && attachmentsReady && !steerBlocked));
-  const ariaLabel = chief ? "Ask Chief about " + botName : model.ariaLabel;
-  const placeholder = chief ? "Ask Chief about " + botName + "…" : model.placeholder;
+  const effectiveDirectAction: DirectBotAction | null = steerBlocked ? "queue" : model.primary;
+  const primaryLabel = chief
+    ? (trimmed ? "Ask Chief" : "Ask Chief about history")
+    : (steerBlocked ? "Queue" : "Send");
+  const primaryTitle = chief ? primaryLabel : (steerBlocked ? `Queue for ${botName}` : model.primaryLabel);
+  const canSubmit = !sending && !offline && (chief || ((trimmed.length > 0 || Boolean(quote)) && effectiveDirectAction !== null && attachmentsReady));
+  const ariaLabel = chief ? "Ask Chief about " + botName : "Message " + botName;
+  const placeholder = chief ? "Ask Chief about " + botName + "…" : "Message " + botName + "…";
   const offlineCopy = connection === "offline"
     ? "Offline · your message stays in this draft and is not rerouted."
     : connection === "service-down"
@@ -299,7 +300,7 @@ export function DirectComposer({
       if (!sending && !offline) askChief();
       return;
     }
-    if (canSubmit && model.primary) submit(model.primary);
+    if (canSubmit && effectiveDirectAction) submit(effectiveDirectAction);
   };
 
   // Newest four rows, plus any older queued rows so a waiting message's Edit/Remove stays reachable.
@@ -407,7 +408,6 @@ export function DirectComposer({
 
   return (
     <div className="crew-direct-composer" role="group" aria-label={chief ? ariaLabel : "Direct message to " + botName}>
-      <DirectRecipientSwitch recipient={recipient} botName={botName} readOnly={directReadOnly} onSelect={setRecipient} />
       {queueEdits.map((edit) => {
         const row = effectiveMessages.find((message) => message.id === edit.id);
         if (!edit.locked && !directReadOnly && (deliveries.status !== "ready" ||
@@ -459,7 +459,7 @@ export function DirectComposer({
           {queueError ? <p className="crew-direct-error" role="alert">{queueError}</p> : null}
           {notice ? <p className="crew-direct-notice" role="status" aria-live="polite">{notice}</p> : null}
           {offlineCopy ? <p className="crew-direct-offline" role="status">{offlineCopy}</p> : null}
-          <div className="composer-box crew-direct-box">
+          <div className="composer-box crew-direct-box" data-worker-message-bar="single">
             {quote ? <DirectQuoteChip quote={quote} onRemove={() => setQuote(null)} /> : null}
             <DirectAttachmentArea state={attach} recipient={recipient} actionAlert={steerBlocked ? DIRECT_ATTACHMENT_STEER_COPY : null} />
             <textarea
@@ -481,28 +481,27 @@ export function DirectComposer({
                   disabledReason={attach.pickerDisabledReason}
                 />
               ) : null}
+              <button
+                type="button"
+                className="crew-direct-switch-chip"
+                onClick={() => setRecipient(chief ? "direct" : "chief")}
+              >
+                {chief ? `Message ${botName}` : "Ask Chief instead"}
+              </button>
               <span className="grow" />
               {!chief && model.canStop && onStop ? (
                 <button type="button" className="crew-direct-stop" disabled={offline || stopPending} onClick={() => onStop(botId)}>
                   {stopPending ? "Stopping…" : `Stop ${botName}`}
                 </button>
               ) : null}
-              {!chief && model.secondary && model.secondaryLabel ? (
-                <Button
-                  small
-                  tone="secondary"
-                  disabled={(!trimmed && !quote) || sending || offline || !attachmentsReady}
-                  onClick={() => submit(model.secondary ?? "send")}
-                >
-                  {model.secondaryLabel}
-                </Button>
-              ) : null}
               <Button
                 small
                 tone="primary"
+                aria-label={primaryTitle}
+                title={primaryTitle}
                 disabled={!canSubmit}
                 busy={sending}
-                onClick={() => submit(chief ? "chief" : model.primary ?? "send")}
+                onClick={() => submit(chief ? "chief" : effectiveDirectAction ?? "send")}
               >
                 {primaryLabel}
               </Button>

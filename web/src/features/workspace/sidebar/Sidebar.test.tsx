@@ -261,10 +261,10 @@ it("preserves the chat list and its active filter when Reviews opens", async () 
   expect(screen.getByRole("link", { name: /Broken migration/ })).toBeVisible();
   expect(screen.queryByRole("button", { name: /Working/ })).toBeNull();
 
-  const work = screen.getByRole("button", { name: "Work" });
-  expect(work).toHaveAttribute("aria-expanded", "false");
-  fireEvent.click(work);
-  expect(work).toHaveAttribute("aria-expanded", "true");
+  const tools = screen.getByRole("button", { name: "Tools & Apps" });
+  expect(tools).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(tools);
+  expect(tools).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("href", "#/pulls");
   rerender(<Sidebar route={{ name: "pulls" }} />);
   expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("aria-current", "page");
@@ -274,8 +274,8 @@ it("preserves the chat list and its active filter when Reviews opens", async () 
   }
   expect(screen.getByText("Running deploy")).toBeVisible();
   expect(screen.getByRole("button", { name: "Active chats only" })).toHaveAttribute("aria-pressed", "true");
-  fireEvent.click(work);
-  expect(work).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(tools);
+  expect(tools).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByRole("link", { name: /^Reviews/ })).toBeNull();
 });
 
@@ -286,7 +286,7 @@ it("opens Work and marks the current row for Usage, Skills, Memory and Security 
   for (const [label, route] of cases) {
     const view = render(<Sidebar route={route} />);
     await flushMicrotasks();
-    expect(screen.getByRole("button", { name: "Work" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Tools & Apps" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("link", { name: label })).toHaveAttribute("aria-current", "page");
     view.unmount();
   }

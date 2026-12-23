@@ -235,7 +235,8 @@ describe("queued message edit and remove", () => {
     expect(within(second).getByRole("button", { name: "Remove queued message: Second waiting prompt" })).toBeInTheDocument();
 
     // Rows that are not still-waiting queued rows keep their existing rendering and offer no queue controls.
-    const pickedUp = screen.getByText("Send").closest("[role='listitem']") as HTMLElement;
+    const deliveryList = screen.getByRole("list", { name: "Delivery status" });
+    const pickedUp = within(deliveryList).getByText("Send").closest("[role='listitem']") as HTMLElement;
     expect(within(pickedUp).getByText("Queued for U2 · waiting for the bot slot.")).toBeInTheDocument();
     expect(within(pickedUp).queryByRole("button", { name: /queued message/ })).toBeNull();
     const accepted = screen.getByText("Continue").closest("[role='listitem']") as HTMLElement;
@@ -253,9 +254,9 @@ describe("queued message edit and remove", () => {
     // Park is deferred and must not be faked as a control or copy.
     expect(screen.queryByRole("button", { name: /park/i })).toBeNull();
     expect(screen.queryByText(/park/i)).toBeNull();
-    // Existing composer actions (Steer / explicit Queue) are unchanged alongside the queue controls.
-    expect(screen.getByRole("button", { name: "Steer U2" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Queue for U2" })).toBeInTheDocument();
+    // Single calm Send button (with screen-reader Steer intent) sits alongside the queue controls.
+    expect(screen.getByRole("button", { name: "Steer U2" })).toHaveTextContent("Send");
+    expect(screen.queryByRole("button", { name: "Queue for U2" })).toBeNull();
   });
 
   it("renders a failed start honestly: dispatched-failure declined row is Not started with no actions, and run-admission failure stays Uncertain", async () => {
@@ -392,7 +393,7 @@ describe("queued message edit and remove", () => {
     const editor = screen.getByLabelText("Edit queued message to U2");
     await user.clear(editor);
     await user.type(editor, "Only for U2");
-    await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
     const chief = screen.getByRole("textbox", { name: "Ask Chief about U2" });
     if (cause === "poll") {
       view.update({ attemptId: "a3" });

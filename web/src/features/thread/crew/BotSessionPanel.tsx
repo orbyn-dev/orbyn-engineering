@@ -1,4 +1,4 @@
-import { FileDiff, Info, MoreHorizontal, Square } from "lucide-react";
+import { ChevronDown, FileDiff, MoreHorizontal, Square } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useConnectionKind } from "../../../product/state/connection";
 import { useModelStore } from "../../../product/state/modelStore";
@@ -21,7 +21,7 @@ import { restoreSummaryFor } from "./restoreContext/restoreContext";
 import { useSessionReactions } from "./session/sessionMotion";
 import { useThreadSessionView } from "./session/useThreadSessionView";
 import { questionsForWorker } from "./questions/questionOutline";
-import { roleLabelOf } from "./session/sessionFormat";
+import { formatCount, roleLabelOf, toCount } from "./session/sessionFormat";
 import { ToDoDock } from "./todos/ToDoDock";
 import { TodoRunStatus } from "./todos/TodoRunStatus";
 import {
@@ -44,6 +44,7 @@ import { useBotSessionTranscript } from "./useBotSessionTranscript";
 import { DirectStopNotice } from "./continuity/DirectStopNotice";
 import { clearLiveHumanStop } from "./continuity/liveStop";
 import "./crewThread.css";
+import "./drawer/workerDrawer.css";
 
 export type { BotSessionPanelProps, BotToolCallItem, DelegatedBotSummaryExt };
 
@@ -257,6 +258,15 @@ export function BotSessionPanel({
   const resolvedSubagents = subagents !== undefined ? subagents : (bot.subagents ?? null);
   const resolvedHelpers = helpers !== undefined ? helpers : bot.helpers;
   const targetBotName = worker?.bot_name?.trim() || bot.bot_name;
+  const cumulativeTokens = toCount(statsWorker?.cumulative_tokens);
+  const compactModel = roleConfig
+    ? (formattedModel && formattedModel !== "Default" ? formattedModel : roleConfig.provider)
+    : (transcript.threadMeta?.model || transcript.threadMeta?.engine || "Default model");
+  const summaryParts = [
+    compactModel,
+    scopeLabel,
+    ...(cumulativeTokens !== null ? [`${formatCount(cumulativeTokens)} tok`] : pct !== null ? [`${pct}% ctx`] : []),
+  ];
   const moreMenuItems: MenuItem[] = [
     ...(transcript.lastAssistantText
       ? [{
@@ -297,7 +307,13 @@ export function BotSessionPanel({
   });
 
   return (
-    <div className="crew-bpanel" role="region" aria-label={`${bot.bot_name} bot session`}>
+    <div
+      className="crew-bpanel"
+      role="region"
+      aria-label={`${bot.bot_name} bot session`}
+      data-worker-drawer="clean"
+      data-no-raw-xml="true"
+    >
       <div className="crew-dhd">
         <div className="crew-dhd-main">
           <BotFace role={role} faceStyle={panelAvatar.faceStyle} shape={panelAvatar.silhouetteShape} color={panelAvatar.colorHex} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id}
@@ -310,14 +326,6 @@ export function BotSessionPanel({
           </span>
         </div>
         <div className="crew-dhd-actions">
-          <IconButton
-            label="Toggle session details"
-            aria-expanded={detailsOpen}
-            pressed={detailsOpen}
-            onClick={() => setDetailsOpen((open) => !open)}
-          >
-            <Info size={15} aria-hidden />
-          </IconButton>
           <IconButton label="View diff" onClick={() => onViewDiff?.()}>
             <FileDiff size={15} aria-hidden />
           </IconButton>
@@ -349,6 +357,21 @@ export function BotSessionPanel({
             </IconButton>
           ) : null}
         </div>
+      </div>
+
+      <div className="crew-dmeta-bar" data-worker-meta="1-line">
+        <span className="crew-dmeta-summary" title={summaryParts.join(" · ")}>
+          {summaryParts.join(" · ")}
+        </span>
+        <button
+          type="button"
+          className="crew-dmeta-toggle"
+          aria-expanded={detailsOpen}
+          onClick={() => setDetailsOpen((open) => !open)}
+        >
+          Details
+          <ChevronDown size={13} aria-hidden className={detailsOpen ? "open" : undefined} />
+        </button>
       </div>
 
       {moreMenu ? (
@@ -460,6 +483,7 @@ export function BotSessionPanel({
         fallbackToolCalls={transcript.fallbackToolCalls}
         fallbackSummary={transcript.fallbackSummary}
         fallbackError={transcript.fallbackError}
+        rawPrompts={transcript.rawPrompts}
       />
 
       {todoSteps.length > 0 ? (

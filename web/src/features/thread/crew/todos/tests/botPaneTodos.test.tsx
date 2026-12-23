@@ -130,7 +130,7 @@ describe("BotSessionPanel execution view", () => {
     expect(within(list).getAllByRole("listitem")[0]).toHaveTextContent("Read the dialog code and keyboard fixture");
 
     // Worker-session statistics and Explain execution live in Details, not in always-on bars.
-    await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+    await user.click(within(panel).getByRole("button", { name: "Details" }));
     expect(await screen.findByRole("progressbar", { name: "Context usage" })).toHaveAttribute("aria-valuenow", "51");
     expect(screen.queryByText("Context 51%")).toBeNull();
     expect(screen.queryByText(/Context occupancy|Not reported yet/)).toBeNull();
@@ -215,7 +215,7 @@ describe("BotSessionPanel execution view", () => {
     expect(await screen.findByRole("button", { name: /To-dos · 1 done · 1 pending/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /3 done · 1 active · 6 pending/ })).toBeNull();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Toggle session details" }));
+    await user.click(screen.getByRole("button", { name: "Details" }));
     await waitFor(() => expect(screen.getByText("Attempt")).toBeInTheDocument());
     expect(screen.getByText("Verified for e421c7a")).toBeInTheDocument();
     const readings = screen.getByLabelText("Builder session statistics");
@@ -266,7 +266,7 @@ describe("BotSessionPanel execution view", () => {
       input === "/api/crew/threads/thread-main/session" ? Response.json(view) : base(input, init)));
     vi.spyOn(sse, "followThread").mockReturnValue(() => undefined);
     render(<BotSessionPanel bot={bot} threadId="thread-main" projectId="proj-1" />);
-    await userEvent.setup().click(screen.getByRole("button", { name: "Toggle session details" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Details" }));
     const readings = screen.getByLabelText("Builder session statistics");
     await waitFor(() => expect(readings).toHaveTextContent("Cumulative 5,800,000 tokens"));
     expect(readings).toHaveTextContent("0 turns");
@@ -293,19 +293,13 @@ describe("BotSessionPanel execution view", () => {
     expect(onlyStop().closest(".crew-direct-box")).not.toBeNull();
     await user.click(todoHead);
     expect(onlyStop().closest(".crew-direct-box")).not.toBeNull();
-    const direct = within(panel).getByRole("radio", { name: "Message Builder directly" });
-    const chief = within(panel).getByRole("radio", { name: "Ask Chief about Builder" });
-    direct.focus();
-    await user.keyboard("{ArrowRight}");
-    expect(chief).toHaveFocus();
+    await user.click(within(panel).getByRole("button", { name: "Ask Chief instead" }));
     expect(onlyStop().closest(".crew-dhd")).not.toBeNull();
     await user.click(onlyStop());
     expect(onStop).toHaveBeenCalledExactlyOnceWith("builder");
     act(() => useConnection.setState({ offline: true }));
     expect(onlyStop()).toBeDisabled();
-    chief.focus();
-    await user.keyboard("{ArrowLeft}");
-    expect(direct).toHaveFocus();
+    await user.click(within(panel).getByRole("button", { name: "Message Builder" }));
     expect(onlyStop()).toBeDisabled();
     act(() => useConnection.setState({ offline: false }));
     expect(onlyStop()).toBeEnabled();
@@ -326,13 +320,13 @@ describe("BotSessionPanel execution view", () => {
     const show = (state: typeof bot.state) => <BotSessionPanel bot={{ ...bot, state }} threadId="thread-main" projectId="proj-1" onStop={onStop} />;
     const { rerender } = render(show("acquiring"));
     expect(screen.getByRole("button", { name: "Stop Builder" })).toBeEnabled();
-    await user.click(screen.getByRole("radio", { name: "Ask Chief about Builder" }));
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
     rerender(show("compacting"));
     const stop = screen.getByRole("button", { name: "Stop Builder" });
     expect(stop.closest(".crew-dhd")).not.toBeNull();
     await user.click(stop);
     expect(onStop).toHaveBeenCalledExactlyOnceWith("builder");
-    await user.click(screen.getByRole("radio", { name: "Message Builder directly" }));
+    await user.click(screen.getByRole("button", { name: "Message Builder" }));
     rerender(show("retired"));
     expect(screen.getByText(/Retired · read-only/)).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Stop / })).toBeNull();

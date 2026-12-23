@@ -88,10 +88,11 @@ describe("the thread header menu", () => {
     await waitFor(() => expect(api.settings).toHaveBeenCalledOnce());
   });
 
-  it("thread-header-menu: starts with Session, Settle and Snooze…, then a divider, then the existing items, and no other actions", async () => {
+  it("thread-header-menu: starts with Session, Linked threads, privacy toggle, Settle and Snooze…, then the existing items, and no other actions", async () => {
     const { menu } = await open(base);
     const names = within(menu).getAllByRole("menuitem").map((item) => item.textContent?.trim());
-    expect(names).toEqual(["Session", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread"]);
+    expect(names).toEqual(["Session", "Linked threads", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread"]);
+    expect(within(menu).getByRole("menuitemcheckbox", { name: /Screen-sharing privacy mode/i })).toBeVisible();
     for (const absent of ["Copy link", "Open in new window", "Pin", "Fork", "Move to worktree", "Open in terminal"]) {
       expect(within(menu).queryByRole("menuitem", { name: absent })).toBeNull();
     }
@@ -128,7 +129,7 @@ describe("the thread header menu", () => {
     const menu = await screen.findByRole("menu", { name: "Thread menu" });
     const names = within(menu).getAllByRole("menuitem").map((item) => item.textContent?.trim());
     expect(names).toEqual([
-      "Session", "Details", "Terminal", "Memory", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread",
+      "Session", "Linked threads", "Details", "Terminal", "Memory", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread",
     ]);
     const settle = within(menu).getByRole("menuitem", { name: "Settle" });
     expect(settle.previousElementSibling?.tagName).toBe("HR");

@@ -257,13 +257,14 @@ describe("the phone's panel button", () => {
     const linked = render(<App />);
     const toggle = await showPanel();
     const topbar = toggle.closest(".topbar") as HTMLElement;
-    const linkedChip = await within(topbar).findByRole("button", { name: "Linked threads" }, { timeout: 8000 });
-    expect(topbar.querySelector(".crumbs")).toContainElement(linkedChip);
+    expect(within(topbar).queryByRole("button", { name: "Linked threads" })).toBeNull();
     const toggles = topbar.querySelector<HTMLElement>(".layout-toggles")!;
     expect(within(toggles).getAllByRole("button").map((one) => one.getAttribute("aria-label") ?? one.textContent)).toEqual([
       "Show side panel",
       "Thread menu",
     ]);
+    await userEvent.setup().click(within(toggles).getByRole("button", { name: "Thread menu" }));
+    expect(await screen.findByRole("menuitem", { name: "Linked threads" })).toBeVisible();
     linked.unmount();
 
     setViewportWidth(390);
@@ -444,7 +445,7 @@ describe("the phone's sidebar", () => {
     await user.click(toggle);
     // A drawer over the thread: the places in the sidebar are reachable without leaving the page.
     expect(sidebar()).toBeInTheDocument();
-    expect(within(sidebar()!).getByRole("button", { name: "Work" })).toBeInTheDocument();
+    expect(within(sidebar()!).getByRole("button", { name: "Tools & Apps" })).toBeInTheDocument();
     expect(container.querySelector(".sidebar-drawer")).not.toBeNull();
     expect(scrim(container)).not.toBeNull();
     expect(container.querySelector(".shell")).toHaveAttribute("data-drawer", "open");
@@ -452,7 +453,7 @@ describe("the phone's sidebar", () => {
     // Focus lands in the drawer, on its first control.
     expect(within(sidebar()!).getByRole("button", { name: "Search chats" })).toHaveFocus();
     expect(screen.getByRole("button", { name: "Hide sidebar" })).toHaveAttribute("aria-expanded", "true");
-    const workspace = within(sidebar()!).getByRole("button", { name: "Work" });
+    const workspace = within(sidebar()!).getByRole("button", { name: "Tools & Apps" });
     if (workspace.getAttribute("aria-expanded") !== "true") await user.click(workspace);
     expect(within(sidebar()!).getByRole("link", { name: /^Reviews/ })).toBeInTheDocument();
   });
@@ -474,7 +475,7 @@ describe("the phone's sidebar", () => {
     expect(document.documentElement.style.overflow).toBe("");
     // A destination in the sheet is a choice: it closes the sheet and changes the page.
     await user.click(screen.getByRole("button", { name: "Show sidebar" }));
-    await user.click(within(sidebar()!).getByRole("button", { name: "Work" }));
+    await user.click(within(sidebar()!).getByRole("button", { name: "Tools & Apps" }));
     await user.click(within(sidebar()!).getByRole("link", { name: /^Reviews/ }));
     await waitFor(() => expect(sidebar()).not.toBeInTheDocument());
     expect(container.querySelector(".shell")).not.toHaveAttribute("data-drawer");

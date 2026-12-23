@@ -117,6 +117,26 @@
   font-size: 12px;
   white-space: nowrap;
 }
+.composer-plus-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.composer-plus-kbd {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--color-border);
+  background: var(--color-raised);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+}
 .composer-plus-chev {
   flex: none;
   margin-left: 2px;
