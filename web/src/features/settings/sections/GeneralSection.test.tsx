@@ -1,98 +1,42 @@
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import type { EngineStatus, Project } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { BaseDirectory, NumberWithUnit } from "./GeneralSection";
+import { installMockFetch } from "../../../test-support";
+import { GeneralSection } from "./GeneralSection";
 import { WelcomeStepsRows } from "./WelcomeStepsRows";
 
-function field(value: unknown, save = vi.fn()) {
-  render(<NumberWithUnit value={value} unit="minutes" label="Git fetch interval" save={save} disabled={false} />);
-  return { save, input: screen.getByRole("spinbutton", { name: "Git fetch interval" }) };
-}
-
-it("keeps a below-min value from being stored, whether typed or pasted", async () => {
-  const user = userEvent.setup();
-  const { save, input } = field(5);
-  expect(input).toHaveAttribute("min", "1");
-
-  await user.click(input);
-  await user.clear(input);
-  await user.type(input, "-5");
-  await user.tab();
-  expect(input).toHaveValue(1);
-  expect(save).toHaveBeenCalledWith(1);
-
-  save.mockClear();
-  await user.click(input);
-  await user.clear(input);
-  await user.paste("0");
-  await user.tab();
-  expect(input).toHaveValue(1);
-  expect(save).toHaveBeenCalledWith(1);
-});
-
-it("puts the stored value back when the field is emptied", async () => {
-  const user = userEvent.setup();
-  const { save, input } = field(5);
-
-  await user.click(input);
-  await user.clear(input);
-  expect(input).toHaveValue(null);
-  await user.tab();
-
-  expect(input).toHaveValue(5);
-  expect(save).not.toHaveBeenCalled();
-});
-
-it("clamps a value above the max it is given", async () => {
-  const user = userEvent.setup();
-  const save = vi.fn();
-  render(<NumberWithUnit value={20} unit="seconds" label="Quiet time" save={save} disabled={false} min={10} max={120} />);
-  const input = screen.getByRole("spinbutton", { name: "Quiet time" });
-
-  await user.click(input);
-  await user.clear(input);
-  await user.paste("600");
-  await user.tab();
-  expect(input).toHaveValue(120);
-  expect(save).toHaveBeenCalledWith(120);
-});
-
-it("rejects a fractional whole-number value and returns to the stored value", async () => {
-  const user = userEvent.setup();
-  const { save, input } = field(5);
-  await user.clear(input);
-  await user.type(input, "1.5");
-  await user.tab();
-  expect(input).toHaveValue(5);
-  expect(save).not.toHaveBeenCalled();
-});
-
-it("follows a value that changes asynchronously and a reverted save", () => {
-  const save = vi.fn();
-  const view = render(<NumberWithUnit value={5} unit="minutes" label="Git fetch interval" save={save} disabled={false} />);
-  const input = screen.getByRole("spinbutton", { name: "Git fetch interval" });
-  view.rerender(<NumberWithUnit value={12} unit="minutes" label="Git fetch interval" save={save} disabled={false} />);
-  expect(input).toHaveValue(12);
-  view.rerender(<NumberWithUnit value={5} unit="minutes" label="Git fetch interval" save={save} disabled={false} />);
-  expect(input).toHaveValue(5);
-  expect(save).not.toHaveBeenCalled();
-});
-
-it("keeps the base directory draft in step with async values and saves a changed draft on blur", async () => {
-  const user = userEvent.setup();
-  const save = vi.fn();
-  const view = render(<BaseDirectory value="/one" save={save} disabled={false} />);
-  const input = screen.getByRole("textbox", { name: "Base directory" });
-  expect(input).toHaveValue("/one");
-  view.rerender(<BaseDirectory value="/two" save={save} disabled={false} />);
-  expect(input).toHaveValue("/two");
-  await user.clear(input);
-  await user.type(input, "/three");
-  await user.tab();
-  expect(save).toHaveBeenCalledWith("/three");
+it("streamlines General to Notifications and App & power and omits removed and moved controls", async () => {
+  installMockFetch();
+  render(<GeneralSection />);
+  expect(screen.getByRole("heading", { level: 2, name: "Notifications" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 2, name: "App & power" })).toBeVisible();
+  expect(screen.getByRole("switch", { name: "In-app toasts" })).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Scheduled run alerts" })).toBeVisible();
+  expect(await screen.findByRole("switch", { name: "Terminal agents waiting for you" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^Advanced/ })).toBeNull();
+  for (const removed of [
+    "New threads start in",
+    "Base directory",
+    "Check providers for updates",
+    "Prefer saved logins",
+    "Poll pull requests in the background",
+    "Crew turn budget",
+    "Unpin confirmation",
+    "Archive confirmation",
+    "Delete confirmation",
+    "Project grouping",
+    "Project order",
+    "Thread order",
+    "Working section",
+    "Details tab rows",
+    "Git fetch interval",
+    "Provider health interval",
+    "Quiet time before it counts as waiting",
+  ]) {
+    expect(screen.queryByText(removed), removed).toBeNull();
+  }
 });
 
 it("hides WelcomeStepsRows once every onboarding step is finished", () => {

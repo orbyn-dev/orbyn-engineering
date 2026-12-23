@@ -38,14 +38,22 @@ function fixtureFolders(page: Page) {
   });
 }
 
+async function setSidebarGrouping(page: Page, mode: "Repository" | "Repository path" | "Separate") {
+  await page.getByRole("button", { name: "Sidebar display options" }).click();
+  await page.getByRole("menu", { name: "Sidebar display options" }).getByRole("menuitem", { name: "Project grouping", exact: true }).click();
+  const radio = page.getByRole("menu", { name: "Project grouping" }).getByRole("menuitemradio", { name: mode, exact: true });
+  await radio.click();
+  await expect(radio).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+}
+
 test("project folders group one repository, split on Separate and honor a checkout override", async ({ page }) => {
   // Takes 25 to 35 s on the box, against the 30 s default, so it timed out under full-shard load (issue #2629).
   test.slow();
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto(`${service.page}#/settings/general`);
-  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
-  await page.getByRole("radiogroup", { name: "Project grouping" }).getByRole("radio", { name: "Repository", exact: true }).click();
   await page.goto(service.page);
+  await setSidebarGrouping(page, "Repository");
 
   await expect(fixtureFolders(page)).toHaveCount(1);
   await expect(fixtureFolders(page).filter({ hasText: "Owner/Grouped" })).toHaveCount(1);
@@ -53,19 +61,14 @@ test("project folders group one repository, split on Separate and honor a checko
   await expect(page.getByText("grouped-two thread", { exact: true })).toBeVisible();
   await expect(page.getByText("grouped-three thread", { exact: true })).toBeVisible();
 
-  await page.goto(`${service.page}#/settings/general`);
-  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
-  await page.getByRole("radiogroup", { name: "Project grouping" }).getByRole("radio", { name: "Separate", exact: true }).click();
-  await page.goto(service.page);
+  await setSidebarGrouping(page, "Separate");
   await expect(fixtureFolders(page)).toHaveCount(3);
   await expect(fixtureFolders(page).filter({ hasText: "grouped-one" })).toHaveCount(1);
   await expect(fixtureFolders(page).filter({ hasText: "grouped-two" })).toHaveCount(1);
   await expect(fixtureFolders(page).filter({ hasText: "grouped-three" })).toHaveCount(1);
 
-  await page.goto(`${service.page}#/settings/general`);
-  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
-  await page.getByRole("radiogroup", { name: "Project grouping" }).getByRole("radio", { name: "Repository", exact: true }).click();
-  await page.goto(service.page);
+  await setSidebarGrouping(page, "Repository");
+  await expect(fixtureFolders(page)).toHaveCount(1);
   await fixtureFolders(page).filter({ hasText: "Owner/Grouped" }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Grouping", exact: true }).hover();
   await page.getByRole("menuitem", { name: "grouped-two", exact: true }).hover();
@@ -103,10 +106,8 @@ async function folderMembership(page: Page) {
 test("Separate keeps explicit repository overrides and their thread membership after reload", async ({ page }) => {
   // Takes 25 to 35 s on the box, against the 30 s default, so it timed out under full-shard load (issue #2629).
   test.slow();
-  await page.goto(`${service.page}#/settings/general`);
-  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
-  await page.getByRole("radiogroup", { name: "Project grouping" }).getByRole("radio", { name: "Repository", exact: true }).click();
   await page.goto(service.page);
+  await setSidebarGrouping(page, "Repository");
   await expect(fixtureFolders(page)).toHaveCount(1);
 
   for (const name of ["grouped-one", "grouped-two"]) {
@@ -116,10 +117,7 @@ test("Separate keeps explicit repository overrides and their thread membership a
     await page.getByRole("menuitem", { name: "Repository", exact: true }).click();
   }
 
-  await page.goto(`${service.page}#/settings/general`);
-  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
-  await page.getByRole("radiogroup", { name: "Project grouping" }).getByRole("radio", { name: "Separate", exact: true }).click();
-  await page.goto(service.page);
+  await setSidebarGrouping(page, "Separate");
 
   const expected = [
     { label: "grouped-three", threads: ["grouped-three thread"] },

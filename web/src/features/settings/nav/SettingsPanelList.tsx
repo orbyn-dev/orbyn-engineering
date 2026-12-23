@@ -21,7 +21,7 @@ export function SettingsPanelList({ current, visible, labelOf, hrefOf, onOpen }:
           const Icon = sectionIcons[section];
           return (
             <a key={section} href={hrefOf(section)} onClick={onOpen} aria-current={section === current ? "page" : undefined}>
-              <Icon size={16} strokeWidth={1.5} aria-hidden />{section === "general" ? "Overview" : labelOf(section)}
+              <Icon size={16} strokeWidth={1.5} aria-hidden />{labelOf(section)}
             </a>
           );
         })}

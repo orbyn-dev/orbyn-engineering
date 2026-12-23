@@ -7,12 +7,11 @@ import { libraryReady, startService, type Service } from "./service";
 import type { ShellStatus } from "../../src/generated/ShellStatus";
 
 /**
- * Settings › General background activity profile, typed intervals, clamping,
- * reset, and the real background git-fetch loop on trusted vs untrusted repos (K26).
+ * Settings › General background activity profile, reset, and the real background
+ * git-fetch loop on trusted vs untrusted repos (K26).
  */
 
-const PROFILE_HINT =
-  "Saver waits 3× longer, Performance half as long (min 1 min). Pauses on screen lock, and on battery or Low Power Mode in Saver.";
+const PROFILE_HINT = "Balances refresh speed and battery use.";
 
 type CapturedWrite = Record<string, { op: string; value?: unknown }>;
 
@@ -23,11 +22,10 @@ const revParse = (cwd: string, ref: string) =>
 async function openGeneral(page: Page, service: Service) {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`${service.page}#/settings/general`);
-  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
   await expect(page.getByRole("radiogroup", { name: "Activity profile", exact: true })).toBeVisible({ timeout: 30_000 });
 }
 
-test("Settings › General persists typed intervals, clamps 0 to 1, updates /api/shell profile, and resets to defaults", async ({ page }) => {
+test("Settings › General persists Activity profile, updates /api/shell profile, and resets to default", async ({ page }) => {
   test.setTimeout(60_000);
   const service = await startService({ parentStdin: true });
   const writes: CapturedWrite[] = [];
@@ -48,44 +46,21 @@ test("Settings › General persists typed intervals, clamps 0 to 1, updates /api
     const balanced = profileGroup.getByRole("radio", { name: "Balanced", exact: true });
     const saver = profileGroup.getByRole("radio", { name: "Saver", exact: true });
     const performance = profileGroup.getByRole("radio", { name: "Performance", exact: true });
-    const gitInterval = page.getByRole("spinbutton", { name: "Git fetch interval", exact: true });
-    const healthInterval = page.getByRole("spinbutton", { name: "Provider health interval", exact: true });
 
     await expect(balanced).toBeChecked();
     await expect(saver).toBeVisible();
     await expect(performance).toBeVisible();
-    await expect(gitInterval).toHaveValue("5");
-    await expect(healthInterval).toHaveValue("5");
     await expect(page.getByText(PROFILE_HINT, { exact: true })).toBeVisible();
+    await expect(page.getByRole("spinbutton", { name: "Git fetch interval", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("spinbutton", { name: "Provider health interval", exact: true })).toHaveCount(0);
 
-    const pref = async (key: string) =>
-      (await service.api<{ key: string; value: unknown }[]>("GET", "/api/preferences")).find((row) => row.key === key)?.value;
     const shellBackground = async () => (await service.api<ShellStatus>("GET", "/api/shell")).background;
 
     expect(await shellBackground()).toEqual({ paused: false, rule: null, profile: "balanced" });
 
-    // Type new intervals and verify PUT /api/settings/preferences writes them as typed.
-    await gitInterval.fill("12");
-    await gitInterval.press("Tab");
-    await expect.poll(() => pref("automatic_git_fetch_minutes")).toBe(12);
-    await expect(gitInterval).toBeEnabled();
-
-    await healthInterval.fill("30");
-    await healthInterval.press("Tab");
-    await expect.poll(() => pref("provider_health_refresh_minutes")).toBe(30);
-    await expect(healthInterval).toBeEnabled();
-
-    expect(writes).toEqual([
-      { automatic_git_fetch_minutes: { op: "set", value: 12 } },
-      { provider_health_refresh_minutes: { op: "set", value: 30 } },
-    ]);
-
-    // Switching profile updates GET /api/shell background.profile while keeping stored intervals.
     await saver.click();
     await expect.poll(async () => (await shellBackground()).profile).toBe("saver");
     await expect(saver).toBeChecked();
-    await expect(gitInterval).toHaveValue("12");
-    await expect(healthInterval).toHaveValue("30");
 
     await performance.click();
     await expect.poll(async () => (await shellBackground()).profile).toBe("performance");
@@ -95,46 +70,28 @@ test("Settings › General persists typed intervals, clamps 0 to 1, updates /api
     await expect.poll(async () => (await shellBackground()).profile).toBe("balanced");
     await expect(balanced).toBeChecked();
 
-    // Switch back to Saver so reload persistence covers a non-default profile as well as typed intervals.
+    // Switch back to Saver so reload persistence covers a non-default profile.
     await saver.click();
     await expect.poll(async () => (await shellBackground()).profile).toBe("saver");
     await expect(saver).toBeChecked();
 
     await page.reload();
-    await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
     await expect(saver).toBeChecked({ timeout: 30_000 });
-    await expect(gitInterval).toHaveValue("12");
-    await expect(healthInterval).toHaveValue("30");
     await expect(page.getByText(PROFILE_HINT, { exact: true })).toBeVisible();
 
-    // Typing 0 clamps to 1 in the field before sending; 0 is never sent on the wire.
-    await gitInterval.fill("0");
-    await gitInterval.press("Tab");
-    await expect(gitInterval).toHaveValue("1");
-    await expect.poll(() => pref("automatic_git_fetch_minutes")).toBe(1);
-    await expect(gitInterval).toBeEnabled();
-    expect(writes.some((edit) => Object.values(edit).some((entry) => entry.value === 0))).toBe(false);
-    expect(writes.at(-1)).toEqual({ automatic_git_fetch_minutes: { op: "set", value: 1 } });
+    expect(writes).toContainEqual({ background_activity_profile: { op: "set", value: "saver" } });
 
-    // Reset buttons return each customized preference to its default.
+    // Reset button returns Activity profile to its default.
     await page.getByRole("button", { name: "Reset Activity profile to default", exact: true }).click();
     await expect.poll(async () => (await shellBackground()).profile).toBe("balanced");
     await expect(balanced).toBeChecked();
-
-    await page.getByRole("button", { name: "Reset Git fetch interval to default", exact: true }).click();
-    await expect.poll(() => pref("automatic_git_fetch_minutes")).toBe(5);
-    await expect(gitInterval).toHaveValue("5");
-
-    await page.getByRole("button", { name: "Reset Provider health interval to default", exact: true }).click();
-    await expect.poll(() => pref("provider_health_refresh_minutes")).toBe(5);
-    await expect(healthInterval).toHaveValue("5");
   } finally {
     await page.unroute("**/api/settings/preferences", capturePreferenceWrites);
     await service.stop();
   }
 });
 
-test("a 1-minute typed interval fetches origin for a trusted checkout while an untrusted checkout does not move", async ({ page }) => {
+test("a 1-minute interval fetches origin for a trusted checkout while an untrusted checkout does not move", async ({ page }) => {
   // background.rs checks for preference changes every MAX_SLEEP (30 s), then waits the full
   // 60 s minimum period before fetching (up to ~90 s total from changing 5 -> 1).
   test.setTimeout(150_000);
@@ -176,10 +133,7 @@ test("a 1-minute typed interval fetches origin for a trusted checkout while an u
 
     await openGeneral(page, service);
     await page.getByRole("radiogroup", { name: "Activity profile", exact: true }).getByRole("radio", { name: "Performance", exact: true }).click();
-    const gitInterval = page.getByRole("spinbutton", { name: "Git fetch interval", exact: true });
-    await expect(gitInterval).toBeEnabled();
-    await gitInterval.fill("1");
-    await gitInterval.press("Tab");
+    await service.api("PUT", "/api/preferences", { values: { automatic_git_fetch_minutes: 1 } });
 
     await expect
       .poll(async () => {

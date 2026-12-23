@@ -76,6 +76,7 @@ export function useCrewStopQueue({
   );
   const requestStopAll = useCallback(
     () => {
+      if (isPendingStop(botAllStopKey(threadId))) return undefined;
       const run = () => {
         const pending = runPendingStop(botAllStopKey(threadId), () =>
           stopAll().then((res) => {

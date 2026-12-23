@@ -375,8 +375,8 @@
 .set-tr .mono.t3 {
   color: var(--color-textSoft);
 }
-/* Two untitled lists in a row read as one list. */
-.setting-group:not(:has(> h2)) + .setting-group:not(:has(> h2)) > .setting-list > .setting-line:first-child {
+/* An untitled list right after another list reads as one continuous list. */
+.setting-group + .setting-group:not(:has(> h2)) > .setting-list > .setting-line:first-child {
   border-top: 0;
 }
 .set-card {

@@ -1,4 +1,4 @@
-import { EyeOff, GitBranch, PanelRight, Shield } from "lucide-react";
+import { Eye, EyeOff, GitBranch, PanelRight } from "lucide-react";
 import type { Project, Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { maskSensitiveDisplayText, SCREEN_SHARE_PRIVACY_SHORTCUT, useScreenSharePrivacy } from "../../../lib/privacy/screenSharePrivacy";
@@ -20,6 +20,9 @@ import { BranchShortcut, GitActions } from "../header/GitControl";
 import { PullChip } from "../header/PullChip";
 import { RedactionOffChip } from "../header/RedactionOffChip";
 import { ThreadHeaderMenu } from "../header/ThreadHeaderMenu";
+import { TopBarAccessPill } from "../header/studio/TopBarAccessPill";
+import { TopBarDiffSwitch } from "../header/studio/TopBarDiffSwitch";
+import "../header/studio/studioTopBar.css";
 import { SessionFollowTitle, useSessionHeader } from "../session/SessionFollow";
 
 export function TopBar({
@@ -60,7 +63,7 @@ export function TopBar({
   const chip = useThreadChip(thread);
 
   return (
-    <header className="topbar">
+    <header className="topbar" data-studio-topbar="2-zone">
       {narrow ? <NarrowBack /> : null}
       <div className="crumbs">
         {project && !narrow ? (
@@ -93,7 +96,9 @@ export function TopBar({
       </div>
       <GitActions thread={thread} />
       {branch ? <BranchShortcut thread={thread} /> : null}
-      <div className="layout-toggles" role="group" aria-label="Layout">
+      {!narrow && !inIde ? <TopBarDiffSwitch threadId={thread.id} trusted={project?.trusted ?? true} /> : null}
+      {!narrow ? <TopBarAccessPill thread={thread} onToggleDetails={onToggleDetails} /> : null}
+      {!narrow || privacyMode ? (
         <button
           type="button"
           className="topbar-privacy-toggle"
@@ -104,9 +109,11 @@ export function TopBar({
           title={`Screen-sharing privacy mode (${privacyShortcut})`}
           onClick={() => togglePrivacyMode()}
         >
-          {privacyMode ? <EyeOff size={14} aria-hidden /> : <Shield size={15} aria-hidden />}
+          {privacyMode ? <EyeOff size={14} aria-hidden /> : <Eye size={15} aria-hidden />}
           {privacyMode ? <span className="topbar-privacy-badge">Privacy on</span> : null}
         </button>
+      ) : null}
+      <div className="layout-toggles" role="group" aria-label="Layout">
         {/* A plain button on the phone: the sheet replaces the whole thread, header included, so it is never shown pressed. */}
         {inIde ? null : (
           <IconButton label="Show side panel" data-panel-toggle pressed={narrow ? undefined : panelShown} onClick={onTogglePanel}>

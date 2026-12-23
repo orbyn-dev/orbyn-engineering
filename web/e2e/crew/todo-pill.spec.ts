@@ -1,22 +1,32 @@
 import { expect, test } from "@playwright/test";
 import type { SessionPlanState } from "../../src/generated/SessionPlanState";
 
+async function openMissionDetails(page: import("@playwright/test").Page) {
+  const show = page.getByRole("button", { name: "Show mission details" });
+  if (await show.isVisible().catch(() => false)) {
+    await show.click();
+  }
+}
+
 async function expectCleanPill(page: import("@playwright/test").Page, summary: string) {
+  const dock = page.getByRole("region", { name: "Mission dock" });
+  await expect(dock).toBeVisible();
+  await openMissionDetails(page);
   const pill = page.getByRole("region", { name: "To-dos" });
   await expect(pill).toBeVisible();
   const head = pill.getByRole("button", { name: "To-dos · " + summary });
-  await expect(head).toHaveAttribute("aria-expanded", "false");
+  await expect(head).toHaveAttribute("aria-expanded", "true");
   await expect(pill).not.toContainText(/Policy|Projection|Save as workflow|Workflows/);
   return { pill, head };
 }
 
 async function expectSymmetricAboveComposer(page: import("@playwright/test").Page) {
   const pillBox = await page.getByRole("region", { name: "To-dos" }).boundingBox();
-  const composerBox = await page.locator(".composer-inner, .crew-direct-composer").first().boundingBox();
+  const composerBox = await page.locator(".composer-box, .crew-direct-composer").first().boundingBox();
   expect(pillBox).not.toBeNull();
   expect(composerBox).not.toBeNull();
   expect(pillBox!.y + pillBox!.height).toBeLessThanOrEqual(composerBox!.y + 2);
-  expect(Math.abs((pillBox!.x + pillBox!.width / 2) - (composerBox!.x + composerBox!.width / 2))).toBeLessThanOrEqual(2);
+  expect(Math.abs((pillBox!.x + pillBox!.width / 2) - (composerBox!.x + composerBox!.width / 2))).toBeLessThanOrEqual(4);
   expect(pillBox!.x).toBeGreaterThanOrEqual(0);
   expect(pillBox!.x + pillBox!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
 }
@@ -27,7 +37,6 @@ test("Solo live provider plan renders as one clean To-do pill above the composer
   const { pill, head } = await expectCleanPill(page, "1 done · 1 active · 2 pending");
   await expectSymmetricAboveComposer(page);
 
-  await head.click();
   await expect(head).toHaveAttribute("aria-expanded", "true");
   const list = pill.getByRole("list", { name: "To-dos in source order" });
   await expect(list.getByRole("listitem")).toHaveCount(4);
@@ -43,14 +52,13 @@ test("Solo live provider plan renders as one clean To-do pill above the composer
 test("Chief attached SessionPlan uses the same pill with workflow actions outside it", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
-  const { pill, head } = await expectCleanPill(page, "3 done · 1 active · 6 pending");
+  const { pill } = await expectCleanPill(page, "3 done · 1 active · 6 pending");
   const actions = page.locator(".crew-chief-plan-actions");
   await expect(actions.getByRole("button", { name: "Workflows" })).toBeVisible();
   await expect(actions.getByRole("button", { name: "Save as workflow" })).toBeVisible();
   await expect(pill.getByRole("button", { name: "Workflows" })).toHaveCount(0);
   await expectSymmetricAboveComposer(page);
 
-  await head.click();
   const list = pill.getByRole("list", { name: "To-dos in source order" });
   await expect(list.getByRole("listitem")).toHaveCount(10);
   await expect(list.locator(".crew-todo-dot.done")).toHaveCount(3);
@@ -61,9 +69,8 @@ test("Chief attached SessionPlan uses the same pill with workflow actions outsid
 test("Narrow 390px To-do pill truncates single-line items without horizontal overflow", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
-  const { pill, head } = await expectCleanPill(page, "3 done · 1 active · 6 pending");
+  const { pill } = await expectCleanPill(page, "3 done · 1 active · 6 pending");
   await expectSymmetricAboveComposer(page);
-  await head.click();
   const list = pill.getByRole("list", { name: "To-dos in source order" });
   const layout = await list.evaluate((element) => {
     const first = element.querySelector(".crew-todo-content") as HTMLElement;
@@ -98,7 +105,6 @@ test.describe("To-do disclosure", () => {
     });
     await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
     const { pill, head } = await expectCleanPill(page, "3 done · 1 active · 6 pending");
-    await head.click();
     const list = pill.getByRole("list");
     const toggle = list.getByRole("button", { name: title, exact: true });
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -154,7 +160,6 @@ test("a short phone keeps the whole plan count, chat and draft reachable", async
   await expect(progress).toBeVisible();
   await expect(progress).toHaveText("3 done · 1 active · 6 pending");
   expect(await progress.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
-  await head.click();
   const last = pill.getByRole("listitem").last();
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();

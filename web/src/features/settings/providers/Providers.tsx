@@ -287,8 +287,8 @@ export function ProvidersSection() {
               <CustomEndpointsDisclosure offline={offline} />
               <AdvancedGroup id="providers-advanced" label="Advanced" summary="Update checks and saved logins">
                 <PreferenceGroups groups={[{ title: "", rows: [
-                  { key: "enable_provider_update_checks", title: settingsLabel("general-check-providers-for-updates"), description: "Look for newer versions of installed AI providers." },
-                  { key: "prefer_saved_login", title: settingsLabel("general-prefer-saved-login"), description: "Ignore API keys and endpoint overrides inherited from this computer’s environment so engines use their saved sign-in." },
+                  { key: "enable_provider_update_checks", title: settingsLabel("providers-check-providers-for-updates"), description: "Look for newer versions of installed AI providers." },
+                  { key: "prefer_saved_login", title: settingsLabel("providers-prefer-saved-login"), description: "Ignore API keys and endpoint overrides inherited from this computer’s environment so engines use their saved sign-in." },
                 ] }]} />
               </AdvancedGroup>
             </>

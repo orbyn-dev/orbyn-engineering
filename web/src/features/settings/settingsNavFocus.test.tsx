@@ -35,11 +35,9 @@ describe("the wide settings panel", () => {
     ]);
     // Crew and Account stay out until the service says they are on; outbound eject links stay out of the sidebar.
     expect(listed).toEqual([
-      ["General", ["Overview", "Appearance", "Keybindings"]],
-      ["Chat & Code", ["Chat & Threads"]],
-      ["Projects", ["Projects", "Git & Pull Requests"]],
-      ["Connections & access", ["Providers", "Secrets"]],
-      ["Account & usage", ["System & About"]],
+      ["Preferences", ["General", "Appearance", "Keybindings"]],
+      ["Workspace & AI", ["Chat & Threads", "Providers & Models", "Projects", "Git & Pull Requests"]],
+      ["Privacy & System", ["Privacy & Redaction", "System & About"]],
     ]);
     expect(within(nav).getAllByRole("link", { current: "page" }).map((link) => link.textContent)).toEqual(["Chat & Threads"]);
     expect(nav.querySelectorAll(".settings-leaves")).toHaveLength(0);
@@ -73,9 +71,9 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     expect(nav).toBeVisible();
-    expect(within(nav).getAllByRole("group")).toHaveLength(5);
+    expect(within(nav).getAllByRole("group")).toHaveLength(3);
     expect(within(nav).getByRole("link", { name: "Chat & Threads" })).toHaveAttribute("aria-current", "page");
-    expect(within(nav).getByRole("link", { name: "Providers" })).toHaveAttribute("href", "#/settings/providers");
+    expect(within(nav).getByRole("link", { name: "Providers & Models" })).toHaveAttribute("href", "#/settings/providers");
     expect(within(nav).getByRole("link", { name: "System & About" })).toHaveAttribute("href", "#/settings/maintenance");
     expect(nav.querySelectorAll(".settings-leaves")).toHaveLength(0);
     expect(within(nav).getByRole("link", { name: "Chat & Threads" })).toHaveFocus();
@@ -112,11 +110,11 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
     expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
 
     await user.click(toggle);
-    await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "shortcut");
-    const results = within(screen.getByLabelText("Search results"));
-    expect(results.getByRole("link", { name: "Keybindings" })).toBeVisible();
-    results.getByRole("link", { name: "Keybindings" }).addEventListener("click", (event) => event.preventDefault());
-    await user.click(results.getByRole("link", { name: "Keybindings" }));
+    await user.type(screen.getByRole("combobox", { name: "Search settings" }), "shortcut");
+    const results = within(screen.getByRole("listbox", { name: "Search results" }));
+    expect(results.getByRole("option", { name: "Keybindings" })).toBeVisible();
+    results.getByRole("option", { name: "Keybindings" }).addEventListener("click", (event) => event.preventDefault());
+    await user.click(results.getByRole("option", { name: "Keybindings" }));
     expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
   });
 
@@ -125,7 +123,7 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
     render(<SettingsPage section="general" onClose={() => undefined} />);
     await screen.findByRole("button", { name: "Open Settings navigation" });
     fireEvent.keyDown(document, { key: "f", metaKey: true });
-    const search = await screen.findByRole("searchbox", { name: "Search settings" });
+    const search = await screen.findByRole("combobox", { name: "Search settings" });
     expect(search).toHaveFocus();
     expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
   });

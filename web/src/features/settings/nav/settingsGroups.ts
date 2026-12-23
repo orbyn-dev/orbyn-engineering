@@ -1,29 +1,26 @@
 import {
   Archive, Bot, Brain, ChartColumn, CircleUserRound, Clock, Cpu, Folder, GitBranch,
-  KeyRound, Keyboard, MessageSquare, Palette, Plug, Puzzle, SlidersHorizontal, Sparkles, Wrench, type LucideIcon,
+  Keyboard, MessageSquare, Palette, Puzzle, Shield, SlidersHorizontal, Sparkles, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { SettingsSection } from "../../../product/state/route";
 
 type Group = { label: string; icon: LucideIcon; sections: SettingsSection[] };
 
-/** The six groups in order, each with its pages in order. The icon is the group's phone chip. */
+/** The three clusters in order, each with its pages in order. */
 export const groups: Group[] = [
-  { label: "General", icon: SlidersHorizontal, sections: ["general", "appearance", "keybindings"] },
-  { label: "Chat & Code", icon: MessageSquare, sections: ["chat"] },
-  { label: "Projects", icon: Folder, sections: ["projects", "source-control"] },
-  { label: "Crew & automation", icon: Bot, sections: ["crew"] },
-  { label: "Connections & access", icon: Plug, sections: ["providers", "secrets"] },
-  { label: "Account & usage", icon: CircleUserRound, sections: ["account", "maintenance"] },
+  { label: "Preferences", icon: SlidersHorizontal, sections: ["general", "appearance", "keybindings"] },
+  { label: "Workspace & AI", icon: Folder, sections: ["chat", "providers", "projects", "source-control", "crew"] },
+  { label: "Privacy & System", icon: Shield, sections: ["secrets", "account", "maintenance"] },
 ];
 
 /** Pages outside Settings surfaced under "Open" in Settings search. */
 export const destinations = [
-  { name: "skills", label: "Skills", group: "Projects", keywords: "library commands", icon: Sparkles },
-  { name: "memory", label: "Memory", group: "Projects", keywords: "notes saved context", icon: Brain },
-  { name: "usage", label: "Usage", group: "Account & usage", keywords: "limits quota costs", icon: ChartColumn },
-  { name: "tasks", label: "Scheduled tasks", group: "Crew & automation", keywords: "schedule work tasks jobs defaults", icon: Clock },
-  { name: "archive", label: "Archive", group: "Chat & Code", keywords: "history restore archived conversations", icon: Archive },
-  { name: "plugins", label: "Plugins", group: "Connections & access", keywords: "voice computer use snap shot mcp connectors tools browser labs sem code mode beta", icon: Puzzle },
+  { name: "skills", label: "Skills", group: "Workspace & AI", keywords: "library commands", icon: Sparkles },
+  { name: "memory", label: "Memory", group: "Workspace & AI", keywords: "notes saved context", icon: Brain },
+  { name: "usage", label: "Usage", group: "Privacy & System", keywords: "limits quota costs", icon: ChartColumn },
+  { name: "tasks", label: "Scheduled tasks", group: "Workspace & AI", keywords: "schedule work tasks jobs defaults", icon: Clock },
+  { name: "archive", label: "Archive", group: "Workspace & AI", keywords: "history restore archived conversations", icon: Archive },
+  { name: "plugins", label: "Plugins", group: "Workspace & AI", keywords: "voice computer use snap shot mcp connectors tools browser labs sem code mode beta", icon: Puzzle },
 ] as const;
 
 /** Each page's icon in the side panel: one family, one stroke, no icon twice. */
@@ -36,7 +33,7 @@ export const sectionIcons: Record<SettingsSection, LucideIcon> = {
   "source-control": GitBranch,
   crew: Bot,
   providers: Cpu,
-  secrets: KeyRound,
+  secrets: Shield,
   account: CircleUserRound,
   maintenance: Wrench,
 };

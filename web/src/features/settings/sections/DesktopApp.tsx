@@ -30,11 +30,13 @@ export function DesktopApp() {
   useEffect(() => onShellChange(reload), [reload]);
   if (!status.data?.attached) return null;
   const { cli, permissions } = status.data.facts;
+  const knownPermissions = permissions.filter((permission) => Boolean(PERMISSIONS[permission.id]));
+  if (!cli && knownPermissions.length === 0) return null;
   const act = (action: ShellAction) => {
     api.shellAction(action).catch((failure: unknown) => pushToast(toFailure(failure).message));
   };
   return (
-    <SettingGroup>
+    <SettingGroup title="Desktop">
       {cli ? (
         <SettingRow
           title={settingsLabel("general-command-line-tool")}
@@ -50,9 +52,8 @@ export function DesktopApp() {
           </Button>
         </SettingRow>
       ) : null}
-      {permissions.map((permission) => {
-        const known = PERMISSIONS[permission.id];
-        if (!known) return null;
+      {knownPermissions.map((permission) => {
+        const known = PERMISSIONS[permission.id]!;
         return (
           <SettingRow key={permission.id} title={known.title} description={permission.granted ? "Granted by macOS" : known.missing}>
             {permission.granted ? (

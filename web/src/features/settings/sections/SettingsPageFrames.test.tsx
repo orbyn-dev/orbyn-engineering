@@ -14,15 +14,9 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it("s-general: Startup, notifications and quitting show New threads start in, the four-way Thread notifications choice, In-app notifications and Quit confirmation", async () => {
-  const user = userEvent.setup();
+it("s-general: Notifications and App & power show Thread notifications, In-app toasts, Scheduled run alerts, Terminal agents waiting, Keep awake, Quit confirmation, and Activity profile", async () => {
   useUi.setState({ threadNotifications: false, threadSound: false });
   render(<GeneralSection />);
-  const start = await screen.findByRole("button", { name: "New threads start in" });
-  await user.click(start);
-  expect(screen.getByRole("option", { name: "Current checkout" })).toBeInTheDocument();
-  expect(screen.getByRole("option", { name: "A new worktree" })).toBeInTheDocument();
-  await user.click(start);
 
   expect(screen.getByText("Thread notifications")).toBeVisible();
   expect(screen.getByText("When a thread finishes, fails or needs you")).toBeVisible();
@@ -30,8 +24,10 @@ it("s-general: Startup, notifications and quitting show New threads start in, th
   for (const name of ["Off", "Notifications", "Sound", "Both"]) expect(within(notifications).getByRole("radio", { name })).toBeVisible();
   expect(within(notifications).getByRole("radio", { name: "Off" })).toBeChecked();
 
-  expect(screen.getByText("In-app notifications", { selector: ".setting-line-title" })).toBeVisible();
+  expect(screen.getByText("In-app toasts", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("A toast when another thread finishes, fails or needs input")).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Scheduled run alerts" })).toBeVisible();
+  expect(await screen.findByRole("switch", { name: "Terminal agents waiting for you" })).toBeVisible();
 
   // The mock service is a macOS one, so the ⌘Q row is drawn.
   expect(await screen.findByText("Quit confirmation")).toBeVisible();
@@ -39,7 +35,11 @@ it("s-general: Startup, notifications and quitting show New threads start in, th
   const quit = screen.getByRole("radiogroup", { name: "Quit confirmation" });
   for (const name of ["Quit at once", "Hold ⌘Q", "Press ⌘Q twice"]) expect(within(quit).getByRole("radio", { name })).toBeVisible();
 
-  // Open at launch and Send anonymous crash reports are Planned in the design: the app has neither row.
+  const profile = screen.getByRole("radiogroup", { name: "Activity profile" });
+  for (const name of ["Balanced", "Saver", "Performance"]) expect(within(profile).getByRole("radio", { name })).toBeVisible();
+
+  // New threads start in moved to Chat & Threads; Open at launch and crash reports are not shown.
+  expect(screen.queryByText("New threads start in")).toBeNull();
   expect(screen.queryByText("Open at launch")).toBeNull();
   expect(screen.queryByText("Send anonymous crash reports")).toBeNull();
 });

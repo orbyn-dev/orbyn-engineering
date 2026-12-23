@@ -175,7 +175,8 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
   background: var(--color-rowHover);
   color: var(--color-text);
 }
-.sidebar-hd-ic[aria-pressed="true"] {
+.sidebar-hd-ic[aria-pressed="true"],
+.sidebar-hd-ic[aria-expanded="true"] {
   background: var(--color-selected);
   color: var(--color-text);
 }
