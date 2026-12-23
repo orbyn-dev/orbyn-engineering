@@ -142,7 +142,7 @@ export const cloneRoles = (roles: readonly CrewRoleConfig[]): CrewRoleConfig[] =
 export const DEFAULT_CREW_GLOBAL: CrewGlobalDefaults = {
   defaultThreadMode: "team",
   autoSetupProjects: true,
-  botAnimations: "subtle",
+  botAnimations: "expressive",
   defaultFaceStyle: DEFAULT_BOT_FACE_STYLE,
   maxParallelBots: 3,
   turnLimit: 40,

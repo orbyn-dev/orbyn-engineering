@@ -21,7 +21,7 @@ export const BOT_REACTION_SPECS: Readonly<Record<BotReactionKind, BotReactionSpe
   building: { kind: "building", durationMs: 480, easing: "cubic-bezier(0.4, 0, 0.2, 1)", easingName: "standard" },
   waiting: { kind: "waiting", durationMs: 350, easing: "cubic-bezier(0.22, 1, 0.36, 1)", easingName: "snappy" },
   handoff: { kind: "handoff", durationMs: 420, easing: "cubic-bezier(0.22, 1, 0.36, 1)", easingName: "snappy" },
-  verified: { kind: "verified", durationMs: 450, easing: "cubic-bezier(0.22, 1, 0.36, 1)", easingName: "snappy" },
+  verified: { kind: "verified", durationMs: 700, easing: "cubic-bezier(0.22, 1, 0.36, 1)", easingName: "snappy" },
   failure: { kind: "failure", durationMs: 180, easing: "ease-out", easingName: "gentle settle" },
 };
 

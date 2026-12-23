@@ -32,12 +32,24 @@ export interface ShadesGeometry {
   defaultGlint?: string;
 }
 
+export interface OpenEyesGeometry {
+  lx: number;
+  rx: number;
+  cy: number;
+  rxRadius: number;
+  ryRadius: number;
+  fill?: string;
+  glintR?: number;
+  defaultGlint?: string;
+}
+
 export interface BabyRenderContext {
   role: BotRole;
   state: BotState;
   color?: string;
   variant: number;
   reaction?: BotReaction;
+  sunglasses?: boolean;
 }
 
 export function defaultMouthKind(role: BotRole, fallback: BabyMouthKind = "grin"): BabyMouthKind {
@@ -58,17 +70,113 @@ export function isCapRole(role: BotRole): boolean {
   return role === "builder" || role === "qa";
 }
 
-function lensCrossPath(x: number, y: number, w: number, h: number): string {
+function lensHappyArchPath(x: number, y: number, w: number, h: number): string {
   const cx = x + w / 2;
   const cy = y + h / 2;
-  const r = Math.min(w, h) * 0.24;
-  return `M${cx - r} ${cy - r} L${cx + r} ${cy + r} M${cx + r} ${cy - r} L${cx - r} ${cy + r}`;
+  return `M${cx - 4} ${cy + 1.2} Q${cx} ${cy - 3.8} ${cx + 4} ${cy + 1.2}`;
 }
 
-function lensCheckPath(x: number, y: number, w: number, h: number): string {
-  const cx = x + w / 2;
-  const cy = y + h / 2;
-  return `M${cx - 3.6} ${cy + 0.3} L${cx - 0.8} ${cy + 3} L${cx + 3.8} ${cy - 2.6}`;
+export function ExpressiveEyes({
+  state,
+  role,
+  color,
+  variant,
+  reaction,
+  geometry,
+}: BabyRenderContext & { geometry: OpenEyesGeometry }) {
+  const {
+    lx,
+    rx,
+    cy,
+    rxRadius,
+    ryRadius,
+    fill = "var(--bb-eye)",
+    glintR = 1.45,
+    defaultGlint = "#ffffff",
+  } = geometry;
+
+  const isFailed = state === "failed";
+  const isWaiting = state === "waiting";
+  const isSuccess = !isFailed && resolveBotReaction(reaction)?.kind === "verified";
+  const glintColor = glintColorFor(role, color, defaultGlint);
+  const glintShift = variant === 1 ? 0.35 : variant === 2 ? -0.35 : variant === 3 ? 0.55 : 0;
+  const erx = isWaiting ? rxRadius * 1.12 : rxRadius;
+  const ery = isWaiting ? ryRadius * 1.16 : isFailed ? ryRadius * 0.88 : ryRadius;
+
+  return (
+    <g
+      className="bf-eyes bb-eyes"
+      data-eye-style="open"
+      data-eye-expression={isFailed ? "concerned" : isWaiting ? "attentive" : "normal"}
+    >
+      <g className="bb-eyes-open">
+        <g className="bf-eye-l bb-eye">
+          <ellipse cx={lx} cy={cy} rx={erx} ry={ery} fill={fill} />
+          <circle
+            className="bb-glint"
+            cx={lx - erx * 0.28 + glintShift}
+            cy={cy - ery * 0.32}
+            r={glintR}
+            fill={glintColor}
+          />
+          {isWaiting ? (
+            <circle cx={lx + erx * 0.32} cy={cy + ery * 0.32} r={glintR * 0.55} fill={glintColor} opacity={0.85} />
+          ) : null}
+        </g>
+        <g className="bf-eye-r bb-eye">
+          <ellipse cx={rx} cy={cy} rx={erx} ry={ery} fill={fill} />
+          <circle
+            className="bb-glint"
+            cx={rx - erx * 0.28 + glintShift}
+            cy={cy - ery * 0.32}
+            r={glintR}
+            fill={glintColor}
+          />
+          {isWaiting ? (
+            <circle cx={rx + erx * 0.32} cy={cy + ery * 0.32} r={glintR * 0.55} fill={glintColor} opacity={0.85} />
+          ) : null}
+        </g>
+        {isFailed ? (
+          <g data-eye-mark="concerned">
+            <path
+              d={`M${lx - erx * 1.15} ${cy - ery - 1.2} L${lx + erx * 0.85} ${cy - ery - 3.1}`}
+              fill="none"
+              stroke={fill}
+              strokeWidth={1.8}
+              strokeLinecap="round"
+            />
+            <path
+              d={`M${rx - erx * 0.85} ${cy - ery - 3.1} L${rx + erx * 1.15} ${cy - ery - 1.2}`}
+              fill="none"
+              stroke={fill}
+              strokeWidth={1.8}
+              strokeLinecap="round"
+            />
+          </g>
+        ) : null}
+      </g>
+      {isSuccess ? (
+        <g className="bb-eyes-happy" data-eye-mark="happy">
+          <path
+            className="bf-eye-l"
+            d={`M${lx - erx * 1.15} ${cy + 1.1} Q${lx} ${cy - ery * 1.08} ${lx + erx * 1.15} ${cy + 1.1}`}
+            fill="none"
+            stroke={fill}
+            strokeWidth={2.5}
+            strokeLinecap="round"
+          />
+          <path
+            className="bf-eye-r"
+            d={`M${rx - erx * 1.15} ${cy + 1.1} Q${rx} ${cy - ery * 1.08} ${rx + erx * 1.15} ${cy + 1.1}`}
+            fill="none"
+            stroke={fill}
+            strokeWidth={2.5}
+            strokeLinecap="round"
+          />
+        </g>
+      ) : null}
+    </g>
+  );
 }
 
 export function ReactiveMouth({
@@ -182,11 +290,12 @@ export function WayfarerShades({
   const glintShift = variant === 1 ? 0.45 : variant === 2 ? -0.45 : variant === 3 ? 0.75 : 0;
 
   return (
-    <g className="bf-eyes bb-shades">
-      <g
-        data-shades-failed={isFailed ? "true" : undefined}
-        transform={isFailed ? "rotate(6 32 33) translate(0 1.4)" : undefined}
-      >
+    <g
+      className="bf-eyes bb-shades"
+      data-eye-style="shades"
+      data-eye-expression={isFailed ? "concerned" : state === "waiting" ? "attentive" : "normal"}
+    >
+      <g>
         <path d={`M${barX1} ${barY} H${barX2}`} stroke={frameFill} strokeWidth={barW} strokeLinecap="round" />
         <rect x={lx} y={y} width={w} height={h} rx={radius} fill={frameFill} stroke={rimStroke} strokeWidth={rimWidth} />
         <rect x={rx} y={y} width={w} height={h} rx={radius} fill={frameFill} stroke={rimStroke} strokeWidth={rimWidth} />
@@ -197,63 +306,61 @@ export function WayfarerShades({
           </>
         ) : null}
         {isFailed ? (
-          <>
+          <g data-eye-mark="concerned">
             <path
-              data-lens-mark="error"
-              d={lensCrossPath(lx, y, w, h)}
+              d={`M${lx + 2} ${y - 2.4} L${lx + w - 3} ${y - 4.2}`}
               fill="none"
-              stroke="#f87171"
-              strokeWidth={2}
+              stroke={frameFill}
+              strokeWidth={1.8}
               strokeLinecap="round"
             />
             <path
-              data-lens-mark="error"
-              d={lensCrossPath(rx, y, w, h)}
+              d={`M${rx + 3} ${y - 4.2} L${rx + w - 2} ${y - 2.4}`}
               fill="none"
-              stroke="#f87171"
-              strokeWidth={2}
+              stroke={frameFill}
+              strokeWidth={1.8}
               strokeLinecap="round"
             />
-          </>
-        ) : isSuccess ? (
-          <>
+          </g>
+        ) : null}
+        <g className="bb-eyes-open">
+          <path
+            className="bb-glint"
+            d={`M${glint.lx1 + glintShift} ${glint.ly1} L${glint.lx2 + glintShift} ${glint.ly2}`}
+            stroke={glintColor}
+            strokeWidth={glint.strokeWidth}
+            strokeLinecap="round"
+            opacity={isFailed ? 0.35 : undefined}
+          />
+          <path
+            className="bb-glint"
+            d={`M${glint.rx1 + glintShift} ${glint.ry1} L${glint.rx2 + glintShift} ${glint.ry2}`}
+            stroke={glintColor}
+            strokeWidth={glint.strokeWidth}
+            strokeLinecap="round"
+            opacity={isFailed ? 0.35 : undefined}
+          />
+        </g>
+        {isSuccess ? (
+          <g className="bb-eyes-happy" data-eye-mark="happy">
             <path
               data-lens-mark="success"
-              d={lensCheckPath(lx, y, w, h)}
+              d={lensHappyArchPath(lx, y, w, h)}
               fill="none"
               stroke="#4ade80"
-              strokeWidth={2}
+              strokeWidth={2.2}
               strokeLinecap="round"
-              strokeLinejoin="round"
             />
             <path
               data-lens-mark="success"
-              d={lensCheckPath(rx, y, w, h)}
+              d={lensHappyArchPath(rx, y, w, h)}
               fill="none"
               stroke="#4ade80"
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </>
-        ) : (
-          <>
-            <path
-              className="bb-glint"
-              d={`M${glint.lx1 + glintShift} ${glint.ly1} L${glint.lx2 + glintShift} ${glint.ly2}`}
-              stroke={glintColor}
-              strokeWidth={glint.strokeWidth}
+              strokeWidth={2.2}
               strokeLinecap="round"
             />
-            <path
-              className="bb-glint"
-              d={`M${glint.rx1 + glintShift} ${glint.ry1} L${glint.rx2 + glintShift} ${glint.ry2}`}
-              stroke={glintColor}
-              strokeWidth={glint.strokeWidth}
-              strokeLinecap="round"
-            />
-          </>
-        )}
+          </g>
+        ) : null}
       </g>
     </g>
   );
@@ -358,8 +465,17 @@ const MOCHI_SHADES: ShadesGeometry = {
   rimWidth: 0,
 };
 
+const MOCHI_EYES: OpenEyesGeometry = {
+  lx: 22,
+  rx: 42,
+  cy: 33.5,
+  rxRadius: 3.7,
+  ryRadius: 4.8,
+  glintR: 1.5,
+};
+
 export function MochiHead(ctx: BabyRenderContext) {
-  const { role, state, reaction, color } = ctx;
+  const { role, state, reaction, color, sunglasses } = ctx;
   const sproutShift = ctx.variant === 1 ? -0.6 : ctx.variant === 2 ? 0.6 : 0;
 
   return (
@@ -384,7 +500,11 @@ export function MochiHead(ctx: BabyRenderContext) {
       )}
       <ellipse cx={19} cy={42.5} rx={4.4} ry={2.6} fill="var(--bb-blush)" opacity={0.62} />
       <ellipse cx={45} cy={42.5} rx={4.4} ry={2.6} fill="var(--bb-blush)" opacity={0.62} />
-      <WayfarerShades {...ctx} geometry={MOCHI_SHADES} />
+      {sunglasses ? (
+        <WayfarerShades {...ctx} geometry={MOCHI_SHADES} />
+      ) : (
+        <ExpressiveEyes {...ctx} geometry={MOCHI_EYES} />
+      )}
       <ReactiveMouth state={state} defaultKind={defaultMouthKind(role)} reaction={reaction} cx={32} cy={45.5} />
       {role === "researcher" ? <CoffeeMini /> : null}
       {role === "designer" ? (

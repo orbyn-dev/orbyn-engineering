@@ -137,6 +137,8 @@ export interface BotFaceProps {
   reaction?: BotReaction;
   role: BotRole;
   faceStyle?: BotFaceStyle;
+  /** Optional sunglasses accessory override; defaults to open expressive eyes (except baby_boss). */
+  sunglasses?: boolean;
   state?: BotState;
   size?: BotSize;
   shape?: BotShape;

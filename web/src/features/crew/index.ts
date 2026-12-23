@@ -96,6 +96,7 @@ export {
   resolveBotFaceState,
   resolveCrewSubagentBot,
   useBotSessionFocus,
+  useBotStateReaction,
   type BotFaceProps,
   type BotFaceStyle,
   type BotFaceStyleButtonProps,

@@ -427,6 +427,28 @@
   }
 }
 
+@keyframes bf-halo-wait {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.09);
+    opacity: 1;
+  }
+}
+
+@keyframes bf-think-dot {
+  0%, 80%, 100% {
+    opacity: 0.35;
+    transform: translateY(0) scale(0.8);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-1px) scale(1.1);
+  }
+}
+
 /* Only verified activity moves. A short tool call never flashes a loop. */
 @keyframes bf-scan {
   0%, 85%, 100% { transform: translate(0, 0); }
@@ -445,6 +467,10 @@
 }
 .bf-root[data-animated="true"][data-state="thinking"] .bf-eyes { animation: bf-look var(--bf-loop); }
 .bf-root[data-animated="true"][data-state="thinking"] .bf-halo { animation: bf-halo-think var(--bf-loop); }
+.bf-root[data-animated="true"][data-state="thinking"] .bf-think-dots i { animation: bf-think-dot 1.2s ease-in-out infinite; }
+.bf-root[data-animated="true"][data-state="thinking"] .bf-think-dots i:nth-child(2) { animation-delay: 160ms; }
+.bf-root[data-animated="true"][data-state="thinking"] .bf-think-dots i:nth-child(3) { animation-delay: 320ms; }
+.bf-root[data-animated="true"][data-state="waiting"] .bf-halo { animation: bf-halo-wait 1.9s ease-in-out infinite; }
 .bf-root[data-animated="true"][data-state="working"] .bf-eyes { animation: bf-eye-focus var(--bf-loop); }
 .bf-root[data-animated="true"][data-state="working"] .bf-halo { animation: bf-halo-work var(--bf-loop); }
 .bf-root[data-animated="true"][data-state="working"]:is([data-activity="read"], [data-role="reviewer"]:not([data-activity]), [data-role="researcher"]:not([data-activity])) .bf-eyes {
@@ -483,6 +509,7 @@
 .bf-root[data-anim-mode="off"] .bf-eyes,
 .bf-root[data-anim-mode="off"] .bf-eye-l,
 .bf-root[data-anim-mode="off"] .bf-eye-r,
+.bf-root[data-anim-mode="off"] .bf-think-dots i,
 .bf-pill[data-anim-mode="off"] .bf-pill-dot,
 .bf-pill[data-anim-mode="off"] .bf-pill-spin,
 .bf-root[data-animated="false"] .bf-halo,
@@ -496,6 +523,7 @@
 .bf-root[data-animated="false"] .bf-eyes,
 .bf-root[data-animated="false"] .bf-eye-l,
 .bf-root[data-animated="false"] .bf-eye-r,
+.bf-root[data-animated="false"] .bf-think-dots i,
 .bf-pill[data-animated="false"] .bf-pill-dot,
 .bf-pill[data-animated="false"] .bf-pill-spin,
 .bf-root[data-state="failed"] .bf-halo,
@@ -509,6 +537,7 @@
 .bf-root[data-state="failed"] .bf-eyes,
 .bf-root[data-state="failed"] .bf-eye-l,
 .bf-root[data-state="failed"] .bf-eye-r,
+.bf-root[data-state="failed"] .bf-think-dots i,
 .bf-pill[data-state="failed"] .bf-pill-dot,
 .bf-pill[data-state="failed"] .bf-pill-spin {
   animation: none;
@@ -526,6 +555,7 @@
   .bf-root .bf-eyes,
   .bf-root .bf-eye-l,
   .bf-root .bf-eye-r,
+  .bf-root .bf-think-dots i,
   .bf-pill,
   .bf-pill .bf-pill-dot,
   .bf-pill .bf-pill-spin {

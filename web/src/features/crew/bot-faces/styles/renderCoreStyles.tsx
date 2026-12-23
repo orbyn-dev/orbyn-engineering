@@ -1,6 +1,7 @@
 import {
   CoffeeMini,
   CreamCap,
+  ExpressiveEyes,
   GoldCollarPin,
   MochiHead,
   PinstripeCollar,
@@ -9,8 +10,36 @@ import {
   defaultMouthKind,
   isCapRole,
   type BabyRenderContext,
+  type OpenEyesGeometry,
   type ShadesGeometry,
 } from "./accessories";
+
+const BABY_BOSS_EYES: OpenEyesGeometry = {
+  lx: 22,
+  rx: 42,
+  cy: 33,
+  rxRadius: 3.6,
+  ryRadius: 4.6,
+  glintR: 1.45,
+};
+
+const PEEK_A_BOO_EYES: OpenEyesGeometry = {
+  lx: 22.5,
+  rx: 41.5,
+  cy: 27.2,
+  rxRadius: 4.1,
+  ryRadius: 4.5,
+  glintR: 1.6,
+};
+
+const CAP_BABY_EYES: OpenEyesGeometry = {
+  lx: 22,
+  rx: 42,
+  cy: 34.5,
+  rxRadius: 3.6,
+  ryRadius: 4.5,
+  glintR: 1.45,
+};
 
 const BABY_BOSS_SHADES: ShadesGeometry = {
   barX1: 10.5,
@@ -26,21 +55,6 @@ const BABY_BOSS_SHADES: ShadesGeometry = {
   rivets: { lx: 14.2, rx: 49.8, y: 30.2 },
   glint: { lx1: 16, ly1: 30.8, lx2: 21.5, ly2: 37, rx1: 39, ry1: 30.8, rx2: 44.5, ry2: 37, strokeWidth: 2 },
   rimWidth: 1.2,
-};
-
-const PEEK_A_BOO_SHADES: ShadesGeometry = {
-  barX1: 11,
-  barX2: 53,
-  barY: 32,
-  barW: 2.8,
-  lx: 12.5,
-  rx: 34.5,
-  y: 30.8,
-  w: 17,
-  h: 10.2,
-  radius: 3.8,
-  glint: { lx1: 16, ly1: 33.2, lx2: 19.8, ly2: 38, rx1: 38, ry1: 33.2, rx2: 41.8, ry2: 38, strokeWidth: 1.7 },
-  rimWidth: 1.1,
 };
 
 const CAP_BABY_SHADES: ShadesGeometry = {
@@ -97,7 +111,11 @@ export function renderBabyBossStyle(ctx: BabyRenderContext) {
           />
         </>
       )}
-      <WayfarerShades {...ctx} geometry={BABY_BOSS_SHADES} />
+      {ctx.sunglasses === false ? (
+        <ExpressiveEyes {...ctx} geometry={BABY_BOSS_EYES} />
+      ) : (
+        <WayfarerShades {...ctx} geometry={BABY_BOSS_SHADES} />
+      )}
       <ReactiveMouth state={state} defaultKind={defaultMouthKind(role)} reaction={reaction} cx={32} cy={44.8} />
       {role === "researcher" ? <CoffeeMini /> : null}
       {role === "chief_of_staff" ? <GoldCollarPin /> : null}
@@ -134,15 +152,14 @@ export function renderPeekABooStyle(ctx: BabyRenderContext) {
           />
         </>
       )}
-      <circle cx={22.5} cy={27.2} r={4.3} fill="#18181b" />
-      <circle cx={41.5} cy={27.2} r={4.3} fill="#18181b" />
-      <circle cx={21.2} cy={25.8} r={1.6} fill="#ffffff" />
-      <circle cx={40.2} cy={25.8} r={1.6} fill="#ffffff" />
-      <circle cx={24} cy={28.4} r={0.8} fill="#ffffff" opacity={0.8} />
-      <circle cx={43} cy={28.4} r={0.8} fill="#ffffff" opacity={0.8} />
+      <ExpressiveEyes {...ctx} geometry={PEEK_A_BOO_EYES} />
       <ellipse cx={18.8} cy={41.2} rx={4.4} ry={2.7} fill="var(--bb-blush)" opacity={0.58} />
       <ellipse cx={45.2} cy={41.2} rx={4.4} ry={2.7} fill="var(--bb-blush)" opacity={0.58} />
-      <WayfarerShades {...ctx} geometry={PEEK_A_BOO_SHADES} />
+      <g data-low-shades="true" aria-hidden="true">
+        <path d="M12 34.2 H52" stroke="var(--bb-shades)" strokeWidth={2.4} strokeLinecap="round" />
+        <rect x={13.5} y={33} width={15.5} height={7.6} rx={3.2} fill="var(--bb-shades)" stroke="var(--bb-shades-rim)" strokeWidth={1} />
+        <rect x={35} y={33} width={15.5} height={7.6} rx={3.2} fill="var(--bb-shades)" stroke="var(--bb-shades-rim)" strokeWidth={1} />
+      </g>
       <ReactiveMouth
         state={state}
         defaultKind={role === "chief_of_staff" ? "open" : defaultMouthKind(role)}
@@ -182,7 +199,11 @@ export function renderCapBabyStyle(ctx: BabyRenderContext) {
           fill="var(--bb-cap-brim)"
         />
       )}
-      <WayfarerShades {...ctx} geometry={CAP_BABY_SHADES} />
+      {ctx.sunglasses ? (
+        <WayfarerShades {...ctx} geometry={CAP_BABY_SHADES} />
+      ) : (
+        <ExpressiveEyes {...ctx} geometry={CAP_BABY_EYES} />
+      )}
       <ReactiveMouth state={state} defaultKind={defaultMouthKind(role, "tongue")} reaction={reaction} cx={32} cy={45.2} />
       {role === "researcher" ? <CoffeeMini /> : null}
       {role === "designer" ? <PinstripeCollar compact /> : null}

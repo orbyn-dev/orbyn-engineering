@@ -206,7 +206,13 @@ describe("LiveBotActivityLine", () => {
     expect(line).toHaveAttribute("data-animated", "true");
     expect(line).toHaveTextContent("Builder is editing ThreadRow.tsx · 14s");
     expect(container.querySelector(".studio-live-elapsed")).toHaveAttribute("aria-live", "off");
-    expect(container.querySelector(".studio-live-face .bf-root")).not.toBeNull();
+    const face = container.querySelector(".studio-live-face .bf-root");
+    expect(face).not.toBeNull();
+    expect(face).toHaveAttribute("data-size", "16");
+    expect(face).toHaveAttribute("data-animated", "true");
+    const shimmer = container.querySelector(".studio-live-shimmer");
+    expect(shimmer).toHaveAttribute("data-shimmer", "true");
+    expect(shimmer).toHaveTextContent("is editing ThreadRow.tsx");
     expect(container.querySelectorAll(".studio-live-dots i")).toHaveLength(3);
   });
 
@@ -287,6 +293,7 @@ describe("LiveBotActivityLine", () => {
     expect(line).toHaveAttribute("data-animated", "false");
     expect(line).toHaveTextContent("QA is thinking");
     expect(container.querySelector(".studio-live-dots")).toHaveAttribute("data-animated", "false");
+    expect(container.querySelector(".studio-live-shimmer")).toHaveAttribute("data-shimmer", "false");
     expect(container.querySelector(".studio-live-face .bf-root")).toHaveAttribute("data-animated", "false");
   });
 });

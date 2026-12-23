@@ -21,6 +21,7 @@ export interface RenderBabyFounderInput {
   color?: string;
   variant: number;
   reaction?: BotReaction;
+  sunglasses?: boolean;
 }
 
 /** Dispatches to the selected pure-code Baby-Founder SVG style and preserves `.bf-smile` on idle success. */
@@ -31,8 +32,9 @@ export function renderBabyFounderFace({
   color,
   variant,
   reaction,
+  sunglasses,
 }: RenderBabyFounderInput) {
-  const ctx: BabyRenderContext = { role, state, color, variant, reaction };
+  const ctx: BabyRenderContext = { role, state, color, variant, reaction, sunglasses };
 
   let content;
   switch (style) {

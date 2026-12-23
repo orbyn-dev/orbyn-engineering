@@ -1,5 +1,6 @@
 export { BotFace } from "./BotFace";
 export { BotStatusPill } from "./BotStatusPill";
+export { useBotStateReaction } from "./useFaceMotion";
 export { FaceStylePicker, type FaceStylePickerProps } from "./picker/FaceStylePicker";
 export { BotFaceStyleButton, type BotFaceStyleButtonProps } from "./picker/BotFaceStyleButton";
 export {
