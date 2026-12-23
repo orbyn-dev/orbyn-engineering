@@ -288,10 +288,15 @@ p.settings-scope {
 .settings-main textarea {
   min-height: 28px;
   padding: 0 10px;
-  border: 0;
+  border: 1px solid var(--color-borderStrong);
   border-radius: var(--radius-10);
   background: var(--color-sunken);
   font-size: var(--text-nav);
+}
+.settings-main input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]):where(:hover:not(:disabled)),
+.settings-main select:where(:hover:not(:disabled)),
+.settings-main textarea:where(:hover:not(:disabled)) {
+  border-color: var(--color-borderHover);
 }
 .settings-main select {
   border-radius: var(--radius-md);

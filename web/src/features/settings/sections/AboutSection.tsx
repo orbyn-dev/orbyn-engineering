@@ -14,7 +14,6 @@ import { navigate } from "../../../product/state/route";
 import { AppDataNoticeButton, AppDataNoticePanel } from "../../../product/dataNotice/AppDataNotice";
 import { LogoTile } from "../../../product/ui/Logo";
 import { DRAFT_KEY, SCRATCH } from "../../../product/state/draftStore";
-import { Toggle } from "./parts";
 
 /** Text the service chose: cut so no line grows the card. React escapes it; it is never markup. Each feature keeps its own copy of this cap. */
 const plain = (text: string, max = 80): string => (text.length > max ? `${text.slice(0, max)}…` : text);
@@ -109,25 +108,6 @@ export function LicenceLists({ onBack }: { onBack(): void }) {
           })}
         </div>
       </div>
-    </>
-  );
-}
-
-/** Whether the service looks for an app update on its own. Nothing is applied without a click. */
-function AutomaticUpdateChecks() {
-  const settings = useAsync("server-settings", (signal) => api.settings(signal), { keep: true });
-  const [error, setError] = useState<string | null>(null);
-  return (
-    <>
-      <Toggle
-        title={settingsLabel("about-check-for-updates-automatically")}
-        on={settings.data?.background_update_checks !== false}
-        set={(on) => {
-          if (!settings.data) return;
-          void api.updateSettings((current) => ({ ...current, background_update_checks: on })).then(settings.setData, (failure: unknown) => setError(toFailure(failure).message));
-        }}
-      />
-      {error ? <p className="field-error" role="alert">{error}</p> : null}
     </>
   );
 }
@@ -232,7 +212,6 @@ export function AboutSection() {
             <span className="t3">{PLATFORM_NAMES[info.data.platform] ?? plain(info.data.platform)}</span>
           </SettingRow>
         ) : null}
-        <AutomaticUpdateChecks />
         <AgentClis />
         <TriageRow />
         <SettingRow title="Open-source licences">
