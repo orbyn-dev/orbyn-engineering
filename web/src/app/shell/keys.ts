@@ -10,6 +10,7 @@ import { navigate, parseRoute, type Route } from "../../product/state/route";
 import { useUi } from "../../product/state/ui";
 import { DEFAULT_VOICE_HOTKEY, matchesVoiceHotkey, useVoiceStore } from "../../features/voice";
 import { FALLBACK_RULES, actionShortcutAllowed, isReservedCloseEvent, matchesKey, ruleMatches, runHandlers, setTerminalRules, useCommand, whenHolds, type WhenContext } from "../../product/shell/shortcuts";
+import { SCREEN_SHARE_PRIVACY_SHORTCUT } from "../../lib/privacy/screenSharePrivacy";
 import { PANEL_KEYS, editing, openThread, runShellCommand } from "./commands";
 
 function keyContext(route: Route): WhenContext {
@@ -136,6 +137,10 @@ export function useGlobalKeys(route: Route) {
       }
       if (!rules.some((rule) => rule.command === "ide.toggleMode") && matchesKey("mod+alt+e", event)) {
         if (runShellCommand("ide.toggleMode", route)) event.preventDefault();
+        return;
+      }
+      if (!rules.some((rule) => rule.command === "privacy.toggle") && matchesKey(SCREEN_SHARE_PRIVACY_SHORTCUT, event)) {
+        if (runShellCommand("privacy.toggle", route)) event.preventDefault();
         return;
       }
       if (code) return;

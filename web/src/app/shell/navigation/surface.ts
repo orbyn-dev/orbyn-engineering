@@ -9,11 +9,13 @@ export function inCode() {
 // Code owns its own accelerators. The shell may still change the mode, theme
 // or preferences, but a saved Chat binding must never act on the parked route.
 const codeCommands = new Set([
-  "ide.toggleMode", "appearance.cycle", "settings.open", "updates.check", "keybindings.reload",
+  "ide.toggleMode", "appearance.cycle", "settings.open", "updates.check", "keybindings.reload", "privacy.toggle",
 ]);
 
 export function acceptsCommand(command: string) {
-  if (inCode() && useIdeMode.getState().status?.available) return command === "ide.toggleMode";
+  if (inCode() && useIdeMode.getState().status?.available) {
+    return command === "ide.toggleMode" || command === "privacy.toggle";
+  }
   return !inCode() || codeCommands.has(command);
 }
 

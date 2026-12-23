@@ -1,7 +1,9 @@
-import { GitBranch, PanelRight } from "lucide-react";
+import { EyeOff, GitBranch, PanelRight, Shield } from "lucide-react";
 import type { Project, Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
+import { maskSensitiveDisplayText, SCREEN_SHARE_PRIVACY_SHORTCUT, useScreenSharePrivacy } from "../../../lib/privacy/screenSharePrivacy";
 import { useLayoutWidth } from "../../../lib/useLayout";
+import { formatShortcut } from "../../../product/shell/shortcuts";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -52,6 +54,8 @@ export function TopBar({
   const liveBranch = useThreadBranch(thread);
   const branch = liveBranch ?? thread.worktree?.branch ?? projectBranch;
   const narrow = layout === "phone";
+  const { enabled: privacyMode, toggle: togglePrivacyMode } = useScreenSharePrivacy();
+  const privacyShortcut = formatShortcut(SCREEN_SHARE_PRIVACY_SHORTCUT);
   const { connection, follow } = useSessionHeader(thread, project);
   const chip = useThreadChip(thread);
 
@@ -61,7 +65,7 @@ export function TopBar({
       <div className="crumbs">
         {project && !narrow ? (
           <>
-            <span className="topbar-project" title={project.path}>{project.name}</span>
+            <span className="topbar-project" title={maskSensitiveDisplayText(project.path, privacyMode)}>{project.name}</span>
             <span className="crumb-slash" aria-hidden>/</span>
           </>
         ) : null}
@@ -90,6 +94,19 @@ export function TopBar({
       <GitActions thread={thread} />
       {branch ? <BranchShortcut thread={thread} /> : null}
       <div className="layout-toggles" role="group" aria-label="Layout">
+        <button
+          type="button"
+          className="topbar-privacy-toggle"
+          data-privacy-toggle
+          data-active={privacyMode ? "true" : undefined}
+          aria-pressed={privacyMode}
+          aria-label="Screen-sharing privacy mode"
+          title={`Screen-sharing privacy mode (${privacyShortcut})`}
+          onClick={() => togglePrivacyMode()}
+        >
+          {privacyMode ? <EyeOff size={14} aria-hidden /> : <Shield size={15} aria-hidden />}
+          {privacyMode ? <span className="topbar-privacy-badge">Privacy on</span> : null}
+        </button>
         {/* A plain button on the phone: the sheet replaces the whole thread, header included, so it is never shown pressed. */}
         {inIde ? null : (
           <IconButton label="Show side panel" data-panel-toggle pressed={narrow ? undefined : panelShown} onClick={onTogglePanel}>

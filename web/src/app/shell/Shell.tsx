@@ -62,6 +62,7 @@ import { useRouteFocus, useToastClearance } from "./focus";
 import { RouteView, ScreenPainted, type PageRoute } from "./routes";
 import { ScreenBoundary } from "./ScreenBoundary";
 import { useCloseOnEscape } from "./closeOnEscape";
+import { useScreenSharePrivacy } from "../../lib/privacy/screenSharePrivacy";
 
 /** Settings is a route screen too, drawn by the shell over the page it covers. */
 const SettingsPage = lazy(() => import("../../features/settings").then((module) => ({ default: module.SettingsPage })));
@@ -148,6 +149,7 @@ export function Shell() {
     Boolean(threadId && (state.autoFloatPreview || state.previewFloat?.threadId === threadId)),
   );
   useGlobalKeys(route);
+  useScreenSharePrivacy();
   useThreadNotifications(threadId);
   useTaskRunNotifications();
   useCrewNotifications();
