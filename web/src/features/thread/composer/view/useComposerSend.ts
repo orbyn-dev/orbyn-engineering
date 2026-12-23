@@ -1,9 +1,9 @@
-import type { Dispatch, SetStateAction } from "react";
+import { useRef, type Dispatch, type SetStateAction } from "react";
 import type { Approval, EngineStatus, Thread } from "../../../../api/types";
 import { toFailure } from "../../../../lib/useAsync";
 import { promptWithChips, type ComposerChip } from "../../../../product/composer/composerContext";
 import { useComposerChips } from "../../../../product/state/composerChipStore";
-import { navigate } from "../../../../product/state/route";
+import { navigate, parseRoute } from "../../../../product/state/route";
 import { steerWithMark } from "../../../../product/state/steerMarks";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { useUi } from "../../../../product/state/ui";
@@ -13,7 +13,7 @@ import { recordUserPrompt } from "../../../workspace";
 import { api } from "../../api";
 import type { ChannelRouteOutcome } from "../../crew/useComposerCrew";
 import type { ShownAttachment } from "../attachments/AttachmentStrip";
-import { localCommand, type RecallPosition } from "../input/composerInput";
+import { localCommand, parseForkCommand, type RecallPosition } from "../input/composerInput";
 
 export function useComposerSend({
   thread,
@@ -25,6 +25,8 @@ export function useComposerSend({
   canSteer,
   ready,
   canSend,
+  serviceDown,
+  compacting,
   hostSendBlocked,
   pendingHere,
   attachments,
@@ -50,6 +52,8 @@ export function useComposerSend({
   canSteer: boolean;
   ready: boolean;
   canSend: boolean;
+  serviceDown: boolean;
+  compacting: boolean;
   hostSendBlocked: boolean;
   pendingHere: readonly Approval[];
   attachments: readonly ShownAttachment[];
@@ -77,9 +81,67 @@ export function useComposerSend({
   const hasReviewContext = chips.some((chip) => chip.kind === "review");
   const contextName = hasTerminalContext ? "terminal context" : "review comments";
 
+  const forkingRef = useRef(false);
+
+  const forkFromLatestTurn = async (typed: string, title: string | null) => {
+    if (forkingRef.current) return;
+    if (side) {
+      setError("Side chats are read-only. Ask Chief of Staff in the parent chat. Your draft is kept.");
+      return;
+    }
+    if (serviceDown) {
+      setError("The Orbyn service is unavailable. Your draft is kept.");
+      return;
+    }
+    if (compacting) {
+      setError("Wait for compaction to finish before forking. Your draft is kept.");
+      return;
+    }
+    const items = useThreadLogs.getState().logs[thread.id]?.items ?? [];
+    const lastAssistantRun = items.findLast(
+      (item) => item.kind === "message" && item.role === "assistant" && item.runId !== null,
+    )?.runId ?? null;
+    const targetRunId = lastAssistantRun ?? items.findLast((item) => item.runId !== null)?.runId ?? null;
+    if (!targetRunId) {
+      setError("There is no turn to fork from yet. Your draft is kept.");
+      return;
+    }
+    forkingRef.current = true;
+    setSending(true);
+    setError(null);
+    try {
+      let forked = await api.forkThread(thread.id, targetRunId);
+      if (title) {
+        try {
+          forked = await api.patchThread(forked.id, { title });
+        } catch (renameFailure) {
+          useUi.getState().pushToast(`Forked thread, but couldn't rename it. ${toFailure(renameFailure).message}`);
+        }
+      }
+      useWorkspace.getState().putThread(forked);
+      const current = useUi.getState().drafts[thread.id] ?? "";
+      if (current === typed) {
+        setRecall(null);
+        setDraft(thread.id, "");
+      }
+      const route = parseRoute(window.location.hash);
+      if (route.name === "thread" && route.id === thread.id) {
+        navigate({ name: "thread", id: forked.id });
+      }
+    } catch (failure) {
+      const message = `Couldn't fork. ${toFailure(failure).message}`;
+      setError(message);
+      useUi.getState().pushToast(message);
+    } finally {
+      forkingRef.current = false;
+      setSending(false);
+    }
+  };
+
   /** Handles what the composer does itself; the agent never sees these. */
   const runLocal = (text: string): boolean => {
-    const command = localCommand(text);
+    const fork = parseForkCommand(text);
+    const command = fork ? "fork" : localCommand(text);
     if (!command) return false;
     if (hasTerminalContext || hasReviewContext) {
       setError(`Remove the ${contextName} before using /${command}. Your message stays here.`);
@@ -87,6 +149,10 @@ export function useComposerSend({
     }
     if (command === "crew-goal") {
       openGoal();
+      return true;
+    }
+    if (command === "fork") {
+      void forkFromLatestTurn(draft, fork?.title ?? null);
       return true;
     }
     setDraft(thread.id, "");

@@ -10,6 +10,7 @@ export const NO_CHIPS: ComposerChip[] = [];
 export const effortButton = () => document.querySelector<HTMLElement>("[data-effort-trigger]");
 export const LOCAL_COMMANDS: Suggestion[] = [
   { value: "usage-limits", detail: "Show usage limits" },
+  { value: "fork", detail: "Fork this thread from the latest turn" },
 ];
 /** Below this secondary Crew action buttons fold into the overflow menu first. */
 export const CREW_FOLD_BAR = 670;

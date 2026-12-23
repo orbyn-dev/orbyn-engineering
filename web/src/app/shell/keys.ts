@@ -7,6 +7,7 @@ import { releaseUndoShortcut, undoHasShortcut, undoLatest, useUndoNotice } from 
 import { useAsync } from "../../lib/useAsync";
 import { actionIdFromCommand } from "../../product/composer/actionCommand";
 import { navigate, parseRoute, type Route } from "../../product/state/route";
+import { useRecentThreads } from "../../product/state/navigation/recentThreads";
 import { useUi } from "../../product/state/ui";
 import { DEFAULT_VOICE_HOTKEY, matchesVoiceHotkey, useVoiceStore } from "../../features/voice";
 import { FALLBACK_RULES, actionShortcutAllowed, isReservedCloseEvent, matchesKey, ruleMatches, runHandlers, setTerminalRules, useCommand, whenHolds, type WhenContext } from "../../product/shell/shortcuts";
@@ -115,6 +116,14 @@ export function useGlobalKeys(route: Route) {
       }
       // A focused surface that took the key, like the model picker's number jumps, keeps it.
       if (event.defaultPrevented) return;
+      if (!code && !event.isComposing && event.ctrlKey && !event.metaKey && !event.altKey && event.key === "Tab") {
+        const context = keyContext(route);
+        if (!useRecentThreads.getState().open && !context.dialogOpen && !document.querySelector('[aria-modal="true"]')) {
+          event.preventDefault();
+          useRecentThreads.getState().openSwitcher(event.shiftKey ? -1 : 1);
+          return;
+        }
+      }
       const modified = event.metaKey || event.ctrlKey || event.altKey || /^F\d+$/.test(event.key);
       if (modified || actionAllowed()) {
         const context = keyContext(route);

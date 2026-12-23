@@ -1,7 +1,7 @@
 // The one door this feature uses to reach the API client. Named operations and
 // hooks live here; no file in the feature calls the transport directly.
 import { ApiFailure, request } from "../../api/client";
-import type { LocalServer, ProjectFileView, QuestionRequest, ScheduledTask, TerminalInfo, WireThreadEvent } from "../../api/types";
+import type { FileContent, LocalServer, ProjectFileView, QuestionRequest, ScheduledTask, TerminalInfo, WireThreadEvent } from "../../api/types";
 
 import type { ContinueSessionPlan } from "../../generated/ContinueSessionPlan";
 import type { SessionPlanContinuation } from "../../generated/SessionPlanContinuation";
@@ -65,7 +65,7 @@ export function answerQuestion(questionId: string, path: string, body?: unknown)
 
 /** `repoId` names one repository of a multi-repository thread whose worktree holds `path`; left out, the primary one. */
 export function readThreadFile(threadId: string, path: string, signal?: AbortSignal, repoId?: string) {
-  return request<{ content: string }>("GET", `/api/threads/${q(threadId)}/files/content?path=${q(path)}${repoId === undefined ? "" : `&repo_id=${q(repoId)}`}`, undefined, signal);
+  return request<FileContent>("GET", `/api/threads/${q(threadId)}/files/content?path=${q(path)}${repoId === undefined ? "" : `&repo_id=${q(repoId)}`}`, undefined, signal);
 }
 
 export function saveThreadFile(threadId: string, body: { path: string; content: string; base_revision: string | null }) {

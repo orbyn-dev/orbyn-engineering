@@ -10,6 +10,7 @@ import { Markdown } from "../../content";
 import { useIdeMode } from "../../ide";
 import { reposApi } from "../../repos";
 import { api } from "../api";
+import * as threadApi from "../api";
 import { ChatSourceLinks, openChatSource } from "./ChatSourceLinks";
 import { SentFiles, sentPaths } from "./SentFiles";
 
@@ -55,12 +56,25 @@ it("x-chat-attach: shows what the message carried with file-type icons and revea
   });
 });
 
-it("opens Markdown from the worker checkout with the requested line and column", async () => {
+it("opens Markdown from the worker checkout in preview first, then in the editor with the requested line and column", async () => {
   const open = vi.spyOn(useIdeMode.getState(), "openInIde").mockResolvedValue(undefined);
+  vi.spyOn(threadApi, "readThreadFile").mockResolvedValue({
+    path: "src/lib.ts",
+    content: "line 1\nline 2",
+    revision: "r1",
+    size: 13,
+    binary: false,
+    truncated: false,
+    max_bytes: 1048576,
+    read_only: false,
+  });
   useWorkspace.setState({ threads: { t: thread, worker: { ...thread, id: "worker", cwd: "/feature",
     worktree: { path: "/feature", branch: "feature", base: "main" } } } });
   render(<ChatSourceLinks threadId="worker"><Markdown text="[View source](/feature/src/lib.ts#L28C4)" /></ChatSourceLinks>);
   await userEvent.click(screen.getByRole("button", { name: "View source" }));
+  const dialog = await screen.findByRole("dialog", { name: /File preview/ });
+  expect(open).not.toHaveBeenCalled();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Open in editor" }));
   expect(open).toHaveBeenCalledExactlyOnceWith({
     project_id: "p", path: "src/lib.ts", line: 28, column: 4, switch_to_ide: true, worktreePath: "/feature",
   });
