@@ -48,22 +48,13 @@ describe("the Settings breadcrumb (K55)", () => {
     expect(within(nav).getByRole("link", { name: "Appearance" })).toHaveAttribute("href", "#/settings/appearance");
     expect(within(nav).getByText("Theme editor")).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("link", { name: /^Back to/ })).toBeNull();
-    // The editor itself draws its controls without its own back link.
-    expect(await screen.findByRole("button", { name: "Import…" })).toBeVisible();
   });
 
-  it("opens the Theme editor from the Appearance row and leaves it through the breadcrumb", async () => {
+  it("leaves a sub-page through the breadcrumb link back to Appearance", async () => {
     const user = userEvent.setup();
-    const { rerender } = render(<SettingsPage section="appearance" onClose={() => undefined} />);
-    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: /^More appearance/ }));
-    await user.click(await screen.findByRole("button", { name: "Edit…" }));
-    expect(window.location.hash).toBe("#/settings/appearance/theme-editor");
-    rerender(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
+    render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
     await user.click(within(crumbs()).getByRole("link", { name: "Appearance" }));
     expect(window.location.hash).toBe("#/settings/appearance");
-    rerender(<SettingsPage section="appearance" onClose={() => undefined} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Edit…" })).toHaveFocus());
   });
 
   it("swaps the breadcrumb for a back link on a sub-page at <= 640 px, and keeps the full breadcrumb at >= 641 px", async () => {

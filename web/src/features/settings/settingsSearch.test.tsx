@@ -32,31 +32,30 @@ it("finds the macOS-only quit confirmation on macOS and nowhere else", () => {
   expect(searchSettings("quit confirmation", true)).toEqual([]);
 });
 
-it("finds Font smoothing on a Mac client", () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-  expect(searchSettings("font smoothing", true).map((item) => item.title)).toEqual(["Font smoothing"]);
-});
-
-it("leaves Font smoothing out on a Windows client", () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-  expect(searchSettings("font smoothing", true)).toEqual([]);
-});
-
-it("finds Font smoothing through the Mac user agent when navigator.platform is empty", () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("");
-  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X)");
-  expect(searchSettings("font smoothing", true).map((item) => item.title)).toEqual(["Font smoothing"]);
-});
-
-it("leaves Font smoothing out for an iPhone user agent that says like Mac OS X", () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("");
-  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)");
-  expect(searchSettings("font smoothing", true)).toEqual([]);
+it("excludes removed Appearance bloat and theme-editor token entries from search", () => {
+  for (const retired of ["font smoothing", "show sidebar", "effort display", "environment identification", "button text"]) {
+    expect(searchSettings(retired, true), retired).toEqual([]);
+  }
+  expect(SETTINGS.some((item) => item.id.startsWith("appearance-color-"))).toBe(false);
+  expect(searchSettings("interface scale", false).map((item) => item.id)).toContain("appearance-interface-size");
+  expect(searchSettings("reduce motion", false).map((item) => item.id)).toContain("appearance-panel-animations");
 });
 
 it("finds Open links from other apps here on a Mac client", () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   expect(searchSettings("links from other apps", true).map((item) => item.id)).toEqual(["chat-open-links-from-other-apps"]);
+});
+
+it("finds Open links from other apps here through the Mac user agent when navigator.platform is empty", () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("");
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X)");
+  expect(searchSettings("links from other apps", true).map((item) => item.id)).toEqual(["chat-open-links-from-other-apps"]);
+});
+
+it("leaves Open links from other apps here out for an iPhone user agent that says like Mac OS X", () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("");
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)");
+  expect(searchSettings("links from other apps", true)).toEqual([]);
 });
 
 it("leaves Open links from other apps here out on a Windows client", () => {
@@ -322,7 +321,7 @@ it.each([
   expect(container.querySelector(`.settings-search-menu a[aria-label="${label}"]`)).toHaveAttribute("href", href);
 });
 
-it("auto-expands More appearance when navigating from search to Contrast", async () => {
+it("focuses top-level Contrast and auto-expands Fonts & code size when navigating from search to Interface font", async () => {
   const user = userEvent.setup();
   installMockFetch();
   window.location.hash = "#/settings/general";
@@ -333,15 +332,24 @@ it("auto-expands More appearance when navigating from search to Contrast", async
   render(<Harness />);
   await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Contrast");
   await user.click(screen.getByRole("link", { name: "Contrast · Appearance" }));
-  const row = await waitFor(() => {
+  const contrastRow = await waitFor(() => {
     const element = document.getElementById("appearance-contrast");
     expect(element).not.toBeNull();
     return element!;
   });
+  await waitFor(() => expect(contrastRow).toHaveFocus());
+
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Interface font");
+  await user.click(screen.getByRole("link", { name: "Interface font · Appearance" }));
+  const fontRow = await waitFor(() => {
+    const element = document.getElementById("appearance-interface-font");
+    expect(element).not.toBeNull();
+    return element!;
+  });
   await waitFor(() => {
-    const advButton = row.closest(".set-adv")?.querySelector("button[aria-expanded]");
+    const advButton = fontRow.closest(".set-adv")?.querySelector("button[aria-expanded]");
     expect(advButton).toHaveAttribute("aria-expanded", "true");
-    expect(row).toHaveFocus();
+    expect(fontRow).toHaveFocus();
   });
 });
 

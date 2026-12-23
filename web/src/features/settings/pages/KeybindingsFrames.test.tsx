@@ -1,15 +1,23 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
+import { useUi } from "../../../product/state/ui";
+import { Toasts } from "../../../product/ui/Toasts";
 import { installMockFetch } from "../../../test-support";
+import { useQuickLauncher } from "../../launcher/runtime";
 import { KeybindingsSection } from "./Keybindings";
 
 /** Settings > Keybindings as the Engineer designs draw it (frames s-keys, s-x-keys-when, s-x-keys-issues). */
 let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
+  useUi.setState({ toasts: [] });
+  useQuickLauncher.setState({ status: "idle", state: null, errorMessage: null });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  useQuickLauncher.setState({ status: "idle", state: null, errorMessage: null });
+  vi.restoreAllMocks();
+});
 
 const rule = (key: string, command: string, when: string | null = null) => ({ key, command, when, remove: false });
 
@@ -76,4 +84,43 @@ it("s-x-keys-issues: a config file with skipped rules says how many problems it 
   expect(screen.getByText("Rule 5 was skipped.")).toBeVisible();
   expect(screen.getByText("Toggle sidebar")).toBeVisible();
   expect(screen.getByText("Stored in")).toBeVisible();
+});
+
+it("offers Reset all only when custom overrides exist and confirms before restoring defaults", async () => {
+  mock.setKeybindings({
+    path: "/tmp/keybindings.json",
+    issues: [],
+    conflicts: [],
+    rules: [
+      { key: "mod+b", command: "sidebar.toggle", when: null, remove: false, custom: false, default_keys: ["mod+b"] },
+      { key: "mod+shift+p", command: "commandPalette.toggle", when: "!terminalFocus", remove: false, custom: true, default_keys: ["mod+k"] },
+    ],
+  });
+  render(<><KeybindingsSection /><Toasts /></>);
+  const resetAll = await screen.findByRole("button", { name: "Reset all" });
+  expect(resetAll).toBeVisible();
+  fireEvent.click(resetAll);
+  const dialog = await screen.findByRole("dialog", { name: "Reset all custom shortcuts?" });
+  expect(within(dialog).getByText("1 custom shortcut will return to its default.")).toBeVisible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Reset all" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Reset all" })).toBeNull());
+  expect(await screen.findByText("Reset all shortcuts to defaults")).toBeVisible();
+});
+
+it("renders the desktop Quick launcher shortcut section inside Keybindings when supported", async () => {
+  useQuickLauncher.setState({
+    status: "ready",
+    state: { supported: true, platform: "macos", shortcut_registered: true, visible: false } as never,
+    errorMessage: null,
+  });
+  mock.setKeybindings({
+    path: "/tmp/keybindings.json",
+    issues: [],
+    conflicts: [],
+    rules: [rule("mod+b", "sidebar.toggle")],
+  });
+  render(<KeybindingsSection />);
+  expect(await screen.findByRole("heading", { name: "Quick launcher" })).toBeVisible();
+  expect(screen.getByText("Open the quick launcher from any app.")).toBeVisible();
 });
