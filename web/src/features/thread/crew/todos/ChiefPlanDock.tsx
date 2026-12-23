@@ -26,12 +26,14 @@ export function planTodoSteps(plan: SessionPlan | null | undefined): TodoStep[] 
   });
 }
 
-/**
- * One composer-tucked To-do pill for Solo and Chief threads. The live provider plan is shown
- * while present; the attached SessionPlan is the fallback and still owns the workflow actions.
- * Live and attached plans stay separate records and are never merged.
- */
-export function ChiefPlanDock({ threadId }: { threadId: string }) {
+export interface ChiefPlanData {
+  steps: TodoStep[];
+  plan: SessionPlan | null;
+  projectId: string | null;
+  showingLiveSteps: boolean;
+}
+
+export function useChiefPlanData(threadId: string): ChiefPlanData {
   const read = useAsync(
     "crew-plan:" + threadId,
     (signal, context) => readSessionPlan(threadId, signal, { share: !context.background && !context.force }),
@@ -52,15 +54,41 @@ export function ChiefPlanDock({ threadId }: { threadId: string }) {
   const steps = liveSteps.length > 0 ? liveSteps : attachedSteps;
   const plan = read.data?.plan ?? null;
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? null);
+  return { steps, plan, projectId, showingLiveSteps: liveSteps.length > 0 };
+}
+
+export function ChiefPlanDockView({
+  threadId,
+  steps,
+  plan,
+  projectId,
+  showingLiveSteps,
+  embedded = false,
+  defaultExpanded = false,
+}: ChiefPlanData & {
+  threadId: string;
+  embedded?: boolean;
+  defaultExpanded?: boolean;
+}) {
   if (steps.length === 0) return null;
   const actions =
     plan && plan.steps.length > 0 && projectId ? (
-      <WorkflowPlanActions threadId={threadId} projectId={projectId} plan={plan} showingLiveSteps={liveSteps.length > 0} />
+      <WorkflowPlanActions threadId={threadId} projectId={projectId} plan={plan} showingLiveSteps={showingLiveSteps} />
     ) : null;
   return (
-    <div className="crew-chief-plan">
+    <div className={embedded ? "crew-chief-plan is-embedded" : "crew-chief-plan"}>
+      <ToDoDock steps={steps} title="To-dos" defaultExpanded={defaultExpanded} />
       {actions ? <div className="crew-chief-plan-actions">{actions}</div> : null}
-      <ToDoDock steps={steps} title="To-dos" />
     </div>
   );
+}
+
+/**
+ * One composer-tucked To-do pill for Solo and Chief threads. The live provider plan is shown
+ * while present; the attached SessionPlan is the fallback and still owns the workflow actions.
+ * Live and attached plans stay separate records and are never merged.
+ */
+export function ChiefPlanDock({ threadId }: { threadId: string }) {
+  const data = useChiefPlanData(threadId);
+  return <ChiefPlanDockView threadId={threadId} {...data} />;
 }
