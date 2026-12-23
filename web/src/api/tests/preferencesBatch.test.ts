@@ -200,13 +200,78 @@ describe("queryPreferences microtask batching", () => {
     }
   });
 
-  it("does not coalesce a query queued after updatePreferences with one queued before it", async () => {
+  it("passes empty keys through unbatched alone and alongside a keyed sibling", async () => {
     installMockFetch();
+    const through = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input) === "/api/settings/preferences/query") {
+        const body = JSON.parse(String(init?.body)) as { scope: unknown; keys?: string[] };
+        // Mirror Rust semantics: `keys: []` returns all definitions instead of zero rows.
+        if (Array.isArray(body.keys) && body.keys.length === 0) {
+          return through(input, {
+            ...init,
+            body: JSON.stringify({ scope: body.scope, keys: ["auto_pull", "branch_name_prefix"] }),
+          });
+        }
+      }
+      return through(input, init);
+    });
+
+    const alone = await queryPreferences({ scope: {}, keys: [] });
+    expect(postedQueries()).toEqual([{ scope: {}, keys: [] }]);
+    expect(alone.rows.map((row) => row.key)).toEqual(["auto_pull", "branch_name_prefix"]);
+
+    vi.mocked(fetch).mockClear();
+    const [all, keyed] = await Promise.all([
+      queryPreferences({ scope: {}, keys: [] }),
+      queryPreferences({ scope: {}, keys: ["auto_pull"] }),
+    ]);
+
+    expect(postedQueries()).toEqual([
+      { scope: {}, keys: [] },
+      { scope: {}, keys: ["auto_pull"] },
+    ]);
+    expect(all.rows.map((row) => row.key)).toEqual(["auto_pull", "branch_name_prefix"]);
+    expect(keyed.rows.map((row) => row.key)).toEqual(["auto_pull"]);
+  });
+
+  it("does not coalesce a same-key query queued after updatePreferences with one queued before it", async () => {
+    installMockFetch();
+    const through = vi.mocked(fetch).getMockImplementation()!;
+    const releases: Array<() => void> = [];
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input) === "/api/settings/preferences/query") {
+        await new Promise<void>((resolve) => releases.push(resolve));
+      }
+      return through(input, init);
+    });
+
     const before = queryPreferences({ scope: {}, keys: ["auto_pull"] });
     const write = updatePreferences({ scope: {}, membership_version: "bad", if_match: {}, edits: {} }).catch(() => undefined);
-    const after = queryPreferences({ scope: {}, keys: ["automatic_git_fetch_minutes"] });
+    const after = queryPreferences({ scope: {}, keys: ["auto_pull"] });
 
-    await Promise.all([before, write, after]);
+    // Let both microtasks flush so both queries are in flight simultaneously.
+    await Promise.resolve();
+    await Promise.resolve();
     expect(postedQueries()).toHaveLength(2);
+    for (const release of releases) release();
+    await Promise.all([before, write, after]);
+  });
+
+  it("snapshots scope and keys on enqueue so caller mutation before flush cannot corrupt the batch", async () => {
+    installMockFetch();
+    const scope: Record<string, unknown> = { selection: { kind: "checkout", group_key: "mock:p-app", project_id: "p-app" } };
+    const keys = ["auto_pull"];
+    const promise = queryPreferences({ scope, keys });
+
+    // Mutate caller-owned objects synchronously before the microtask flushes.
+    (scope.selection as Record<string, unknown>).project_id = "mutated";
+    keys.push("branch_name_prefix");
+
+    const result = await promise;
+    expect(postedQueries()).toEqual([
+      { scope: { selection: { kind: "checkout", group_key: "mock:p-app", project_id: "p-app" } }, keys: ["auto_pull"] },
+    ]);
+    expect(result.rows.map((row) => row.key)).toEqual(["auto_pull"]);
   });
 });

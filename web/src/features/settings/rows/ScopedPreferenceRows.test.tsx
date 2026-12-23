@@ -242,10 +242,9 @@ describe("post-save merging and stable input identity", () => {
     expect(screen.getByRole("textbox", { name: "Branch prefix" })).toBe(plainInput);
     expect(plainInput).toHaveValue("work");
 
-    // Resetting the row syncs the controlled draft back to default without remounting the input.
+    // Explicit Reset resets the controlled draft back to default.
     await user.click(screen.getByRole("button", { name: "Reset Branch prefix to default" }));
-    await waitFor(() => expect(plainInput).toHaveValue("feat"));
-    expect(screen.getByRole("textbox", { name: "Branch prefix" })).toBe(plainInput);
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Branch prefix" })).toHaveValue("feat"));
 
     // Focus stays on the custom input when a save completes while it holds focus.
     await user.clear(customInput);
@@ -253,5 +252,66 @@ describe("post-save merging and stable input identity", () => {
     await waitFor(() => expect(within(rowOf("Git fetch interval")).getByRole("status")).toHaveTextContent("Saved"));
     expect(screen.getByRole("textbox", { name: "Git fetch interval" })).toBe(customInput);
     expect(customInput).toHaveFocus();
+  });
+
+  it("preserves active focused typing across external updates and resets custom unsaved drafts on Reset", async () => {
+    const user = userEvent.setup();
+    const rows: PreferenceRow[] = [
+      {
+        key: "automatic_git_fetch_minutes",
+        title: "Git fetch interval",
+        render: (value, save) => (
+          <>
+            <input aria-label="Git fetch interval" defaultValue={String(value ?? "")} />
+            <button
+              type="button"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => save(15)}
+            >
+              Apply interval
+            </button>
+          </>
+        ),
+      },
+      { key: "branch_name_prefix", title: "Branch prefix" },
+    ];
+    render(<PreferenceGroups groups={[{ title: "", rows }]} />);
+    const plainInput = await screen.findByRole("textbox", { name: "Branch prefix" });
+
+    // Start typing in Branch prefix without blurring; simulate another row's PUT returning an updated Branch prefix row.
+    await user.clear(plainInput);
+    await user.type(plainInput, "in-progress");
+    expect(plainInput).toHaveFocus();
+
+    const through = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementationOnce(async (input, init) => {
+      const response = await through(input, init);
+      const body = (await response.json()) as ScopedPreferencesResult;
+      const externalRow = (mock.handle("POST", "/api/settings/preferences/query", {
+        scope: {},
+        keys: ["branch_name_prefix"],
+      }).body as ScopedPreferencesResult).rows[0]!;
+      return new Response(
+        JSON.stringify({
+          catalog: body.catalog,
+          rows: [...body.rows, { ...externalRow, value: "server-other", revision: "rev-external" }],
+        }),
+        { status: 200 },
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: "Apply interval" }));
+    await waitFor(() => expect(within(rowOf("Git fetch interval")).getByRole("status")).toHaveTextContent("Saved"));
+    // Active focused typing is not clobbered by the background row update.
+    expect(plainInput).toHaveFocus();
+    expect(plainInput).toHaveValue("in-progress");
+
+    // Custom uncontrolled draft resets cleanly when the user clicks Reset.
+    const customInput = screen.getByRole("textbox", { name: "Git fetch interval" });
+    await user.clear(customInput);
+    await user.type(customInput, "999");
+    expect(customInput).toHaveValue("999");
+    await user.click(screen.getByRole("button", { name: "Reset Git fetch interval to default" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Git fetch interval" })).toHaveValue("5"));
   });
 });

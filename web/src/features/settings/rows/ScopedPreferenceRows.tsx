@@ -52,6 +52,12 @@ export function ScopedRows({ groups, query, inheritance }: {
     queryPreferences({ scope: query, keys }, signal), { keep: true });
   const [feedback, setFeedback] = useState<{ key: string; state: "saving" | "saved" } | null>(null);
   const [failures, setFailures] = useState<ReadonlyMap<string, FailedEdit>>(() => new Map());
+  const [resetGen, setResetGen] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const bumpReset = (key: string) => setResetGen((current) => {
+    const next = new Map(current);
+    next.set(key, (current.get(key) ?? 0) + 1);
+    return next;
+  });
   const clearFailure = (key: string) => setFailures((current) => {
     if (!current.has(key)) return current;
     const next = new Map(current);
@@ -82,16 +88,24 @@ export function ScopedRows({ groups, query, inheritance }: {
         if_match: { [row.key]: row.revision }, edits: { [row.key]: edit },
       });
       useUi.getState().bumpPreferencesRevision();
+      const merged = mergePreferenceUpdate(result, changed, row.key);
       if (mounted.current) {
         clearFailure(row.key);
         setFeedback({ key: row.key, state: "saved" });
-        const merged = mergePreferenceUpdate(result, changed, row.key);
+        if (edit.op === "inherit") bumpReset(row.key);
         if (merged) list.setData(merged);
         else list.reload();
       }
       if (row.key === "default_project_scripts") runHandlers("projectActions.reload");
       if (row.key === "quit_confirmation") runHandlers("quitConfirmation.reload");
-      return { saved: true, row: changed.rows.find((value) => value.key === row.key) };
+      return {
+        saved: true,
+        row: merged
+          ? merged.rows.find((value) => value.key === row.key)
+          : Array.isArray(changed?.rows)
+            ? changed.rows.find((value) => value.key === row.key)
+            : undefined,
+      };
     } catch (failure) {
       const { message, status } = toFailure(failure);
       // A conflict needs fresh data. Action dialogs own their own drafts and confirmations.
@@ -152,10 +166,10 @@ export function ScopedRows({ groups, query, inheritance }: {
           tag={status && !failure ? <span role="status" className="setting-line-desc">{status.state === "saving" ? "Saving…" : "Saved"}</span> : null}
           error={failure && <>{failure.message} {retry
             ? <NativeButton size="sm" variant="ghost" disabled={disabled} onClick={() => save(value, retry)}>Retry</NativeButton>
-            : <NativeButton size="sm" variant="ghost" disabled={list.refreshing} onClick={() => { clearFailure(row.key); list.reload(); }}>Reload</NativeButton>}</>}
+            : <NativeButton size="sm" variant="ghost" disabled={list.refreshing} onClick={() => { clearFailure(row.key); bumpReset(row.key); list.reload(); }}>Reload</NativeButton>}</>}
           actions={actions}>
           <fieldset className="preference-control" disabled={controlDisabled} aria-busy={status?.state === "saving" || undefined}>
-            <ValueControl key={row.key} row={row} value={displayed} control={{ disabled: controlDisabled, mixed: displayed.mixed, all, hasOverride, commit: (edit) => commit(value, edit) }} save={(next) => save(value, { op: "set", value: next as JsonValue })} />
+            <ValueControl key={`${row.key}:${resetGen.get(row.key) ?? 0}`} row={row} value={displayed} control={{ disabled: controlDisabled, mixed: displayed.mixed, all, hasOverride, commit: (edit) => commit(value, edit) }} save={(next) => save(value, { op: "set", value: next as JsonValue })} />
           </fieldset>
 
         </SettingRow>;
@@ -215,7 +229,9 @@ function TextValueControl({ row, value, save }: { row: PreferenceRow; value: Sco
   const stored = value.mixed ? "" : String(value.value ?? "");
   const [draft, setDraft] = useState(stored);
   const touched = useRef(false);
+  const focused = useRef(false);
   useEffect(() => {
+    if (focused.current && touched.current) return;
     setDraft(stored);
     touched.current = false;
   }, [stored, value.revision]);
@@ -223,11 +239,15 @@ function TextValueControl({ row, value, save }: { row: PreferenceRow; value: Sco
     "aria-label": row.title,
     placeholder: value.mixed ? "Mixed" : row.placeholder,
     value: draft,
+    onFocus: () => {
+      focused.current = true;
+    },
     onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       touched.current = true;
       setDraft(event.target.value);
     },
     onBlur: () => {
+      focused.current = false;
       if (!touched.current) return;
       touched.current = false;
       const next = row.parse ? row.parse(draft) : typeof value.default === "number" ? Number(draft) : draft;

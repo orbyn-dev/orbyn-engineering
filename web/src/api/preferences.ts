@@ -22,6 +22,8 @@ interface PendingCaller {
 interface PendingBatch {
   scope: Record<string, unknown>;
   callers: PendingCaller[];
+  /** Marked true when a write starts after this batch was queued so it never shares a flight with post-write reads. */
+  detached: boolean;
 }
 
 const pendingBatches = new Map<string, PendingBatch>();
@@ -37,8 +39,9 @@ function copyOf<T>(value: T): T {
 }
 
 function canonicalJson(value: unknown): string {
+  if (value === undefined) return "null";
   if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (Array.isArray(value)) return `[${value.map((entry) => (entry === undefined ? "null" : canonicalJson(entry))).join(",")}]`;
   const entries = Object.entries(value as Record<string, unknown>)
     .filter(([, entry]) => entry !== undefined)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
@@ -53,7 +56,8 @@ function parseBatchableQuery(body: unknown): BatchableQuery | null {
   }
   const { scope, keys } = record;
   if (typeof scope !== "object" || scope === null || Array.isArray(scope)) return null;
-  if (!Array.isArray(keys) || !keys.every((key): key is string => typeof key === "string")) return null;
+  // On the server, an empty `keys` list means "return all preference definitions", so keep it unbatched.
+  if (!Array.isArray(keys) || keys.length === 0 || !keys.every((key): key is string => typeof key === "string")) return null;
   return { scope: scope as Record<string, unknown>, keys };
 }
 
@@ -93,12 +97,13 @@ function flushBatch(scopeKey: string, batch: PendingBatch): void {
     }
   }
 
+  const share = !batch.detached;
   request<ScopedPreferencesResult>(
     "POST",
     "/api/settings/preferences/query",
     { scope: batch.scope, keys: mergedKeys },
     controller.signal,
-    { share: true },
+    { share },
   ).then(
     (result) => {
       const rowsByKey = result && Array.isArray(result.rows)
@@ -134,7 +139,7 @@ function flushBatch(scopeKey: string, batch: PendingBatch): void {
             "/api/settings/preferences/query",
             { scope: batch.scope, keys: [...caller.keys] },
             caller.signal,
-            { share: true },
+            { share },
           ).then(caller.resolve, caller.reject);
         }
         return;
@@ -163,17 +168,19 @@ export function queryPreferences(body: unknown, signal?: AbortSignal): Promise<S
   if (!parsed) {
     return request<ScopedPreferencesResult>("POST", "/api/settings/preferences/query", body, signal, { share: true });
   }
-  const scopeKey = canonicalJson(parsed.scope);
+  const scopeSnapshot = copyOf(parsed.scope);
+  const keysSnapshot = [...parsed.keys];
+  const scopeKey = canonicalJson(scopeSnapshot);
   return new Promise<ScopedPreferencesResult>((resolve, reject) => {
     let batch = pendingBatches.get(scopeKey);
     if (!batch) {
-      batch = { scope: parsed.scope, callers: [] };
+      batch = { scope: scopeSnapshot, callers: [], detached: false };
       pendingBatches.set(scopeKey, batch);
       const scheduled = batch;
       queueMicrotask(() => flushBatch(scopeKey, scheduled));
     }
     const caller: PendingCaller = {
-      keys: parsed.keys,
+      keys: keysSnapshot,
       signal,
       aborted: false,
       cleanup: () => undefined,
@@ -195,7 +202,8 @@ export function queryPreferences(body: unknown, signal?: AbortSignal): Promise<S
 }
 
 export function updatePreferences(body: unknown) {
-  // Reads queued after a write must not coalesce with reads queued before it.
+  // Reads queued before a write must not coalesce with reads queued after it (either in batching or singleFlight).
+  for (const batch of pendingBatches.values()) batch.detached = true;
   pendingBatches.clear();
   return request<ScopedPreferencesResult>("PUT", "/api/settings/preferences", body);
 }
