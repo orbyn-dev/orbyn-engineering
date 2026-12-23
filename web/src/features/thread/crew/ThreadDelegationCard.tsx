@@ -5,7 +5,8 @@ import { routeHref } from "../../../product/state/route";
 import { LinkButton } from "../../../ui/controls";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { CrewPolicyRead } from "../../../generated/CrewPolicyRead";
-import { BotFace, DEFAULT_BOT_FACE_STYLE, botAllStopKey, botStopKey, isPendingStop, useCrewFlag, useCrewProfiles, usePendingStop, usePendingStopsRevision } from "../../crew";
+import { BotFace, DEFAULT_BOT_FACE_STYLE, botAllStopKey, botStopKey, isPendingStop, resolveConfiguredBotAvatar, useCrewFlag, useCrewProfiles, usePendingStop, usePendingStopsRevision } from "../../crew";
+import { useWorkspace } from "../../../product/state/workspace";
 import {
   botDotClassOf,
   botFaceRoleOf,
@@ -76,7 +77,10 @@ export function ThreadDelegationCard({
   const stoppingAll = pendingStopAll || localStoppingAll;
   const [stopFailed, setStopFailed] = useState(false);
   const crewPreview = useCrewFlag();
-  const profileMotion = useCrewProfiles((state) => state.global.botAnimations !== "off");
+  const globalProfile = useCrewProfiles((state) => state.global);
+  const projectId = useWorkspace((state) => (threadId ? state.threads[threadId]?.project_id : undefined));
+  const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
+  const profileMotion = globalProfile.botAnimations !== "off";
   const uiMotion = useUi((state) => state.botAnimations && state.botAnimMode !== "off");
   const offline = useConnectionKind();
   const animated = profileMotion && uiMotion && !offline;
@@ -102,6 +106,13 @@ export function ThreadDelegationCard({
       setLocalStoppingAll(false);
     }
   };
+  const primaryRole = botFaceRoleOf(primary.role, primary.bot_id);
+  const primaryAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, primaryRole, primary.bot_id, {
+    face_shape: primary.face_shape,
+    face_color: primary.face_color,
+    face_style: primary.face_style ?? DEFAULT_BOT_FACE_STYLE,
+    botName: primary.bot_name,
+  });
   const action = primary.active_tool_calls?.find((tool) => tool.running);
   const headline = botFaceStateOf(primary) === "working"
     ? primary.bot_name + " · " + (action?.label || botStatusLabelOf(primary))
@@ -137,7 +148,7 @@ export function ThreadDelegationCard({
       <div className="crew-delhead">
         <button type="button" className="crew-disclosure" aria-expanded={expanded} aria-controls={id}
           aria-label={headline + " · " + label} onClick={() => setExpanded(!expanded)}>
-          <BotFace role={botFaceRoleOf(primary.role, primary.bot_id)} faceStyle={primary.face_style ?? DEFAULT_BOT_FACE_STYLE} state={botFaceStateOf(primary)}
+          <BotFace role={primaryRole} faceStyle={primaryAvatar.faceStyle} shape={primaryAvatar.silhouetteShape} color={primaryAvatar.colorHex} state={botFaceStateOf(primary)}
             size={28} halo phaseSeed={primary.bot_id} animated={animated && !expanded} activity={action?.kind}
             reaction={sessionReactions[primary.bot_id]} />
           <span className="crew-delhead-title">{headline}</span>
@@ -164,6 +175,12 @@ export function ThreadDelegationCard({
           const active = bot.active_tool_calls?.find((tool) => tool.running);
           const detail = botFaceStateOf(bot) === "working" ? active?.label : !isDelegatedBotLive(bot) ? bot.last_summary : null;
           const role = botFaceRoleOf(bot.role, bot.bot_id);
+          const botAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, role, bot.bot_id, {
+            face_shape: bot.face_shape,
+            face_color: bot.face_color,
+            face_style: bot.face_style ?? DEFAULT_BOT_FACE_STYLE,
+            botName: bot.bot_name,
+          });
           const state = botFaceStateOf(bot);
           const statusLabel = botStatusLabelOf(bot);
           const tone = botPillToneOf(bot);
@@ -191,7 +208,7 @@ export function ThreadDelegationCard({
               data-bot-strip-id={bot.bot_id}
               onClick={() => onSelectBot(bot.bot_id)}
             >
-              <BotFace role={role} faceStyle={bot.face_style ?? DEFAULT_BOT_FACE_STYLE} state={state} size={28} halo phaseSeed={bot.bot_id}
+              <BotFace role={role} faceStyle={botAvatar.faceStyle} shape={botAvatar.silhouetteShape} color={botAvatar.colorHex} state={state} size={28} halo phaseSeed={bot.bot_id}
                 reaction={gesture} activity={active?.kind}
                 animated={animated && (Boolean(gesture) || (selectedBotId ?? primary.bot_id) === bot.bot_id)} />
               <span className="crew-delrow-name">{bot.bot_name}</span>

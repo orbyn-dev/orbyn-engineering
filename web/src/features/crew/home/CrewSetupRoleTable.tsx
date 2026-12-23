@@ -2,7 +2,11 @@ import type { JSX } from "react";
 import type { BotSelectionView } from "../../../generated/BotSelectionView";
 import type { EngineModels, ModelInfo } from "../../../api/types";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
-import { BotFaceStyleButton } from "../bot-faces";
+import {
+  BotFaceStyleButton,
+  normalizeBotSilhouette,
+  resolveBotColor,
+} from "../bot-faces";
 import "../settings/crewSettings.css";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
@@ -69,18 +73,29 @@ export function CrewSetupRoleTable({
           const roleLabel = role.name || role.role;
           const isCore = isCoreRoleId(role.id);
           const canIsolate = isWriterBotRole(role.role);
+          const canonicalRole = toCanonicalBotRole(role.role);
+          const roleShape = normalizeBotSilhouette(role.savedFace?.face_shape, canonicalRole);
+          const roleColor = resolveBotColor(role.savedFace?.face_color, canonicalRole);
           return (
             <tr key={role.id}>
               <td>
                 <div className="ch-role-cell">
                   <BotFaceStyleButton
-                    role={toCanonicalBotRole(role.role)}
+                    role={canonicalRole}
                     value={role.faceStyle}
+                    shape={roleShape}
+                    color={roleColor.id ?? roleColor.bg}
                     botName={roleLabel}
                     size={28}
                     phaseSeed={role.id}
                     animated={animated}
                     onChange={(faceStyle) => onUpdateRole(role.id, { faceStyle })}
+                    onAvatarChange={({ face_shape, face_color, faceStyle }) =>
+                      onUpdateRole(role.id, {
+                        ...(faceStyle ? { faceStyle } : {}),
+                        savedFace: { face_shape, face_color },
+                      })
+                    }
                   />
                   <div className="ch-role-meta">
                     <input

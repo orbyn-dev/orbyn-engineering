@@ -434,12 +434,14 @@ export function buildCustomCrewRole(
   model: string,
   effort: CrewEffort,
   faceStyle: BotFaceStyle = DEFAULT_BOT_FACE_STYLE,
+  savedFace?: CrewRoleConfig["savedFace"],
 ): CrewRoleConfig {
   const index = existingRoles.length + 1;
   return {
     id: `role-${Date.now()}-${index}`,
     role,
     faceStyle,
+    ...(savedFace ? { savedFace } : {}),
     name: nextUniqueRoleName(
       role,
       existingRoles.map((entry) => entry.name),

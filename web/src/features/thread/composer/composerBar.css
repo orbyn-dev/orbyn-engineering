@@ -138,6 +138,8 @@
   min-height: 38px;
   padding: 6px 8px;
   border-radius: 8px;
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--composer-bot-accent, transparent) 72%, transparent);
+  background: color-mix(in srgb, var(--composer-bot-accent, transparent) 6%, transparent);
 }
 .composer-plus-chief .composer-chief {
   flex: none;

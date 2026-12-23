@@ -269,7 +269,7 @@ article.crew-rcard[data-studio-dispatch="true"] > .studio-dc-foot .crew-ropen:ho
   padding: 1px 7px 1px 4px;
   border-radius: var(--radius-pill);
   background: var(--color-sunken);
-  border: 1px solid var(--color-borderStrong);
+  border: 1px solid color-mix(in srgb, var(--studio-mention-accent, var(--color-borderStrong)) 30%, var(--color-borderStrong));
   font-size: var(--text-meta);
   font-weight: 600;
   line-height: 1.35;

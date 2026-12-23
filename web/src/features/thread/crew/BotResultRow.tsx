@@ -1,5 +1,5 @@
 import { Check, ChevronRight, Square, TriangleAlert, X } from "lucide-react";
-import { useContext, useState } from "react";
+import { useContext, useState, type CSSProperties } from "react";
 import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import { botTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -7,7 +7,7 @@ import { botReviewNotice } from "../../../product/timeline/botResult";
 import type { BotResultItem } from "../../../product/timeline/types";
 import { Button } from "../../../ui/controls";
 import { Markdown } from "../../content";
-import { BotFace, resolveConfiguredFaceStyle, resolveEffectiveRoles, useBotSessionFocus, useCrewProfiles } from "../../crew";
+import { BotFace, resolveConfiguredBotAvatar, useBotSessionFocus, useCrewProfiles } from "../../crew";
 import { TimelineThread, useThreadOfTimeline } from "../timeline/timelineThread";
 import { botFaceRoleOf } from "./botMapping";
 import { AskChief } from "./AskChief";
@@ -274,13 +274,12 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
   const role = botFaceRoleOf(crewRole, item.botId);
   const rawRoleTag = DISPATCH_ROLE_TAG[crewRole];
   const roleTag = rawRoleTag.toLowerCase() === item.botName.trim().toLowerCase() ? null : rawRoleTag;
-  const faceStyle = useCrewProfiles((state) => {
-    const profile = projectId ? state.projects[projectId] : undefined;
-    const match = resolveEffectiveRoles(state.global, profile).find(
-      (entry) => entry.id === item.botId || entry.name.toLowerCase() === item.botName.toLowerCase(),
-    );
-    return match?.faceStyle ?? resolveConfiguredFaceStyle(state.global, profile, role, item.botId);
+  const globalProfile = useCrewProfiles((state) => state.global);
+  const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
+  const avatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, role, item.botId, {
+    botName: item.botName,
   });
+  const faceStyle = avatar.faceStyle;
   const worktree = worktreeLabel(item.worktree);
   const cardClass =
     item.status === "Failed"
@@ -328,6 +327,8 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
         id: item.botId,
         role,
         ...(faceStyle ? { faceStyle } : {}),
+        shape: avatar.shape,
+        color: avatar.color,
         label: item.botName,
         threadId: parentThreadId,
         parentThreadId: parentThreadId ?? undefined,
@@ -341,6 +342,10 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
   };
 
   const attention = Boolean(review?.title) || item.status === "Failed";
+  const cardAccentStyle =
+    item.status === "Done"
+      ? ({ "--studio-role-accent": avatar.colorHex } as CSSProperties)
+      : undefined;
 
   return (
     <article
@@ -349,6 +354,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
       data-role={role}
       data-status={item.status.toLowerCase()}
       data-attention={attention ? "true" : undefined}
+      style={cardAccentStyle}
       aria-label={`${item.botName} result: ${item.status}`}
     >
       <header className="crew-rhd studio-dc-head">
@@ -356,6 +362,8 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
           <BotFace
             role={role}
             faceStyle={faceStyle}
+            shape={avatar.silhouetteShape}
+            color={avatar.colorHex}
             phaseSeed={item.botId}
             state={item.status === "Failed" ? "failed" : "idle"}
             size={24}

@@ -126,6 +126,16 @@ pub enum BotFaceShape {
     Pill,
     Diamond,
     Arch,
+    Blob,
+    Pebble,
+    Cloud,
+    Shield,
+    Gem,
+    Sprout,
+    Drop,
+    Clover,
+    Star,
+    Block,
 }
 }
 

@@ -10,7 +10,7 @@ import { routeHref } from "../../../product/state/route";
 import { engineById, useWorkspace } from "../../../product/state/workspace";
 import { ProjectBadge } from "../../../product/ui/badges";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
-import { BotFace, resolveConfiguredFaceStyle, useBotSessionFocus, useBotStateReaction, useCrewProfiles } from "../../crew";
+import { BotFace, resolveConfiguredBotAvatar, useBotSessionFocus, useBotStateReaction, useCrewProfiles } from "../../crew";
 import type { DropVerb, SidebarSection } from "./groups";
 import { IssueMark } from "../../issues";
 import { createLongPress } from "./longPress";
@@ -246,7 +246,7 @@ export const ThreadRow = memo(function ThreadRow({
   const status = useRowStatus(thread);
   const globalProfile = useCrewProfiles((state) => state.global);
   const projectProfile = useCrewProfiles((state) => state.projects[thread.project_id]);
-  const faceStyle = resolveConfiguredFaceStyle(globalProfile, projectProfile, "chief_of_staff");
+  const chiefAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, "chief_of_staff");
   const hasBots = bots.length > 0;
   const chiefState = deriveChiefState(thread, bots);
   const chiefReaction = useBotStateReaction(thread.id, chiefState, {
@@ -530,7 +530,9 @@ export const ThreadRow = memo(function ThreadRow({
         <span className="sb-bot-face" aria-hidden="true">
           <BotFace
             role="chief_of_staff"
-            faceStyle={faceStyle}
+            faceStyle={chiefAvatar.faceStyle}
+            shape={chiefAvatar.silhouetteShape}
+            color={chiefAvatar.colorHex}
             phaseSeed={thread.id}
             size={28}
             state={chiefState}

@@ -1,4 +1,4 @@
-import { DEFAULT_BOT_FACE_STYLE, isBotFaceStyle } from "../bot-faces";
+import { DEFAULT_BOT_FACE_STYLE, isBotFaceShape, isBotFaceStyle } from "../bot-faces";
 import { isWriterBotRole, type HomeBotRole as BotRole } from "./botRole";
 import { effortFromModelOptionId } from "./crewProfileCodec";
 import { sanitizeChiefWakeCeiling, sanitizeExecutionPolicy } from "./execution/crewExecutionPolicy";
@@ -43,12 +43,7 @@ function clampParallel(raw: unknown, fallback: number): number {
 function savedFace(raw: unknown): CrewRoleConfig["savedFace"] {
   if (!isRecord(raw) || typeof raw.face_color !== "string") return undefined;
   const shape = raw.face_shape;
-  switch (shape) {
-    case "circle": case "squircle": case "hex": case "pill": case "diamond": case "arch":
-      return { face_shape: shape, face_color: raw.face_color };
-    default:
-      return undefined;
-  }
+  return isBotFaceShape(shape) ? { face_shape: shape, face_color: raw.face_color } : undefined;
 }
 
 function sanitizeRole(

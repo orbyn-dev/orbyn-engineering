@@ -1,10 +1,12 @@
+import type { CSSProperties } from "react";
 import { TriangleAlert } from "lucide-react";
 import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
 import { elapsed } from "../../../../lib/format";
 import { useNow } from "../../../../lib/useNow";
 import { useConnectionKind } from "../../../../product/state/connection";
 import { useUi } from "../../../../product/state/ui";
-import { BotFace, DEFAULT_BOT_FACE_STYLE, useCrewProfiles, type BotState } from "../../../crew";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { BotFace, DEFAULT_BOT_FACE_STYLE, resolveConfiguredBotAvatar, useCrewProfiles, type BotState } from "../../../crew";
 import { botFaceRoleOf, botFaceStateOf } from "../botMapping";
 import "./studioTimeline.css";
 
@@ -103,7 +105,10 @@ export interface LiveBotActivityLineProps {
  */
 export function LiveBotActivityLine({ bots }: LiveBotActivityLineProps) {
   const { primary, faceState, extraCount } = selectPrimaryLiveWorker(bots);
-  const profileMotion = useCrewProfiles((state) => state.global.botAnimations !== "off");
+  const globalProfile = useCrewProfiles((state) => state.global);
+  const projectId = useWorkspace((state) => (primary?.thread_id ? state.threads[primary.thread_id]?.project_id : undefined));
+  const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
+  const profileMotion = globalProfile.botAnimations !== "off";
   const uiMotion = useUi((state) => state.botAnimations && state.botAnimMode !== "off");
   const offline = useConnectionKind();
   const hasValidStart = Boolean(primary?.started_at && !Number.isNaN(Date.parse(primary.started_at)));
@@ -112,11 +117,20 @@ export function LiveBotActivityLine({ bots }: LiveBotActivityLineProps) {
   if (!primary) return null;
 
   const role = botFaceRoleOf(primary.role, primary.bot_id);
+  const avatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, role, primary.bot_id, {
+    face_shape: primary.face_shape,
+    face_color: primary.face_color,
+    face_style: primary.face_style ?? DEFAULT_BOT_FACE_STYLE,
+    botName: primary.bot_name,
+  });
   const animated = profileMotion && uiMotion && !offline;
   const waiting = faceState === "waiting";
   const runningTool = primary.active_tool_calls?.find((tool) => tool.running);
   const actionCopy = liveActivityCopyOf(primary, faceState);
   const elapsedText = hasValidStart && primary.started_at ? elapsed(primary.started_at, now) : "";
+  const liveStyle = !waiting
+    ? ({ "--studio-live-dot-color": avatar.colorHex } as CSSProperties)
+    : undefined;
 
   return (
     <div
@@ -126,11 +140,14 @@ export function LiveBotActivityLine({ bots }: LiveBotActivityLineProps) {
       data-live-state={faceState}
       data-role={role}
       data-animated={animated ? "true" : "false"}
+      style={liveStyle}
     >
       <span className="studio-live-face" aria-hidden="true">
         <BotFace
           role={role}
-          faceStyle={primary.face_style ?? DEFAULT_BOT_FACE_STYLE}
+          faceStyle={avatar.faceStyle}
+          shape={avatar.silhouetteShape}
+          color={avatar.colorHex}
           state={faceState}
           size={16}
           halo={false}

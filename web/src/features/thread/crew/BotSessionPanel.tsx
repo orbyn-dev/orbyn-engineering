@@ -6,7 +6,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
-import { BotFace, DEFAULT_BOT_FACE_STYLE, botAllStopKey, botStopKey, formatCrewModelLabel, resolveEffectiveRoles, toWireProvider, useCrewProfiles, usePendingStop } from "../../crew";
+import { BotFace, DEFAULT_BOT_FACE_STYLE, botAllStopKey, botStopKey, formatCrewModelLabel, resolveConfiguredBotAvatar, resolveEffectiveRoles, toWireProvider, useCrewProfiles, usePendingStop } from "../../crew";
 import { addToChiefDraft } from "./direct/chiefDraft";
 import { quoteReplyToBot } from "./direct/directQuote";
 import { DirectComposer } from "./direct/DirectComposer";
@@ -287,11 +287,21 @@ export function BotSessionPanel({
     },
   ];
 
+  const resolvedFaceStyle = bot.face_style ?? roleConfig?.faceStyle ?? DEFAULT_BOT_FACE_STYLE;
+  const globalProfile = useCrewProfiles((state) => state.global);
+  const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
+  const panelAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, role, bot.bot_id, {
+    face_shape: bot.face_shape,
+    face_color: bot.face_color,
+    face_style: resolvedFaceStyle,
+    botName: bot.bot_name,
+  });
+
   return (
     <div className="crew-bpanel" role="region" aria-label={`${bot.bot_name} bot session`}>
       <div className="crew-dhd">
         <div className="crew-dhd-main">
-          <BotFace role={role} faceStyle={bot.face_style ?? roleConfig?.faceStyle ?? DEFAULT_BOT_FACE_STYLE} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id}
+          <BotFace role={role} faceStyle={resolvedFaceStyle} shape={panelAvatar.silhouetteShape} color={panelAvatar.colorHex} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id}
             activity={bot.active_tool_calls?.find((tool) => tool.running)?.kind}
             reaction={sessionReactions[bot.bot_id]} />
           <span className="crew-dhd-name">{bot.bot_name}</span>

@@ -310,6 +310,32 @@ fn bot_face_style_wire_names_and_legacy_defaults() {
 }
 
 #[test]
+fn bot_face_shape_wire_names_cover_all_14_silhouettes_and_legacy_shapes() {
+    let expected = [
+        (BotFaceShape::Pill, r#""pill""#),
+        (BotFaceShape::Blob, r#""blob""#),
+        (BotFaceShape::Pebble, r#""pebble""#),
+        (BotFaceShape::Squircle, r#""squircle""#),
+        (BotFaceShape::Cloud, r#""cloud""#),
+        (BotFaceShape::Shield, r#""shield""#),
+        (BotFaceShape::Hex, r#""hex""#),
+        (BotFaceShape::Gem, r#""gem""#),
+        (BotFaceShape::Sprout, r#""sprout""#),
+        (BotFaceShape::Drop, r#""drop""#),
+        (BotFaceShape::Arch, r#""arch""#),
+        (BotFaceShape::Clover, r#""clover""#),
+        (BotFaceShape::Star, r#""star""#),
+        (BotFaceShape::Block, r#""block""#),
+        (BotFaceShape::Circle, r#""circle""#),
+        (BotFaceShape::Diamond, r#""diamond""#),
+    ];
+    for (shape, wire) in expected {
+        assert_eq!(serde_json::to_string(&shape).unwrap(), wire);
+        assert_eq!(serde_json::from_str::<BotFaceShape>(wire).unwrap(), shape);
+    }
+}
+
+#[test]
 fn policy_read_projects_saved_effective_fallback_turn_window_and_ceiling() {
     let default_profile = ProjectCrewProfile::unconfigured("proj-1");
     let read = default_profile.policy_read();
