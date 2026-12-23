@@ -134,3 +134,28 @@ test("Resources/models signs Mach-O libraries with no entitlements and ignores n
     rmSync(built.directory, { recursive: true, force: true });
   }
 });
+
+test("Resources/helpers signs nested Orbyn Computer Use.app inside-out with hardened runtime and no entitlements", { skip: !macos }, () => {
+  const built = app();
+  try {
+    const helperApp = join(built.path, "Contents", "Resources", "helpers", "Orbyn Computer Use.app");
+    const helperBin = join(helperApp, "Contents", "MacOS", "orbyn-computer-use");
+    mkdirSync(join(helperApp, "Contents", "MacOS"), { recursive: true });
+    copyFileSync("/usr/bin/true", helperBin);
+    writeFileSync(join(helperApp, "Contents", "PkgInfo"), "APPL????");
+    writeFileSync(
+      join(helperApp, "Contents", "Info.plist"),
+      `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleExecutable</key><string>orbyn-computer-use</string><key>CFBundleIdentifier</key><string>com.kinqsradio.orbyn.computer-use</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+    );
+
+    const signed = sign(built.path);
+    assert.equal(signed.status, 0, signed.stderr);
+    assert.match(signed.stdout, /Signed nested helper \(no entitlements\): .*Orbyn Computer Use\.app/);
+    assert.match(signed.stdout, /Entitlements ok: 6 binaries checked\./);
+    assert.deepEqual(entitlementKeys(helperBin), []);
+    const verify = spawnSync("codesign", ["--verify", "--deep", "--strict", helperApp], { encoding: "utf8" });
+    assert.equal(verify.status, 0, verify.stderr);
+  } finally {
+    rmSync(built.directory, { recursive: true, force: true });
+  }
+});

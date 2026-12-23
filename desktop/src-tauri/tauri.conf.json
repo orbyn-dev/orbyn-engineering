@@ -51,7 +51,8 @@
       "../../build/ui": "ui",
       "../../build/library": "library",
       "../../build/sdk": "sdk",
-      "../../build/models": "models"
+      "../../build/models": "models",
+      "../../build/helpers": "helpers"
     },
     "icon": [
       "icons/32x32.png",
