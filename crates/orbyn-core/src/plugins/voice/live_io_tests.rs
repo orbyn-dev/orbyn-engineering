@@ -63,7 +63,7 @@ impl AudioSource for ObservableMicSource {
         if self.stopped.load(Ordering::Acquire) {
             return Ok(None);
         }
-        std::thread::sleep(Duration::from_millis(4));
+        std::thread::yield_now();
         let count = max_samples.min(self.samples.len());
         let seq = self.emitted.fetch_add(1, Ordering::AcqRel);
         Ok(Some(AudioFrame {
@@ -99,7 +99,7 @@ async fn live_talker_routes_24k_pcm_audio_to_sink_and_flushes_instantly_on_barge
 
     tokio::time::timeout(Duration::from_secs(3), async {
         while sink.buffered_samples() < 960 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            tokio::task::yield_now().await;
         }
     })
     .await
@@ -111,7 +111,7 @@ async fn live_talker_routes_24k_pcm_audio_to_sink_and_flushes_instantly_on_barge
     handle.emit(LiveTalkerEvent::BargedIn);
     tokio::time::timeout(Duration::from_secs(3), async {
         while sink.clear_count() == 0 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            tokio::task::yield_now().await;
         }
     })
     .await
@@ -158,7 +158,7 @@ async fn live_talker_streams_32ms_mic_frames_triggers_local_barge_in_and_stops_c
 
     tokio::time::timeout(Duration::from_secs(3), async {
         while handle.audio_chunks().is_empty() || sink.clear_count() == 0 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            tokio::task::yield_now().await;
         }
     })
     .await
