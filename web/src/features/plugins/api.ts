@@ -3,6 +3,7 @@ import type { BrowserProfile } from "../../api/types";
 import type { DeviceToolList } from "../../generated/DeviceToolList";
 
 export { ApiFailure, api } from "../../api/client";
+export { queryPreferences, updatePreferences } from "../../api/preferences";
 export { semStatus } from "../../api/sem";
 
 const q = encodeURIComponent;

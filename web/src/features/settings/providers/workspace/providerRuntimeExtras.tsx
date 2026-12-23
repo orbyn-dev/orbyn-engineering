@@ -1,10 +1,9 @@
-/** Mature runtime controls kept beside the readiness view: install/update, engine host, native sessions, Code Mode, feedback and removal. */
+/** Mature runtime controls kept beside the readiness view: install/update, engine host, native sessions, feedback and removal. */
 import { useState } from "react";
 import type { EngineStatus } from "../../../../api/types";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { ConfirmDialog } from "../../../../ui/Dialog";
 import { NativeButton } from "../../../../ui/native";
-import { CodeModeSetting } from "../../../codemode";
 import { api, ApiFailure } from "../../api";
 import { EngineHostCard } from "../../engineHost/HostCard";
 import { SettingGroup, SettingRow } from "../../rows/SettingRow";
@@ -40,7 +39,6 @@ export function RuntimeExtras({ engine, store, onRecheck, onRemoved }: RuntimeEx
       {engine.installed ? <InstallBody view={install} /> : null}
       {family !== "claude" ? <EngineHostCard engineId={family} /> : null}
       {engine.installed && !opencode ? <NativeSessions engine={engine} /> : null}
-      {engine.installed && !opencode ? <CodeModeSetting engine={engine} /> : null}
       {hasFeedback(engine) ? <SettingGroup><FeedbackAction engine={engine} /></SettingGroup> : null}
       {removable ? (
         <SettingGroup>

@@ -184,6 +184,26 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/workflow-changes/preview",
+        "Crew Workflow Changes: person key, local only, Preview, parse and stage a pending conversational workflow change proposal without mutating live settings",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/apply",
+        "Crew Workflow Changes: person key, local only, Preview, apply a pending workflow change proposal after optimistic revision and policy checks",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/reject",
+        "Crew Workflow Changes: person key, local only, Preview, reject a pending workflow change proposal without mutating live settings",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/undo",
+        "Crew Workflow Changes: person key, local only, Preview, revert an applied workflow change proposal as a new monotonic revision using its undo_token",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/maintenance/features",
         "Crew Maintenance: person key, local only, Preview, register feature health with evidence-backed status",
     ),

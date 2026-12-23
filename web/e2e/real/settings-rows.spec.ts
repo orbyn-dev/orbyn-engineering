@@ -42,15 +42,20 @@ test("About lists its open source licences on request, and Worktrees shows branc
   await expect(settings(page).getByRole("radiogroup", { name: "Branch naming" })).toBeVisible();
 });
 
-test("Labs has no Plan mode switch, and Shift+Tab does not switch the thread's mode", async ({ page }) => {
+test("Chat and Labs have no Plan mode switch, and Shift+Tab does not switch the thread's mode", async ({ page }) => {
   const id = await fresh(page);
   await settled(service, id);
   await box(page).focus();
   await page.keyboard.press("Shift+Tab");
   await expect(page.getByRole("button", { name: "Plan", exact: true })).toHaveCount(0);
   expect((await service.api<{ lifecycle: { plan_mode?: boolean } }>("GET", `/api/threads/${id}`)).lifecycle.plan_mode).toBeUndefined();
-  await page.goto(`${service.page}#/settings/labs`);
+  await page.goto(`${service.page}#/settings/chat`);
+  await settings(page).getByRole("button", { name: "More chat" }).click();
+  await expect(settings(page).getByRole("switch", { name: "Context window indicator" })).toBeVisible();
   await expect(settings(page).getByRole("switch", { name: "Plan mode" })).toHaveCount(0);
+  await page.goto(`${service.page}#/plugins/labs`);
+  await expect(page.getByRole("heading", { name: "Labs" })).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Plan mode" })).toHaveCount(0);
 });
 
 test("new worktrees use the fixed sibling location without a custom-location setting", async ({ page }) => {

@@ -1,4 +1,4 @@
-import { RotateCcw } from "lucide-react";
+import { ChevronDown, RotateCcw } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Project } from "../../../api/types";
@@ -13,6 +13,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { ProjectBadge } from "../../../product/ui/badges";
 import { SettingRow } from "../rows/SettingRow";
 import { Button, IconButton } from "../../../ui/controls";
+import { Menu } from "../../../ui/Menu";
 import { ProjectIconPicker } from "../../../product/ui/ProjectIconPicker";
 import { Presence } from "../../../ui/Presence";
 import { ProjectImagePicker, type ProjectImagePickerScope } from "./ProjectImagePicker";
@@ -54,6 +55,8 @@ export function ProjectIconSetting({ query, catalog, members, projectName, disab
 }) {
   const [dialog, setDialog] = useState<{ baseline: ReturnType<typeof observed>; current: ProjectIconOverride | null; rebase: boolean; reloadSource: ProjectScopeCatalog | null } | null>(null);
   const [imageDialog, setImageDialog] = useState<{ baseline: ReturnType<typeof observed>; input: ProjectImagePickerScope; projectName: string } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLElement } | null>(null);
+  const closingByTrigger = useRef(false);
   const [saving, setSaving] = useState(false);
   const [committed, setCommitted] = useState<{ source: ProjectScopeCatalog; projects: Project[] } | null>(null);
   const mounted = useRef(true);
@@ -155,17 +158,60 @@ export function ProjectIconSetting({ query, catalog, members, projectName, disab
         }}><RotateCcw size={12} aria-hidden /></IconButton>
       </div> : undefined}>
       <div className="project-icon-control"><ProjectBadge name={projectName} project={preview} />
-        <Button small aria-label="Choose a project icon" disabled={!writable || saving} onClick={() => setDialog({ baseline: observed(catalog, members), current: icon, rebase: false, reloadSource: null })}>Choose icon</Button>
-        <Button small aria-label="Choose a project icon file" disabled={!writable || saving || !members[0]?.path} onClick={() => {
-          const member = members[0];
-          if (!member?.path) return;
-          const baseline = observed(catalog, members);
-          setImageDialog({ baseline, projectName, input: { scope: query, membership_version: baseline.membership, project_id: member.project_id, project_path: member.path } });
-        }}>Choose file</Button>
-        {desktop ? <Button small aria-label="Choose a project icon from this computer" disabled={!writable || saving}
-          onClick={() => { void chooseFromComputer(); }}>Choose from computer</Button> : null}
+        <Button
+          small
+          aria-haspopup="menu"
+          aria-expanded={menu !== null}
+          disabled={!writable || saving}
+          icon={<ChevronDown size={13} aria-hidden />}
+          onPointerDown={() => {
+            closingByTrigger.current = menu !== null;
+          }}
+          onClick={(event) => {
+            if (closingByTrigger.current) {
+              closingByTrigger.current = false;
+              return;
+            }
+            const trigger = event.currentTarget;
+            const box = trigger.getBoundingClientRect();
+            setMenu((previous) => (previous ? null : { x: box.left, y: box.bottom + 4, trigger }));
+          }}
+        >
+          Change icon…
+        </Button>
       </div>
     </SettingRow>
+    <Presence>
+      {menu ? (
+        <Menu
+          x={menu.x}
+          y={menu.y}
+          trigger={menu.trigger}
+          label="Change project icon"
+          onClose={() => setMenu(null)}
+          items={[
+            {
+              label: "Icon, emoji, or monogram…",
+              onSelect: () => setDialog({ baseline: observed(catalog, members), current: icon, rebase: false, reloadSource: null }),
+            },
+            {
+              label: "Image from project…",
+              disabled: !members[0]?.path,
+              onSelect: () => {
+                const member = members[0];
+                if (!member?.path) return;
+                const baseline = observed(catalog, members);
+                setImageDialog({ baseline, projectName, input: { scope: query, membership_version: baseline.membership, project_id: member.project_id, project_path: member.path } });
+              },
+            },
+            ...(desktop ? [{
+              label: "Image from computer…",
+              onSelect: () => { void chooseFromComputer(); },
+            }] : []),
+          ]}
+        />
+      ) : null}
+    </Presence>
     <Presence>{imageDialog ? <ProjectImagePicker input={imageDialog.input} projectName={imageDialog.projectName} onClose={() => setImageDialog(null)} onSelect={(path) => {
       const selection = imageDialog;
       setImageDialog(null);

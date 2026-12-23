@@ -17,13 +17,14 @@ test.afterAll(async () => {
 
 const list = () => service.api<Profile[]>("GET", "/api/browser-profiles");
 
-test("create, rename, clear and delete a browser profile from Settings › Browser", async ({ page }) => {
+test("create, rename, clear and delete a browser profile from Plugins › Browser (with #/settings/browser redirect)", async ({ page }) => {
   const writes: string[] = [];
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
     if (request.method() !== "GET" && path.startsWith("/api/browser-profiles")) writes.push(`${request.method()} ${path.replace(/[0-9a-f-]{8,}/g, ":id")}`);
   });
   await page.goto(`${service.page}#/settings/browser`);
+  await expect(page).toHaveURL(/#\/plugins\/browser$/);
   await expect(page.getByText("No profiles yet")).toBeVisible();
 
   // Create: the service's own sentence for a bad name, then a good one.

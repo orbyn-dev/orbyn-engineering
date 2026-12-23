@@ -134,8 +134,6 @@ export function ThreadsSection() {
           description: "When its pull request merges" },
         { key: "auto_settle_keep_pull_requests", title: settingsLabel("threads-keep-pull-requests"),
           description: "Never settle a thread whose pull request is still open" },
-        { key: "enable_agent_browser_access", title: settingsLabel("threads-agent-browser-access"),
-          description: "Agents can open pages and click in the Browser panel" },
         { key: "continue_threads_after_update", title: settingsLabel("threads-continue-after-update"),
           description: "Resume threads the update interrupted" },
         { key: "project_title_instructions", title: settingsLabel("threads-title-instructions"),

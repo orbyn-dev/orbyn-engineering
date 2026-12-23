@@ -135,44 +135,13 @@ it("turns whitespace-only changes out of the diff from Settings, the same switch
   useUi.getState().setPrefs({ diffIgnoreWhitespace: false });
 });
 
-it("shows Font smoothing on a Mac client", async () => {
+it("leaves removed Appearance bloat out of AppearanceSection", () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   render(<AppearanceSection />);
-  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
-  expect(screen.getByRole("switch", { name: "Font smoothing" })).toBeInTheDocument();
-});
-
-it("leaves Font smoothing out on a Windows client", async () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-  render(<AppearanceSection />);
-  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
   expect(screen.queryByRole("switch", { name: "Font smoothing" })).toBeNull();
-});
-
-it("shows Font smoothing through a Mac user agent when navigator.platform is empty", async () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("");
-  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X)");
-  render(<AppearanceSection />);
-  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
-  expect(screen.getByRole("switch", { name: "Font smoothing" })).toBeInTheDocument();
-});
-
-it("leaves Font smoothing out for an iPhone user agent that says like Mac OS X", async () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("");
-  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)");
-  render(<AppearanceSection />);
-  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
-  expect(screen.queryByRole("switch", { name: "Font smoothing" })).toBeNull();
-});
-
-it("changes sidebar visibility without resetting a migrated width, reading column or ordering", async () => {
-  useUi.setState({ workspaceLayout: "reading", sidebarCollapsed: true, sidebarWidth: 267, sidebarWidthCustom: true,
-    threadSort: "created_at", chatWidth: "wide", multilineRows: true });
-  render(<AppearanceSection />);
-  await userEvent.click(screen.getByRole("switch", { name: "Show sidebar" }));
-  expect(useUi.getState()).toMatchObject({ sidebarCollapsed: false, sidebarWidth: 267, sidebarWidthCustom: true,
-    threadSort: "created_at", chatWidth: "wide", multilineRows: true });
-  expect(screen.getAllByText("Any installed font name")).toHaveLength(2);
+  expect(screen.queryByRole("switch", { name: "Show sidebar" })).toBeNull();
+  expect(screen.queryByRole("radiogroup", { name: "Effort display" })).toBeNull();
+  expect(screen.queryByRole("radiogroup", { name: "Environment identification" })).toBeNull();
 });
 
 it("labels every action and context in words, keeps the ids in a tooltip, copies an id from the row menu, and searches both", async () => {

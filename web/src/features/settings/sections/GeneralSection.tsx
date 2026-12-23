@@ -6,8 +6,7 @@ import { api } from "../api";
 import { useAsync } from "../../../lib/useAsync";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import { useUi } from "../../../product/state/ui";
-import { routeHref } from "../../../product/state/route";
-import { Button, LinkButton } from "../../../ui/controls";
+import { Button } from "../../../ui/controls";
 import { Segmented } from "../../../ui/Segmented";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { BaseDirectoryDialog } from "../projects/BaseDirectoryDialog";
@@ -237,11 +236,6 @@ export function GeneralSection() {
         ] }]} />
         <DesktopApp />
         <QuickLauncherSettingsSection />
-        <SettingGroup>
-          <SettingRow title="Snap Shot" description="Instant screen & window capture. Configured in Plugins.">
-            <LinkButton href={routeHref({ name: "plugins", plugin: "snap_shot" })}>Configure in Plugins</LinkButton>
-          </SettingRow>
-        </SettingGroup>
       </AdvancedGroup>
     </>
   );

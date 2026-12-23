@@ -307,6 +307,9 @@ mod crew_tool_groups_tests;
 #[path = "crew/crew_worker_provider_tests.rs"]
 mod crew_worker_provider_tests;
 #[cfg(test)]
+#[path = "crew_ops/workflows/changes_tests.rs"]
+mod crew_workflow_changes_tests;
+#[cfg(test)]
 #[path = "crew_ops/workflows/tests.rs"]
 mod crew_workflows_tests;
 #[cfg(test)]

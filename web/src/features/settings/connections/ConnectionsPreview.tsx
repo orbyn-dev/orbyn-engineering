@@ -3,7 +3,7 @@ import type { EngineCapabilities } from "../../../generated/EngineCapabilities";
 import { routeHref } from "../../../product/state/route";
 import { Button } from "../../../ui/controls";
 import type { HostRow } from "../../enginehost";
-import { ConnectionsView, StatusPill, type ConnectionPillState } from "./ConnectionsSection";
+import { ConnectionStatusView, StatusPill, type ConnectionPillState } from "../maintenance/ConnectionStatusBlock";
 import type { ConnectionPreviewFrame } from "./previewNames";
 import "./connections.css";
 import "./preview.css";
@@ -245,7 +245,7 @@ export default function ConnectionsPreview({ frame }: { frame: ConnectionPreview
         {frame === "conn-compare" ? (
           <ConnectionsComparePreview />
         ) : (
-          <ConnectionsView
+          <ConnectionStatusView
             key={frame}
             offline={false}
             serviceDown={false}

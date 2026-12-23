@@ -31,11 +31,11 @@ describe("the Account category in Settings", () => {
     expect(await screen.findByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("opens Account and Usage from their group while the gate is on", async () => {
+  it("opens Account from its group while the gate is on without outbound eject links or Labs", async () => {
     mock.reset("account");
     render(<SettingsPage section={null} onClose={() => undefined} />);
     await waitFor(() => expect(screen.getByRole("link", { name: "Account" })).toHaveAttribute("href", "#/settings/account"));
     const group = screen.getByRole("group", { name: "Account & usage" });
-    expect(within(group).getAllByRole("link").map((link) => link.textContent)).toEqual(["Account", "Maintenance", "Labs", "Usage"]);
+    expect(within(group).getAllByRole("link").map((link) => link.textContent)).toEqual(["Account", "Maintenance"]);
   });
 });

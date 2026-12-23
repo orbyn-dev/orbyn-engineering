@@ -89,7 +89,7 @@ const Row = memo(function Row({ row, threadId, initialSeq }: { row: ActivityRow;
                     <Button small tone="quiet" onClick={() => navigate(skillRoute)}>Open in Skills</Button>
                   ) : null}
                   {showToolsSettings ? (
-                    <Button small tone="quiet" onClick={() => navigate({ name: "settings", section: "tools" })}>Tools &amp; connectors</Button>
+                    <Button small tone="quiet" onClick={() => navigate({ name: "plugins", plugin: "mcp" })}>Tools &amp; connectors</Button>
                   ) : null}
                   <Button small tone="quiet" onClick={() => {
                     setOpen(false);

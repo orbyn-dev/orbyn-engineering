@@ -269,6 +269,20 @@ function ArchiveRoute() {
   );
 }
 
+function TasksRoute({ route }: { route: Extract<PageRoute, { name: "tasks" }> }) {
+  useEffect(() => {
+    if (/^#\/settings\/tasks(?:\/|\?|$)/.test(window.location.hash)) redirect(route);
+  }, [route]);
+  return <ScheduledTasksPage />;
+}
+
+function PluginsRoute({ route }: { route: Extract<PageRoute, { name: "plugins" }> }) {
+  useEffect(() => {
+    if (/^#\/settings\/(?:tools|labs|browser)(?:\/|\?|$)/.test(window.location.hash)) redirect(route);
+  }, [route]);
+  return <PluginsPage plugin={route.plugin} />;
+}
+
 function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name: "thread" }>; needsProject: boolean }) {
   switch (route.name) {
     case "archive":
@@ -286,7 +300,7 @@ function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name:
     case "skills":
       return <SkillsPage skill={route.skill} />;
     case "tasks":
-      return <ScheduledTasksPage />;
+      return <TasksRoute route={route} />;
     case "memory":
       return <MemoryPage />;
     case "gate":
@@ -294,7 +308,7 @@ function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name:
     case "inspect":
       return <InspectArtifactPage />;
     case "plugins":
-      return <PluginsPage plugin={route.plugin} />;
+      return <PluginsRoute route={route} />;
     case "security-review":
       return <SecurityReviewPage />;
     case "crew":

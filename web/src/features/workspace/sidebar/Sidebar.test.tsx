@@ -423,13 +423,13 @@ it("keeps the collapsed rail to recent visible non-side threads with their bot f
   for (const name of ["Side chat", "Hidden project chat", "Planner work", /^Inbox/] as const) expect(within(rail).queryByRole("link", { name })).toBeNull();
   expect(rail.querySelector(".fv-nav-count")).toBeNull();
   expect(rail.textContent).not.toMatch(/\d/);
-  for (const [name, title, role, style, state] of [
-    ["Remember notifications", "Builder · Building", "builder", "peek_a_boo", "working"],
-    ["Fix login", "QA · Done", "qa", "pixel", "idle"],
+  for (const [name, role, state] of [
+    ["Remember notifications", "chief_of_staff", "working"],
+    ["Fix login", "chief_of_staff", "idle"],
   ] as const) {
     const link = within(rail).getByRole("link", { name });
-    expect(link).toHaveAttribute("title", title);
-    for (const [attr, value] of [["data-role", role], ["data-face-style", style], ["data-state", state]] as const) {
+    expect(link).toHaveAttribute("title", name);
+    for (const [attr, value] of [["data-role", role], ["data-state", state]] as const) {
       expect(link.querySelector(".bf-root")).toHaveAttribute(attr, value);
     }
   }
@@ -453,11 +453,11 @@ it("draws teammate-first rows and labels the flat conversation list Teammates", 
   await flushMicrotasks();
   const link = screen.getByRole("link", { name: /Keep explicit notification choices/ });
   expect(link).toHaveClass("teammate-row");
-  expect(link.querySelector(".thread-row-name")).toHaveTextContent("Builder");
+  expect(link.querySelector(".thread-row-name")).toHaveTextContent("Chief of Staff");
   expect(link.querySelector(".thread-row-title")).toHaveTextContent("Keep explicit notification choices");
   expect(link.querySelector(".row-rest time")).not.toBeNull();
   const face = link.querySelector(".sb-bot-face .bf-root");
-  expect(face).toHaveAttribute("data-role", "builder");
+  expect(face).toHaveAttribute("data-role", "chief_of_staff");
   expect(face).toHaveAttribute("data-state", "working");
   expect(face).toHaveAttribute("data-size", "28");
 

@@ -1,5 +1,4 @@
 import { PreferenceGroups } from "../rows/PreferenceRows";
-import { settingsLabel } from "../settingsSearch";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { useUi } from "../../../product/state/ui";
 import { ToggleSwitch } from "../../../ui/native";
@@ -8,13 +7,13 @@ import { ToggleSwitch } from "../../../ui/native";
 export function ScheduledTaskDefaults() {
   const notify = useUi((state) => state.taskRunNotifications);
   const setPrefs = useUi((state) => state.setPrefs);
-  const title = settingsLabel("tasks-notify-runs");
+  const title = "Notify when a run finishes or fails";
   return (
     <>
       <PreferenceGroups groups={[{ title: "", rows: [{
         key: "task_skip_near_limit",
-        title: settingsLabel("tasks-skip-near-limit"),
-        description: "Waits when Codex’s usage window reaches 90%+. Applies to scheduled and follow-up runs.",
+        title: "Skip a run when a limit is near",
+        description: "Waits when a provider’s usage window reaches 90%+. Applies to scheduled and follow-up runs.",
       }] }]} />
       <SettingGroup>
         <SettingRow title={title}>

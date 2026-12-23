@@ -1,5 +1,5 @@
 import { TriangleAlert } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiFailure, api, listProjectThreads, queryProjectScopes } from "../api";
 import type { LibraryStatus } from "../../../api/types";
 import type { ProjectScopeCatalog } from "../../../generated/ProjectScopeCatalog";
@@ -19,9 +19,10 @@ import { Button } from "../../../ui/controls";
 import { StatusPill } from "../../../ui/native";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Loading } from "../../../product/ui/states";
+import { BaseDirectoryDialog } from "./BaseDirectoryDialog";
 import { ProjectIconSetting } from "./ProjectIconSetting";
 import { FallbackModel, ProjectModelDefaults } from "./ProjectModelDefaults";
-import { RepositoriesSection } from "../../repos";
+import { RepositoriesSection, useRepos } from "../../repos";
 
 const short = (revision: string | null) => revision?.slice(0, 8) ?? "Unknown";
 const UP_TO_DATE_REASON = "The library is up to date.";
@@ -451,6 +452,46 @@ export function ProjectRemoval({ query, group, members, disabled, reload, clearS
   </>;
 }
 
+const normPath = (value: string) => value.replace(/[\\/]+$/, "");
+
+/** A text field with the folder browser beside it, for All projects › Base directory. */
+function BaseDirectoryControl({ value, save, disabled }: { value: unknown; save(next: unknown): void; disabled: boolean }) {
+  const stored = typeof value === "string" ? value : "";
+  const [choosing, setChoosing] = useState(false);
+  const [draft, setDraft] = useState(stored);
+  useEffect(() => { setDraft(stored); }, [stored]);
+  return (
+    <>
+      <input aria-label="Base directory" value={draft} disabled={disabled} spellCheck={false}
+        onChange={(event) => setDraft(event.target.value)} onBlur={() => { if (draft !== stored) save(draft); }} />
+      <Button small disabled={disabled} onClick={() => setChoosing(true)}>Choose…</Button>
+      {choosing ? (
+        <BaseDirectoryDialog onClose={() => setChoosing(false)} onChoose={(path) => { setDraft(path); save(path); setChoosing(false); }} />
+      ) : null}
+    </>
+  );
+}
+
+/** Hides the read-only Checkouts row when Repositories directly below shows the exact same single folder. */
+function ProjectCheckoutsRow({ group, primaryProjectId }: { group: ProjectScopeGroup; primaryProjectId: string }) {
+  const { view, settled } = useRepos(primaryProjectId);
+  const project = useWorkspace((state) => state.projects.data?.find((entry) => entry.id === primaryProjectId) ?? null);
+  const onlyMember = group.members.length === 1 ? group.members[0] : null;
+  if (onlyMember?.path) {
+    const memberPath = normPath(onlyMember.path);
+    const sameSingleRepo = view !== null && view.repositories.length === 1 && normPath(view.repositories[0]!.path) === memberPath;
+    const sameOwnFolder = view === null && settled && project?.trusted === true && !project.is_git && normPath(project.path) === memberPath;
+    if (sameSingleRepo || sameOwnFolder) return null;
+  }
+  return (
+    <SettingRow title="Checkouts" description="Folders for this project">
+      <div className="set-checkouts">
+        {group.members.map((member) => <span key={member.physical_key} className="mono" title={member.path ?? undefined}>{member.path ?? member.name}</span>)}
+      </div>
+    </SettingRow>
+  );
+}
+
 /** Retain a read only within this mounted selection, with all writes disabled on read failure. */
 function ProjectSelection() {
   const scope = useSettingsScope();
@@ -498,15 +539,17 @@ function ProjectSelection() {
             })}
           </SettingGroup>
         ) : null}
+        <PreferenceGroups groups={[{ title: "", rows: [{
+          key: "add_project_base_directory",
+          title: "Base directory",
+          description: "Default folder where new projects are created.",
+          render: (value, save, control) => <BaseDirectoryControl value={value} save={save} disabled={control.disabled || blocked} />,
+        }] }]} />
         <ProjectModelDefaults query={scope.query} disabled={blocked} />
         <FallbackModel disabled={blocked} /></> : <>
         <ProjectName query={scope.query} catalog={catalog} group={group} members={members} disabled={blocked} reload={scope.reload}
           before={<ProjectIconSetting query={scope.query} catalog={catalog} members={members} projectName={group.label} disabled={blocked} loading={scope.loading} reload={scope.reload} />}>
-          <SettingRow title="Checkouts" description="Folders for this project">
-            <div className="set-checkouts">
-              {group.members.map((member) => <span key={member.physical_key} className="mono" title={member.path ?? undefined}>{member.path ?? member.name}</span>)}
-            </div>
-          </SettingRow>
+          {members[0] ? <ProjectCheckoutsRow group={group} primaryProjectId={members[0].project_id} /> : null}
         </ProjectName>
         {members[0] ? <RepositoriesSection projectId={members[0].project_id} projectName={group.label} disabled={blocked} /> : null}
         <fieldset className="preference-control" disabled={blocked}>

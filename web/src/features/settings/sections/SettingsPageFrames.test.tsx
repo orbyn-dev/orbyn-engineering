@@ -44,19 +44,23 @@ it("s-general: Startup, notifications and quitting show New threads start in, th
   expect(screen.queryByText("Send anonymous crash reports")).toBeNull();
 });
 
-it("s-appearance: Theme, Layout and the two font fields read as the design draws them, and Accent colour stays hidden", async () => {
+it("s-appearance: Theme, Readability and the two font fields read cleanly, and Accent colour stays hidden", async () => {
   useUi.setState({ theme: "system", workspaceLayout: "console" });
   render(<AppearanceSection />);
   const theme = screen.getByRole("radiogroup", { name: "Theme" });
-  for (const name of ["Light", "Dark", "Dim"]) expect(within(theme).getByRole("radio", { name })).toBeVisible();
-  expect(screen.getByRole("switch", { name: "Match system appearance" })).toBeChecked();
+  for (const name of ["System", "Light", "Dark"]) expect(within(theme).getByRole("radio", { name })).toBeVisible();
+  expect(within(theme).getByRole("radio", { name: "System" })).toBeChecked();
+  expect(screen.queryByRole("switch", { name: "Match system appearance" })).toBeNull();
 
   expect(screen.queryByRole("radiogroup", { name: "Layout" })).toBeNull();
-  expect(screen.getByRole("switch", { name: "Show sidebar" })).toBeVisible();
+  expect(screen.queryByRole("switch", { name: "Show sidebar" })).toBeNull();
+  expect(screen.getByRole("radiogroup", { name: "Interface scale" })).toBeVisible();
+  expect(screen.getByRole("radiogroup", { name: "Contrast" })).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Reduce motion" })).toBeVisible();
   expect(screen.getByRole("switch", { name: "Wrap long chat titles" })).toBeVisible();
 
   const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: /^More appearance/ }));
+  await user.click(screen.getByRole("button", { name: /^Fonts & code size/ }));
   expect(screen.getByText("Interface font")).toBeVisible();
   expect(screen.getByText("Code font")).toBeVisible();
   expect(screen.getAllByText("Any installed font name")).toHaveLength(2);
@@ -95,8 +99,8 @@ it("s-chat: Chat width, Send shortcut, While a turn runs, Show answers and Defau
   await user.click(answers);
   await waitFor(() => expect(screen.getByRole("button", { name: "Default access mode" })).toHaveTextContent("Full access"));
 
-  // Secondary chat controls stay tucked inside More chat & links until expanded.
+  // Secondary chat controls stay tucked inside More chat until expanded.
   expect(screen.queryByRole("switch", { name: "Render maths" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "More chat & links" }));
+  await user.click(screen.getByRole("button", { name: "More chat" }));
   expect(screen.getByRole("switch", { name: "Render maths" })).toBeVisible();
 });

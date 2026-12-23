@@ -8,8 +8,7 @@ import { Button } from "../../../ui/controls";
 import { useSignedInAccount } from "../../account";
 import { listLine, useEngineHosts, type HostRow } from "../../enginehost";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
-import { settingsLabel } from "../settingsSearch";
-import "./connections.css";
+import "../connections/connections.css";
 
 export type ConnectionPillState = "connected" | "disconnected" | "unavailable";
 
@@ -106,7 +105,7 @@ export function StatusPill({ status }: { status: ConnectionPillState }) {
   );
 }
 
-export interface ConnectionsViewProps {
+export interface ConnectionStatusViewProps {
   offline: boolean;
   serviceDown: boolean;
   restarting: boolean;
@@ -117,8 +116,8 @@ export interface ConnectionsViewProps {
   onCheckConnection(): void;
 }
 
-/** Pure read-only Connections view; rendered by both the live Settings section and dev-only previews. */
-export function ConnectionsView({
+/** Pure read-only connection status block; rendered inside Maintenance Diagnostics and dev-only previews. */
+export function ConnectionStatusView({
   offline,
   serviceDown,
   restarting,
@@ -127,7 +126,7 @@ export function ConnectionsView({
   engines,
   accountSync = null,
   onCheckConnection,
-}: ConnectionsViewProps) {
+}: ConnectionStatusViewProps) {
   const detailsRef = useRef<HTMLDetailsElement | null>(null);
   useEffect(() => {
     const el = detailsRef.current;
@@ -147,22 +146,22 @@ export function ConnectionsView({
 
   return (
     <div className="conn-view">
-      <div className="conn-bar" id="connections-view" tabIndex={-1}>
+      <div className="conn-bar">
         <p className="conn-lead">
           Read-only local connection status. Credentials stay hidden. Manage{" "}
           <a className="conn-lead-link" href={routeHref({ name: "plugins", plugin: "mcp" })}>MCP &amp; Connectors in Plugins</a>.
         </p>
       </div>
 
-      <SettingGroup title="Device & service">
+      <SettingGroup title="Connections">
         <SettingRow
-          title={settingsLabel("connections-device-network")}
+          title="Device network"
           description={offline ? "Offline — messages queue and send when you’re back" : "Online — this device can reach the network."}
         >
           <StatusPill status={offline ? "disconnected" : "connected"} />
         </SettingRow>
         <SettingRow
-          title={settingsLabel("connections-orbyn-service")}
+          title="Orbyn service"
           description={serviceDescription}
         >
           <span className="conn-service-actions">
@@ -179,8 +178,8 @@ export function ConnectionsView({
 
       <details ref={detailsRef} className="conn-disclosure">
         <summary>Provider &amp; host details</summary>
-        <section className="setting-group" aria-labelledby="connections-engine-hosts">
-          <h2 id="connections-engine-hosts" tabIndex={-1}>{settingsLabel("connections-engine-hosts")}</h2>
+        <section className="setting-group" aria-labelledby="maintenance-engine-hosts">
+          <h3 id="maintenance-engine-hosts" tabIndex={-1}>Engine hosts</h3>
           {hosts === null ? (
             <p className="conn-empty">No engine hosts reported by this service.</p>
           ) : hosts.length === 0 ? (
@@ -206,8 +205,8 @@ export function ConnectionsView({
           )}
         </section>
 
-        <section className="setting-group" aria-labelledby="connections-installed-providers">
-          <h2 id="connections-installed-providers" tabIndex={-1}>{settingsLabel("connections-installed-providers")}</h2>
+        <section className="setting-group" aria-labelledby="maintenance-installed-providers">
+          <h3 id="maintenance-installed-providers" tabIndex={-1}>Installed providers</h3>
           {engines === null ? (
             <p className="conn-empty">Loading installed providers…</p>
           ) : engines.length === 0 ? (
@@ -237,8 +236,8 @@ export function ConnectionsView({
   );
 }
 
-/** Settings › Connections: read-only view backed by live connection, engine-host, provider, and account sync state. */
-export function ConnectionsSection() {
+/** Live read-only connection, engine-host, provider, and account sync status block inside Maintenance › Diagnostics & processes. */
+export function ConnectionStatusBlock() {
   const offline = useConnection((state) => state.offline) || (typeof navigator !== "undefined" && navigator.onLine === false);
   const serviceDown = useConnection((state) => state.serviceDown);
   const restarting = useConnection((state) => state.restarting);
@@ -248,7 +247,7 @@ export function ConnectionsSection() {
   const signedIn = useSignedInAccount();
 
   return (
-    <ConnectionsView
+    <ConnectionStatusView
       offline={offline}
       serviceDown={serviceDown}
       restarting={restarting}
