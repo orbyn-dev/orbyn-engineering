@@ -4,8 +4,25 @@
   grid-template-columns: calc(var(--sidebar-w) + var(--studio-dock-w, 60px)) minmax(0, 1fr);
 }
 .sidebar[data-project-dock="rail"] { flex-direction: row; padding: 0; }
-.sidebar-studio-body { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.sidebar-studio-body {
+  container: studio-body / inline-size;
+  display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0;
+}
 .sidebar[data-project-dock="rail"] > .sidebar-studio-body { padding: 46px 10px 10px; }
+
+/* Windows wide/xwide uses its own 44px top titlebar row, so avoid double top padding. */
+:root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) .sidebar[data-project-dock="rail"] > .studio-dock,
+:root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) .sidebar[data-project-dock="rail"] > .sidebar-studio-body {
+  padding-top: 4px;
+}
+:root[data-window-frame="windows"] .shell[data-nav="shown"]:is([data-layout="wide"], [data-layout="xwide"]):has(> .sidebar[data-project-dock="rail"]) > .titlebar {
+  background: linear-gradient(
+    to right,
+    var(--color-sidebar) 0 calc(var(--sidebar-w) + var(--studio-dock-w, 60px)),
+    var(--color-border) calc(var(--sidebar-w) + var(--studio-dock-w, 60px)) calc(var(--sidebar-w) + var(--studio-dock-w, 60px) + 1px),
+    var(--color-background) calc(var(--sidebar-w) + var(--studio-dock-w, 60px) + 1px)
+  );
+}
 
 /* Plane 1: Far-left 60px Multi-Project Dock */
 .studio-dock {
@@ -19,7 +36,7 @@
 .studio-dock-brand, .studio-proj-tile, .studio-dock-add {
   position: relative; width: 38px; height: 38px; min-width: 38px; min-height: 38px;
   padding: 0; border-radius: var(--radius-11); display: grid; place-items: center;
-  cursor: pointer; flex: none;
+  cursor: pointer; flex: none; text-decoration: none;
 }
 .studio-dock-brand {
   background: var(--color-primary); color: var(--color-onAccent);
@@ -28,7 +45,7 @@
 }
 .studio-dock-brand:hover { opacity: 0.9; }
 .studio-dock-brand[aria-pressed="true"]::before,
-.studio-proj-tile[aria-selected="true"]::before {
+.studio-proj-tile[aria-current="page"]::before {
   content: ""; position: absolute; left: -11px; top: 9px; bottom: 9px;
   width: 3px; border-radius: 0 3px 3px 0; background: var(--color-primary);
 }
@@ -45,7 +62,7 @@
   transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
 }
 .studio-proj-tile:hover { background: var(--color-selected); color: var(--color-text); }
-.studio-proj-tile[aria-selected="true"] {
+.studio-proj-tile[aria-current="page"] {
   background: var(--color-surface); color: var(--color-text);
   border-color: var(--color-borderStrong); box-shadow: var(--shadow-composer);
 }
@@ -58,14 +75,19 @@
   border-radius: 50%; background: var(--color-greenSolid); border: 2px solid var(--color-sidebar);
 }
 .studio-proj-live.is-secondary { right: auto; left: -3px; }
+/* High-contrast AA warning badge (>= 5.3:1 Light, >= 7.1:1 Dark/Dim) */
 .studio-proj-badge {
-  position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px;
-  border-radius: var(--radius-pill); background: var(--color-warn); color: var(--color-onAccent);
+  position: absolute; top: -5px; right: -5px; min-width: 17px; height: 17px; padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-warn) 14%, var(--color-surface));
+  color: var(--color-warnText);
+  border: 1px solid var(--color-warnBorder);
+  box-shadow: 0 0 0 1.5px var(--color-sidebar);
   font-size: 10px; font-weight: 700; line-height: 1; display: grid; place-items: center;
-  border: 2px solid var(--color-sidebar); font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums;
 }
 .studio-proj-badge.is-bad, .studio-dpill-badge.is-bad {
-  background: var(--color-dangerFill); color: var(--color-onDangerFill);
+  background: var(--color-dangerFill); color: var(--color-onDangerFill); border-color: transparent;
 }
 .studio-dock-add {
   border: 1px dashed var(--color-borderStrong); background: transparent; color: var(--color-muted);
@@ -84,34 +106,40 @@
 }
 
 .studio-dock :is(button, a):focus-visible,
-.studio-dock-strip :is(button, a):focus-visible,
+.studio-dock-strip-wrap :is(button, a):focus-visible,
 .studio-crew-box a:focus-visible,
 .studio-cross-alert:focus-visible,
 .studio-connections-pill:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
 /* Narrow / Phone Drawer Horizontal Project Switcher Strip */
+.studio-dock-strip-wrap {
+  display: flex; align-items: center; gap: 6px;
+  padding: 2px 0 6px; margin-bottom: 4px; border-bottom: 1px solid var(--color-border); flex: none; min-width: 0;
+}
 .studio-dock-strip {
-  display: flex; align-items: center; gap: 5px; overflow-x: auto; scrollbar-width: none;
-  padding: 2px 0 6px; margin-bottom: 4px; border-bottom: 1px solid var(--color-border); flex: none;
+  display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0;
+  overflow-x: auto; scrollbar-width: none; padding-right: 12px;
+  mask-image: linear-gradient(to right, currentColor calc(100% - 14px), transparent);
 }
 .studio-dock-strip-list { display: inline-flex; align-items: center; gap: 5px; flex: none; }
 .studio-dpill {
   display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 9px;
   border-radius: var(--radius-pill); background: var(--color-sunken); border: 1px solid var(--color-border);
   font-size: 11.5px; font-weight: 500; color: var(--color-textSoft); white-space: nowrap;
-  cursor: pointer; flex: none;
+  cursor: pointer; flex: none; text-decoration: none;
   transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
 }
 .studio-dpill:hover { background: var(--color-hover); color: var(--color-text); }
-.studio-dpill[aria-pressed="true"], .studio-dpill[aria-selected="true"] {
+.studio-dpill[aria-pressed="true"], .studio-dpill[aria-current="page"] {
   background: var(--color-surface); border-color: var(--color-borderStrong); color: var(--color-text); font-weight: 600;
 }
 .studio-dpill-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--tint); flex: none; }
 .studio-dpill-live { width: 6px; height: 6px; border-radius: 50%; background: var(--color-greenSolid); flex: none; }
 .studio-dpill-badge {
-  min-width: 15px; height: 15px; padding: 0 4px; border-radius: var(--radius-pill);
-  background: var(--color-warn); color: var(--color-onAccent); font-size: 10px; font-weight: 700;
-  display: inline-grid; place-items: center; font-variant-numeric: tabular-nums;
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-warn) 14%, var(--color-surface));
+  color: var(--color-warnText); border: 1px solid var(--color-warnBorder);
+  font-size: 10px; font-weight: 700; display: inline-grid; place-items: center; font-variant-numeric: tabular-nums;
 }
 .studio-dpill-add {
   display: inline-grid; place-items: center; min-width: 28px; min-height: 28px; padding: 0;
@@ -123,11 +151,17 @@
 /* Compact Horizontal Project Crew Strip */
 .studio-crew-box {
   background: var(--color-surface); border: 1px solid var(--color-border);
-  border-radius: var(--radius-13); padding: 8px 9px; margin: 4px 0 2px; flex: none;
+  border-radius: var(--radius-13); padding: 8px 9px; margin: 4px 0 2px; flex: none; min-width: 0;
 }
-.studio-crew-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
-.studio-crew-label { font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--color-muted); }
-.studio-crew-status { font-size: 11px; color: var(--color-green); font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
+.studio-crew-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; min-width: 0; }
+.studio-crew-label {
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase;
+  color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+.studio-crew-status {
+  font-size: 11px; color: var(--color-green); font-weight: 600;
+  display: inline-flex; align-items: center; gap: 5px; flex: none; white-space: nowrap;
+}
 .studio-crew-status.is-idle { color: var(--color-muted); font-weight: 500; }
 .studio-live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--color-greenSolid); flex: none; }
 .studio-crew-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
@@ -159,13 +193,19 @@
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
+/* Narrow 180px sidebar width protection: wrap crew to 2x2 cleanly with compact rings */
+@container studio-body (max-width: 196px) {
+  .studio-crew-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .studio-crew-avatar-wrap { width: 30px; height: 30px; }
+}
+
 /* Cross-Project Amber Attention Nudge */
 .studio-cross-alert {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   min-height: 32px; padding: 6px 10px; margin: 6px 0 4px; border-radius: var(--radius-10);
   background: var(--color-warnSoft); border: 1px solid var(--color-warnBorder);
   font-size: 11.5px; color: var(--color-warnText); font-weight: 600; text-decoration: none;
-  flex: none; transition: background-color var(--m-fast) var(--m-io);
+  flex: none; min-width: 0; transition: background-color var(--m-fast) var(--m-io);
 }
 .studio-cross-alert:hover { background: color-mix(in srgb, var(--color-warn) 14%, var(--color-surface)); }
 .studio-cross-alert-copy { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
@@ -173,23 +213,22 @@
 .studio-cross-alert-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .studio-cross-jump { font-size: 11px; font-weight: 700; white-space: nowrap; flex: none; }
 
-/* Connections Footer Pill inside .sidebar-foot */
+/* Honest Connections Footer Pill inside .sidebar-foot */
 .studio-connections-pill {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   min-height: 32px; padding: 5px 10px; margin-bottom: 4px; border-radius: var(--radius-pill);
   background: var(--color-surface); border: 1px solid var(--color-borderStrong);
-  text-decoration: none; color: var(--color-text); flex: none;
+  text-decoration: none; color: var(--color-text); flex: none; min-width: 0;
   transition: background-color var(--m-fast) var(--m-io);
 }
 .studio-connections-pill:hover, .studio-connections-pill[aria-current="page"] { background: var(--color-selected); }
-.studio-connections-left { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--color-text); min-width: 0; }
-.studio-tool-icons { display: inline-flex; align-items: center; gap: 4px; flex: none; }
-.studio-tool-pill {
-  min-width: 19px; height: 18px; padding: 0 3px; border-radius: var(--radius-5);
-  background: var(--color-sunken); border: 1px solid var(--color-border);
-  display: grid; place-items: center; font-size: 10px; font-weight: 700;
-  color: var(--color-muted); font-family: var(--font-mono);
+.studio-connections-left {
+  display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600;
+  color: var(--color-text); min-width: 0; overflow: hidden;
 }
+.studio-connections-left > svg { flex: none; color: var(--color-muted); }
+.studio-connections-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-connections-chev { flex: none; color: var(--color-muted); }
 
 /* Clustered Mini-Avatar Indicator on Active Team Threads */
 .studio-thread-crew { order: 3; display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; min-width: 0; }

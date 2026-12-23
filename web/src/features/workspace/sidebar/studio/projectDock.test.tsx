@@ -11,6 +11,7 @@ import { installMockFetch, setViewportWidth } from "../../../../test-support";
 import { useCrewProfiles } from "../../../crew";
 import { Sidebar } from "../Sidebar";
 import { setThreadBotsAdapter } from "../threadBots";
+import { projectTileIdentity, summarizeThreadCrewCluster } from "./projectDockModel";
 
 const flushMicrotasks = () =>
   act(async () => {
@@ -132,6 +133,7 @@ function seedStudioWorkspace() {
 beforeEach(() => {
   installMockFetch();
   document.elementFromPoint = () => null;
+  window.location.hash = "#/threads/t-atlas-1";
   setViewportWidth(1280);
   useUi.setState({
     workspaceLayout: "console",
@@ -155,33 +157,47 @@ afterEach(() => {
 });
 
 describe("Phase 2 Multi-Project Dock, Project Crew strip, cross-project nudge, and Connections pill", () => {
-  it("renders Multi-Project Dock with monograms, live dot, approval count badge, failed badge, and 1-click project filtering", async () => {
+  it("uses first 2 letters for single-word project monograms and initials for multi-word names", () => {
+    expect(projectTileIdentity(project("1", "Atlas")).monogram).toBe("AT");
+    expect(projectTileIdentity(project("2", "Prophet")).monogram).toBe("PR");
+    expect(projectTileIdentity(project("3", "Orbit")).monogram).toBe("OR");
+    expect(projectTileIdentity(project("4", "Harbor")).monogram).toBe("HA");
+    expect(projectTileIdentity(project("5", "orbyn-engineering")).monogram).toBe("OE");
+    expect(projectTileIdentity(project("6", "marketing site")).monogram).toBe("MS");
+  });
+
+  it("renders semantic nav Multi-Project Dock with monograms, live dot, approval/failed badges, and 1-click project filtering", async () => {
     const { container } = render(<Sidebar route={{ name: "thread", id: "t-atlas-1" }} />);
     await flushMicrotasks();
 
-    const dock = container.querySelector<HTMLElement>('[data-studio-plane="dock"]')!;
-    expect(dock).not.toBeNull();
+    const dock = screen.getByRole("navigation", { name: "Projects" });
+    expect(dock).toHaveAttribute("data-studio-plane", "dock");
+    expect(dock.querySelector('[role="tablist"]')).toBeNull();
+    expect(within(dock).getByRole("group", { name: "Project workspaces" })).toBeInTheDocument();
+
     const inboxBtn = within(dock).getByRole("button", { name: "All projects and Inbox" });
     expect(inboxBtn).toHaveAttribute("aria-pressed", "true");
 
-    const atlasTab = within(dock).getByRole("tab", { name: "Atlas, active run" });
-    expect(atlasTab).toHaveAttribute("aria-selected", "false");
-    expect(atlasTab.querySelector('[data-project-live="true"]')).toHaveAttribute("aria-hidden", "true");
+    const atlasLink = within(dock).getByRole("link", { name: "Atlas, active run" });
+    expect(atlasLink).toHaveTextContent("AT");
+    expect(atlasLink).not.toHaveAttribute("aria-current");
+    expect(atlasLink.querySelector('[data-project-live="true"]')).toHaveAttribute("aria-hidden", "true");
 
-    const prophetTab = within(dock).getByRole("tab", { name: "Prophet, 1 approval waiting" });
-    const prophetBadge = prophetTab.querySelector('[data-project-badge="1"]');
+    const prophetLink = within(dock).getByRole("link", { name: "Prophet, 1 approval waiting" });
+    expect(prophetLink).toHaveTextContent("PR");
+    const prophetBadge = prophetLink.querySelector('[data-project-badge="1"]');
     expect(prophetBadge).not.toBeNull();
     expect(prophetBadge).toHaveAttribute("aria-hidden", "true");
 
-    const harborTab = within(dock).getByRole("tab", { name: "Harbor, 1 failed check" });
-    const harborBadge = harborTab.querySelector('[data-project-badge="!"]');
+    const harborLink = within(dock).getByRole("link", { name: "Harbor, 1 failed check" });
+    const harborBadge = harborLink.querySelector('[data-project-badge="!"]');
     expect(harborBadge).not.toBeNull();
     expect(harborBadge).toHaveAttribute("aria-hidden", "true");
 
     // 1-click project filtering
-    fireEvent.click(atlasTab);
+    fireEvent.click(atlasLink);
     expect(useUi.getState().projectFilter).toEqual(["p-atlas"]);
-    expect(atlasTab).toHaveAttribute("aria-selected", "true");
+    expect(atlasLink).toHaveAttribute("aria-current", "page");
     expect(inboxBtn).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("link", { name: /Fix sidebar parent thread identity/ })).toBeVisible();
     expect(screen.queryByRole("link", { name: /Approve forecast cache migration/ })).toBeNull();
@@ -191,43 +207,90 @@ describe("Phase 2 Multi-Project Dock, Project Crew strip, cross-project nudge, a
     expect(useUi.getState().projectFilter).toEqual([]);
     expect(inboxBtn).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("link", { name: /Approve forecast cache migration/ })).toBeVisible();
+    expect(container.querySelector('[role="tab"]')).toBeNull();
   });
 
-  it("switches to horizontally scrollable project pill strip on phone/narrow drawer", async () => {
+  it("reads cross-project delegated bot states even when focused on a single project", async () => {
+    useUi.setState({ projectFilter: ["p-atlas"] });
+    useWorkspace.setState({
+      projects: { data: [project("p-atlas", "Atlas"), project("p-prophet", "Prophet")], error: null, loading: false },
+      threads: {
+        "t-atlas-1": thread("t-atlas-1", "Atlas idle task", "p-atlas"),
+        "t-prophet-1": thread("t-prophet-1", "Prophet idle parent", "p-prophet"),
+      },
+      approvals: { data: [], error: null, loading: false },
+    });
+    setThreadBotsAdapter({
+      read: ({ threads }) => {
+        const hasProphet = threads.some((t) => t.id === "t-prophet-1");
+        return {
+          byThread: hasProphet
+            ? new Map([
+                [
+                  "t-prophet-1",
+                  [{ id: "rev", parentThreadId: "t-prophet-1", role: "reviewer", name: "Reviewer", state: "waiting", statusLabel: "Waiting" }],
+                ],
+              ])
+            : new Map(),
+          unconfiguredProjects: new Set(),
+        };
+      },
+    });
+
+    const { container } = render(<Sidebar route={{ name: "thread", id: "t-atlas-1" }} />);
+    await flushMicrotasks();
+
+    const dock = screen.getByRole("navigation", { name: "Projects" });
+    expect(within(dock).getByRole("link", { name: "Prophet, 1 approval waiting" })).toBeInTheDocument();
+    const nudge = container.querySelector<HTMLAnchorElement>('[data-cross-project-nudge="true"]');
+    expect(nudge).not.toBeNull();
+    expect(nudge).toHaveTextContent("Prophet · 1 approval");
+  });
+
+  it("renders narrow drawer project pill strip with All label and pinned add button outside scroll nav", async () => {
     setViewportWidth(390);
     const { container } = render(<Sidebar route={{ name: "thread", id: "t-atlas-1" }} />);
     await flushMicrotasks();
 
-    const strip = container.querySelector<HTMLElement>('[data-drawer-project-switcher="true"]');
-    expect(strip).not.toBeNull();
-    const prophetPill = within(strip!).getByRole("tab", { name: /Prophet/ });
+    const wrap = container.querySelector<HTMLElement>('[data-drawer-project-switcher="true"]')!;
+    expect(wrap).not.toBeNull();
+    const nav = within(wrap).getByRole("navigation", { name: "Projects" });
+    const allPill = within(nav).getByRole("button", { name: "All projects" });
+    expect(allPill).toHaveTextContent("All");
+    const addBtn = within(wrap).getByRole("button", { name: "Add project workspace" });
+    expect(nav.contains(addBtn)).toBe(false);
+
+    const prophetPill = within(nav).getByRole("link", { name: /Prophet/ });
     fireEvent.click(prophetPill);
     expect(useUi.getState().projectFilter).toEqual(["p-prophet"]);
   });
 
-  it("shows cross-project attention nudge when focused on one project and jumps to other project or All Projects Inbox", async () => {
+  it("renders CrossProjectNudge with sibling status, preserves modifier clicks, and switches project + route on plain click", async () => {
     useUi.setState({ projectFilter: ["p-atlas"] });
     const { container, rerender } = render(<Sidebar route={{ name: "thread", id: "t-atlas-1" }} />);
     await flushMicrotasks();
 
-    const nudge = container.querySelector<HTMLAnchorElement>('[data-cross-project-nudge="true"]');
-    expect(nudge).not.toBeNull();
-    expect(nudge!.tagName).toBe("A");
+    const nudge = container.querySelector<HTMLAnchorElement>('[data-cross-project-nudge="true"]')!;
+    expect(nudge.tagName).toBe("A");
     expect(nudge).not.toHaveAttribute("role", "status");
-    const statusInner = nudge!.querySelector('[role="status"]');
-    expect(statusInner).not.toBeNull();
-    expect(statusInner).toHaveTextContent("2 approvals · 1 failed");
+    expect(nudge.querySelector('[role="status"]')).toBeNull();
+    expect(nudge.previousElementSibling).toHaveAttribute("role", "status");
+    expect(nudge.previousElementSibling).toHaveTextContent("2 approvals · 1 failed");
     expect(nudge).toHaveTextContent("Inbox →");
 
-    // Clicking multi-project nudge clears filter to All Projects
-    fireEvent.click(nudge!);
+    // Modifier click does not hijack browser navigation
+    fireEvent.click(nudge, { metaKey: true });
+    expect(useUi.getState().projectFilter).toEqual(["p-atlas"]);
+
+    // Plain click switches to All Projects and navigates
+    fireEvent.click(nudge);
     expect(useUi.getState().projectFilter).toEqual([]);
+    expect(window.location.hash).toBe("#/threads/t-prophet-1");
     expect(container.querySelector('[data-cross-project-nudge="true"]')).toBeNull();
 
-    // Single other project needing attention jumps directly to that project
-    const onlyTwoProjects = [project("p-atlas", "Atlas"), project("p-prophet", "Prophet")];
+    // Single other project needing attention switches directly to that project + its thread
     useWorkspace.setState({
-      projects: { data: onlyTwoProjects, error: null, loading: false },
+      projects: { data: [project("p-atlas", "Atlas"), project("p-prophet", "Prophet")], error: null, loading: false },
       threads: {
         "t-atlas-1": thread("t-atlas-1", "Atlas work", "p-atlas"),
         "t-prophet-1": thread("t-prophet-1", "Prophet approval", "p-prophet", {
@@ -242,6 +305,7 @@ describe("Phase 2 Multi-Project Dock, Project Crew strip, cross-project nudge, a
         }),
       },
     });
+    window.location.hash = "#/threads/t-atlas-1";
     useUi.setState({ projectFilter: ["p-atlas"] });
     rerender(<Sidebar route={{ name: "thread", id: "t-atlas-1" }} />);
     await flushMicrotasks();
@@ -249,11 +313,20 @@ describe("Phase 2 Multi-Project Dock, Project Crew strip, cross-project nudge, a
     const singleNudge = container.querySelector<HTMLAnchorElement>('[data-cross-project-nudge="true"]')!;
     expect(singleNudge).toHaveTextContent("Prophet · 1 approval");
     expect(singleNudge).toHaveTextContent("Open →");
+    expect(singleNudge).toHaveAttribute("href", "#/threads/t-prophet-1");
     fireEvent.click(singleNudge);
     expect(useUi.getState().projectFilter).toEqual(["p-prophet"]);
+    expect(window.location.hash).toBe("#/threads/t-prophet-1");
   });
 
-  it("shows compact Project Crew strip when Crew is enabled for focused project and hides it for Solo-only projects", async () => {
+  it("shows compact Project Crew strip when Crew is enabled, filters idle bots from ThreadCrewCluster, and hides strip in Solo-only projects", async () => {
+    const clusterModel = summarizeThreadCrewCluster([
+      { id: "b1", parentThreadId: "t-1", role: "builder", name: "Builder", state: "working", statusLabel: "Building" },
+      { id: "q1", parentThreadId: "t-1", role: "qa", name: "QA", state: "idle", statusLabel: "Idle" },
+    ]);
+    expect(clusterModel?.avatars.map((b) => b.id)).toEqual(["b1"]);
+    expect(clusterModel?.groupLabel).toBe("Active crew: Builder");
+
     useConnection.setState({ crewPreview: true });
     useUi.setState({ projectFilter: ["p-atlas"] });
     setThreadBotsAdapter({
@@ -262,22 +335,9 @@ describe("Phase 2 Multi-Project Dock, Project Crew strip, cross-project nudge, a
           [
             "t-atlas-1",
             [
-              {
-                id: "build",
-                parentThreadId: "t-atlas-1",
-                role: "builder",
-                name: "Builder",
-                state: "working",
-                statusLabel: "Building",
-              },
-              {
-                id: "review",
-                parentThreadId: "t-atlas-1",
-                role: "reviewer",
-                name: "Reviewer",
-                state: "working",
-                statusLabel: "Reviewing",
-              },
+              { id: "build", parentThreadId: "t-atlas-1", role: "builder", name: "Builder", state: "working", statusLabel: "Building" },
+              { id: "review", parentThreadId: "t-atlas-1", role: "reviewer", name: "Reviewer", state: "working", statusLabel: "Reviewing" },
+              { id: "qa", parentThreadId: "t-atlas-1", role: "qa", name: "QA", state: "idle", statusLabel: "Idle" },
             ],
           ],
         ]),
@@ -296,15 +356,12 @@ describe("Phase 2 Multi-Project Dock, Project Crew strip, cross-project nudge, a
     expect(links.length).toBeGreaterThanOrEqual(3);
     expect(links[0]).toHaveAttribute("href", "#/crew/team?project=p-atlas");
 
-    // Clustered mini-avatar indicator appears on the active team thread while keeping Chief of Staff identity
     const threadLink = screen.getByRole("link", { name: /Fix sidebar parent thread identity/ });
     expect(threadLink.querySelector(".thread-row-name")).toHaveTextContent("Chief of Staff");
     expect(threadLink.querySelector(".sb-bot-face .bf-root")).toHaveAttribute("data-role", "chief_of_staff");
-    const cluster = threadLink.querySelector('[data-thread-crew-cluster="true"]');
-    expect(cluster).not.toBeNull();
-    expect(within(cluster as HTMLElement).getByRole("group", { name: /Active crew:/ })).toBeInTheDocument();
+    const cluster = threadLink.querySelector<HTMLElement>('[data-thread-crew-cluster="true"]')!;
+    expect(within(cluster).getByRole("group", { name: "Active crew: Builder, Reviewer" })).toBeInTheDocument();
 
-    // Auto-hidden in Solo-only project
     act(() => {
       useCrewProfiles.setState((state) => ({
         projects: {
@@ -327,7 +384,7 @@ describe("Phase 2 Multi-Project Dock, Project Crew strip, cross-project nudge, a
     expect(container.querySelector('[data-crew-strip="true"]')).toBeNull();
   });
 
-  it("renders Connections footer pill inside .sidebar-foot linking directly to #/plugins", async () => {
+  it("renders honest Connections footer pill inside .sidebar-foot linking to #/plugins without fake status pills", async () => {
     const { container } = render(<Sidebar route={{ name: "home" }} />);
     await flushMicrotasks();
 
@@ -336,9 +393,11 @@ describe("Phase 2 Multi-Project Dock, Project Crew strip, cross-project nudge, a
     expect(pill).toHaveAttribute("href", "#/plugins");
     expect(pill).toHaveAttribute("data-connections-pill", "true");
     expect(pill).toHaveTextContent("Connections");
+    expect(pill.textContent).not.toMatch(/GH|MC|CR/);
+    expect(pill.querySelector(".studio-live-dot")).toBeNull();
   });
 
-  it("enforces CSS token hygiene in projectDock.css (zero hardcoded colors, zero faint text, zero infinite loops)", () => {
+  it("enforces CSS token hygiene and AA warning badge tokens in projectDock.css", () => {
     const css = readFileSync(
       join(process.cwd(), "src/features/workspace/sidebar/studio/projectDock.css"),
       "utf8",
@@ -349,5 +408,7 @@ describe("Phase 2 Multi-Project Dock, Project Crew strip, cross-project nudge, a
     const faintColorRule = new RegExp(`color:\\s*[^;]*--color-${"faint"}`);
     expect(stripped).not.toMatch(faintColorRule);
     expect(stripped).not.toMatch(/animation:[^;]*\binfinite\b/);
+    expect(stripped).toMatch(/\.studio-proj-badge\s*\{[^}]*color:\s*var\(--color-warnText\)/s);
+    expect(stripped).toMatch(/\.studio-dpill-badge\s*\{[^}]*color:\s*var\(--color-warnText\)/s);
   });
 });

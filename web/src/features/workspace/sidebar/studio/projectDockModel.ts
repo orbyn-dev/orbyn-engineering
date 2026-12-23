@@ -42,6 +42,7 @@ export interface CrossProjectAttention {
   readonly failed: number;
   readonly targetProjectId: string | null;
   readonly targetProjectName: string | null;
+  readonly targetThreadId: string | null;
   readonly copy: string;
   readonly jumpLabel: string;
   readonly ariaLabel: string;
@@ -106,17 +107,33 @@ function higherPriorityState(current: BotState, incoming: BotState): BotState {
   return current;
 }
 
+function dockMonogram(name: string): string {
+  const words = name
+    .normalize("NFKC")
+    .trim()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+  if (words.length === 0) return "PR";
+  if (words.length === 1) return [...words[0]!].slice(0, 2).join("").toUpperCase();
+  const first = [...words[0]!][0] ?? "";
+  const second = [...words[1]!][0] ?? "";
+  return (first + second).toUpperCase();
+}
+
 export function projectTileIdentity(project: Project): {
   monogram: string;
   color: ProjectIconColor;
 } {
   const derived = deriveProjectIdentity(project.name);
+  const defaultMonogram = dockMonogram(project.name);
   const icon = project.project_icon;
-  if (!icon || icon.kind === "emoji") return derived;
+  if (!icon || icon.kind === "emoji") {
+    return { monogram: defaultMonogram, color: derived.color };
+  }
   const monogram =
     icon.kind === "monogram" && icon.text.trim()
       ? [...icon.text.trim().toUpperCase()].slice(0, 2).join("")
-      : derived.monogram;
+      : defaultMonogram;
   return {
     monogram,
     color: icon.color ?? derived.color,
@@ -225,6 +242,9 @@ export function summarizeProjectsForDock(
 export function summarizeCrossProjectAttention(
   focusedProjectId: string | null,
   summaries: readonly ProjectDockSummary[],
+  threads: readonly Thread[] = [],
+  waitingTerminals: ReadonlySet<string> = new Set(),
+  botsByThread: ReadonlyMap<string, readonly DelegatedBotSummary[]> = new Map(),
 ): CrossProjectAttention | null {
   if (!focusedProjectId) return null;
   const others = summaries.filter(
@@ -241,6 +261,37 @@ export function summarizeCrossProjectAttention(
   if (failed > 0) parts.push(`${failed} failed`);
   const summaryText = parts.join(" · ");
 
+  const firstAttentionThread = (projectId: string | null): string | null => {
+    const knownIds = new Set(threads.map((t) => t.id));
+    let failedCandidate: string | null = null;
+    for (const thread of threads) {
+      if (projectId ? thread.project_id !== projectId : thread.project_id === focusedProjectId) continue;
+      const life = thread.lifecycle;
+      if (
+        life?.archived_at ||
+        life?.settled_at ||
+        life?.relation === "side" ||
+        isNestedSubagentThread(thread, knownIds) ||
+        isCrewSubagentThread(thread)
+      ) {
+        continue;
+      }
+      const bots = botsByThread.get(thread.id) ?? [];
+      const waiting =
+        thread.active_run?.state === "awaiting_approval" ||
+        waitingTerminals.has(thread.id) ||
+        bots.some((bot) => bot.state === "waiting");
+      if (waiting) return thread.id;
+      const running =
+        (thread.active_run !== null && thread.active_run.state !== "awaiting_approval") ||
+        bots.some((bot) => bot.state === "working" || bot.state === "thinking" || bot.state === "compacting");
+      if (!running && !failedCandidate && (thread.last_run_state === "failed" || bots.some((bot) => bot.state === "failed"))) {
+        failedCandidate = thread.id;
+      }
+    }
+    return failedCandidate;
+  };
+
   if (others.length === 1) {
     const only = others[0]!;
     return {
@@ -248,6 +299,7 @@ export function summarizeCrossProjectAttention(
       failed,
       targetProjectId: only.project.id,
       targetProjectName: only.project.name,
+      targetThreadId: firstAttentionThread(only.project.id),
       copy: `${only.project.name} · ${summaryText}`,
       jumpLabel: "Open →",
       ariaLabel: `${only.project.name}: ${summaryText}. Switch to ${only.project.name}`,
@@ -259,6 +311,7 @@ export function summarizeCrossProjectAttention(
     failed,
     targetProjectId: null,
     targetProjectName: null,
+    targetThreadId: firstAttentionThread(null),
     copy: summaryText,
     jumpLabel: "Inbox →",
     ariaLabel: `${summaryText} in other projects. Open all projects`,
@@ -372,16 +425,17 @@ export function summarizeThreadCrewCluster(
   bots: readonly DelegatedBotSummary[],
 ): ThreadCrewClusterModel | null {
   if (bots.length === 0) return null;
-  const sorted = [...bots].sort((a, b) => {
-    const ai = STATE_PRIORITY.indexOf(a.state);
-    const bi = STATE_PRIORITY.indexOf(b.state);
-    return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
-  });
-  const lead = sorted[0]!;
-  const hasLive = sorted.some((bot) => bot.state !== "idle");
-  if (!hasLive) return null;
+  const live = [...bots]
+    .filter((bot) => bot.state !== "idle")
+    .sort((a, b) => {
+      const ai = STATE_PRIORITY.indexOf(a.state);
+      const bi = STATE_PRIORITY.indexOf(b.state);
+      return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+    });
+  if (live.length === 0) return null;
 
-  const avatars = sorted.slice(0, 3);
+  const lead = live[0]!;
+  const avatars = live.slice(0, 3);
   const shortName = SHORT_ROLE_LABELS[lead.role] ?? lead.name;
   let statusText: string;
   let tone: "live" | "warn" | "bad" | "muted";

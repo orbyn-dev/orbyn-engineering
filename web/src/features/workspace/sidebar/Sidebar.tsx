@@ -139,9 +139,9 @@ function ChatSidebar({ route, inert }: SidebarProps) {
     () => (projectFilter.length === 0 ? allThreads : allThreads.filter((thread) => projectFilter.includes(thread.project_id))),
     [allThreads, projectFilter],
   );
-  const threadBots = useThreadBots(scoped, crewPreview);
+  const threadBots = useThreadBots(allThreads, crewPreview);
   const studio = useSidebarStudio({
-    route, projects: list, allThreads, threadsById: threads, projectFilter, waitingTerminals, botsByThread: threadBots.byThread,
+    route, projects: list, allThreads, threadsById: threads, projectFilter, waitingTerminals, botsByThread: threadBots.byThread, crewPreview,
   });
   useSyncFocusedBot(threads, threadsLoaded);
 
@@ -576,7 +576,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
             </>
           )}
         </div>
-      <CrossProjectNudge attention={studio.crossAttention} onJump={studio.onJumpAttention} />
+      <CrossProjectNudge attention={studio.crossAttention} crewPreview={crewPreview} onJump={studio.onJumpAttention} />
       <SidebarFoot route={route} />
       </div>
       <SidebarRail />

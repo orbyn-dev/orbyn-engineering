@@ -1,13 +1,29 @@
 import { useCallback, useMemo } from "react";
 import type { Project, Thread } from "../../../../api/types";
 import { useLayoutWidth } from "../../../../lib/useLayout";
-import type { Route } from "../../../../product/state/route";
+import { navigate, type Route } from "../../../../product/state/route";
 import { useUi } from "../../../../product/state/ui";
 import type { DelegatedBotSummary } from "../threadBots";
 import {
   summarizeCrossProjectAttention,
   summarizeProjectsForDock,
+  type CrossProjectAttention,
 } from "./projectDockModel";
+
+export function attentionTargetRoute(
+  attention: CrossProjectAttention,
+  crewPreview: boolean,
+): Route {
+  if (attention.targetProjectId) {
+    return attention.targetThreadId
+      ? { name: "thread", id: attention.targetThreadId }
+      : { name: "project", projectId: attention.targetProjectId };
+  }
+  if (crewPreview) return { name: "crew", tab: "inbox" };
+  return attention.targetThreadId
+    ? { name: "thread", id: attention.targetThreadId }
+    : { name: "home" };
+}
 
 export function useSidebarStudio(params: {
   route: Route;
@@ -17,6 +33,7 @@ export function useSidebarStudio(params: {
   projectFilter: readonly string[];
   waitingTerminals: ReadonlySet<string>;
   botsByThread: ReadonlyMap<string, readonly DelegatedBotSummary[]>;
+  crewPreview: boolean;
 }) {
   const {
     route,
@@ -26,6 +43,7 @@ export function useSidebarStudio(params: {
     projectFilter,
     waitingTerminals,
     botsByThread,
+    crewPreview,
   } = params;
   const layout = useLayoutWidth();
   const setPrefs = useUi((state) => state.setPrefs);
@@ -59,8 +77,11 @@ export function useSidebarStudio(params: {
       summarizeCrossProjectAttention(
         projectFilter.length === 1 ? projectFilter[0] ?? null : null,
         dockSummaries,
+        allThreads,
+        waitingTerminals,
+        botsByThread,
       ),
-    [projectFilter, dockSummaries],
+    [projectFilter, dockSummaries, allThreads, waitingTerminals, botsByThread],
   );
 
   const onSelectAll = useCallback(
@@ -80,9 +101,13 @@ export function useSidebarStudio(params: {
   );
 
   const onJumpAttention = useCallback(
-    (targetProjectId: string | null) =>
-      setPrefs({ projectFilter: targetProjectId ? [targetProjectId] : [] }),
-    [setPrefs],
+    (attention: CrossProjectAttention) => {
+      setPrefs({
+        projectFilter: attention.targetProjectId ? [attention.targetProjectId] : [],
+      });
+      navigate(attentionTargetRoute(attention, crewPreview));
+    },
+    [crewPreview, setPrefs],
   );
 
   const onAddProject = useCallback(
