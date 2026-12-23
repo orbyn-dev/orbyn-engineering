@@ -49,7 +49,7 @@ export const useDictationStore = create<DictationState>((set, get) => ({
     set({ active: true, mode, threadId, interimText: "", error: null });
     const voice = useVoiceStore.getState();
     if (voice.voiceEnabled && voice.modelReady && canSendPersonKey()) {
-      void voice.startListening(threadId);
+      void voice.startListening(threadId, { autoDeliver: false });
       return;
     }
     if (typeof window === "undefined") return;
@@ -83,7 +83,12 @@ export const useDictationStore = create<DictationState>((set, get) => ({
     const transcript = (s.interimText.trim() || voice.partialText.trim() || voice.finalText.trim()).trim();
     stopBrowserRec(false);
     set(IDLE);
-    if (voice.phase === "listening" || voice.activeSessionId !== null) void voice.stopListening({ send: false, cancel: true });
+    if (voice.phase === "listening" || voice.activeSessionId !== null) {
+      void voice.stopListening({ send: false, cancel: true });
+    }
+    if (voice.partialText || voice.finalText || !voice.autoDeliver) {
+      useVoiceStore.setState({ partialText: "", finalText: "", autoDeliver: true });
+    }
     if (transcript) onInsert?.(transcript);
     return transcript;
   },
@@ -92,7 +97,12 @@ export const useDictationStore = create<DictationState>((set, get) => ({
     stopBrowserRec(true);
     set(IDLE);
     const voice = useVoiceStore.getState();
-    if (voice.phase === "listening" || voice.activeSessionId !== null) void voice.stopListening({ send: false, cancel: true });
+    if (voice.phase === "listening" || voice.activeSessionId !== null) {
+      void voice.stopListening({ send: false, cancel: true });
+    }
+    if (voice.partialText || voice.finalText || !voice.autoDeliver) {
+      useVoiceStore.setState({ partialText: "", finalText: "", autoDeliver: true });
+    }
   },
 
   reset() { stopBrowserRec(true); set(IDLE); },

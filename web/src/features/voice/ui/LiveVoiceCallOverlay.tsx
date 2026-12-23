@@ -71,6 +71,7 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
         if (useLiveVoiceCallStore.getState().pickerOpen) return;
         event.preventDefault();
         event.stopPropagation();
+        event.stopImmediatePropagation();
         void useLiveVoiceCallStore.getState().stopCall();
         return;
       }
@@ -79,8 +80,8 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
         useLiveVoiceCallStore.getState().toggleMute();
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [visible]);
 
   if (!visible) return null;

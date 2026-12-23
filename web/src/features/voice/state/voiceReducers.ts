@@ -26,11 +26,12 @@ export interface VoiceState {
   activeThreadId: string | null;
   error: string | null;
   modelReady: boolean;
+  autoDeliver: boolean;
   onTranscriptFinal: TranscriptFinalCallback | null;
 
   bootstrap(threadId?: string): Promise<void>;
   subscribeStream(): () => void;
-  startListening(threadId?: string): Promise<boolean>;
+  startListening(threadId?: string, opts?: { autoDeliver?: boolean }): Promise<boolean>;
   stopListening(opts?: {
     send?: boolean;
     cancel?: boolean;
@@ -73,6 +74,7 @@ export const INITIAL_VOICE_DATA = {
   activeThreadId: null as string | null,
   error: null as string | null,
   modelReady: false,
+  autoDeliver: true,
   onTranscriptFinal: null as TranscriptFinalCallback | null,
 };
 
@@ -85,6 +87,7 @@ export const DISABLED_VOICE_RESET = {
   finalText: "",
   activeSessionId: null as string | null,
   routedByServerSessionId: null as string | null,
+  autoDeliver: true,
 };
 
 /** Maps a voice lifecycle phase + VAD activity to the Chief of Staff BotFace state. */

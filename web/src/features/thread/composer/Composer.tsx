@@ -552,7 +552,7 @@ export function Composer({
               stopping={stopping}
               sending={sending}
               canSend={canSend}
-              hasPendingAttachments={attachments.length > 0 || chips.length > 0 || uploading || transcripts.reading}
+              hasPendingAttachments={attachments.length > 0 || chips.length > 0 || uploading || transcripts.reading || transcripts.ids.length > 0}
               pasteReviewBlocked={pasteGuard.hasPending}
               serviceDown={serviceDown}
               effortShown={controls.effortShown}

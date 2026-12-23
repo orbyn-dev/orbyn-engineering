@@ -39,6 +39,7 @@ export function LiveVoiceHeader({
 }: LiveVoiceHeaderProps = {}): JSX.Element | null {
   const voiceEnabled = useVoiceStore((state) => state.voiceEnabled);
   const modelReady = useVoiceStore((state) => state.modelReady);
+  const autoDeliver = useVoiceStore((state) => state.autoDeliver);
   const phase = useVoiceStore((state) => state.phase);
   const paused = useVoiceStore((state) => state.paused);
   const vadActive = useVoiceStore((state) => state.vadActive);
@@ -68,11 +69,12 @@ export function LiveVoiceHeader({
   const matchesThread = !threadId || !activeThreadId || activeThreadId === threadId;
   const hasCapturedText = Boolean(partialText.trim() || finalText.trim());
   const isLiveSession =
-    matchesThread && voiceEnabled && modelReady && (phase !== "idle" || paused || micMuted);
+    matchesThread && voiceEnabled && modelReady && autoDeliver && (phase !== "idle" || paused || micMuted);
   const isVisible =
     matchesThread &&
     voiceEnabled &&
     modelReady &&
+    autoDeliver &&
     (isLiveSession || hasCapturedText || Boolean(error));
 
   useEffect(() => {

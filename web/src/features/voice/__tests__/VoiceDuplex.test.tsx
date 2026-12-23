@@ -106,44 +106,107 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
     expect(screen.getByRole("textbox")).toHaveValue("Ship the duplex voice picker with hold to talk");
   });
 
-  it("supports keyboard ⌘D / Ctrl+D tap-vs-hold dictation, prevents browser bookmark, and ignores conflicting modifiers", () => {
+  it("supports keyboard ⌘D / Ctrl+D tap-vs-hold dictation, prevents diff.toggle double-fire, and ignores conflicting modifiers", () => {
     vi.useFakeTimers();
     const modInit = /mac/i.test(navigator.platform || navigator.userAgent)
       ? { metaKey: true, ctrlKey: false }
       : { ctrlKey: true, metaKey: false };
     render(<Composer thread={thread} engine={null} showContext />);
 
-    act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", shiftKey: true, ...modInit, cancelable: true })));
-    expect(useDictationStore.getState().active).toBe(false);
+    const diffToggleSpy = vi.fn();
+    document.addEventListener("keydown", diffToggleSpy);
+    try {
+      const box = screen.getByRole("textbox");
+      box.focus();
 
-    const tapDown = new KeyboardEvent("keydown", { key: "d", code: "KeyD", ...modInit, cancelable: true });
-    act(() => window.dispatchEvent(tapDown));
-    expect(tapDown.defaultPrevented).toBe(true);
-    act(() => {
-      vi.advanceTimersByTime(100);
-      window.dispatchEvent(new KeyboardEvent("keyup", { key: "d", code: "KeyD", ...modInit }));
+      act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", shiftKey: true, ...modInit, cancelable: true })));
+      expect(useDictationStore.getState().active).toBe(false);
+      expect(diffToggleSpy).toHaveBeenCalledTimes(1);
+      diffToggleSpy.mockClear();
+
+      const tapDown = new KeyboardEvent("keydown", { key: "d", code: "KeyD", ...modInit, cancelable: true });
+      act(() => document.dispatchEvent(tapDown));
+      expect(tapDown.defaultPrevented).toBe(true);
+      expect(diffToggleSpy).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(100);
+        window.dispatchEvent(new KeyboardEvent("keyup", { key: "d", code: "KeyD", ...modInit }));
+      });
+      expect(useDictationStore.getState()).toMatchObject({ active: true, mode: "toggle" });
+
+      act(() => {
+        useDictationStore.getState().setInterimText("First tap utterance");
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", ...modInit, cancelable: true }));
+        window.dispatchEvent(new KeyboardEvent("keyup", { key: "d", code: "KeyD", ...modInit }));
+      });
+      expect(diffToggleSpy).not.toHaveBeenCalled();
+      expect(useDictationStore.getState().active).toBe(false);
+      expect(box).toHaveValue("First tap utterance");
+
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", ...modInit, cancelable: true }));
+        vi.advanceTimersByTime(DICTATION_HOLD_MS + 50);
+      });
+      expect(diffToggleSpy).not.toHaveBeenCalled();
+      expect(useDictationStore.getState().mode).toBe("hold");
+      act(() => {
+        useDictationStore.getState().setInterimText("and held utterance");
+        window.dispatchEvent(new KeyboardEvent("keyup", { key: "d", code: "KeyD", ...modInit }));
+      });
+      expect(useDictationStore.getState().active).toBe(false);
+      expect(box).toHaveValue("First tap utterance and held utterance");
+    } finally {
+      document.removeEventListener("keydown", diffToggleSpy);
+    }
+  });
+
+  it("keeps daemon-backed dictation draft-only (no auto-send on native final) and clears stale voiceStore text on stop", async () => {
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-draft-1", listening: true, engine: "builtin_sherpa", ready: true, error: null,
     });
-    expect(useDictationStore.getState()).toMatchObject({ active: true, mode: "toggle" });
+    vi.spyOn(api, "voiceStop").mockResolvedValue({ stopped: true, session_id: "vs-draft-1", last_transcript: "Draft only text" });
+    const startRunSpy = vi.spyOn(api, "startRun");
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
+
+    const inserted: string[] = [];
+    await act(async () => {
+      useDictationStore.getState().startDictation(thread.id, "toggle");
+      await Promise.resolve();
+    });
+    expect(useVoiceStore.getState().autoDeliver).toBe(false);
 
     act(() => {
-      useDictationStore.getState().setInterimText("First tap utterance");
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", ...modInit, cancelable: true }));
-      window.dispatchEvent(new KeyboardEvent("keyup", { key: "d", code: "KeyD", ...modInit }));
+      useVoiceStore.getState().handleTranscriptEvent({
+        session_id: "vs-draft-1", text: "Draft only text", is_final: true, vad_active: false, source: "native",
+      });
     });
-    expect(useDictationStore.getState().active).toBe(false);
-    expect(screen.getByRole("textbox")).toHaveValue("First tap utterance");
+    expect(startRunSpy).not.toHaveBeenCalled();
 
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", ...modInit, cancelable: true }));
-      vi.advanceTimersByTime(DICTATION_HOLD_MS + 50);
+    await act(async () => {
+      useDictationStore.getState().stopDictation((text) => inserted.push(text));
+      await Promise.resolve();
     });
-    expect(useDictationStore.getState().mode).toBe("hold");
-    act(() => {
-      useDictationStore.getState().setInterimText("and held utterance");
-      window.dispatchEvent(new KeyboardEvent("keyup", { key: "d", code: "KeyD", ...modInit }));
+    expect(inserted).toEqual(["Draft only text"]);
+    expect(useVoiceStore.getState()).toMatchObject({ partialText: "", finalText: "", autoDeliver: true });
+  });
+
+  it("cancels an in-flight voiceLiveStart cleanly if stopCall runs before start resolves", async () => {
+    let resolveStart!: (value: Awaited<ReturnType<typeof api.voiceLiveStart>>) => void;
+    vi.spyOn(api, "voiceLiveStart").mockImplementation(() => new Promise((resolve) => { resolveStart = resolve; }));
+    const stopSpy = vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: "live-late" });
+
+    const pending = useLiveVoiceCallStore.getState().startCall({ threadId: thread.id });
+    await useLiveVoiceCallStore.getState().stopCall();
+    expect(useLiveVoiceCallStore.getState().active).toBe(false);
+
+    resolveStart({
+      active: true, session_id: "live-late", provider: "local_hybrid", thread_id: thread.id, locale: "en-US",
+      tools: [], screen_frames_enabled: false, key_configured: true, last_announcement: null, error: null,
     });
-    expect(useDictationStore.getState().active).toBe(false);
-    expect(screen.getByRole("textbox")).toHaveValue("First tap utterance and held utterance");
+    expect(await pending).toBe(false);
+    expect(useLiveVoiceCallStore.getState().active).toBe(false);
+    expect(stopSpy).toHaveBeenCalledTimes(2);
   });
 
   it("renders VoicePickerContent 2-column grid, speed slider (0.75x–1.5x), language selector, active-bot badges, and 1-click preview toggle", async () => {
@@ -229,8 +292,15 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
     await waitFor(() => expect(useLiveVoiceCallStore.getState().pickerOpen).toBe(false));
     expect(useLiveVoiceCallStore.getState().active).toBe(true);
 
-    fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect(stopSpy).toHaveBeenCalledTimes(1));
+    const docEscSpy = vi.fn();
+    document.addEventListener("keydown", docEscSpy);
+    try {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+      await waitFor(() => expect(stopSpy).toHaveBeenCalledTimes(1));
+      expect(docEscSpy).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener("keydown", docEscSpy);
+    }
     expect(useLiveVoiceCallStore.getState().active).toBe(false);
     expect(screen.queryByTestId("live-voice-call-overlay")).toBeNull();
   });

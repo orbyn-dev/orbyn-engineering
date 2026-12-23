@@ -36,6 +36,8 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
     await waitFor(() =>
       expect(usePluginsStore.getState().overview?.voice.live_provider).toBe("openai_realtime"),
     );
+    expect(await screen.findByText("API key needed")).toBeVisible();
+    expect(screen.queryByText("Key configured")).toBeNull();
 
     expect(screen.getByRole("slider", { name: "Voice speed" })).toBeVisible();
     expect(screen.getByRole("combobox", { name: "Voice language" })).toBeVisible();

@@ -92,6 +92,8 @@ function errorText(failure: unknown): string {
 let activeAudio: HTMLAudioElement | null = null;
 let previewTimer: ReturnType<typeof setTimeout> | null = null;
 let previewToken = 0;
+let callSeq = 0;
+let liveStatusSeq = 0;
 
 function stopPreviewPlayback(): void {
   previewToken += 1;
@@ -125,7 +127,7 @@ export interface LiveVoiceCallState {
   catalogLoaded: boolean;
   previewingVoiceId: string | null;
   loadCatalog(): Promise<VoiceCatalogPreset[]>;
-  refreshLiveStatus(): Promise<LiveTalkerStatus | null>;
+  refreshLiveStatus(expectedProvider?: LiveTalkerProvider): Promise<LiveTalkerStatus | null>;
   startCall(opts?: { threadId?: string; provider?: LiveTalkerProvider }): Promise<boolean>;
   stopCall(): Promise<void>;
   toggleMute(): void;
@@ -148,7 +150,7 @@ const baseState = (stored: StoredPrefs) => ({
   sessionId: null as string | null,
   threadId: null as string | null,
   provider: "local_hybrid" as LiveTalkerProvider,
-  keyConfigured: true,
+  keyConfigured: false,
   micMuted: false,
   startedAt: null as number | null,
   voiceId: stored.voiceId ?? "sage",
@@ -183,36 +185,48 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     }
   },
 
-  async refreshLiveStatus() {
+  async refreshLiveStatus(expectedProvider) {
     if (typeof api.voiceLiveStatus !== "function") return null;
+    const seq = ++liveStatusSeq;
     try {
       const live = await api.voiceLiveStatus();
-      set((s) => ({
-        provider: live.provider,
-        keyConfigured: live.key_configured,
-        active: live.active || s.active,
-        sessionId: live.active ? (live.session_id ?? s.sessionId) : s.active ? s.sessionId : null,
-        threadId: live.active ? (live.thread_id ?? s.threadId) : s.threadId,
-        status: live.active ? (s.status === "idle" ? "listening" : s.status) : s.active ? s.status : "idle",
-        assistantCaption: live.last_announcement ?? s.assistantCaption,
-        error: live.error ?? (live.active ? null : s.error),
-      }));
+      if (seq !== liveStatusSeq) return null;
+      if (expectedProvider && live.provider !== expectedProvider) return null;
+      set((s) => {
+        if (!live.active && !expectedProvider && live.provider !== s.provider) return s;
+        return {
+          provider: live.provider,
+          keyConfigured: live.key_configured,
+          active: live.active || s.active,
+          sessionId: live.active ? (live.session_id ?? s.sessionId) : s.active ? s.sessionId : null,
+          threadId: live.active ? (live.thread_id ?? s.threadId) : s.threadId,
+          status: live.active ? (s.status === "idle" ? "listening" : s.status) : s.active ? s.status : "idle",
+          assistantCaption: live.last_announcement ?? s.assistantCaption,
+          error: live.error ?? (live.active ? null : s.error),
+        };
+      });
       return live;
     } catch { return null; }
   },
 
   async startCall(opts) {
+    const seq = ++callSeq;
     const s = get();
     const provider = opts?.provider ?? s.provider;
     const threadId = opts?.threadId ?? s.threadId ?? undefined;
     const locale = localeForLanguage(s.language);
     set({ active: true, status: "connecting", threadId: threadId ?? null, provider, micMuted: false, error: null, startedAt: s.startedAt ?? Date.now(), userCaption: "" });
     if (typeof api.voiceLiveStart !== "function") {
+      if (seq !== callSeq) return false;
       set({ status: "listening", sessionId: "local-preview", error: null });
       return true;
     }
     try {
       const res = await api.voiceLiveStart({ provider, ...(threadId ? { thread_id: threadId } : {}), ...(locale ? { locale } : {}), voice_name: s.voiceId, tts_rate: s.speed });
+      if (seq !== callSeq) {
+        if (res.active && typeof api.voiceLiveStop === "function") void api.voiceLiveStop().catch(() => undefined);
+        return false;
+      }
       set({
         active: true, status: res.error ? "error" : "listening", sessionId: res.session_id ?? "live-session",
         provider: res.provider, keyConfigured: res.key_configured, assistantCaption: res.last_announcement ?? s.assistantCaption,
@@ -220,6 +234,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
       });
       return !res.error;
     } catch (failure: unknown) {
+      if (seq !== callSeq) return false;
       if (failure instanceof ApiFailure && failure.status === 404) {
         set({ active: true, status: "listening", sessionId: "local-preview", error: null });
         return true;
@@ -230,6 +245,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
   },
 
   async stopCall() {
+    callSeq += 1;
     stopPreviewPlayback();
     set({ active: false, status: "idle", sessionId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", error: null, pickerOpen: false, previewingVoiceId: null });
     if (typeof api.voiceLiveStop === "function") await api.voiceLiveStop().catch(() => undefined);
@@ -261,7 +277,10 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     set((s) => { writePrefs({ voiceId: s.voiceId, speed: s.speed, language: valid }); return { language: valid }; });
   },
 
-  setProvider(provider) { set({ provider }); },
+  setProvider(provider) {
+    liveStatusSeq += 1;
+    set({ provider, keyConfigured: provider === "local_hybrid" });
+  },
   setPickerOpen(pickerOpen) { set({ pickerOpen }); },
   setStatus(status) { set({ status }); },
   setCaptions(patch) {
@@ -308,7 +327,9 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
         activeAudio = audio;
         audio.onended = done;
         audio.onerror = done;
-        await audio.play().catch(speechFallback);
+        await audio.play().catch(() => {
+          if (previewToken === token) speechFallback();
+        });
       } else if (res.spoken) {
         previewTimer = setTimeout(done, 3000);
       } else {
@@ -320,5 +341,5 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
   },
 
   stopPreview() { stopPreviewPlayback(); set({ previewingVoiceId: null }); },
-  reset() { stopPreviewPlayback(); set(baseState({})); },
+  reset() { callSeq += 1; liveStatusSeq += 1; stopPreviewPlayback(); set(baseState({})); },
 }));

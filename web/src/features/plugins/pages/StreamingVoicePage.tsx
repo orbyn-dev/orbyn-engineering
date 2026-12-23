@@ -112,8 +112,14 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
 
   useEffect(() => {
     void refreshStatus();
-    void refreshLiveStatus();
-  }, [refreshStatus, refreshLiveStatus]);
+  }, [refreshStatus]);
+
+  useEffect(() => {
+    if (!overviewLoaded) return;
+    const provider: LiveTalkerProvider = voice.live_provider ?? "local_hybrid";
+    setLiveProvider(provider);
+    void refreshLiveStatus(provider);
+  }, [overviewLoaded, voice.live_provider, setLiveProvider, refreshLiveStatus]);
 
   const updateField = (patch: Partial<VoiceConfig>) => {
     void saveVoiceConfig({ ...voice, ...patch });
@@ -307,8 +313,9 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
               onChange={(next) => {
                 const provider = next as LiveTalkerProvider;
                 setLiveProvider(provider);
-                updateField({ live_provider: provider });
-                void refreshLiveStatus();
+                void saveVoiceConfig({ ...voice, live_provider: provider }).then((saved) => {
+                  if (saved) void refreshLiveStatus(saved.live_provider);
+                });
               }}
             />
           </div>

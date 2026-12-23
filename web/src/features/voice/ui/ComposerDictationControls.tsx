@@ -40,6 +40,7 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
 
+  const btnRef = useRef<HTMLButtonElement>(null);
   const pDownAt = useRef<number | null>(null);
   const pStopOnUp = useRef(false);
   const pTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -53,32 +54,43 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
   }, []);
 
   useEffect(() => {
-    const finishPointer = () => {
+    const finishPointer = (event: PointerEvent) => {
       if (pDownAt.current === null && !pStopOnUp.current) return;
       clearTimer(pTimer);
       const stopNow = pStopOnUp.current;
       const downAt = pDownAt.current;
       pDownAt.current = null;
       pStopOnUp.current = false;
+      if (!(event.target instanceof Node && btnRef.current?.contains(event.target))) {
+        skipClick.current = false;
+      }
       if (stopNow || (downAt !== null && Date.now() - downAt >= DICTATION_HOLD_MS)) stopDictation(onInsertRef.current);
     };
     window.addEventListener("pointerup", finishPointer);
     window.addEventListener("pointercancel", finishPointer);
     return () => {
       clearTimer(pTimer);
+      pDownAt.current = null;
+      pStopOnUp.current = false;
+      skipClick.current = false;
       window.removeEventListener("pointerup", finishPointer);
       window.removeEventListener("pointercancel", finishPointer);
     };
-  }, [clearTimer, stopDictation]);
+  }, [clearTimer, stopDictation, threadId]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (disabledRef.current || !matchesDictateShortcut(event)) return;
+      if (event.defaultPrevented || disabledRef.current || !matchesDictateShortcut(event)) return;
       if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
-      event.preventDefault();
-      if (event.repeat || kDownAt.current !== null || kIgnoreUp.current) return;
       const store = useDictationStore.getState();
-      if (store.active && store.threadId === threadId) {
+      const dictationActiveHere = store.active && store.threadId === threadId;
+      const composerFocused = document.activeElement?.closest(".composer") != null;
+      if (!dictationActiveHere && !composerFocused) return;
+
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.repeat || kDownAt.current !== null || kIgnoreUp.current) return;
+      if (dictationActiveHere) {
         kIgnoreUp.current = true;
         store.stopDictation(onInsertRef.current);
         return;
@@ -109,12 +121,14 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
       }
       kIgnoreUp.current = false;
     };
-    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
     return () => {
       clearTimer(kTimer);
-      window.removeEventListener("keydown", onKeyDown);
+      kDownAt.current = null;
+      kIgnoreUp.current = false;
+      document.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
@@ -145,6 +159,7 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
   return (
     <span className="dictate-btn-wrap">
       <button
+        ref={btnRef}
         type="button" className="dictate-mic-btn" aria-label={ariaLabel} aria-pressed={active} aria-describedby={tooltipId}
         title={tooltipText} data-dictating={active ? "true" : "false"} data-dictate-mode={active ? mode : "idle"}
         data-testid="composer-dictate-btn" disabled={disabled} onPointerDown={handlePointerDown} onClick={handleClick}
