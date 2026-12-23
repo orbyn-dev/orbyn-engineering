@@ -10,13 +10,18 @@ pub mod permissions;
 #[cfg(target_os = "macos")]
 mod permissions_macos;
 pub mod safety;
+#[cfg(target_os = "macos")]
+mod safety_macos;
 #[cfg(unix)]
 pub mod server;
 #[cfg(unix)]
 pub mod unix_socket;
 
 pub use permissions::{PermissionBackend, PlatformPermissionBackend, current_platform_name};
-pub use safety::{HelperSafetyController, SafetyBackend};
+pub use safety::{
+    DOUBLE_ESC_WINDOW_MS, HelperSafetyController, PAUSED_BY_HUMAN_MESSAGE,
+    POINTER_TAKEOVER_THRESHOLD_PX, PointerPos, SafetyBackend, SafetyStateMachine,
+};
 #[cfg(unix)]
 pub use server::{HelperServer, HelperServerConfig, HelperServerHandle};
 #[cfg(unix)]
