@@ -1,0 +1,139 @@
+import { act, cleanup, render } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../../api/client";
+import { resetPluginsStore } from "../../plugins";
+import { ComputerControlBar } from "./ComputerControlBar";
+import { isComputerSafetyHelperOwned, setComputerSafetyHelperOwned } from "./computerSafety";
+import { resetComputerControlStore, useComputerControlStore } from "./useComputerControl";
+
+function installMockTauri() {
+  const invokeCalls: Array<{ command: string; args?: Record<string, unknown> }> = [];
+  (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+    transformCallback: () => 1,
+    unregisterCallback: () => undefined,
+    invoke: async (command: string, args?: Record<string, unknown>) => {
+      if (command === "plugin:event|listen") return 10;
+      if (command === "plugin:event|unlisten") return undefined;
+      invokeCalls.push({ command, args });
+      return { ok: true };
+    },
+  };
+  return {
+    invokeCalls,
+    cleanup: () => {
+      delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    },
+  };
+}
+
+describe("useComputerControl cold-launch helper safety bootstrap", () => {
+  beforeEach(() => {
+    setComputerSafetyHelperOwned(false);
+    resetPluginsStore();
+    resetComputerControlStore();
+  });
+
+  afterEach(() => {
+    cleanup();
+    setComputerSafetyHelperOwned(false);
+    resetPluginsStore();
+    resetComputerControlStore();
+    vi.restoreAllMocks();
+    delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  });
+
+  it("bootstraps helper ownership on cold mount without pre-seeding usePluginsStore and disarms any already-armed Tauri monitor on false->true transition", async () => {
+    const tauri = installMockTauri();
+    type Perm = Awaited<ReturnType<typeof api.computerPermissions>>;
+    let resolvePerms!: (perms: Perm) => void;
+
+    vi.spyOn(api, "computerConfig").mockResolvedValue({
+      enabled: true,
+      mode: "controlled",
+      pointer_pause: true,
+      double_esc_abort: true,
+    });
+    vi.spyOn(api, "computerPermissions").mockImplementation(
+      () =>
+        new Promise<Perm>((resolve) => {
+          resolvePerms = resolve;
+        }),
+    );
+
+    render(<ComputerControlBar />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Suppose active operation starts before cold-mount permissions probe resolves:
+    // Tauri monitor arms transiently, then must immediately disarm when helper_installed=true arrives!
+    act(() => {
+      useComputerControlStore.getState().setActiveApp({ appName: "Safari", appId: "com.apple.Safari" });
+    });
+    expect(tauri.invokeCalls.map((c) => c.command)).toContain("computer_safety_start");
+
+    await act(async () => {
+      resolvePerms({
+        platform: "macos",
+        accessibility: true,
+        screen_recording: true,
+        microphone: false,
+        helper_installed: true,
+        helper_running: true,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(isComputerSafetyHelperOwned()).toBe(true);
+    expect(tauri.invokeCalls.map((c) => c.command)).toContain("computer_safety_stop");
+
+    // Subsequent operation or safety toggle changes must NOT arm or configure Tauri safety.
+    const startsBefore = tauri.invokeCalls.filter((c) => c.command === "computer_safety_start").length;
+    const configuresBefore = tauri.invokeCalls.filter((c) => c.command === "computer_safety_configure").length;
+    act(() => {
+      useComputerControlStore.getState().setActiveApp({ appName: "Finder", appId: "com.apple.finder" });
+      useComputerControlStore.getState().syncConfig({
+        enabled: true,
+        mode: "controlled",
+        pointer_pause: false,
+        double_esc_abort: true,
+      });
+    });
+    expect(tauri.invokeCalls.filter((c) => c.command === "computer_safety_start")).toHaveLength(startsBefore);
+    expect(tauri.invokeCalls.filter((c) => c.command === "computer_safety_configure")).toHaveLength(
+      configuresBefore,
+    );
+    tauri.cleanup();
+  });
+
+  it("keeps Tauri safety active on cold mount when daemon reports helper_installed=false", async () => {
+    const tauri = installMockTauri();
+    vi.spyOn(api, "computerConfig").mockResolvedValue({
+      enabled: true,
+      mode: "controlled",
+      pointer_pause: true,
+      double_esc_abort: true,
+    });
+    vi.spyOn(api, "computerPermissions").mockResolvedValue({
+      platform: "windows",
+      accessibility: true,
+      screen_recording: true,
+      microphone: true,
+      helper_installed: false,
+    });
+
+    render(<ComputerControlBar />);
+    await act(async () => {
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    });
+
+    expect(isComputerSafetyHelperOwned()).toBe(false);
+    act(() => {
+      useComputerControlStore.getState().setActiveApp({ appName: "Notepad", appId: "notepad" });
+    });
+    expect(tauri.invokeCalls.map((c) => c.command)).toContain("computer_safety_start");
+    tauri.cleanup();
+  });
+});

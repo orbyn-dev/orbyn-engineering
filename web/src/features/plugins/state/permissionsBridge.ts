@@ -24,6 +24,83 @@ export interface PermissionsGuideStatus {
   detail?: string;
   screen_recording_requires_relaunch?: boolean;
   ad_hoc_signed?: boolean;
+  helper_installed?: boolean;
+  helper_running?: boolean;
+  helper_bundle_id?: string;
+  helper_bundle_path?: string;
+}
+
+const HELPER_POLL_INTERVAL_MS = 1000;
+
+let helperModeActive: boolean | null = null;
+let helperProbeInflight: Promise<SystemPermissionStatus | null> | null = null;
+let helperPollTimer: ReturnType<typeof setInterval> | null = null;
+let helperPollInflight = false;
+let helperPollGen = 0;
+let bridgeResetSeq = 0;
+const helperSubscribers = new Set<(status: PermissionsGuideStatus) => void>();
+
+function clearHelperPollTimer(): void {
+  if (helperPollTimer !== null) {
+    clearInterval(helperPollTimer);
+    helperPollTimer = null;
+  }
+  helperPollInflight = false;
+}
+
+function emitHelperUpdate(status: PermissionsGuideStatus): void {
+  for (const listener of [...helperSubscribers]) {
+    listener(status);
+  }
+}
+
+function isAbortError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  return (
+    (error instanceof Error && error.name === "AbortError") ||
+    (isRecord(error) && error.name === "AbortError")
+  );
+}
+
+function isHelperPollDone(status: SystemPermissionStatus, panes?: PermissionPane[]): boolean {
+  if (!status.accessibility || !status.screen_recording) return false;
+  if (panes?.includes("microphone")) return status.microphone;
+  return true;
+}
+
+/** Resets helper-backed mode and polling state (used by store reset / tests). */
+export function resetPermissionsBridge(): void {
+  bridgeResetSeq += 1;
+  helperPollGen += 1;
+  clearHelperPollTimer();
+  helperModeActive = null;
+  helperProbeInflight = null;
+  helperSubscribers.clear();
+}
+
+async function probeHelperMode(): Promise<SystemPermissionStatus | null> {
+  if (helperProbeInflight) return helperProbeInflight;
+  const rSeq = bridgeResetSeq;
+  const pending = api
+    .computerPermissions()
+    .then((daemon) => {
+      if (rSeq === bridgeResetSeq) {
+        helperModeActive = daemon.helper_installed === true;
+      }
+      return daemon;
+    })
+    .catch((error) => {
+      if (isAbortError(error)) throw error;
+      if (rSeq === bridgeResetSeq && helperModeActive === null) {
+        helperModeActive = false;
+      }
+      return null;
+    })
+    .finally(() => {
+      if (helperProbeInflight === pending) helperProbeInflight = null;
+    });
+  helperProbeInflight = pending;
+  return pending;
 }
 
 type TauriEventBridge = {
@@ -106,18 +183,27 @@ function parseDesktopStatus(raw: unknown): PermissionsGuideStatus | null {
   };
 }
 
-function fromSystemStatus(status: SystemPermissionStatus): PermissionsGuideStatus {
+function fromSystemStatus(status: SystemPermissionStatus, polling = false): PermissionsGuideStatus {
+  const helperInstalled = status.helper_installed === true;
   const allGranted = status.accessibility && status.screen_recording && status.microphone;
   return {
-    supported: false,
+    supported: helperInstalled,
     platform: status.platform,
     accessibility: status.accessibility,
     screen_recording: status.screen_recording,
     microphone: status.microphone,
     all_granted: allGranted,
-    polling: false,
+    polling,
     panes: buildPanes(status.accessibility, status.screen_recording, status.microphone),
     ...(status.detail !== undefined ? { detail: status.detail } : {}),
+    ...(typeof status.helper_installed === "boolean" ? { helper_installed: status.helper_installed } : {}),
+    ...(typeof status.helper_running === "boolean" ? { helper_running: status.helper_running } : {}),
+    ...(typeof status.helper_bundle_id === "string" ? { helper_bundle_id: status.helper_bundle_id } : {}),
+    ...(typeof status.helper_bundle_path === "string" ? { helper_bundle_path: status.helper_bundle_path } : {}),
+    ...(typeof status.ad_hoc_signed === "boolean" ? { ad_hoc_signed: status.ad_hoc_signed } : {}),
+    ...(typeof status.screen_recording_requires_relaunch === "boolean"
+      ? { screen_recording_requires_relaunch: status.screen_recording_requires_relaunch }
+      : {}),
   };
 }
 
@@ -132,29 +218,63 @@ export function isPermissionsBridgeAvailable(): boolean {
 }
 
 /**
- * Reads OS permission status via Tauri `computer_permissions_status` when inside the desktop shell,
- * falling back to `GET /api/computer/permissions` outside Tauri.
+ * Reads OS permission status. Queries `GET /api/computer/permissions` first: when the
+ * privileged `Orbyn Computer Use.app` helper is installed (`helper_installed === true`),
+ * the daemon status is authoritative so the Tauri shell never overwrites helper TCC state.
+ * Otherwise falls back to Tauri `computer_permissions_status` on desktop, or the daemon response.
  */
 export async function readPermissionsGuideStatus(signal?: AbortSignal): Promise<PermissionsGuideStatus> {
+  const rSeq = bridgeResetSeq;
+  const wasHelperMode = helperModeActive === true;
+  let daemonStatus: SystemPermissionStatus | null = null;
+  let daemonError: unknown = null;
+  try {
+    daemonStatus = await api.computerPermissions(signal);
+    if (daemonStatus.helper_installed === true) {
+      if (rSeq === bridgeResetSeq) helperModeActive = true;
+      return fromSystemStatus(daemonStatus, helperPollTimer !== null);
+    }
+    if (rSeq === bridgeResetSeq) {
+      helperModeActive = false;
+      clearHelperPollTimer();
+    }
+  } catch (error) {
+    if (isAbortError(error, signal) || wasHelperMode) {
+      throw error;
+    }
+    daemonError = error;
+  }
+
   const internals = getBridge();
   if (typeof internals?.invoke === "function") {
     try {
       const raw = await Promise.resolve(internals.invoke.call(internals, "computer_permissions_status"));
       const parsed = parseDesktopStatus(raw);
-      if (parsed) return parsed;
+      if (parsed) {
+        if (rSeq === bridgeResetSeq) helperModeActive = false;
+        return parsed;
+      }
     } catch {
-      // Fall through to HTTP service capability check when desktop command is unavailable.
+      // Fall through to daemon response or error when desktop command is unavailable.
     }
   }
-  const fallback = await api.computerPermissions(signal);
-  return fromSystemStatus(fallback);
+  if (daemonStatus) return fromSystemStatus(daemonStatus, false);
+  throw daemonError;
 }
 
 /**
- * Opens the requested OS System Settings privacy pane via Tauri `computer_permissions_open_pane`.
- * Returns `false` when running outside the desktop shell.
+ * Opens the requested OS System Settings privacy pane.
+ * Uses `POST /api/computer/permissions/open` when helper-backed mode is active so
+ * `Orbyn Computer Use.app` registers itself in System Settings; otherwise uses Tauri.
  */
 export async function openPermissionPane(pane: PermissionPane): Promise<boolean> {
+  if (helperModeActive === null) {
+    await probeHelperMode();
+  }
+  if (helperModeActive === true) {
+    const res = await api.openComputerPermissionPane(pane);
+    return res.opened;
+  }
   const internals = getBridge();
   if (typeof internals?.invoke !== "function") return false;
   await Promise.resolve(internals.invoke.call(internals, "computer_permissions_open_pane", { pane }));
@@ -162,10 +282,53 @@ export async function openPermissionPane(pane: PermissionPane): Promise<boolean>
 }
 
 /**
- * Starts the 1000ms desktop permission poll via `computer_permissions_start_poll`,
- * falling back to a single non-polling capability read outside Tauri.
+ * Starts the 1000ms permission poll.
+ * In helper-backed mode, polls `GET /api/computer/permissions` until required panes are granted
+ * without calling Tauri `computer_permissions_start_poll`. Otherwise uses Tauri or a single read.
  */
 export async function startPermissionsPoll(panes?: PermissionPane[]): Promise<PermissionsGuideStatus> {
+  const rSeq = bridgeResetSeq;
+  clearHelperPollTimer();
+  const gen = ++helperPollGen;
+  let initialDaemon: SystemPermissionStatus | null = null;
+  if (helperModeActive === null) {
+    initialDaemon = await probeHelperMode();
+    if (rSeq !== bridgeResetSeq || gen !== helperPollGen) {
+      return fromSystemStatus(
+        initialDaemon ?? { accessibility: false, screen_recording: false, microphone: false, platform: "unknown" },
+        false,
+      );
+    }
+  }
+
+  if (helperModeActive === true) {
+    const daemon = initialDaemon ?? (await api.computerPermissions());
+    if (rSeq !== bridgeResetSeq || gen !== helperPollGen) return fromSystemStatus(daemon, false);
+    if (daemon.helper_installed === true) {
+      const done = isHelperPollDone(daemon, panes);
+      if (!done) {
+        helperPollTimer = setInterval(() => {
+          if (helperPollInflight || gen !== helperPollGen || rSeq !== bridgeResetSeq) return;
+          helperPollInflight = true;
+          void api
+            .computerPermissions()
+            .then((next) => {
+              if (gen !== helperPollGen || rSeq !== bridgeResetSeq) return;
+              const finished = next.helper_installed !== true || isHelperPollDone(next, panes);
+              if (finished) clearHelperPollTimer();
+              emitHelperUpdate(fromSystemStatus(next, !finished));
+            })
+            .catch(() => undefined)
+            .finally(() => {
+              if (gen === helperPollGen) helperPollInflight = false;
+            });
+        }, HELPER_POLL_INTERVAL_MS);
+      }
+      return fromSystemStatus(daemon, !done);
+    }
+    if (rSeq === bridgeResetSeq) helperModeActive = false;
+  }
+
   const internals = getBridge();
   if (typeof internals?.invoke === "function") {
     const args = panes && panes.length > 0 ? { panes } : {};
@@ -176,11 +339,15 @@ export async function startPermissionsPoll(panes?: PermissionPane[]): Promise<Pe
     if (parsed) return parsed;
     throw new Error("Invalid desktop permissions poll response.");
   }
-  return readPermissionsGuideStatus();
+  return initialDaemon ? fromSystemStatus(initialDaemon, false) : readPermissionsGuideStatus();
 }
 
-/** Stops any active desktop permission poll via `computer_permissions_stop_poll`. */
+/** Stops any active helper-backed or desktop permission poll. */
 export async function stopPermissionsPoll(): Promise<PermissionsGuideStatus | null> {
+  helperPollGen += 1;
+  const hadHelperPoll = helperPollTimer !== null;
+  clearHelperPollTimer();
+  if (helperModeActive || hadHelperPoll) return null;
   const internals = getBridge();
   if (typeof internals?.invoke !== "function") return null;
   const raw = await Promise.resolve(internals.invoke.call(internals, "computer_permissions_stop_poll"));
@@ -188,17 +355,20 @@ export async function stopPermissionsPoll(): Promise<PermissionsGuideStatus | nu
 }
 
 /**
- * Subscribes to `"computer:permissions_updated"` Tauri events without importing `@tauri-apps/*`.
- * Safely no-ops in browser / Vitest environments lacking `__TAURI_INTERNALS__`.
+ * Subscribes to helper-backed poll updates and `"computer:permissions_updated"` Tauri events
+ * without importing `@tauri-apps/*`. Tauri shell events are ignored while helper mode is active.
  */
 export function subscribePermissionsUpdates(
   handler: (status: PermissionsGuideStatus) => void,
 ): () => void {
+  helperSubscribers.add(handler);
   const internals = getBridge();
   const invoke = internals?.invoke;
   const transform = internals?.transformCallback;
   if (typeof invoke !== "function" || typeof transform !== "function") {
-    return () => undefined;
+    return () => {
+      helperSubscribers.delete(handler);
+    };
   }
 
   let disposed = false;
@@ -206,7 +376,7 @@ export function subscribePermissionsUpdates(
   let resolvedEventId: number | null = null;
 
   const callbackId = transform.call(internals, (message) => {
-    if (disposed) return;
+    if (disposed || helperModeActive !== false) return;
     const parsed = parseDesktopStatus(unwrapEventPayload(message));
     if (parsed) handler(parsed);
   });
@@ -254,6 +424,7 @@ export function subscribePermissionsUpdates(
     });
 
   return () => {
+    helperSubscribers.delete(handler);
     if (disposed) return;
     disposed = true;
     if (resolvedEventId !== null) {

@@ -287,6 +287,28 @@
 .plugins-grant-row:first-of-type,
 .plugins-history-row:first-of-type { border-top: 0; padding-top: 0; }
 
+.plugins-helper-block { display: flex; flex-direction: column; gap: 8px; }
+.plugins-helper-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-sunken);
+}
+.plugins-helper-meta { flex: 1 1 240px; min-width: 0; }
+.plugins-helper-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.plugins-helper-path {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .plugins-grant-id { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 220px; }
 .plugins-grant-icon {
   display: inline-flex;

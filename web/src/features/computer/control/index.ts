@@ -2,6 +2,8 @@ export { ComputerControlBar } from "./ComputerControlBar";
 export type { ComputerControlBarProps } from "./ComputerControlBar";
 export {
   computerSafetyConfigure,
+  isComputerSafetyHelperOwned,
+  setComputerSafetyHelperOwned,
   type ComputerSafetyConfigureOptions,
 } from "./computerSafety";
 export {

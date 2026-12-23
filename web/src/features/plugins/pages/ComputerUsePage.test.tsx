@@ -450,4 +450,104 @@ describe("ComputerUsePage running-app picker", () => {
       }),
     );
   });
+
+  it("renders Orbyn Computer Use.app helper row, helper copy, routes pane open and Restart helper to daemon, and skips Tauri safety configure", async () => {
+    const helperPath = "/Users/dev/Library/Application Support/Orbyn/Orbyn Computer Use.app";
+    let helperRunning = true;
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "computer_permissions_status") {
+        // Stale shell status claiming everything is granted — must be ignored!
+        return {
+          platform: "macos",
+          accessibility: true,
+          screen_recording: true,
+          microphone: true,
+          all_granted: true,
+          polling: false,
+          panes: [],
+        };
+      }
+      if (command === "plugin:event|listen") return 95;
+      return null;
+    });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+      invoke,
+      transformCallback: () => 1,
+    };
+
+    const permissionsSpy = vi.spyOn(api, "computerPermissions").mockImplementation(async () => ({
+      platform: "macos",
+      accessibility: false,
+      screen_recording: false,
+      microphone: true,
+      helper_installed: true,
+      helper_running: helperRunning,
+      helper_bundle_id: "com.orbyn.computer-use",
+      helper_bundle_path: helperPath,
+      ad_hoc_signed: true,
+      screen_recording_requires_relaunch: true,
+    }));
+    const openPaneSpy = vi
+      .spyOn(api, "openComputerPermissionPane")
+      .mockResolvedValue({ opened: true, ok: true, pane: "accessibility" });
+    const restartSpy = vi.spyOn(api, "restartComputerHelper").mockResolvedValue({
+      installed: true,
+      running: true,
+      pid: 9912,
+      bundle_id: "com.orbyn.computer-use",
+      bundle_path: helperPath,
+      ad_hoc_signed: true,
+    });
+
+    const user = userEvent.setup();
+    render(<PluginsPage plugin="computer_use" />);
+    expect(await screen.findByRole("heading", { name: "Computer Use" })).toBeVisible();
+
+    // Helper status row renders with title, Running pill, truncated bundle path tooltip, and Restart helper button.
+    const helperRow = await screen.findByTestId("computer-helper-row");
+    expect(within(helperRow).getByText("Orbyn Computer Use.app")).toBeVisible();
+    expect(within(helperRow).getByText("Running")).toBeVisible();
+    expect(within(helperRow).getByTitle(helperPath)).toBeVisible();
+
+    // Ad-hoc banner and Screen Recording hint name Orbyn Computer Use.app.
+    const adHocBanner = screen.getByTestId("ad-hoc-signing-banner");
+    expect(adHocBanner).toHaveTextContent(/This local build of Orbyn Computer Use\.app is ad-hoc signed/i);
+    expect(
+      screen.getByText(
+        "After turning it on for Orbyn Computer Use.app in System Settings, click Restart helper above.",
+      ),
+    ).toBeVisible();
+
+    // Tauri shell status was never used to overwrite helper status.
+    expect(invoke).not.toHaveBeenCalledWith("computer_permissions_status");
+
+    // Clicking Open System Settings routes to POST /api/computer/permissions/open, not Tauri.
+    await user.click(screen.getByRole("button", { name: "Open System Settings for Accessibility" }));
+    expect(openPaneSpy).toHaveBeenCalledExactlyOnceWith("accessibility");
+    expect(invoke).not.toHaveBeenCalledWith("computer_permissions_open_pane", expect.anything());
+    expect(invoke).not.toHaveBeenCalledWith("computer_permissions_start_poll", expect.anything());
+
+    // Clicking Restart helper calls api.restartComputerHelper() and refreshes permissions.
+    const permCallsBeforeRestart = permissionsSpy.mock.calls.length;
+    await user.click(within(helperRow).getByRole("button", { name: "Restart helper" }));
+    await waitFor(() => expect(restartSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(permissionsSpy.mock.calls.length).toBeGreaterThan(permCallsBeforeRestart));
+
+    // If Restart helper fails, an inline error renders inside the helper block.
+    helperRunning = false;
+    restartSpy.mockRejectedValueOnce(new Error("Helper launch failed"));
+    await user.click(within(helperRow).getByRole("button", { name: "Restart helper" }));
+    expect(await within(helperRow).findByTestId("computer-helper-error")).toBeVisible();
+    await waitFor(() => expect(within(helperRow).getByText("Stopped")).toBeVisible());
+
+    // Toggling safety switch in helper mode must NOT invoke Tauri computer_safety_configure.
+    const safetySection = screen.getByRole("region", { name: "Safety and interrupts" });
+    await user.click(
+      within(safetySection).getByRole("switch", { name: "Auto-pause on pointer movement" }),
+    );
+    await waitFor(() =>
+      expect(usePluginsStore.getState().overview?.computer_use.pointer_pause).toBe(false),
+    );
+    expect(invoke).not.toHaveBeenCalledWith("computer_safety_configure", expect.anything());
+  });
 });

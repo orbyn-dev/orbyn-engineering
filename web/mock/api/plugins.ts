@@ -25,28 +25,16 @@ import {
 export type { VoiceStreamFrame };
 
 const PROTECTED_APP_MARKERS = [
-  "com.apple.keychainaccess",
-  "keychainaccess",
-  "com.apple.passwords",
-  "com.apple.securityagent",
-  "securityagent",
-  "com.apple.coreservicesuiagent",
-  "coreservicesuiagent",
-  "consent.exe",
-  "credentialuibroker.exe",
-  "com.agilebits.onepassword",
-  "1password",
-  "com.bitwarden.desktop",
-  "bitwarden",
-  "org.keepassxc.keepassxc",
-  "keepassxc",
-  "com.dashlane",
-  "dashlane",
-  "com.lastpass",
-  "lastpass",
+  "com.apple.keychainaccess", "keychainaccess", "com.apple.passwords",
+  "com.apple.securityagent", "securityagent", "com.apple.coreservicesuiagent",
+  "coreservicesuiagent", "consent.exe", "credentialuibroker.exe",
+  "com.agilebits.onepassword", "1password", "com.bitwarden.desktop",
+  "bitwarden", "org.keepassxc.keepassxc", "keepassxc",
+  "com.dashlane", "dashlane", "com.lastpass", "lastpass",
 ] as const;
 
 const COMPUTER_MODES = new Set<ComputerMode>(["off", "guide_only", "controlled"]);
+const PERMISSION_PANES = new Set(["accessibility", "screen_recording", "microphone"]);
 const VOICE_ENGINES = new Set<VoiceEngineKind>(["builtin_sherpa", "os_native"]);
 const VOICE_MODES = new Set<VoiceInputMode>(["dictation", "push_to_talk", "continuous"]);
 const CONSENT_DECISIONS = new Set<AppConsentDecision>(["allow_once", "always_allow", "deny"]);
@@ -70,12 +58,7 @@ function isProtectedComputerApp(value: string): boolean {
 }
 
 function defaultComputerUse(): ComputerUseConfig {
-  return {
-    enabled: false,
-    mode: "off",
-    pointer_pause: true,
-    double_esc_abort: true,
-  };
+  return { enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true };
 }
 
 function defaultHistory(): ComputerHistoryEntry[] {
@@ -195,6 +178,16 @@ function normalizeComputerConfig(next: ComputerUseConfig): ComputerUseConfig {
   return next;
 }
 
+function defaultPermissions(): SystemPermissionStatus {
+  return {
+    accessibility: false,
+    screen_recording: false,
+    microphone: false,
+    platform: "macos",
+    detail: "OS permission status is queried by the desktop shell.",
+  };
+}
+
 export function createPluginsMock() {
   let computerUse: ComputerUseConfig = defaultComputerUse();
   let voice: VoiceConfig = defaultVoiceConfig();
@@ -202,13 +195,7 @@ export function createPluginsMock() {
   let pluginConfigs = new Map<string, Record<string, unknown>>();
   let grants = new Map<string, AppConsentGrant>();
   let history: ComputerHistoryEntry[] = defaultHistory();
-  let permissions: SystemPermissionStatus = {
-    accessibility: false,
-    screen_recording: false,
-    microphone: false,
-    platform: "macos",
-    detail: "OS permission status is queried by the desktop shell.",
-  };
+  let permissions: SystemPermissionStatus = defaultPermissions();
   let stampCounter = 0;
   let overviewError: string | null = null;
   const voiceRuntime = createVoicePluginMock(
@@ -237,13 +224,7 @@ export function createPluginsMock() {
     pluginConfigs = new Map();
     grants = new Map();
     history = defaultHistory();
-    permissions = {
-      accessibility: false,
-      screen_recording: false,
-      microphone: false,
-      platform: "macos",
-      detail: "OS permission status is queried by the desktop shell.",
-    };
+    permissions = defaultPermissions();
     stampCounter = 0;
     overviewError = null;
     voiceRuntime.reset();
@@ -521,6 +502,28 @@ export function createPluginsMock() {
       }
       if (method === "GET" && seg[2] === "permissions" && seg.length === 3) {
         return { status: 200, body: structuredClone(permissions) };
+      }
+      if (method === "POST" && seg[2] === "permissions" && seg[3] === "open" && seg.length === 4) {
+        const pane = isRecord(body) && typeof body.pane === "string" ? body.pane : "";
+        if (!PERMISSION_PANES.has(pane)) {
+          return err(400, "invalid_input", "Invalid permission pane.");
+        }
+        return { status: 200, body: { ok: true, pane } };
+      }
+      if (method === "POST" && seg[2] === "helper" && seg[3] === "restart" && seg.length === 4) {
+        if (permissions.helper_installed !== true) {
+          return err(422, "helper_unavailable", "Orbyn Computer Use.app helper is not installed.");
+        }
+        permissions = { ...permissions, helper_running: true };
+        return {
+          status: 200,
+          body: {
+            installed: true, staged: true, running: true, pid: 4242,
+            bundle_id: permissions.helper_bundle_id ?? null,
+            bundle_path: permissions.helper_bundle_path ?? null,
+            ad_hoc_signed: permissions.ad_hoc_signed ?? null,
+          },
+        };
       }
       if (seg[2] === "grants") {
         if (method === "GET" && seg.length === 3) {

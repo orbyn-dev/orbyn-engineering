@@ -9,7 +9,10 @@ import {
   computerSafetyStart,
   computerSafetyStop,
   hasComputerSafetyBridge,
+  isComputerSafetyHelperOwned,
   listenComputerEvent,
+  setComputerSafetyHelperOwned,
+  subscribeComputerSafetyHelperOwned,
 } from "./computerSafety";
 import { toFailure } from "../../../lib/useAsync";
 import {
@@ -96,7 +99,7 @@ let safetyArmed = false;
 let safetyArmGen = 0;
 
 function armSafetyIfControlled(config: ComputerUseConfig): void {
-  if (!config.enabled || config.mode !== "controlled" || safetyArmed) return;
+  if (!config.enabled || config.mode !== "controlled" || safetyArmed || isComputerSafetyHelperOwned()) return;
   const gen = ++safetyArmGen;
   safetyArmed = true;
   void computerSafetyStart(
@@ -116,6 +119,10 @@ function disarmSafetyIfArmed(): void {
   safetyArmed = false;
   void computerSafetyStop();
 }
+
+subscribeComputerSafetyHelperOwned((owned) => {
+  if (owned) disarmSafetyIfArmed();
+});
 
 async function disableControl(config: ComputerUseConfig): Promise<ComputerUseConfig> {
   const saved = await api.updateComputerConfig({ ...config, enabled: false, mode: "off" });
@@ -186,7 +193,9 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       safetyArmed = false;
       void computerSafetyStop();
     } else if (isControlled && safetyArmed) {
-      if (
+      if (isComputerSafetyHelperOwned()) {
+        disarmSafetyIfArmed();
+      } else if (
         prev.config.pointer_pause !== config.pointer_pause ||
         prev.config.double_esc_abort !== config.double_esc_abort
       ) {
@@ -334,7 +343,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
     set({ busy: true, error: null });
     let attemptedEnable = false;
     try {
-      if (hasComputerSafetyBridge()) {
+      if (hasComputerSafetyBridge() && !isComputerSafetyHelperOwned()) {
         const gen = ++safetyArmGen;
         await computerSafetyStart(
           { pointerPause: config.pointer_pause, doubleEscAbort: config.double_esc_abort },
@@ -467,36 +476,26 @@ export function useComputerControl(options: UseComputerControlOptions = {}): Com
 
     const fetchConfig = (fromUpdateEvent: boolean) => {
       const seqAtStart = mutationSeq;
-      void api
-        .computerConfig()
-        .then((cfg) => {
-          if (
-            cancelled ||
-            seqAtStart !== mutationSeq ||
-            useComputerControlStore.getState().busy
-          ) {
-            return;
-          }
-          const current = useComputerControlStore.getState();
-          if (!fromUpdateEvent) {
-            const alreadyActiveLocally =
-              current.visible ||
-              current.config.enabled ||
-              current.pausedByHuman ||
-              current.activeAppName !== null;
-            if (!cfg.enabled && alreadyActiveLocally) return;
-          }
-          current.syncConfig(cfg);
-        })
+      void api.computerConfig().then((cfg) => {
+        if (cancelled || seqAtStart !== mutationSeq || useComputerControlStore.getState().busy) return;
+        const current = useComputerControlStore.getState();
+        if (!fromUpdateEvent) {
+          const alreadyActiveLocally =
+            current.visible || current.config.enabled || current.pausedByHuman || current.activeAppName !== null;
+          if (!cfg.enabled && alreadyActiveLocally) return;
+        }
+        current.syncConfig(cfg);
+      }).catch(() => undefined);
+    };
+
+    if (hasComputerSafetyBridge()) {
+      void api.computerPermissions()
+        .then((perms) => { if (!cancelled) setComputerSafetyHelperOwned(Boolean(perms.helper_installed)); })
         .catch(() => undefined);
-    };
-
+    }
     fetchConfig(false);
-    const onPluginsUpdated = () => {
-      fetchConfig(true);
-    };
+    const onPluginsUpdated = () => fetchConfig(true);
     window.addEventListener("orbyn:plugins-updated", onPluginsUpdated);
-
     return () => {
       cancelled = true;
       window.removeEventListener("orbyn:plugins-updated", onPluginsUpdated);

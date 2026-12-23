@@ -30,6 +30,33 @@ function getSafetyBridge(): TauriBridge | undefined {
   return bridge() as TauriBridge | undefined;
 }
 
+let helperOwnedSafety = false;
+const helperOwnedListeners = new Set<(owned: boolean) => void>();
+
+/** Marks whether the privileged `Orbyn Computer Use.app` helper owns macOS safety hooks. */
+export function setComputerSafetyHelperOwned(owned: boolean): void {
+  if (helperOwnedSafety === owned) return;
+  helperOwnedSafety = owned;
+  for (const listener of [...helperOwnedListeners]) {
+    listener(owned);
+  }
+}
+
+/** Subscribes to changes in helper safety ownership (e.g. cold-start disarm). */
+export function subscribeComputerSafetyHelperOwned(
+  listener: (owned: boolean) => void,
+): () => void {
+  helperOwnedListeners.add(listener);
+  return () => {
+    helperOwnedListeners.delete(listener);
+  };
+}
+
+/** Whether the privileged `Orbyn Computer Use.app` helper owns native safety hooks. */
+export function isComputerSafetyHelperOwned(): boolean {
+  return helperOwnedSafety;
+}
+
 export function hasComputerSafetyBridge(): boolean {
   return typeof getSafetyBridge()?.invoke === "function";
 }

@@ -1,7 +1,9 @@
 import { request } from "./transport.ts";
 import type {
   AppConsentGrant,
+  ComputerHelperRestartResult,
   ComputerHistoryEntry,
+  ComputerPermissionPane,
   ComputerStatus,
   ComputerUseConfig,
   PluginDescriptor,
@@ -40,6 +42,22 @@ export const pluginEndpoints = {
   /** OS permission capability status reported by the service. */
   computerPermissions: (signal?: AbortSignal) =>
     request<SystemPermissionStatus>("GET", "/api/computer/permissions", undefined, signal),
+
+  /** Opens an OS privacy settings pane through the privileged Computer Use helper. */
+  openComputerPermissionPane: async (
+    pane: ComputerPermissionPane,
+  ): Promise<{ opened: boolean; ok?: boolean; pane?: ComputerPermissionPane }> => {
+    const res = await request<{
+      opened?: boolean;
+      ok?: boolean;
+      pane?: ComputerPermissionPane;
+    }>("POST", "/api/computer/permissions/open", { pane });
+    return { ...res, opened: res.opened ?? res.ok === true };
+  },
+
+  /** Restarts the privileged Computer Use helper and re-syncs safety from persisted config. */
+  restartComputerHelper: () =>
+    request<ComputerHelperRestartResult>("POST", "/api/computer/helper/restart", {}),
 
   /** Lists running non-protected desktop apps for the per-app consent picker. */
   listComputerApps: (signal?: AbortSignal) =>

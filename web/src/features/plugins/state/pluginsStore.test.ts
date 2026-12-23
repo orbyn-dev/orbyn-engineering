@@ -486,6 +486,7 @@ describe("pluginsStore and plugins mock API", () => {
     };
 
     const startPromise = usePluginsStore.getState().startPermissionPoll(["accessibility"]);
+    await vi.waitFor(() => expect(resolveStart).toBeDefined());
     await usePluginsStore.getState().stopPermissionPoll();
     resolveStart({
       platform: "macos",
