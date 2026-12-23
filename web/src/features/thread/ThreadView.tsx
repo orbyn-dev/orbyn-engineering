@@ -53,7 +53,7 @@ import { SubagentBar } from "./prompts/SubagentBar";
 import { LedgerPin } from "./session/LedgerPin";
 import { useVisit } from "./useVisit";
 import { ThreadFind } from "./view/ThreadFind";
-import { GoalLine, RunStatusLine } from "./view/ThreadStatusLines";
+import { BackgroundWorkLine, GoalLine, RunStatusLine } from "./view/ThreadStatusLines";
 import { TopBar } from "./view/ThreadTopBar";
 import { useProactivePanels } from "./view/useProactivePanels";
 
@@ -400,6 +400,7 @@ export function ThreadView({ id }: { id: string }) {
                   />
                   <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
                   {!crewChannel.bots.some(isDelegatedBotLive) ? <RunStatusLine thread={thread} /> : null}
+                  <BackgroundWorkLine thread={thread} bots={crewChannel.bots} onSelectBot={botPanelTabs.openBotTab} />
                 </>
               }
             />
