@@ -33,7 +33,7 @@ export function useTaskRunNotifications() {
       if (!failed && run.outcome !== "completed") return;
       const text = `Task “${name}” ${failed ? "failed" : "finished"}.`;
       const { threadNotifications, pushToast } = useUi.getState();
-      const view = () => navigate({ name: "settings", section: "tasks", task: run.task_id });
+      const view = () => navigate({ name: "tasks", task: run.task_id });
       pushToast(text, failed ? "failed" : "done", { label: "View", run: view });
       // The same path thread notices take: the system notification, when the app is in the background.
       if (threadNotifications && (document.hidden || !document.hasFocus()) && "Notification" in window && Notification.permission === "granted") {

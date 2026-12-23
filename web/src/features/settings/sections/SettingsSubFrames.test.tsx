@@ -77,14 +77,14 @@ it("s-x-chat-shortcut: Send shortcut offers Enter, Enter with several lines, and
 it("s-x-chat-display: reading and composer rows carry the design's labels and notes", async () => {
   const user = userEvent.setup();
   render(<ChatSection />);
-  await user.click(screen.getByRole("button", { name: "More chat & links" }));
+  await user.click(screen.getByRole("button", { name: "More chat" }));
   const stamp = screen.getByRole("radiogroup", { name: "Timestamp format" });
   for (const name of ["System default", "12-hour", "24-hour"]) expect(within(stamp).getByRole("radio", { name })).toBeVisible();
   const rows: [string, string | null][] = [
     ["Word wrap", "Wrap long lines in code"],
     ["Keep checkout and branch visible", "In the composer’s context line"],
+    ["Context window indicator", "Shows how full the context is, as a circle in the composer."],
     ["Show skills in the slash menu", null],
-    ["Float pages agents open", "Float a page over the chat instead of replacing the panel"],
     ["Open Changes after large turns", "Opens the Changes panel by itself"],
   ];
   for (const [name, note] of rows) {

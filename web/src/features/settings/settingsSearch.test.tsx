@@ -17,7 +17,7 @@ it("s-search: finds a specific label regardless of word order and excludes deskt
   expect(searchSettings("command line tool", false)).toEqual([]);
   expect(searchSettings("command line tool", true)).toHaveLength(1);
   expect(searchSettings("  ", true)).toEqual([]);
-  expect(searchSettings("browser profiles", false).map((item) => item.section)).toEqual(["browser"]);
+  expect(searchSettings("context window indicator", false).map((item) => item.section)).toEqual(["chat"]);
   expect(searchSettings("Accessibility", true, new Set(["cli"]))).toEqual([]);
   expect(searchSettings("Accessibility", true, new Set(["accessibility"]))).toHaveLength(1);
   expect(searchSettings("App updates", true, new Set()).map((item) => item.id)).toEqual(["about-app-update-mode"]);
@@ -54,16 +54,6 @@ it("leaves Font smoothing out for an iPhone user agent that says like Mac OS X",
   expect(searchSettings("font smoothing", true)).toEqual([]);
 });
 
-it("finds Open links from other apps here on a Mac client", () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-  expect(searchSettings("links from other apps", true).map((item) => item.id)).toEqual(["chat-open-links-from-other-apps"]);
-});
-
-it("leaves Open links from other apps here out on a Windows client", () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-  expect(searchSettings("links from other apps", true)).toEqual([]);
-});
-
 it("navigates from an exact result to an asynchronously loaded row", async () => {
   const user = userEvent.setup();
   installMockFetch();
@@ -83,7 +73,7 @@ it("navigates from an exact result to an asynchronously loaded row", async () =>
 });
 
 it("finds settings using plain-English keywords without adding false matches", () => {
-  expect(searchSettings("cookies", false).map((item) => item.id)).toEqual(["browser-profiles"]);
+  expect(searchSettings("composer meter", false).map((item) => item.id)).toEqual(["chat-context-window-indicator"]);
   expect(searchSettings("sleep power", false).map((item) => item.id)).toEqual(["general-keep-the-computer-awake-during-runs"]);
   expect(searchSettings("Worktree location", true)).toEqual([]);
 });
@@ -92,13 +82,6 @@ it("indexes Reset app data under maintenance by reset, wipe, and factory keyword
   for (const query of ["reset", "wipe", "factory"]) {
     const matches = searchSettings(query, false);
     expect(matches.some((item) => item.id === "maintenance-reset-app-data" && item.section === "maintenance" && item.title === "Reset app data"), query).toBe(true);
-  }
-});
-
-it("indexes Semantic VCS (sem) under maintenance by semantic and sem keywords", () => {
-  for (const query of ["semantic", "sem", "offline"]) {
-    const matches = searchSettings(query, false);
-    expect(matches.some((item) => item.id === "maintenance-sem-status" && item.section === "maintenance" && item.title === "Semantic VCS (sem)"), query).toBe(true);
   }
 });
 
@@ -206,17 +189,13 @@ it("indexes the missing settings keywords and drops the removed idle-compaction 
     ["default model", "projects-default-model"],
     ["fallback model", "projects-fallback-model"],
     ["effort", "projects-effort-and-options"],
-    ["snap shot", "general-snap-shot"],
     ["poll pull requests", "general-poll-pull-requests"],
     ["saved login", "general-prefer-saved-login"],
     ["warm next turn", "chat-warm-next-turn"],
+    ["context window indicator", "chat-context-window-indicator"],
     ["app updates", "about-app-update-mode"],
-    ["preview zoom", "browser-preview-zoom"],
-    ["preview appearance", "browser-preview-appearance"],
     ["recover context", "threads-recover-context"],
     ["device notifications", "crew-device-notifications"],
-    ["voice", "tools-streaming-voice"],
-    ["computer use", "tools-computer-use"],
   ];
   for (const [query, id] of expected) {
     expect(searchSettings(query, false).map((item) => item.id), query).toContain(id);
@@ -314,6 +293,8 @@ it.each([
   ["usage", "Usage", "#/usage"],
   ["scheduled tasks", "Scheduled tasks", "#/tasks"],
   ["archive", "Archive", "#/archive"],
+  ["plugins", "Plugins", "#/plugins"],
+  ["browser", "Plugins", "#/plugins"],
 ])("finds the management destination for %s", async (query, label, href) => {
   installMockFetch();
   const user = userEvent.setup();
@@ -345,15 +326,7 @@ it("auto-expands More appearance when navigating from search to Contrast", async
   });
 });
 
-it("keeps only the run defaults in Preferences and links to the Work list", async () => {
-  installMockFetch();
-  render(<SettingsPage section="tasks" onClose={() => undefined} />);
-  expect(await screen.findByRole("switch", { name: "Notify when a run finishes or fails" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "Scheduled tasks" })).toHaveAttribute("href", "#/tasks");
-  expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
-});
-
-it("auto-expands More chat & links when navigating from search to Word wrap", async () => {
+it("auto-expands More chat when navigating from search to Word wrap", async () => {
   const user = userEvent.setup();
   installMockFetch();
   window.location.hash = "#/settings/general";

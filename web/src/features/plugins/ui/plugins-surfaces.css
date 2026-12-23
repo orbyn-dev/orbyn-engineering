@@ -20,6 +20,35 @@
 .plugins-page .setting-line:first-child { border-top: 0; }
 .plugins-page .setting-line-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .plugins-page .setting-line-title { color: var(--color-text); font-weight: 500; }
+.plugins-page .setting-line-desc { color: var(--color-muted); font-size: var(--text-caption); line-height: 1.4; }
+.plugins-page .setting-line-control { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.plugins-page .unit-field { display: inline-flex; align-items: center; gap: 6px; }
+.plugins-page .unit-field input[type="number"] {
+  width: 78px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-body);
+}
+.plugins-page .unit-field input[type="number"]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.plugins-page .search-address { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; width: min(320px, 100%); }
+.plugins-page .search-address input {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+.plugins-page .search-address input[aria-invalid="true"] { border-color: var(--color-danger); }
+.plugins-page .search-address input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.plugins-page .search-address-preview { color: var(--color-muted); font-size: var(--text-caption); overflow-wrap: anywhere; text-align: right; max-width: 340px; }
+.plugins-page .field-error { margin: 0; color: var(--color-danger); font-size: var(--text-caption); }
 
 .plugins-page .set-grp { margin: 0; padding: 14px 0 4px; color: var(--color-muted); font-size: var(--text-label); font-weight: 500; }
 .plugins-page .set-grp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 0 4px; }

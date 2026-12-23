@@ -1,9 +1,19 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { checkSearchAddress, customSearchUrl, SEARCH_PREVIEW_WORDS } from "../../panels";
 import { useUi } from "../../../product/state/ui";
 import { NativeSelect } from "../../../ui/native";
-import { settingsLabel } from "../settingsSearch";
-import { SettingRow } from "../rows/SettingRow";
+
+function SettingRow({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+  return (
+    <div className="setting-line">
+      <div className="setting-line-text">
+        <span className="setting-line-title">{title}</span>
+        {description ? <span className="setting-line-desc">{description}</span> : null}
+      </div>
+      <div className="setting-line-control">{children}</div>
+    </div>
+  );
+}
 
 /** The Browser panel's search engine, and for Custom the address, the sentence for a bad one and a preview (parity H2). */
 export function SearchEngineRows() {
@@ -23,7 +33,7 @@ export function SearchEngineRows() {
   const preview = check.ok ? customSearchUrl(draft, SEARCH_PREVIEW_WORDS) : null;
   return (
     <>
-      <SettingRow title={settingsLabel("chat-search-engine")} description="For the Browser panel’s address bar">
+      <SettingRow title="Search engine" description="For the Browser panel’s address bar">
         <NativeSelect
           ariaLabel="Search engine"
           value={engine}

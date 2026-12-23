@@ -230,14 +230,12 @@ describe("PluginsPage Hub", () => {
     );
   });
 
-  it("links Settings General Snap Shot row and Settings destinations to Plugins", async () => {
+  it("keeps Snap Shot out of Settings General while Settings search still opens Plugins", async () => {
     const user = userEvent.setup();
     const general = render(<GeneralSection />);
     await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
-    expect(screen.getByRole("link", { name: "Configure in Plugins" })).toHaveAttribute(
-      "href",
-      "#/plugins/snap_shot",
-    );
+    expect(screen.queryByRole("link", { name: "Configure in Plugins" })).toBeNull();
+    expect(screen.queryByText("Snap Shot")).toBeNull();
     general.unmount();
 
     const { container } = render(<SettingsPage section="general" onClose={() => undefined} />);

@@ -34,7 +34,7 @@ function Header({ engineName, source, checkedAt, onRefresh, busy }: { engineName
           <RefreshCw size={13} className={busy ? "spin" : undefined} aria-hidden />
         </IconButton>
       ) : null}
-      <IconButton label="Tools and connectors settings" onClick={() => navigate({ name: "settings", section: "tools" })}>
+      <IconButton label="Tools and connectors settings" onClick={() => navigate({ name: "plugins", plugin: "mcp" })}>
         <Settings size={13} aria-hidden />
       </IconButton>
     </div>
@@ -222,7 +222,7 @@ function ThreadTools({ threadId, engine }: { threadId: string; engine: string })
       <ToolsList projectId={project?.id} tools={data} engineName={engineName} mode="thread" />
       <CodeRunsList threadId={threadId} />
       <ProjectToolsSection project={project} />
-      <button type="button" className="tg-footlink" onClick={() => navigate({ name: "settings", section: "tools" })}>
+      <button type="button" className="tg-footlink" onClick={() => navigate({ name: "plugins", plugin: "mcp" })}>
         Tools and connectors settings
       </button>
     </div>

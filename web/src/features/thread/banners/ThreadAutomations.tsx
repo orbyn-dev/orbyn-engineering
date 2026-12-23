@@ -34,7 +34,7 @@ export function ThreadAutomations({ threadId }: { threadId: string }) {
   }, [threadId]);
   const pushToast = useUi((state) => state.pushToast);
   const route = useRoute();
-  const inSettings = route.name === "settings";
+  const inSettings = route.name === "settings" || route.name === "tasks";
   const wasInSettings = useRef(inSettings);
   const bound = (tasks.data ?? []).filter((task) => task.thread_id === threadId);
   const now = useNow(bound.some((task) => task.enabled && task.next_run_at !== null), 30_000);

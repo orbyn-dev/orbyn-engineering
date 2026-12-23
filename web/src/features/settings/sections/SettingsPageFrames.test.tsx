@@ -95,8 +95,8 @@ it("s-chat: Chat width, Send shortcut, While a turn runs, Show answers and Defau
   await user.click(answers);
   await waitFor(() => expect(screen.getByRole("button", { name: "Default access mode" })).toHaveTextContent("Full access"));
 
-  // Secondary chat controls stay tucked inside More chat & links until expanded.
+  // Secondary chat controls stay tucked inside More chat until expanded.
   expect(screen.queryByRole("switch", { name: "Render maths" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "More chat & links" }));
+  await user.click(screen.getByRole("button", { name: "More chat" }));
   expect(screen.getByRole("switch", { name: "Render maths" })).toBeVisible();
 });
