@@ -271,3 +271,9 @@ it("renders the Suggestions disclosure with a Lucide chevron, single-row compose
   expect(draftCss).toMatch(/\.draft-topbar-title\s*\{[^}]*font-size:\s*13\.5px;/s);
   expect(draftCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
 });
+
+it("scopes flex-column box layout and padded textarea sizing to .draft-stage so the toolbar stays anchored at the bottom", () => {
+  const draftCss = readFileSync(join(process.cwd(), "src/features/onboarding/styles/draftView.css"), "utf8");
+  expect(draftCss).toMatch(/\.draft-stage\s+\.composer-box\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/s);
+  expect(draftCss).toMatch(/\.draft-stage\s+\.composer\s+textarea\s*\{[^}]*min-height:\s*64px;[^}]*padding:\s*14px\s+16px\s+8px;/s);
+});

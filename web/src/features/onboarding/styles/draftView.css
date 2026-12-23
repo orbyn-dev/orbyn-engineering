@@ -27,7 +27,16 @@
 
 /* Keep the draft composer bar single-row on narrow widths, matching composerBar.css. */
 .draft-stage .composer-box {
+  display: flex;
+  flex-direction: column;
   container-type: inline-size;
+}
+.draft-stage .composer textarea {
+  flex: 1 0 auto;
+  min-height: 64px;
+  padding: 14px 16px 8px;
+  line-height: 1.625;
+  border-radius: var(--radius-20) var(--radius-20) 0 0;
 }
 .draft-stage .composer-bar {
   flex-wrap: nowrap;
