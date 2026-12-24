@@ -34,6 +34,7 @@ export function ScheduleList({ tasks, selected, onPick }: {
 }) {
   return (
     <nav aria-label="Scheduled tasks" className="schedule-list">
+      <div className="schedule-list-head">Scheduled tasks</div>
       {tasks.map((task) => (
         <button type="button" key={task.id} aria-current={task.id === selected ? "page" : undefined}
           onClick={() => onPick(task.id)}>
@@ -59,6 +60,7 @@ export function RunDestination({
         <span
           className="task-run-dest-badge"
           data-verified="false"
+          aria-label="Destination verification: Not recorded"
           title="Legacy run or firing that did not reach prompt admission"
         >
           Not recorded
