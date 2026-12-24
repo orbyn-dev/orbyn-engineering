@@ -1,6 +1,6 @@
 import type { EngineStatus, Project, Thread } from "../../api/types";
 
-export type AgentState = "ready" | "signin" | "missing";
+export type AgentState = "ready" | "signin" | "update" | "missing";
 
 export interface AgentRow {
   engine: EngineStatus;
@@ -14,9 +14,36 @@ export interface AgentRow {
 /** The agents worth listing: every managed one, and an ACP one once it is installed. */
 export const listedAgents = (engines: readonly EngineStatus[]): EngineStatus[] => engines.filter((engine) => engine.tier !== "acp" || engine.installed);
 
+/** True when an installed engine fails the version/compatibility readiness gate. */
+export function isEngineVersionBlocked(engine: EngineStatus): boolean {
+  const compat = engine.compatibility?.status;
+  return engine.support === "below_minimum" || compat === "unsupported" || compat === "broken";
+}
+
 export function agentRow(engine: EngineStatus): AgentRow {
   if (!engine.installed) return { engine, state: "missing", detail: "Not installed", status: "Not found" };
-  if (engine.auth === "logged_out") return { engine, state: "signin", detail: "Not signed in", status: "Needs sign-in" };
+  if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out") {
+    return { engine, state: "signin", detail: "Not signed in", status: "Needs sign-in" };
+  }
+  const problem = engine.problem?.trim() || null;
+  if (isEngineVersionBlocked(engine)) {
+    const reason = problem ?? engine.compatibility?.message?.trim() ?? "Below minimum supported version";
+    return {
+      engine,
+      state: "update",
+      detail: [engine.version, reason].filter(Boolean).join(" · "),
+      status: "Needs update",
+    };
+  }
+  if (problem || engine.start_issue?.kind === "failed") {
+    const reason = problem ?? engine.start_issue?.message?.trim() ?? "Couldn’t start";
+    return {
+      engine,
+      state: "update",
+      detail: [engine.version, reason].filter(Boolean).join(" · "),
+      status: engine.start_issue?.kind === "failed" ? "Start failed" : "Needs attention",
+    };
+  }
   const parts = [engine.version, engine.auth === "logged_in" ? "signed in" : null].filter(Boolean);
   return { engine, state: "ready", detail: parts.length > 0 ? parts.join(" · ") : "Installed", status: "Ready" };
 }

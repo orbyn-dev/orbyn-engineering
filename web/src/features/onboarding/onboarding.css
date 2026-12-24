@@ -634,9 +634,9 @@ input.welcome-radio:checked {
   color: var(--color-muted);
   font-size: var(--text-label);
 }
-.welcome-agent-state[data-state="signin"] {
-  color: var(--color-text);
-}
+.welcome-agent-state[data-state="signin"] { color: var(--color-text); }
+/* Below-minimum or failing engines highlight their status word in amber. */
+.welcome-agent-state[data-state="update"] { color: var(--color-warnText); }
 .welcome-project-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;

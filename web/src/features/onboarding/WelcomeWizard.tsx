@@ -17,6 +17,7 @@ import { useUi } from "../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { ProviderLogo } from "../../product/ui/ProviderLogo";
 import { NativeButton, StatusPill } from "../../ui/native";
+import { isEngineVersionBlocked } from "./welcomeModel";
 import "./onboarding.css";
 import "./styles/onboardingCard.css";
 import { BotFace, DEFAULT_BOT_FACE_STYLE } from "../crew";
@@ -52,7 +53,24 @@ export function ChiefStartCard({
  */
 export function engineReadiness(engine: EngineStatus): { label: string; tone: "accent" | "warn"; next: string | null; step?: string } {
   if (!engine.installed) return { label: "Not installed", tone: "warn", next: null, step: `Install ${engine.name}, then check again.` };
-  if (engine.auth === "logged_out") return { label: "Sign in needed", tone: "warn", next: engine.sign_in_command };
+  if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out") return { label: "Sign in needed", tone: "warn", next: engine.sign_in_command };
+  const problem = engine.problem?.trim() || null;
+  if (isEngineVersionBlocked(engine)) {
+    return {
+      label: "Update needed",
+      tone: "warn",
+      next: engine.update_command,
+      step: problem ?? engine.compatibility?.message?.trim() ?? engine.manual_hint ?? `Update ${engine.name}, then check again.`,
+    };
+  }
+  if (problem || engine.start_issue?.kind === "failed") {
+    return {
+      label: "Needs attention",
+      tone: "warn",
+      next: null,
+      step: problem ?? engine.start_issue?.message?.trim() ?? `Check ${engine.name} in Settings › Providers.`,
+    };
+  }
   return { label: "Ready", tone: "accent", next: null };
 }
 
@@ -114,12 +132,18 @@ function AgentsStep() {
                 <b>{engine.name}</b>
                 <small>{!engine.installed ? "Not installed" : engine.version ? `${engine.version} · installed` : "Installed"}</small>
               </span>
-              {ready.next ? <code className="welcome-agent-next">{ready.next}</code> : null}
+              {ready.next ? (
+                <code className="welcome-agent-next">{ready.next}</code>
+              ) : engine.installed && ready.step ? (
+                <span className="welcome-agent-next welcome-agent-text">{ready.step}</span>
+              ) : null}
               <span className="welcome-agent-act">
                 {ready.label === "Ready" ? (
                   <StatusPill tone="done" label="Ready" />
                 ) : ready.next ? (
                   <CopyAction command={ready.next} name={engine.name} />
+                ) : engine.installed ? (
+                  <StatusPill tone="waiting" label={ready.label} />
                 ) : null}
               </span>
             </li>
@@ -198,7 +222,7 @@ function useDefaultAccess() {
 /** The engine a new thread would start on: the first one that is installed and signed in. */
 function useChosenEngine(): EngineStatus | null {
   const engines = useWorkspace((state) => state.engines.data) ?? [];
-  return engines.find((engine) => engine.installed && engine.auth !== "logged_out") ?? null;
+  return engines.find((engine) => engineReadiness(engine).label === "Ready") ?? null;
 }
 
 function AccessStep({ choice, onChoose, modes }: { choice: PermissionMode; onChoose(mode: PermissionMode): void; modes: PermissionMode[] }) {

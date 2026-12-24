@@ -39,10 +39,14 @@ function Choice({ row, ticked, branch, disabled, limitReached, onTick, onBranch 
   const state = repoState(row);
   return (
     <li className="repos-pick" data-dim={!joinable || undefined}>
-      <input id={id} type="checkbox" checked={ticked} disabled={disabled || !joinable || (!ticked && limitReached)} onChange={(event) => onTick(event.target.checked)} />
-      <label htmlFor={id} className="repos-pick-text">
-        <span className="repos-name">{plain(row.name)}</span>
-        <code className="repos-path">{plain(row.path)}</code>
+      <label htmlFor={id} className="repos-pick-choice">
+        <span className="repos-pick-check">
+          <input id={id} type="checkbox" checked={ticked} disabled={disabled || !joinable || (!ticked && limitReached)} onChange={(event) => onTick(event.target.checked)} />
+        </span>
+        <span className="repos-pick-text">
+          <span className="repos-name">{plain(row.name)}</span>
+          <code className="repos-path">{plain(row.path)}</code>
+        </span>
       </label>
       <NativeSelect
         ariaLabel={`Branch in ${plain(row.name)}`}
@@ -230,11 +234,11 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
         </Field>
       ) : null}
       <Field label="First message" hint="Optional. The thread starts on this message. Leave it empty to start without one.">
-        {(field) => <textarea {...field} rows={3} value={messageText} onChange={(event) => setMessageText(event.target.value)} />}
+        {(field) => <textarea {...field} className="dialog-field" rows={3} value={messageText} onChange={(event) => setMessageText(event.target.value)} />}
       </Field>
       {crew?.setupBanner}
       {crew?.modeToggle ? <Row label="Chief of Staff">{crew.modeToggle}</Row> : null}
-      <Row label="Engine">{engineControl}</Row>
+      <Row label="Model">{engineControl}</Row>
       <Row label="Permission">{permissionControl}</Row>
       {note ? <p className="field-hint" role="note">{note}</p> : null}
       {refused.length > 0 ? <p className="field-hint" role="note">{refused.map((row) => plain(row.name)).join(", ")} {refused.length === 1 ? "is" : "are"} not trusted, so it cannot be included. Trust it in Settings › Projects.</p> : null}

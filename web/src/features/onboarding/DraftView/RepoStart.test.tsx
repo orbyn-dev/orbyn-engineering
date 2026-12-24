@@ -65,7 +65,7 @@ it("opens the repository dialog with the composer's own engine and permission, a
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
   const dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
-  expect(within(dialog).getByText("Engine")).toBeVisible();
+  expect(within(dialog).getByText("Model")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Opus 5.5" })).toBeVisible();
   expect(within(dialog).getByText("Permission")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Permissions: Supervised" })).toBeVisible();

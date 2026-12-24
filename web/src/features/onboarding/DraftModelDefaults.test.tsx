@@ -103,7 +103,7 @@ it("offers the repository dialog on the new-thread screen only when the service 
     render(<DraftView projectId="p-app" />);
     await userEvent.setup().click(await screen.findByRole("button", { name: "Repositories: 4" }));
     const dialog = await screen.findByRole("dialog", { name: /New thread in Fixture/ });
-    expect(within(dialog).getByText("Engine")).toBeVisible();
+    expect(within(dialog).getByText("Model")).toBeVisible();
     expect(within(dialog).getByText("Permission")).toBeVisible();
   } finally {
     setReposApi(null);

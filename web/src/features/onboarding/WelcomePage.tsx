@@ -53,6 +53,10 @@ function AgentRowView({ row, chosen, canChoose, onUse }: { row: AgentRow; chosen
           )
         ) : row.state === "signin" ? (
           engine.sign_in_command ? <NativeButton size="sm" onClick={() => void copy()}>Sign in</NativeButton> : <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })}>Sign in</a>
+        ) : row.state === "update" ? (
+          <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })}>
+            {row.status === "Needs update" ? "Update" : "Review"}
+          </a>
         ) : (
           <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })}>How to install</a>
         )}
