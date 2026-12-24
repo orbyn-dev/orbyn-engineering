@@ -1,6 +1,6 @@
 import type { ProjectSettingsSelection } from "../../../generated/ProjectSettingsSelection";
 
-export const SETTINGS_SECTIONS = ["general", "crew", "providers", "safety", "secrets", "budgets", "maintenance"] as const;
+export const SETTINGS_SECTIONS = ["general", "crew", "harness", "providers", "safety", "secrets", "budgets", "maintenance"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 export type LegacySettingsSection = "appearance" | "chat" | "keybindings" | "projects" | "source-control" | "account";
 export type AnySettingsSection = SettingsSection | LegacySettingsSection;
@@ -13,7 +13,7 @@ const LEGACY_PARENT = new Map<string, SettingsSection>([
   ["keybindings", "maintenance"], ["projects", "maintenance"], ["account", "maintenance"],
 ]);
 
-/** Maps any canonical or legacy section slug onto its consolidated 7-tab section. */
+/** Maps any canonical or legacy section slug onto its consolidated top-level section. */
 export function canonicalSettingsSection(section: AnySettingsSection | null | undefined): SettingsSection {
   if (!section) return "general";
   return LEGACY_PARENT.get(section) ?? (section as SettingsSection);
@@ -42,7 +42,7 @@ export type LegacySettingsResolution =
   | { name: "tasks"; task?: string; edit?: boolean }
   | { name: "settings"; section: SettingsSection; tab?: SourceControlTab; row?: string; selection?: ProjectSettingsSelection; machine?: string };
 
-/** Resolves legacy `#/settings/<alias>` addresses to their consolidated 7-tab parent section. */
+/** Resolves legacy `#/settings/<alias>` addresses to their consolidated parent section. */
 export function resolveLegacySettingsRoute(first: string | undefined, second: string | undefined, params: URLSearchParams, selection: ProjectSettingsSelection | undefined, machineProp: { machine?: string }): LegacySettingsResolution | null {
   const scope = { ...(selection ? { selection } : {}), ...machineProp };
   const row = second && ROW_KEY.test(second) ? second : undefined;

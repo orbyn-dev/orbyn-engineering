@@ -26,13 +26,14 @@ function observeWidth(width: number) {
 }
 
 describe("the wide settings panel", () => {
-  it("lists the 7 calm top-level Settings sections with zero outbound eject links", async () => {
+  it("lists the 8 calm top-level Settings sections with zero outbound eject links", async () => {
     render(<SettingsPage section="providers" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     const links = within(nav).getAllByRole("link").map((link) => link.textContent);
     expect(links).toEqual([
       "General",
       "Crew & Bots",
+      "Orbyn Harness",
       "Providers & Models",
       "Permissions & Safety",
       "Vault",
@@ -56,7 +57,7 @@ describe("the wide settings panel", () => {
 });
 
 describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () => {
-  it("shows the Open Settings navigation bar and opens the drawer with all 7 tabs", async () => {
+  it("shows the Open Settings navigation bar and opens the drawer with all 8 tabs", async () => {
     const user = userEvent.setup();
     observeWidth(390);
     render(<SettingsPage section="providers" onClose={() => undefined} />);
@@ -70,7 +71,7 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     expect(nav).toBeVisible();
-    expect(within(nav).getAllByRole("link")).toHaveLength(7);
+    expect(within(nav).getAllByRole("link")).toHaveLength(8);
     expect(within(nav).getByRole("link", { name: "Providers & Models" })).toHaveAttribute("aria-current", "page");
     expect(within(nav).getByRole("link", { name: "Vault" })).toHaveAttribute("href", "#/settings/secrets");
     expect(within(nav).getByRole("link", { name: "System & Shortcuts" })).toHaveAttribute("href", "#/settings/maintenance");

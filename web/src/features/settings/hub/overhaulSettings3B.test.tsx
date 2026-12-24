@@ -45,12 +45,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("Phase 3B (#4638) 7-Tab Settings consolidation & legacy redirects", () => {
-  it("renders all 7 calm top-level Settings tabs and preserves prototype-safe legacy aliases", async () => {
+describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
+  it("renders all 8 calm top-level Settings tabs and preserves prototype-safe legacy aliases", async () => {
     render(<SettingsPage section="general" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual([
-      "General", "Crew & Bots", "Providers & Models", "Permissions & Safety", "Vault", "Usage & Budgets", "System & Shortcuts",
+      "General", "Crew & Bots", "Orbyn Harness", "Providers & Models", "Permissions & Safety", "Vault", "Usage & Budgets", "System & Shortcuts",
     ]);
     for (const [hash, expected] of [
       ["#/settings/appearance", { name: "settings", section: "general" }], ["#/settings/chat", { name: "settings", section: "general" }],

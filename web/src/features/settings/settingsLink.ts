@@ -1,6 +1,6 @@
 import type { Route, SettingsSection } from "../../product/state/route";
 
-const SETTING_ID_PREFIX_RE = /^(?:general|appearance|chat|crew|providers|source-control|projects|safety|secrets|budgets|keybindings|account|maintenance)-/;
+const SETTING_ID_PREFIX_RE = /^(?:general|appearance|chat|crew|harness|providers|source-control|projects|safety|secrets|budgets|keybindings|account|maintenance)-/;
 
 /** Extracts the URL row key from a setting search id (e.g. `source-control-branch-prefix` -> `branch-prefix`). */
 export function rowKeyForSettingId(id: string): string | undefined {
