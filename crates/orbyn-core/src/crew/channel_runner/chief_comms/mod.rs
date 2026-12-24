@@ -163,6 +163,10 @@ impl Core {
 }
 
 #[cfg(test)]
+mod e2e_harness;
+#[cfg(test)]
+mod e2e_tests;
+#[cfg(test)]
 mod integration_tests;
 #[cfg(test)]
 mod runtime_tests;
