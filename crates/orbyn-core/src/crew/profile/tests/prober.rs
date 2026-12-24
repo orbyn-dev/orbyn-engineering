@@ -287,6 +287,7 @@ fn evaluate_staleness_with_models_flags_unrecognized_model_without_silent_swap()
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: None,
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         roster: vec![
             CrewBotConfig {
@@ -353,6 +354,7 @@ fn runtime_start_issue_and_problem_transition_ready_profile_to_stale_without_swa
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(orbyn_contracts::CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         roster: vec![CrewBotConfig {
             id: "reviewer".to_owned(),

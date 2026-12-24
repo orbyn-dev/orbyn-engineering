@@ -282,6 +282,7 @@ impl SetupProber {
             state: ProjectCrewProfileState::Proposed,
             stale_reasons: Vec::new(),
             default_thread_mode: None,
+            chief_comms_mode: None,
             work_mode: CrewWorkMode::Isolated,
             roster,
             max_parallel_bots: defaults.max_parallel_bots.max(1),

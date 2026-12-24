@@ -407,13 +407,22 @@ impl Core {
             .merge_persisted_bots(thread_id, persisted);
         self.attach_bot_helpers(thread_id, &mut snapshot.bots)?;
         snapshot.goal = self.crew_goal_snapshot(thread_id)?;
-        let profile = self
-            .store
-            .thread(thread_id)
-            .ok()
+        let thread = self.store.thread(thread_id).ok();
+        let profile = thread
+            .as_ref()
             .and_then(|thread| self.project_crew_store().profile(&thread.project_id).ok());
         snapshot.policy = profile.as_ref().map(|profile| profile.policy_read());
         snapshot.goal_status = snapshot.goal.as_ref().map(goal_status_read);
+        if let Some(thread) = thread.as_ref() {
+            let resolved = self.resolve_chief_comms_mode(thread);
+            snapshot.chief_comms_mode = self
+                .store
+                .crew_thread_chief_comms_mode(thread_id)
+                .ok()
+                .flatten();
+            snapshot.effective_chief_comms_mode = Some(resolved.effective);
+            snapshot.chief_comms_downgrade_reason = resolved.downgrade_reason;
+        }
         Ok(snapshot)
     }
 

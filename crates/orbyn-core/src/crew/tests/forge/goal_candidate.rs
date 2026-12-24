@@ -37,6 +37,7 @@ fn team(project: &str) -> ProjectCrewProfile {
         state: ProjectCrewProfileState::Ready,
         stale_reasons: vec![],
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         roster: vec![
             bot("builder", CrewBotRole::Builder, "alpha"),

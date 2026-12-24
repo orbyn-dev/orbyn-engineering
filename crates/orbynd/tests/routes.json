@@ -884,6 +884,7 @@
     ["PUT","/api/crew/projects/{project_id}/bots/{bot_id}/selection","person"],
     ["PUT","/api/crew/settings","person"],
     ["PUT","/api/crew/settings/default-roster/bots/{bot_id}/selection","person"],
+    ["PUT","/api/crew/threads/{id}/comms-mode","person"],
     ["PUT","/api/devices/agent-access","person"],
     ["PUT","/api/devices/agent-access/grant/paused","person"],
     ["PUT","/api/devices/{id}/tools","person"],

@@ -299,6 +299,7 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/threads/{id}/goal"),
     ("POST", "/api/crew/threads/{id}/goal/start"),
     ("POST", "/api/crew/threads/{id}/stop-all"),
+    ("PUT", "/api/crew/threads/{id}/comms-mode"),
 ];
 
 /// Reads confer no action authority. The notice projection may record observed

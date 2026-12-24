@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use ts_rs::TS;
 
+use super::chief_comms::ChiefCommsMode;
+
 /// Default maximum spawn depth for Crew Task Leads (`StrictDepthOne`).
 pub const CREW_MAX_DEPTH: u8 = 1;
 /// Default parallel bot concurrency limit.
@@ -256,6 +258,10 @@ pub struct CrewGlobalSettings {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<String, bool>>")]
     pub bot_sunglasses: BTreeMap<String, bool>,
+    /// Default Chief of Staff communication mode (`None` resolves to `standard`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub chief_comms_mode: Option<ChiefCommsMode>,
 }
 }
 
@@ -291,6 +297,7 @@ impl Default for CrewGlobalSettings {
             turn_budget: DEFAULT_TURN_BUDGET,
             cleanup_worktrees: true,
             bot_sunglasses: BTreeMap::new(),
+            chief_comms_mode: None,
         }
     }
 }
@@ -371,6 +378,10 @@ pub struct ProjectCrewProfile {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub default_thread_mode: Option<CrewThreadMode>,
+    /// Optional per-project override for Chief of Staff communication mode (`None` inherits global).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub chief_comms_mode: Option<ChiefCommsMode>,
     /// Per-project work mode for Crew threads.
     #[serde(default)]
     pub work_mode: CrewWorkMode,
@@ -419,6 +430,7 @@ impl ProjectCrewProfile {
             state: ProjectCrewProfileState::Unconfigured,
             stale_reasons: Vec::new(),
             default_thread_mode: None,
+            chief_comms_mode: None,
             work_mode: CrewWorkMode::Isolated,
             roster: Vec::new(),
             max_parallel_bots: DEFAULT_MAX_PARALLEL_BOTS,

@@ -155,10 +155,11 @@ impl ProjectCrewStore {
                     custom_models_by_engine,
                     &defaults,
                 );
-                // Scanning refreshes the roster, stack and checks. Keep both mode choices,
-                // including an explicit thread mode that happens to match today's default.
+                // Scanning refreshes the roster, stack and checks. Keep all mode choices,
+                // including explicit thread mode and Chief communication mode overrides.
                 proposal.profile.work_mode = current.work_mode;
                 proposal.profile.default_thread_mode = current.default_thread_mode;
+                proposal.profile.chief_comms_mode = current.chief_comms_mode;
                 // Re-probing keeps the pinned or migrated consecutive Chief wake ceiling.
                 proposal.profile.chief_wake_ceiling = Some(current.effective_chief_wake_ceiling());
                 // Execution is always continuous version 1.

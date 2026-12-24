@@ -152,6 +152,7 @@ async fn coordinator_driver_mode_caps_codex_and_fx_only_in_ready_team_mode_with_
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         max_parallel_bots: 2,
         turn_budget: 20,

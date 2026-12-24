@@ -432,6 +432,10 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
                         migration_checksum::has_column(&tx, "crew_workflows", "version")?
                             && migration_checksum::has_column(&tx, "crew_workflows", "revision")?
                     }
+                    162 => {
+                        migration_checksum::has_column(&tx, "runs", "chief_comms_mode")?
+                            && migration_checksum::has_column(&tx, "runs", "chief_silent_handoff")?
+                    }
                     _ => false,
                 };
                 if !already_applied {
@@ -555,6 +559,11 @@ pub(crate) fn parse_json<T: DeserializeOwned>(index: usize, text: &str) -> rusql
 
 pub(crate) fn run_row(row: &Row<'_>) -> rusqlite::Result<Run> {
     let state: RunState = parse_wire(2, row.get("state")?)?;
+    let chief_comms_mode = row
+        .get::<_, Option<String>>("chief_comms_mode")?
+        .map(|raw| parse_wire(6, raw))
+        .transpose()?;
+    let chief_silent_handoff: i64 = row.get("chief_silent_handoff")?;
     Ok(Run {
         id: row.get("id")?,
         thread_id: row.get("thread_id")?,
@@ -562,6 +571,8 @@ pub(crate) fn run_row(row: &Row<'_>) -> rusqlite::Result<Run> {
         error: row.get("error")?,
         started_at: row.get("started_at")?,
         ended_at: row.get("ended_at")?,
+        chief_comms_mode,
+        chief_silent_handoff: chief_silent_handoff != 0,
     })
 }
 

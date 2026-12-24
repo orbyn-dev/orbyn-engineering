@@ -327,6 +327,7 @@ fn save_profile_with_models_refuses_ready_with_unrecognized_model_and_normalizes
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: None,
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         roster: vec![bot_with_model(model)],
         max_parallel_bots: 4,

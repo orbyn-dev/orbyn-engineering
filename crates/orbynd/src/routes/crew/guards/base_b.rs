@@ -419,6 +419,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "core crew_stop_all_thread_bots: Preview, person transport, cancels all active bot runs on the thread, clears queued bot tasks and wakes, and resets ThreadChannelService::stop_all; local only",
     ),
     (
+        "PUT",
+        "/api/crew/threads/{id}/comms-mode",
+        "core set_thread_chief_comms_mode: Preview, person transport, rejects subagent/worker threads, audits crew.chief_comms.mode_changed before persisting or clearing the per-thread Chief communication mode override; local only",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/rule-proposals",
         "core propose_project_rule_from_correction: Preview, person transport, validates project ownership, provenance, secret scan, and authority-escalation guard; local only",

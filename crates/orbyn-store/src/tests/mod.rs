@@ -11,6 +11,7 @@ use crate::util::new_id;
 use crate::{Admission, NewApproval, NewThread, Store};
 
 mod approvals_and_migrations;
+mod chief_comms;
 mod migration_checksums;
 mod read_pool;
 mod runs_and_admission;

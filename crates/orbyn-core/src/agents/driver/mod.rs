@@ -283,12 +283,15 @@ pub trait EngineDriver: Send + Sync {
     fn family(&self) -> String {
         self.descriptor().id
     }
-
+    /// True when this driver passes Orbyn's MCP endpoint directly via an engine-host family
+    /// instead of spawning the stdio `acp-mcp-bridge`.
+    fn uses_direct_host_mcp(&self) -> bool {
+        false
+    }
     /// How this route declares and negotiates context compaction. Declared only; nothing triggers.
     fn compaction_route(&self) -> CompactionRoute {
         default_route(self.family().as_str(), self.descriptor().tier)
     }
-
     /// This driver under an instance's id, name and program, for a native driver.
     /// Every other engine is rebuilt from its launch instead.
     fn instance(
@@ -297,7 +300,6 @@ pub trait EngineDriver: Send + Sync {
     ) -> Option<std::sync::Arc<dyn EngineDriver>> {
         None
     }
-
     /// Like [`Self::instance`], with the connection's non-secret environment and bound
     /// keychain secret variables for the process it starts, split so a confined run can
     /// withhold secrets. Drivers that carry their own launch environment ignore it.
@@ -308,12 +310,10 @@ pub trait EngineDriver: Send + Sync {
     ) -> Option<std::sync::Arc<dyn EngineDriver>> {
         self.instance(instance)
     }
-
     /// True when a relative path in this engine's tool calls means the checkout.
     fn resolves_from_checkout(&self) -> bool {
         true
     }
-
     /// Where this engine's process must start for a run, when that depends on the
     /// session it resumes. `None` leaves the choice to the run manager. Relative
     /// paths in the engine's tool calls mean this folder.

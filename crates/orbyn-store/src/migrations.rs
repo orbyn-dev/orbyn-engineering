@@ -185,6 +185,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (160, sql!("threads/handoffs/context_handoffs.sql")),
     (161, sql!("vault/vault_items.sql")),
+    (162, sql!("threads/chief_comms/runs_chief_comms.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -315,7 +316,6 @@ CREATE TABLE project_image_history (
     PRIMARY KEY(project_id, path)
 ) WITHOUT ROWID;
 "#;
-
 // Older writers cannot honor icon metadata/revisions. Existing names and project
 // authority remain unchanged; old schemas refuse this version before writing.
 const PROJECT_ICONS: &str = r#"
