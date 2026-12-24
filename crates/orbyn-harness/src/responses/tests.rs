@@ -25,6 +25,7 @@ fn plan(protocol: ProviderProtocol, tools: bool) -> AdmittedProviderPlan {
         },
         capability_version: 1,
         tools_permitted: tools,
+        extra_headers: std::collections::BTreeMap::new(),
     }
 }
 
@@ -97,8 +98,16 @@ fn opaque_continuation_and_request_builder_enforce_all_invariants() {
         ],
         compacted_summary: Some("summary".into()),
         include_encrypted_reasoning: true,
+        reasoning_effort: None,
     };
     let body = build_responses_request(&ok_plan, &input, &[tool], &opts).unwrap();
+    assert!(body.get("reasoning").is_none());
+    let effort_opts = ResponsesRequestOptions {
+        reasoning_effort: Some("medium".into()),
+        ..Default::default()
+    };
+    let effort_body = build_responses_request(&ok_plan, &input, &[], &effort_opts).unwrap();
+    assert_eq!(effort_body["reasoning"], json!({ "effort": "medium" }));
     assert_eq!(body["store"], json!(false));
     assert_eq!(body["stream"], json!(true));
     assert_eq!(body["model"], json!("gpt-5"));

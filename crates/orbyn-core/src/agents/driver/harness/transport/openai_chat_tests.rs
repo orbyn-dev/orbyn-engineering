@@ -197,6 +197,7 @@ fn plan(url: String, tools: bool, auth: AuthMode) -> AdmittedProviderPlan {
             VerificationState::TextVerified
         },
         explicit_local_trust: true,
+        extra_headers: std::collections::BTreeMap::new(),
     };
     AdmittedProviderPlan::from_profile(&p, "qwen2.5-coder:7b", 0).expect("plan")
 }

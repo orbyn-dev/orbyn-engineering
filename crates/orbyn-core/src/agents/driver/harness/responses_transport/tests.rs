@@ -141,6 +141,7 @@ fn mk_plan(
         },
         capability_version: 1,
         tools_permitted: tools,
+        extra_headers: std::collections::BTreeMap::new(),
     }
 }
 

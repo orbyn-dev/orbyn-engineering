@@ -420,6 +420,7 @@ fn managed_to_provider_profile(m: &ManagedProviderProfile) -> ProviderProfile {
         capabilities: m.capabilities.clone(),
         verification: m.verification,
         explicit_local_trust: m.explicit_local_trust,
+        extra_headers: m.extra_headers.clone(),
     }
 }
 

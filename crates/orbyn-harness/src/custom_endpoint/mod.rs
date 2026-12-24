@@ -158,11 +158,40 @@ pub fn validate_extra_headers(
     Ok(normalized)
 }
 
+/// Defensively filters and normalizes `extra_headers`, dropping any invalid,
+/// control-character-bearing, or security-forbidden headers.
+pub fn sanitize_extra_headers(
+    extra_headers: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let mut normalized = BTreeMap::new();
+    for (raw_name, raw_value) in extra_headers {
+        if raw_name.is_empty() || !raw_name.bytes().all(is_http_token_byte) {
+            continue;
+        }
+        let lowered = raw_name.to_ascii_lowercase();
+        if is_forbidden_header_name(&lowered) {
+            continue;
+        }
+        if raw_value
+            .bytes()
+            .any(|b| b == b'\r' || b == b'\n' || b == 0 || (b < 0x20 && b != b'\t') || b >= 0x7f)
+        {
+            continue;
+        }
+        normalized
+            .entry(lowered)
+            .or_insert_with(|| raw_value.trim().to_owned());
+    }
+    normalized
+}
+
 fn is_http_token_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
 }
 
-fn is_forbidden_header_name(lowered: &str) -> bool {
+/// Returns `true` when `lowered` (a lowercase HTTP header name) is security-forbidden
+/// as a user-supplied custom header (auth, host, proxy, forwarding, framing, etc.).
+pub fn is_forbidden_header_name(lowered: &str) -> bool {
     matches!(
         lowered,
         "authorization"
@@ -225,7 +254,7 @@ pub fn resolve_custom_endpoint(
             auth_mode: spec.auth_mode,
         });
     }
-    validate_extra_headers(&spec.extra_headers)?;
+    let validated_headers = validate_extra_headers(&spec.extra_headers)?;
 
     let normalized_input =
         normalize_and_validate_route(&spec.endpoint_url, spec.explicit_local_trust)?;
@@ -301,6 +330,7 @@ pub fn resolve_custom_endpoint(
         capabilities: capabilities.to_snapshot(None),
         verification: VerificationState::Configured,
         explicit_local_trust: spec.explicit_local_trust,
+        extra_headers: validated_headers,
     };
 
     let preview = ResolvedDestinationPreview {
@@ -359,7 +389,7 @@ fn resolve_base_url_paths(protocol: ProviderProtocol, path: &str) -> (String, Op
     if let Some(prefix) = trimmed.strip_suffix(terminal) {
         return (trimmed.to_owned(), Some(format!("{prefix}/models")));
     }
-    if trimmed == "/v1" || trimmed.ends_with("/v1") {
+    if has_versioned_api_prefix(trimmed) {
         return (
             format!("{trimmed}{terminal}"),
             Some(format!("{trimmed}/models")),
@@ -369,6 +399,58 @@ fn resolve_base_url_paths(protocol: ProviderProtocol, path: &str) -> (String, Op
         format!("{trimmed}/v1{terminal}"),
         Some(format!("{trimmed}/v1/models")),
     )
+}
+
+fn has_versioned_api_prefix(trimmed: &str) -> bool {
+    if trimmed == "/v1" || trimmed.ends_with("/v1") {
+        return true;
+    }
+    let segments: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
+    let Some(&last) = segments.last() else {
+        return false;
+    };
+    if is_prerelease_version_segment(last) {
+        return true;
+    }
+    if last.eq_ignore_ascii_case("openai")
+        && segments
+            .len()
+            .checked_sub(2)
+            .and_then(|idx| segments.get(idx))
+            .is_some_and(|prev| is_api_version_segment(prev))
+    {
+        return true;
+    }
+    false
+}
+
+fn is_api_version_segment(segment: &str) -> bool {
+    let lower = segment.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix('v') else {
+        return false;
+    };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return false;
+    }
+    let tail = &rest[digits..];
+    tail.is_empty() || is_prerelease_tail(tail)
+}
+
+fn is_prerelease_version_segment(segment: &str) -> bool {
+    let lower = segment.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix('v') else {
+        return false;
+    };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0 && is_prerelease_tail(&rest[digits..])
+}
+
+fn is_prerelease_tail(tail: &str) -> bool {
+    let rest = tail
+        .strip_prefix("beta")
+        .or_else(|| tail.strip_prefix("alpha"));
+    rest.is_some_and(|r| r.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn split_canonical_url(url: &str) -> Result<(&str, &str, Option<&str>), CustomEndpointError> {

@@ -39,6 +39,7 @@ fn ds_plan(protocol: ProviderProtocol, url: &str, model: &str) -> AdmittedProvid
         },
         verification: VerificationState::ToolsVerified,
         explicit_local_trust: true,
+        extra_headers: std::collections::BTreeMap::new(),
     };
     AdmittedProviderPlan::from_profile(&profile, model, 0).expect("plan")
 }

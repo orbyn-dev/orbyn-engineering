@@ -260,3 +260,87 @@ fn capability_matrix_allows_text_verified_without_enabling_tools() {
         })
     );
 }
+
+#[test]
+fn versioned_prefixes_like_gemini_v1beta_openai_resolve_without_doubling_v1() {
+    for (url, expected_final, expected_models) in [
+        (
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            "https://generativelanguage.googleapis.com/v1beta/openai/models",
+        ),
+        (
+            "https://generativelanguage.googleapis.com/v1beta/openai/",
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            "https://generativelanguage.googleapis.com/v1beta/openai/models",
+        ),
+        (
+            "https://generativelanguage.googleapis.com/v1alpha/openai",
+            "https://generativelanguage.googleapis.com/v1alpha/openai/chat/completions",
+            "https://generativelanguage.googleapis.com/v1alpha/openai/models",
+        ),
+        (
+            "https://gw.example.com/v1beta",
+            "https://gw.example.com/v1beta/chat/completions",
+            "https://gw.example.com/v1beta/models",
+        ),
+        (
+            "https://openrouter.ai/api/v1",
+            "https://openrouter.ai/api/v1/chat/completions",
+            "https://openrouter.ai/api/v1/models",
+        ),
+    ] {
+        let spec = base_spec(ProviderProtocol::OpenAiChatCompletions, url);
+        let (profile, preview) = resolve_custom_endpoint(&spec).expect(url);
+        assert_eq!(preview.final_request_url, expected_final, "{url}");
+        assert_eq!(
+            preview.models_probe_url.as_deref(),
+            Some(expected_models),
+            "{url}"
+        );
+        assert_eq!(profile.normalized_route, expected_final, "{url}");
+        assert!(!preview.final_request_url.contains("/openai/v1/"), "{url}");
+    }
+}
+
+#[test]
+fn extra_headers_carry_onto_admitted_plan_and_strip_forbidden_headers_defensively() {
+    let mut spec = base_spec(
+        ProviderProtocol::OpenAiChatCompletions,
+        "https://openrouter.ai/api/v1",
+    );
+    spec.extra_headers
+        .insert("HTTP-Referer".into(), "https://orbyn.dev".into());
+    spec.extra_headers.insert("X-Title".into(), "Orbyn".into());
+    let (mut profile, _) = resolve_custom_endpoint(&spec).expect("resolve");
+    assert_eq!(
+        profile
+            .extra_headers
+            .get("http-referer")
+            .map(String::as_str),
+        Some("https://orbyn.dev")
+    );
+    assert_eq!(
+        profile.extra_headers.get("x-title").map(String::as_str),
+        Some("Orbyn")
+    );
+    // Even if a caller mutates ProviderProfile manually to smuggle an auth header,
+    // AdmittedProviderPlan::from_profile strips it defensively.
+    profile
+        .extra_headers
+        .insert("Authorization".into(), "Bearer smuggled".into());
+    profile
+        .extra_headers
+        .insert("X-API-Key".into(), "smuggled".into());
+    let plan = AdmittedProviderPlan::from_profile(&profile, &profile.model_id, 0).expect("plan");
+    assert_eq!(
+        plan.extra_headers.get("http-referer").map(String::as_str),
+        Some("https://orbyn.dev")
+    );
+    assert_eq!(
+        plan.extra_headers.get("x-title").map(String::as_str),
+        Some("Orbyn")
+    );
+    assert!(!plan.extra_headers.contains_key("authorization"));
+    assert!(!plan.extra_headers.contains_key("x-api-key"));
+}

@@ -74,6 +74,7 @@ pub struct OpenAiResponsesTransport {
     tools: Vec<ResponsesToolDef>,
     instructions: Option<String>,
     include_encrypted_reasoning: bool,
+    reasoning_effort: Option<String>,
     state: Mutex<TransportState>,
 }
 
@@ -109,6 +110,7 @@ impl OpenAiResponsesTransport {
             tools: Vec::new(),
             instructions: None,
             include_encrypted_reasoning: false,
+            reasoning_effort: None,
             state: Mutex::new(TransportState::default()),
         })
     }
@@ -127,6 +129,10 @@ impl OpenAiResponsesTransport {
     }
     pub fn with_include_encrypted_reasoning(mut self, enabled: bool) -> Self {
         self.include_encrypted_reasoning = enabled;
+        self
+    }
+    pub fn with_reasoning_effort(mut self, effort: Option<String>) -> Self {
+        self.reasoning_effort = effort;
         self
     }
     pub fn with_continuation(self, items: Vec<OpaqueContinuationItem>) -> Self {
@@ -209,6 +215,7 @@ impl ModelTransport for OpenAiResponsesTransport {
                 continuation: g.continuation.clone(),
                 compacted_summary: g.compacted_summary.clone(),
                 include_encrypted_reasoning: self.include_encrypted_reasoning,
+                reasoning_effort: self.reasoning_effort.clone(),
             }
         };
         let body = build_responses_request(&self.plan, input, &self.tools, &opts)
@@ -234,6 +241,10 @@ impl ModelTransport for OpenAiResponsesTransport {
                 return Err("unsupported auth mode for OpenAI Responses".into());
             }
         }
+        req = crate::agents::driver::harness::transport::apply_safe_extra_headers(
+            req,
+            &self.plan.extra_headers,
+        );
 
         let mut response = tokio::select! {
             biased;

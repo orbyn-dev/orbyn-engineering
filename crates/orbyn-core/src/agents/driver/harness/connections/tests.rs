@@ -424,6 +424,7 @@ async fn keyed_profile_probe_revision_secret_isolation_revocation_and_reset() {
             capabilities: rev2.capabilities.clone(),
             verification: rev2.verification,
             explicit_local_trust: rev2.explicit_local_trust,
+            extra_headers: rev2.extra_headers.clone(),
         },
         &rev2.model_id,
         0,

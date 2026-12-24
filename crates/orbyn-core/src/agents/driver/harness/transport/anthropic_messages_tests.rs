@@ -40,6 +40,7 @@ fn anthropic_plan(url: &str, auth: AuthMode, tools: bool) -> AdmittedProviderPla
             VerificationState::TextVerified
         },
         explicit_local_trust: true,
+        extra_headers: std::collections::BTreeMap::new(),
     };
     AdmittedProviderPlan::from_profile(&profile, "claude-sonnet-4-5", 0).expect("admitted plan")
 }
