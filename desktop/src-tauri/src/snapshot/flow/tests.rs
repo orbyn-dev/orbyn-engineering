@@ -75,6 +75,8 @@ fn sample(accessible_text: Option<&str>) -> Result<Captured, Failure> {
         app_name: "Notes".to_owned(),
         window_title: "Weekly plan".to_owned(),
         app_id: "com.apple.Notes".to_owned(),
+        width: Some(1440),
+        height: Some(900),
         accessible_text: accessible_text.map(str::to_owned),
     })
 }
@@ -93,21 +95,27 @@ fn excluded() -> Result<Captured, Failure> {
     })
 }
 
+fn cancelled_by_user() -> Result<Captured, Failure> {
+    Err(Failure::Cancelled)
+}
+
 fn oversized() -> Result<Captured, Failure> {
     Ok(Captured {
         png: vec![0; MAX_PNG_BYTES + 1],
         app_name: String::new(),
         window_title: String::new(),
         app_id: String::new(),
+        width: None,
+        height: None,
         accessible_text: None,
     })
 }
 
 fn failure(kind: u8) -> Result<Captured, Failure> {
     Err(match kind {
-        0 => Failure::Permission,
+        0 => Failure::permission(Some("Screen Recording denied".to_owned())),
         1 => Failure::NoWindow,
-        _ => Failure::CaptureError,
+        _ => Failure::capture_error("SCScreenshotManager failed: stream busy"),
     })
 }
 
@@ -185,6 +193,8 @@ fn ready_is_stored_once_and_excluded_keeps_nothing() {
     let mut pending = flow.pending.lock().unwrap();
     let capture = pending.take(&id).unwrap();
     assert_eq!(capture.png(), b"png bytes");
+    assert_eq!(capture.width(), Some(1440));
+    assert_eq!(capture.height(), Some(900));
     assert!(pending.take(&id).is_none());
 
     let (seen, flow) = set_up(Duration::from_secs(1));
@@ -343,4 +353,68 @@ fn a_capture_over_the_limit_is_asked_to_stop() {
     );
     assert!(ended.load(Ordering::SeqCst), "the capture thread ended");
     assert!(flow.pending.lock().unwrap().is_empty());
+}
+
+#[test]
+fn interactive_cancellation_emits_cancelled_without_error_and_releases_gate() {
+    let (seen, flow) = set_up(Duration::from_secs(1));
+    let id = start(&flow, cancelled_by_user);
+    assert_eq!(names(&seen), "snapshot://started,snapshot://cancelled");
+    assert_eq!(seen.events.lock().unwrap()[1].1, json!({ "id": id }));
+    assert!(flow.pending.lock().unwrap().is_empty());
+
+    // Gate is immediately unlocked for a fresh capture right after Esc cancellation.
+    let next = start(&flow, ready);
+    assert_eq!(
+        names(&seen),
+        "snapshot://started,snapshot://cancelled,snapshot://started,snapshot://ready"
+    );
+    assert!(flow.pending.lock().unwrap().take(&next).is_some());
+}
+
+#[test]
+fn structured_capture_diagnostic_is_included_on_failed_event() {
+    let (seen, flow) = set_up(Duration::from_secs(1));
+    let _ = start(&flow, || failure(2));
+    assert_eq!(names(&seen), "snapshot://started,snapshot://failed");
+    let payload = seen.events.lock().unwrap()[1].1.clone();
+    assert_eq!(payload["reason"], "capture_error");
+    assert_eq!(
+        payload["message"],
+        "SCScreenshotManager failed: stream busy"
+    );
+}
+
+struct OverrideTimeout(Duration, Arc<Signal>);
+
+impl Capturer for OverrideTimeout {
+    fn capture_frontmost(&self, _: &dyn Fn(&str, &str) -> bool) -> Result<Captured, Failure> {
+        self.1.wait_timeout(Duration::from_secs(5));
+        ready()
+    }
+    fn timeout_override(&self) -> Option<Duration> {
+        Some(self.0)
+    }
+    fn cancel(&self) {
+        self.1.open();
+    }
+}
+
+#[test]
+fn capturer_timeout_override_applies_to_default_limit_only() {
+    let seen: Seen = Arc::new(SeenEvents::default());
+    let flow = Flow::new(
+        Arc::new(Mutex::new(Pending::default())),
+        Arc::new(Gate::default()),
+        Arc::new(FakeEvents(seen.clone())),
+    );
+    let (id, cancelled) = flow.begin().unwrap();
+    run_with(
+        &flow,
+        id,
+        cancelled.unwrap(),
+        Box::new(OverrideTimeout(Duration::from_millis(20), Signal::new())),
+    );
+    assert_eq!(names(&seen), "snapshot://started,snapshot://failed");
+    assert_eq!(seen.events.lock().unwrap()[1].1["reason"], "timeout");
 }

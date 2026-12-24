@@ -126,7 +126,7 @@ export function setSnapshotPreviewQuiet(quiet: boolean): void {
   quietPreview = quiet;
 }
 
-const failureToast = (reason: SnapShotFailureReason) => {
+const failureToast = (reason: SnapShotFailureReason, detail?: string) => {
   const copy = FAILURE_COPY[reason] ?? FAILURE_COPY.capture_error;
   const action = !SNAPSHOT_SETUP_AVAILABLE
     ? undefined
@@ -135,7 +135,9 @@ const failureToast = (reason: SnapShotFailureReason) => {
       : copy.action === "setup"
         ? { label: "Set up Snap Shot…", run: () => useSnapshot.getState().openSetup("all") }
         : undefined;
-  toast(`${copy.title}. ${copy.body}`, "failed", action);
+  const trimmed = typeof detail === "string" ? detail.trim() : "";
+  const body = trimmed !== "" && (reason === "capture_error" || reason === "permission") ? trimmed : copy.body;
+  toast(`${copy.title}. ${body}`, "failed", action);
 };
 
 const flash = () => {
@@ -316,13 +318,21 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
       if (current === null) bufferEvent(id, event, payload);
       return;
     }
+    if (event === "snapshot://cancelled") {
+      acceptForeignCapture = false;
+      settleBufferedEvents(id);
+      if (current) current.target.phase(null);
+      set({ capture: null });
+      return;
+    }
     if (event === "snapshot://failed") {
       acceptForeignCapture = false;
       settleBufferedEvents(id);
       if (current) current.target.phase(null);
       set({ capture: null });
       const reason = typeof data.reason === "string" ? data.reason : "capture_error";
-      failureToast(reason);
+      const message = typeof data.message === "string" ? data.message : undefined;
+      failureToast(reason, message);
       return;
     }
     if (event !== "snapshot://ready") return;

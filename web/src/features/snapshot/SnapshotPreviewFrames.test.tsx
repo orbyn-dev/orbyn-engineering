@@ -203,7 +203,7 @@ describe("the failure toast frames", () => {
   it.each([
     ["snapshot-failed-error", "Could not capture. Something went wrong while capturing the window. Try again, or check the setup.", "Set up Snap Shot…"],
     ["snapshot-failed-no-window", "No window to capture. There is no other app's window in front of Orbyn. Bring the window you want to the front, then try again.", null],
-    ["snapshot-failed-timeout", "The capture timed out. The window did not answer within 10 seconds, so the capture was stopped and nothing was kept. Try again.", null],
+    ["snapshot-failed-timeout", "The capture timed out. The capture did not finish within 2 minutes, so it was stopped and nothing was kept. Try again.", null],
     ["snapshot-failed-too-large", "That window is too large. The window is bigger than a capture can be. Make it smaller, then try again.", null],
   ])("%s draws its failure toast title and body, its action only where it has one, and no chip", async (frame, toast, action) => {
     draw(frame);
@@ -218,7 +218,7 @@ describe("the failure toast frames", () => {
 describe("the capturing, captured, no-thread and details frames", () => {
   it("snapshot-capturing draws the capturing chip with its time limit and a cancel action and no toast", async () => {
     draw("snapshot-capturing");
-    await expectPage("Capturing · gives up after 10 seconds");
+    await expectPage("Capturing · gives up after 2 minutes");
     expect(screen.getByRole("button", { name: "Cancel capture" })).toBeVisible();
     expect(page()).not.toContain("Not sent yet");
     expect(page()).not.toContain("Captured Safari");

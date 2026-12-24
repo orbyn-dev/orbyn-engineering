@@ -100,7 +100,7 @@ export function SnapshotCapturingChip({ onCancel }: { onCancel(): void }) {
       <span className="snapshot-thumb"><i className="spin snapshot-spin" aria-label="Working" /></span>
       <div className="snapshot-chip-text">
         <b>Snap Shot</b>
-        <small>Capturing · gives up after 10 seconds</small>
+        <small>Capturing · gives up after 2 minutes</small>
       </div>
       <NativeButton
         variant="ghost"

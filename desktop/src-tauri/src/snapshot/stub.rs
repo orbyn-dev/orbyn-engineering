@@ -57,6 +57,8 @@ impl Capturer for StubCapturer {
         &self,
         _is_excluded: &dyn Fn(&str, &str) -> bool,
     ) -> Result<Captured, Failure> {
-        Err(Failure::CaptureError)
+        Err(Failure::capture_error(
+            "Snap Shot capture is not supported on this platform.",
+        ))
     }
 }

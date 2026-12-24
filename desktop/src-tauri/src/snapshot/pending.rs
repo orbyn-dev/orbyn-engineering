@@ -44,6 +44,8 @@ pub struct Capture {
     window_title: String,
     app_id: String,
     captured_at: String,
+    width: Option<u32>,
+    height: Option<u32>,
     accessible_text: Option<String>,
 }
 
@@ -61,8 +63,32 @@ impl Capture {
             window_title: clipped(window_title, MAX_WINDOW_TITLE_CHARS),
             app_id: clipped(app_id, MAX_APP_ID_CHARS),
             captured_at,
+            width: None,
+            height: None,
             accessible_text: None,
         }
+    }
+
+    pub fn with_dimensions(mut self, width: Option<u32>, height: Option<u32>) -> Self {
+        match (width.filter(|&w| w > 0), height.filter(|&h| h > 0)) {
+            (Some(w), Some(h)) => {
+                self.width = Some(w);
+                self.height = Some(h);
+            }
+            _ => {
+                self.width = None;
+                self.height = None;
+            }
+        }
+        self
+    }
+
+    pub fn width(&self) -> Option<u32> {
+        self.width
+    }
+
+    pub fn height(&self) -> Option<u32> {
+        self.height
     }
 
     pub fn with_accessible_text(mut self, text: Option<String>) -> Self {
@@ -107,6 +133,8 @@ impl fmt::Debug for Capture {
             .field("window_title_bytes", &self.window_title.len())
             .field("app_id_bytes", &self.app_id.len())
             .field("captured_at_bytes", &self.captured_at.len())
+            .field("width", &self.width)
+            .field("height", &self.height)
             .field(
                 "accessible_text_bytes",
                 &self.accessible_text.as_ref().map_or(0, |text| text.len()),
