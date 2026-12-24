@@ -41,13 +41,15 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
       : {}),
   });
 
+  const currentHash = typeof window !== "undefined" ? window.location.hash : "";
   const canonicalHref = routeHref(canonical);
   useEffect(() => {
     if (!on) return;
-    if (LEGACY_CREW_HASH.test(window.location.hash)) {
+    if (LEGACY_CREW_HASH.test(window.location.hash) && window.location.hash !== canonicalHref) {
       window.history.replaceState(window.history.state, "", canonicalHref);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
     }
-  }, [on, opened, canonicalHref]);
+  }, [on, opened, canonicalHref, currentHash]);
 
   const wantsBoard = useBoardFocus((state) => state.task !== null);
   useEffect(() => {

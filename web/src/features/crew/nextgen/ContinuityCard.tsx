@@ -82,7 +82,7 @@ export function ContinuityCard({
         return (
           <div key={checkpoint.id} className="cng-card cng-card-amber" role="status" aria-label="Continuity pause">
             <div className="cng-line">
-              <h3 className="cng-title">Continuity paused · PauseForOwner</h3>
+              <h3 className="cng-title">Continuity paused · Pause for owner</h3>
               <div className="cng-tags">
                 {hasClearedHold ? <span className="cng-tag cng-tag-amber">Persisted hold reset</span> : null}
                 {checkpoint.replaySafety === "after_accept" ? (
@@ -132,7 +132,7 @@ export function ContinuityCard({
       <div className="cng-card cng-card-surface">
         <div className="cng-line">
           <strong className="cng-lead">Authorized fallback policy</strong>
-          <span className="cng-tag">Default: Strict (NoSilentModelSwap)</span>
+          <span className="cng-tag">Default: Strict — keeps selected model</span>
         </div>
         <div className="cng-line">
           <label className="cng-row">
@@ -157,7 +157,7 @@ export function ContinuityCard({
                 disabled={disabled}
                 onChange={() => onSelectMode?.("strict", selectedPolicy, botId || undefined)}
               />
-              Strict (NoSilentModelSwap)
+              Strict — keeps selected model
             </span>
             <span className="cng-muted">
               Default. Never swap models silently; pause and ask the owner.
@@ -176,7 +176,7 @@ export function ContinuityCard({
               Authorized fallback
             </span>
             <span className="cng-muted">
-              Opt-in ordered targets before external actions. Still enforces PauseForOwner after external side effects.
+              Opt-in ordered targets before external actions. Still pauses for owner after external side effects.
             </span>
           </label>
         </div>
@@ -205,7 +205,7 @@ export function ContinuityCard({
             <li className="cng-item">
               <span>
                 <strong>{selectedPolicy.orderedTargets.length + 1}. Post-external action</strong> ·{" "}
-                <span className="cng-mono">PauseForOwner</span>
+                <span>Pause for owner</span>
               </span>
               <span className="cng-tag cng-tag-amber">Always pauses</span>
             </li>

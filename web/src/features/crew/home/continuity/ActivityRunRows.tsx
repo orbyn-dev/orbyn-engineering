@@ -1,13 +1,17 @@
 import type { JSX } from "react";
 import { LinkButton } from "../../../../ui/controls";
 import { BotFace } from "../../bot-faces";
+import { resolveConfiguredBotAvatar, useCrewProfiles } from "../crewProfileStore";
 import type { ActivityRunRow } from "./activityRunRowsModel";
 import "./activityRunRows.css";
 
 function RunRow({ row }: { row: ActivityRunRow }): JSX.Element {
+  const global = useCrewProfiles((state) => state.global);
+  const role = row.botRole ?? "custom";
+  const avatar = resolveConfiguredBotAvatar(global, undefined, role);
   return (
     <article className="ch-run-row" role="listitem" data-run-row={row.kind} data-run-tone={row.tone}>
-      <BotFace role={row.botRole ?? "custom"} phaseSeed={row.id} state={row.tone === "warn" ? "waiting" : "idle"} size={28} halo animated={false} />
+      <BotFace role={role} faceStyle={avatar.faceStyle} shape={avatar.silhouetteShape} color={avatar.color} sunglasses={avatar.sunglasses} phaseSeed={row.id} state={row.tone === "warn" ? "waiting" : "idle"} size={28} halo animated={false} />
       <div className="ch-run-main">
         <div className="ch-run-line">
           <strong>{row.title}</strong>

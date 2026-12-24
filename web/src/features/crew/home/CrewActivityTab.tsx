@@ -30,8 +30,8 @@ import {
   type BuildActivityOptions,
 } from "./crewActivityModel";
 import { PLAIN_STATUS, botStateForPlainStatus } from "./crewFormat";
-import { resolveConfiguredFaceStyle } from "./crewProfileModel";
-import { useCrewProfiles } from "./crewProfileStore";
+import { resolveConfiguredBotAvatar } from "./crewProfileModel";
+import { useCrewProfiles, type CrewGlobalDefaults, type ProjectCrewProfile } from "./crewProfileStore";
 import { useCrewActivityData, type CrewActivityData } from "./useCrewActivityData";
 import { ActivityProofRows } from "./proof/ProofRows";
 import type { ProofRow } from "./proof/proofRowsModel";
@@ -211,19 +211,22 @@ function useActivityFailureReactions(items: readonly ActivityItem[]): Record<str
   return reactions;
 }
 
-function BotReports({ bots, error }: { bots: ActivityBot[]; error: string | null }) {
+function BotReports({ bots, error, global, projectProfile }: { bots: ActivityBot[]; error: string | null; global: CrewGlobalDefaults; projectProfile?: ProjectCrewProfile }) {
   return (
     <div className="ch-assignment-bots">
-      {bots.map((bot) => (
-        <div key={JSON.stringify([bot.threadId, bot.id])} className="ch-assignment-bot">
-          <BotFace role={bot.botRole} faceStyle={bot.faceStyle} phaseSeed={bot.id} state={botStateForPlainStatus(bot.status)} size={24} animated={false} />
-          <span className="ch-report-copy">
-            <strong>{bot.name}</strong> · {PLAIN_STATUS[bot.status].label}
-            {bot.summary && bot.summary !== error ? <span className="ch-bot-result">{usageLimitCopy(bot.summary) ?? bot.summary}</span> : null}
-          </span>
-          <EvidenceButton bot={bot} />
-        </div>
-      ))}
+      {bots.map((bot) => {
+        const avatar = resolveConfiguredBotAvatar(global, projectProfile, bot.botRole, bot.id, { face_style: bot.faceStyle, botName: bot.name });
+        return (
+          <div key={JSON.stringify([bot.threadId, bot.id])} className="ch-assignment-bot">
+            <BotFace role={bot.botRole} faceStyle={avatar.faceStyle} shape={avatar.silhouetteShape} color={avatar.color} sunglasses={avatar.sunglasses} phaseSeed={bot.id} state={botStateForPlainStatus(bot.status)} size={24} animated={false} />
+            <span className="ch-report-copy">
+              <strong>{bot.name}</strong> · {PLAIN_STATUS[bot.status].label}
+              {bot.summary && bot.summary !== error ? <span className="ch-bot-result">{usageLimitCopy(bot.summary) ?? bot.summary}</span> : null}
+            </span>
+            <EvidenceButton bot={bot} />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -308,7 +311,7 @@ function CrewActivityContent({
   const global = useCrewProfiles((state) => state.global);
   const projectProfile = useCrewProfiles((state) => (project ? state.projects[project.id] : undefined));
   const botAnimations = global.botAnimations;
-  const reviewerFaceStyle = resolveConfiguredFaceStyle(global, projectProfile, "reviewer");
+  const reviewerAvatar = resolveConfiguredBotAvatar(global, projectProfile, "reviewer");
   const uiAnimations = useUi((state) => state.botAnimations);
   const ops = useWrites((state) => state.ops);
   const animated = uiAnimations && botAnimations !== "off";
@@ -440,7 +443,7 @@ function CrewActivityContent({
       {filter === "reviewer" || reviewerItems.length > 0 ? (
         <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
           <div className="ch-ledger-head">
-            <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
+            <BotFace role="reviewer" faceStyle={reviewerAvatar.faceStyle} shape={reviewerAvatar.silhouetteShape} color={reviewerAvatar.color} sunglasses={reviewerAvatar.sunglasses} phaseSeed="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
             <strong>Reviewer ledger</strong>
           </div>
           <div className="ch-ledger-counts">
@@ -455,7 +458,7 @@ function CrewActivityContent({
         <SemReviewCertificate
           projectId={project.id}
           animated={animated}
-          icon={<BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" size={24} halo animated={animated} />}
+          icon={<BotFace role="reviewer" faceStyle={reviewerAvatar.faceStyle} shape={reviewerAvatar.silhouetteShape} color={reviewerAvatar.color} sunglasses={reviewerAvatar.sunglasses} phaseSeed="reviewer" size={24} halo animated={animated} />}
         />
       ) : null}
 
@@ -486,9 +489,10 @@ function CrewActivityContent({
             const summary = single?.summary;
             const quota = item.errorMessage && usageLimitCopy(item.errorMessage);
             const canOpen = Boolean(item.threadId || item.taskId);
+            const itemAvatar = resolveConfiguredBotAvatar(global, projectProfile, item.botRole, item.bots?.[0]?.id, { face_style: item.faceStyle, botName: item.botName });
             return (
               <article key={item.id} className="ch-pv-row" role="listitem">
-                <BotFace role={item.botRole} faceStyle={item.faceStyle} phaseSeed={item.bots?.[0]?.id ?? item.botName} state={item.botState} size={28} halo
+                <BotFace role={item.botRole} faceStyle={itemAvatar.faceStyle} shape={itemAvatar.silhouetteShape} color={itemAvatar.color} sunglasses={itemAvatar.sunglasses} phaseSeed={item.bots?.[0]?.id ?? item.botName} state={item.botState} size={28} halo
                   animated={animated && (item.active || Boolean(failureReactions[item.id]))} reaction={failureReactions[item.id]} />
                 <div className="ch-pv-main">
                   <div className="ch-pv-title">
@@ -510,7 +514,7 @@ function CrewActivityContent({
                     <span className="ch-status-pill" data-tone={item.plainStatus}>{item.statusLabel}</span>
                   </div>
                   <span className="ch-pv-meta">{item.meta}</span>
-                  {!single && item.bots?.length ? <BotReports bots={item.bots} error={item.errorMessage} /> : null}
+                  {!single && item.bots?.length ? <BotReports bots={item.bots} error={item.errorMessage} global={global} projectProfile={projectProfile} /> : null}
                   {summary && summary !== item.errorMessage && summary !== item.statusLabel && summary !== item.meta
                     ? <span className="ch-bot-result">{usageLimitCopy(summary) ?? summary}</span> : null}
                   {item.errorMessage ? (
@@ -535,7 +539,7 @@ function CrewActivityContent({
                     <Button tone="quiet" small onClick={(event) => openTaskDetail(item.taskId!, event.currentTarget)}>Details</Button>
                   ) : null}
                   {item.active && item.taskId ? (
-                    <Button tone="quiet" small disabled={busy || !!stopReason} title={stopReason} aria-description={stopReason} onClick={() => void runWrite("cancel", item.taskId!, "", refreshTasks)}>Stop</Button>
+                    <Button tone="danger" small disabled={busy || !!stopReason} title={stopReason} aria-description={stopReason} onClick={() => void runWrite("cancel", item.taskId!, "", refreshTasks)}>Stop</Button>
                   ) : null}
                 </div>
               </article>

@@ -58,7 +58,7 @@ export function LiveDashboard({
         compact={compact}
         wanted={wanted}
         wantedDays={wantedDays}
-        onChoice={compact ? onChoice : (next, period) => redirect({ name: "crew", tab: "review", view: "dashboard", repo: next, days: period })}
+        onChoice={onChoice ?? (compact ? undefined : (next, period) => redirect({ name: "crew", tab: "review", view: "dashboard", repo: next, days: period }))}
         onResolved={onResolved}
       />
     </Card>

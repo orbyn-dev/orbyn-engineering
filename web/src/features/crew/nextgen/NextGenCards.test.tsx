@@ -206,11 +206,13 @@ describe("Pass 614 Next-Gen Crew cards", () => {
       />,
     );
 
-    expect(screen.getByText("Continuity paused · PauseForOwner")).toBeVisible();
+    expect(screen.getByText("Continuity paused · Pause for owner")).toBeVisible();
     expect(screen.getByText("Persisted hold reset")).toBeVisible();
     expect(screen.getByText("After external action")).toBeVisible();
+    expect(document.body.textContent).not.toContain("NoSilentModelSwap");
+    expect(document.body.textContent).not.toContain("PauseForOwner");
 
-    const strictRadio = screen.getByRole("radio", { name: /Strict \(NoSilentModelSwap\)/ });
+    const strictRadio = screen.getByRole("radio", { name: /Strict — keeps selected model/ });
     const fallbackRadio = screen.getByRole("radio", { name: /Authorized fallback/ });
     expect(strictRadio).toBeChecked();
     expect(fallbackRadio).not.toBeChecked();
@@ -346,7 +348,7 @@ it("wires Continuity fallback policy through the Continuity destination", async 
     throw new Error(`unexpected ${method} ${path}`);
   });
   render(<RecordDestination projectId="p1" destination="continuity" onBack={vi.fn()} />);
-  await screen.findByText("Continuity paused · PauseForOwner");
+  await screen.findByText("Continuity paused · Pause for owner");
   expect(screen.getByRole("combobox", { name: "Policy bot" })).toHaveValue("builder");
   expect(screen.getByText("Per-bot policy · builder")).toBeVisible();
   await user.selectOptions(screen.getByRole("combobox", { name: "Policy bot" }), "reviewer");
