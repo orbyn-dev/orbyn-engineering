@@ -35,7 +35,7 @@ import type { CodeSession, Document, Point } from "./session/codeSession";
 import "./editor/ideEditor.css";
 
 export { editorHighlightStyle };
-export type EditorCommand = "find" | "line" | "focus";
+export type EditorCommand = "find" | "replace" | "line" | "focus";
 export type EditorTarget = { run(command: EditorCommand): void; selection(): EditorSelectionRange | null };
 
 interface Snapshot { state: EditorState; eol: LineEndingState; top: number; left: number }
@@ -179,7 +179,21 @@ export function CodeEditor({
       run(command) {
         if (destroyed || editor.current !== view) return;
         view.focus();
-        if (command === "find") openSearchPanel(view);
+        if (command === "find" || command === "replace") {
+          openSearchPanel(view);
+          if (command === "replace") {
+            const focusReplace = () => {
+              if (destroyed || editor.current !== view) return;
+              const input = view.dom.querySelector<HTMLInputElement>('.cm-panel.cm-search input[name="replace"]');
+              if (input) {
+                input.focus();
+                input.select();
+              }
+            };
+            focusReplace();
+            requestAnimationFrame(focusReplace);
+          }
+        }
         if (command === "line") gotoLine(view);
       },
       selection() {

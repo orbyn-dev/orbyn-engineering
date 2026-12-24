@@ -7,6 +7,7 @@ import type { Project, Thread } from "../../api/types";
 import type { ExplorerWorktrees } from "../../generated/ExplorerWorktrees";
 import { AWAKE, useRefreshOn } from "../../lib/dataRefresh";
 import { isMacClient } from "../../lib/platform";
+import { useCommand } from "../../product/shell/shortcuts";
 import { parseRoute } from "../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { Button, IconButton } from "../../ui/controls";
@@ -32,6 +33,7 @@ import { useIdeMode, type OpenCodeLocation } from "./ideModeStore";
 import { RootPicker } from "./RootPicker";
 import { linkJump, useLinkFocus } from "./useLinkFocus";
 import { Workbench } from "./Workbench";
+import { handleNativeFileDrop, type ActiveDropCheckout } from "./workbench/nativeFileDrop";
 import "./ideWorkspace.css";
 
 import { previousSelection, remember as persist, type Selection } from "./session/codeRecovery";
@@ -135,6 +137,26 @@ export function IdeWorkspace({ hosted = false }: { hosted?: boolean } = {}) {
   const available = projects ?? [];
   const projectId = request?.project_id ?? activeContext?.projectId ?? choice?.project;
   const project = available.find(item => item.id === projectId);
+  const activeCheckoutRef = useRef<ActiveDropCheckout | null>(null);
+  const availableRef = useRef(available);
+  availableRef.current = available;
+  useCommand(
+    "ide.openFolder",
+    () => {
+      setPicker(true);
+      return true;
+    },
+    () => !document.querySelector('dialog[open], [aria-modal="true"], .main-view[hidden] .code-workspace'),
+  );
+  // Handle native OS Finder / Explorer drops dispatched by Tauri on the main window.
+  useEffect(() => {
+    const onNativeDrop = (event: Event) => {
+      const detail = (event as CustomEvent<{ paths?: unknown }>).detail;
+      void handleNativeFileDrop(detail?.paths, activeCheckoutRef.current, availableRef.current);
+    };
+    window.addEventListener("orbyn:native-file-drop", onNativeDrop);
+    return () => window.removeEventListener("orbyn:native-file-drop", onNativeDrop);
+  }, []);
   // Prevent external Finder / OS file drops from navigating the webview to file:///.
   useEffect(() => {
     const isExternalFileDrag = (event: DragEvent) =>
@@ -235,7 +257,8 @@ export function IdeWorkspace({ hosted = false }: { hosted?: boolean } = {}) {
       unifiedTopBar={unifiedTopBar}
       choice={choice?.project === project.id ? choice : { project: project.id }}
       remember={rememberSelection}
-      switchFolder={openFolderPicker} />
+      switchFolder={openFolderPicker}
+      activeCheckoutRef={activeCheckoutRef} />
       : <>
         {projectId && projects && !project && <p role="alert">This folder is no longer available. Choose another folder.</p>}
         <RootPicker projects={available} select={select} />
@@ -244,7 +267,7 @@ export function IdeWorkspace({ hosted = false }: { hosted?: boolean } = {}) {
   </section>;
 }
 
-function ProjectRoot({ project, choice, remember, switchFolder, request, inheritedContext, unifiedTopBar }: {
+function ProjectRoot({ project, choice, remember, switchFolder, request, inheritedContext, unifiedTopBar, activeCheckoutRef }: {
   project: Project;
   choice: Selection;
   remember(next: Selection): void;
@@ -252,6 +275,7 @@ function ProjectRoot({ project, choice, remember, switchFolder, request, inherit
   request: OpenCodeLocation | null;
   inheritedContext: InheritedChatContext | null;
   unifiedTopBar: boolean;
+  activeCheckoutRef: { current: ActiveDropCheckout | null };
 }) {
   const { view, reload } = useRepos(project.id);
   const repo = request ? request.repoId : choice.repo;
@@ -393,6 +417,22 @@ function ProjectRoot({ project, choice, remember, switchFolder, request, inherit
     } catch (error) { setMessage(errorText(error)); }
   }
   const workbenchReady = Boolean(root && active && rows && !stale);
+  useLayoutEffect(() => {
+    if (trusted && workbenchReady && root && active && rows) {
+      activeCheckoutRef.current = {
+        projectId: project.id,
+        repoId: repo,
+        row: active,
+        rows: rows.worktrees,
+        session: sessionFor(root),
+      };
+      return () => {
+        activeCheckoutRef.current = null;
+      };
+    }
+    activeCheckoutRef.current = null;
+    return undefined;
+  }, [trusted, workbenchReady, root, active, rows, project.id, repo, activeCheckoutRef]);
   const gitActive = Boolean(rows?.git && active && !active.is_subfolder);
   const activeBranch = gitActive ? active?.branch || active?.head || null : null;
   const standalonePill = formatCheckoutPill({

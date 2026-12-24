@@ -44,6 +44,7 @@ import {
   writeStoredSidebarWidth,
   writeStoredSplitRatio,
 } from "./workbench/tabUtils";
+import { useWorkbenchMenuCommands } from "./workbench/useWorkbenchMenuCommands";
 import { useWorkbenchShortcuts } from "./workbench/useWorkbenchShortcuts";
 
 const CodeEditor = lazy(() => import("./CodeEditor").then((module) => ({ default: module.CodeEditor })));
@@ -259,11 +260,13 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     files.attach(current.file.path, selection);
   }
 
-  useWorkbenchShortcuts({
+  const shortcutDeps = {
     session, docs, current, currentEditable, diffActive: Boolean(diff), blocked, narrow,
     toolVisible, browserReadOnly, canSplit: Boolean(split), activeEditor, pickTool, focusSidebar,
     toggleTerminal, toggleSplit, selectTab, close, save, saveAll, handoff, openPicker: setPicker,
-  });
+  };
+  useWorkbenchShortcuts(shortcutDeps);
+  useWorkbenchMenuCommands(shortcutDeps, diff?.path ?? null);
 
   const hasDirtySavable = !locked && docs.some((doc) => !doc.file.read_only && !hasConflict(doc) && dirty(doc));
   const commands: Command[] = [
