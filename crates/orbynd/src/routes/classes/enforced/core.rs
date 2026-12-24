@@ -337,8 +337,10 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/voice/stop"),
     ("POST", "/api/voice/tts/stop"),
     // Direct harness provider profiles and scoped effective model selection.
+    ("POST", "/api/harness/discover-models"),
     ("POST", "/api/harness/profiles"),
     ("DELETE", "/api/harness/profiles/{id}"),
+    ("PUT", "/api/harness/profiles/{id}/secret"),
     ("POST", "/api/harness/profiles/{id}/revoke"),
     ("POST", "/api/harness/profiles/{id}/test"),
     ("PUT", "/api/harness/effective-model"),
