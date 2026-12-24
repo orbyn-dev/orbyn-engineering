@@ -9,7 +9,7 @@ export interface TccCompanionStatus {
 }
 export interface PreviewThumbnailEvent {
   data_url: string | null; width: number; height: number; awake: boolean;
-  masked: boolean; masked_reason: string | null; app_name: string | null; captured_at_ms: number;
+  masked: boolean; masked_reason: string | null; unavailable_reason: string | null; app_name: string | null; captured_at_ms: number;
 }
 
 type TauriBridge = { invoke?: (command: string, args?: Record<string, unknown>) => unknown };
@@ -29,7 +29,7 @@ export function parseTccStatus(raw: unknown): TccCompanionStatus | null {
 export function parsePreviewThumbnail(raw: unknown): PreviewThumbnailEvent | null {
   if (!isRecord(raw)) return null;
   const awake = raw.awake === true, masked = raw.masked === true;
-  return { data_url: awake && !masked ? safePreviewDataUrl(raw.data_url) : null, width: typeof raw.width === "number" && raw.width > 0 ? raw.width : 192, height: typeof raw.height === "number" && raw.height > 0 ? raw.height : 120, awake, masked, masked_reason: masked ? (optStr(raw.masked_reason) ?? "Protected app active — preview masked") : null, app_name: !masked ? optStr(raw.app_name) : null, captured_at_ms: typeof raw.captured_at_ms === "number" ? raw.captured_at_ms : 0 };
+  return { data_url: awake && !masked ? safePreviewDataUrl(raw.data_url) : null, width: typeof raw.width === "number" && raw.width > 0 ? raw.width : 192, height: typeof raw.height === "number" && raw.height > 0 ? raw.height : 120, awake, masked, masked_reason: masked ? (optStr(raw.masked_reason) ?? "Protected app active — preview masked") : null, unavailable_reason: awake && !masked ? optStr(raw.unavailable_reason) : null, app_name: !masked ? optStr(raw.app_name) : null, captured_at_ms: typeof raw.captured_at_ms === "number" ? raw.captured_at_ms : 0 };
 }
 
 async function invokeBridge(command: string, args?: Record<string, unknown>): Promise<unknown> {

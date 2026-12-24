@@ -26,6 +26,7 @@ pub struct OverlayModel {
     mode: OverlayMode,
     visible: bool,
     active_display: Option<OverlayDisplayBounds>,
+    active_scale: f64,
     active_commands: Vec<DesktopOverlayCommand>,
 }
 
@@ -57,10 +58,22 @@ impl OverlayModel {
         command: DesktopOverlayCommand,
         target_display: Option<OverlayDisplayBounds>,
     ) -> Result<(OverlayAction, OverlayStateSnapshot), &'static str> {
+        self.apply_on_display_scaled(command, target_display, 1.0)
+    }
+
+    /// Applies one overlay command targeting `target_display` with its display scale factor
+    /// (used to convert physical virtual-desktop pixels into CSS coordinates on HiDPI Windows/Linux).
+    pub fn apply_on_display_scaled(
+        &mut self,
+        command: DesktopOverlayCommand,
+        target_display: Option<OverlayDisplayBounds>,
+        scale_factor: f64,
+    ) -> Result<(OverlayAction, OverlayStateSnapshot), &'static str> {
         command.validate()?;
         if matches!(command, DesktopOverlayCommand::Clear) {
             self.active_commands.clear();
             self.active_display = None;
+            self.active_scale = 1.0;
             self.visible = false;
             return Ok((OverlayAction::HideAndEmit, self.snapshot()));
         }
@@ -76,6 +89,11 @@ impl OverlayModel {
                 switched_monitor = true;
             }
             self.active_display = Some(next_display);
+            self.active_scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+                scale_factor
+            } else {
+                1.0
+            };
         }
 
         match command {
@@ -105,6 +123,7 @@ impl OverlayModel {
     pub fn clear(&mut self) -> OverlayStateSnapshot {
         self.active_commands.clear();
         self.active_display = None;
+        self.active_scale = 1.0;
         self.visible = false;
         self.snapshot()
     }
@@ -112,12 +131,21 @@ impl OverlayModel {
     /// Returns a snapshot whose `active_commands` are translated into the active monitor's
     /// local coordinate space (matching `show_and_emit`) for cold webview hydration.
     pub fn snapshot(&self) -> OverlayStateSnapshot {
+        let scale = if self.active_scale.is_finite() && self.active_scale > 0.0 {
+            self.active_scale
+        } else {
+            1.0
+        };
+        let inv_scale = 1.0 / scale;
         let active_commands = match self.active_display {
-            Some(bounds) if bounds.x != 0.0 || bounds.y != 0.0 => self
-                .active_commands
-                .iter()
-                .map(|cmd| cmd.translate(-bounds.x, -bounds.y))
-                .collect(),
+            Some(bounds)
+                if bounds.x != 0.0 || bounds.y != 0.0 || (scale - 1.0).abs() > f64::EPSILON =>
+            {
+                self.active_commands
+                    .iter()
+                    .map(|cmd| cmd.translate(-bounds.x, -bounds.y).scale(inv_scale))
+                    .collect()
+            }
             _ => self.active_commands.clone(),
         };
         OverlayStateSnapshot {

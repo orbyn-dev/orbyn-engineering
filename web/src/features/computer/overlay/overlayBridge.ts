@@ -15,6 +15,7 @@ export const OVERLAY_STATE_COMMAND = "computer_overlay_state";
 type TauriEventBridge = {
   invoke?: (command: string, args?: Record<string, unknown>) => unknown;
   transformCallback?: (callback: (event: unknown) => void, once?: boolean) => number;
+  unregisterCallback?: (id: number) => void;
 };
 
 export interface OverlayBridgeHandlers {
@@ -31,6 +32,8 @@ function unwrapEventPayload(message: unknown): unknown {
 
 /**
  * Subscribes to a Tauri event via `window.__TAURI_INTERNALS__` without importing `@tauri-apps/*`.
+ * Passes the Tauri v2 `{ target: { kind: "Any" } }` listener target and guarantees both
+ * `plugin:event|unlisten` and `unregisterCallback` run even when unmounted mid-registration.
  * Safely no-ops in plain browser / Vitest environments where `__TAURI_INTERNALS__` is absent.
  */
 export function listenOverlayEvent(
@@ -46,39 +49,38 @@ export function listenOverlayEvent(
     return () => undefined;
   }
 
-  let disposed = false;
+  let disposed = false, unregistered = false, listenStarted = false;
   let resolvedEventId: number | null = null;
-
-  const callbackId = transform.call(internals, (message) => {
-    if (disposed) return;
-    handler(unwrapEventPayload(message));
-  });
-
-  const detach = (eventId: number) => {
-    void Promise.resolve(
-      invoke.call(internals, "plugin:event|unlisten", { event: eventName, eventId }),
-    ).catch(() => undefined);
+  const callbackId = transform.call(internals, (msg) => { if (!disposed) handler(unwrapEventPayload(msg)); });
+  const unregister = () => {
+    if (unregistered) return;
+    unregistered = true;
+    try { internals?.unregisterCallback?.call(internals, callbackId); } catch { /* ignore */ }
   };
-
-  void Promise.resolve(
-    invoke.call(internals, "plugin:event|listen", { event: eventName, handler: callbackId }),
-  )
-    .then((result) => {
-      const eventId = typeof result === "number" ? result : callbackId;
-      if (disposed) {
-        detach(eventId);
-      } else {
-        resolvedEventId = eventId;
-      }
+  const detach = (eventId: number) => {
+    unregister();
+    void Promise.resolve()
+      .then(() => invoke.call(internals, "plugin:event|unlisten", { event: eventName, eventId }))
+      .catch(() => undefined);
+  };
+  void Promise.resolve()
+    .then(() => {
+      if (disposed) return undefined;
+      listenStarted = true;
+      return invoke.call(internals, "plugin:event|listen", { event: eventName, target: { kind: "Any" }, handler: callbackId });
     })
-    .catch(() => undefined);
-
+    .then((result) => {
+      if (!listenStarted) return;
+      const eventId = typeof result === "number" ? result : callbackId;
+      if (disposed) detach(eventId);
+      else resolvedEventId = eventId;
+    })
+    .catch(() => unregister());
   return () => {
     if (disposed) return;
     disposed = true;
-    if (resolvedEventId !== null) {
-      detach(resolvedEventId);
-    }
+    if (resolvedEventId !== null) detach(resolvedEventId);
+    else unregister();
   };
 }
 

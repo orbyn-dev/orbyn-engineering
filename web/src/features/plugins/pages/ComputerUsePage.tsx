@@ -252,11 +252,13 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
 
       <BotsComputerCard
         desktopSupported={isDesktop}
+        enabled={config.enabled && config.mode !== "off"}
         accessibilityGranted={permissions?.accessibility === true}
         screenRecordingGranted={permissions?.screen_recording === true}
         helperBundlePath={permissions?.helper_bundle_path}
         onWake={() => handleModeChange("controlled")}
         onTccUpdated={() => void refreshPermissions()}
+        onControlChange={() => void loadOverview()}
       />
 
       {storeError && storeError.message !== grantServerError ? (

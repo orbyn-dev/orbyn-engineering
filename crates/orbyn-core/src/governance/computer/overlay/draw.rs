@@ -24,6 +24,59 @@ const DEFAULT_CIRCLE_RADIUS: f64 = 28.0;
 const DEFAULT_LABEL_WIDTH: f64 = 120.0;
 const DEFAULT_LABEL_HEIGHT: f64 = 36.0;
 const DEFAULT_STEP_SIZE: f64 = 40.0;
+const DEFAULT_ARROW_OFFSET_X: f64 = 80.0;
+const DEFAULT_ARROW_OFFSET_Y: f64 = 60.0;
+const ARROW_DISPLAY_MARGIN: f64 = 16.0;
+
+fn is_finite_positive_rect(b: &orbyn_computer::Rect) -> bool {
+    b.x.is_finite()
+        && b.y.is_finite()
+        && b.width.is_finite()
+        && b.height.is_finite()
+        && b.width > 0.0
+        && b.height > 0.0
+}
+
+fn containing_display_bounds(
+    point: &OverlayPoint,
+    displays: &[orbyn_computer::NativeDisplay],
+) -> Option<orbyn_computer::Rect> {
+    displays.iter().map(|d| d.bounds).find(|b| {
+        is_finite_positive_rect(b)
+            && point.x >= b.x
+            && point.x < b.x + b.width
+            && point.y >= b.y
+            && point.y < b.y + b.height
+    })
+}
+
+/// Computes a default arrow tail near `to` without clamping negative multi-monitor coordinates
+/// into positive space; keeps the tail inside the target display when bounds are known.
+fn default_arrow_tail(
+    to: &OverlayPoint,
+    display_bounds: Option<orbyn_computer::Rect>,
+) -> OverlayPoint {
+    let Some(b) = display_bounds.filter(is_finite_positive_rect) else {
+        return OverlayPoint {
+            x: to.x - DEFAULT_ARROW_OFFSET_X,
+            y: to.y - DEFAULT_ARROW_OFFSET_Y,
+        };
+    };
+    let axis = |v: f64, off: f64, origin: f64, span: f64| {
+        let lo = origin + ARROW_DISPLAY_MARGIN;
+        let hi = (origin + span - ARROW_DISPLAY_MARGIN).max(lo);
+        let raw = v - off;
+        if raw < lo {
+            (v + off).clamp(lo, hi)
+        } else {
+            raw.clamp(lo, hi)
+        }
+    };
+    OverlayPoint {
+        x: axis(to.x, DEFAULT_ARROW_OFFSET_X, b.x, b.width),
+        y: axis(to.y, DEFAULT_ARROW_OFFSET_Y, b.y, b.height),
+    }
+}
 
 fn opt_f64_opt(args: &Value, key: &str) -> Result<Option<f64>> {
     match args.get(key) {
@@ -321,10 +374,8 @@ pub(crate) async fn perform_draw(
             {
                 OverlayPoint { x: fx, y: fy }
             } else {
-                OverlayPoint {
-                    x: (to.x - 80.0).max(16.0),
-                    y: (to.y - 60.0).max(16.0),
-                }
+                let displays = driver.list_displays().await.unwrap_or_default();
+                default_arrow_tail(&to, containing_display_bounds(&to, &displays))
             };
             DesktopOverlayCommand::Arrow {
                 from,
@@ -420,4 +471,52 @@ pub(crate) async fn perform_draw(
         obj.insert("resolved".into(), json!(resolved));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbyn_computer::{NativeDisplay, Rect};
+
+    #[test]
+    fn default_arrow_tail_preserves_negative_secondary_monitor_coordinates() {
+        let disp = |id, x, y, w, h| NativeDisplay {
+            id,
+            bounds: Rect::new(x, y, w, h),
+            is_main: id == 1,
+            scale_factor: 1.0,
+        };
+        let pt = |x, y| OverlayPoint { x, y };
+        let displays = [
+            disp(1, 0.0, 0.0, 1440.0, 900.0),
+            disp(2, -1920.0, -180.0, 1920.0, 1080.0),
+            disp(3, 0.0, -1080.0, 1920.0, 1080.0),
+        ];
+
+        // Interior negative-X, top-left corner flip inside negative monitor, negative-Y stacked monitor.
+        for (to, expected) in [
+            (pt(-600.0, 200.0), pt(-680.0, 140.0)),
+            (pt(-1900.0, -160.0), pt(-1820.0, -100.0)),
+            (pt(400.0, -500.0), pt(320.0, -560.0)),
+        ] {
+            let tail = default_arrow_tail(&to, containing_display_bounds(&to, &displays));
+            assert_eq!(tail, expected);
+        }
+        // Fallback when display list is unavailable or bounds are non-finite preserves negative coordinates.
+        assert_eq!(
+            default_arrow_tail(&pt(-600.0, 200.0), None),
+            pt(-680.0, 140.0)
+        );
+        assert_eq!(
+            default_arrow_tail(
+                &pt(-600.0, 200.0),
+                Some(Rect::new(f64::NAN, 0.0, 1920.0, 1080.0))
+            ),
+            pt(-680.0, 140.0)
+        );
+        assert_eq!(
+            containing_display_bounds(&pt(10.0, 10.0), &[disp(9, 0.0, 0.0, f64::INFINITY, 100.0)]),
+            None
+        );
+    }
 }
