@@ -563,3 +563,10 @@
     transition: none !important;
   }
 }
+
+:root[data-reduce-motion="true"] .bf-root *,
+:root[data-reduce-motion="true"] .bf-pill,
+:root[data-reduce-motion="true"] .bf-pill * {
+  animation: none !important;
+  transition: none !important;
+}

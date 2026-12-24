@@ -226,8 +226,9 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
 
     render(<VoicePickerContent />);
     const grid = await screen.findByRole("group", { name: "Curated voices" });
-    expect(within(grid).getByText("Active: Chief of Staff")).toBeVisible();
-    expect(within(grid).getByText("Active: Builder")).toBeVisible();
+    expect(within(grid).getAllByText("Active")).toHaveLength(1);
+    expect(within(grid).queryByText(/Active:/)).toBeNull();
+    expect(grid.querySelector('[data-voice-card="sage"] [data-active-voice-badge="true"]')).toHaveTextContent("Active");
 
     const slider = screen.getByRole("slider", { name: "Voice speed" });
     expect(slider).toHaveAttribute("min", "0.75");
@@ -250,6 +251,8 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
 
     await user.click(screen.getByRole("button", { name: /^Atlas/ }));
     expect(useLiveVoiceCallStore.getState().voiceId).toBe("atlas");
+    expect(within(grid).getAllByText("Active")).toHaveLength(1);
+    expect(grid.querySelector('[data-voice-card="atlas"] [data-active-voice-badge="true"]')).toHaveTextContent("Active");
   });
 
   it("drives LiveVoiceCallOverlay start, BotFace states, mute, live captions, voice switcher popover, and Esc-to-end", async () => {

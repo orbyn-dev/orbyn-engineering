@@ -76,7 +76,6 @@ export function SidebarCrewLink({ route }: { route: Route }) {
         className="nav-row"
         data-hub="crew"
         href={routeHref({ name: "crew", tab: "team", ...scope })}
-        aria-current={inCrew && route.name === "crew" && route.tab === "team" ? "page" : undefined}
       >
         <Users size={16} aria-hidden />
         <span className="nav-row-label">Crew</span>

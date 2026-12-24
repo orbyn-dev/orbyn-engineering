@@ -44,6 +44,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "maintenance-continue-after-update", "title": "Continue threads after an update", "section": "maintenance", "keywords": "resume threads restart update"},
   {"id": "projects-base-directory", "title": "Base directory", "section": "maintenance", "keywords": "folder projects path"},
   {"id": "general-quit-confirmation", "title": "Quit confirmation", "section": "general", "macosOnly": true, "keywords": "close exit shortcut"},
+  {"id": "maintenance-shortcuts", "title": "Keyboard shortcuts", "section": "maintenance", "keywords": "shortcuts keybindings hotkeys dictate point and chat"},
   {"id": "keybindings-quick-launcher", "title": "Quick launcher", "section": "maintenance", "desktopOnly": true, "keywords": "hotkey shortcut command palette"},
   {"id": "chat-import-history", "title": "Import history", "section": "general", "keywords": "threads conversations sessions claude codex"},
   {"id": "maintenance-triage", "title": "Triage a problem", "section": "maintenance", "keywords": "support bug report about"},

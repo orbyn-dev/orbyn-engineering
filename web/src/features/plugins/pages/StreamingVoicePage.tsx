@@ -8,6 +8,7 @@ import type {
   VoiceInputMode,
 } from "../../../api/types";
 import { VoicePickerContent, useLiveVoiceCallStore, validateVoiceHotkey } from "../../voice";
+import { routeHref } from "../../../product/state/route";
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import type { ApiFailure } from "../api";
@@ -329,7 +330,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
                 ? "Provider API key is stored securely in your OS Keychain."
                 : "Add a provider API key in Settings to use cloud full-duplex voice."}
           </span>
-          <a className="voice-provider-link" href="#/settings/providers">
+          <a className="voice-provider-link" href={routeHref({ name: "settings", section: "providers" })}>
             Settings → Providers
           </a>
         </div>

@@ -6,9 +6,9 @@ import { useDraftPreviewScope } from "../../../product/state/navigation/filePrev
 import { useDraftCheckout } from "../useDraftCheckout";
 import { Bot, Paperclip, ShieldOff, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { api, queryPreferences } from "../api";
+import { api } from "../api";
 import { useCommand } from "../../../product/shell/shortcuts";
-import type { PermissionMode, Project } from "../../../api/types";
+import type { Project } from "../../../api/types";
 import { slugify } from "../../../lib/format";
 import { toFailure } from "../../../lib/useAsync";
 import { navigate } from "../../../product/state/route";
@@ -42,7 +42,7 @@ import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, useSnapshot
 import { RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
 import { useDraftCrewControls } from "./DraftCrewControls";
-import { branchNameSeed, checkoutMenuItems, recentWorktreePurposes, spliceTextAt, uniquePurpose, uploadDraftAttachments, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
+import { branchNameSeed, checkoutMenuItems, insertTranscriptAt, keyedFiles, recentWorktreePurposes, spliceTextAt, uniquePurpose, uploadDraftAttachments, useDefaultAccessMode, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 
 export { SCRATCH } from "../../../product/state/draftStore";
 
@@ -68,8 +68,8 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const lastModel = useUi((state) => state.lastModel);
   const preferencesRevision = useUi((state) => state.preferencesRevision);
   const setPrefs = useUi((state) => state.setPrefs);
-  const [chosenAccess, setAccess] = useState<PermissionMode>("full_access");
-  const accessEditedRef = useRef(false);
+  const { chosenAccess, accessReady, pickAccess } = useDefaultAccessMode(preferencesRevision);
+  const pendingCaret = useRef<number | null>(null);
   const [optionDraft, setOptionDraft] = useState<{ owner: string; values: Record<string, string> } | null>(null);
   const prompt = useUi((state) => state.drafts[DRAFT_KEY] ?? "");
   const setDraft = useUi((state) => state.setDraft);
@@ -161,18 +161,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   });
   const naming = useNamingWait(project?.id ?? null, busy && worktree !== null && worktree !== reused);
   const unmanaged = isUnmanaged(engine);
-  useEffect(() => {
-    const abort = new AbortController();
-    queryPreferences({ scope: {}, keys: ["default_permission_mode"] }, abort.signal).then(
-      (result) => {
-        if (abort.signal.aborted || accessEditedRef.current) return;
-        const row = result.rows?.find((entry) => entry.key === "default_permission_mode");
-        if (typeof row?.value === "string" && row.value in ACCESS) setAccess(row.value as PermissionMode);
-      },
-      () => undefined,
-    );
-    return () => abort.abort();
-  }, [preferencesRevision]);
+  const accessPending = !unmanaged && !accessReady;
 
   // The frame is mounted before projects and engines arrive, so the composer takes focus once it shows. Only when nothing else
   // holds it: a person who put focus on a sidebar row meanwhile (and is about to press F2 there) keeps it.
@@ -183,7 +172,14 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     if (!held || held === document.body || held.tagName === "MAIN" || held.closest(".draft-layout")) field.current?.focus();
   }, [pending]);
   useLayoutEffect(() => {
-    if (field.current) sizeComposerField(field.current, Boolean(prompt));
+    if (!field.current) return;
+    sizeComposerField(field.current, Boolean(prompt));
+    if (pendingCaret.current !== null) {
+      const caret = pendingCaret.current;
+      pendingCaret.current = null;
+      field.current.focus();
+      field.current.setSelectionRange(caret, caret);
+    }
   }, [prompt]);
   const projectsLoaded = projects !== null;
   const target = chosenProject ?? project?.id ?? null;
@@ -194,8 +190,14 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   }, [chosenProject, target, occupied, projectsLoaded, setPrefs]);
 
   const insertDictatedTranscript = useCallback((text: string) => {
-    const t = text.trim(); if (!t) return;
-    const cur = useUi.getState().drafts[DRAFT_KEY] ?? ""; setDraft(DRAFT_KEY, cur.trim() ? `${cur.trimEnd()} ${t}` : t); field.current?.focus();
+    const cur = useUi.getState().drafts[DRAFT_KEY] ?? "";
+    const el = field.current;
+    const inserted = insertTranscriptAt(cur, text, el?.selectionStart ?? cur.length, el?.selectionEnd ?? cur.length);
+    if (!inserted) return;
+    if (inserted.next === cur) { el?.focus(); el?.setSelectionRange(inserted.caret, inserted.caret); return; }
+    pendingCaret.current = inserted.caret;
+    setDraft(DRAFT_KEY, inserted.next);
+    el?.focus();
   }, [setDraft]);
 
   // A mode the chosen engine does not offer would run Supervised, so it starts that way.
@@ -226,7 +228,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
 
   const open = (kind: OpenMenu["kind"], element: HTMLElement) => {
     const rect = element.getBoundingClientRect();
-    setMenu({ kind, x: rect.left, y: rect.bottom + 4 });
+    setMenu({ kind, x: rect.left, y: rect.bottom + 4, trigger: element });
   };
 
   const untrusted = () => {
@@ -256,7 +258,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     useDraftStore.setState({ launch: { phase: "sending", threadId: thread.id } });
     const routeOutcome = await draftCrew.routeChannelPost(thread.id, text, hasAttachments, setError);
     if (routeOutcome === "blocked") {
-      await api.deleteThread(thread.id);
+      await api.deleteThread(thread.id).catch(() => undefined);
       useDraftStore.setState({ launch: null });
       return null;
     }
@@ -288,15 +290,10 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     setPrefs({ lastModel: picked });
   };
 
-  const pickAccess = (mode: PermissionMode) => {
-    accessEditedRef.current = true;
-    setAccess(mode);
-  };
-
   /** Starts a thread in the foreground or background; background sends keep the draft open and use unique worktrees. */
   const submitDraft = async (background: boolean) => {
     const text = prompt.trim();
-    if (pasteGuard.hasPending || pending || missingAttachments || useDraftStore.getState().launch || !text || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine || untrusted()) return;
+    if (pasteGuard.hasPending || pending || accessPending || missingAttachments || useDraftStore.getState().launch || !text || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine || untrusted()) return;
     const hasAttachments = files.length > 0 || snapShots.length > 0;
     const preBlock = draftCrew.preLaunchBlockReason(text, hasAttachments);
     if (preBlock) {
@@ -358,7 +355,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   };
 
   sendBackground.current = () => {
-    if (pasteGuard.hasPending || pending || missingAttachments || launchState || !prompt.trim() || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine) return false;
+    if (pasteGuard.hasPending || pending || accessPending || missingAttachments || launchState || !prompt.trim() || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine) return false;
     void submitDraft(true);
     return true;
   };
@@ -440,8 +437,8 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                   ))}
                   {files.length > 0 ? (
                     <ul className="attachment-strip" aria-label="Attachments">
-                      {files.map((file, at) => (
-                        <li key={`${file.name}:${at}`} data-photo={canDrawImageThumbnail(file) ? "" : undefined}>
+                      {keyedFiles(files).map(({ file, key }, at) => (
+                        <li key={key} data-photo={canDrawImageThumbnail(file) ? "" : undefined}>
                           {canDrawImageThumbnail(file) ? <DraftThumbnail file={file} /> : null}
                           <span>{file.name}</span>
                           <button
@@ -530,7 +527,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                         No engine
                       </span>
                     )}
-                    <DraftComposerActions scopeId={DRAFT_KEY} showVoiceStart={!busy && !launchState && !missingAttachments && !prompt.trim() && files.length === 0 && snapShots.length === 0 && !pasteGuard.hasPending} dictateDisabled={pending || busy} pasteBlocked={pasteGuard.hasPending} sendDisabled={pasteGuard.hasPending || pending || missingAttachments || !!launchState || !prompt.trim() || busy || checkoutLoading || !!checkoutError || modelDefaults.loading || !!modelDefaults.error || !engine || draftCrew.isBlockedFor(prompt.trim())} onInsertTranscript={insertDictatedTranscript} />
+                    <DraftComposerActions scopeId={DRAFT_KEY} showVoiceStart={!busy && !launchState && !missingAttachments && !prompt.trim() && files.length === 0 && snapShots.length === 0 && !pasteGuard.hasPending} dictateDisabled={pending || busy} pasteBlocked={pasteGuard.hasPending} sendDisabled={pasteGuard.hasPending || pending || accessPending || missingAttachments || !!launchState || !prompt.trim() || busy || checkoutLoading || !!checkoutError || modelDefaults.loading || !!modelDefaults.error || !engine || draftCrew.isBlockedFor(prompt.trim())} onInsertTranscript={insertDictatedTranscript} />
                   </div>
                 </div>
                 {naming ? <NamingBranch /> : null}
@@ -569,6 +566,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
         <Menu
           x={menu.x}
           y={menu.y}
+          trigger={menu.trigger}
           label={menu.kind}
           onClose={() => setMenu(null)}
           items={checkoutMenuItems({ worktree, reused, earlier, setWorktree, setReused })}

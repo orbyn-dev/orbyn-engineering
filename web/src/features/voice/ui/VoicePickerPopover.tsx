@@ -91,10 +91,8 @@ export function VoicePickerContent({
                 </button>
               </div>
               <div className="vp-card-foot">
-                {preset.default_bot ? (
-                  <span className="vp-bot-badge" data-active-bot-badge="true">Active: {preset.default_bot}</span>
-                ) : selected ? (
-                  <span className="vp-selected-label">Selected</span>
+                {selected ? (
+                  <span className="vp-bot-badge" data-active-voice-badge="true">Active</span>
                 ) : (
                   <span className="vp-avail-label">Available</span>
                 )}

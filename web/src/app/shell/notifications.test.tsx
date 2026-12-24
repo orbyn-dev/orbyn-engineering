@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Run, Thread } from "../../api/types";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
-import { BackgroundAnnouncer, useThreadNotifications } from "./notifications";
+import { BackgroundAnnouncer, resetNotificationAudio, useThreadNotifications } from "./notifications";
 
 const run = (state: Run["state"], threadId = "t1"): Run => ({
   id: `run-${threadId}`,
@@ -49,8 +49,10 @@ const toasts = () => useUi.getState().toasts.map((toast) => ({ text: toast.text,
 
 beforeEach(() => {
   vi.useFakeTimers();
+  resetNotificationAudio();
   useUi.setState({ toasts: [], inAppNotifications: true, threadNotifications: false, threadSound: false });
   Object.defineProperty(document, "hidden", { configurable: true, value: false });
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
 });
 
 afterEach(() => {
@@ -151,26 +153,35 @@ describe("thread notifications", () => {
     seed(thread("t1", { last_run_state: "completed" }), thread("t2", { last_run_state: "failed" }));
     expect(sent).toHaveLength(2);
     expect(sent[1]).toEqual({ title: "First", body: "finished" });
+
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    seed(thread("t1", { last_run_state: "failed" }), thread("t2", { last_run_state: "failed" }));
+    expect(sent).toHaveLength(3);
+    expect(sent[2]).toEqual({ title: "First", body: "failed" });
   });
 
-  it("plays a short tone and closes the audio context when it ends", () => {
+  it("reuses one shared AudioContext across chimes with a 400ms cooldown", () => {
     class FakeOscillator {
       frequency = { value: 0 };
       onended: (() => void) | null = null;
       start = vi.fn();
       stop = vi.fn();
+      disconnect = vi.fn();
       connect(node: FakeGain) {
         return node;
       }
     }
     class FakeGain {
       gain = { value: 1, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() };
+      disconnect = vi.fn();
       connect(node: unknown) {
         return node;
       }
     }
     class FakeAudioContext {
       static instances: FakeAudioContext[] = [];
+      state = "running";
       currentTime = 0;
       destination = {};
       oscillator = new FakeOscillator();
@@ -189,17 +200,22 @@ describe("thread notifications", () => {
     vi.stubGlobal("AudioContext", FakeAudioContext);
     useUi.setState({ threadSound: true, inAppNotifications: false });
     render(<Probe />);
-    seed(thread("t1"));
-    seed(thread("t1", { last_run_state: "completed" }));
+    seed(thread("t1"), thread("t2"));
+    seed(thread("t1", { last_run_state: "completed" }), thread("t2", { last_run_state: "completed" }));
     const audio = FakeAudioContext.instances.at(-1) ?? null;
-    expect(audio).not.toBeNull();
+    expect(FakeAudioContext.instances).toHaveLength(1);
     expect(audio?.oscillator.frequency.value).toBe(660);
     expect(audio?.oscillator.start).toHaveBeenCalledTimes(1);
     expect(audio?.oscillator.stop).toHaveBeenCalledWith(0.18);
     expect(audio?.gain.gain.setValueAtTime).toHaveBeenCalledWith(0.06, 0);
     expect(audio?.gain.gain.exponentialRampToValueAtTime).toHaveBeenCalledWith(0.001, 0.18);
     audio?.oscillator.onended?.();
-    expect(audio?.close).toHaveBeenCalledTimes(1);
+    expect(audio?.oscillator.disconnect).toHaveBeenCalledTimes(1);
+    expect(audio?.close).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(450);
+    seed(thread("t1", { last_run_state: "failed" }), thread("t2", { last_run_state: "completed" }));
+    expect(FakeAudioContext.instances).toHaveLength(1);
+    expect(audio?.oscillator.start).toHaveBeenCalledTimes(2);
   });
 
   it("keeps its other notices when there is no audio device", () => {

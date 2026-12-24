@@ -1,13 +1,14 @@
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { slugify } from "../../../lib/format";
+import { ACCESS } from "../../../product/composer/access";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { worktreePurpose, type DraftSnapShot } from "../../../product/state/draftStore";
-import type { Thread } from "../../../api/types";
+import type { PermissionMode, Thread } from "../../../api/types";
 import { isSnapShotSource, sourceBodyToSend, useSnapshot } from "../../snapshot";
-import { api } from "../api";
+import { api, queryPreferences } from "../api";
 
-export type OpenMenu = { kind: "checkout"; x: number; y: number };
+export type OpenMenu = { kind: "checkout"; x: number; y: number; trigger?: HTMLElement };
 
 export interface ModelChoice {
   engine: string;
@@ -77,6 +78,52 @@ export function spliceTextAt(current: string, inserted: string, selectionStart: 
   const start = Math.max(0, Math.min(selectionStart, current.length));
   const end = Math.max(start, Math.min(selectionEnd, current.length));
   return `${current.slice(0, start)}${inserted}${current.slice(end)}`;
+}
+
+/** Inserts a dictated transcript at the textarea selection with boundary spacing. */
+export function insertTranscriptAt(current: string, transcript: string, selectionStart: number, selectionEnd: number): { next: string; caret: number } | null {
+  const trimmed = transcript.trim();
+  if (!trimmed) return null;
+  const start = Math.max(0, Math.min(selectionStart, current.length));
+  const end = Math.max(start, Math.min(selectionEnd, current.length));
+  const before = current.slice(0, start), after = current.slice(end);
+  const lead = before.length > 0 && !/\s$/u.test(before) ? " " : "";
+  const trail = after.length > 0 && !/^\s/u.test(after) ? " " : "";
+  return { next: `${before}${lead}${trimmed}${trail}${after}`, caret: start + lead.length + trimmed.length };
+}
+
+/** Stable React keys for draft file attachments with a deterministic collision counter. */
+export function keyedFiles(files: readonly File[]): { file: File; key: string }[] {
+  const seen = new Map<string, number>();
+  return files.map((file) => {
+    const base = `${file.name}:${file.size}:${file.lastModified}`, count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    return { file, key: count === 0 ? base : `${base}#${count}` };
+  });
+}
+
+/** Loads the configured default permission mode without flashing or submitting full_access prematurely. */
+export function useDefaultAccessMode(preferencesRevision: number) {
+  const [chosenAccess, setAccess] = useState<PermissionMode | null>(null);
+  const [accessReady, setAccessReady] = useState(false);
+  const editedRef = useRef(false);
+  useEffect(() => {
+    if (editedRef.current) return;
+    const abort = new AbortController();
+    setAccessReady(false);
+    queryPreferences({ scope: {}, keys: ["default_permission_mode"] }, abort.signal).then(
+      (res) => {
+        if (abort.signal.aborted) return;
+        const val = res.rows?.find((e) => e.key === "default_permission_mode")?.value;
+        if (!editedRef.current) setAccess(typeof val === "string" && val in ACCESS ? (val as PermissionMode) : "supervised");
+        setAccessReady(true);
+      },
+      () => { if (!abort.signal.aborted) { if (!editedRef.current) setAccess((p) => p ?? "supervised"); setAccessReady(true); } },
+    );
+    return () => abort.abort();
+  }, [preferencesRevision]);
+  const pickAccess = useCallback((mode: PermissionMode) => { editedRef.current = true; setAccess(mode); setAccessReady(true); }, []);
+  return { chosenAccess: chosenAccess ?? "supervised", accessReady, pickAccess };
 }
 
 /** Builds the checkout picker menu items for DraftView. */

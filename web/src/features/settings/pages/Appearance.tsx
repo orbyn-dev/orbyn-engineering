@@ -173,10 +173,15 @@ function FontRow({ title, label, value, save }: { title: string; label: string; 
   const [draft, setDraft] = useState(value);
   const [seen, setSeen] = useState(value);
   if (seen !== value) { setSeen(value); setDraft(value); }
+  const commit = () => { const next = draft.trim(); if (next !== value) save(next); };
   return (
     <SettingRow title={title} description="Any installed font name">
       <input aria-label={label} placeholder="Any installed font" value={draft} spellCheck={false}
-        onChange={(event) => setDraft(event.target.value)} onBlur={() => { if (draft.trim() !== value) save(draft.trim()); }} />
+        onChange={(event) => setDraft(event.target.value)} onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); commit(); }
+          else if (event.key === "Escape") setDraft(value);
+        }} />
       {value !== "" ? <NativeButton size="sm" variant="ghost" aria-label={`Reset ${label} to default`} onClick={() => { setDraft(""); save(""); }}>Reset to default</NativeButton> : null}
     </SettingRow>
   );
@@ -261,6 +266,10 @@ export function AppearanceSection() {
     if (panelMs > 0) previousAnimatedMs.current = panelMs;
   }, [panelMs]);
   const motionReduced = panelMs === 0 || osReduced;
+  useEffect(() => {
+    if (motionReduced) document.documentElement.dataset.reduceMotion = "true";
+    else delete document.documentElement.dataset.reduceMotion;
+  }, [motionReduced]);
   const wrapTitle = settingsLabel("appearance-wrap-titles");
   const motionTitle = settingsLabel("appearance-panel-animations");
   return (

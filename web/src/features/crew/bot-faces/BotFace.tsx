@@ -37,12 +37,13 @@ export const BotFace = memo(function BotFace({
 }: BotFaceProps) {
   const botAnimations = useUi((ui) => ui.botAnimations);
   const botAnimMode = useUi((ui) => ui.botAnimMode);
+  const reduceMotion = useUi((ui) => ui.panelAnimationMs === 0);
   const defaultBotFaceStyle = useUi((ui) => ui.botFaceStyle);
 
   const resolvedStyle = faceStyle ?? defaultBotFaceStyle ?? DEFAULT_BOT_FACE_STYLE;
   const compact = size <= 24;
   const showHalo = halo ?? size >= 24;
-  const isAnimated = animated ?? (botAnimations && botAnimMode !== "off");
+  const isAnimated = animated ?? (botAnimations && botAnimMode !== "off" && !reduceMotion);
   const resolvedAnimMode: BotAnimMode = !isAnimated
     ? "off"
     : animMode ?? (botAnimMode === "expressive" ? "expressive" : "subtle");

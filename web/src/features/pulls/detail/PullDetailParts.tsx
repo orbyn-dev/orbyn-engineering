@@ -12,7 +12,7 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import { PageBar } from "../../../product/ui/PageBar";
 import { baseChangeAllowed } from "../model/pullModel";
 import { PullDetailBlocksSkeleton, SignedOutBlock, UnreachableBlock } from "./PullDetailBlocks";
-import { navigate } from "../../../product/state/route";
+import { navigate, routeHref } from "../../../product/state/route";
 
 export type Tab = "summary" | "guide" | "timeline" | "code" | "checks" | "run";
 
@@ -28,7 +28,7 @@ export function PullPageHead({ title, sub, mark, actions }: { title: ReactNode; 
   const width = useLayoutWidth();
   return (
     <PageBar back={{ name: "pulls" }} actions={actions}>
-      {!isWide(width) && width !== "phone" && <a href="#/pulls" className="icon-btn" aria-label="Back to pull requests"><ArrowLeft size={16} aria-hidden /></a>}
+      {!isWide(width) && width !== "phone" && <a href={routeHref({ name: "pulls" })} className="icon-btn" aria-label="Back to pull requests"><ArrowLeft size={16} aria-hidden /></a>}
       {title}
       {mark}
       <span className="pull-sub">{sub}</span>
