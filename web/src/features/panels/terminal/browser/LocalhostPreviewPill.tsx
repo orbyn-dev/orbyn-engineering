@@ -8,13 +8,14 @@ import { VIEWPORT } from "../../browser/browserModel";
 import { loopbackLabel } from "./localhostDetector";
 
 export interface LocalhostPreviewPillProps {
-  threadId: string;
+  threadId?: string;
   urls: readonly string[];
   className?: string;
+  onOpen?(url: string): void;
 }
 
 /** Compact one-click pill that opens a detected terminal localhost server in the browser preview. */
-export function LocalhostPreviewPill({ threadId, urls, className }: LocalhostPreviewPillProps) {
+export function LocalhostPreviewPill({ threadId, urls, className, onOpen }: LocalhostPreviewPillProps) {
   const [opening, setOpening] = useState(false);
   const mountedRef = useRef(true);
 
@@ -34,8 +35,13 @@ export function LocalhostPreviewPill({ threadId, urls, className }: LocalhostPre
     event.stopPropagation();
     if (opening) return;
 
+    if (onOpen) {
+      onOpen(url);
+      return;
+    }
+
     const { linkTarget, showInBrowser, pushToast } = useUi.getState();
-    if (linkTarget === "system") {
+    if (linkTarget === "system" || !threadId) {
       window.open(url, "_blank", "noopener,noreferrer");
       return;
     }

@@ -3,8 +3,23 @@ import { useEffect, useRef, useState } from "react";
 import { IconButton } from "../../../ui/controls";
 import { controlsOf, watchTerminal } from "./terminalControls";
 
+export interface TerminalSearchControls {
+  find(text: string, direction: "next" | "previous"): void;
+  onResults(listener: (results: { index: number; count: number }) => void): () => void;
+}
+
 /** Search in the scrollback of the terminal being shown: the matches are marked and the count says where you are. */
-export function TerminalSearch({ keyOf, focusSignal, onClose }: { keyOf: string; focusSignal: number; onClose(): void }) {
+export function TerminalSearch({
+  keyOf,
+  controls,
+  focusSignal,
+  onClose,
+}: {
+  keyOf?: string;
+  controls?: TerminalSearchControls | null;
+  focusSignal: number;
+  onClose(): void;
+}) {
   const [text, setText] = useState("");
   const [results, setResults] = useState<{ index: number; count: number }>({ index: -1, count: 0 });
   const field = useRef<HTMLInputElement>(null);
@@ -14,9 +29,22 @@ export function TerminalSearch({ keyOf, focusSignal, onClose }: { keyOf: string;
     field.current?.select();
   }, [focusSignal]);
   // Hears the results when xterm registers, which may be after the field opens.
-  useEffect(() => watchTerminal(keyOf, (controls) => controls.onResults(setResults)), [keyOf]);
-  useEffect(() => () => controlsOf(keyOf)?.find("", "next"), [keyOf]);
-  const find = (value: string, direction: "next" | "previous") => controlsOf(keyOf)?.find(value, direction);
+  useEffect(() => {
+    if (controls) return controls.onResults(setResults);
+    if (keyOf) return watchTerminal(keyOf, (registered) => registered.onResults(setResults));
+    return undefined;
+  }, [controls, keyOf]);
+  useEffect(
+    () => () => {
+      if (controls) controls.find("", "next");
+      else if (keyOf) controlsOf(keyOf)?.find("", "next");
+    },
+    [controls, keyOf],
+  );
+  const find = (value: string, direction: "next" | "previous") => {
+    if (controls) controls.find(value, direction);
+    else if (keyOf) controlsOf(keyOf)?.find(value, direction);
+  };
   const count = text === "" ? "" : results.count === 0 ? "No matches" : `${results.index + 1} of ${results.count}`;
   return (
     <div className="term-search" role="search" aria-label="Search the terminal">
