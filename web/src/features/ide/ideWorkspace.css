@@ -147,12 +147,7 @@ input.code-input:not([type="checkbox"], [type="radio"]):focus-visible {
 .code-match small { display: block; }
 .code-match > .btn { flex: none; }
 .code-area { position: relative; overflow: hidden; }
-.code-tabs { flex: none; height: 36px; background: var(--color-sidebar); border-bottom: 1px solid var(--color-border); padding-right: 6px; }
-.code-tablist { overflow-x: auto; align-self: stretch; }
-.code-tab { flex: none; height: 100%; padding: 0 4px 0 12px; border-right: 1px solid var(--color-border); }
-.code-tab[data-current="true"] { background: var(--color-background); box-shadow: inset 0 2px var(--color-primary); }
 .code-tab [role="tab"], .code-status > button:not(.btn) { border: 0; background: transparent; color: inherit; cursor: default; padding: 0; }
-.code-tab [role="tab"] { max-width: 200px; height: 100%; padding-right: 6px; font-size: var(--text-meta); }
 .code-status > button:not(.btn) {
   padding: 2px 6px;
   border-radius: var(--radius-xs);
@@ -163,8 +158,7 @@ input.code-input:not([type="checkbox"], [type="radio"]):focus-visible {
   color: var(--color-text);
 }
 .code-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.code-crumb, .code-banner { min-height: 30px; padding: 4px 14px; gap: 10px; font-size: var(--text-meta); color: var(--color-muted); }
-.code-crumb { overflow-x: auto; flex: none; }
+.code-banner { min-height: 30px; padding: 4px 14px; gap: 10px; font-size: var(--text-meta); color: var(--color-muted); }
 .code-banner {
   position: relative;
   z-index: 4;
@@ -210,10 +204,12 @@ input.code-input:not([type="checkbox"], [type="radio"]):focus-visible {
 }
 .code-editor .cm-content { caret-color: var(--color-text); padding-block: 6px 30vh; }
 .code-editor .cm-panels {
-  background: var(--color-sidebar);
+  background: var(--surface-popover);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
   color: var(--color-text);
   border-color: var(--color-border);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--color-shadow) 36%, transparent);
+  box-shadow: var(--shadow-popover);
 }
 .code-editor .cm-panel.cm-search {
   position: relative;
