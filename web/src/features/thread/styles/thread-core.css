@@ -81,9 +81,14 @@
   padding-right: 12px;
 }
 .thread-main > .topbar .crumbs {
+  flex: 1 1 0;
   align-items: center;
   gap: 8px;
   overflow: hidden;
+}
+.thread-main > .topbar .page-sub:empty,
+.thread-main > .topbar .topbar-branch-group:empty {
+  display: none;
 }
 .thread-main > .topbar .crumbs :is(.fam-chip, .pr-chip, .repos-chip, .iss-chip-btn) {
   flex: none;
@@ -96,7 +101,7 @@
   white-space: nowrap;
 }
 .thread-main > .topbar .crumbs h1 {
-  min-width: 4ch;
+  min-width: 8ch;
   font-size: 13.5px;
   font-weight: 500;
   letter-spacing: 0;
@@ -187,8 +192,26 @@
   line-height: 24px;
   margin-block: -3px;
 }
+@container (max-width: 760px) {
+  .thread-main > .topbar[data-topbar-budget="4"] {
+    gap: 8px;
+    padding: 0 10px 0 14px;
+  }
+  .thread-main > .topbar[data-topbar-budget="4"] .topbar-access-pill {
+    display: none;
+  }
+  .thread-main > .topbar[data-topbar-budget="4"] .topbar-project {
+    max-width: min(16ch, 24%);
+  }
+}
 @container (max-width: 620px) {
   .thread-main > .topbar .session-follow {
+    display: none;
+  }
+}
+@container (max-width: 540px) {
+  .thread-main > .topbar[data-topbar-budget="4"] .topbar-project,
+  .thread-main > .topbar[data-topbar-budget="4"] .crumb-slash {
     display: none;
   }
 }

@@ -22,6 +22,22 @@ import { warmThread } from "../../../product/state/threadLogs";
 
 const HOVER_DELAY_MS = 150;
 const EMPTY_BOTS: readonly DelegatedBotSummary[] = [];
+const BOT_STATE_PRIORITY: readonly string[] = ["waiting", "failed", "working", "compacting", "thinking", "idle"];
+
+/** Compact Line 2 subtitle shown only for active Crew delegation or a non-default specialist teammate. */
+function delegatedSubtitle(bots: readonly DelegatedBotSummary[], skillProfile: string | null): string | null {
+  const active = bots.filter((bot) => bot.state !== "idle" || bot.statusLabel === "Queued");
+  if (active.length > 0) {
+    const ordered = [...active].sort(
+      (a, b) => BOT_STATE_PRIORITY.indexOf(a.state) - BOT_STATE_PRIORITY.indexOf(b.state),
+    );
+    const primary = ordered[0]!;
+    const suffix = ordered.length > 1 ? ` +${ordered.length - 1}` : "";
+    return primary.statusLabel ? `${primary.name} · ${primary.statusLabel}${suffix}` : `${primary.name}${suffix}`;
+  }
+  const specialist = skillProfile?.trim() ?? "";
+  return specialist && !/^(?:default|chief|chief[_\s-]of[_\s-]staff)$/i.test(specialist) ? specialist : null;
+}
 
 
 const VERB_BADGE: Record<DropVerb, { label: string; icon: ReactNode }> = {
@@ -429,6 +445,7 @@ export const ThreadRow = memo(function ThreadRow({
   ) : null;
 
   const title = <span className="thread-row-title">{thread.title}</span>;
+  const subtitle = delegatedSubtitle(bots, thread.skill_profile);
 
   return (
     <li
@@ -461,6 +478,7 @@ export const ThreadRow = memo(function ThreadRow({
         data-unread={unread || undefined}
         data-multiline={multiline || undefined}
         data-nested={nested || undefined}
+        data-has-subtitle={subtitle ? "true" : undefined}
         href={routeHref({ name: "thread", id: thread.id })}
         aria-current={selected ? "page" : undefined}
         tabIndex={focusable ? 0 : -1}
@@ -534,7 +552,7 @@ export const ThreadRow = memo(function ThreadRow({
             shape={chiefAvatar.silhouetteShape}
             color={chiefAvatar.colorHex}
             phaseSeed={thread.id}
-            size={28}
+            size={24}
             state={chiefState}
             reaction={chiefReaction}
             halo={false}
@@ -542,7 +560,7 @@ export const ThreadRow = memo(function ThreadRow({
         </span>
         <span className="thread-row-body">
           {title}
-          <span className="thread-row-name">Chief of Staff</span>
+          {subtitle ? <span className="thread-row-name">{subtitle}</span> : null}
         </span>
         {wokeMark}
         {pinMark}

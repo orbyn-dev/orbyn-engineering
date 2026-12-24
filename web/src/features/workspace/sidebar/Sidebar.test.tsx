@@ -453,13 +453,13 @@ it("draws teammate-first rows and labels the flat conversation list Teammates", 
   await flushMicrotasks();
   const link = screen.getByRole("link", { name: /Keep explicit notification choices/ });
   expect(link).toHaveClass("teammate-row");
-  expect(link.querySelector(".thread-row-name")).toHaveTextContent("Chief of Staff");
   expect(link.querySelector(".thread-row-title")).toHaveTextContent("Keep explicit notification choices");
+  expect(link.querySelector(".thread-row-name")).toHaveTextContent("Builder · Building");
   expect(link.querySelector(".row-rest time")).not.toBeNull();
   const face = link.querySelector(".sb-bot-face .bf-root");
   expect(face).toHaveAttribute("data-role", "chief_of_staff");
   expect(face).toHaveAttribute("data-state", "working");
-  expect(face).toHaveAttribute("data-size", "28");
+  expect(face).toHaveAttribute("data-size", "24");
 
   cleanup();
   useUi.setState({ projectFolders: false });
@@ -467,18 +467,23 @@ it("draws teammate-first rows and labels the flat conversation list Teammates", 
   await flushMicrotasks();
   expect(screen.getByText("Teammates")).toBeVisible();
 });
-it("uses the published teammate-first sidebar and narrow drawer values", () => {
+it("uses thread-title-first sidebar rows, narrow drawer values, zero horizontal overflow and a tokenized bottom fade", () => {
   const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
-  expect(css).toMatch(/\.sidebar \.teammate-row\s*\{[^}]*gap:\s*9px;[^}]*min-height:\s*46px;[^}]*padding:\s*7px 8px;[^}]*border-radius:\s*8px;/s);
+  const layoutCss = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/styles/sidebar-layout.css"), "utf8");
+  const groupsCss = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/styles/sidebar-groups.css"), "utf8");
+  expect(css).toMatch(/\.sidebar \.teammate-row\s*\{[^}]*gap:\s*8px;[^}]*min-height:\s*34px;[^}]*padding:\s*6px 8px;[^}]*border-radius:\s*8px;/s);
   expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-body\s*\{[^}]*flex-direction:\s*column;/s);
-  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-name\s*\{[^}]*font-size:\s*13px;[^}]*font-weight:\s*550;/s);
-  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-title\s*\{[^}]*order:\s*2;[^}]*font-size:\s*12px;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-title\s*\{[^}]*order:\s*1;[^}]*color:\s*var\(--color-text\);[^}]*font-size:\s*13px;[^}]*font-weight:\s*500;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-name\s*\{[^}]*order:\s*2;[^}]*color:\s*var\(--color-muted\);[^}]*font-size:\s*11\.5px;/s);
   expect(css).toMatch(/@container teammate-row \(max-width: 200px\)\s*\{\s*\.sidebar \.teammate-row\s*\{\s*min-height:\s*28px;\s*padding-block:\s*4px;\s*\}\s*\.sidebar \.teammate-row \.thread-row-name\s*\{\s*display:\s*none;\s*\}/s);
   expect(css).not.toMatch(/\.sidebar\s+\.thread-row\s*\{/);
   expect(css).not.toMatch(/\.sidebar \.thread-row-title\s*\{/);
   expect(css).toMatch(/\.sidebar-slim \.sidebar-new-chat\s*\{\s*order:\s*1;\s*\}/s);
   expect(css).toMatch(/\.sidebar-slim \.sidebar-search-trigger\s*\{\s*order:\s*2;\s*\}/s);
   expect(css).toMatch(/\.shell\[data-nav-mode="drawer"\] \.sidebar\s*\{[^}]*max-width:\s*82%;[^}]*box-shadow:\s*16px 0 48px var\(--color-panelShadow\);/s);
+  expect(layoutCss).toMatch(/\.sidebar\s*\{[^}]*overflow-x:\s*hidden;/s);
+  expect(groupsCss).toMatch(/\.sidebar-foot::before\s*\{[^}]*background:\s*linear-gradient\(to bottom, transparent, var\(--color-sidebar\)\);/s);
+  expect(groupsCss).toMatch(/\.sidebar > \.sidebar-rail-wrap \.sidebar-rail\s*\{[^}]*right:\s*0;[^}]*width:\s*8px;/s);
 });
 it("centers narrow trailing indicators, aligns 2-line row-rest, and tightens nested teammate indent (#4535)", () => {
   const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");

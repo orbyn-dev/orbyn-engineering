@@ -116,7 +116,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
   const projectName = useIdeMode((state) => state.projectName);
   const phone = layout === "phone";
   const small = layout === "small";
-  const useDrawer = drawerNav ?? small;
+  const useDrawer = drawerNav ?? (small || phone);
   const settingsWide = useMediaQuery("(min-width: 641px)");
   const frame = useWindowFrame();
   const lights = frame === "lights";
@@ -221,7 +221,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
           Exit Focus
         </button>
       ) : null}
-      {!code && (small || phone) ? (
+      {!code && (small || phone) && !(useDrawer && shown && !settings) ? (
         <button type="button" className="tbi" aria-label="Search chats" title="Search chats" onClick={() => setPalette("root")}>
           <Search size={16} aria-hidden />
         </button>
