@@ -4,8 +4,8 @@ import type { Hunk } from "../hunkModel";
 
 /** Diffs with more visible items than this are windowed to the scroll viewport. */
 export const VIRTUALIZE_THRESHOLD = 200;
-/** Single-line diff row height in pixels (matches `.d2 .l { line-height: 19px }`). */
-export const ROW_HEIGHT_ESTIMATE = 19;
+/** Single-line diff row height in pixels (matches `.d2 .l { line-height: 24px }`). */
+export const ROW_HEIGHT_ESTIMATE = 24;
 /** Extra rows kept mounted above and below the viewport to avoid flashes while scrolling. */
 export const OVERSCAN = 30;
 /** Minimum scroll delta (in px) before recalculating the mounted slice. */

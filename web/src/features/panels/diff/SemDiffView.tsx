@@ -38,6 +38,19 @@ export type SemDiffModeBarProps = {
   onPreviewCallers?: () => void;
 };
 
+export function SemDiffModeToggle({ mode, onChange }: { mode: DiffViewMode; onChange: (mode: DiffViewMode) => void }) {
+  return (
+    <div className="sem-seg" role="group" aria-label="Diff view mode">
+      <button type="button" className="sem-seg-btn" aria-pressed={mode === "line"} onClick={() => onChange("line")}>
+        Line
+      </button>
+      <button type="button" className="sem-seg-btn" aria-pressed={mode === "semantic"} onClick={() => onChange("semantic")}>
+        Semantic
+      </button>
+    </div>
+  );
+}
+
 export function SemDiffModeBar({
   mode,
   onChange,
@@ -49,24 +62,7 @@ export function SemDiffModeBar({
 }: SemDiffModeBarProps) {
   return (
     <div className="sem-bar">
-      <div className="sem-seg" role="group" aria-label="Diff view mode">
-        <button
-          type="button"
-          className="sem-seg-btn"
-          aria-pressed={mode === "line"}
-          onClick={() => onChange("line")}
-        >
-          Line
-        </button>
-        <button
-          type="button"
-          className="sem-seg-btn"
-          aria-pressed={mode === "semantic"}
-          onClick={() => onChange("semantic")}
-        >
-          Semantic
-        </button>
-      </div>
+      <SemDiffModeToggle mode={mode} onChange={onChange} />
       {mode === "semantic" ? (
         <div className="sem-bar-meta">
           {entityCount != null && fileCount != null && entityCount > 0 ? (

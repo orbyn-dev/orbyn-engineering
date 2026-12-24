@@ -154,6 +154,9 @@
   color: var(--color-selectedText);
 }
 .linkish {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -257,7 +260,7 @@
   color: var(--color-text);
   font-family: var(--font-mono);
   font-size: var(--text-label);
-  line-height: 19px;
+  line-height: 24px;
 }
 .pd-ledit > i {
   padding-right: 8px;

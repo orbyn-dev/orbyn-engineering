@@ -12,7 +12,7 @@ import type { DiffBookmark } from "./diffBookmark";
 import { FileView } from "./FileView";
 import { FindBar } from "./FindBar";
 import { commitItems, turnItems } from "./pickers";
-import { SemDiffModeBar, SemDiffView, type DiffViewMode } from "./SemDiffView";
+import { SemDiffModeToggle, SemDiffView, type DiffViewMode } from "./SemDiffView";
 import { plain, RepoChooser, repoLabel, usePickedRepo, useThreadRepos } from "../../repos";
 import { findHits, shownLimit } from "./diffModel";
 import { FILE_CAP, JjChange, linesOf, pickerWidth, Placeholders, TEST_FILE } from "./sections/DiffHelpers";
@@ -183,7 +183,7 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   const pair: ComparePair | null = pairBranches
     ? {
         base,
-        head: pairBranches.find((branch) => branch.current)?.name ?? null,
+        head: pairBranches.find((branch) => branch.current)?.name ?? thread?.worktree?.branch ?? null,
         bases: [...new Set(pairBranches.filter((branch) => !branch.current).map((branch) => branch.name))],
         enabled: source === "branch",
         onBase: setPickedBase,
@@ -295,9 +295,16 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
       {choice.multi && (source === "commit" || source === "branch") ? (
         <div className="repos-scope"><span className="field-hint">Repository</span><RepoChooser choice={choice} /></div>
       ) : null}
-      <ChangesHeader source={source} onSource={pickSource} wide={wide} pair={pickerPair ?? pair} refreshing={diff.refreshing}
-        onRefresh={viewMode === "semantic" ? () => setSemRefresh((n) => n + 1) : reload} total={loading ? null : failed ? undefined : conflicts > 0 ? { conflicts } : { added, removed }} />
-      {projectId && viewMode === "line" ? <SemDiffModeBar mode={viewMode} onChange={setViewMode} /> : null}
+      <ChangesHeader
+        source={source}
+        onSource={pickSource}
+        wide={wide}
+        pair={pickerPair ?? pair}
+        modeToggle={projectId && viewMode === "line" ? <SemDiffModeToggle mode={viewMode} onChange={setViewMode} /> : undefined}
+        refreshing={diff.refreshing}
+        onRefresh={viewMode === "semantic" ? () => setSemRefresh((n) => n + 1) : reload}
+        total={loading ? null : failed ? undefined : conflicts > 0 ? { conflicts } : { added, removed }}
+      />
       <DiffHunkAlerts hunkActions={hunkActions} choice={choice} projectId={projectId} trusting={trusting}
         setTrusting={setTrusting} onReload={reload} onReloadRepos={threadRepos.reload} pushToast={pushToast} />
       <DiffPickerMenu pickerAt={pickerAt} pickerItems={pickerItems} source={source} pairBranches={pairBranches} onClose={() => setPickerAt(null)} />

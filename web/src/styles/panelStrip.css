@@ -105,8 +105,10 @@
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-pill);
@@ -396,4 +398,35 @@
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip {
   padding-left: max(8px, var(--bar-lead, 0px));
+}
+/* Compact single-toolbar chrome inside PanelHost for Terminal and Browser (Redesign #4). */
+.context .term-head[data-panel-host="true"] {
+  min-height: 30px;
+  height: 30px;
+  padding: 0 8px;
+  gap: 4px;
+}
+.term-head[data-panel-host="true"][data-single="true"] > .terminal-tab-frame {
+  display: none;
+}
+.term-head[data-panel-host="true"][data-single="true"] > .term-head-status {
+  order: 1;
+}
+.term-head[data-panel-host="true"][data-single="true"] > .terminal-tabs-gap {
+  order: 2;
+}
+.term-head[data-panel-host="true"][data-single="true"] > .padd {
+  order: 3;
+}
+.term-head[data-panel-host="true"][data-single="true"] > .icon-btn:not(.padd) {
+  order: 4;
+}
+.context .browser-panel[data-panel-host="true"] .browser-bar {
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 5px 8px 6px;
+}
+.context .browser-panel[data-panel-host="true"] .browser-bar input {
+  flex: 1 1 0;
+  min-width: 80px;
 }
