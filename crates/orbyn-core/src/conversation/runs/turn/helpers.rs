@@ -63,15 +63,107 @@ pub(super) fn injects_crew_coordinator(kind: &RunKind) -> bool {
 }
 
 impl RunManager {
+    /// Resolves and persists `runs.chief_comms_mode` before warm-slot adoption, MCP registration,
+    /// prompt assembly, and driver start. Session-loss retries (`retry == true`) reuse the
+    /// committed mode directly without re-resolving settings or emitting a duplicate event.
+    pub(super) fn snapshot_chief_comms_mode(
+        &self,
+        thread: &Thread,
+        scope: &RunScope,
+        kind: &RunKind,
+        retry: bool,
+    ) -> Result<orbyn_contracts::ChiefCommsMode> {
+        use orbyn_contracts::{ChiefCommsDowngradeReason, ChiefCommsMode, ChiefCommsModeEvent};
+        if retry {
+            return Ok(self
+                .store
+                .run_chief_comms_mode(&scope.run_id)?
+                .unwrap_or(ChiefCommsMode::Standard));
+        }
+        let crew_core = self.crew.get().and_then(std::sync::Weak::upgrade);
+        let (requested, effective, downgrade_reason) = if injects_crew_coordinator(kind)
+            && let Some(core) = crew_core.as_ref()
+        {
+            let r = core.resolve_chief_comms_mode(thread);
+            (r.requested, r.effective, r.downgrade_reason)
+        } else {
+            (ChiefCommsMode::Standard, ChiefCommsMode::Standard, None)
+        };
+        let persisted = self
+            .store
+            .set_run_chief_comms_mode(&scope.run_id, effective)?;
+        let explicit_person_override = crate::conversation::runs::check_person_thread(thread)
+            .is_ok()
+            && !crew_core
+                .as_ref()
+                .is_some_and(|c| c.is_crew_worker_thread(&thread.id))
+            && self
+                .store
+                .crew_thread_chief_comms_mode(&thread.id)
+                .ok()
+                .flatten()
+                == Some(ChiefCommsMode::ToolOnly);
+        if requested == ChiefCommsMode::ToolOnly
+            && (downgrade_reason != Some(ChiefCommsDowngradeReason::NotTeamChiefThread)
+                || explicit_person_override)
+        {
+            let event = ChiefCommsModeEvent {
+                run_id: scope.run_id.clone(),
+                mode: persisted,
+                requested_mode: requested,
+                downgrade_reason,
+            }
+            .into_event();
+            match self.write_service_events(scope, vec![event]) {
+                None => {}
+                Some(EngineOutcome::Cancelled) => return Err(CoreError::RunClosed),
+                Some(EngineOutcome::Failed(msg)) => return Err(CoreError::Invalid(msg)),
+                Some(_) => {}
+            }
+        }
+        Ok(persisted)
+    }
+
+    pub(in crate::conversation::runs) fn take_pending_chief_nudge(&self, run_id: &str) -> bool {
+        self.crew
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .is_some_and(|core| core.take_pending_chief_nudge(run_id))
+    }
+
+    pub(in crate::conversation::runs) fn maybe_enqueue_chief_nudge(
+        self: &Arc<Self>,
+        thread_id: &str,
+        completed: bool,
+        pending_nudge: bool,
+    ) {
+        if completed
+            && pending_nudge
+            && self.store.list_queue(thread_id).is_ok_and(|q| q.is_empty())
+            && let Err(error) = self.enqueue_crew_note(
+                thread_id,
+                crate::crew::channel_runner::chief_comms::CHIEF_EMPTY_NUDGE_PROMPT,
+                &[],
+            )
+        {
+            tracing::warn!(%error, thread = %thread_id, "could not enqueue Chief empty-turn nudge");
+        }
+    }
+
     /// Resolves Crew coordinator and solo `<computer_use>` turn contexts together.
     pub(super) async fn turn_role_contexts(
         &self,
         crew: Option<&crate::Core>,
         thread: &Thread,
-        (kind, prompt, selection): (&RunKind, &str, &[String]),
+        (kind, prompt, selection, chief_comms_mode): (
+            &RunKind,
+            &str,
+            &[String],
+            orbyn_contracts::ChiefCommsMode,
+        ),
     ) -> (Option<String>, Option<String>) {
         let crew_context = if injects_crew_coordinator(kind) {
-            crate::Core::crew_ctx(crew, thread, prompt, selection).await
+            crate::Core::crew_ctx(crew, thread, prompt, selection, chief_comms_mode).await
         } else {
             None
         };

@@ -30,6 +30,7 @@ pub struct ChiefCommsRunState {
     pub last_message_sig: Option<(ChiefMessageKind, [u8; 32], String)>,
     pub committed_messages: Vec<CommittedChiefMessage>,
     pub spoken_message_ids: HashSet<String>,
+    pub pending_nudge: bool,
 }
 
 impl ChiefCommsRunState {
@@ -95,6 +96,8 @@ impl ChiefCommsRunState {
 pub(crate) struct ChiefCommsRegistry {
     runs: Mutex<HashMap<String, ChiefCommsRunState>>,
     commit_locks: [Mutex<()>; COMMIT_LOCK_STRIPES],
+    /// Threads that already consumed their single Case-4 empty-turn nudge since the last human message.
+    nudged_threads: Mutex<HashSet<String>>,
 }
 
 impl Default for ChiefCommsRegistry {
@@ -102,6 +105,7 @@ impl Default for ChiefCommsRegistry {
         Self {
             runs: Mutex::new(HashMap::new()),
             commit_locks: std::array::from_fn(|_| Mutex::new(())),
+            nudged_threads: Mutex::new(HashSet::new()),
         }
     }
 }
@@ -143,6 +147,40 @@ impl ChiefCommsRegistry {
         let _commit = self.lock_commit(run_id);
         self.lock_runs().remove(run_id);
     }
+
+    pub(crate) fn set_pending_nudge(&self, run_id: &str) {
+        self.with_run_mut(run_id, |state| state.pending_nudge = true);
+    }
+
+    pub(crate) fn take_pending_nudge(&self, run_id: &str) -> bool {
+        let mut runs = self.lock_runs();
+        runs.get_mut(run_id)
+            .is_some_and(|state| std::mem::take(&mut state.pending_nudge))
+    }
+
+    /// Claims the single Case-4 nudge slot for `thread_id` since the last human message.
+    pub(crate) fn try_claim_thread_nudge(&self, thread_id: &str) -> bool {
+        let mut nudged = self
+            .nudged_threads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if nudged.contains(thread_id) {
+            return false;
+        }
+        if nudged.len() >= MAX_TRACKED_RUNS
+            && let Some(evict) = nudged.iter().min().cloned()
+        {
+            nudged.remove(&evict);
+        }
+        nudged.insert(thread_id.to_owned())
+    }
+
+    pub(crate) fn clear_thread_nudge(&self, thread_id: &str) {
+        self.nudged_threads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(thread_id);
+    }
 }
 
 impl Core {
@@ -150,12 +188,15 @@ impl Core {
         self.crew.chief_comms.clear(run_id);
     }
 
-    #[allow(dead_code, reason = "used by Slice 3/4 runtime consumers and tests")]
+    pub(crate) fn take_pending_chief_nudge(&self, run_id: &str) -> bool {
+        self.crew.chief_comms.take_pending_nudge(run_id)
+    }
+
+    #[allow(dead_code, reason = "used by Slice 4 runtime consumers and tests")]
     pub(crate) fn chief_comms_run_state(&self, run_id: &str) -> Option<ChiefCommsRunState> {
         self.crew.chief_comms.snapshot(run_id)
     }
 
-    #[allow(dead_code, reason = "used by Slice 3 LinkCollector/AnswerText/settler")]
     pub(crate) fn chief_comms_committed_messages(
         &self,
         run_id: &str,

@@ -72,8 +72,8 @@ impl RunManager {
         if let Some(token) = token.take() {
             self.mcp.revoke(&token);
         }
-        // Only the turn right after the one that started it, with a matching Chief
-        // communication mode, may adopt a warm process.
+        // Persist Chief comms mode before warm-slot adoption, MCP registration, and driver start.
+        let chief_comms_mode = self.snapshot_chief_comms_mode(thread, scope, &kind, retry)?;
         let previous = self.store.previous_run(&thread.id, &scope.run_id)?;
         let expected_comms = self.expected_warm_chief_comms_mode(scope, &kind)?;
         let mut warm = self.take_matching_warm(thread, previous.as_deref(), expected_comms);
@@ -211,8 +211,12 @@ impl RunManager {
         // What the engine reads is masked once, here, for every engine; the person's own
         // message, the queue and the timeline keep the text as typed. A `/goal` is kept as typed.
         let sent_prompt = self.mask_for_engine(&thread.project_id, &prompt)?;
-        // Resolve Crew coordinator and Solo `<computer_use>` guidance together without duplication.
-        let turn_in = (&kind, sent_prompt.as_str(), route.selection.as_slice());
+        let turn_in = (
+            &kind,
+            sent_prompt.as_str(),
+            route.selection.as_slice(),
+            chief_comms_mode,
+        );
         let (crew_context, cu) = self
             .turn_role_contexts(crew.as_deref(), thread, turn_in)
             .await;
@@ -374,13 +378,7 @@ impl RunManager {
         let is_compact = sent_kind == RunKind::Compact;
         let codex_resumed = driver.family() == "codex" && resume.is_some();
         let driver_mode = self.coordinator_driver_mode(thread, driver.as_ref(), scope.mode);
-        // Record what Orbyn assembled for this attempt: resolved instruction files and
-        // their scopes/digests, the run context and brief digests, the selected skill
-        // inventory and provider confirmation (unknown on this path). Never content.
-        // K8-a: scope hints for this attempt come from the Crew task's brief write files,
-        // effective owned paths and live write leases when this is a Crew worker, plus
-        // observed changed paths from the thread's recent (already ended) runs for any run.
-        // The warm path still reaches this start; a prewarmed process carries no context.
+        // Record run context, instruction digests, skills, and scope hints (never content).
         let crew_task_for_hints = crew_task
             .as_deref()
             .and_then(|id| self.store.crew_task(id).ok().flatten());
@@ -622,6 +620,7 @@ impl RunManager {
             events: receiver,
             is_compact,
             codex_resumed,
+            chief_comms_mode,
         }))
     }
 }

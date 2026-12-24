@@ -1,9 +1,17 @@
 //! Chief of Staff tool-call-only communication mode resolution, synchronous MCP gating,
 //! active run state, and `crew_tell_user` tool execution (`#4668` / `#4669` / `#4671`).
 
+mod prompt;
+mod scratchpad;
+mod settle;
 mod state;
 mod tool;
 
+pub(crate) use prompt::{
+    CHIEF_EMPTY_NUDGE_PROMPT, CHIEF_TOOL_ONLY_AUTO_WAKE_LINE, CHIEF_TOOL_ONLY_COMMS_BLOCK,
+    delegate_next_step, goal_held_next_step, goal_outcome_next_step, is_chief_nudge_prompt,
+};
+pub(crate) use scratchpad::{ChiefScratchpad, ScratchpadIntercept};
 pub(crate) use state::ChiefCommsRegistry;
 #[allow(
     unused_imports,
@@ -156,6 +164,8 @@ impl Core {
 
 #[cfg(test)]
 mod integration_tests;
+#[cfg(test)]
+mod runtime_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

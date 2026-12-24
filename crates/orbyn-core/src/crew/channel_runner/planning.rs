@@ -4,7 +4,9 @@ mod sem;
 
 use std::collections::{BTreeSet, HashSet};
 
-use orbyn_contracts::{ChangeStatus, CrewBotRole, FuturesFixture, FuturesOperation, Thread};
+use orbyn_contracts::{
+    ChangeStatus, ChiefCommsMode, CrewBotRole, FuturesFixture, FuturesOperation, Thread,
+};
 
 use crate::app::Core;
 use crate::crew::decisions::{DecisionResolutionInput, format_decision_context};
@@ -41,6 +43,7 @@ impl Core {
     ) -> Option<String> {
         let revision = super::planning_context::checkout_revision_for_test(&thread.cwd);
         let stack = RepoStackProfile::detect_cached(std::path::Path::new(&thread.cwd));
+        let mode = self.resolve_chief_comms_mode(thread).effective;
         self.crew_turn_context_inner(
             thread,
             prompt,
@@ -48,9 +51,11 @@ impl Core {
             &[],
             revision.as_deref(),
             Some(&stack),
+            mode,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn crew_turn_context_inner(
         &self,
         thread: &Thread,
@@ -59,8 +64,9 @@ impl Core {
         impacted_symbols: &[String],
         current_revision: Option<&str>,
         stack: Option<&RepoStackProfile>,
+        chief_comms_mode: ChiefCommsMode,
     ) -> Option<String> {
-        let mut context = self.chief_of_staff_context(thread);
+        let mut context = self.chief_of_staff_context_for_mode(thread, chief_comms_mode);
         let has_chief_context = context.is_some();
         self.attach_turn_restores(thread, &mut context, prompt);
         if !self.crew_enabled() || prompt.trim_start().starts_with("<crew-") {

@@ -146,7 +146,9 @@ impl Store {
         let conn = self.reader();
         let mut statement = conn.prepare(
             "SELECT message_id, seq, role, ts, text FROM thread_messages
-             WHERE run_key = ?1 ORDER BY seq ASC LIMIT ?2",
+             WHERE run_key = ?1
+               AND NOT (role = 'user' AND LTRIM(text, ' ' || char(9) || char(10) || char(13)) LIKE '<crew-chief-nudge%')
+             ORDER BY seq ASC LIMIT ?2",
         )?;
         let limit = i64::try_from(limit.clamp(1, 100)).unwrap_or(1);
         let rows = statement.query_map(rusqlite::params![run_id, limit], |row| {
@@ -158,7 +160,11 @@ impl Store {
                 text: row.get(4)?,
             })
         })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let messages = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(messages
+            .into_iter()
+            .filter(|m| !crate::threads::is_internal_chief_nudge_text(&m.role, &m.text))
+            .collect())
     }
 
     /// A thread's newest messages, in order, whole.
@@ -167,7 +173,9 @@ impl Store {
         let conn = self.reader();
         let mut statement = conn.prepare(
             "SELECT message_id, seq, role, ts, text FROM thread_messages
-             WHERE thread_id = ?1 ORDER BY seq DESC LIMIT ?2",
+             WHERE thread_id = ?1
+               AND NOT (role = 'user' AND LTRIM(text, ' ' || char(9) || char(10) || char(13)) LIKE '<crew-chief-nudge%')
+             ORDER BY seq DESC LIMIT ?2",
         )?;
         let limit = i64::try_from(limit.clamp(1, MAX_MESSAGES)).unwrap_or(1);
         let rows = statement.query_map(rusqlite::params![thread_id, limit], |row| {
@@ -180,6 +188,7 @@ impl Store {
             })
         })?;
         let mut messages = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        messages.retain(|m| !crate::threads::is_internal_chief_nudge_text(&m.role, &m.text));
         messages.reverse();
         Ok(messages)
     }
@@ -253,7 +262,8 @@ impl Store {
         let mut sql = String::from(
             "SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text
              FROM thread_messages m JOIN threads t ON t.id = m.thread_id
-             WHERE (t.archived_at IS NOT NULL) = ?",
+             WHERE (t.archived_at IS NOT NULL) = ?
+               AND NOT (m.role = 'user' AND LTRIM(m.text, ' ' || char(9) || char(10) || char(13)) LIKE '<crew-chief-nudge%')",
         );
         let mut values = vec![SqlValue::from(scope.archived)];
         if let Some(project) = &scope.project_id {
@@ -292,7 +302,11 @@ impl Store {
             let ts: String = row.get(6)?;
             let seq: i64 = row.get(4)?;
             cursor.after = Some((ts.clone(), seq));
+            let role: String = row.get(5)?;
             let text: String = row.get(7)?;
+            if crate::threads::is_internal_chief_nudge_text(&role, &text) {
+                continue;
+            }
             let lowered = text.to_lowercase();
             if !page
                 .words
@@ -311,7 +325,7 @@ impl Store {
                 project_id: row.get(2)?,
                 message_id: row.get(3)?,
                 seq,
-                role: row.get(5)?,
+                role,
                 ts,
                 snippet: snippet(&text, &lowered, &page.words),
             });

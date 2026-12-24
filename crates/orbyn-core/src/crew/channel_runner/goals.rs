@@ -556,7 +556,9 @@ impl Core {
                             self.store
                                 .control_crew_goal(&thread.id, &goal.id, "pause", Some(text))
                                 .map_err(public_error)?;
-                            "Delivery is on hold. Tell the person why and wait for Resume."
+                            super::chief_comms::goal_held_next_step(
+                                self.run_is_tool_only_chief(&binding.scope.run_id),
+                            )
                         } else {
                             "End this turn. Crew will schedule a bounded recheck for pending CI. Never poll or merge outside the authorized delivery flow."
                         };
@@ -579,13 +581,10 @@ impl Core {
             }
         };
         self.notify_goal_action(&thread.id, args);
-        let next = if goal.state == "paused" {
-            "Give the person the question and recommended choice. Wait for them to resume."
-        } else if goal.state == "completed" {
-            "Report the verified goal outcome."
-        } else {
-            "Dispatch every independent ready step in this turn. End after the batch, not after its first call."
-        };
+        let next = super::chief_comms::goal_outcome_next_step(
+            &goal.state,
+            self.run_is_tool_only_chief(&binding.scope.run_id),
+        );
         Ok(json!({"goal":goal,"next_step":next}))
     }
 

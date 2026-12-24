@@ -1,3 +1,4 @@
+mod chief_comms;
 mod requests;
 
 use std::pin::Pin;
@@ -78,6 +79,9 @@ pub(super) struct PumpState {
     pub(super) last_step: LastStepTracker,
     pub(super) native_reads: NativeReads,
     pub(super) is_compact: bool,
+    pub(super) chief_comms_mode: orbyn_contracts::ChiefCommsMode,
+    pub(super) is_nudge_turn: bool,
+    pub(super) scratchpad: Option<crate::crew::channel_runner::chief_comms::ChiefScratchpad>,
     pub(super) requests: requests::RequestUsage,
     pub(super) saw_context_usage: bool,
     pub(super) recovery: RecoveryTracker,
@@ -143,6 +147,9 @@ impl PumpState {
         event: AgUiEvent,
         own_turn: bool,
     ) -> Option<EngineOutcome> {
+        if let Some(result) = self.intercept_chief_comms(runs, scope, &event, own_turn) {
+            return result;
+        }
         if own_turn {
             if self.request.is_some() {
                 self.answer.observe(&event);
@@ -403,6 +410,7 @@ impl PumpState {
         } else {
             outcome
         };
+        self.finish_chief_comms(runs, scope, &outcome);
         let generation = self.recovery_generation.clone();
         if self.is_compact
             && matches!(outcome, EngineOutcome::Completed)

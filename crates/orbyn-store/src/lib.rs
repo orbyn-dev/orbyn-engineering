@@ -135,6 +135,7 @@ pub use threads::core::delete_thread_in;
 pub use threads::lifecycle::{LifecycleRules, LimitStop, TickReport, default_settings};
 pub use threads::repos as thread_repos;
 pub use threads::search;
+pub use threads::{CHIEF_NUDGE_TAG_PREFIX, is_internal_chief_nudge_text};
 
 pub(crate) const ACTIVE_STATES: &str = "('admitted', 'starting', 'running', 'awaiting_approval')";
 

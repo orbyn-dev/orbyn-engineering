@@ -16,6 +16,8 @@ impl RunManager {
         stops: &Stops,
         expects_reply: bool,
         is_compact: bool,
+        chief_comms_mode: orbyn_contracts::ChiefCommsMode,
+        is_nudge_turn: bool,
     ) -> EngineOutcome {
         let cancel = &stops.cancel;
         let mut cancelling = false;
@@ -62,6 +64,10 @@ impl RunManager {
                     .contains(&orbyn_contracts::SkillDelivery::NativeSkillRoot)
             });
         let wait_tracker = HumanWaitTracker::new(crew.clone(), scope.thread_id.clone());
+        let scratchpad =
+            (chief_comms_mode == orbyn_contracts::ChiefCommsMode::ToolOnly).then(|| {
+                crate::crew::channel_runner::chief_comms::ChiefScratchpad::new(scope.run_id.clone())
+            });
         let mut state = PumpState {
             replied: false,
             user_messages: std::collections::HashSet::new(),
@@ -80,6 +86,9 @@ impl RunManager {
             last_step: LastStepTracker::default(),
             native_reads: NativeReads::new(native_skill_route),
             is_compact,
+            chief_comms_mode,
+            is_nudge_turn,
+            scratchpad,
             requests: Default::default(),
             saw_context_usage: false,
             recovery: Default::default(),
@@ -143,6 +152,7 @@ impl RunManager {
         } else {
             loop {
                 let text_due = state.shaper.due();
+                let scratch_due = state.scratchpad.as_ref().and_then(|s| s.due());
                 tokio::select! {
                     biased;
                     () = stops.force.cancelled() => {
@@ -210,6 +220,11 @@ impl RunManager {
                             break outcome;
                         }
                     }
+                    () = sleep_until_due(scratch_due), if scratch_due.is_some() => {
+                        if let Some(outcome) = state.flush_scratchpad(self, scope) {
+                            break outcome;
+                        }
+                    }
                     event = events.recv() => {
                         silence.as_mut().reset(tokio::time::Instant::now() + SILENCE_LIMIT);
                         let Some(event) = event else {
@@ -222,10 +237,13 @@ impl RunManager {
                         // A leftover turn's events are shown like any other, but are not the engine answering.
                         let (event, own_turn) = split_leftover(event);
                         // Anything else keeps its place after the text before it.
-                        if !matches!(event, EngineEvent::Agui(_))
-                            && let Some(outcome) = self.write_events(scope, state.shaper.flush())
-                        {
-                            break outcome;
+                        if !matches!(event, EngineEvent::Agui(_)) {
+                            if let Some(outcome) = self.write_events(scope, state.shaper.flush()) {
+                                break outcome;
+                            }
+                            if let Some(outcome) = state.flush_scratchpad(self, scope) {
+                                break outcome;
+                            }
                         }
                         state.replied |= shows_work(&event, &mut state.user_messages) && own_turn;
                         match event {
@@ -360,7 +378,10 @@ impl RunManager {
                             }
                             EngineEvent::Leftover(_) => {}
                             EngineEvent::Finished(EngineOutcome::Completed)
-                                if expects_reply && !state.replied =>
+                                if expects_reply
+                                    && !state.replied
+                                    && state.chief_comms_mode
+                                        != orbyn_contracts::ChiefCommsMode::ToolOnly =>
                             {
                                 break EngineOutcome::Failed(NO_REPLY.into());
                             }
@@ -412,7 +433,6 @@ impl RunManager {
 
     /// Persists Core-constructed, service-attested events directly to the run log without
     /// applying the engine-spoof `service_attested` drop filter.
-    #[allow(dead_code, reason = "consumed by Slice 3 Chief comms runtime")]
     pub(crate) fn write_service_events(
         &self,
         scope: &RunScope,
