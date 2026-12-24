@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { ChevronDown, ChevronRight, File, FilePlus2, Folder, FolderPlus, Minus, Pencil, Plus, RotateCw, Trash2 } from "lucide-react";
+import { canSendPersonKey } from "../../../api/personKey";
 import type { ExplorerTree } from "../../../generated/ExplorerTree";
 import type { ExplorerFileAction } from "../../../generated/ExplorerFileAction";
 import type { SearchHit } from "../../../generated/SearchHit";
 import type { FileDiff } from "../../../generated/FileDiff";
 import { Dialog } from "../../../ui/Dialog";
 import { Button, IconButton } from "../../../ui/controls";
-import { dirty, errorText, nameOf, type CodeSession } from "../session/codeSession";
+import { dirty, errorText, hasConflict, nameOf, type CodeSession } from "../session/codeSession";
 import type { OpenFile } from "./useExplorerOpen";
 import { useExplorerMenu } from "./useExplorerMenu";
 import type { FileHandoff } from "./useFileHandoff";
@@ -108,7 +109,7 @@ export function ExplorerTool({ files, session, locked, reveal, refreshCheckout, 
     setAction(id);
   }
   async function apply(action: Action, path: string, input: string, directory: boolean, move = false) {
-    if (locked || busy) return;
+    if (locked || busy || !canSendPersonKey()) return;
     const affected = documents().filter(doc => doc.file.path === path || doc.file.path.startsWith(path + "/"));
     if ((action === "move" || action === "delete") && affected.some(doc => dirty(doc) || doc.saving)) {
       setError("Save or close the edited files first."); return;
@@ -123,7 +124,7 @@ export function ExplorerTool({ files, session, locked, reveal, refreshCheckout, 
         : { action, path: action === "delete" ? path : input };
       await session.api.fileAction(request);
       if (action === "move" || action === "delete") {
-        for (const doc of affected) if (!session.find(doc.file.path)?.saving && !dirty(session.find(doc.file.path) ?? doc)) session.close(doc.file.path);
+        for (const doc of affected) if (!session.find(doc.file.path)?.saving && !dirty(session.find(doc.file.path) ?? doc)) session.close(doc.file.path, false);
       }
       if (action === "create_file" || (action === "move" && !directory)) { void session.open(input, true); reveal(); }
       if (move) {
@@ -188,9 +189,15 @@ export function SearchTool({ session, locked, reveal }: Props) {
   const [failure, setFailure] = useState("");
   const replace = (text: string) => text.replace(new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), () => replacement);
   async function apply(hit: SearchHit) {
+    const existing = session.find(hit.path);
+    if (existing && hasConflict(existing)) {
+      setFailure("Resolve the file conflict in this tab before replacing.");
+      return;
+    }
     await session.open(hit.path, true, { line: hit.line, column: 1 });
     const doc = session.find(hit.path);
-    if (!doc || doc.file.read_only || locked || doc.file.binary || doc.file.truncated) { setFailure("This file cannot be edited."); return; }
+    if (!doc || doc.file.read_only || locked || !canSendPersonKey() || doc.file.binary || doc.file.truncated) { setFailure("This file cannot be edited."); return; }
+    if (hasConflict(doc)) { setFailure("Resolve the file conflict in this tab before replacing."); return; }
     const lines = doc.text.split("\n");
     const line = lines[hit.line - 1];
     if (line?.replace(/\r$/, "") !== hit.text) { setFailure("This line changed or is too long. Open the file to edit it."); return; }
@@ -264,6 +271,7 @@ export function GitTool({ session, locked, reveal, refreshCheckout }: Props) {
     return () => abort.abort();
   }, [session, version, retry]);
   async function stage(file: FileDiff, staged: boolean) {
+    if (locked || busy || !canSendPersonKey()) return;
     setBusy(true);
     try { await session.api.stage({ path: file.path, staged }); session.refresh(); }
     catch (failure) { setError(errorText(failure)); }

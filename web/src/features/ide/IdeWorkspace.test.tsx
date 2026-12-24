@@ -1,17 +1,18 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { followVcsBranch } from "../../api/vcsBranch";
-import type { FileContent, Project } from "../../api/types";
+import type { FileContent, Project, Thread } from "../../api/types";
 import type { ExplorerWorktree } from "../../generated/ExplorerWorktree";
 import { useWorkspace } from "../../product/state/workspace";
 import { IdeWorkspace, locate } from "./IdeWorkspace";
 import { useIdeMode } from "./ideModeStore";
-import { sessionFor, type CodeSession } from "./session/codeSession";
+import { previousSelection, remember } from "./session/codeRecovery";
+import { pendingCodeChanges, sessionFor, type CodeSession } from "./session/codeSession";
 import { type CodeRoot } from "./api";
 
 const api = vi.hoisted(() => ({
   codeRoots: vi.fn(), tree: vi.fn(), read: vi.fn(), save: vi.fn(), search: vi.fn(),
-  diff: vi.fn(), stage: vi.fn(), fileAction: vi.fn(),
+  diff: vi.fn(), stage: vi.fn(), fileAction: vi.fn(), terminals: vi.fn(),
 }));
 vi.mock("../../api/vcsBranch", () => ({ followVcsBranch: vi.fn() }));
 vi.mock("./api", () => ({ checkoutApi: () => api, codeRoots: api.codeRoots }));
@@ -23,8 +24,8 @@ vi.mock("./CodeEditor", () => ({
       onChange={event => session.update(doc.file.path, { text: event.target.value, pinned: true })} />,
 }));
 vi.mock("./terminal/CodeTerminal", () => ({
-  CodeTerminal: ({ root, onClose }: { root: CodeRoot; onClose(): void }) =>
-    <button type="button" onClick={onClose}>Close shell {root.worktreeId}</button>,
+  CodeTerminal: ({ root, readOnly, onClose }: { root: CodeRoot; readOnly?: boolean; onClose(): void }) =>
+    <button type="button" data-readonly={readOnly ? "true" : "false"} onClick={onClose}>Close shell {root.worktreeId}</button>,
 }));
 
 const main: ExplorerWorktree = {
@@ -56,8 +57,10 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  sessionStorage.clear();
+  window.location.hash = "";
   useIdeMode.setState({ location: null, localMode: "ade" });
-  useWorkspace.setState({ projects: { data: null, loading: false, error: null } });
+  useWorkspace.setState({ projects: { data: null, loading: false, error: null }, threads: {} });
 });
 
 async function open() {
@@ -312,4 +315,177 @@ it("keeps conflict rows unique and stages only the indicated literal path", asyn
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Working tree clean")).toBeVisible();
   expect(api.stage).toHaveBeenCalledExactlyOnceWith({ path: "both.ts", staged: true });
+});
+
+it("treats Code as read-only in a plain browser without desktop auth, gates terminals, and shows an honest notice", async () => {
+  vi.stubGlobal("__ORBYN_PREVIEWS__", false);
+  await open();
+  expect(screen.getByText(/Viewing in browser — editing, Git staging, and terminals require the Orbyn desktop app/)).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "a.ts" })).toHaveAttribute("readonly");
+  expect(screen.getByRole("button", { name: "New file" })).toBeDisabled();
+  const termButton = screen.getByRole("button", { name: "Terminal" });
+  expect(termButton).toBeDisabled();
+  fireEvent.click(termButton);
+  fireEvent.keyDown(window, { key: "`", ctrlKey: true });
+  fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+  // Even a restored terminal=true flag must never mount CodeTerminal or hit Person-enforced terminal routes.
+  act(() => sessionFor(root).store.setState({ terminal: true }));
+  expect(screen.queryByRole("button", { name: /Close shell/ })).toBeNull();
+  expect(api.terminals).not.toHaveBeenCalled();
+  api.diff.mockResolvedValueOnce([]).mockResolvedValueOnce([{ path: "a.ts", status: "modified", patch: "+a", additions: 1, deletions: 0 }]);
+  fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
+  expect(await screen.findByRole("button", { name: "Stage a.ts" })).toBeDisabled();
+  expect(api.save).not.toHaveBeenCalled();
+  expect(api.fileAction).not.toHaveBeenCalled();
+  expect(api.stage).not.toHaveBeenCalled();
+});
+
+it("falls back to the primary worktree when the remembered worktree was deleted and clears the stale ID", async () => {
+  const deletedSession = sessionFor({ projectId: project.id, worktreeId: "wt-deleted", revision: "old-rev" });
+  await deletedSession.open("a.ts", true);
+  deletedSession.update("a.ts", { text: "orphaned" });
+  remember("root", { project: project.id, worktree: "wt-deleted", revision: "old-rev" });
+  api.codeRoots.mockResolvedValue({ project_id: project.id, git: true, worktrees: [main] });
+
+  render(<IdeWorkspace />);
+  expect(await screen.findByRole("button", { name: "a.ts" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Checkout unavailable" })).toBeNull();
+  await waitFor(() => expect(previousSelection()?.worktree).toBe(main.id));
+  expect(pendingCodeChanges().some(change => change.session.root.worktreeId === "wt-deleted")).toBe(false);
+});
+
+it("opens subfolder Git checkouts where is_main is false and is_subfolder is true", async () => {
+  const subfolder: ExplorerWorktree = { ...main, id: "wt-sub", path: "/app/sub", is_main: false, is_subfolder: true };
+  expect(locate([subfolder], { project_id: project.id, path: "a.ts", line: null, column: null, switch_to_ide: true })).toEqual({ row: subfolder, path: "a.ts" });
+  api.codeRoots.mockResolvedValueOnce({ project_id: project.id, git: true, worktrees: [subfolder] });
+  render(<IdeWorkspace />);
+  fireEvent.click(screen.getByRole("button", { name: /Atlas/ }));
+  expect(await screen.findByRole("button", { name: "a.ts" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Checkout unavailable" })).toBeNull();
+});
+
+it("keeps Workbench, unsaved edits, and live terminals mounted on transient codeRoots refresh failures", async () => {
+  await open();
+  const editor = screen.getByRole("textbox", { name: "a.ts" });
+  fireEvent.change(editor, { target: { value: "still here" } });
+  fireEvent.click(screen.getByRole("button", { name: "Terminal" }));
+  const shell = await screen.findByRole("button", { name: "Close shell wt-main" });
+
+  api.codeRoots.mockRejectedValueOnce(new Error("temporary network blip"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh checkout" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("temporary network blip");
+  expect(screen.getByRole("textbox", { name: "a.ts" })).toHaveValue("still here");
+  expect(shell).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByText(/temporary network blip/)).toBeNull());
+  expect(screen.getByRole("textbox", { name: "a.ts" })).toHaveValue("still here");
+});
+
+it("syncs live two-way agent locks, names the blocking thread with View thread, and unlocks without losing drafts", async () => {
+  await open();
+  const editor = screen.getByRole("textbox", { name: "a.ts" });
+  fireEvent.change(editor, { target: { value: "my draft" } });
+
+  // Same-project blocker contract (#4756): blocking_thread_id populated even while read_only is false.
+  api.codeRoots.mockResolvedValueOnce({
+    project_id: project.id,
+    git: true,
+    worktrees: [{ ...main, read_only: false, read_only_reason: null, blocking_thread_id: "t-9", blocking_thread_title: "Refactor billing" }],
+  });
+  act(() => {
+    useWorkspace.setState({
+      threads: {
+        "t-9": { id: "t-9", project_id: project.id, title: "Refactor billing", cwd: "/app", active_run: { id: "r-1" } } as unknown as Thread,
+      },
+    });
+  });
+
+  expect(await screen.findByText(/Refactor billing/)).toBeVisible();
+  expect(editor).toHaveAttribute("readonly");
+  expect(screen.getByRole("button", { name: "New file" })).toBeDisabled();
+
+  // Clicking View thread navigates to the blocking thread and switches to Chat mode.
+  fireEvent.click(screen.getByRole("button", { name: "View thread" }));
+  expect(window.location.hash).toBe("#/threads/t-9");
+  expect(useIdeMode.getState().localMode).toBe("ade");
+
+  // When the agent finishes, Code refreshes automatically and unlocks without losing the draft.
+  api.codeRoots.mockResolvedValueOnce({ project_id: project.id, git: true, worktrees: [main] });
+  api.read.mockResolvedValueOnce(file("a.ts", "original", "one"));
+  act(() => {
+    useWorkspace.setState({
+      threads: {
+        "t-9": { id: "t-9", project_id: project.id, title: "Refactor billing", cwd: "/app", active_run: null } as unknown as Thread,
+      },
+    });
+  });
+
+  await waitFor(() => expect(editor).not.toHaveAttribute("readonly"));
+  expect(editor).toHaveValue("my draft");
+  expect(screen.queryByText(/Refactor billing/)).toBeNull();
+});
+
+it("prevents external Finder file drops from navigating the webview while mounted", async () => {
+  await open();
+  const dragOver = new Event("dragover", { bubbles: true, cancelable: true });
+  const dataTransfer = { types: ["Files"], dropEffect: "copy" };
+  Object.defineProperty(dragOver, "dataTransfer", { value: dataTransfer });
+  window.dispatchEvent(dragOver);
+  expect(dragOver.defaultPrevented).toBe(true);
+  expect(dataTransfer.dropEffect).toBe("none");
+
+  const drop = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(drop, "dataTransfer", { value: { types: ["Files"] } });
+  window.dispatchEvent(drop);
+  expect(drop.defaultPrevented).toBe(true);
+
+  const nonFileDrop = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(nonFileDrop, "dataTransfer", { value: { types: ["text/plain"] } });
+  window.dispatchEvent(nonFileDrop);
+  expect(nonFileDrop.defaultPrevented).toBe(false);
+});
+
+it("prunes orphaned sessions when a project is removed from the workspace", async () => {
+  await open();
+  fireEvent.change(screen.getByRole("textbox", { name: "a.ts" }), { target: { value: "unsaved" } });
+  expect(pendingCodeChanges()).toHaveLength(1);
+  act(() => {
+    useWorkspace.setState({ projects: { data: [], loading: false, error: null } });
+  });
+  await waitFor(() => expect(pendingCodeChanges()).toHaveLength(0));
+});
+
+it("guards Cmd/Ctrl+O against macOS Ctrl+O, hidden workspace under Settings, and focused terminals", async () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(Navigator.prototype, "platform");
+  Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
+  try {
+    const { container } = await open();
+    // Ctrl+O on macOS must NOT open the folder picker.
+    fireEvent.keyDown(window, { key: "o", ctrlKey: true });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Cmd+O while hidden behind Settings ([hidden] .code-workspace) must NOT open the picker.
+    container.setAttribute("hidden", "");
+    fireEvent.keyDown(window, { key: "o", metaKey: true });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    container.removeAttribute("hidden");
+
+    // Cmd+O while focused inside .code-pty must NOT open the picker.
+    const termHost = document.createElement("div");
+    termHost.className = "code-pty";
+    const termBtn = document.createElement("button");
+    termHost.append(termBtn);
+    container.append(termHost);
+    termBtn.focus();
+    fireEvent.keyDown(termBtn, { key: "o", metaKey: true });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    termHost.remove();
+
+    // Normal Cmd+O opens the folder picker dialog.
+    fireEvent.keyDown(window, { key: "o", metaKey: true });
+    expect(await screen.findByRole("dialog")).toBeVisible();
+  } finally {
+    if (originalPlatform) Object.defineProperty(Navigator.prototype, "platform", originalPlatform);
+  }
 });
