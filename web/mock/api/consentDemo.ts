@@ -2,6 +2,7 @@ import type {
   AppConsentGrant,
   Approval,
   ComputerHistoryEntry,
+  RunningDesktopApp,
 } from "../../src/api/types.ts";
 import { iso } from "../fixtures/core.ts";
 
@@ -100,6 +101,35 @@ export function consentDemoHistory(): ComputerHistoryEntry[] {
       target: "TextEdit · Notes draft",
       decision: "allow_once",
       thread_id: "t-approval",
+    },
+  ];
+}
+
+export function defaultRunningApps(): RunningDesktopApp[] {
+  return [
+    {
+      id: "com.apple.Safari",
+      name: "Safari",
+      pid: 4102,
+      bundle_id: "com.apple.Safari",
+      is_active: true,
+      icon_data_url: SAFARI_ICON_DATA_URL,
+    },
+    {
+      id: "com.apple.TextEdit",
+      name: "TextEdit",
+      pid: 4218,
+      bundle_id: "com.apple.TextEdit",
+      is_active: false,
+      icon_data_url: TEXTEDIT_ICON_DATA_URL,
+    },
+    {
+      id: "figma",
+      name: "Figma",
+      pid: 4390,
+      bundle_id: "com.figma.Desktop",
+      is_active: false,
+      icon_data_url: FIGMA_ICON_DATA_URL,
     },
   ];
 }

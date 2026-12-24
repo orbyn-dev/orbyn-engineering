@@ -46,6 +46,8 @@ import type { UploadedAttachment } from "../crew/directAttachments.ts";
 import { createOracleMock } from "../oracle.ts";
 import { preferenceCatalog } from "../preferenceCatalog.ts";
 import { createPluginsMock } from "./plugins.ts";
+import { createMemoryMock } from "./memory/store.ts";
+import { createDigestScheduleMock, createEngineHostMock } from "./qa/tools.ts";
 import { createQuestionsMock } from "../questions.ts";
 import { createReviewControlsMock } from "../reviewControls.ts";
 import { createSecretsMock } from "../secrets.ts";
@@ -168,6 +170,9 @@ export function createMockContext(options: MockOptions = {}) {
     crewNextgenMock: createCrewNextgenMock(),
     proposalsMock: null as unknown as ReturnType<typeof createSkillProposalsMock>,
     secretsMock: null as unknown as ReturnType<typeof createSecretsMock>,
+    memoryMock: createMemoryMock(),
+    digestScheduleMock: createDigestScheduleMock(),
+    engineHostMock: createEngineHostMock(),
 
     nextId(prefix: string): string {
       return `${prefix}-${++ctx.idCounter}`;

@@ -2,6 +2,7 @@ import { ApiFailure } from "../../src/api/client.ts";
 import type { Thread } from "../../src/api/types.ts";
 import * as fixtures from "../fixtures.ts";
 import { draftOf, issueFixtures, trackerFixtures } from "../issues.ts";
+import { handleInspectArtifact } from "./qa/tools.ts";
 import type { MockContext } from "./state.ts";
 import { err, type MockResponse } from "./types.ts";
 
@@ -114,6 +115,20 @@ export function handleEarlyRoutes(
     const sem = ctx.semMock.handle(method, seg, query);
     if (sem) return sem;
 
+    if (method === "POST" && path === "/api/tools/inspect-artifact") {
+      return handleInspectArtifact(body);
+    }
+    if (method === "GET" && seg[1] === "projects" && seg[3] === "pulls" && seg[4] && !seg[5]) {
+      if (seg[4] === "reviewers") {
+        return { status: 200, body: [{ name: "sam", description: "Core reviewer" }, { name: "riley", description: "UI reviewer" }] };
+      }
+      if (seg[4] === "labels") {
+        return { status: 200, body: [{ name: "bug", description: "Something isn't working" }, { name: "ui", description: "Interface polish" }] };
+      }
+    }
+    if (method === "POST" && seg[1] === "projects" && seg[3] === "pulls" && seg[4] && seg[5] === "guide" && !seg[6]) {
+      return { status: 200, body: { id: "t-done" } };
+    }
     if (method === "POST" && seg[1] === "projects" && seg[3] === "pulls" && seg[5] === "review" && ctx.scenario.startsWith("pulls") && fixtures.pageStates[Number(seg[4])]) {
       if (data.expected_head != null && data.expected_head !== "abc1234") {
         return err(409, "pull_head_changed", "This pull request changed. Review the latest commit.");
@@ -170,6 +185,7 @@ export function handleEarlyRoutes(
       }
       if (seg[5] === "comments") return { status: 200, body: state ? { comments: [], threads: [] } : fixtures.pullConversation(approval, files) };
       if (seg[5] === "stack") return { status: 200, body: { layers: [], position: 0 } };
+      if (seg[5] === "guide") return { status: 200, body: { enabled: false, guide: null } };
       return err(404, "not_found", "Unknown pull request resource.");
     }
 

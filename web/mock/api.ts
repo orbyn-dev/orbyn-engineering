@@ -91,6 +91,10 @@ export function createMockApi(options: MockOptions = {}) {
       }
       if (parsed.pathname.startsWith("/api/account")) return ctx.accountMock.handle(method, parsed.pathname, body);
       if (parsed.pathname.startsWith("/api/settings/secrets")) return ctx.secretsMock.handle(method, parsed.pathname, body, parsed.searchParams);
+      if (parsed.pathname === "/api/memory" || parsed.pathname.startsWith("/api/memory/")) {
+        const answered = ctx.memoryMock.handle(method, parsed.pathname, parsed.searchParams, body);
+        if (answered) return answered;
+      }
       if (parsed.pathname.startsWith("/api/vault")) return ctx.vaultMock.handle(method, parsed.pathname, body, parsed.searchParams);
       if (
         parsed.pathname === "/api/plugins" ||
@@ -111,6 +115,10 @@ export function createMockApi(options: MockOptions = {}) {
         return ctx.crewChannelMock.startGoal(thread.id, prompt, () => ctx.startRun(thread, prompt), expected);
       }
       if (parsed.pathname.startsWith("/api/crew")) {
+        if (ctx.scenario !== "crew" && !ctx.scenario.startsWith("crew-")) {
+          const digestAnswer = ctx.digestScheduleMock.handle(method, parsed.pathname, body);
+          if (digestAnswer) return digestAnswer;
+        }
         const workflowAnswer = ctx.workflowsMock.handle(ctx.scenario, method, parsed.pathname, body);
         if (workflowAnswer) return workflowAnswer;
         return (

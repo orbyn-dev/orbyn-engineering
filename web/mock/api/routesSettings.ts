@@ -206,7 +206,8 @@ export function handleSettingsRoutes(
         }
         break;
       case "GET /api/preferences": {
-        const projectId = query.get("project_id");
+        const rawProjectId = query.get("project_id");
+        const projectId = rawProjectId ? (ctx.projects.find((entry) => entry.id === rawProjectId || entry.name === rawProjectId)?.id ?? rawProjectId) : null;
         const scope: ProjectScopesQuery = projectId ? { selection: { kind: "checkout", group_key: groupKeyOf(ctx, projectId), project_id: projectId } } : {};
         if (scopedPreferences(ctx, scope, []).catalog.selection.kind === "unavailable") return err(404, "not_found", "Project not found.");
         const rows = preferenceViews(ctx, scope);
@@ -576,9 +577,13 @@ export function handleSettingsRoutes(
       case "POST /api/keybindings":
         if (seg[2] === "reset") return ctx.keybindingsMock.reset(data as unknown as KeybindingReset);
         return ctx.keybindingsMock.save(data as unknown as KeybindingRule);
-      // No engine host is reported: the real client reads a 404 as "nothing reported".
       case "GET /api/engine-host":
-        return err(404, "not_found", "Not found.");
+        return { status: 200, body: ctx.engineHostMock.list() };
+      case "POST /api/engine-host":
+        if (seg[2] && (seg[3] === "stop" || seg[3] === "restart") && !seg[4]) {
+          return ctx.engineHostMock.control(seg[2], seg[3]);
+        }
+        break;
       case "GET /api/info":
         return { status: 200, body: { ...fixtures.info, ...(ctx.scenario.startsWith("platform-") ? { platform: ctx.scenario.slice("platform-".length) } : {}), ...ctx.infoPatch, remote: ctx.scenario === "remote", ...(ctx.scenario === "crew" || ctx.scenario.startsWith("crew-") ? { crew_preview: true } : {}) } };
       case "POST /auth/session":

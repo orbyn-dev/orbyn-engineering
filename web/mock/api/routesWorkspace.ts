@@ -140,7 +140,7 @@ export function handleWorkspaceRoutes(
         }
         // The project's repositories (docs/multi-repo.md): a ReposView, not the plain project list the fallthrough answers.
         if (seg[3] === "repos" && !seg[4]) {
-          const project = ctx.projects.find((entry) => entry.id === seg[2]);
+          const project = ctx.projects.find((entry) => entry.id === seg[2] || entry.name === seg[2]);
           if (!project) return err(404, "not_found", "Project not found.");
           const view = projectReposView(project);
           if (ctx.scenario === "crew-step-watch-secondary" && project.id === "p-app") view.repositories.push(ctx.stepWatches.secondary);
