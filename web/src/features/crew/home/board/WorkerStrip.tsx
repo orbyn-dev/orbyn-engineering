@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { BotFace } from "../../bot-faces";
+import { resolveConfiguredBotAvatar, useCrewProfiles } from "../crewProfileStore";
 import {
   WorkerPreviewTile,
   type WorkerPreviewCadence,
@@ -78,6 +79,7 @@ export function WorkerStrip({
   const [docHidden, setDocHidden] = useState<boolean>(() =>
     typeof document !== "undefined" ? document.hidden : false,
   );
+  const globalProfile = useCrewProfiles((state) => state.global);
   const stripBodyId = useId();
 
   useEffect(() => {
@@ -168,6 +170,7 @@ export function WorkerStrip({
                 const isStale = stale || worker.stale;
                 const animateFace = !isStale && !docHidden && !worker.paused && worker.state === "executing";
                 const surfaceAttr = surfaceForMode(worker.mode);
+                const workerAvatar = resolveConfiguredBotAvatar(globalProfile, undefined, worker.role, worker.botId, { botName: worker.botName });
 
                 return (
                   <section
@@ -189,6 +192,10 @@ export function WorkerStrip({
                       >
                         <BotFace
                           role={worker.role}
+                          faceStyle={workerAvatar.faceStyle}
+                          shape={workerAvatar.silhouetteShape}
+                          color={workerAvatar.color}
+                          sunglasses={workerAvatar.sunglasses}
                           state={faceStateForWorker(worker)}
                           size={24}
                           animated={animateFace}

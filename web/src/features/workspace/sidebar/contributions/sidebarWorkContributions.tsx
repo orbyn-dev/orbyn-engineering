@@ -13,9 +13,9 @@ export interface SidebarWorkContributionProps {
   scope: { repo?: string };
 }
 
-function WorkNavRow({ label, icon, route, current, active, badge }: { label: string; icon: ReactNode; route: Route; current: boolean; active?: boolean; badge?: ReactNode }) {
+function WorkNavRow({ label, icon, route, current, badge }: { label: string; icon: ReactNode; route: Route; current: boolean; badge?: ReactNode }) {
   return (
-    <a className="nav-row" href={routeHref(route)} aria-current={current ? "page" : undefined} data-active={active ? "true" : undefined}>
+    <a className="nav-row" href={routeHref(route)} aria-current={current ? "page" : undefined}>
       {icon}
       <span className="nav-row-label">{label}</span>
       {badge ?? null}
@@ -31,7 +31,7 @@ export const SIDEBAR_WORK_CONTRIBUTIONS: readonly ContributionEntry<SidebarWorkC
       when: ({ crew }) => crew,
       render: ({ route, inCrew, scope }) => (
         <>
-          <WorkNavRow label="Crew" icon={<Users size={16} aria-hidden />} route={{ name: "crew", tab: "team", ...scope }} current={route.name === "crew" && route.tab === "setup"} active={inCrew} />
+          <WorkNavRow label="Crew" icon={<Users size={16} aria-hidden />} route={{ name: "crew", tab: "team", ...scope }} current={route.name === "crew" && route.tab === "setup"} />
           {inCrew ? (
             <div className="sidebar-ws-list">
               <WorkNavRow label="Team" icon={null} route={{ name: "crew", tab: "team", ...scope }} current={route.name === "crew" && route.tab === "team"} />
@@ -75,7 +75,6 @@ export function SidebarCrewLink({ route }: { route: Route }) {
       <a
         className="nav-row"
         data-hub="crew"
-        data-active={inCrew ? "true" : undefined}
         aria-current={route.name === "crew" && route.tab === "setup" ? "page" : undefined}
         href={routeHref({ name: "crew", tab: "team", ...scope })}
       >

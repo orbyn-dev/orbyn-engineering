@@ -1,18 +1,30 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { Thread } from "../../../../generated/Thread";
 import type { Approval } from "../../../../generated/Approval";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { NeedsRow } from "../NeedsYou";
 import { threadDecisions } from "./threadDecisions";
 import { PausedThreads } from "./PausedThreads";
 
 const chat = { id: "t", project_id: "a", title: "Task", active_run: { id: "r", state: "awaiting_approval" } } as Thread;
-it("opens the original chat for an active request and ignores past approvals", () => {
+it("opens the original chat with unified Open thread CTA and ignores past approvals", () => {
   const pending = { id: "a", thread_id: "t", run_id: "r", state: "pending", summary: "Write a file" } as Approval;
-  expect(threadDecisions({ t: chat }, [pending, { ...pending, id: "b", state: "expired" }])).toMatchObject([
-    { id: "chat-approval:a", thread: "t", project: "a", actions: [{ key: "open-thread" }] },
+  const rows = threadDecisions({ t: chat }, [pending, { ...pending, id: "b", state: "expired" }]);
+  expect(rows).toMatchObject([
+    { id: "chat-approval:a", thread: "t", project: "a", actions: [{ key: "open-thread", label: "Open thread", primary: true }] },
   ]);
-  expect(threadDecisions({ t: chat }, [])).toMatchObject([{ id: "chat-input:r", kind: "questions" }]);
+  expect(threadDecisions({ t: chat }, [])).toMatchObject([
+    { id: "chat-input:r", kind: "questions", actions: [{ key: "open-thread", label: "Open thread", primary: true }] },
+  ]);
+
+  const { container } = render(<NeedsRow item={rows[0]!} handlers={{ act: () => undefined }} />);
+  expect(container.querySelector(".bf-root")).toHaveAttribute("data-shape");
+  const css = readFileSync(join(process.cwd(), "src/features/crew/needsyou/needsyou.css"), "utf8");
+  expect(css).toMatch(/\.ny-fil\[aria-pressed="true"\]\s*\{[^}]*background:\s*var\(--color-primary\);[^}]*color:\s*var\(--color-onAccent\);/s);
+  expect(css).toMatch(/\.ny-fil\s*\{[^}]*border:\s*1px solid var\(--color-borderStrong\);/s);
 });
 
 it.each(["crew", "subagent", "side"])("opens %s input requests on the parent chat", (relation) => {

@@ -32,7 +32,7 @@ export function threadDecisions(threads: Record<string, Thread>, approvals: Appr
         ref: approval?.id ?? run.id, from: thread.title, title: approval?.summary || "Input needed in Chat",
         risk: null, undo: null, since: Date.parse(approval?.created_at ?? run.started_at) || null,
         cost: "The run is waiting for your response.",
-        actions: [{ key: "open-thread", label: "Open chat", primary: true }],
+        actions: [{ key: "open-thread", label: "Open thread", primary: true }],
       });
     }
   }

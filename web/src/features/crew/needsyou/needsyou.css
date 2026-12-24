@@ -1,9 +1,9 @@
 /* The Needs you inbox, from Crew Designs (needsyou-*). Scoped to .ny-*; every value is an app token. */
 .ny-root { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; color: var(--color-textSoft); font-size: 13px; }
 .ny-bar { display: flex; align-items: center; gap: 8px; padding: 8px 20px; flex: none; color: var(--color-muted); font-size: 12px; border-bottom: 1px solid var(--color-border); flex-wrap: wrap; }
-.ny-fil { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 8px; background: var(--color-sunken); color: var(--color-textSoft); border: 0; cursor: pointer; font: inherit; font-size: 12px; }
-.ny-fil:hover:not([aria-pressed="true"]) { background: var(--color-rowActive); color: var(--color-text); }
-.ny-fil[aria-pressed="true"] { background: var(--color-selected); color: var(--color-text); }
+.ny-fil { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; border-radius: 8px; background: var(--color-surface); color: var(--color-textSoft); border: 1px solid var(--color-borderStrong); cursor: pointer; font: inherit; font-size: 12px; white-space: nowrap; }
+.ny-fil:hover:not([aria-pressed="true"]) { background: var(--color-hover); border-color: var(--color-borderHover); color: var(--color-text); }
+.ny-fil[aria-pressed="true"] { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-onAccent); font-weight: 500; }
 .ny-fil:focus-visible, .ny-group:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
 .ny-rule { margin-left: auto; }
 .ny-list { list-style: none; margin: 0; padding: 12px 20px; display: flex; flex-direction: column; gap: 8px; overflow: auto; min-height: 0; flex: 1; }

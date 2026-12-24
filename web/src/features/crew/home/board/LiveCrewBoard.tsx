@@ -6,6 +6,7 @@ import type { CrewGoal } from "../../../../generated/CrewGoal";
 import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
 import { routeHref } from "../../../../product/state/route";
 import { BotFace } from "../../bot-faces";
+import { resolveConfiguredBotAvatar, useCrewProfiles } from "../crewProfileStore";
 import { goalRows, goalTime } from "../goalRows";
 import {
   projectGoalToBoardColumns, projectWorkerStrip,
@@ -70,6 +71,8 @@ export function LiveCrewBoard({
   const [docHidden, setDocHidden] = useState<boolean>(() =>
     typeof document !== "undefined" ? document.hidden : false,
   );
+  const globalProfile = useCrewProfiles((state) => state.global);
+  const chiefAvatar = resolveConfiguredBotAvatar(globalProfile, undefined, "chief_of_staff", "chief");
 
   const leadDrawerId = useId();
   const inspectorId = useId();
@@ -339,7 +342,7 @@ export function LiveCrewBoard({
             aria-controls={leadOpen ? leadDrawerId : undefined}
             onClick={() => setLeadOpen((prev) => !prev)}
           >
-            <BotFace role="chief_of_staff" state="idle" size={16} animated={false} label="Chief of Staff" />
+            <BotFace role="chief_of_staff" faceStyle={chiefAvatar.faceStyle} shape={chiefAvatar.silhouetteShape} color={chiefAvatar.color} sunglasses={chiefAvatar.sunglasses} state="idle" size={16} animated={false} label="Chief of Staff" />
             <span>{leadOpen ? "Hide lead chat" : "Show lead chat"}</span>
           </button>
 
@@ -439,7 +442,7 @@ export function LiveCrewBoard({
           <aside id={leadDrawerId} className="lcb-lead-drawer" aria-label="Lead discussion">
             <div className="lcb-head">
               <span className="lcb-row">
-                <BotFace role="chief_of_staff" state="idle" size={24} animated={false} label="Chief of Staff" />
+                <BotFace role="chief_of_staff" faceStyle={chiefAvatar.faceStyle} shape={chiefAvatar.silhouetteShape} color={chiefAvatar.color} sunglasses={chiefAvatar.sunglasses} state="idle" size={24} animated={false} label="Chief of Staff" />
                 <b>Chief of Staff</b>
               </span>
               <span className="lcb-muted">Lead chat</span>
@@ -489,6 +492,7 @@ export function LiveCrewBoard({
                           {col.cards.map((card, cardIndex) => {
                             const isSelected = activeCard?.stepId === card.stepId;
                             const animateFace = !stale && !docHidden && !card.stale && card.evidenceState === "executing";
+                            const cardAvatar = resolveConfiguredBotAvatar(globalProfile, undefined, card.workerRole, card.workerId ?? undefined, { botName: card.workerName });
                             return (
                               <article
                                 key={card.stepId}
@@ -511,7 +515,7 @@ export function LiveCrewBoard({
                                 </div>
                                 <div className="lcb-head">
                                   <span className="lcb-worker-id" data-face-animated={animateFace ? "true" : "false"}>
-                                    <BotFace role={card.workerRole} state={faceStateForCard(card)} size={24} animated={animateFace} label={card.workerName} />
+                                    <BotFace role={card.workerRole} faceStyle={cardAvatar.faceStyle} shape={cardAvatar.silhouetteShape} color={cardAvatar.color} sunglasses={cardAvatar.sunglasses} state={faceStateForCard(card)} size={24} animated={animateFace} label={card.workerName} />
                                     <span>{card.workerName}</span>
                                   </span>
                                   <span className="lcb-pill" data-evidence-state={card.evidenceState}>{card.evidenceLabel}</span>

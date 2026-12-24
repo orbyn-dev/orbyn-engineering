@@ -7,7 +7,7 @@ import { ledgerTime, when } from "../flow/live/model";
 import { botRoleOf, scrubFrom, statusKeyOf } from "../needsyou/NeedsYou";
 import type { NeedsState } from "../needsyou/useNeedsYou";
 import { botStateForPlainStatus, friendlyBotName, friendlyTaskTitle } from "./crewFormat";
-import { resolveConfiguredFaceStyle } from "./crewProfileModel";
+import { resolveConfiguredBotAvatar } from "./crewProfileModel";
 import { useCrewProfiles } from "./crewProfileStore";
 import type { LiveTeamSession, TeamSnapshot } from "./useCrewTeamPresence";
 
@@ -91,9 +91,11 @@ export function TeamRequests({ needs, onReview }: {
       {requests.slice(0, 3).map((item) => {
         const statusKey = statusKeyOf(item.kind);
         const isFresh = fresh.has(item.id);
+        const role = botRoleOf(item);
+        const avatar = resolveConfiguredBotAvatar(global, item.project ? projects[item.project] : undefined, role, item.workerRole);
         return (
         <div className="ch-summary-row ch-request cr-request-card" key={item.id}>
-          <BotFace role={botRoleOf(item)} faceStyle={resolveConfiguredFaceStyle(global, item.project ? projects[item.project] : undefined, botRoleOf(item), item.workerRole)} phaseSeed={item.workerRole ?? botRoleOf(item)} state={botStateForPlainStatus(statusKey)} size={32} halo
+          <BotFace role={role} faceStyle={avatar.faceStyle} shape={avatar.silhouetteShape} color={avatar.color} sunglasses={avatar.sunglasses} phaseSeed={item.workerRole ?? role} state={botStateForPlainStatus(statusKey)} size={32} halo
             reaction={isFresh
               ? statusKey === "waiting"
                 ? { id: JSON.stringify(["waiting", item.id]), kind: "waiting", attempt: item.thread, phase: item.kind }
@@ -153,11 +155,13 @@ function SessionRows({ sessions, stale = false, reactionFor }: {
   stale?: boolean;
   reactionFor?: (session: LiveTeamSession) => BotReaction | undefined;
 }) {
+  const global = useCrewProfiles((state) => state.global);
   return sessions.map((session) => {
     const reaction = reactionFor?.(session);
+    const avatar = resolveConfiguredBotAvatar(global, undefined, session.role, session.botId, { face_style: session.faceStyle, botName: session.botName });
     return (
     <div className="ch-summary-row" key={JSON.stringify([session.threadId, session.botId])}>
-      <BotFace role={session.role} faceStyle={session.faceStyle} phaseSeed={session.botId} size={32} state={stale ? "idle" : session.state}
+      <BotFace role={session.role} faceStyle={avatar.faceStyle} shape={avatar.silhouetteShape} color={avatar.color} sunglasses={avatar.sunglasses} phaseSeed={session.botId} size={32} state={stale ? "idle" : session.state}
         animated={stale && !reaction ? false : undefined} reaction={reaction} />
       <div className="ch-summary-copy">
         <strong>{friendlyTaskTitle(session.threadTitle, "Untitled thread")}</strong>
