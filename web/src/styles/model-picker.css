@@ -212,7 +212,8 @@ button.composer-control:hover:not(:disabled) {
 }
 .model-list {
   position: relative;
-  flex: none;
+  flex: 0 1 300px;
+  min-height: 140px;
   height: 300px;
   max-height: calc(100dvh - 190px);
   border-top: 1px solid var(--color-divider);
@@ -389,8 +390,8 @@ button.composer-control:hover:not(:disabled) {
   font-size: var(--text-label);
 }
 .traits-menu {
-  width: min(304px, calc(100vw - 12px));
-  max-height: min(280px, calc(100dvh - 12px));
+  width: min(328px, calc(100vw - 12px));
+  max-height: min(320px, calc(100dvh - 12px));
   overflow: hidden;
 }
 .traits-body {
@@ -450,16 +451,29 @@ button.composer-control:hover:not(:disabled) {
   background: var(--color-chip);
 }
 .access-segment button {
-  display: inline-grid;
-  place-items: center;
-  flex: 1;
-  height: 24px;
-  padding: 0;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 4px;
   border: 0;
   border-radius: var(--radius-7);
   background: transparent;
   color: var(--color-muted);
   cursor: pointer;
+}
+.access-segment-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: 1.15;
+  white-space: nowrap;
 }
 .access-segment button:hover,
 .access-segment button:focus-visible {
@@ -524,44 +538,34 @@ button.composer-control:hover:not(:disabled) {
 /* Provider readiness rows in the picker (shared /api/engines/{id}/readiness record).
    Frames: picker-readiness, picker-readiness-recheck, picker-readiness-narrow (designs 92818f75).
    The Crew setup rows have their own stylesheet beside the component. */
+.model-readiness-section { display: flex; flex-direction: column; flex: none; gap: 4px; padding: 0 8px 6px; }
+.model-readiness-toggle {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding: 4px 9px;
+  border: 0; border-radius: var(--radius-md); background: var(--color-warnSoft); color: var(--color-warnText);
+  font-size: var(--text-meta); font-weight: 500; text-align: left; cursor: pointer;
+}
+.model-readiness-toggle:hover { background: var(--color-hover); }
+.model-readiness-toggle:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.model-readiness-icon { flex: none; }
+.model-readiness-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-readiness-action { display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: var(--text-label); }
+.model-readiness-chev { transition: transform var(--m-fast) var(--m-out); }
+.model-readiness-chev[data-open] { transform: rotate(180deg); }
 .model-readiness-list {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  max-height: min(30dvh, 15rem);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  gap: 4px;
-  padding: 0 8px 6px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px;
+  max-height: min(44dvh, 22rem); overflow-y: auto; overscroll-behavior: contain; padding-bottom: 2px;
 }
-.model-readiness {
-  flex-wrap: wrap;
-  margin: 0;
-}
-.model-readiness .eh-gap-text {
-  flex: 1 1 14rem;
-  overflow-wrap: anywhere;
-}
-.model-readiness .eh-gap-end {
-  max-width: 100%;
-}
-.readiness-error {
-  color: var(--color-amberSolid);
-}
-.readiness-spin {
-  width: 12px;
-  height: 12px;
-  border: 1.5px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
-}
+.model-readiness { flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 8px; margin: 0; background: var(--color-sunken); }
+.model-readiness .eh-gap-text { flex: 1 1 11rem; min-width: 0; overflow-wrap: anywhere; }
+.model-readiness .eh-gap-end { flex: none; max-width: 100%; }
+.readiness-error { color: var(--color-amberSolid); }
+.readiness-spin { width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; }
 @media (max-width: 520px) {
-  .model-readiness .eh-gap-text {
-    flex-basis: 100%;
-  }
-  .model-readiness .eh-gap-end {
-    margin-left: auto;
-  }
+  .model-readiness { align-items: flex-start; }
+  .model-readiness .eh-gap-text { flex: 1 1 9.5rem; }
+  .model-readiness .eh-gap-end { margin-left: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .readiness-spin { animation: none; }
+  .model-readiness-chev { transition: none; }
 }

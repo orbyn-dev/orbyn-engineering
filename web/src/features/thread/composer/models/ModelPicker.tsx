@@ -2,7 +2,7 @@ import { toolbarModel } from "../composerConstants";
 import { Check, ChevronDown, Search } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import type { EngineStatus } from "../../../../api/types";
+import type { EngineStatus, ModelInfo } from "../../../../api/types";
 import { useCommand } from "../../../../product/shell/shortcuts";
 import { isOllamaProxyModel, isPreviewProvider, ProviderLogo, resolveProviderBrand } from "../../../../product/ui/ProviderLogo";
 import {
@@ -11,13 +11,14 @@ import {
 } from "../../../enginehost";
 import { NotVerifiedLabel, notVerifiedId, useNotVerified } from "../../../../product/engines/notVerified";
 import { acpStartGap, engineSignedOut } from "./acpPickerStates";
-import { ModelReadiness } from "./ModelReadiness";
+import { ModelReadinessSection } from "./ModelReadiness";
 import { UnmanagedLabel } from "../../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../../product/engines/unmanaged";
 import { closingProps, Presence } from "../../../../ui/Presence";
 import { tabbables } from "../../../../ui/focusReturn";
 import { usePopover } from "../../../../ui/usePopover";
 import {
+  defaultModel,
   modelKey,
   resolveModel,
   shortModelName,
@@ -51,7 +52,9 @@ export function placeFloating(
   if (side === "above") {
     return { left: clampLeft(anchor.left), top: clampTop(anchor.top - GAP - size.height), origin: "bottom left" };
   }
-  return { left: clampLeft(anchor.left - GAP - size.width), top: clampTop(anchor.top), origin: "right center" };
+  const leftSide = anchor.left - GAP - size.width;
+  if (leftSide >= MARGIN) return { left: clampLeft(leftSide), top: clampTop(anchor.top), origin: "right center" };
+  return { left: clampLeft(anchor.left), top: clampTop(anchor.top), origin: "top left" };
 }
 
 export function FloatingPicker({
@@ -81,8 +84,11 @@ export function FloatingPicker({
     const element = ref.current;
     if (!element) return;
     const viewport = { width: window.innerWidth, height: window.innerHeight };
-    // Chosen once, for the tallest it can get, so switching tabs cannot move it.
-    const tallest = Math.max(element.offsetHeight, Number.parseFloat(getComputedStyle(element).maxHeight) || 0);
+    // Chosen once for the panel's bounded height so switching tabs cannot move it, while ignoring
+    // viewport-filling overflow clamps (e.g. calc(100dvh - 12px)) that would force "beside".
+    const maxHeight = Number.parseFloat(getComputedStyle(element).maxHeight) || 0;
+    const boundedMax = maxHeight > 0 && maxHeight < viewport.height - MARGIN * 4 ? maxHeight : 0;
+    const tallest = Math.max(element.offsetHeight, boundedMax);
     const placement = side.current ??= chooseSide(anchor, tallest, viewport);
     // Readiness rows can arrive without a parent render. Keep the same side and clamp again.
     const position = () => {
@@ -111,6 +117,44 @@ interface Selection {
 }
 
 const ALL = "all";
+
+function normalizeModelToken(value: string): string {
+  return value.trim().toLowerCase().replace(/^[^/]+\//, "").replace(/^claude[ -]/, "").replace(/[\s_.]+/g, "-");
+}
+
+const VERSION_SUFFIX = /^(?:-\d+)+$/;
+const DATE_SUFFIX = /^-\d{8}$/;
+const ENDS_WITH_VERSION = /(?:^|-)\d+$/;
+
+function isValidVersionAlias(candidate: string, target: string): boolean {
+  if (!candidate || !target.startsWith(`${candidate}-`)) return false;
+  const suffix = target.slice(candidate.length);
+  if (DATE_SUFFIX.test(suffix)) return true;
+  if (ENDS_WITH_VERSION.test(candidate)) return false;
+  return VERSION_SUFFIX.test(suffix);
+}
+
+/** Resolves which listed model id in the selected engine should show the active checkmark. */
+export function matchSelectedModelId(selectedModel: string | null, models: readonly ModelInfo[]): string | null {
+  if (models.length === 0) return null;
+  if (selectedModel === null) return defaultModel(models)?.id ?? null;
+  const exact = models.find((model) => model.id === selectedModel);
+  if (exact) return exact.id;
+  const lower = selectedModel.trim().toLowerCase();
+  const byLabel = models.find((model) => model.id.toLowerCase() === lower || model.label.toLowerCase() === lower);
+  if (byLabel) return byLabel.id;
+  const target = normalizeModelToken(selectedModel);
+  if (!target) return null;
+  const exactNormalized = models.filter((model) => normalizeModelToken(model.id) === target);
+  if (exactNormalized.length === 1) return exactNormalized[0]!.id;
+  const aliasMatches = models
+    .map((model) => ({ model, candidate: normalizeModelToken(model.id) }))
+    .filter(({ candidate }) => isValidVersionAlias(candidate, target))
+    .sort((a, b) => b.candidate.length - a.candidate.length);
+  if (aliasMatches.length === 0) return null;
+  if (aliasMatches.length > 1 && aliasMatches[0]!.candidate.length === aliasMatches[1]!.candidate.length) return null;
+  return aliasMatches[0]!.model.id;
+}
 
 interface PickerSection {
   key: string;
@@ -328,8 +372,12 @@ export function ModelPopover({
 
   const failure = !searching && pathSection ? byEngine[pathSection.engine.id]?.error ?? null : null;
   const loading = engines.some((engine) => byEngine[engine.id] === undefined) && ordered.length === 0;
+  const selectedModelId = useMemo(
+    () => matchSelectedModelId(selected.model, byEngine[selected.engine]?.models ?? []),
+    [byEngine, selected.engine, selected.model],
+  );
   const isSelected = (entry: SectionRow) =>
-    entry.row.engine === selected.engine && entry.row.model.id === selected.model;
+    entry.row.engine === selected.engine && entry.row.model.id === selectedModelId;
   const engineName = (id: string) => engines.find((engine) => engine.id === id)?.name ?? id;
 
   return (
@@ -403,13 +451,12 @@ export function ModelPopover({
           })}
         </div>
       </div>
-      {visible.some(({ state }) => state == null) ? (
-        <section ref={readiness} className="model-readiness-list" aria-label="Provider readiness">
-          {visible.filter(({ state }) => state == null).map(({ section }) => (
-            <ModelReadiness key={section.key} engine={section.engine.id} name={section.name} beforeRecheck={() => input.current?.focus({ preventScroll: true })} />
-          ))}
-        </section>
-      ) : null}
+      <ModelReadinessSection
+        engines={visible.filter(({ state }) => state == null).map(({ section }) => ({ key: section.key, id: section.engine.id, name: section.name }))}
+        hasUsableModels={ordered.length > 0}
+        sectionRef={readiness}
+        beforeRecheck={() => input.current?.focus({ preventScroll: true })}
+      />
       <div className="model-list" data-above={more.above || undefined} data-below={more.below || undefined}>
         <div ref={list} id={listId} className="model-rows" role="listbox" aria-label="Models" onScroll={measure}>
           {visible.map(({ section, rows: groupRows, state }) => (
