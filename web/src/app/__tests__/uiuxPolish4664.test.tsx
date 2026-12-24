@@ -36,12 +36,16 @@ describe("W6-B UI/UX polish regressions (#4664)", () => {
     expect(searchSettings("keyboard shortcuts", false).map((s) => s.id)).toContain("maintenance-shortcuts");
   });
 
-  it("SidebarCrewLink highlights parent Crew via data-active without duplicating aria-current, and marks setup cleanly", () => {
+  it("SidebarCrewLink avoids double-highlighting parent Crew while Team or Activity is active, and marks setup cleanly", () => {
     useConnection.setState({ crewPreview: true });
     const { rerender } = render(<SidebarCrewLink route={{ name: "crew", tab: "team" }} />);
-    expect(screen.getByRole("link", { name: "Crew" })).toHaveAttribute("data-active", "true");
+    expect(screen.getByRole("link", { name: "Crew" })).not.toHaveAttribute("data-active");
     expect(screen.getByRole("link", { name: "Crew" })).not.toHaveAttribute("aria-current");
     expect(screen.getByRole("link", { name: "Team" })).toHaveAttribute("aria-current", "page");
+    rerender(<SidebarCrewLink route={{ name: "crew", tab: "activity" }} />);
+    expect(screen.getByRole("link", { name: "Crew" })).not.toHaveAttribute("data-active");
+    expect(screen.getByRole("link", { name: "Crew" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
     rerender(<SidebarCrewLink route={{ name: "crew", tab: "setup" }} />);
     expect(screen.getByRole("link", { name: "Crew" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Team" })).not.toHaveAttribute("aria-current");

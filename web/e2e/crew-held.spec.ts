@@ -14,7 +14,7 @@ type Seen = { calls: [string, Record<string, unknown> | undefined][]; clicks: { 
 async function expectApprovals(page: Page, held: number) {
   const list = page.getByRole("list", { name: "Needs you" });
   await expect(page.getByRole("button", { name: `Approvals ${3 + held}`, exact: true })).toBeVisible();
-  await expect(list.getByRole("button", { name: /^Open chat:/ })).toHaveCount(3);
+  await expect(list.getByRole("button", { name: /^Open thread:/ })).toHaveCount(3);
   await expect(list.getByRole("button", { name: /^Approve:/ })).toHaveCount(held);
 }
 
