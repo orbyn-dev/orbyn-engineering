@@ -1,4 +1,4 @@
-import { Check, Mic, Square, X } from "lucide-react";
+import { Check, Mic, Pause, Play, Square, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, type JSX, type PointerEvent as ReactPointerEvent } from "react";
 import type { KeybindingRule } from "../../../api/types";
 import { isMacClient } from "../../../lib/platform";
@@ -37,6 +37,7 @@ export interface ComposerDictateButtonProps {
 export function ComposerDictateButton({ threadId, disabled = false, onInsertTranscript }: ComposerDictateButtonProps): JSX.Element {
   const tooltipId = useId();
   const active = useDictationStore((s) => s.active && s.threadId === threadId);
+  const paused = useDictationStore((s) => s.paused);
   const mode = useDictationStore((s) => s.mode);
   const liveCallActive = useLiveVoiceCallStore((s) => s.active);
   const startDictation = useDictationStore((s) => s.startDictation);
@@ -152,7 +153,7 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
 
   const shortcut = dictateShortcutInfo(rules);
   const tooltipText = shortcut ? `Click or hold ${shortcut.label} to dictate` : "Click or hold to dictate";
-  const ariaLabel = active ? (mode === "hold" ? "Release to finish dictation" : "Stop dictation") : tooltipText;
+  const ariaLabel = active ? (mode === "hold" && !paused ? "Release to finish dictation" : "Stop dictation") : tooltipText;
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (effectiveDisabled || event.button !== 0) return;
@@ -198,11 +199,16 @@ export interface ComposerDictationBarProps {
 
 /** Calm inline audio level bars + live interim transcript rendered inside the composer box while dictating. */
 export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerDictationBarProps): JSX.Element | null {
+  const threadMatches = useDictationStore((s) => s.threadId === threadId);
   const active = useDictationStore((s) => s.active && s.threadId === threadId);
+  const paused = useDictationStore((s) => s.paused);
   const mode = useDictationStore((s) => s.mode);
+  const committedPrefix = useDictationStore((s) => s.committedPrefix);
   const interimText = useDictationStore((s) => s.interimText);
   const dictationError = useDictationStore((s) => s.error);
   const usedVoiceStore = useDictationStore((s) => s.usedVoiceStore);
+  const pauseDictation = useDictationStore((s) => s.pauseDictation);
+  const resumeDictation = useDictationStore((s) => s.resumeDictation);
   const stopDictation = useDictationStore((s) => s.stopDictation);
   const cancelDictation = useDictationStore((s) => s.cancelDictation);
   const liveCallActive = useLiveVoiceCallStore((s) => s.active);
@@ -212,25 +218,93 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
   const vadActive = useVoiceStore((s) => s.vadActive);
   const rules = useShortcuts();
 
-  if (!active || liveCallActive) return null;
+  const scopedError = threadMatches ? dictationError : null;
+  if ((!active && !scopedError) || liveCallActive) return null;
+
+  const isPaused = active && paused;
   const shortcut = dictateShortcutInfo(rules);
-  const displayError = dictationError || (usedVoiceStore ? voiceError : null);
-  const transcript = interimText.trim() || (usedVoiceStore ? voicePartial.trim() || voiceFinal.trim() : "");
-  const hint = mode === "hold" ? (shortcut ? `Release ${shortcut.label} to insert…` : "Release to insert…") : (shortcut ? `Listening… tap mic or ${shortcut.label} to insert` : "Listening… tap mic to insert");
+  const displayError = scopedError || (active && usedVoiceStore && !isPaused ? voiceError : null);
+  const liveVoiceText = active && usedVoiceStore && !isPaused ? voicePartial.trim() || voiceFinal.trim() : "";
+  const transcript = (threadMatches ? interimText.trim() : "") || liveVoiceText || (threadMatches ? committedPrefix.trim() : "");
+  const levelState = displayError
+    ? "error"
+    : !active || isPaused
+      ? "paused"
+      : vadActive || Boolean(transcript)
+        ? "true"
+        : "listening";
+  const hint = isPaused
+    ? (shortcut ? `Click Resume to continue, or Done / ${shortcut.label} to insert` : "Click Resume to continue, or Done to insert")
+    : mode === "hold"
+      ? (shortcut ? `Release ${shortcut.label} to insert…` : "Release to insert…")
+      : (shortcut ? `Listening… tap mic or ${shortcut.label} to insert` : "Listening… tap mic to insert");
 
   return (
-    <div className="dictate-inline-bar" role="status" aria-live="polite" aria-label="Dictation active" data-testid="composer-dictation-bar" data-dictate-mode={mode}>
-      <span className="dictate-levels" data-active={!displayError && (vadActive || Boolean(transcript)) ? "true" : "listening"} aria-hidden="true">
+    <div
+      className="dictate-inline-bar orbyn-dictation-bar"
+      role="status"
+      aria-live="polite"
+      aria-label={isPaused ? "Dictation paused" : displayError && !active ? "Dictation error" : "Dictation active"}
+      data-testid="composer-dictation-bar"
+      data-dictate-mode={mode}
+      data-dictate-paused={isPaused ? "true" : "false"}
+    >
+      <span className="dictate-levels orbyn-dictation-levels" data-active={levelState} data-testid="dictation-levels" aria-hidden="true">
         {LEVEL_BARS.map((idx) => <i key={idx} />)}
       </span>
-      <span className={displayError ? "dictate-inline-text dictate-inline-error" : "dictate-inline-text"} role={displayError ? "alert" : undefined}>
-        {displayError ?? (transcript || hint)}
+      {isPaused ? (
+        <span className="orbyn-dictation-status-pill" data-testid="dictation-paused-badge">
+          Paused
+        </span>
+      ) : null}
+      <span className="orbyn-dictation-content">
+        {transcript || (!displayError && active) ? (
+          <span
+            className={transcript ? "dictate-inline-text orbyn-dictation-transcript" : "dictate-inline-text"}
+            data-testid="dictation-transcript"
+          >
+            {transcript || hint}
+          </span>
+        ) : null}
+        {displayError ? (
+          <span className="dictate-inline-text dictate-inline-error orbyn-dictation-error" role="alert">
+            {displayError}
+          </span>
+        ) : null}
       </span>
       <span className="dictate-inline-actions">
-        <button type="button" className="dictate-inline-action dictate-inline-done" aria-label="Insert dictation" title="Insert dictation" onClick={() => stopDictation(onInsertTranscript)}>
-          <Check size={13} aria-hidden /><span>Done</span>
-        </button>
-        <button type="button" className="dictate-inline-action" aria-label="Cancel dictation" title="Cancel dictation" onClick={cancelDictation}>
+        {active ? (
+          <button
+            type="button"
+            className={isPaused ? "dictate-inline-action orbyn-dictation-resume" : "dictate-inline-action orbyn-dictation-pause"}
+            aria-label={isPaused ? "Resume dictation" : "Pause dictation"}
+            title={isPaused ? "Resume dictation" : "Pause dictation"}
+            data-paused={isPaused ? "true" : "false"}
+            data-testid="dictation-pause-btn"
+            onClick={isPaused ? resumeDictation : pauseDictation}
+          >
+            {isPaused ? <Play size={11} fill="currentColor" aria-hidden /> : <Pause size={12} aria-hidden />}
+            <span>{isPaused ? "Resume" : "Pause"}</span>
+          </button>
+        ) : null}
+        {active || transcript ? (
+          <button
+            type="button"
+            className="dictate-inline-action dictate-inline-done"
+            aria-label="Insert dictation"
+            title="Insert dictation"
+            onClick={() => stopDictation(onInsertTranscript)}
+          >
+            <Check size={13} aria-hidden /><span>Done</span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="dictate-inline-action"
+          aria-label="Cancel dictation"
+          title="Cancel dictation"
+          onClick={cancelDictation}
+        >
           <X size={13} aria-hidden />
         </button>
       </span>
