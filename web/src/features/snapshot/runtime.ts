@@ -245,7 +245,6 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
       failureToast("capture_error");
     } finally {
       captureInFlight = false;
-  stateSeq = 0;
     }
   },
 

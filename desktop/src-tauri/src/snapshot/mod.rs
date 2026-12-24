@@ -255,7 +255,7 @@ impl SnapShot {
         let needs_retry = self
             .registration
             .lock()
-            .map(|registration| !registration.registered)
+            .map(|registration| !registration.registered && registration.message.is_some())
             .unwrap_or(false);
         if !needs_retry {
             return;
