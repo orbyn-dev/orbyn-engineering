@@ -158,8 +158,14 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
   }, [clearTimer, threadId]);
 
   const shortcut = dictateShortcutInfo(rules);
-  const tooltipText = shortcut ? `Click or hold ${shortcut.label} to dictate` : "Click or hold to dictate";
-  const ariaLabel = active ? (mode === "hold" && !paused ? "Release to finish dictation" : "Stop dictation") : hasSalvageable ? "Finish dictation" : tooltipText;
+  const idleTooltipText = shortcut ? `Click or hold ${shortcut.label} to dictate` : "Click or hold to dictate";
+  const activeHold = active && mode === "hold" && !paused;
+  const tooltipText = active
+    ? (activeHold ? "Release to finish dictation" : "Stop dictation and insert")
+    : hasSalvageable
+      ? "Finish dictation"
+      : idleTooltipText;
+  const ariaLabel = tooltipText;
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (effectiveDisabled || event.button !== 0) return;
@@ -190,9 +196,15 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
         {active ? <Square size={11} fill="currentColor" aria-hidden /> : <Mic size={15} aria-hidden />}
       </button>
       <span id={tooltipId} className="dictate-tooltip" role="tooltip">
-        <span>Click or hold</span>
-        {shortcut ? <span className="dictate-kbd-group" aria-hidden="true">{shortcut.keys.map((key) => <kbd key={key} className="dictate-kbd">{key}</kbd>)}</span> : null}
-        <span>to dictate</span>
+        {active || hasSalvageable ? (
+          <span>{tooltipText}</span>
+        ) : (
+          <>
+            <span>Click or hold</span>
+            {shortcut ? <span className="dictate-kbd-group" aria-hidden="true">{shortcut.keys.map((key) => <kbd key={key} className="dictate-kbd">{key}</kbd>)}</span> : null}
+            <span>to dictate</span>
+          </>
+        )}
       </span>
     </span>
   );
@@ -243,7 +255,7 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
     ? (shortcut ? `Click Resume to continue, or Done / ${shortcut.label} to insert` : "Click Resume to continue, or Done to insert")
     : mode === "hold"
       ? (shortcut ? `Release ${shortcut.label} to insert…` : "Release to insert…")
-      : (shortcut ? `Listening… tap mic or ${shortcut.label} to insert` : "Listening… tap mic to insert");
+      : (shortcut ? `Listening… click stop or ${shortcut.label} to insert` : "Listening… click stop to insert");
   const barLabel = displayError ? "Dictation error" : isPaused ? "Dictation paused" : "Dictation active";
 
   return (

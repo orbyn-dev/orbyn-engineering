@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -40,12 +42,25 @@ function Menu({ modes }: { modes: PermissionMode[] }) {
   );
 }
 
-it("lists only the offered modes in the permissions menu", () => {
-  render(<Menu modes={["supervised", "auto"]} />);
+it("lists only the offered modes in the permissions menu with visible text labels and >= 36px touch targets", () => {
+  render(<Menu modes={["supervised", "auto_edits", "auto", "full_access"]} />);
   fireEvent.click(screen.getByRole("button", { name: "open" }));
   const group = screen.getByRole("group", { name: "Permissions" });
-  const labels = [...group.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"));
-  expect(labels).toEqual(["Supervised", "Auto"]);
+  const buttons = [...group.querySelectorAll("button")];
+  expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Supervised",
+    "Auto-accept edits",
+    "Auto",
+    "Full access",
+  ]);
+  expect(buttons.map((button) => button.textContent?.trim())).toEqual([
+    "Supervised",
+    "Auto edits",
+    "Auto",
+    "Full access",
+  ]);
+  const css = readFileSync(join(process.cwd(), "src/styles/model-picker.css"), "utf8");
+  expect(css).toMatch(/\.access-segment button\s*\{[^}]*min-height:\s*(?:3[6-9]|4\d)px;/s);
 });
 
 const withEffort = (values: { id: string; label: string; default?: boolean }[]) =>

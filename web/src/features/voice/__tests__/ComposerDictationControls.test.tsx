@@ -212,18 +212,21 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     });
     expect(onInsert).toHaveBeenLastCalledWith("Rebound while paused");
 
-    // Hold mode aria-label switches from "Release to finish dictation" to "Stop dictation" when paused,
-    // and unbound shortcut renders clean fallback hints in toggle, hold, and paused states.
+    // Hold mode aria-label switches from "Release to finish dictation" to "Stop dictation and insert" when paused,
+    // and active recording updates both bar hint copy and live stop button tooltip/title/aria-label.
     act(() => {
       setActiveKeybindingRules([{ key: "mod+d", command: "composer.dictate", when: null, remove: true }]);
       useDictationStore.getState().startDictation(THREAD_ID, "toggle");
     });
-    expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("Listening… tap mic to insert");
+    expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("Listening… click stop to insert");
+    expect(screen.getByTestId("composer-dictate-btn")).toHaveAttribute("aria-label", "Stop dictation and insert");
+    expect(screen.getByTestId("composer-dictate-btn")).toHaveAttribute("title", "Stop dictation and insert");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Stop dictation and insert");
     act(() => { useDictationStore.getState().promoteToHold(); });
     expect(screen.getByTestId("composer-dictate-btn")).toHaveAttribute("aria-label", "Release to finish dictation");
     expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("Release to insert…");
     await user.click(screen.getByRole("button", { name: "Pause dictation" }));
-    expect(screen.getByTestId("composer-dictate-btn")).toHaveAttribute("aria-label", "Stop dictation");
+    expect(screen.getByTestId("composer-dictate-btn")).toHaveAttribute("aria-label", "Stop dictation and insert");
     expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("Click Resume to continue, or Done to insert");
   });
 

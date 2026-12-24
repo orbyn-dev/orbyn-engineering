@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -311,4 +313,9 @@ it("eng2-session: the Session menu entry reads only this thread’s plan and sho
   expect(summary).not.toHaveTextContent("other.csv");
   expect(summary).not.toHaveTextContent("Bots");
   expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(["/api/threads/t-done/session-plan"]);
+});
+
+it("gives .popup-menu enough vertical budget so Delete thread is not clipped on tall menus", () => {
+  const css = readFileSync(join(process.cwd(), "src/product/ui/styles/popovers-toasts.css"), "utf8");
+  expect(css).toMatch(/\.popup-menu\s*\{[^}]*max-height:\s*min\(520px,\s*calc\(100dvh - 16px\)\);/s);
 });

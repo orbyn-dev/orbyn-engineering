@@ -5,7 +5,7 @@ import { EyeOff, File, FolderPlus, GitPullRequest, LayoutDashboard, ListChecks, 
 import { useScreenSharePrivacy } from "../../../lib/privacy/screenSharePrivacy";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../api";
-import { compactAge } from "../../../lib/format";
+import { compactAge, dayStamp } from "../../../lib/format";
 import { toFailure } from "../../../lib/useAsync";
 import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { navigate, parseRoute, SETTINGS_SECTIONS, useRoute, type Route } from "../../../product/state/route";
@@ -121,14 +121,17 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       seen.add(key);
       return { thread, context, key };
     });
-    return { workers, recent: chats.map(({ thread, context, key }) => ({
-      key: thread.id, track: true, group: "Chats", label: thread.title,
-      meta: compactAge(thread.updated_at),
-      context: repeats.has(key) ? context + " · " + thread.id.slice(-8) : context,
-      search: context,
-      icon: <MessageSquare size={16} aria-hidden />,
-      route: { name: "thread", id: thread.id } as Route,
-    })) };
+    return { workers, recent: chats.map(({ thread, context, key }) => {
+      const stamp = repeats.has(key) && !Number.isNaN(Date.parse(thread.updated_at)) ? dayStamp(thread.updated_at) : "";
+      return {
+        key: thread.id, track: true, group: "Chats", label: thread.title,
+        meta: compactAge(thread.updated_at),
+        context: stamp ? `${context} · ${stamp}` : context,
+        search: context,
+        icon: <MessageSquare size={16} aria-hidden />,
+        route: { name: "thread", id: thread.id } as Route,
+      };
+    }) };
   }, [allProjects, threads, start]);
   const entries = useMemo<Entry[]>(() => {
     if (searchTitle[start]) {

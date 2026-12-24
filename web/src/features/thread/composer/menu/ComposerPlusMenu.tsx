@@ -89,11 +89,17 @@ export function ComposerPlusMenu({
     items[at === -1 && event.key === "ArrowUp" ? items.length - 1 : next]?.focus();
   };
 
-  // Option rows keep the menu open for their picker; every other row closes it after its action.
+  // Every menu item closes the + menu after acting; sub-pickers anchor to the + trigger instead of overlapping the menu.
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
     const item = event.target instanceof Element ? event.target.closest<HTMLElement>('[role="menuitem"]') : null;
-    if (!item || item.hasAttribute("data-keep-open")) return;
+    if (!item) return;
     popover.dismiss("select");
+  };
+
+  const openPicker = (openSub: (anchor: HTMLElement) => void) => (event: MouseEvent<HTMLButtonElement>) => {
+    const anchor = trigger() ?? event.currentTarget;
+    popover.dismiss("select");
+    openSub(anchor);
   };
 
   return (
@@ -167,13 +173,12 @@ export function ComposerPlusMenu({
         type="button"
         role="menuitem"
         className="composer-plus-item"
-        data-keep-open=""
         data-model-trigger=""
         title={modelTitle}
         aria-haspopup="dialog"
         aria-expanded={modelOpen}
         disabled={modelDisabled}
-        onClick={(event) => onOpenModel(event.currentTarget)}
+        onClick={openPicker(onOpenModel)}
       >
         <Sparkles size={17} aria-hidden />
         <span className="composer-plus-label">Model</span>
@@ -187,12 +192,11 @@ export function ComposerPlusMenu({
           type="button"
           role="menuitem"
           className="composer-plus-item"
-          data-keep-open=""
           data-effort-trigger=""
           aria-haspopup="menu"
           aria-label={`Effort: ${effortLabel}`}
           disabled={effortDisabled}
-          onClick={(event) => onOpenEffort(event.currentTarget)}
+          onClick={openPicker(onOpenEffort)}
         >
           <SlidersHorizontal size={17} aria-hidden />
           <span className="composer-plus-label">Effort</span>
@@ -205,13 +209,12 @@ export function ComposerPlusMenu({
           type="button"
           role="menuitem"
           className="composer-plus-item"
-          data-keep-open=""
           aria-haspopup="menu"
           aria-label={`Permissions: ${access.label}`}
           title={access.locked ?? undefined}
           data-dimmed={access.dimmed || undefined}
           disabled={access.disabled}
-          onClick={(event) => onOpenAccess(event.currentTarget)}
+          onClick={openPicker(onOpenAccess)}
         >
           <ShieldCheck size={17} aria-hidden />
           <span className="composer-plus-label">Permissions</span>
