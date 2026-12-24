@@ -528,28 +528,33 @@ impl VaultService {
 mod tests {
     use super::*;
 
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn env_name_distinguishes_malformed_and_reserved_errors() {
-        let malformed = env_name(Some("bad key")).unwrap_err();
-        assert!(
-            matches!(&malformed, CoreError::Invalid(msg) if msg == "env_var_name: use an uppercase POSIX identifier."),
-            "unexpected malformed error: {malformed:?}"
-        );
-
-        let reserved = env_name(Some("ORBYN_TEST_KEY")).unwrap_err();
-        assert!(
-            matches!(&reserved, CoreError::Invalid(msg) if msg == "env_var_name: that variable name or prefix is reserved."),
-            "unexpected reserved error: {reserved:?}"
-        );
-
+        let check = |err: CoreError, want: &str| {
+            assert!(
+                matches!(&err, CoreError::Invalid(m) if m == want),
+                "{err:?}"
+            );
+        };
+        let bad = "env_var_name: use an uppercase POSIX identifier.";
+        let res = "env_var_name: that variable name or prefix is reserved.";
+        check(env_name(Some("bad key")).unwrap_err(), bad);
+        check(env_name(Some("ORBYN_TEST_KEY")).unwrap_err(), res);
         assert_eq!(
             env_name(Some("MY_API_KEY")).unwrap().as_deref(),
             Some("MY_API_KEY")
         );
 
-        let dir = std::env::temp_dir().join(format!("orbyn-vault-env-name-{}", new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = Arc::new(Store::open(&dir.join("orbyn.sqlite3"), "e").unwrap());
+        let dir = TempDir(std::env::temp_dir().join(format!("orbyn-vault-env-{}", new_id())));
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let store = Arc::new(Store::open(&dir.0.join("orbyn.sqlite3"), "e").unwrap());
         let vault = VaultService::new(store, Arc::new(MemoryVaultKeyProvider::new()));
         let mk = |env: &str| VaultCreateItemInput {
             name: "Test Key".into(),
@@ -560,19 +565,10 @@ mod tests {
             url_or_scope: None,
             project_id: None,
         };
-
-        let create_malformed = vault.create("person", &mk("bad key")).unwrap_err();
-        assert!(
-            matches!(&create_malformed, CoreError::Invalid(msg) if msg == "env_var_name: use an uppercase POSIX identifier."),
-            "unexpected create malformed error: {create_malformed:?}"
+        check(vault.create("person", &mk("bad key")).unwrap_err(), bad);
+        check(
+            vault.create("person", &mk("ORBYN_TEST_KEY")).unwrap_err(),
+            res,
         );
-
-        let create_reserved = vault.create("person", &mk("ORBYN_TEST_KEY")).unwrap_err();
-        assert!(
-            matches!(&create_reserved, CoreError::Invalid(msg) if msg == "env_var_name: that variable name or prefix is reserved."),
-            "unexpected create reserved error: {create_reserved:?}"
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
