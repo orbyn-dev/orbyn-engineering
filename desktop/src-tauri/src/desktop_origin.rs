@@ -428,7 +428,7 @@ mod tests {
             allow-show-core-log allow-snapshot-capture allow-snapshot-configure \
             allow-snapshot-discard allow-snapshot-setup allow-snapshot-state \
             allow-snapshot-take allow-voice-cancel allow-voice-configure-hotkey allow-voice-list-models \
-            allow-voice-start allow-voice-status allow-voice-stop allow-window-menu-run \
+            allow-voice-live-capture-set-muted allow-voice-live-capture-set-speaking allow-voice-live-capture-start allow-voice-live-capture-stop allow-voice-start allow-voice-status allow-voice-stop allow-window-menu-run \
             allow-window-set-maximize-rect allow-window-set-theme core:event:allow-listen core:event:allow-unlisten"
             .split_whitespace()
             .collect();
@@ -455,7 +455,7 @@ mod tests {
             computer_safety::computer_permissions_status computer_safety::computer_permissions_open_pane computer_safety::computer_permissions_start_poll computer_safety::computer_permissions_stop_poll \
             computer_safety::open_computer_use_grant_companion computer_safety::close_computer_use_grant_companion computer_safety::computer_use_tcc_status \
             computer_safety::computer_preview_acquire computer_safety::computer_preview_release computer_safety::computer_preview_status \
-            voice::voice_status voice::voice_start voice::voice_stop voice::voice_cancel voice::voice_configure_hotkey voice::voice_list_models \
+            voice::voice_status voice::voice_start voice::voice_stop voice::voice_cancel voice::voice_configure_hotkey voice::voice_list_models voice::voice_live_capture_start voice::voice_live_capture_set_muted voice::voice_live_capture_set_speaking voice::voice_live_capture_stop \
             live_pill::live_pill_show live_pill::live_pill_hide live_pill::live_pill_toggle live_pill::live_pill_set_bounds live_pill::live_pill_state live_pill::live_pill_sync live_pill::live_pill_action"
             .split_whitespace()
             .collect();
@@ -568,7 +568,7 @@ mod tests {
             snapshot_capture snapshot_take snapshot_discard snapshot_setup quick_launcher_state \
             quick_launcher_configure quick_launcher_setup quick_launcher_open quick_launcher_hide \
             menubar_action window_menu_run window_set_maximize_rect window_set_theme \
-            voice_status voice_start voice_stop voice_cancel voice_configure_hotkey voice_list_models \
+            voice_status voice_start voice_stop voice_cancel voice_configure_hotkey voice_list_models voice_live_capture_start voice_live_capture_set_muted voice_live_capture_set_speaking voice_live_capture_stop \
             live_pill_show live_pill_hide live_pill_toggle live_pill_set_bounds live_pill_state live_pill_sync live_pill_action"
             .split_whitespace()
         {

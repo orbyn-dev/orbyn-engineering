@@ -35,7 +35,7 @@ pub(super) struct WorkerParams {
     pub options: DesktopVoiceStartOptions,
 }
 
-fn build_engine(
+pub(super) fn build_engine(
     kind: VoiceEngineKind,
     resolver: ModelDirResolver,
     resource_dir: Option<PathBuf>,

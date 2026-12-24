@@ -1,5 +1,7 @@
 import { bridge } from "../../../api/bridge";
 import type {
+  LiveTalkerProvider,
+  VoiceEngineKind,
   VoiceStartRequest,
   VoiceStartResponse,
   VoiceStatus,
@@ -123,6 +125,55 @@ export async function invokeNativeVoiceStatus(): Promise<VoiceStatus | null> {
 
 export async function invokeNativeVoiceStart(req: VoiceStartRequest): Promise<VoiceStartResponse | null> {
   return parseVoiceStartResponse(await invokeBridge("voice_start", { options: req }));
+}
+
+export interface DesktopLiveCaptureOptions {
+  sessionId: string;
+  provider: LiveTalkerProvider;
+  engine?: VoiceEngineKind | null;
+  locale?: string | null;
+  turnEndSilenceMs?: number | null;
+}
+
+/** Returns whether in-app Tauri desktop live mic/ASR capture commands are available. */
+export function isDesktopLiveCaptureAvailable(): boolean {
+  return isNativeVoiceBridgeAvailable();
+}
+
+/** Starts in-app desktop live mic/ASR capture (no-op returning `false` in browser-only mode). */
+export async function startDesktopLiveCapture(opts: DesktopLiveCaptureOptions): Promise<boolean> {
+  if (!isDesktopLiveCaptureAvailable()) return false;
+  await invokeBridge("voice_live_capture_start", {
+    options: {
+      session_id: opts.sessionId,
+      provider: opts.provider,
+      ...(opts.engine ? { engine: opts.engine } : {}),
+      ...(opts.locale ? { locale: opts.locale } : {}),
+      ...(typeof opts.turnEndSilenceMs === "number" ? { turn_end_silence_ms: opts.turnEndSilenceMs } : {}),
+    },
+  });
+  return true;
+}
+
+/** Syncs the desktop live mic mute gate (no-op returning `false` in browser-only mode). */
+export async function setDesktopLiveCaptureMuted(muted: boolean): Promise<boolean> {
+  if (!isDesktopLiveCaptureAvailable()) return false;
+  await invokeBridge("voice_live_capture_set_muted", { muted });
+  return true;
+}
+
+/** Syncs assistant speaking state for AEC barge-in gating (no-op in browser-only mode). */
+export async function setDesktopLiveCaptureSpeaking(speaking: boolean): Promise<boolean> {
+  if (!isDesktopLiveCaptureAvailable()) return false;
+  await invokeBridge("voice_live_capture_set_speaking", { speaking });
+  return true;
+}
+
+/** Stops desktop live mic capture and releases `AudioOwner::LiveVoice` (no-op in browser mode). */
+export async function stopDesktopLiveCapture(): Promise<boolean> {
+  if (!isDesktopLiveCaptureAvailable()) return false;
+  await invokeBridge("voice_live_capture_stop");
+  return true;
 }
 
 export async function invokeNativeVoiceStop(cancel: boolean): Promise<VoiceStopResponse | null> {
