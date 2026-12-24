@@ -431,3 +431,15 @@ it("keeps a review request beside a failed check and only reads that check on ex
   expect(screen.getByText("Lint")).toBeInTheDocument();
   expect(files).not.toHaveBeenCalled();
 });
+
+it("wraps the Your review label in an inner truncating span with full title tooltip", async () => {
+  vi.mocked(pullsApi.details).mockResolvedValue({
+    details: [details(1, { requested_reviewers: [], comment_count: 1, viewer_review_state: "dismissed" })],
+    paused: [],
+  });
+  render(<PullsPage initialView="table" />);
+  await settle();
+  const mine = row().querySelector(".pull-mine");
+  expect(mine).toHaveAttribute("title", "Your review was dismissed");
+  expect(mine?.querySelector(".pull-mine-label")).toHaveTextContent("Your review was dismissed");
+});

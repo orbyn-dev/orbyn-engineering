@@ -246,3 +246,21 @@ it("pr-tb-refreshing: Refresh says Refreshing in the header and marks the button
   expect(screen.getByRole("status")).toHaveTextContent(/^Updated/);
   expect(screen.getByRole("button", { name: "Refresh" })).not.toHaveAttribute("aria-busy", "true");
 });
+
+it("hides stale open and draft counts in the rail when signed out", async () => {
+  setViewportWidth(1280);
+  forgetKept();
+  vi.spyOn(pullsApi, "forges").mockResolvedValue([
+    { id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: false, enabled: true, accounts: [], viewer: undefined, problem: null },
+  ]);
+  const draft = entry(2);
+  vi.spyOn(pullsApi, "list").mockResolvedValue({
+    pulls: [entry(1), { ...draft, pull: { ...draft.pull, draft: true } }],
+    failed: [],
+  });
+  render(<PullsPage />);
+  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  expect(screen.getByText("Sign in to see pull requests")).toBeInTheDocument();
+  expect(document.querySelectorAll(".pulls-rail-pill")).toHaveLength(4);
+  expect(document.querySelectorAll(".pulls-rail-pill-count")).toHaveLength(0);
+});

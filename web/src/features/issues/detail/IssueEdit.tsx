@@ -164,7 +164,7 @@ export function IssueTitle(props: TextEdit) {
   );
   return (
     <span className="iss-title-line">
-      <h1 tabIndex={-1} data-page-title>{issue.title}</h1>
+      <h1 tabIndex={-1} data-page-title title={issue.title}>{issue.title}</h1>
       {pencil}
     </span>
   );

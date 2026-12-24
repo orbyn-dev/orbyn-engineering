@@ -205,7 +205,7 @@ export function IssuesToolbar(props: ToolbarProps) {
         </div>
       ) : null}
       {menu ? (
-        <ToolbarPopover anchor={menu.anchor} label={menu.kind === "tracker" ? "Tracker" : menu.kind === "views" ? "Views" : "Filters"} layout={sheet ? "sheet" : "popover"} width={menu.kind === "tracker" ? 320 : menu.kind === "views" ? 320 : 280} onClose={() => setMenu(null)}>
+        <ToolbarPopover anchor={menu.anchor} align={menu.kind === "tracker" ? "start" : "end"} label={menu.kind === "tracker" ? "Tracker" : menu.kind === "views" ? "Views" : "Filters"} layout={sheet ? "sheet" : "popover"} width={menu.kind === "tracker" ? 320 : menu.kind === "views" ? 320 : 280} onClose={() => setMenu(null)}>
           {(dismiss) =>
             menu.kind === "tracker" ? (
               <TrackerGroup query={query} trackers={trackers} onPick={(tracker) => onQuery({ ...query, tracker })} dismiss={dismiss} />

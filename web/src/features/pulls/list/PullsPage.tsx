@@ -354,8 +354,8 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
         onTable={() => { setTable(true); if (open) setSelected(null); }}
         onRefresh={refreshByPerson} refreshing={refreshing} filters={filters}
         onFilters={(next) => { setFilters(next); setTable(false); if (open) setSelected(null); }}
-        openCount={count((pull) => pull.state === "open")}
-        draftCount={count((pull) => pull.state === "open" && pull.draft)}
+        openCount={signedOut ? null : count((pull) => pull.state === "open")}
+        draftCount={signedOut ? null : count((pull) => pull.state === "open" && pull.draft)}
         loading={loading || !scopeReady} onRetry={failure || unreachable ? refreshByPerson : undefined}
         projectName={nameOf} onSelect={(entry) => openRow(entry)}
       />
