@@ -45,7 +45,7 @@ describe("the on settings frame", () => {
     await expectPage(
       "Settings",
       "Desktop app · applies to this computer",
-      "Capture the window in front of Orbyn and add it to a draft. You send it yourself.",
+      "Select any window or region on screen and attach it directly to your chat.",
       "Press it in any app to capture. At least one modifier key.",
       "Also read the window's text and attach it.",
       "Flash the screen once when a window is captured.",

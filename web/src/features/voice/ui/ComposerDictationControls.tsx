@@ -335,20 +335,36 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
 export interface ComposerStartVoiceButtonProps {
   threadId?: string;
   disabled?: boolean;
+  onStartCall?: () => void | Promise<void>;
 }
 
 /** Primary circular "Start voice chat" waveform button shown when the composer is empty. */
-export function ComposerStartVoiceButton({ threadId, disabled = false }: ComposerStartVoiceButtonProps): JSX.Element {
+export function ComposerStartVoiceButton({ threadId, disabled = false, onStartCall }: ComposerStartVoiceButtonProps): JSX.Element {
   const callActive = useLiveVoiceCallStore((s) => s.active && (!threadId || !s.threadId || s.threadId === threadId));
   const startCall = useLiveVoiceCallStore((s) => s.startCall);
   const stopCall = useLiveVoiceCallStore((s) => s.stopCall);
+  const startingRef = useRef(false);
   const label = callActive ? "End voice chat" : "Start voice chat";
+
+  const handleClick = () => {
+    if (callActive) { void stopCall(); return; }
+    if (!onStartCall) { void startCall(threadId ? { threadId } : undefined); return; }
+    if (startingRef.current) return;
+    startingRef.current = true;
+    let result: void | Promise<void>;
+    try { result = onStartCall(); } catch { startingRef.current = false; return; }
+    if (result && typeof (result as PromiseLike<void>).then === "function") {
+      void Promise.resolve(result).catch(() => undefined).finally(() => { startingRef.current = false; });
+    } else {
+      startingRef.current = false;
+    }
+  };
 
   return (
     <button
       type="button" className="send-btn voice-start-btn" aria-label={label} title={label} aria-pressed={callActive}
       data-composer-action="voice" data-active={callActive ? "true" : "false"} data-testid="composer-start-voice-btn"
-      disabled={disabled} onClick={() => { if (callActive) void stopCall(); else void startCall(threadId ? { threadId } : undefined); }}
+      disabled={disabled && !callActive} onClick={handleClick}
     >
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M4 12v0M8 8v8M12 5v14M16 8v8M20 12v0" />

@@ -59,26 +59,38 @@ export function clientOf(transport: LauncherTransport): LauncherClient {
 type EventBridge = {
   invoke?: (command: string, args?: Record<string, unknown>) => unknown;
   transformCallback?: (callback: (event: unknown) => void, once?: boolean) => number;
+  unregisterCallback?: (id: number) => void;
 };
 
 function tauriTransport(): LauncherTransport | null {
   const internals = bridge() as EventBridge | undefined;
   const invoke = internals?.invoke;
-  if (typeof invoke !== "function") return null;
+  if (!internals || typeof invoke !== "function") return null;
+  const unregister = (id: number) => { try { internals.unregisterCallback?.(id); } catch { /* ignore */ } };
   return {
     invoke: async (command, args) => invoke.call(internals, command, args),
     listen: async (event, handler) => {
-      const transform = internals?.transformCallback;
+      const transform = internals.transformCallback;
       if (typeof transform !== "function") return () => undefined;
-      const id = transform.call(internals, (message) => {
-        const payload = typeof message === "object" && message !== null && "payload" in message
-          ? (message as { payload: unknown }).payload
-          : message;
-        handler(payload);
+      let disposed = false;
+      const callbackId = transform.call(internals, (message) => {
+        if (disposed) return;
+        handler(typeof message === "object" && message !== null && "payload" in message ? (message as { payload: unknown }).payload : message);
       });
-      await invoke.call(internals, "plugin:event|listen", { event, handler: id });
+      let rawEventId: unknown;
+      try {
+        rawEventId = await invoke.call(internals, "plugin:event|listen", { event, target: { kind: "Any" }, handler: callbackId });
+      } catch (err) {
+        unregister(callbackId);
+        throw err;
+      }
+      const eventId = typeof rawEventId === "number" ? rawEventId : callbackId;
       return () => {
-        void Promise.resolve(invoke.call(internals, "plugin:event|unlisten", { event, eventId: id })).catch(() => undefined);
+        if (disposed) return;
+        disposed = true;
+        let call: unknown;
+        try { call = invoke.call(internals, "plugin:event|unlisten", { event, eventId }); } catch { call = undefined; }
+        void Promise.resolve(call).catch(() => undefined).finally(() => unregister(callbackId));
       };
     },
   };

@@ -34,6 +34,7 @@ import { DRAFT_KEY, hasNewDraft, SCRATCH, useDraftStore } from "../../../product
 import { MissingDraftProject, ReviewLaunch } from "./DraftRecovery";
 import { DraftCheckoutFields } from "./DraftCheckoutFields";
 import { DraftComposerActions } from "./composer/DraftComposerActions";
+import { startDraftVoice } from "./composer/startDraftVoice";
 import { DraftFallbackBanner } from "./DraftFallbackBanner";
 import { DraftThumbnail } from "./attachments/DraftThumbnail";
 import { DraftHero } from "./DraftHero";
@@ -122,19 +123,12 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     label: "new-thread composer",
     focus: () => field.current?.focus(),
     receive: async (draft) => {
-      setSnapShots([...useDraftStore.getState().snapShots, {
-        key: draft.captureId,
-        file: draft.file,
-        name: draft.name,
-        preview: draft.preview,
-        source: draft.source,
-        captureId: draft.captureId,
-      }]);
+      setSnapShots([...useDraftStore.getState().snapShots, { key: draft.captureId, file: draft.file, name: draft.name, preview: draft.preview, source: draft.source, captureId: draft.captureId }]);
     },
   });
-  useEffect(() => {
-    if (currentCheckout) useDraftStore.getState().setCurrentCheckout(false);
-  }, [currentCheckout]);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => { if (currentCheckout) useDraftStore.getState().setCurrentCheckout(false); }, [currentCheckout]);
   const sendBackground = useRef<() => boolean>(() => false);
   useCommand("composer.sendBackground", () => sendBackground.current());
   const checkoutButton = useRef<HTMLButtonElement>(null);
@@ -528,7 +522,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                         No engine
                       </span>
                     )}
-                    <DraftComposerActions scopeId={DRAFT_KEY} showVoiceStart={!busy && !launchState && !missingAttachments && !prompt.trim() && files.length === 0 && snapShots.length === 0 && !pasteGuard.hasPending} dictateDisabled={pending || busy} pasteBlocked={pasteGuard.hasPending} sendDisabled={pasteGuard.hasPending || pending || accessPending || missingAttachments || !!launchState || !prompt.trim() || busy || checkoutLoading || !!checkoutError || modelDefaults.loading || !!modelDefaults.error || !engine || draftCrew.isBlockedFor(prompt.trim())} onInsertTranscript={insertDictatedTranscript} />
+                    <DraftComposerActions scopeId={DRAFT_KEY} showVoiceStart={!busy && !launchState && !missingAttachments && !prompt.trim() && files.length === 0 && snapShots.length === 0 && !pasteGuard.hasPending} dictateDisabled={pending || busy} voiceStartDisabled={accessPending || checkoutLoading || modelDefaults.loading || !!launchState} pasteBlocked={pasteGuard.hasPending} sendDisabled={pasteGuard.hasPending || pending || accessPending || missingAttachments || !!launchState || !prompt.trim() || busy || checkoutLoading || !!checkoutError || modelDefaults.loading || !!modelDefaults.error || !engine || draftCrew.isBlockedFor(prompt.trim())} onInsertTranscript={insertDictatedTranscript} onStartVoice={() => startDraftVoice({ project, engine, pickedModel, pickedEffort, extras, access, unmanaged, worktree, reused, baseBranch, busy, pending, accessPending, checkoutLoading, checkoutError, modelDefaults, draftCrew, untrusted, isActive: () => mounted.current, setBusy, setError, putThread, adoptLayout, setReused })} />
                   </div>
                 </div>
                 {naming ? <NamingBranch /> : null}

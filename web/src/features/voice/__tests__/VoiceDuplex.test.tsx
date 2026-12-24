@@ -15,7 +15,7 @@ import { installComposerTransport } from "../../thread/composer/support/composer
 import { useDictationStore } from "../state/dictationStore";
 import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
 import { useVoiceStore } from "../state/voiceStore";
-import { DICTATION_HOLD_MS } from "../ui/ComposerDictationControls";
+import { ComposerStartVoiceButton, DICTATION_HOLD_MS } from "../ui/ComposerDictationControls";
 import { LiveVoiceCallOverlay } from "../ui/LiveVoiceCallOverlay";
 import { VoicePickerContent } from "../ui/VoicePickerPopover";
 
@@ -450,5 +450,26 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
     await act(async () => { await useLiveVoiceCallStore.getState().startCall({ threadId: thread.id }); });
     view.unmount();
     expect(signals.at(-1)?.aborted).toBe(true);
+  });
+
+  it("ComposerStartVoiceButton uses onStartCall when idle, guards duplicate concurrent clicks, and calls stopCall when active", async () => {
+    const user = userEvent.setup();
+    let releaseStart!: () => void;
+    const onStartCall = vi.fn(() => new Promise<void>((resolve) => { releaseStart = resolve; }));
+    const startCallSpy = vi.spyOn(useLiveVoiceCallStore.getState(), "startCall");
+    const stopCallSpy = vi.spyOn(useLiveVoiceCallStore.getState(), "stopCall").mockResolvedValue(undefined);
+    const { rerender } = render(<ComposerStartVoiceButton onStartCall={onStartCall} />);
+    const btn = screen.getByTestId("composer-start-voice-btn");
+    await user.click(btn);
+    await user.click(btn);
+    expect(onStartCall).toHaveBeenCalledTimes(1);
+    expect(startCallSpy).not.toHaveBeenCalled();
+    await act(async () => { releaseStart(); await Promise.resolve(); });
+    act(() => useLiveVoiceCallStore.setState({ active: true, status: "listening", threadId: "t-voice" }));
+    rerender(<ComposerStartVoiceButton disabled onStartCall={onStartCall} />);
+    expect(btn).toBeEnabled();
+    await user.click(btn);
+    expect(stopCallSpy).toHaveBeenCalledTimes(1);
+    expect(onStartCall).toHaveBeenCalledTimes(1);
   });
 });

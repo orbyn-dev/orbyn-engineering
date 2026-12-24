@@ -49,7 +49,9 @@ const chordKey = (event: ReactKeyboardEvent<HTMLElement>): string => {
 
 const Setup = ({ state, onOpen }: { state: SnapShotState; onOpen(): void }) => {
   const description = state.needs_setup === "screen_recording"
-    ? "Screen Recording is not allowed. Allow it in System Settings, then try a capture."
+    ? state.platform === "macos"
+      ? "Screen Recording is not allowed. Allow it in System Settings, then try a capture. On a local rebuild, remove (-) and re-add (+) Orbyn Engineering.app under Privacy & Security."
+      : "Screen Recording is not allowed. Allow it in System Settings, then try a capture."
     : state.needs_setup === "accessibility"
       ? "Accessibility is not allowed. Captures still work without text."
       : state.platform === "windows"
@@ -190,7 +192,7 @@ export function SnapshotSettingsSection() {
           className="snapshot-toggle-row"
           label="Snap Shot"
           description={enabled
-            ? "Capture the window in front of Orbyn and add it to a draft. You send it yourself."
+            ? "Select any window or region on screen and attach it directly to your chat."
             : `Off. Orbyn registers no shortcut and asks ${mac ? "macOS" : "Windows"} for nothing until you turn this on.`}
           checked={enabled}
           onChange={setEnabled}
