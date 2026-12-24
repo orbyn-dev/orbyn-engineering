@@ -1,0 +1,265 @@
+/* Docked Thread context bar, narrow 4-tab bar, and native external IDE fallback cards. */
+
+.ide-dock-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  min-height: 36px;
+  padding: 4px 8px 4px 10px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+  min-width: 0;
+}
+
+.ide-dock-drop-hint {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-blueSoft);
+  border: 1px dashed var(--color-blue);
+  color: var(--color-blue);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.ide-dock-context {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ide-dock-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-chip);
+  color: var(--color-textSoft);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-variant-ligatures: none;
+}
+
+.ide-dock-chip > svg {
+  flex: none;
+  color: var(--color-muted);
+}
+
+.ide-dock-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ide-dock-chip-empty {
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ide-dock-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.ide-dock-fix {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--color-btn-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
+}
+
+.ide-dock-fix:hover:not(:disabled) {
+  background: var(--color-rowHover);
+  border-color: var(--color-borderHover);
+}
+
+.ide-dock-fix:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.ide-dock-fix:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ide-dock-close {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+
+.ide-dock-close:hover {
+  background: var(--color-rowHover);
+  color: var(--color-text);
+}
+
+.ide-dock-close:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+/* Narrow 4-tab switcher (Explorer | Editor | Terminal | Thread) */
+.ide-narrow-tabs {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  width: 100%;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 4px env(safe-area-inset-bottom);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+
+.ide-narrow-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+
+.ide-narrow-tab:hover:not(:disabled) {
+  color: var(--color-text);
+  background: var(--color-rowHover);
+}
+
+.ide-narrow-tab[aria-selected="true"] {
+  color: var(--color-text);
+  background: var(--color-selected);
+}
+
+.ide-narrow-tab:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+.ide-narrow-tab:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.ide-narrow-tab-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Native external IDE fallback & narrow unavailable card */
+.ide-native-card {
+  max-width: 440px;
+  align-items: flex-start;
+  text-align: left;
+  border-color: var(--color-borderStrong);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-popover);
+}
+
+#ide-mode-unavailable-narrow {
+  max-width: min(400px, calc(100vw - 32px));
+}
+
+.ide-native-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  background: var(--color-chip);
+  color: var(--color-chipText);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+
+.ide-native-meta {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-background);
+  color: var(--color-textSoft);
+  font-size: var(--text-meta);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ide-native-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+@media (max-width: 720px) {
+  .ide-dock-bar {
+    min-height: 44px;
+    padding: 4px 8px;
+  }
+  .ide-dock-fix {
+    min-height: 44px;
+    height: 44px;
+  }
+  .ide-dock-close {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+  }
+}

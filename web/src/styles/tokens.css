@@ -24,9 +24,9 @@
   --ansi-bright-cyan: #0e7490;
   --ansi-bright-white: #3f3f46;
   --color-background: #ffffff;
-  --color-surface: #ffffff;
+  --color-surface: #fafafa;
   --color-raised: #ffffff;
-  --color-sidebar: #f9f9fa;
+  --color-sidebar: #f6f6f7;
   --color-sunken: rgb(0 0 0 / 3.5%);
   --color-border: rgb(0 0 0 / 6.5%);
   --color-divider: rgb(0 0 0 / 6.5%);
@@ -237,8 +237,11 @@
   --sem-del-bg: rgba(239, 68, 68, 0.09);
   --sem-del-bd: rgba(194, 32, 32, 0.24);
 
-  /* Native desktop primitives: popovers, sheets, and pane splitters. */
+  /* Native desktop primitives: popovers, sheets, vibrancy materials, and pane splitters. */
   --surface-popover: rgb(255 255 255 / 96%);
+  --surface-vibrancy: rgb(246 246 248 / 74%);
+  --surface-vibrancy-rail: rgb(242 242 245 / 68%);
+  --surface-vibrancy-titlebar: rgb(248 248 250 / 80%);
   --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.06);
   --shadow-sheet: 0 18px 44px rgba(0, 0, 0, 0.13), 0 2px 6px rgba(0, 0, 0, 0.06);
   --shadow-composer: 0 6px 20px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.03);
@@ -286,10 +289,10 @@
   --ansi-bright-magenta: #f0abfc;
   --ansi-bright-cyan: #67e8f9;
   --ansi-bright-white: #fafafa;
-  --color-background: #000000;
-  --color-surface: #0a0a0a;
-  --color-raised: #0a0a0a;
-  --color-sidebar: #0a0a0a;
+  --color-background: #0a0a0a;
+  --color-surface: #111113;
+  --color-raised: #18181b;
+  --color-sidebar: #000000;
   --color-sunken: rgb(255 255 255 / 5%);
   --color-border: rgb(255 255 255 / 7.5%);
   --color-divider: rgb(255 255 255 / 7.5%);
@@ -401,6 +404,9 @@
   --sem-del-bd: rgba(240, 82, 82, 0.3);
 
   --surface-popover: rgba(18, 18, 20, 0.92);
+  --surface-vibrancy: rgb(10 10 12 / 64%);
+  --surface-vibrancy-rail: rgb(6 6 8 / 58%);
+  --surface-vibrancy-titlebar: rgb(12 12 14 / 72%);
   --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --shadow-sheet: 0 22px 48px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.07);
   --shadow-composer: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
@@ -412,8 +418,8 @@
    replaces the colours that differ from Dark; the rest is inherited. */
 :root[data-theme="dark"][data-preset="dim"] {
   --color-background: #161616;
-  --color-surface: #161616;
-  --color-raised: #161616;
+  --color-surface: #1b1b1e;
+  --color-raised: #222226;
   --color-sidebar: #101010;
   --color-sunken: rgb(255 255 255 / 4%);
   --color-border: rgb(255 255 255 / 8%);
@@ -516,6 +522,9 @@
   --sem-del-bd: hsl(4 82% 67% / 32%);
 
   --surface-popover: rgba(26, 26, 28, 0.94);
+  --surface-vibrancy: rgb(16 16 18 / 72%);
+  --surface-vibrancy-rail: rgb(12 12 14 / 66%);
+  --surface-vibrancy-titlebar: rgb(18 18 20 / 78%);
   --shadow-popover: 0 12px 30px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --shadow-sheet: 0 20px 44px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.07);
   --shadow-composer: 0 8px 24px rgba(0, 0, 0, 0.40), 0 0 0 1px rgba(255, 255, 255, 0.08);
