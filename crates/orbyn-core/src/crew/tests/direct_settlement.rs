@@ -50,6 +50,7 @@ fn save_profile(w: &World, project: &str, max_parallel_bots: u32) {
         detected_stack: Vec::new(),
         roster: vec![builder()],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     w.core
         .store

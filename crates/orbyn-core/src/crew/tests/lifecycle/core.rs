@@ -804,7 +804,7 @@ async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier
             max_depth: 1,
             checks: Vec::new(),
             detected_stack: Vec::new(),
-            updated_at: None,
+            ..ProjectCrewProfile::unconfigured(project_id)
         }
     }
 

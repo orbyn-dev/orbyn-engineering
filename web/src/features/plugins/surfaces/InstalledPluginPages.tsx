@@ -130,9 +130,7 @@ export function McpPluginsPage() {
   }, [enginesState.data, enginesState.loading, enginesState.error, refreshEngines]);
 
   const installedEngines = (enginesState.data ?? []).filter(
-    (engine) =>
-      engine.installed &&
-      ["claude", "codex", "opencode", "antigravity"].includes(engine.instance_of ?? engine.id),
+    (engine) => engine.installed && ["claude", "codex"].includes(engine.instance_of ?? engine.id),
   );
 
   return (
@@ -154,7 +152,7 @@ export function McpPluginsPage() {
         ) : !overviewLoaded && storeError ? null : mcpPlugins.length === 0 ? (
           <div className="plugins-empty">
             <strong>No MCP servers found</strong>
-            <span>Configure an MCP server in Claude Code, Codex, OpenCode, or Antigravity to manage it here.</span>
+            <span>Configure an MCP server in Claude Code or Codex to manage it here.</span>
           </div>
         ) : (
           mcpPlugins.map((plugin) => <InstalledPluginRow key={plugin.id} plugin={plugin} />)

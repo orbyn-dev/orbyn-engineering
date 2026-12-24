@@ -531,6 +531,7 @@ async fn start_repo_thread_honors_explicit_effort_options_and_engine_override_ag
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     core.store
         .save_project_crew_profile(&profile, "test")

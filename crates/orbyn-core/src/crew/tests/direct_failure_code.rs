@@ -54,6 +54,7 @@ fn save_profile(w: &World, project: &str, enabled: bool) {
         detected_stack: Vec::new(),
         roster: vec![builder(enabled)],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     w.core
         .store

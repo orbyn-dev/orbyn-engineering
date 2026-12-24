@@ -21,6 +21,7 @@ export {
   type ProjectSetupStatus,
 } from "./home/crewProfileStore";
 export { toWireProvider } from "./home/crewProfileCodec";
+export { DEFAULT_CHIEF_WAKE_CEILING, effectiveChiefWakeCeiling } from "./home/execution/crewExecutionPolicy";
 export {
   getProjectCrewProfile,
   getThreadBots,

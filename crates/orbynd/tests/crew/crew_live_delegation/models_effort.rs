@@ -368,6 +368,7 @@ async fn legacy_saved_profile_with_unrecognized_display_label_becomes_stale_and_
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     {
         let store = Store::open(&data.join("orbyn.sqlite3"), "legacy-fixture").unwrap();

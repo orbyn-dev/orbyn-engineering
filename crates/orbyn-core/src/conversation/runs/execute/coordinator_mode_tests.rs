@@ -174,6 +174,7 @@ async fn coordinator_driver_mode_caps_codex_and_fx_only_in_ready_team_mode_with_
             ..Default::default()
         }],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     core.store
         .save_project_crew_profile(&profile, "test")

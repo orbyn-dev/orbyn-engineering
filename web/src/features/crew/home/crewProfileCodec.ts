@@ -8,12 +8,10 @@ import type { CrewGlobalSettings } from "../../../generated/CrewGlobalSettings";
 import type { ProjectCrewProfile as WireProjectCrewProfile } from "../../../generated/ProjectCrewProfile";
 import { defaultModel, effortOption } from "../../../product/state/modelStore";
 import { DEFAULT_BOT_FACE_STYLE, isBotFaceStyle } from "../bot-faces";
-import { syncBotSunglasses } from "../bot-faces/BotFace";
 import {
   BOT_ROLE_RESPONSIBILITY,
   isWriterBotRole,
   nextUniqueRoleName,
-  toCanonicalBotRole,
   type CustomBotRole,
   type HomeBotRole as BotRole,
 } from "./botRole";
@@ -225,7 +223,11 @@ export function toWireBot(role: CrewRoleConfig): CrewBotConfig {
   };
 }
 
-const syncShades = (roles: readonly CrewRoleConfig[]) => syncBotSunglasses(Object.fromEntries(roles.flatMap((r) => [[r.id, r.sunglasses === true], [toCanonicalBotRole(r.role), r.sunglasses === true]])));
+export const isLegacyDefaultBabyBoss = (defaultFaceStyle: BotFaceStyle, roles: readonly CrewRoleConfig[]) =>
+  defaultFaceStyle === "baby_boss" && roles.every((r) => r.faceStyle === "baby_boss" && !r.savedFace && r.sunglasses === undefined);
+
+const toWireBotSunglasses = (roles: readonly CrewRoleConfig[]): Record<string, boolean> =>
+  Object.fromEntries(roles.filter((r) => typeof r.sunglasses === "boolean").map((r) => [r.id, r.sunglasses!]));
 
 function fromWireBot(
   bot: CrewBotConfig,
@@ -254,8 +256,7 @@ function fromWireBot(
 }
 
 export function toWireGlobalSettings(global: CrewGlobalDefaults): CrewGlobalSettings {
-  syncShades(global.roles);
-  const bot_sunglasses = Object.fromEntries(global.roles.filter((r) => typeof r.sunglasses === "boolean").map((r) => [r.id, r.sunglasses!]));
+  const bot_sunglasses = toWireBotSunglasses(global.roles);
   return {
     default_thread_mode: global.defaultThreadMode,
     auto_setup_new_projects: global.autoSetupProjects,
@@ -281,9 +282,8 @@ export function fromWireGlobalSettings(
     wire.default_roster.length > 0
       ? wire.default_roster.map((bot) => fromWireBot(bot, existingById.get(bot.id), defaultFaceStyle, wire.bot_sunglasses?.[bot.id]))
       : current.roles.map((r) => ({ ...r }));
-  const legacy = defaultFaceStyle === "baby_boss" && roles.every((r) => r.faceStyle === "baby_boss" && !r.savedFace && r.sunglasses === undefined);
+  const legacy = isLegacyDefaultBabyBoss(defaultFaceStyle, roles);
   const nextRoles = legacy ? roles.map((r) => ({ ...r, faceStyle: DEFAULT_BOT_FACE_STYLE })) : roles;
-  syncShades(nextRoles);
   return {
     defaultThreadMode: wire.default_thread_mode,
     autoSetupProjects: wire.auto_setup_new_projects,
@@ -303,6 +303,7 @@ export function toWireProjectProfile(
   const policy = isSupportedExecutionPolicy(profile.executionPolicy)
     ? continuousExecutionPolicy()
     : null;
+  const bot_sunglasses = toWireBotSunglasses(profile.roles);
   return {
     project_id: profile.projectId,
     state: profile.status,
@@ -319,6 +320,7 @@ export function toWireProjectProfile(
     checks: [...profile.checks],
     detected_stack: [...(profile.detectedStack ?? [])],
     updated_at: null,
+    ...(Object.keys(bot_sunglasses).length > 0 ? { bot_sunglasses } : {}),
   };
 }
 
@@ -531,6 +533,7 @@ function wireMatchesDefaults(
       && bot.face_shape === ref.face_shape
       && bot.face_color === ref.face_color
       && (bot.face_style ?? DEFAULT_BOT_FACE_STYLE) === (ref.face_style ?? DEFAULT_BOT_FACE_STYLE)
+      && (wire.bot_sunglasses?.[bot.id] === true) === (roles[idx]?.sunglasses === true)
     );
   });
 }
@@ -544,7 +547,7 @@ export function fromWireProjectProfile(
   const existingById = new Map((existing?.roles ?? global.roles).map((r) => [r.id, r]));
   const roles =
     wire.roster.length > 0
-      ? wire.roster.map((bot) => fromWireBot(bot, existingById.get(bot.id), global.defaultFaceStyle))
+      ? wire.roster.map((bot) => fromWireBot(bot, existingById.get(bot.id), global.defaultFaceStyle, wire.bot_sunglasses?.[bot.id]))
       : global.roles.map((r) => ({ ...r }));
   const matchesGlobal = wireMatchesDefaults(
     wire,

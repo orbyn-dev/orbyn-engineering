@@ -15,6 +15,7 @@ import {
   defaultEffortForModel,
   isAuthoritativeEngineModels,
   isDefaultCrewModel,
+  isLegacyDefaultBabyBoss,
   toWireProvider,
 } from "./crewProfileCodec";
 import { DEFAULT_CHIEF_WAKE_CEILING, continuousExecutionPolicy } from "./execution/crewExecutionPolicy";
@@ -317,7 +318,7 @@ export function resolveConfiguredBotAvatar(
 
   const rawFaceStyle: BotFaceStyle = override?.face_style ?? entry?.faceStyle ?? global.defaultFaceStyle;
   const sunglasses = override?.sunglasses ?? entry?.sunglasses ?? false;
-  const faceStyle: BotFaceStyle = rawFaceStyle === "baby_boss" && override?.face_style == null && entry?.sunglasses === undefined && !entry?.savedFace && global.defaultFaceStyle === "baby_boss" ? DEFAULT_BOT_FACE_STYLE : rawFaceStyle;
+  const faceStyle: BotFaceStyle = override?.face_style == null && isLegacyDefaultBabyBoss(global.defaultFaceStyle, roles) ? DEFAULT_BOT_FACE_STYLE : rawFaceStyle;
   const wireColor = override?.face_color?.trim() || undefined;
   const rawShape = override?.face_shape ?? entry?.savedFace?.face_shape ?? undefined;
   const rawColor = wireColor ?? entry?.savedFace?.face_color ?? undefined;

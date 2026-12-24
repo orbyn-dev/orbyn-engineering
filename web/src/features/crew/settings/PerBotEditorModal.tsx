@@ -41,7 +41,8 @@ export function PerBotEditorModal({ role, providerChoices, byEngine, liveModelsF
   const [dirtyRole, setDirtyRole] = useState(false);
   const [draftEffortId, setDraftEffortId] = useState<string | null | undefined>(() => (selectionEfforts && role.id in selectionEfforts ? selectionEfforts[role.id] : undefined));
   const [dirtyEffort, setDirtyEffort] = useState(false);
-  const [voiceName, setVoiceName] = useState(initialLive.voiceId ?? existing.voiceName), [voiceSpeed, setVoiceSpeed] = useState(initialLive.speed ?? existing.voiceSpeed), [voiceLanguage, setVoiceLanguage] = useState(initialLive.language ?? existing.voiceLanguage);
+  const initVoice = initialLive.voiceId ?? existing.voiceName, initSpeed = initialLive.speed ?? existing.voiceSpeed, initLang = initialLive.language ?? existing.voiceLanguage;
+  const [voiceName, setVoiceName] = useState(initVoice), [voiceSpeed, setVoiceSpeed] = useState(initSpeed), [voiceLanguage, setVoiceLanguage] = useState(initLang);
   const voiceCatalogRes = useAsync("per-bot-voice-catalog", (signal) => (typeof api.voiceCatalog === "function" ? api.voiceCatalog(signal) : Promise.resolve({ voices: [] })), { keep: true });
   const voiceOptions = useMemo(() => {
     const live = voiceCatalogRes.data?.voices;
@@ -59,8 +60,11 @@ export function PerBotEditorModal({ role, providerChoices, byEngine, liveModelsF
   const saveAndClose = () => {
     if (dirtyRole) onUpdateRole(role.id, { provider: draftRole.provider, model: draftRole.model, effort: draftRole.effort, faceStyle: draftRole.faceStyle, savedFace: draftRole.savedFace, sunglasses: draftRole.sunglasses });
     if (dirtyEffort && onEffortChange) onEffortChange(role.id, draftEffortId ?? null);
-    if (isChief) publishLiveVoicePrefs({ voiceId: voiceName, speed: voiceSpeed, language: voiceLanguage });
-    setPrefs({ botCustomizations: { ...savedMap, [role.id]: { ...existing, voiceName, voiceSpeed, voiceLanguage } } });
+    const voiceChanged = voiceName !== initVoice || voiceSpeed !== initSpeed || voiceLanguage !== initLang;
+    if (voiceChanged) {
+      if (isChief) publishLiveVoicePrefs({ voiceId: voiceName, speed: voiceSpeed, language: voiceLanguage });
+      setPrefs({ botCustomizations: { ...savedMap, [role.id]: { ...existing, voiceName, voiceSpeed, voiceLanguage } } });
+    }
     onClose();
   };
 
@@ -96,7 +100,7 @@ export function PerBotEditorModal({ role, providerChoices, byEngine, liveModelsF
           </div>
         </section>
         <section className="per-bot-section" aria-label="Permissions and routines">
-          <div className="per-bot-section-head"><span>Workspace access &amp; routines</span><NativeButton size="sm" variant="secondary" onClick={() => { saveAndClose(); navigate({ name: "settings", section: "safety" }); }}>Permissions &amp; Safety</NativeButton><NativeButton size="sm" variant="secondary" onClick={() => { saveAndClose(); navigate({ name: "tasks" }); }}>Create a routine</NativeButton></div>
+          <div className="per-bot-section-head"><span>Workspace access &amp; routines</span><NativeButton size="sm" variant="secondary" onClick={() => { onClose(); navigate({ name: "settings", section: "safety" }); }}>Permissions &amp; Safety</NativeButton><NativeButton size="sm" variant="secondary" onClick={() => { onClose(); navigate({ name: "tasks" }); }}>Create a routine</NativeButton></div>
         </section>
       </div>
     </Dialog>

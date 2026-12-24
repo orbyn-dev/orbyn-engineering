@@ -85,6 +85,7 @@ async fn channel_bot_autopilot_approves_in_lease_writes_and_checks_and_denies_ou
             skill_profile: None,
         }],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     core.store
         .save_project_crew_profile(&profile, "test")

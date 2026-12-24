@@ -62,6 +62,7 @@ fn save_profile(w: &World) {
             bot("reviewer", "Reviewer", CrewBotRole::Reviewer, "codex"),
         ],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     ProjectCrewStore::new(w.core.store.clone())
         .save_profile(&project, profile, None, "test")

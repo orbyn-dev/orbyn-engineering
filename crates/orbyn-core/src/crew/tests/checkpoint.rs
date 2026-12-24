@@ -69,6 +69,7 @@ fn save_profile(w: &World, project_id: &str) {
                     bot("tester", "Tester", CrewBotRole::Tester, "codex"),
                 ],
                 updated_at: None,
+                bot_sunglasses: Default::default(),
             },
             "test",
         )

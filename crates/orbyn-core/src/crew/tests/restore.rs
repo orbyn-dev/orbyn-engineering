@@ -34,6 +34,7 @@ fn save_profile(w: &World, project_id: &str) {
                 detected_stack: Vec::new(),
                 roster: Vec::new(),
                 updated_at: None,
+                bot_sunglasses: Default::default(),
             },
             "test",
         )

@@ -97,6 +97,7 @@ async fn channel_bot_autopilot_enforces_sensitive_whole_worktree_readonly_roles_
             },
         ],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     core.store
         .save_project_crew_profile(&profile, "test")

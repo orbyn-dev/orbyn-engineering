@@ -126,6 +126,7 @@ async fn team_mode_chief_of_staff_denies_internal_subagent_tools_even_in_full_ac
             },
         ],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     core.store
         .save_project_crew_profile(&profile, "test")

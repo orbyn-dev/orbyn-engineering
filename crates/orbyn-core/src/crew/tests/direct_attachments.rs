@@ -48,6 +48,7 @@ fn save_roster(w: &World, project_id: &str) {
             bot("reviewer", "alpha", CrewBotRole::Reviewer),
         ],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     w.core
         .store

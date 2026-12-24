@@ -6,9 +6,9 @@ import { defaultPrefs, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { resetComputerControlStore } from "../../computer";
-import { BotFace, resolveConfiguredBotAvatar } from "../../crew";
-import { fromWireGlobalSettings, toWireGlobalSettings } from "../../crew/home/crewProfileCodec";
-import { DEFAULT_CREW_GLOBAL } from "../../crew/home/crewProfileModel";
+import { BotFace, resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
+import { fromWireGlobalSettings, fromWireProjectProfile, toWireGlobalSettings, toWireProjectProfile } from "../../crew/home/crewProfileCodec";
+import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL } from "../../crew/home/crewProfileModel";
 import { sanitizeGlobal } from "../../crew/home/crewProfileSanitize";
 import { PerBotEditorModal } from "../../crew/settings/PerBotEditorModal";
 import { PointAndChatTip } from "../../onboarding/pointAndChat/PointAndChatTip";
@@ -58,33 +58,50 @@ describe("Phase 3B (#4638) 7-Tab Settings consolidation & legacy redirects", () 
     expect(canonicalSettingsSection("constructor" as never)).toBe("constructor");
   });
 
-  it("omits dead General controls, removes fake MCP modal, and inspects all 4 MCP providers", async () => {
+  it("omits dead General controls, removes fake MCP modal, and only inspects supported MCP providers", async () => {
     const gen = render(<SettingsPage section="general" onClose={() => undefined} />); await screen.findByRole("heading", { level: 2, name: "Notifications" });
     expect(screen.queryByRole("button", { name: "Language" })).toBeNull(); expect(screen.queryByRole("switch", { name: "Launch at login" })).toBeNull(); expect(searchSettings("Launch at login", true)).toEqual([]); gen.unmount();
     const prov = render(<SettingsPage section="providers" onClose={() => undefined} />); expect(await screen.findByRole("link", { name: "Inspect MCP & tools" })).toHaveAttribute("href", "#/plugins/mcp"); expect(screen.queryByRole("button", { name: "Add MCP Server" })).toBeNull(); prov.unmount();
     useWorkspace.setState({ engines: { data: [{ id: "claude", name: "Claude Code", installed: true }, { id: "codex", name: "Codex", installed: true }, { id: "opencode", name: "OpenCode", installed: true }, { id: "antigravity", name: "Antigravity", installed: true }] as never, error: null, loading: false } });
-    render(<PluginsPage plugin="mcp" />); for (const l of ["Claude Code", "Codex", "OpenCode", "Antigravity"]) expect(await screen.findByText(`${l} tools & MCP inspection`)).toBeVisible();
+    render(<PluginsPage plugin="mcp" />);
+    for (const l of ["Claude Code", "Codex"]) expect(await screen.findByText(`${l} tools & MCP inspection`)).toBeVisible();
+    for (const l of ["OpenCode", "Antigravity"]) expect(screen.queryByText(`${l} tools & MCP inspection`)).toBeNull();
   });
 
-  it("buffers Per-Bot Editor on Cancel, persists Shades + Chief voice on Save, and migrates legacy baby_boss", async () => {
+  it("buffers Per-Bot Editor on Cancel/nav, preserves untouched Chief voice, persists global+project Shades, and migrates legacy baby_boss", async () => {
     const user = userEvent.setup(), onUpdateRole = vi.fn(), onEffortChange = vi.fn(), onClose = vi.fn();
     const role = { id: "chief", role: "chief" as const, name: "Chief of Staff", provider: "codex", model: "gpt-5", effort: "Medium" as const, enabled: true, faceStyle: "mochi" as const, responsibility: "", isolatedWorktree: false };
     const open = () => render(<PerBotEditorModal role={role} providerChoices={["codex", "claude"]} byEngine={{}} liveModelsFor={() => undefined} onUpdateRole={onUpdateRole} onEffortChange={onEffortChange} onClose={onClose} />);
     const c = open(), m = await screen.findByRole("dialog", { name: /Per-Bot Editor · Chief of Staff/ });
     expect(within(m).queryByRole("textbox", { name: /System instructions/ })).toBeNull(); expect(within(m).queryByRole("button", { name: /Permissions for/ })).toBeNull();
-    await user.click(within(m).getByRole("button", { name: "Toggle Wayfarer sunglasses for Chief of Staff" })); await user.click(within(m).getByRole("button", { name: "Cancel" }));
-    expect(onClose).toHaveBeenCalledTimes(1); expect(onUpdateRole).not.toHaveBeenCalled(); expect(onEffortChange).not.toHaveBeenCalled(); c.unmount();
+    await user.click(within(m).getByRole("button", { name: "Toggle Wayfarer sunglasses for Chief of Staff" })); await user.click(within(m).getByRole("button", { name: "Create a routine" }));
+    expect(onClose).toHaveBeenCalledTimes(1); expect(onUpdateRole).not.toHaveBeenCalled(); c.unmount();
+    // Shades-only edit does not overwrite untouched Chief live voice preferences.
+    useLiveVoiceCallStore.setState({ voiceId: "ember", speed: 1.25, language: "ja" });
+    const sh = open(), shd = await screen.findByRole("dialog", { name: /Per-Bot Editor · Chief of Staff/ });
+    await user.click(within(shd).getByRole("button", { name: "Toggle Wayfarer sunglasses for Chief of Staff" })); await user.click(within(shd).getByRole("button", { name: "Save bot" }));
+    expect(onUpdateRole).toHaveBeenCalledWith("chief", expect.objectContaining({ sunglasses: true })); expect(useLiveVoiceCallStore.getState()).toMatchObject({ voiceId: "ember", speed: 1.25, language: "ja" }); sh.unmount();
+    // Explicit Chief voice edit syncs live into useLiveVoiceCallStore.
     const s = open(), d = await screen.findByRole("dialog", { name: /Per-Bot Editor · Chief of Staff/ });
-    await user.click(within(d).getByRole("button", { name: "Toggle Wayfarer sunglasses for Chief of Staff" }));
     await user.click(within(d).getByRole("button", { name: "Voice for Chief of Staff" })); await user.click(screen.getByRole("option", { name: /Cove/ }));
     await user.click(within(d).getByRole("button", { name: "Voice language for Chief of Staff" })); await user.click(screen.getByRole("option", { name: "Vietnamese" }));
-    expect(within(d).getByRole("button", { name: "Create a routine" })).toBeVisible(); await user.click(within(d).getByRole("button", { name: "Save bot" }));
-    expect(onUpdateRole).toHaveBeenCalledWith("chief", expect.objectContaining({ sunglasses: true })); expect(useLiveVoiceCallStore.getState()).toMatchObject({ voiceId: "cove", language: "vi" }); s.unmount();
+    await user.click(within(d).getByRole("button", { name: "Save bot" }));
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({ voiceId: "cove", language: "vi" }); s.unmount();
+    // Global & project-scoped wire round-trips preserve bot_sunglasses without side-effects in pure codecs.
     const dec = fromWireGlobalSettings(toWireGlobalSettings({ ...DEFAULT_CREW_GLOBAL, roles: DEFAULT_CREW_GLOBAL.roles.map((r) => (r.id === "chief" ? { ...r, sunglasses: true } : r)) }), DEFAULT_CREW_GLOBAL);
     expect(dec.roles.find((r) => r.id === "chief")?.sunglasses).toBe(true); expect(resolveConfiguredBotAvatar(dec, undefined, "chief_of_staff")).toMatchObject({ faceStyle: "mochi", sunglasses: true });
+    const baseProj = buildDefaultProjectProfile("p-shades", DEFAULT_CREW_GLOBAL, "ready");
+    const projWithShades = { ...baseProj, useGlobalDefaults: false, roles: baseProj.roles.map((r) => (r.id === "build" ? { ...r, sunglasses: true } : r)) };
+    const projWire = toWireProjectProfile(projWithShades, DEFAULT_CREW_GLOBAL);
+    expect(projWire.bot_sunglasses).toEqual({ build: true });
+    const projDecoded = fromWireProjectProfile(projWire, DEFAULT_CREW_GLOBAL, undefined, false);
+    expect(projDecoded.useGlobalDefaults).toBe(false); expect(projDecoded.roles.find((r) => r.id === "build")?.sunglasses).toBe(true);
+    // Store mutation syncs Shades live to BotFace and preserves earlier canonical role when adding a second bot.
+    useCrewProfiles.getState().setGlobal({ ...DEFAULT_CREW_GLOBAL, roles: DEFAULT_CREW_GLOBAL.roles.map((r) => (r.id === "chief" ? { ...r, sunglasses: true } : r)) });
     const f1 = render(<BotFace role="chief_of_staff" />); expect(f1.container.querySelector('.bf-eyes.bb-shades[data-eye-style="shades"]')).not.toBeNull(); f1.unmount();
     const leg = sanitizeGlobal({ defaultFaceStyle: "baby_boss", roles: DEFAULT_CREW_GLOBAL.roles.map((r) => ({ ...r, faceStyle: "baby_boss" })) }, DEFAULT_CREW_GLOBAL, () => "default");
     expect(leg.defaultFaceStyle).toBe("mochi"); expect(resolveConfiguredBotAvatar(leg, undefined, "chief_of_staff")).toMatchObject({ faceStyle: "mochi", sunglasses: false });
+    useCrewProfiles.getState().setGlobal(leg);
     const f2 = render(<BotFace role="chief_of_staff" />); expect(f2.container.querySelector('.bf-eyes[data-eye-style="open"]')).not.toBeNull(); f2.unmount();
   });
 
@@ -114,6 +131,25 @@ describe("Phase 3B (#4638) 7-Tab Settings consolidation & legacy redirects", () 
     await user.click(screen.getByRole("button", { name: "Remove protected app 1Password" }));
     expect(useUi.getState().snapshotExcludedApps).toEqual([]);
     safety.unmount();
+
+    // Checkout-scoped Permissions & Safety surfaces Crew load errors with Retry and preserves unconfigured status.
+    window.location.hash = "#/settings/safety?project=mock%3Ap-app&checkout=p-app";
+    const errSpy = vi.spyOn(useCrewProfiles.getState(), "hydrateGlobal").mockRejectedValueOnce(new Error("Crew offline"));
+    const safetyErr = render(<SettingsPage section="safety" onClose={() => undefined} />);
+    expect(await screen.findByText("Load failed")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+    errSpy.mockRestore(); safetyErr.unmount();
+    useCrewProfiles.setState((st) => ({ ...st, projects: { ...st.projects, "p-app": buildDefaultProjectProfile("p-app", DEFAULT_CREW_GLOBAL, "unconfigured") } }));
+    const hG = vi.spyOn(useCrewProfiles.getState(), "hydrateGlobal").mockResolvedValue(undefined);
+    const hP = vi.spyOn(useCrewProfiles.getState(), "hydrateProject").mockResolvedValue(useCrewProfiles.getState().projects["p-app"]!);
+    const saveSpy = vi.spyOn(useCrewProfiles.getState(), "saveProjectProfile").mockImplementation(() => undefined);
+    const safetyProj = render(<SettingsPage section="safety" onClose={() => undefined} />);
+    const wakeInput = await screen.findByRole("spinbutton", { name: "Chief wake ceiling" });
+    await waitFor(() => expect(wakeInput).toBeEnabled());
+    await user.clear(wakeInput); await user.type(wakeInput, "35");
+    expect(saveSpy).toHaveBeenCalledWith("p-app", expect.objectContaining({ status: "unconfigured", chiefWakeCeiling: 35, useGlobalDefaults: false }));
+    hG.mockRestore(); hP.mockRestore(); saveSpy.mockRestore(); safetyProj.unmount();
+    window.location.hash = "";
 
     for (const [id, h] of [["labs", "Labs"], ["sem", "Semantic Code (sem)"], ["code_mode", "Code Mode (PTC)"], ["devices", "Devices & Simulators"]] as const) { const p = render(<PluginsPage plugin={id} />); expect(await screen.findByRole("heading", { name: h })).toBeVisible(); expect(screen.queryByRole("switch", { name: `Enable ${h}` })).toBeNull(); p.unmount(); }
 

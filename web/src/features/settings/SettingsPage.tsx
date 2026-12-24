@@ -31,7 +31,7 @@ export const labels: Record<SettingsSection, string> = {
 
 const groupOf = new Map(groups.flatMap(({ label, sections }) => sections.map((section) => [section, label] as const)));
 const aliases: Partial<Record<SettingsSection, readonly string[]>> = {
-  general: ["appearance", "theme", "chat", "threads", "notifications", "language", "startup"],
+  general: ["appearance", "theme", "chat", "threads", "notifications"],
   crew: ["crew", "bot", "bots", "agent", "agents", "team"],
   providers: ["providers", "models", "engines", "ai", "mcp", "pr", "prs", "git", "diff", "diffs", "worktree", "worktrees", "source control"],
   safety: ["permissions", "safety", "guardrails", "computer use", "tcc", "blocklist"],

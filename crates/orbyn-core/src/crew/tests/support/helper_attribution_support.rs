@@ -221,6 +221,7 @@ pub(super) fn save_team_profile(core: &Core, project_id: &str, roster: Vec<CrewB
                 detected_stack: Vec::new(),
                 roster,
                 updated_at: None,
+                bot_sunglasses: Default::default(),
             },
             "test",
         )

@@ -338,6 +338,7 @@ fn save_profile_with_models_refuses_ready_with_unrecognized_model_and_normalizes
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
 
     let err = crew_store

@@ -37,6 +37,7 @@ fn save_profile(w: &World, project_id: &str) {
                 // state, not a redistribution suggestion for other unclaimed steps.
                 roster: Vec::new(),
                 updated_at: None,
+                bot_sunglasses: Default::default(),
             },
             "test",
         )

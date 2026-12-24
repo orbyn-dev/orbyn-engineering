@@ -49,6 +49,7 @@ fn save_profile(w: &World, project: &str, bot: CrewBotConfig) {
         detected_stack: Vec::new(),
         roster: vec![bot],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     w.core
         .store

@@ -1,7 +1,6 @@
 import { DEFAULT_BOT_FACE_STYLE, isBotFaceShape, isBotFaceStyle } from "../bot-faces";
-import { syncBotSunglasses } from "../bot-faces/BotFace";
-import { isWriterBotRole, toCanonicalBotRole, type HomeBotRole as BotRole } from "./botRole";
-import { effortFromModelOptionId } from "./crewProfileCodec";
+import { isWriterBotRole, type HomeBotRole as BotRole } from "./botRole";
+import { effortFromModelOptionId, isLegacyDefaultBabyBoss } from "./crewProfileCodec";
 import { sanitizeChiefWakeCeiling, sanitizeExecutionPolicy } from "./execution/crewExecutionPolicy";
 import type {
   BotAnimMode,
@@ -105,9 +104,8 @@ export function sanitizeGlobal(
     ? raw.defaultFaceStyle
     : fallback.defaultFaceStyle;
   const parsedRoles = sanitizeRoles(raw.roles, fallback.roles, defaultModelFor, parsedDefaultFaceStyle);
-  const legacy = parsedDefaultFaceStyle === "baby_boss" && parsedRoles.every((r) => r.faceStyle === "baby_boss" && !r.savedFace && r.sunglasses === undefined);
+  const legacy = isLegacyDefaultBabyBoss(parsedDefaultFaceStyle, parsedRoles);
   const roles = legacy ? parsedRoles.map((r) => ({ ...r, faceStyle: DEFAULT_BOT_FACE_STYLE })) : parsedRoles;
-  syncBotSunglasses(Object.fromEntries(roles.flatMap((r) => [[r.id, r.sunglasses === true], [toCanonicalBotRole(r.role), r.sunglasses === true]])));
   return {
     defaultThreadMode:
       typeof raw.defaultThreadMode === "string" && VALID_THREAD_MODES.has(raw.defaultThreadMode as CrewThreadMode)
