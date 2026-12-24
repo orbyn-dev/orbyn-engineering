@@ -46,6 +46,7 @@ export function TerminalDrawerBody({
   threadId,
   maximized = false,
   embedded = false,
+  inPanelHost = false,
   paneHeight,
   selection,
   onToggleMaximize = () => undefined,
@@ -54,6 +55,8 @@ export function TerminalDrawerBody({
   threadId: string;
   maximized?: boolean;
   embedded?: boolean;
+  /** True when mounted inside PanelHost, whose tab strip already owns the Terminal label and close action. */
+  inPanelHost?: boolean;
   paneHeight?: number;
   /** The side panel keeps the group when the person checks another tool. */
   selection?: RefObject<{ threadId: string; group: string } | null>;
@@ -384,6 +387,7 @@ export function TerminalDrawerBody({
         role={hideSingleMainTab ? "toolbar" : "tablist"}
         aria-label={hideSingleMainTab ? "Terminal actions" : "Terminals"}
         data-single={hideSingleMainTab ? "true" : undefined}
+        data-panel-host={inPanelHost ? "true" : undefined}
       >
         <TerminalTabTrack
           groups={tabs}
@@ -397,7 +401,7 @@ export function TerminalDrawerBody({
           onTabMenu={onTabMenu}
           onTabKey={onTabKey}
         />
-        {hideSingleMainTab ? <span className="term-head-label">Terminal</span> : null}
+        {hideSingleMainTab && !inPanelHost ? <span className="term-head-label">Terminal</span> : null}
         <IconButton className="padd" label="New terminal" onClick={() => void open({})}><Plus size={14} aria-hidden /></IconButton>
         <span className="terminal-tabs-gap" />
         <span ref={setStatusSlot} className="term-head-status" />
@@ -442,7 +446,7 @@ export function TerminalDrawerBody({
             <IconButton label={maximized ? "Restore" : "Maximise terminal"} onClick={onToggleMaximize}>{maximized ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}</IconButton>
           </>
         )}
-        <IconButton label="Collapse terminal" onClick={onClose}><ChevronDown size={14} aria-hidden /></IconButton>
+        {inPanelHost ? null : <IconButton label="Collapse terminal" onClick={onClose}><ChevronDown size={14} aria-hidden /></IconButton>}
       </div>
       <SilenceStrip threadId={threadId} terminalIds={shown?.map((terminal) => terminal.id) ?? []} />
       {searching && !empty ? <TerminalSearch keyOf={searchKey} focusSignal={searchFocus} onClose={() => setSearching(false)} /> : null}

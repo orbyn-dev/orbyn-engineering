@@ -14,6 +14,7 @@ import { handleSecurityReviewRoute } from "./security/reviews.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
 import { capabilityMatrix, readinessFor } from "./readiness.ts";
+import { threadBranches } from "./workspaceHelpers.ts";
 
 
 // Round-23 model favourites: service-owned preference keyed by connection id (base engine or account instance).
@@ -318,7 +319,7 @@ export function handleWorkspaceRoutes(
         if (seg[2]) {
           if (seg[3] === "terminals") return { status: 200, body: [] };
           if (seg[3] === "tools") return { status: 200, body: fixtures.engineTools(ctx.threads.find((t) => t.id === seg[2])?.engine ?? "claude") };
-          if (seg[3] === "branches") return { status: 200, body: [{ name: "main", current: true, remote: false }] };
+          if (seg[3] === "branches") return { status: 200, body: threadBranches(ctx, seg[2]) };
           if (seg[3] === "scripts") return { status: 200, body: { path: null, file: null, problem: null, scripts: [] } satisfies ProjectFileView };
           if (seg[3] === "mentions") {
             const needle = (query.get("q") ?? "").toLowerCase();

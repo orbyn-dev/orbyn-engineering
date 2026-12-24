@@ -823,8 +823,8 @@ describe("connection states in the panel", () => {
     }
     useUi.setState({ panelTab: "browser" });
     panel();
-    // The real BrowserPanel is still drawn: its tab strip and start view, not the waiting line.
-    expect(screen.getByRole("tablist", { name: "Browser tabs" })).toBeInTheDocument();
+    // The real BrowserPanel is still drawn: its URL bar and start view, not the waiting line.
+    expect(screen.getByRole("combobox", { name: "Search or enter URL" })).toBeInTheDocument();
     expect(screen.getByText("No preview yet")).toBeInTheDocument();
     expect(screen.queryByText("Waiting for the Orbyn service")).not.toBeInTheDocument();
   });

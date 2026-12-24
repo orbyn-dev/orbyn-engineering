@@ -52,6 +52,12 @@ const INLINE_TARGETS = [
   { path: "features/plugins/ui/plugins.css", selector: ".plugin-alias-banner a", inline: true, what: "the legacy settings alias banner link" },
   { path: "styles/thread-overlays.css", selector: ".diff-count", inline: true, what: "the changed-files toggle in the transcript" },
   { path: "features/workspace/sidebar/styles/sidebar-layout.css", selector: ".row-action", inline: true, what: "the sidebar thread row Snooze and Settle hover actions" },
+  { path: "styles/tools.css", selector: ".tg-toggle", inline: true, what: "the Tools panel group disclosure buttons" },
+  { path: "styles/tools.css", selector: ".tg-open-skills", inline: true, what: "the Tools panel Open Skills link" },
+  { path: "styles/tools.css", selector: ".tg-link", inline: true, what: "the Tools panel inline status links" },
+  { path: "styles/tools.css", selector: ".tg-footlink", inline: true, what: "the Tools panel footer settings link" },
+  { path: "features/panels/diff/styles/changes-actions.css", selector: ".linkish", inline: true, what: "the Changes diff inline scope link" },
+  { path: "features/panels/diff/styles/changes-diff.css", selector: ".gut", inline: true, what: "the Changes diff line gutter button" },
 ] as const;
 
 describe("the inline controls' target size", () => {
@@ -94,6 +100,7 @@ describe("standalone controls' 24px hit target minimum", () => {
       ["features/pulls/pulls.css", /\.pull-av \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
       ["features/pulls/pullsToolbar.css", /\.pulls-x \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
       ["features/pulls/pullsToolbar.css", /\.pulls-clear \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
+      ["styles/panelStrip.css", /\.ctx-tab-close \{[^}]*width:\s*24px;[^}]*height:\s*24px;/s],
     ];
     for (const [path, pattern] of checks) expect(read(path), path).toMatch(pattern);
   });

@@ -180,6 +180,7 @@ export function BranchRow({ thread, branch }: { thread: Thread; branch: string }
   // In a multi-repository thread the row names the chosen repository's branch.
   const { selected } = useRepoChoice(thread.id);
   const shown = selected ? plainBranch(selected.branch) : branch;
+  const checkoutPath = thread.worktree?.path || thread.cwd;
   return (
     <>
       <DRow
@@ -187,8 +188,8 @@ export function BranchRow({ thread, branch }: { thread: Thread; branch: string }
         label="Branch"
         ariaLabel={`Branch ${shown}`}
         value={<span className="mono">{shown}</span>}
-        sub={selected ? repoLabel(selected.name) : thread.cwd}
-        title={`${shown} · ${selected ? repoLabel(selected.name) : thread.cwd}`}
+        sub={selected ? repoLabel(selected.name) : checkoutPath}
+        title={`${shown} · ${selected ? repoLabel(selected.name) : checkoutPath}`}
         disabled={thread.active_run !== null}
         onClick={() => setOpen(true)}
       />

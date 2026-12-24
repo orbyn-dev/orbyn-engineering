@@ -159,13 +159,15 @@ function Pair({ pair }: { pair: ComparePair }) {
 }
 
 /** The header: scope and totals on one row, the compared pair beside them when there is room and under them when not. */
-export function ChangesHeader({ source, onSource, total, wide, pair, refreshing, onRefresh }: {
+export function ChangesHeader({ source, onSource, total, wide, pair, modeToggle, refreshing, onRefresh }: {
   source: DiffSource;
   onSource(source: DiffSource): void;
   /** `null` while nothing is known: a placeholder is drawn. `undefined` leaves the total out, as an error does. */
   total: { added: number; removed: number } | { conflicts: number } | null | undefined;
   wide: boolean;
   pair: ComparePair | null;
+  /** Optional Line/Semantic mode toggle merged cleanly into the header without adding a third toolbar row. */
+  modeToggle?: ReactNode;
   refreshing: boolean;
   onRefresh(): void;
 }) {
@@ -185,12 +187,19 @@ export function ChangesHeader({ source, onSource, total, wide, pair, refreshing,
         ) : null}
         {wide ? pairNode : null}
         <span className="x2sp" />
+        {wide ? modeToggle : null}
         <ViewOptions wide={wide} />
         <IconButton label="Refresh" onClick={onRefresh} disabled={refreshing}>
           <RefreshCw size={14} className={refreshing ? "spin" : undefined} aria-hidden />
         </IconButton>
       </div>
-      {!wide && pairNode ? <div className="chrow">{pairNode}</div> : null}
+      {!wide && (pairNode || modeToggle) ? (
+        <div className="chrow">
+          {pairNode}
+          {pairNode && modeToggle ? <span className="x2sp" /> : null}
+          {modeToggle}
+        </div>
+      ) : null}
     </div>
   );
 }

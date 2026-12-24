@@ -27,6 +27,18 @@ export function setup(ctx: MockContext): MockResponse {
 
 export const activeRuns = (ctx: MockContext) => ctx.threads.filter((t) => t.active_run).length;
 
+/** Returns the checkout's branch list, honoring a thread's worktree branch and base when attached. */
+export function threadBranches(ctx: MockContext, threadId: string) {
+  const wt = ctx.threads.find((t) => t.id === threadId)?.worktree;
+  if (wt?.branch && wt.branch !== wt.base) {
+    return [
+      { name: wt.branch, current: true, remote: false },
+      { name: wt.base || "main", current: false, remote: false },
+    ];
+  }
+  return [{ name: wt?.branch || "main", current: true, remote: false }];
+}
+
   /** The server sends the reason; the client only shows it. */
 export const updatesBody = (ctx: MockContext): UpdateStatus => {
     const runs = activeRuns(ctx);

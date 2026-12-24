@@ -49,6 +49,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 24px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -67,6 +68,9 @@
   color: var(--color-muted);
 }
 .tg-open-skills {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   margin-left: auto;
   color: var(--color-textSoft);
   text-decoration: underline;
@@ -151,6 +155,7 @@
 .tg-link {
   display: inline-flex;
   align-items: center;
+  min-height: 24px;
   gap: 4px;
 }
 .tg-row-bad {
@@ -168,6 +173,9 @@
   padding-left: 0;
 }
 .tg-footlink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   align-self: flex-start;
   margin: 8px 8px 0;
   padding: 0;
