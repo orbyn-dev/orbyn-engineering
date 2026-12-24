@@ -166,6 +166,7 @@ impl OrbynHarnessConfig {
             capabilities,
             verification,
             explicit_local_trust: true,
+            extra_headers: std::collections::BTreeMap::new(),
         };
 
         let _ = AdmittedProviderPlan::from_profile(

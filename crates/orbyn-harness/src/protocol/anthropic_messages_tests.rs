@@ -35,6 +35,7 @@ fn anthropic_plan(tools: bool) -> AdmittedProviderPlan {
             VerificationState::TextVerified
         },
         explicit_local_trust: false,
+        extra_headers: std::collections::BTreeMap::new(),
     };
     AdmittedProviderPlan::from_profile(&profile, "claude-sonnet-4-5", 0).expect("valid plan")
 }
@@ -118,6 +119,19 @@ fn request_builder_enforces_protocol_tools_system_cache_control_and_input_schema
         cached["system"][0]["cache_control"],
         json!({"type": "ephemeral"})
     );
+    assert!(body.get("thinking").is_none());
+
+    let thinking_opts = AnthropicRequestOptions {
+        thinking_budget_tokens: Some(4096),
+        ..Default::default()
+    };
+    let thinking =
+        build_anthropic_request(&plan, &turn_input(), &[], &thinking_opts).expect("thinking");
+    assert_eq!(
+        thinking["thinking"],
+        json!({ "type": "enabled", "budget_tokens": 4096 })
+    );
+    assert_eq!(thinking["max_tokens"], 8192);
 }
 
 #[test]

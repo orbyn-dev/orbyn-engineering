@@ -36,6 +36,7 @@ fn chat_plan(tools: bool) -> AdmittedProviderPlan {
             VerificationState::TextVerified
         },
         explicit_local_trust: true,
+        extra_headers: std::collections::BTreeMap::new(),
     };
     AdmittedProviderPlan::from_profile(&profile, "qwen2.5-coder:7b", 0).expect("valid plan")
 }
@@ -123,10 +124,20 @@ fn request_builder_preserves_tool_arguments_and_never_substitutes_model() {
 
     let opts = ChatRequestOptions {
         include_usage: false,
+        reasoning_effort: None,
     };
     let local = build_chat_request_with_options(&plan, &input, &[], &opts).expect("builds");
     assert!(local.get("stream_options").is_none());
     assert!(local.get("tools").is_none());
+    assert!(local.get("reasoning_effort").is_none());
+
+    let effort_opts = ChatRequestOptions {
+        include_usage: true,
+        reasoning_effort: Some("high".into()),
+    };
+    let with_effort =
+        build_chat_request_with_options(&plan, &input, &[], &effort_opts).expect("effort");
+    assert_eq!(with_effort["reasoning_effort"], "high");
 }
 
 #[test]

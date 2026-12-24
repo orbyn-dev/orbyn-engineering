@@ -230,6 +230,7 @@ impl OpenAiChatTransport {
                 ));
             }
         }
+        req = super::apply_safe_extra_headers(req, &self.plan.extra_headers);
 
         self.set_last_usage(None);
         self.remove_reasoning_continuation(&input.run_id);

@@ -17,12 +17,16 @@ pub struct ChatRequestOptions {
     /// Whether to send `stream_options: {"include_usage": true}`.
     /// Defaults to `true`; disable for local servers that reject `stream_options`.
     pub include_usage: bool,
+    /// Optional reasoning effort (`"low"`, `"medium"`, `"high"`, `"xhigh"`).
+    /// Omitted unless explicitly set so non-reasoning models are unaffected.
+    pub reasoning_effort: Option<String>,
 }
 
 impl Default for ChatRequestOptions {
     fn default() -> Self {
         Self {
             include_usage: true,
+            reasoning_effort: None,
         }
     }
 }
@@ -97,6 +101,14 @@ pub fn build_chat_request_with_options(
     body.insert("stream".into(), Value::Bool(true));
     if options.include_usage {
         body.insert("stream_options".into(), json!({"include_usage": true}));
+    }
+    if let Some(effort) = options
+        .reasoning_effort
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        body.insert("reasoning_effort".into(), json!(effort));
     }
 
     if !tools.is_empty() {

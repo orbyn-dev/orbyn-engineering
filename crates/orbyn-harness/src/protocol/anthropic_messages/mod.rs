@@ -81,6 +81,9 @@ pub struct AnthropicRequestOptions {
     pub anthropic_version: String,
     pub enable_cache_control: bool,
     pub signed_continuation: Vec<AnthropicSignedBlock>,
+    /// Optional extended-thinking token budget (`>= 1024`).
+    /// Omitted unless explicitly set so non-thinking models are unaffected.
+    pub thinking_budget_tokens: Option<u32>,
 }
 
 impl Default for AnthropicRequestOptions {
@@ -90,6 +93,7 @@ impl Default for AnthropicRequestOptions {
             anthropic_version: DEFAULT_ANTHROPIC_VERSION.to_owned(),
             enable_cache_control: false,
             signed_continuation: Vec::new(),
+            thinking_budget_tokens: None,
         }
     }
 }
@@ -118,10 +122,20 @@ pub fn build_anthropic_request(
         ));
     }
 
+    let effective_max_tokens = match opts.thinking_budget_tokens.filter(|&b| b >= 1024) {
+        Some(budget) => opts.max_tokens.max(budget.saturating_add(4096)),
+        None => opts.max_tokens,
+    };
     let mut body = serde_json::Map::new();
     body.insert("model".into(), json!(plan.requested_model));
-    body.insert("max_tokens".into(), json!(opts.max_tokens));
+    body.insert("max_tokens".into(), json!(effective_max_tokens));
     body.insert("stream".into(), Value::Bool(true));
+    if let Some(budget) = opts.thinking_budget_tokens.filter(|&b| b >= 1024) {
+        body.insert(
+            "thinking".into(),
+            json!({ "type": "enabled", "budget_tokens": budget }),
+        );
+    }
 
     if !input.context.trim().is_empty() {
         let sys = if opts.enable_cache_control {

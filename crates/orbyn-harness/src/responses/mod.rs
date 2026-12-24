@@ -98,6 +98,9 @@ pub struct ResponsesRequestOptions {
     pub continuation: Vec<OpaqueContinuationItem>,
     pub compacted_summary: Option<String>,
     pub include_encrypted_reasoning: bool,
+    /// Optional reasoning effort (`"low"`, `"medium"`, `"high"`, `"xhigh"`).
+    /// Emitted as `"reasoning": { "effort": ... }` only when explicitly set.
+    pub reasoning_effort: Option<String>,
 }
 
 /// Errors produced by OpenAI Responses request construction or SSE stream parsing.
@@ -236,6 +239,14 @@ pub fn build_responses_request(
     }
     if opts.include_encrypted_reasoning {
         map.insert("include".into(), json!(["reasoning.encrypted_content"]));
+    }
+    if let Some(effort) = opts
+        .reasoning_effort
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        map.insert("reasoning".into(), json!({ "effort": effort }));
     }
     if !tools.is_empty() {
         let mut wire = Vec::with_capacity(tools.len());

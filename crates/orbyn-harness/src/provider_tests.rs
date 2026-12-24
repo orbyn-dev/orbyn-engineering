@@ -25,6 +25,7 @@ fn sample_https_profile() -> ProviderProfile {
         },
         verification: VerificationState::ToolsVerified,
         explicit_local_trust: false,
+        extra_headers: std::collections::BTreeMap::new(),
     }
 }
 

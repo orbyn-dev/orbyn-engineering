@@ -231,6 +231,7 @@ pub(super) fn setup_profile(
         },
         verification: VerificationState::ToolsVerified,
         explicit_local_trust: true,
+        extra_headers: std::collections::BTreeMap::new(),
     };
     let plan = AdmittedProviderPlan::from_profile(&profile, model_revision, 0)
         .map_err(|e| format!("failed to admit plan for {kind:?}: {e}"))?;
