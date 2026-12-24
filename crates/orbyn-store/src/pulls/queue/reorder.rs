@@ -17,6 +17,18 @@ impl Store {
         Self::queue_in(&self.reader(), thread_id)
     }
 
+    /// True when `thread_id` has an unheld queued internal Crew note waiting to run.
+    pub fn has_queued_crew_note(&self, thread_id: &str) -> Result<bool> {
+        Ok(self.reader().query_row(
+            "SELECT EXISTS (
+                 SELECT 1 FROM queued_messages
+                 WHERE thread_id = ?1 AND crew_note != 0 AND held = 0
+             )",
+            [thread_id],
+            |row| row.get(0),
+        )?)
+    }
+
     fn queue_in(conn: &rusqlite::Connection, thread_id: &str) -> Result<Vec<QueuedMessage>> {
         let mut statement = conn.prepare_cached(
             "SELECT * FROM queued_messages WHERE thread_id = ?1 ORDER BY urgent DESC, rowid",

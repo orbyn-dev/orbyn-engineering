@@ -293,8 +293,7 @@ impl Core {
         }
     }
 
-    /// Clears pending Chief-of-Staff (and nested Task Lead helper) auto-wake batches when the
-    /// parent thread is stopped/cancelled.
+    /// Clears pending auto-wake batches and Case-4 nudge state on stop/cancel.
     pub(crate) fn clear_crew_channel_wakes(&self, thread_id: &str) {
         let (changed, child_ids) = {
             let mut reg = self
@@ -315,13 +314,15 @@ impl Core {
             (changed, child_ids)
         };
         self.invalidate_wake_baselines(thread_id, &child_ids);
+        self.crew.chief_comms.clear_thread_nudge(thread_id);
         if changed {
             self.persist_crew_wake_state();
         }
     }
 
-    /// Resets the consecutive auto-wake counter when a human sends a new message on `thread_id`.
+    /// Resets consecutive auto-wake counters and Case-4 nudge state on a human message.
     pub(crate) fn note_crew_human_message(&self, thread_id: &str) {
+        self.crew.chief_comms.clear_thread_nudge(thread_id);
         let changed = {
             let mut reg = self
                 .crew

@@ -2,7 +2,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use orbyn_contracts::{DecisionEvidenceResult, Thread};
+use orbyn_contracts::{ChiefCommsMode, DecisionEvidenceResult, Thread};
 
 use crate::app::Core;
 use crate::crew::decisions::DecisionResolution;
@@ -14,10 +14,11 @@ impl Core {
         thread: &Thread,
         prompt: &str,
         selected: &[String],
+        chief_comms_mode: ChiefCommsMode,
     ) -> Option<String> {
         match core {
             Some(core) => {
-                core.crew_turn_context_with_sem(thread, prompt, selected)
+                core.crew_turn_context_with_sem_for_mode(thread, prompt, selected, chief_comms_mode)
                     .await
             }
             None => None,

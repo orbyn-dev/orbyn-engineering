@@ -1,6 +1,6 @@
 use orbyn_contracts::{
-    CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewWorkMode, ModelSelection, ProjectCrewProfile,
-    ProjectCrewProfileState, Thread, ThreadChannelState,
+    CREW_MAX_DEPTH, ChiefCommsMode, CrewBotConfig, CrewBotRole, CrewWorkMode, ModelSelection,
+    ProjectCrewProfile, ProjectCrewProfileState, Thread, ThreadChannelState,
 };
 use serde_json::{Value, json};
 
@@ -248,7 +248,19 @@ impl Core {
     /// Returns the `<chief_of_staff_coordinator>` context block for a Team-mode parent thread
     /// when its project Crew profile is `Ready`, or `None` for Solo mode / non-ready profiles /
     /// subagents / Crew workers.
+    #[cfg(test)]
     pub(crate) fn chief_of_staff_context(&self, thread: &Thread) -> Option<String> {
+        let mode = self.resolve_chief_comms_mode(thread).effective;
+        self.chief_of_staff_context_for_mode(thread, mode)
+    }
+
+    /// Renders `<chief_of_staff_coordinator>` for an explicitly resolved per-run `ChiefCommsMode`
+    /// so session-loss retries keep the run's immutable committed communication mode.
+    pub(crate) fn chief_of_staff_context_for_mode(
+        &self,
+        thread: &Thread,
+        comms_mode: ChiefCommsMode,
+    ) -> Option<String> {
         if !self.crew_enabled() {
             return None;
         }
@@ -262,6 +274,16 @@ impl Core {
         }
 
         let profile = self.ready_team_profile_for_thread(thread)?;
+        let auto_wake_line = if comms_mode == ChiefCommsMode::ToolOnly {
+            super::chief_comms::CHIEF_TOOL_ONLY_AUTO_WAKE_LINE
+        } else {
+            "- **Auto-wake (do NOT poll):** After dispatching all ready workers via `crew_delegate`, briefly tell the user what you \
+             delegated and **end your turn immediately**. Do **NOT** poll or block with `orbyn_thread_wait`, \
+             `sleep`, or repeated status reads — Orbyn automatically wakes you in a follow-up turn with a \
+             consolidated `<crew-bot-results>` summary once every bot delegated in this turn settles. \
+             An active Crew goal can wake earlier when a prerequisite unlocks more work. \
+             Check current attempts before assigning new work. Leave running siblings alone.\n"
+        };
 
         let mut text = String::from(
             "<chief_of_staff_coordinator>\n\
@@ -280,14 +302,11 @@ impl Core {
              locate and invoke `crew_delegate` through that MCP tool layer (for example \
              `tools.orbyn_engineering.crew_delegate`).\n\
              - Do **NOT** call legacy `crew_route` (or `crew_start`) for Project Crew bots — dispatch directly \
-             via `crew_delegate(bot=\"<bot_id>\", prompt=\"...\")`.\n\
-             - **Auto-wake (do NOT poll):** After dispatching all ready workers via `crew_delegate`, briefly tell the user what you \
-             delegated and **end your turn immediately**. Do **NOT** poll or block with `orbyn_thread_wait`, \
-             `sleep`, or repeated status reads — Orbyn automatically wakes you in a follow-up turn with a \
-             consolidated `<crew-bot-results>` summary once every bot delegated in this turn settles. \
-             An active Crew goal can wake earlier when a prerequisite unlocks more work. \
-             Check current attempts before assigning new work. Leave running siblings alone.\n\
-             - **Structural scoping (`sem_*`):** Before splitting work across parallel `Builder` bots \
+             via `crew_delegate(bot=\"<bot_id>\", prompt=\"...\")`.\n",
+        );
+        text.push_str(auto_wake_line);
+        text.push_str(
+            "- **Structural scoping (`sem_*`):** Before splitting work across parallel `Builder` bots \
              alongside `SingleWriteLease`, use `sem_impact` / `sem_find` when available to map entity \
              boundaries and affected tests; instruct delegated `Researcher`, `Builder`, and `Reviewer` \
              bots to prefer built-in `sem_find`, `sem_diff`, `sem_impact`, and `sem_certify` tools when \
@@ -380,6 +399,9 @@ impl Core {
         }
 
         self.append_goal_context(thread, &profile, &mut text);
+        if comms_mode == ChiefCommsMode::ToolOnly {
+            text.push_str(super::chief_comms::CHIEF_TOOL_ONLY_COMMS_BLOCK);
+        }
         if let Some(block) = self.computer_use_prompt_block(true) {
             text.push('\n');
             text.push_str(&block);

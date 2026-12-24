@@ -29,6 +29,32 @@ impl ChannelWakeCoordinator {
             .any(|(thread_id, _)| thread_id == parent_thread_id)
     }
 
+    pub fn pending_batch_count(&self, parent_thread_id: &str) -> u32 {
+        u32::try_from(
+            self.batches
+                .keys()
+                .filter(|(thread_id, _)| thread_id == parent_thread_id)
+                .count(),
+        )
+        .unwrap_or(u32::MAX)
+    }
+
+    pub fn pending_batch_bots(&self, parent_thread_id: &str) -> Vec<String> {
+        let mut bots = Vec::new();
+        for ((thread_id, _), batch) in &self.batches {
+            if thread_id != parent_thread_id {
+                continue;
+            }
+            for outcome in &batch.outcomes {
+                if !bots.contains(&outcome.bot_id) {
+                    bots.push(outcome.bot_id.clone());
+                }
+            }
+        }
+        bots.sort();
+        bots
+    }
+
     fn reserve_in(map: &mut HashMap<String, u32>, thread: &str, max: u32) -> bool {
         let count = map.entry(thread.to_owned()).or_default();
         if *count >= max {

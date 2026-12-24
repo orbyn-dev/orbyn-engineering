@@ -102,7 +102,7 @@ impl Store {
     ) -> Result<String> {
         let events = self.effective_handoff_events(thread_id, through, excluded)?;
         let mut roles = HashMap::new();
-        let mut lines: Vec<(String, String)> = Vec::new();
+        let mut lines: Vec<(String, String, String)> = Vec::new();
         for event in events {
             match event.event {
                 AgUiEvent::TextMessageStart { message_id, role } => {
@@ -111,8 +111,8 @@ impl Store {
                 AgUiEvent::TextMessageContent { message_id, delta } => {
                     let role = roles.get(&message_id).cloned().unwrap_or_default();
                     match lines.last_mut() {
-                        Some((id, text)) if *id == message_id => text.push_str(&delta),
-                        _ => lines.push((message_id, format!("{role}: {delta}"))),
+                        Some((id, _, body)) if *id == message_id => body.push_str(&delta),
+                        _ => lines.push((message_id, role, delta)),
                     }
                 }
                 _ => {}
@@ -120,7 +120,8 @@ impl Store {
         }
         let text = lines
             .into_iter()
-            .map(|(_, line)| line)
+            .filter(|(_, role, body)| !crate::threads::is_internal_chief_nudge_text(role, body))
+            .map(|(_, role, body)| format!("{role}: {body}"))
             .collect::<Vec<_>>()
             .join("\n");
         let count = text.chars().count();

@@ -163,10 +163,12 @@ impl RunManager {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&run_id);
+        let pending_chief_nudge = self.take_pending_chief_nudge(&run_id);
         let closed = self.close_run(&run_id, state, message.as_deref(), failure_note.as_ref());
         let completed = closed
             .as_ref()
             .is_some_and(|run| run.state == RunState::Completed);
+        self.maybe_enqueue_chief_nudge(&scope.thread_id, completed, pending_chief_nudge);
         if closed.is_some_and(|run| run.state == RunState::Failed)
             && let Some((message, resets_at)) = limit
         {
@@ -177,7 +179,7 @@ impl RunManager {
                 .is_some_and(|core| core.is_crew_worker_thread(&scope.thread_id));
             self.record_limit(&scope.thread_id, message, resets_at, worker);
         }
-        if completed {
+        if completed && !pending_chief_nudge {
             tokio::spawn(self.warm_next(scope.thread_id.clone(), run_id));
         }
     }

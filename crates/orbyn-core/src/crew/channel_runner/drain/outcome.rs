@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    AgUiEvent, BotSessionState, CrewBotConfig, CrewBotRole, DelegationOrigin, ProjectCrewProfile,
+    AgUiEvent, BotSessionState, ChiefCommsMode, CrewBotConfig, CrewBotRole, DelegationOrigin,
+    ProjectCrewProfile,
 };
 use serde_json::json;
 
@@ -226,6 +227,17 @@ impl Core {
             name: "crew.bot_result".to_owned(),
             value: payload,
         };
+        if self.parent_bot_outcome_is_tool_only(parent_thread_id, caller_run_id) {
+            if let Err(err) = self.store.append_thread_event(parent_thread_id, &custom) {
+                tracing::warn!(
+                    %err,
+                    thread_id = parent_thread_id,
+                    "could not append crew bot outcome event to parent thread"
+                );
+            }
+            self.counterexample_task_settled(task_id);
+            return;
+        }
         let mut body = match (error, summary) {
             (Some(err), _) => {
                 format!("**{bot_name}** (`@{bot_id}`, `{task_id}`) — {status}: {err}")
@@ -265,5 +277,26 @@ impl Core {
         // A task linked to a Counterexamples finding advances the bounded repair and independent
         // verification loop; every other task is ignored by the lookup.
         self.counterexample_task_settled(task_id);
+    }
+
+    fn parent_bot_outcome_is_tool_only(
+        &self,
+        parent_thread_id: &str,
+        caller_run_id: Option<&str>,
+    ) -> bool {
+        if let Some(run_id) = caller_run_id.filter(|r| !r.trim().is_empty())
+            && let Ok(Some(mode)) = self.store.run_chief_comms_mode(run_id)
+        {
+            return mode == ChiefCommsMode::ToolOnly;
+        }
+        let Ok(parent) = self.store.thread(parent_thread_id) else {
+            return false;
+        };
+        if let Some(active) = parent.active_run.as_ref()
+            && let Some(mode) = active.chief_comms_mode
+        {
+            return mode == ChiefCommsMode::ToolOnly;
+        }
+        self.resolve_chief_comms_mode(&parent).effective == ChiefCommsMode::ToolOnly
     }
 }

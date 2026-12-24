@@ -68,7 +68,7 @@ fn finalize_text_messages(
             continue;
         }
         let trimmed = msg.text.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || crate::threads::is_internal_chief_nudge_text(&msg.role, trimmed) {
             continue;
         }
         let is_plan = msg.id.starts_with("proposed-plan-")

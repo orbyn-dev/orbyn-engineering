@@ -16,6 +16,7 @@ struct StartedRun {
     events: mpsc::Receiver<EngineEvent>,
     is_compact: bool,
     codex_resumed: bool,
+    chief_comms_mode: orbyn_contracts::ChiefCommsMode,
 }
 
 enum StartResult {
@@ -129,6 +130,8 @@ impl RunManager {
         let expects_reply = RunKind::parse(&message.0) == RunKind::Turn
             && !message.0.trim_start().starts_with('/')
             && (!judged_by_work || self.store.is_background_worker(&thread.id).unwrap_or(true));
+        let is_nudge_turn =
+            crate::crew::channel_runner::chief_comms::is_chief_nudge_prompt(&message.0);
         let outcome = match self
             .start(
                 thread,
@@ -152,6 +155,8 @@ impl RunManager {
                         stops,
                         expects_reply,
                         started.is_compact,
+                        started.chief_comms_mode,
+                        is_nudge_turn,
                     )
                     .await;
                 if !retry && started.codex_resumed {

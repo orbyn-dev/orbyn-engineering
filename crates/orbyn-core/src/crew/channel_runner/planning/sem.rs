@@ -1,5 +1,5 @@
 //! Sem impact enrichment for Team turn context and its live feature drift producer.
-use orbyn_contracts::Thread;
+use orbyn_contracts::{ChiefCommsMode, Thread};
 
 use crate::app::Core;
 
@@ -7,13 +7,31 @@ impl Core {
     /// Async turn-context builder that enriches deterministic decision resolution with
     /// `sem_impact` affected symbols when `sem` is available on the checkout (0 LLM calls,
     /// graceful fallback when `sem` is unavailable).
+    #[allow(
+        dead_code,
+        reason = "used by unit/phase1b tests with default mode resolution"
+    )]
     pub(crate) async fn crew_turn_context_with_sem(
         &self,
         thread: &Thread,
         prompt: &str,
         selected: &[String],
     ) -> Option<String> {
-        let is_team_or_worker = self.chief_of_staff_context(thread).is_some()
+        let mode = self.resolve_chief_comms_mode(thread).effective;
+        self.crew_turn_context_with_sem_for_mode(thread, prompt, selected, mode)
+            .await
+    }
+
+    pub(crate) async fn crew_turn_context_with_sem_for_mode(
+        &self,
+        thread: &Thread,
+        prompt: &str,
+        selected: &[String],
+        chief_comms_mode: ChiefCommsMode,
+    ) -> Option<String> {
+        let is_team_or_worker = self
+            .chief_of_staff_context_for_mode(thread, chief_comms_mode)
+            .is_some()
             || self
                 .crew
                 .channel_runs
@@ -67,6 +85,7 @@ impl Core {
             &impacted_symbols,
             current_revision.as_deref(),
             stack.as_ref(),
+            chief_comms_mode,
         )
     }
 }

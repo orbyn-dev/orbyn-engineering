@@ -204,7 +204,9 @@ pub(crate) fn extract_thread_items(
         }
     }
     for id in order {
-        if let Some((seq, r, body)) = msgs.remove(&id) {
+        if let Some((seq, r, body)) = msgs.remove(&id)
+            && !crate::store::is_internal_chief_nudge_text(&r, &body)
+        {
             c.at(
                 &mut timeline,
                 id,

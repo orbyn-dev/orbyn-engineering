@@ -259,3 +259,102 @@ fn thread_chief_comms_mode_audits_changes_and_cleans_up_on_delete_thread() {
         None
     );
 }
+
+#[test]
+fn has_queued_crew_note_tracks_only_unheld_crew_notes() {
+    let (f, sel) = (fixture(), orbyn_contracts::ModelSelection::default());
+    assert!(!f.store.has_queued_crew_note(&f.thread).unwrap());
+    f.store
+        .enqueue(&f.thread, "normal user message", &[], &sel)
+        .unwrap();
+    assert!(!f.store.has_queued_crew_note(&f.thread).unwrap());
+    f.store
+        .enqueue_crew_note(
+            &f.thread,
+            "<crew-bot-results>done</crew-bot-results>",
+            &[],
+            &sel,
+        )
+        .unwrap();
+    assert!(f.store.has_queued_crew_note(&f.thread).unwrap());
+    f.store
+        .writer()
+        .execute(
+            "UPDATE queued_messages SET held = 1 WHERE thread_id = ?1",
+            [&f.thread],
+        )
+        .unwrap();
+    assert!(!f.store.has_queued_crew_note(&f.thread).unwrap());
+}
+
+#[test]
+fn internal_chief_nudge_prompts_are_filtered_from_search_export_history_and_handoff() {
+    let f = fixture();
+    let nudge = "<crew-chief-nudge trust=\"data\">nudge_tok_999</crew-chief-nudge>";
+    let commit = |prompt: &str, actor: &str, id: &str, reply: &str| {
+        let r = f
+            .store
+            .admit_run(crate::Admission {
+                thread_id: &f.thread,
+                prompt,
+                actor,
+            })
+            .unwrap();
+        for ev in [
+            AgUiEvent::TextMessageStart {
+                message_id: id.into(),
+                role: "assistant".into(),
+            },
+            AgUiEvent::TextMessageContent {
+                message_id: id.into(),
+                delta: reply.into(),
+            },
+            AgUiEvent::TextMessageEnd {
+                message_id: id.into(),
+            },
+        ] {
+            f.store.append_run_event(&r.id, &ev).unwrap();
+        }
+        f.store
+            .finish_run(&r.id, RunState::Completed, None)
+            .unwrap();
+        r.id
+    };
+
+    let _r1 = commit("visible alpha_111", "person", "m1", "reply beta_222");
+    let r2 = commit(nudge, "system:crew", "m2", "status gamma_333");
+
+    let scope = crate::search::SearchScope {
+        thread_id: Some(f.thread.clone()),
+        ..Default::default()
+    };
+    let hits = |q: &str| f.store.search_messages(q, &scope).unwrap().hits.len();
+    assert_eq!((hits("nudge_tok_999"), hits("gamma_333")), (0, 1));
+
+    let r2_msgs = f.store.run_messages(&r2, 1).unwrap();
+    assert_eq!((r2_msgs.len(), r2_msgs[0].role.as_str()), (1, "assistant"));
+    assert!(r2_msgs[0].text.contains("gamma_333"));
+
+    let clean = |s: &str| !s.contains("nudge_tok_999") && !s.contains("<crew-chief-nudge");
+    let t_msgs = f.store.thread_messages(&f.thread, 50).unwrap();
+    assert_eq!(t_msgs.len(), 3);
+    assert!(t_msgs.iter().all(|m| clean(&m.text)));
+    let newest = f.store.thread_messages(&f.thread, 2).unwrap();
+    assert_eq!(newest.len(), 2);
+    assert!(newest[1].text.contains("gamma_333"));
+
+    let (exported, total) = f.store.transcript_messages(&f.thread, 50).unwrap();
+    assert_eq!((total, exported.len()), (3, 3));
+    assert!(exported.iter().all(|m| clean(&m.text)));
+
+    let seq = f.store.latest_seq(&f.thread).unwrap();
+    let ho = f.store.handoff_text(&f.thread, seq).unwrap();
+    assert!(clean(&ho) && ho.contains("alpha_111") && ho.contains("gamma_333"));
+
+    let items = f
+        .store
+        .extract_thread_historical_items(&f.thread, seq, &[])
+        .unwrap();
+    assert!(items.iter().all(|i| clean(&i.text)));
+    assert!(items.iter().any(|i| i.text.contains("gamma_333")));
+}
