@@ -1,5 +1,7 @@
 //! Crew global defaults, per-project Crew profile (Region A), and SetupProber proposal wire types.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use ts_rs::TS;
 
@@ -251,6 +253,9 @@ pub struct CrewGlobalSettings {
     pub turn_budget: u32,
     #[serde(default = "default_true")]
     pub cleanup_worktrees: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<String, bool>>")]
+    pub bot_sunglasses: BTreeMap<String, bool>,
 }
 }
 
@@ -285,6 +290,7 @@ impl Default for CrewGlobalSettings {
             max_parallel_bots: DEFAULT_MAX_PARALLEL_BOTS,
             turn_budget: DEFAULT_TURN_BUDGET,
             cleanup_worktrees: true,
+            bot_sunglasses: BTreeMap::new(),
         }
     }
 }
@@ -536,3 +542,18 @@ pub struct CrewGoalStatusRead {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod sunglasses_tests {
+    use super::*;
+    #[test]
+    fn bot_sunglasses_defaults_empty_and_round_trips() {
+        let mut s: CrewGlobalSettings = serde_json::from_str("{}").unwrap();
+        let empty = serde_json::to_string(&s).unwrap();
+        assert!(!empty.contains("bot_sunglasses"));
+        s.bot_sunglasses.insert("chief".into(), true);
+        let j = serde_json::to_string(&s).unwrap();
+        let d: CrewGlobalSettings = serde_json::from_str(&j).unwrap();
+        assert_eq!(d.bot_sunglasses.get("chief"), Some(&true));
+    }
+}

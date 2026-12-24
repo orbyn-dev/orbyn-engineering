@@ -9,7 +9,10 @@ import { readJson, writeJson } from "../../lib/storage";
 import { under } from "../../lib/dataRefresh";
 import { useAsync } from "../../lib/useAsync";
 import { useWorkspace } from "../../product/state/workspace";
-import { NativeButton } from "../../ui/native";
+import { navigate, routeHref } from "../../product/state/route";
+import { useUi } from "../../product/state/ui";
+import { LinkButton } from "../../ui/controls";
+import { NativeButton, StatusPill } from "../../ui/native";
 import { Menu } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { PageBar } from "../../product/ui/PageBar";
@@ -67,6 +70,7 @@ export function UsagePage() {
   const [envMenu, setEnvMenu] = useState<{ x: number; y: number } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const engines = useWorkspace((state) => state.engines.data);
+  const spendCaps = useUi((state) => state.spendCaps);
   const nameOf = (id: string) => engines?.find((engine) => engine.id === id)?.name ?? defaultProviderLabel(id);
 
   const usage = useUsageReport(days, device);
@@ -333,6 +337,12 @@ export function UsagePage() {
                     />
                   ) : (
                     <>
+                      {(spendCaps.monthlyCapUsd !== null || spendCaps.dailyCapUsd !== null) && (() => {
+                        const today = new Date().toISOString().slice(0, 10), usd = (n: number) => `$${n.toFixed(2)}`;
+                        const periodCost = usage.data.engines.reduce((s, e) => s + (e.reported_cost ?? e.estimated_cost ?? 0), 0), dailyCost = usage.data.engines.reduce((s, e) => s + e.days.reduce((ds, d) => ds + (d.date === today ? (d.reported_cost ?? d.estimated_cost ?? 0) : 0), 0), 0);
+                        const cap = spendCaps.monthlyCapUsd ?? spendCaps.dailyCapUsd!, spent = spendCaps.monthlyCapUsd !== null ? periodCost : dailyCost, pct = cap > 0 ? Math.max(0, Math.min(100, Math.round((spent / cap) * 100))) : 0, over = spent >= cap, warn = pct >= spendCaps.alertAtPercent;
+                        return <div className="usage-callout" data-usage-spend-caps="true" style={{ display: "grid", gap: 6, marginBottom: 12 }}><div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}><span><b>{spendCaps.monthlyCapUsd !== null ? (days === 30 ? "Monthly budget" : `${days}-day spend vs monthly cap`) : "Daily budget"}</b> · {usd(spent)} / {usd(cap)}{spendCaps.monthlyCapUsd !== null && spendCaps.dailyCapUsd !== null ? ` · Today: ${usd(dailyCost)} / ${usd(spendCaps.dailyCapUsd)}` : ""}</span><span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>{over ? <StatusPill tone="failed" label="Cap reached" /> : warn ? <StatusPill tone="waiting" label={`At ${pct}%`} /> : null}{spendCaps.dailyCapUsd !== null && dailyCost >= spendCaps.dailyCapUsd && spendCaps.monthlyCapUsd !== null ? <StatusPill tone="failed" label="Daily cap reached" /> : null}<LinkButton small href={routeHref({ name: "settings", section: "budgets" })} onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate({ name: "settings", section: "budgets" }); } }}>Budgets</LinkButton></span></div><div role="progressbar" aria-label={`Spend budget usage: ${usd(spent)} of ${usd(cap)}`} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} style={{ height: 6, borderRadius: 999, background: "var(--bg-subtle, rgba(128,128,128,0.18))", overflow: "hidden" }}><div style={{ width: `${pct}%`, height: "100%", background: over ? "var(--status-error, #ef4444)" : warn ? "var(--status-warn, #f59e0b)" : "var(--accent, #2563eb)" }} /></div></div>;
+                      })()}
                       {metric === "cost" ? (
                         <UsageCostDetails
                           report={usage.data}

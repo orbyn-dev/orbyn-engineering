@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { EngineUsage } from "../../../api/types";
 import { useAsync } from "../../../lib/useAsync";
 import { navigate, routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { LinkButton } from "../../../ui/controls";
-import { StatusPill, ToggleSwitch } from "../../../ui/native";
+import { StatusPill } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { api } from "../api";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
@@ -34,6 +34,8 @@ export function UsageBudgetsSection() {
   const usage = useAsync("settings-usage-budgets", (signal) => api.usage(30, signal, "all"), { keep: true });
   const [dailyDraft, setDailyDraft] = useState(() => (spendCaps.dailyCapUsd === null ? "" : String(spendCaps.dailyCapUsd)));
   const [monthlyDraft, setMonthlyDraft] = useState(() => (spendCaps.monthlyCapUsd === null ? "" : String(spendCaps.monthlyCapUsd)));
+  useEffect(() => { setDailyDraft(spendCaps.dailyCapUsd === null ? "" : String(spendCaps.dailyCapUsd)); }, [spendCaps.dailyCapUsd]);
+  useEffect(() => { setMonthlyDraft(spendCaps.monthlyCapUsd === null ? "" : String(spendCaps.monthlyCapUsd)); }, [spendCaps.monthlyCapUsd]);
   const summary = summarizeUsage(usage.data?.engines ?? []);
   const { monthlyCapUsd: monthlyCap, dailyCapUsd: dailyCap } = spendCaps;
   const monthlyPct = monthlyCap && monthlyCap > 0 ? Math.max(0, Math.min(100, Math.round((summary.monthlyCost / monthlyCap) * 100))) : 0;
@@ -44,7 +46,7 @@ export function UsageBudgetsSection() {
     const trimmed = raw.trim(), setDraft = field === "dailyCapUsd" ? setDailyDraft : setMonthlyDraft;
     if (trimmed === "") { setPrefs({ spendCaps: { ...spendCaps, [field]: null } }); return; }
     const parsed = Number(trimmed);
-    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 100_000) { setDraft(spendCaps[field] === null ? "" : String(spendCaps[field])); return; }
+    if (!Number.isFinite(parsed) || parsed < 0.01 || parsed > 100_000) { setDraft(spendCaps[field] === null ? "" : String(spendCaps[field])); return; }
     const rounded = Math.round(parsed * 100) / 100;
     setPrefs({ spendCaps: { ...spendCaps, [field]: rounded } }); setDraft(String(rounded));
   };
@@ -64,10 +66,9 @@ export function UsageBudgetsSection() {
           <p className="setting-line-desc">{monthlyCap !== null ? `Tracks local UI spend meter against ${usd(monthlyCap)} and highlights at ${spendCaps.alertAtPercent}% (provider billing limits are configured in your provider dashboard).` : "Set a daily or monthly target below to track spend and highlight visual alerts in the UI."}</p>
         </div>
         {([["budgets-daily-cap", "dailyCapUsd", "Daily cap ($)", "Optional local daily spend target across providers. Leave empty for none.", dailyDraft, setDailyDraft], ["budgets-monthly-cap", "monthlyCapUsd", "Monthly cap ($)", "Local monthly spend target tracked against the progress bar above.", monthlyDraft, setMonthlyDraft]] as const).map(([id, field, aria, desc, val, setVal]) => (
-          <SettingRow key={id} settingId={id} title={settingsLabel(id)} description={desc}><span className="unit-field"><span className="t3" aria-hidden>$</span><input type="number" min={1} max={100000} step="any" aria-label={aria} placeholder="Off" value={val} onChange={(e) => setVal(e.target.value)} onBlur={() => commitCap(field, val)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }} /></span></SettingRow>
+          <SettingRow key={id} settingId={id} title={settingsLabel(id)} description={desc}><span className="unit-field"><span className="t3" aria-hidden>$</span><input type="number" min={0.01} max={100000} step="any" aria-label={aria} placeholder="Off" value={val} onChange={(e) => setVal(e.target.value)} onBlur={() => commitCap(field, val)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }} /></span></SettingRow>
         ))}
-        <SettingRow settingId="budgets-alert-threshold" title={settingsLabel("budgets-alert-threshold")} description="Highlight the local spend meter before reaching your monthly target."><Segmented label="Alert at" value={String(spendCaps.alertAtPercent)} options={ALERT_THRESHOLDS} onChange={(next) => setPrefs({ spendCaps: { ...spendCaps, alertAtPercent: Number(next) } })} /></SettingRow>
-        <SettingRow title="Pause Crew runs at 100%" description="Saved local preference to flag Crew tasks when the monthly target is reached."><ToggleSwitch className="setting-toggle-bare" label="Pause Crew runs at 100%" checked={spendCaps.pauseCrewAtLimit} onChange={(checked) => setPrefs({ spendCaps: { ...spendCaps, pauseCrewAtLimit: checked } })} /></SettingRow>
+        <SettingRow settingId="budgets-alert-threshold" title={settingsLabel("budgets-alert-threshold")} description="Highlight the local spend meter in Settings and Usage before reaching your target."><Segmented label="Alert at" value={String(spendCaps.alertAtPercent)} options={ALERT_THRESHOLDS} onChange={(next) => setPrefs({ spendCaps: { ...spendCaps, alertAtPercent: Number(next) } })} /></SettingRow>
       </SettingGroup>
       <SettingGroup title="Token & cost breakdown">
         <SettingRow title="30-day usage overview" description={`${fmtTok(summary.totalTokens)} tokens · ${usd(summary.monthlyCost)} estimated across ${summary.byProvider.length} active provider(s).`}><LinkButton small href={routeHref({ name: "usage" })} onClick={go({ name: "usage" })}>Open Usage analytics</LinkButton></SettingRow>

@@ -90,6 +90,14 @@ impl Core {
             match self.env_sets.spawn_values(&set.id, &set.fields.keys) {
                 Ok(values) => {
                     for value in values {
+                        let value = if value.expose().starts_with("vault://") {
+                            let resolved = self
+                                .vault()
+                                .resolve_env_value(value.expose(), include_vault_project)?;
+                            EnvSecret::new(value.key, resolved)
+                        } else {
+                            value
+                        };
                         // A later set wins over an earlier one with the same key.
                         secrets.retain(|one| one.key != value.key);
                         secrets.push(value);
@@ -274,5 +282,31 @@ impl Core {
         Ok(RunWorkflowAnswer {
             terminal_id: terminal,
         })
+    }
+}
+
+#[cfg(test)]
+mod vault_ref_tests {
+    use super::*;
+    use crate::credentials::*;
+    use std::sync::Arc;
+    #[test]
+    fn build_run_secrets_resolves_vault_refs_and_fails_closed() {
+        let dir = crate::testing::TempDir::new();
+        let cfg = crate::app::CoreConfig::new(dir.path().into(), "http://127.0.0.1:0".into());
+        let mut core = Core::open(cfg).unwrap();
+        core.env_sets = EnvSets::new(Arc::new(MemoryBackend::default()), ENV_DEV_SERVICE);
+        let mk = Arc::new(MemoryVaultKeyProvider::new());
+        core.vault = Arc::new(VaultService::new(core.store.clone(), mk));
+        let item = serde_json::from_value(json!({"name":"K","category":"env_secret","secret_value":"sk-42","env_var_name":"MY_KEY"})).unwrap();
+        core.vault().create("person", &item).unwrap();
+        let req = serde_json::from_value(json!({"name":"S","keys":["T"]})).unwrap();
+        let id = core.create_env_set(&req).unwrap().id;
+        let row = [core.store.library_env_set(&id).unwrap()];
+        core.env_sets.save(&id, "T", "vault://MY_KEY").unwrap();
+        let got = core.build_run_secrets(&row, true, None).unwrap().unwrap();
+        assert_eq!(got.env[0].expose(), "sk-42");
+        core.env_sets.save(&id, "T", "vault://MISSING").unwrap();
+        assert!(core.build_run_secrets(&row, true, None).is_err());
     }
 }

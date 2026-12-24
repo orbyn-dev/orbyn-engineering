@@ -1,18 +1,26 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalSettingsSection, parseRoute } from "../../../product/state/route";
 import { defaultPrefs, useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { resetComputerControlStore } from "../../computer";
+import { BotFace, resolveConfiguredBotAvatar } from "../../crew";
+import { fromWireGlobalSettings, toWireGlobalSettings } from "../../crew/home/crewProfileCodec";
+import { DEFAULT_CREW_GLOBAL } from "../../crew/home/crewProfileModel";
+import { sanitizeGlobal } from "../../crew/home/crewProfileSanitize";
 import { PerBotEditorModal } from "../../crew/settings/PerBotEditorModal";
 import { PointAndChatTip } from "../../onboarding/pointAndChat/PointAndChatTip";
-import { resetPluginsStore } from "../../plugins";
+import { PluginsPage, resetPluginsStore } from "../../plugins";
+import { UsagePage } from "../../usage/UsagePage";
+import { useLiveVoiceCallStore } from "../../voice";
 import { SettingsPage } from "../SettingsPage";
-import { validateMcpDraft } from "./AddMcpServerModal";
+import { searchSettings } from "../settingsSearch";
 
 beforeEach(() => {
   delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  localStorage.clear(); useLiveVoiceCallStore.getState().reset();
   resetPluginsStore();
   resetComputerControlStore();
   installMockFetch();
@@ -25,6 +33,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  useLiveVoiceCallStore.getState().reset();
   resetPluginsStore();
   resetComputerControlStore();
   vi.restoreAllMocks();
@@ -49,73 +58,34 @@ describe("Phase 3B (#4638) 7-Tab Settings consolidation & legacy redirects", () 
     expect(canonicalSettingsSection("constructor" as never)).toBe("constructor");
   });
 
-  it("persists Language and Launch at login controls in General", async () => {
-    const user = userEvent.setup();
-    render(<SettingsPage section="general" onClose={() => undefined} />);
-    await user.click(await screen.findByRole("button", { name: "Language" }));
-    await user.click(screen.getByRole("option", { name: "日本語" }));
-    expect(useUi.getState().language).toBe("ja");
-    const launch = screen.getByRole("switch", { name: "Launch at login" });
-    expect(launch).not.toBeChecked(); await user.click(launch);
-    expect(useUi.getState().launchAtLogin).toBe(true);
+  it("omits dead General controls, removes fake MCP modal, and inspects all 4 MCP providers", async () => {
+    const gen = render(<SettingsPage section="general" onClose={() => undefined} />); await screen.findByRole("heading", { level: 2, name: "Notifications" });
+    expect(screen.queryByRole("button", { name: "Language" })).toBeNull(); expect(screen.queryByRole("switch", { name: "Launch at login" })).toBeNull(); expect(searchSettings("Launch at login", true)).toEqual([]); gen.unmount();
+    const prov = render(<SettingsPage section="providers" onClose={() => undefined} />); expect(await screen.findByRole("link", { name: "Inspect MCP & tools" })).toHaveAttribute("href", "#/plugins/mcp"); expect(screen.queryByRole("button", { name: "Add MCP Server" })).toBeNull(); prov.unmount();
+    useWorkspace.setState({ engines: { data: [{ id: "claude", name: "Claude Code", installed: true }, { id: "codex", name: "Codex", installed: true }, { id: "opencode", name: "OpenCode", installed: true }, { id: "antigravity", name: "Antigravity", installed: true }] as never, error: null, loading: false } });
+    render(<PluginsPage plugin="mcp" />); for (const l of ["Claude Code", "Codex", "OpenCode", "Antigravity"]) expect(await screen.findByText(`${l} tools & MCP inspection`)).toBeVisible();
   });
 
-  it("buffers Per-Bot Editor changes on Cancel and commits atomically on Save", async () => {
-    const user = userEvent.setup();
-    const onUpdateRole = vi.fn();
-    const onEffortChange = vi.fn();
-    const onClose = vi.fn();
-    const role = { id: "build", role: "build" as const, name: "Builder", provider: "codex", model: "gpt-5", effort: "Medium" as const, enabled: true, faceStyle: "mochi" as const, responsibility: "", isolatedWorktree: false };
-    const cancelled = render(<PerBotEditorModal role={role} providerChoices={["codex", "claude"]} byEngine={{}} liveModelsFor={() => undefined} onUpdateRole={onUpdateRole} onEffortChange={onEffortChange} onClose={onClose} />);
-    const modal = await screen.findByRole("dialog", { name: /Per-Bot Editor · Builder/ });
-    await user.type(within(modal).getByRole("textbox", { name: /System instructions/ }), "Discard me");
-    const avatarBtn = within(modal).getByRole("region", { name: "Avatar" }).querySelectorAll("button")[1];
-    if (avatarBtn) await user.click(avatarBtn);
-    await user.click(within(modal).getByRole("button", { name: "Editor effort for Builder" }));
-    await user.click(screen.getByRole("option", { name: "High" }));
-    await user.click(within(modal).getByRole("button", { name: "Cancel" }));
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onUpdateRole).not.toHaveBeenCalled();
-    expect(onEffortChange).not.toHaveBeenCalled();
-    expect(useUi.getState().botCustomizations.build).toBeUndefined();
-    cancelled.unmount();
-
-    render(<SettingsPage section="crew" onClose={() => undefined} />);
-    await user.click(await screen.findByRole("button", { name: "Edit Builder" }));
-    const dialog = await screen.findByRole("dialog", { name: /Per-Bot Editor · Builder/ });
-    await user.type(within(dialog).getByRole("textbox", { name: /System instructions/ }), "Keep diffs focused and run tests.");
-    await user.click(within(dialog).getByRole("button", { name: "Voice for Builder" }));
-    await user.click(screen.getByRole("option", { name: /Cove/ }));
-    await user.click(within(dialog).getByRole("button", { name: "Permissions for Builder" }));
-    await user.click(screen.getByRole("option", { name: "Supervised" }));
-    expect(within(dialog).getByRole("button", { name: "Create a routine" })).toBeVisible();
-    await user.click(within(dialog).getByRole("button", { name: "Save bot" }));
-    expect(useUi.getState().botCustomizations.build).toMatchObject({ systemInstructions: "Keep diffs focused and run tests.", voiceName: "cove", permissionMode: "supervised" });
-  });
-
-  it("validates malformed HTTP URLs safely and saves MCP server with vault://KEY syntax", async () => {
-    expect(validateMcpDraft({ name: "bad", transport: "http", command: "", url: "https://[invalid", env: [] }, [])).toMatch(/valid http:\/\/ or https:\/\//);
-    const user = userEvent.setup();
-    render(<SettingsPage section="providers" onClose={() => undefined} />);
-    await user.click(await screen.findByRole("button", { name: "Add MCP Server" }));
-    const dialog = await screen.findByRole("dialog", { name: "Add MCP Server" });
-    await user.click(within(dialog).getByRole("button", { name: "Validate config" }));
-    expect(within(dialog).getByRole("alert")).toHaveTextContent(/Enter a server name/);
-    await user.type(within(dialog).getByRole("textbox", { name: "MCP server name" }), "atlas-docs-mcp");
-    await user.click(within(dialog).getByRole("radio", { name: "HTTP" }));
-    fireEvent.change(within(dialog).getByRole("textbox", { name: "MCP server URL" }), { target: { value: "https://[invalid" } });
-    await user.click(within(dialog).getByRole("button", { name: "Validate config" }));
-    expect(within(dialog).getByRole("alert")).toHaveTextContent(/valid http:\/\/ or https:\/\//);
-    await user.click(within(dialog).getByRole("radio", { name: "stdio" }));
-    await user.type(within(dialog).getByRole("textbox", { name: "MCP server command" }), "npx -y @atlas/docs-mcp");
-    await user.type(within(dialog).getByRole("textbox", { name: "Environment variable name 1" }), "DOCS_API_TOKEN");
-    await user.type(within(dialog).getByRole("textbox", { name: "Environment variable value 1" }), "vault://DOCS_API_TOKEN");
-    await user.click(within(dialog).getByRole("button", { name: "Validate config" }));
-    expect(within(dialog).getByRole("status")).toHaveTextContent(/Config valid \(saved locally\)/);
-    await user.click(within(dialog).getByRole("button", { name: "Add server" }));
-    expect(useUi.getState().customMcpServers[0]).toMatchObject({ name: "atlas-docs-mcp", transport: "stdio", command: "npx -y @atlas/docs-mcp", env: [{ key: "DOCS_API_TOKEN", valueRef: "vault://DOCS_API_TOKEN" }] });
-    expect(await screen.findByText("atlas-docs-mcp")).toBeVisible();
-    expect(screen.getByText("vault:// ref")).toBeVisible();
+  it("buffers Per-Bot Editor on Cancel, persists Shades + Chief voice on Save, and migrates legacy baby_boss", async () => {
+    const user = userEvent.setup(), onUpdateRole = vi.fn(), onEffortChange = vi.fn(), onClose = vi.fn();
+    const role = { id: "chief", role: "chief" as const, name: "Chief of Staff", provider: "codex", model: "gpt-5", effort: "Medium" as const, enabled: true, faceStyle: "mochi" as const, responsibility: "", isolatedWorktree: false };
+    const open = () => render(<PerBotEditorModal role={role} providerChoices={["codex", "claude"]} byEngine={{}} liveModelsFor={() => undefined} onUpdateRole={onUpdateRole} onEffortChange={onEffortChange} onClose={onClose} />);
+    const c = open(), m = await screen.findByRole("dialog", { name: /Per-Bot Editor · Chief of Staff/ });
+    expect(within(m).queryByRole("textbox", { name: /System instructions/ })).toBeNull(); expect(within(m).queryByRole("button", { name: /Permissions for/ })).toBeNull();
+    await user.click(within(m).getByRole("button", { name: "Toggle Wayfarer sunglasses for Chief of Staff" })); await user.click(within(m).getByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledTimes(1); expect(onUpdateRole).not.toHaveBeenCalled(); expect(onEffortChange).not.toHaveBeenCalled(); c.unmount();
+    const s = open(), d = await screen.findByRole("dialog", { name: /Per-Bot Editor · Chief of Staff/ });
+    await user.click(within(d).getByRole("button", { name: "Toggle Wayfarer sunglasses for Chief of Staff" }));
+    await user.click(within(d).getByRole("button", { name: "Voice for Chief of Staff" })); await user.click(screen.getByRole("option", { name: /Cove/ }));
+    await user.click(within(d).getByRole("button", { name: "Voice language for Chief of Staff" })); await user.click(screen.getByRole("option", { name: "Vietnamese" }));
+    expect(within(d).getByRole("button", { name: "Create a routine" })).toBeVisible(); await user.click(within(d).getByRole("button", { name: "Save bot" }));
+    expect(onUpdateRole).toHaveBeenCalledWith("chief", expect.objectContaining({ sunglasses: true })); expect(useLiveVoiceCallStore.getState()).toMatchObject({ voiceId: "cove", language: "vi" }); s.unmount();
+    const dec = fromWireGlobalSettings(toWireGlobalSettings({ ...DEFAULT_CREW_GLOBAL, roles: DEFAULT_CREW_GLOBAL.roles.map((r) => (r.id === "chief" ? { ...r, sunglasses: true } : r)) }), DEFAULT_CREW_GLOBAL);
+    expect(dec.roles.find((r) => r.id === "chief")?.sunglasses).toBe(true); expect(resolveConfiguredBotAvatar(dec, undefined, "chief_of_staff")).toMatchObject({ faceStyle: "mochi", sunglasses: true });
+    const f1 = render(<BotFace role="chief_of_staff" />); expect(f1.container.querySelector('.bf-eyes.bb-shades[data-eye-style="shades"]')).not.toBeNull(); f1.unmount();
+    const leg = sanitizeGlobal({ defaultFaceStyle: "baby_boss", roles: DEFAULT_CREW_GLOBAL.roles.map((r) => ({ ...r, faceStyle: "baby_boss" })) }, DEFAULT_CREW_GLOBAL, () => "default");
+    expect(leg.defaultFaceStyle).toBe("mochi"); expect(resolveConfiguredBotAvatar(leg, undefined, "chief_of_staff")).toMatchObject({ faceStyle: "mochi", sunglasses: false });
+    const f2 = render(<BotFace role="chief_of_staff" />); expect(f2.container.querySelector('.bf-eyes[data-eye-style="open"]')).not.toBeNull(); f2.unmount();
   });
 
   it("updates Dollar Spend Caps, Protected apps, Shortcuts + Scope switcher, and Point & Chat tip", async () => {
@@ -129,12 +99,14 @@ describe("Phase 3B (#4638) 7-Tab Settings consolidation & legacy redirects", () 
     expect(useUi.getState().spendCaps.monthlyCapUsd).toBe(120);
     await user.click(screen.getByRole("radio", { name: "90%" }));
     expect(useUi.getState().spendCaps.alertAtPercent).toBe(90);
-    await user.click(screen.getByRole("switch", { name: "Pause Crew runs at 100%" }));
-    expect(useUi.getState().spendCaps.pauseCrewAtLimit).toBe(true);
-    budgets.unmount();
+    expect(screen.queryByRole("switch", { name: "Pause Crew runs at 100%" })).toBeNull();
+    useUi.getState().setPrefs({ spendCaps: { ...useUi.getState().spendCaps, monthlyCapUsd: 1 } });
+    await waitFor(() => expect(monthly).toHaveValue(1)); budgets.unmount();
+    const usageView = render(<UsagePage />); expect(await screen.findByRole("progressbar", { name: /Spend budget usage/ })).toBeVisible(); usageView.unmount();
 
     const safety = render(<SettingsPage section="safety" onClose={() => undefined} />);
     expect(await screen.findByText("Stall & crash-loop protection")).toBeVisible();
+    expect(screen.queryByRole("heading", { level: 2, name: "Desktop permissions" })).toBeNull(); expect(screen.getByText("Default 20 wakes / project")).toBeVisible();
     expect(screen.queryByText(/Finite/i)).toBeNull();
     await user.type(screen.getByRole("textbox", { name: "Add protected app" }), "1Password");
     await user.click(screen.getByRole("button", { name: "Add app" }));
@@ -142,6 +114,8 @@ describe("Phase 3B (#4638) 7-Tab Settings consolidation & legacy redirects", () 
     await user.click(screen.getByRole("button", { name: "Remove protected app 1Password" }));
     expect(useUi.getState().snapshotExcludedApps).toEqual([]);
     safety.unmount();
+
+    for (const [id, h] of [["labs", "Labs"], ["sem", "Semantic Code (sem)"], ["code_mode", "Code Mode (PTC)"], ["devices", "Devices & Simulators"]] as const) { const p = render(<PluginsPage plugin={id} />); expect(await screen.findByRole("heading", { name: h })).toBeVisible(); expect(screen.queryByRole("switch", { name: `Enable ${h}` })).toBeNull(); p.unmount(); }
 
     window.location.hash = "#/settings/maintenance?project=mock%3Ap-app&checkout=p-app";
     const sys = render(<SettingsPage section="maintenance" onClose={() => undefined} />);

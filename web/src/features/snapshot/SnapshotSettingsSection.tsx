@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Dialog } from "../../ui/Dialog";
-import { NativeButton, NativeSelect, ToggleSwitch } from "../../ui/native";
+import { NativeButton, ToggleSwitch } from "../../ui/native";
 import { useUi } from "../../product/state/ui";
 import { useSnapshot } from "./runtime";
 import {
@@ -155,10 +155,7 @@ export function SnapshotSettingsSection() {
   const enabled = useUi((user) => user.snapshotEnabled);
   const shortcut = useUi((user) => user.snapshotShortcut);
   const includeAccessibility = useUi((user) => user.snapshotIncludeAccessibility);
-  const playSound = useUi((user) => user.snapshotPlaySound);
-  const sound = useUi((user) => user.snapshotSound);
   const flash = useUi((user) => user.snapshotFlash);
-  const animations = useUi((user) => user.snapshotAnimations);
   const excluded = useUi((user) => user.snapshotExcludedApps);
   const setPrefs = useUi((user) => user.setPrefs);
   const openSetup = useSnapshot((store) => store.openSetup);
@@ -219,12 +216,6 @@ export function SnapshotSettingsSection() {
               <NativeButton variant="ghost" size="sm" onClick={() => setRecording(true)}>Change</NativeButton>
             </Row>
           )}
-          {recording ? (
-            <Row title="Other kinds" description="Both Shift keys, or one modifier pair. Unavailable in this build.">
-              <NativeButton size="sm" disabled>Both Shift keys</NativeButton>
-              <NativeButton size="sm" disabled>Modifier pair</NativeButton>
-            </Row>
-          ) : null}
           {!state.shortcut_registered ? (
             <p className="banner snapshot-error">
               <b>{state.shortcut_message ?? `Another app uses ${shortcutText(shortcut, state.platform)}.`}</b>{" "}
@@ -253,23 +244,6 @@ export function SnapshotSettingsSection() {
             </p>
           ) : null}
 
-          <Row title="Sound" description="Played when a window is captured.">
-            <NativeSelect
-              ariaLabel="Sound"
-              value={sound}
-              onChange={(value) => setPrefs({ snapshotSound: value === "camera-shutter" ? "camera-shutter" : "soft-pop" })}
-              options={[
-                { value: "soft-pop", label: "Soft pop" },
-                { value: "camera-shutter", label: "Shutter" },
-              ]}
-            />
-            <ToggleSwitch
-              className="snapshot-inline-toggle"
-              label="Play a sound"
-              checked={playSound}
-              onChange={(checked) => setPrefs({ snapshotPlaySound: checked })}
-            />
-          </Row>
           <div className="setting-line">
             <ToggleSwitch
               className="snapshot-toggle-row"
@@ -277,15 +251,6 @@ export function SnapshotSettingsSection() {
               description="Flash the screen once when a window is captured."
               checked={flash}
               onChange={(checked) => setPrefs({ snapshotFlash: checked })}
-            />
-          </div>
-          <div className="setting-line">
-            <ToggleSwitch
-              className="snapshot-toggle-row"
-              label="Animations"
-              description="Animate the capture into the draft. Off when Reduce motion is on."
-              checked={animations}
-              onChange={(checked) => setPrefs({ snapshotAnimations: checked })}
             />
           </div>
           <Row title="Apps to skip" description="Orbyn and password managers are skipped. Add other apps here.">

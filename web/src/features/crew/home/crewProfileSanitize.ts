@@ -1,5 +1,6 @@
 import { DEFAULT_BOT_FACE_STYLE, isBotFaceShape, isBotFaceStyle } from "../bot-faces";
-import { isWriterBotRole, type HomeBotRole as BotRole } from "./botRole";
+import { syncBotSunglasses } from "../bot-faces/BotFace";
+import { isWriterBotRole, toCanonicalBotRole, type HomeBotRole as BotRole } from "./botRole";
 import { effortFromModelOptionId } from "./crewProfileCodec";
 import { sanitizeChiefWakeCeiling, sanitizeExecutionPolicy } from "./execution/crewExecutionPolicy";
 import type {
@@ -59,6 +60,7 @@ function sanitizeRole(
   return {
     id: raw.id,
     savedFace: savedFace(raw.savedFace),
+    ...(typeof raw.sunglasses === "boolean" ? { sunglasses: raw.sunglasses } : {}),
     ...(typeof raw.skillProfile === "string" ? { skillProfile: raw.skillProfile } : {}),
     role: raw.role as BotRole,
     faceStyle: isBotFaceStyle(raw.faceStyle) ? raw.faceStyle : fallbackFaceStyle,
@@ -102,6 +104,10 @@ export function sanitizeGlobal(
   const parsedDefaultFaceStyle = isBotFaceStyle(raw.defaultFaceStyle)
     ? raw.defaultFaceStyle
     : fallback.defaultFaceStyle;
+  const parsedRoles = sanitizeRoles(raw.roles, fallback.roles, defaultModelFor, parsedDefaultFaceStyle);
+  const legacy = parsedDefaultFaceStyle === "baby_boss" && parsedRoles.every((r) => r.faceStyle === "baby_boss" && !r.savedFace && r.sunglasses === undefined);
+  const roles = legacy ? parsedRoles.map((r) => ({ ...r, faceStyle: DEFAULT_BOT_FACE_STYLE })) : parsedRoles;
+  syncBotSunglasses(Object.fromEntries(roles.flatMap((r) => [[r.id, r.sunglasses === true], [toCanonicalBotRole(r.role), r.sunglasses === true]])));
   return {
     defaultThreadMode:
       typeof raw.defaultThreadMode === "string" && VALID_THREAD_MODES.has(raw.defaultThreadMode as CrewThreadMode)
@@ -112,7 +118,7 @@ export function sanitizeGlobal(
       typeof raw.botAnimations === "string" && VALID_ANIM_MODES.has(raw.botAnimations as BotAnimMode)
         ? (raw.botAnimations as BotAnimMode)
         : fallback.botAnimations,
-    defaultFaceStyle: parsedDefaultFaceStyle,
+    defaultFaceStyle: legacy ? DEFAULT_BOT_FACE_STYLE : parsedDefaultFaceStyle,
     maxParallelBots: clampParallel(raw.maxParallelBots, fallback.maxParallelBots),
     turnLimit:
       typeof raw.turnLimit === "number" && Number.isFinite(raw.turnLimit) && raw.turnLimit > 0
@@ -122,7 +128,7 @@ export function sanitizeGlobal(
       typeof raw.worktreeCleanup === "string" && VALID_CLEANUP_MODES.has(raw.worktreeCleanup as WorktreeCleanup)
         ? (raw.worktreeCleanup as WorktreeCleanup)
         : fallback.worktreeCleanup,
-    roles: sanitizeRoles(raw.roles, fallback.roles, defaultModelFor, parsedDefaultFaceStyle),
+    roles,
   };
 }
 

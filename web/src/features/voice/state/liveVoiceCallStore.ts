@@ -350,3 +350,10 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
   stopPreview() { stopPreviewPlayback(); set({ previewingVoiceId: null }); },
   reset() { callSeq += 1; liveStatusSeq += 1; stopPreviewPlayback(); set(baseState({})); },
 }));
+
+if (typeof window !== "undefined") {
+  window.addEventListener("orbyn:live-voice-prefs", (e: Event) => {
+    const d = (e as CustomEvent<StoredPrefs>).detail;
+    if (d && typeof d === "object") useLiveVoiceCallStore.setState((s) => ({ voiceId: typeof d.voiceId === "string" && d.voiceId.trim() ? d.voiceId.trim() : s.voiceId, speed: typeof d.speed === "number" ? clampVoiceSpeed(d.speed) : s.speed, language: typeof d.language === "string" && VOICE_LANGUAGE_OPTIONS.some((o) => o.value === d.language) ? d.language : s.language }));
+  });
+}
