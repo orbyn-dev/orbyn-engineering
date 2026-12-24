@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { canSendPersonKey } from "../../../api/personKey";
+import { useLiveVoiceCallStore } from "./liveVoiceCallStore";
 import { useVoiceStore } from "./voiceStore";
 
 export type DictationMode = "idle" | "toggle" | "hold";
@@ -10,6 +11,7 @@ export interface DictationState {
   threadId: string | null;
   interimText: string;
   error: string | null;
+  usedVoiceStore: boolean;
   startDictation(threadId: string, mode?: "toggle" | "hold"): void;
   promoteToHold(): void;
   setInterimText(text: string): void;
@@ -29,6 +31,7 @@ type SpeechRec = {
 };
 
 let activeRec: SpeechRec | null = null;
+let dictationSeq = 0;
 
 function stopBrowserRec(abort = false): void {
   if (!activeRec) return;
@@ -39,17 +42,34 @@ function stopBrowserRec(abort = false): void {
   try { if (abort) rec.abort(); else rec.stop(); } catch { /* ignore */ }
 }
 
-const IDLE = { active: false, mode: "idle" as DictationMode, threadId: null as string | null, interimText: "", error: null as string | null };
+function cleanupOwnedVoiceStore(seq: number): void {
+  const voice = useVoiceStore.getState();
+  const finish = () => {
+    if (seq !== dictationSeq) return;
+    const v = useVoiceStore.getState();
+    if (v.autoDeliver && v.phase !== "idle") return;
+    if (v.partialText || v.finalText || v.error || !v.autoDeliver || v.phase !== "idle") useVoiceStore.setState({ partialText: "", finalText: "", error: null, autoDeliver: true, phase: "idle", vadActive: false });
+  };
+  if (voice.phase === "listening" || voice.activeSessionId !== null) {
+    useVoiceStore.setState({ partialText: "", finalText: "", error: null, autoDeliver: false });
+    void voice.stopListening({ send: false, cancel: true }).then(finish, finish);
+  } else finish();
+}
+
+const IDLE = { active: false, mode: "idle" as DictationMode, threadId: null as string | null, interimText: "", error: null as string | null, usedVoiceStore: false };
 
 export const useDictationStore = create<DictationState>((set, get) => ({
   ...IDLE,
 
   startDictation(threadId, mode = "toggle") {
+    if (useLiveVoiceCallStore.getState().active) return;
+    dictationSeq += 1;
     stopBrowserRec(true);
-    set({ active: true, mode, threadId, interimText: "", error: null });
     const voice = useVoiceStore.getState();
-    if (voice.voiceEnabled && voice.modelReady && canSendPersonKey()) {
-      void voice.startListening(threadId, { autoDeliver: false });
+    const useDaemon = voice.voiceEnabled && voice.modelReady && canSendPersonKey();
+    set({ active: true, mode, threadId, interimText: "", error: null, usedVoiceStore: useDaemon });
+    if (useDaemon) {
+      void voice.startListening(threadId === "new-thread" ? null : threadId, { autoDeliver: false });
       return;
     }
     if (typeof window === "undefined") return;
@@ -79,31 +99,27 @@ export const useDictationStore = create<DictationState>((set, get) => ({
 
   stopDictation(onInsert) {
     const s = get();
+    const seq = dictationSeq;
     const voice = useVoiceStore.getState();
-    const transcript = (s.interimText.trim() || voice.partialText.trim() || voice.finalText.trim()).trim();
+    const transcript = (s.interimText.trim() || (s.usedVoiceStore ? voice.partialText.trim() || voice.finalText.trim() : "")).trim();
     stopBrowserRec(false);
     set(IDLE);
-    if (voice.phase === "listening" || voice.activeSessionId !== null) {
-      void voice.stopListening({ send: false, cancel: true });
-    }
-    if (voice.partialText || voice.finalText || !voice.autoDeliver) {
-      useVoiceStore.setState({ partialText: "", finalText: "", autoDeliver: true });
-    }
+    if (s.usedVoiceStore) cleanupOwnedVoiceStore(seq);
     if (transcript) onInsert?.(transcript);
     return transcript;
   },
 
   cancelDictation() {
+    const s = get();
+    const seq = dictationSeq;
     stopBrowserRec(true);
     set(IDLE);
-    const voice = useVoiceStore.getState();
-    if (voice.phase === "listening" || voice.activeSessionId !== null) {
-      void voice.stopListening({ send: false, cancel: true });
-    }
-    if (voice.partialText || voice.finalText || !voice.autoDeliver) {
-      useVoiceStore.setState({ partialText: "", finalText: "", autoDeliver: true });
-    }
+    if (s.usedVoiceStore) cleanupOwnedVoiceStore(seq);
   },
 
-  reset() { stopBrowserRec(true); set(IDLE); },
+  reset() { dictationSeq += 1; stopBrowserRec(true); set(IDLE); },
 }));
+
+useLiveVoiceCallStore.subscribe((state, prev) => {
+  if (state.active && !prev.active && useDictationStore.getState().active) useDictationStore.getState().cancelDictation();
+});

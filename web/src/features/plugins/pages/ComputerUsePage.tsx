@@ -203,6 +203,8 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   const helperInstalled = permissions?.helper_installed === true;
   const showHelperRow = helperInstalled;
   const isDesktop = desktopSupported || isPermissionsBridgeAvailable();
+  const permissionsLoading = permissions === null && isDesktop && !storeError;
+  const showRequiresDesktop = !isDesktop || (permissions !== null && !desktopSupported);
   const hasMissingRequiredPermission =
     permissions !== null && (!permissions.accessibility || !permissions.screen_recording);
   const showAdHocWarning =
@@ -299,7 +301,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
             Check permissions
           </Button>
         </div>
-        {!desktopSupported ? (
+        {showRequiresDesktop ? (
           <div className="plugins-banner" role="status">
             <span>
               Requires desktop app — OS permission panes can only be inspected and opened from the
@@ -358,8 +360,8 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
               </div>
               <div className="plugins-grant-actions">
                 <StatusPill
-                  tone={!desktopSupported ? "idle" : granted ? "done" : "waiting"}
-                  label={!desktopSupported ? "Requires desktop app" : granted ? "Granted" : "Not granted"}
+                  tone={permissionsLoading || !desktopSupported ? "idle" : granted ? "done" : "waiting"}
+                  label={permissionsLoading ? "Checking…" : !desktopSupported ? "Requires desktop app" : granted ? "Granted" : "Not granted"}
                 />
                 <Button
                   small

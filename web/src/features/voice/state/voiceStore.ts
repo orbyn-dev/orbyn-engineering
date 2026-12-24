@@ -219,8 +219,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const sSeq = ++startSeq;
       ensureStream();
 
-      const explicitThread = threadId?.trim() || null;
-      const targetThreadId = explicitThread ?? resolveTargetThreadId(current.activeThreadId);
+      const explicitNoThread = threadId === null;
+      const explicitThread = typeof threadId === "string" ? threadId.trim() || null : null;
+      const targetThreadId = explicitNoThread
+        ? null
+        : (explicitThread ?? resolveTargetThreadId(current.activeThreadId));
       const autoDeliver = opts?.autoDeliver ?? true;
 
       utteranceTracker.clearLastSession();

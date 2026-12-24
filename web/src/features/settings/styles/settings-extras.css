@@ -75,11 +75,16 @@
     height: 32px;
     margin: 0;
     justify-content: flex-start;
-    gap: 9px;
-    padding: 0 10px;
+    gap: 6px;
+    padding: 0 6px;
+    border: 0;
     border-radius: var(--radius-7);
-    font-size: var(--text-nav);
+    font-size: var(--text-meta);
     font-weight: 400;
+  }
+  .settings-page .settings-side .preferences-back .native-btn-label {
+    flex: 1 1 auto;
+    text-align: left;
   }
   .settings-page .settings-side .settings-search { gap: 10px; }
   .settings-page .settings-side .settings-group {

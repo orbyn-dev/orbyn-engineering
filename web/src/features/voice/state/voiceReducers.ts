@@ -31,7 +31,7 @@ export interface VoiceState {
 
   bootstrap(threadId?: string): Promise<void>;
   subscribeStream(): () => void;
-  startListening(threadId?: string, opts?: { autoDeliver?: boolean }): Promise<boolean>;
+  startListening(threadId?: string | null, opts?: { autoDeliver?: boolean }): Promise<boolean>;
   stopListening(opts?: {
     send?: boolean;
     cancel?: boolean;

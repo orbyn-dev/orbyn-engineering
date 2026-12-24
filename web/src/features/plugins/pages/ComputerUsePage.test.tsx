@@ -199,6 +199,29 @@ describe("ComputerUsePage permissions lifecycle", () => {
       screen.queryByText("After turning it on in System Settings, quit and reopen Orbyn Engineering."),
     ).toBeNull();
   });
+
+  it("shows Checking… pills without flashing Requires desktop app while desktop permissions are loading", async () => {
+    let resolveStatus!: (value: unknown) => void;
+    const statusPending = new Promise((resolve) => { resolveStatus = resolve; });
+    const invoke = vi.fn((command: string) =>
+      command === "computer_permissions_status" ? statusPending : command === "plugin:event|listen" ? Promise.resolve(73) : Promise.resolve(null),
+    );
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1 };
+    vi.spyOn(api, "computerPermissions").mockRejectedValue(new Error("fallback to desktop bridge"));
+
+    render(<ComputerUsePage />);
+    const permSection = screen.getByRole("region", { name: "System permissions" });
+    expect(within(permSection).queryByText(/Requires desktop app/i)).toBeNull();
+    expect(within(permSection).getAllByText("Checking…")).toHaveLength(3);
+    expect(within(permSection).getByRole("button", { name: "Open System Settings for Accessibility" })).toBeDisabled();
+
+    resolveStatus({ platform: "macos", accessibility: true, screen_recording: false, microphone: true, all_granted: false, polling: false, panes: [] });
+    await waitFor(() => expect(within(permSection).queryByText("Checking…")).toBeNull());
+    expect(within(permSection).queryByText(/Requires desktop app/i)).toBeNull();
+    expect(within(permSection).getAllByText("Granted")).toHaveLength(2);
+    expect(within(permSection).getByText("Not granted")).toBeVisible();
+    expect(within(permSection).getByRole("button", { name: "Open System Settings for Accessibility" })).toBeEnabled();
+  });
 });
 
 describe("ComputerUsePage running-app picker", () => {

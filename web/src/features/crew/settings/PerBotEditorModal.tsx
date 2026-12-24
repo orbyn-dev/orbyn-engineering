@@ -1,10 +1,11 @@
-import { useId, useState } from "react";
-import { request } from "../../../api/client";
+import { useId, useMemo, useState } from "react";
+import { api, request } from "../../../api/client";
 import type { EngineModels, ModelInfo, ScheduledTask } from "../../../api/types";
 import type { BotSelectionView } from "../../../generated/BotSelectionView";
 import { useAsync } from "../../../lib/useAsync";
 import { navigate } from "../../../product/state/route";
 import { useUi, type BotEditorPrefs, type BotPermissionMode } from "../../../product/state/ui";
+import { CURATED_VOICE_PRESETS } from "../../../product/voice/voiceCatalog";
 import { Dialog } from "../../../ui/Dialog";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import { BotAvatarPicker, normalizeBotSilhouette, resolveBotColor } from "../bot-faces";
@@ -17,7 +18,6 @@ import type { CrewSelectionEffortOverrides } from "../home/selection/crewSelecti
 import "./perBotEditor.css";
 
 const DEFAULT_BOT_PREFS: BotEditorPrefs = { systemInstructions: "", voiceName: "sage", voiceSpeed: 1.0, voiceLanguage: "auto", permissionMode: "inherit", attachedRoutines: [] };
-const VOICE_OPTIONS = [{ value: "sage", label: "Sage — Warm & calm" }, { value: "cove", label: "Cove — Crisp & clear" }, { value: "juniper", label: "Juniper — Bright & steady" }, { value: "ember", label: "Ember — Low & focused" }, { value: "vale", label: "Vale — Neutral studio" }, { value: "breeze", label: "Breeze — Light & fast" }] as const;
 const VOICE_LANGUAGE_OPTIONS = [{ value: "auto", label: "Auto-detect" }, { value: "en", label: "English" }, { value: "es", label: "Español" }, { value: "fr", label: "Français" }, { value: "de", label: "Deutsch" }, { value: "ja", label: "日本語" }, { value: "zh", label: "中文" }, { value: "vi", label: "Tiếng Việt" }, { value: "ko", label: "한국어" }] as const;
 const PERMISSION_OPTIONS: readonly { value: BotPermissionMode; label: string }[] = [{ value: "inherit", label: "Inherit workspace default" }, { value: "supervised", label: "Supervised" }, { value: "auto_edits", label: "Auto-accept edits" }, { value: "auto", label: "Auto" }, { value: "full_access", label: "Full access" }];
 
@@ -43,6 +43,13 @@ export function PerBotEditorModal({ role, providerChoices, byEngine, liveModelsF
   const [voiceLanguage, setVoiceLanguage] = useState(existing.voiceLanguage);
   const [permissionMode, setPermissionMode] = useState<BotPermissionMode>(existing.permissionMode);
   const [attachedRoutines, setAttachedRoutines] = useState<string[]>(existing.attachedRoutines);
+  const voiceCatalogRes = useAsync("per-bot-voice-catalog", (signal) => (typeof api.voiceCatalog === "function" ? api.voiceCatalog(signal) : Promise.resolve({ voices: [] })), { keep: true });
+  const voiceOptions = useMemo(() => {
+    const live = voiceCatalogRes.data?.voices;
+    const mapped = (Array.isArray(live) && live.length > 0 ? live : CURATED_VOICE_PRESETS).map((e) => ({ value: e.id, label: e.tagline ? `${e.name} — ${e.tagline}` : e.name }));
+    const trimmed = voiceName.trim();
+    return trimmed && !mapped.some((o) => o.value === trimmed) ? [...mapped, { value: trimmed, label: `${trimmed.charAt(0).toUpperCase() + trimmed.slice(1)} (custom)` }] : mapped;
+  }, [voiceCatalogRes.data, voiceName]);
   const [instructionsId, speedId] = [useId(), useId()];
   const tasks = useAsync("per-bot-routines", (signal) => request<ScheduledTask[]>("GET", "/api/tasks", undefined, signal), { keep: true });
   const roleLabel = draftRole.name || draftRole.role;
@@ -87,7 +94,7 @@ export function PerBotEditorModal({ role, providerChoices, byEngine, liveModelsF
         <section className="per-bot-section" aria-label="Voice preferences">
           <h3>Voice &amp; speech</h3>
           <div className="per-bot-grid3">
-            <div className="per-bot-field"><span className="per-bot-label">Voice</span><NativeSelect ariaLabel={`Voice for ${roleLabel}`} value={voiceName} options={VOICE_OPTIONS} onChange={setVoiceName} /></div>
+            <div className="per-bot-field"><span className="per-bot-label">Voice</span><NativeSelect ariaLabel={`Voice for ${roleLabel}`} value={voiceName} options={voiceOptions} onChange={setVoiceName} /></div>
             <div className="per-bot-field"><label htmlFor={speedId} className="per-bot-label">Speed ({voiceSpeed.toFixed(2).replace(/0$/, "")}x)</label><input id={speedId} type="range" min={0.75} max={1.5} step={0.05} aria-label={`Voice speed for ${roleLabel}`} value={voiceSpeed} onChange={(e) => setVoiceSpeed(Number(e.target.value))} /></div>
             <div className="per-bot-field"><span className="per-bot-label">Language</span><NativeSelect ariaLabel={`Voice language for ${roleLabel}`} value={voiceLanguage} options={VOICE_LANGUAGE_OPTIONS} onChange={setVoiceLanguage} /></div>
           </div>

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ApiFailure } from "../../api/client";
+import { ApiFailure, api } from "../../api/client";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -10,6 +10,7 @@ import { DRAFT_KEY, useDraftStore } from "../../product/state/draftStore";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../test-support";
+import { useDictationStore, useLiveVoiceCallStore, useVoiceStore } from "../voice";
 import { DraftView } from "./DraftView";
 import { useDraftModelDefaults } from "./useDraftModelDefaults";
 
@@ -36,6 +37,11 @@ beforeEach(() => {
   // The real model store reads the lists the composer's picker asks for; the service is the only fake.
   mock = installMockFetch();
   vi.mocked(useDraftModelDefaults).mockReturnValue(noDefaults);
+  useVoiceStore.getState().reset();
+  useDictationStore.getState().reset();
+  useLiveVoiceCallStore.getState().reset();
+  useDraftStore.setState({ files: [], snapShots: [], launch: null, missingAttachments: false });
+  useUi.getState().setDraft(DRAFT_KEY, "");
 });
 
 it("keeps the draft frame mounted and unseen until projects and engines arrive, so nothing shifts", () => {
@@ -276,4 +282,42 @@ it("scopes flex-column box layout and padded textarea sizing to .draft-stage so 
   const draftCss = readFileSync(join(process.cwd(), "src/features/onboarding/styles/draftView.css"), "utf8");
   expect(draftCss).toMatch(/\.draft-stage\s+\.composer-box\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/s);
   expect(draftCss).toMatch(/\.draft-stage\s+\.composer\s+textarea\s*\{[^}]*min-height:\s*64px;[^}]*padding:\s*14px\s+16px\s+8px;/s);
+});
+
+it("renders dual Dictate + empty-input Start voice chat waveform on DraftView, morphs to Send on text or file, and opens LiveVoiceCallOverlay without stacking", async () => {
+  const user = userEvent.setup();
+  const codex = { id: "codex", name: "Codex", installed: true, capabilities: { managed: true, permission_modes: ["supervised", "full_access"], approvals: true, skill_delivery: [] } } as unknown as EngineStatus;
+  vi.mocked(useDraftModelDefaults).mockReturnValue({ ...noDefaults, installed: [codex], engine: codex, model: "gpt-5" });
+  useWorkspace.setState({ projects: { data: [{ id: "a", name: "Fixture", trusted: true, is_git: true, path: "/fixture/a" } as Project], loading: false, error: null }, engines: { data: [codex], loading: false, error: null }, threads: {}, managed: { data: null, loading: false, error: null } });
+  useVoiceStore.setState({ voiceEnabled: true, modelReady: true, error: "Stale mic error" });
+
+  render(<DraftView projectId="a" />);
+  expect(screen.getByTestId("composer-dictate-btn")).toBeVisible();
+  const startVoice = screen.getByRole("button", { name: "Start voice chat" });
+  expect(startVoice).toHaveAttribute("data-composer-action", "voice");
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+
+  const liveStartSpy = vi.spyOn(api, "voiceLiveStart").mockResolvedValue({ active: true, session_id: "live-draft", provider: "local_hybrid", thread_id: null, locale: "en-US", tools: [], screen_frames_enabled: false, key_configured: true, last_announcement: null, error: null });
+  await act(async () => { await useLiveVoiceCallStore.getState().startCall({ threadId: "t-1" }); await useLiveVoiceCallStore.getState().stopCall(); });
+  liveStartSpy.mockClear();
+
+  await user.click(startVoice);
+  expect(await screen.findByTestId("live-voice-call-overlay")).toBeVisible();
+  expect(liveStartSpy).toHaveBeenCalledWith(expect.not.objectContaining({ thread_id: "t-1" }));
+  expect(useLiveVoiceCallStore.getState().threadId).toBeNull();
+  expect(screen.queryByTestId("live-voice-header")).toBeNull();
+  await act(async () => { await useLiveVoiceCallStore.getState().stopCall(); });
+  expect(screen.queryByTestId("live-voice-call-overlay")).toBeNull();
+  expect(screen.queryByTestId("live-voice-header")).toBeNull();
+
+  act(() => useDraftStore.getState().setFiles([new File(["a"], "spec.md")]));
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  act(() => useDraftStore.getState().setFiles([]));
+  expect(screen.getByRole("button", { name: "Start voice chat" })).toBeVisible();
+
+  act(() => { useDictationStore.getState().startDictation(DRAFT_KEY, "toggle"); useDictationStore.getState().setInterimText("Draft via dictation"); });
+  expect(screen.getByTestId("composer-dictation-bar")).toHaveTextContent("Draft via dictation");
+  await user.click(screen.getByRole("button", { name: "Insert dictation" }));
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Draft via dictation");
+  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
 });

@@ -31,14 +31,16 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
   const tooltipId = useId();
   const active = useDictationStore((s) => s.active && s.threadId === threadId);
   const mode = useDictationStore((s) => s.mode);
+  const liveCallActive = useLiveVoiceCallStore((s) => s.active);
   const startDictation = useDictationStore((s) => s.startDictation);
   const promoteToHold = useDictationStore((s) => s.promoteToHold);
   const stopDictation = useDictationStore((s) => s.stopDictation);
+  const effectiveDisabled = disabled || liveCallActive;
 
   const onInsertRef = useRef(onInsertTranscript);
   onInsertRef.current = onInsertTranscript;
-  const disabledRef = useRef(disabled);
-  disabledRef.current = disabled;
+  const disabledRef = useRef(effectiveDisabled);
+  disabledRef.current = effectiveDisabled;
 
   const btnRef = useRef<HTMLButtonElement>(null);
   const pDownAt = useRef<number | null>(null);
@@ -139,7 +141,7 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
   const ariaLabel = active ? (mode === "hold" ? "Release to finish dictation" : "Stop dictation") : tooltipText;
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (disabled || event.button !== 0) return;
+    if (effectiveDisabled || event.button !== 0) return;
     skipClick.current = true;
     if (active) { pStopOnUp.current = true; pDownAt.current = null; return; }
     pStopOnUp.current = false;
@@ -151,7 +153,7 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
 
   const handleClick = () => {
     if (skipClick.current) { skipClick.current = false; return; }
-    if (disabled) return;
+    if (effectiveDisabled) return;
     if (active) stopDictation(onInsertRef.current);
     else startDictation(threadId, "toggle");
   };
@@ -162,7 +164,7 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
         ref={btnRef}
         type="button" className="dictate-mic-btn" aria-label={ariaLabel} aria-pressed={active} aria-describedby={tooltipId}
         title={tooltipText} data-dictating={active ? "true" : "false"} data-dictate-mode={active ? mode : "idle"}
-        data-testid="composer-dictate-btn" disabled={disabled} onPointerDown={handlePointerDown} onClick={handleClick}
+        data-testid="composer-dictate-btn" disabled={effectiveDisabled} onPointerDown={handlePointerDown} onClick={handleClick}
       >
         {active ? <Square size={11} fill="currentColor" aria-hidden /> : <Mic size={15} aria-hidden />}
       </button>
@@ -187,23 +189,30 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
   const active = useDictationStore((s) => s.active && s.threadId === threadId);
   const mode = useDictationStore((s) => s.mode);
   const interimText = useDictationStore((s) => s.interimText);
+  const dictationError = useDictationStore((s) => s.error);
+  const usedVoiceStore = useDictationStore((s) => s.usedVoiceStore);
   const stopDictation = useDictationStore((s) => s.stopDictation);
   const cancelDictation = useDictationStore((s) => s.cancelDictation);
+  const liveCallActive = useLiveVoiceCallStore((s) => s.active);
   const voicePartial = useVoiceStore((s) => s.partialText);
   const voiceFinal = useVoiceStore((s) => s.finalText);
+  const voiceError = useVoiceStore((s) => s.error);
   const vadActive = useVoiceStore((s) => s.vadActive);
 
-  if (!active) return null;
+  if (!active || liveCallActive) return null;
   const shortcut = dictateShortcutInfo();
-  const transcript = interimText.trim() || voicePartial.trim() || voiceFinal.trim();
+  const displayError = dictationError || (usedVoiceStore ? voiceError : null);
+  const transcript = interimText.trim() || (usedVoiceStore ? voicePartial.trim() || voiceFinal.trim() : "");
   const hint = mode === "hold" ? `Release ${shortcut.label} to insert…` : `Listening… tap mic or ${shortcut.label} to insert`;
 
   return (
     <div className="dictate-inline-bar" role="status" aria-live="polite" aria-label="Dictation active" data-testid="composer-dictation-bar" data-dictate-mode={mode}>
-      <span className="dictate-levels" data-active={vadActive || Boolean(transcript) ? "true" : "listening"} aria-hidden="true">
+      <span className="dictate-levels" data-active={!displayError && (vadActive || Boolean(transcript)) ? "true" : "listening"} aria-hidden="true">
         {LEVEL_BARS.map((idx) => <i key={idx} />)}
       </span>
-      <span className="dictate-inline-text">{transcript || hint}</span>
+      <span className={displayError ? "dictate-inline-text dictate-inline-error" : "dictate-inline-text"} role={displayError ? "alert" : undefined}>
+        {displayError ?? (transcript || hint)}
+      </span>
       <span className="dictate-inline-actions">
         <button type="button" className="dictate-inline-action dictate-inline-done" aria-label="Insert dictation" title="Insert dictation" onClick={() => stopDictation(onInsertTranscript)}>
           <Check size={13} aria-hidden /><span>Done</span>
@@ -217,13 +226,13 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
 }
 
 export interface ComposerStartVoiceButtonProps {
-  threadId: string;
+  threadId?: string;
   disabled?: boolean;
 }
 
 /** Primary circular "Start voice chat" waveform button shown when the composer is empty. */
 export function ComposerStartVoiceButton({ threadId, disabled = false }: ComposerStartVoiceButtonProps): JSX.Element {
-  const callActive = useLiveVoiceCallStore((s) => s.active && (!s.threadId || s.threadId === threadId));
+  const callActive = useLiveVoiceCallStore((s) => s.active && (!threadId || !s.threadId || s.threadId === threadId));
   const startCall = useLiveVoiceCallStore((s) => s.startCall);
   const stopCall = useLiveVoiceCallStore((s) => s.stopCall);
   const label = callActive ? "End voice chat" : "Start voice chat";
@@ -232,7 +241,7 @@ export function ComposerStartVoiceButton({ threadId, disabled = false }: Compose
     <button
       type="button" className="send-btn voice-start-btn" aria-label={label} title={label} aria-pressed={callActive}
       data-composer-action="voice" data-active={callActive ? "true" : "false"} data-testid="composer-start-voice-btn"
-      disabled={disabled} onClick={() => { if (callActive) void stopCall(); else void startCall({ threadId }); }}
+      disabled={disabled} onClick={() => { if (callActive) void stopCall(); else void startCall(threadId ? { threadId } : undefined); }}
     >
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M4 12v0M8 8v8M12 5v14M16 8v8M20 12v0" />

@@ -47,6 +47,12 @@
   min-width: 0;
   gap: 4px;
 }
+.draft-stage .draft-composer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
 @container (max-width: 480px) {
   .draft-stage .composer-bar {
     gap: 2px;

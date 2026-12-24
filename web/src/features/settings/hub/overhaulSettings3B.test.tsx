@@ -4,12 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalSettingsSection, parseRoute } from "../../../product/state/route";
 import { defaultPrefs, useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
+import { resetComputerControlStore } from "../../computer";
 import { PerBotEditorModal } from "../../crew/settings/PerBotEditorModal";
 import { PointAndChatTip } from "../../onboarding/pointAndChat/PointAndChatTip";
+import { resetPluginsStore } from "../../plugins";
 import { SettingsPage } from "../SettingsPage";
 import { validateMcpDraft } from "./AddMcpServerModal";
 
 beforeEach(() => {
+  delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  resetPluginsStore();
+  resetComputerControlStore();
   installMockFetch();
   window.location.hash = "";
   Element.prototype.scrollIntoView = vi.fn();
@@ -18,7 +23,12 @@ beforeEach(() => {
     spendCaps: { ...defaultPrefs.spendCaps }, customMcpServers: [], botCustomizations: {}, snapshotExcludedApps: [],
   });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  resetPluginsStore();
+  resetComputerControlStore();
+  vi.restoreAllMocks();
+});
 
 describe("Phase 3B (#4638) 7-Tab Settings consolidation & legacy redirects", () => {
   it("renders all 7 calm top-level Settings tabs and preserves prototype-safe legacy aliases", async () => {
@@ -148,5 +158,45 @@ describe("Phase 3B (#4638) 7-Tab Settings consolidation & legacy redirects", () 
     await user.click(within(region).getByRole("button", { name: "Dismiss Point and Chat tip" }));
     expect(useUi.getState().pointAndChatTipDismissed).toBe(true);
     expect(screen.queryByRole("region", { name: "Point and Chat tip" })).toBeNull();
+  });
+
+  it("exposes 1-click Grant Computer Access in Permissions & Safety on desktop and hydrates on cold mount", async () => {
+    const user = userEvent.setup();
+    const browserView = render(<SettingsPage section="safety" onClose={() => undefined} />);
+    await screen.findByText("Computer Use & macOS permissions");
+    expect(screen.queryByRole("button", { name: "Grant Computer Access" })).toBeNull();
+    browserView.unmount();
+
+    const helperPath = "/Users/dev/Library/Application Support/Orbyn/Orbyn Computer Use.app";
+    const tcc = { supported: true, accessibility: false, screen_recording: false, all_granted: false, step: "accessibility", step_index: 1, total_steps: 2, helper_bundle_path: helperPath };
+    const invoke = vi.fn(async (cmd: string) =>
+      cmd === "open_computer_use_grant_companion" ? { ...tcc, open: true }
+        : cmd === "computer_use_tcc_status" ? { ...tcc, open: false }
+          : cmd === "computer_permissions_status" ? { platform: "macos", accessibility: false, screen_recording: false, microphone: true, all_granted: false, polling: false, panes: [] } : null,
+    );
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+
+    render(<SettingsPage section="safety" onClose={() => undefined} />);
+    const grantBtn = await screen.findByRole("button", { name: "Grant Computer Access" });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("computer_use_tcc_status", undefined));
+    expect(screen.getByRole("link", { name: "Configure" })).toBeVisible();
+    await user.click(grantBtn);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("open_computer_use_grant_companion", { helperBundlePath: helperPath }));
+    expect(await screen.findByRole("button", { name: "Companion open" })).toBeDisabled();
+  });
+
+  it("syncs Per-Bot Editor voice list with Phase 4 catalog and preserves legacy saved custom voice", async () => {
+    const user = userEvent.setup();
+    const role = { id: "build", role: "build" as const, name: "Builder", provider: "codex", model: "gpt-5", effort: "Medium" as const, enabled: true, faceStyle: "mochi" as const, responsibility: "", isolatedWorktree: false };
+    const fresh = render(<PerBotEditorModal role={role} providerChoices={["codex"]} byEngine={{}} liveModelsFor={() => undefined} onUpdateRole={() => undefined} onClose={() => undefined} />);
+    await user.click(within(await screen.findByRole("dialog", { name: /Per-Bot Editor · Builder/ })).getByRole("button", { name: "Voice for Builder" }));
+    const optionTexts = screen.getAllByRole("option").map((opt) => opt.textContent ?? "");
+    expect(optionTexts).toEqual(["Sage — Warm & calm", "Helix — Crisp & clear", "Liora — Bright & steady", "Atlas — Low & focused", "Nova — Neutral studio", "Cove — Light & fast"]);
+    expect(optionTexts.join(" ")).not.toMatch(/Juniper|Ember|Vale|Breeze/);
+    fresh.unmount();
+
+    useUi.getState().setPrefs({ botCustomizations: { build: { systemInstructions: "", voiceName: "juniper", voiceSpeed: 1, voiceLanguage: "auto", permissionMode: "inherit", attachedRoutines: [] } } });
+    render(<PerBotEditorModal role={role} providerChoices={["codex"]} byEngine={{}} liveModelsFor={() => undefined} onUpdateRole={() => undefined} onClose={() => undefined} />);
+    expect(within(await screen.findByRole("dialog", { name: /Per-Bot Editor · Builder/ })).getByRole("button", { name: "Voice for Builder" })).toHaveTextContent("Juniper (custom)");
   });
 });
