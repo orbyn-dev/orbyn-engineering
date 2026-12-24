@@ -58,9 +58,7 @@ const K_CG_KEYBOARD_EVENT_KEYCODE: u32 = 9;
 const K_CG_EVENT_SOURCE_USER_DATA: u32 = 42;
 const K_VK_ESCAPE: u16 = 53;
 
-/// Cross-process tag (`"ORBYNSYN"`) written to `kCGEventSourceUserData` (field 42) by
-/// `orbyn-computer` on every synthetic `CGEvent`.
-const ORBYN_SYNTHETIC_EVENT_TAG: i64 = 0x4F52_4259_4E53_594E;
+use orbyn_contracts::ORBYN_SYNTHETIC_EVENT_TAG;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {

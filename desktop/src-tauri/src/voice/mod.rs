@@ -55,6 +55,9 @@ pub struct DesktopVoiceStartOptions {
     pub active_window_id: Option<String>,
     pub app_name: Option<String>,
     pub window_title: Option<String>,
+    #[allow(dead_code)] // Contract seam wired by W2 manual-stop session control.
+    #[serde(default)]
+    pub manual_stop: bool,
 }
 
 /// Result returned by `voice_start`.

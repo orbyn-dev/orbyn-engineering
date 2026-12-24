@@ -77,7 +77,10 @@ impl PermissionBackend for FakePermissionBackend {
             all_granted: true,
             screen_recording_requires_relaunch: Some(false),
             ad_hoc_signed: Some(false),
-            bundle_id: Some("com.orbyn.computer-use.test".to_owned()),
+            bundle_id: Some(format!(
+                "{}.test",
+                orbyn_contracts::COMPUTER_HELPER_BUNDLE_ID
+            )),
             bundle_path: Some("/Applications/OrbynComputerUse.app".to_owned()),
             executable_path: Some("/usr/local/bin/orbyn-computer-use".to_owned()),
             helper_pid: std::process::id(),

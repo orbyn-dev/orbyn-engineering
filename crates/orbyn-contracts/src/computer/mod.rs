@@ -1,7 +1,21 @@
 //! Computer use plugin configuration, app consent, permissions, overlay, and history contracts.
 
+pub mod protected_apps;
+
+pub use protected_apps::{is_protected_app, is_protected_credential_app};
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+/// Tag written to `kCGEventSourceUserData` (field 42) on every synthetic `CGEvent` posted by
+/// Orbyn (`"ORBYNSYN"` in ASCII) so safety monitors and the live pill ignore agent input.
+pub const ORBYN_SYNTHETIC_EVENT_TAG: i64 = 0x4F52_4259_4E53_594E;
+
+/// Canonical macOS bundle identifier for the privileged `Orbyn Computer Use.app` helper.
+pub const COMPUTER_HELPER_BUNDLE_ID: &str = "com.kinqsradio.orbyn.computer-use";
+
+/// Maximum interval between two `Esc` presses to trigger a double-`Esc` panic abort.
+pub const DOUBLE_ESC_WINDOW_MS: u64 = 1_000;
 
 wire_enum! {
 #[derive(Default)]
@@ -238,7 +252,7 @@ mod tests {
             platform: "macos".into(),
             detail: Some("Screen recording requires restart".into()),
             helper_running: Some(true),
-            helper_bundle_id: Some("com.orbyn.computer-use".into()),
+            helper_bundle_id: Some(COMPUTER_HELPER_BUNDLE_ID.into()),
             helper_bundle_path: Some("/Applications/Orbyn Computer Use.app".into()),
             helper_installed: Some(true),
             ad_hoc_signed: Some(false),

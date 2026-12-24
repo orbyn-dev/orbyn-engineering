@@ -21,7 +21,8 @@ Rules (the baseline may only shrink):
   * inside crates/orbyn-core/src/, FORBIDDEN_GROUP_IMPORTS blocks a group from importing
     the domain groups it must not depend on (redaction, the leaf groups, crew, agents,
     conversation and plugins); the thin desktop shell under desktop/src-tauri/src/ may
-    not import backend product crates except orbyn_voice, or SQLite, nor spawn git;
+    not import backend product crates except orbyn_voice and shared leaf orbyn_contracts,
+    or SQLite, nor spawn git;
   * a baselined item that no longer exists (file gone or under the limit, reference
     removed) fails, so re-run `--update` and the baseline shrinks. A file that shrinks
     but stays long only prints a notice.
@@ -128,7 +129,7 @@ FORBIDDEN_GROUP_IMPORTS = {
 DESKTOP_SHELL = "desktop/src-tauri/src/"
 DESKTOP_FORBIDDEN_IDENTIFIER = re.compile(
     r"\b(?:orbyn_core|orbyn_store|orbyn_host|orbyn_crew|orbyn_scm|orbyn_issues|"
-    r"orbyn_devices|orbyn_redaction|orbyn_util|orbyn_contracts|orbyn_computer|"
+    r"orbyn_devices|orbyn_redaction|orbyn_util|orbyn_computer|"
     r"orbyn_code_sandbox|rusqlite)\b"
 )
 COMMAND_ALIAS = re.compile(
@@ -360,7 +361,7 @@ def compare(current, baseline):
         )
     for rel, refs in current.get("desktop_boundary", {}).items():
         failures.append(
-            f"{rel} breaks the thin desktop shell boundary: {', '.join(refs)} (desktop/src-tauri talks to orbynd; it imports no backend product crate except orbyn_voice, no SQLite, and spawns no git)"
+            f"{rel} breaks the thin desktop shell boundary: {', '.join(refs)} (desktop/src-tauri talks to orbynd; it imports no backend product crate except orbyn_voice and orbyn_contracts, no SQLite, and spawns no git)"
         )
     return failures, notices
 
