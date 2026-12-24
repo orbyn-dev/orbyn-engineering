@@ -44,6 +44,23 @@ function isAccessLoss(error: unknown): boolean {
   return error instanceof ApiFailure && (error.status === 401 || error.status === 403);
 }
 
+function normalizeSummaries(raw: unknown): SecurityReviewSummary[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is SecurityReviewSummary => {
+    if (typeof item !== "object" || item === null) return false;
+    const record = item as Record<string, unknown>;
+    return (
+      typeof record.id === "string" &&
+      typeof record.status === "string" &&
+      typeof record.finding_count === "number"
+    );
+  });
+}
+
+function formatSummarySha(sha: unknown): string {
+  return typeof sha === "string" && sha.length > 0 ? sha.slice(0, 10) : "—";
+}
+
 export function SecurityReviewPage({
   projects: explicitProjects,
   initialProjectId,
@@ -144,7 +161,7 @@ export function SecurityReviewPage({
     securityApi
       .listReports(selectedProject.id, controller.signal)
       .then((items) => {
-        if (!controller.signal.aborted) setSummaries(items);
+        if (!controller.signal.aborted) setSummaries(normalizeSummaries(items));
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
@@ -168,6 +185,7 @@ export function SecurityReviewPage({
       .previewScope(selectedProject.id, selectedPaths, controller.signal)
       .then((nextPreview) => {
         if (controller.signal.aborted) return;
+        if (!nextPreview || typeof nextPreview !== "object") { setPreview(null); setConfirmed(false); setPreviewError("Could not read security review preview."); return; }
         setPreview((prev) => {
           if (
             !prev ||
@@ -214,7 +232,8 @@ export function SecurityReviewPage({
         try {
           const report = await securityApi.getReport(selectedProject.id, reportId, controller.signal);
           if (controller.signal.aborted) return;
-          const finding = routeFindingId ? report.findings.find((item) => item.id === routeFindingId) : undefined;
+          const findings = Array.isArray(report?.findings) ? report.findings : [];
+          const finding = routeFindingId ? findings.find((item) => item.id === routeFindingId) : undefined;
           setActiveReport(report);
           setActiveFindingId(finding?.id ?? null);
           setView(finding ? "finding" : "report");
@@ -238,7 +257,7 @@ export function SecurityReviewPage({
       for (const project of projects) {
         if (!project.trusted || project.id === selectedProject?.id) continue;
         try {
-          const items = await securityApi.listReports(project.id, controller.signal);
+          const items = normalizeSummaries(await securityApi.listReports(project.id, controller.signal));
           if (controller.signal.aborted) return;
           if (items.some((item) => item.id === reportId)) {
             setSelectedProjectId(project.id);
@@ -269,7 +288,8 @@ export function SecurityReviewPage({
     if (route.name !== "security-review" || !routeReportId || !activeReport) return;
     if (routeReportId !== activeReport.id) return;
     if (routeFindingId) {
-      const finding = activeReport.findings.find((item) => item.id === routeFindingId);
+      const findings = Array.isArray(activeReport.findings) ? activeReport.findings : [];
+      const finding = findings.find((item) => item.id === routeFindingId);
       if (finding) {
         setActiveFindingId(finding.id);
         setView("finding");
@@ -311,7 +331,7 @@ export function SecurityReviewPage({
       const report = await securityApi.startReview(
         {
           project_id: selectedProject.id,
-          selected_paths: preview.selected_files.map((f) => f.path),
+          selected_paths: (Array.isArray(preview.selected_files) ? preview.selected_files : []).map((f) => f.path),
           snapshot_digest: preview.snapshot_digest,
           confirmed: true,
           idempotency_key: idempotencyKey,
@@ -335,7 +355,7 @@ export function SecurityReviewPage({
           reviewed_head_sha: report.reviewed_head_sha,
           status: report.status,
           created_at: report.created_at,
-          finding_count: report.findings.length,
+          finding_count: Array.isArray(report.findings) ? report.findings.length : 0,
           stale: report.stale,
         },
         ...prev.filter((item) => item.id !== report.id),
@@ -410,7 +430,7 @@ export function SecurityReviewPage({
           prev
             ? {
                 ...prev,
-                findings: prev.findings.map((f) => (f.id === updated.id ? updated : f)),
+                findings: (Array.isArray(prev.findings) ? prev.findings : []).map((f) => (f.id === updated.id ? updated : f)),
               }
             : null,
         );
@@ -451,7 +471,7 @@ export function SecurityReviewPage({
   }, [selectedProject, activeReport, clearPrivateState]);
 
   const activeFinding = useMemo(
-    () => activeReport?.findings.find((f) => f.id === activeFindingId) ?? null,
+    () => (Array.isArray(activeReport?.findings) ? activeReport.findings : []).find((f) => f.id === activeFindingId) ?? null,
     [activeReport, activeFindingId],
   );
   const resolvingRouteReport =
@@ -558,7 +578,7 @@ export function SecurityReviewPage({
                         className={`psr-history-item${selected ? " is-selected" : ""}`}
                         onClick={() => handleOpenReport(item.id)}
                       >
-                        <span className="psr-mono">{item.reviewed_head_sha.slice(0, 10)}</span>
+                        <span className="psr-mono">{formatSummarySha(item.reviewed_head_sha)}</span>
                         <span className="psr-history-meta">
                           {item.finding_count}{" "}
                           {item.finding_count === 1 ? "concern" : "concerns"}

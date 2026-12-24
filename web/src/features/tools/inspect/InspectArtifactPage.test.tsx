@@ -276,4 +276,13 @@ describe("InspectArtifactPage", () => {
     expect(screen.getByLabelText("Local file path")).toHaveValue("");
     expect(spy).toHaveBeenCalledTimes(3);
   });
+
+  it("renders a div root without nested <main> and exposes data-page-title + tabIndex=-1 on h1", () => {
+    const { container } = render(<InspectArtifactPage />);
+    expect(container.querySelector("main")).toBeNull();
+    expect(container.querySelector("div.inspect-page")).not.toBeNull();
+    const heading = screen.getByRole("heading", { level: 1, name: "Inspect artifact" });
+    expect(heading).toHaveAttribute("data-page-title");
+    expect(heading).toHaveAttribute("tabindex", "-1");
+  });
 });

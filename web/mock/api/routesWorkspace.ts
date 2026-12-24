@@ -10,6 +10,7 @@ import { providerMatrix, providerReadiness } from "../providers/providerWorkspac
 import { noteSetupProbe } from "../providers/workspaceSetup.ts";
 import { handleOrgBillingRoute } from "../orgBilling/handler.ts";
 import { handleProjectForgeIdentity, mockForgesResponse } from "./forge/identities.ts";
+import { handleSecurityReviewRoute } from "./security/reviews.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
 import { capabilityMatrix, readinessFor } from "./readiness.ts";
@@ -97,6 +98,8 @@ export function handleWorkspaceRoutes(
 ): MockResponse | null {
   const orgBilling = handleOrgBillingRoute(ctx, key, seg, data);
   if (orgBilling) return orgBilling;
+  const securityReview = handleSecurityReviewRoute(ctx, key, seg, data);
+  if (securityReview) return securityReview;
   switch (key) {
       case "GET /api/fs": {
         const given = ctx.foldersMock.list(query.get("path"));

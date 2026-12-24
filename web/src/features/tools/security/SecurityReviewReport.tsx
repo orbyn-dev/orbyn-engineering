@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { shortSha } from "../../../lib/format";
+import { NarrowBack } from "../../../product/ui/states";
 import { NativeSelect } from "../../../ui/native";
 import type {
   SecurityFindingDisposition,
@@ -54,7 +55,17 @@ export function SecurityReviewReport({
 }: SecurityReviewReportProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const filteredFindings = report.findings.filter((finding) => {
+  const findings = Array.isArray(report?.findings) ? report.findings : [];
+  const reviewedFiles = Array.isArray(report?.reviewed_files) ? report.reviewed_files : [];
+  const omittedFiles = Array.isArray(report?.omitted_files) ? report.omitted_files : [];
+  const reviewedSha = typeof report?.reviewed_head_sha === "string" && report.reviewed_head_sha.length > 0
+    ? shortSha(report.reviewed_head_sha)
+    : "—";
+  const currentSha = typeof report?.current_head_sha === "string" && report.current_head_sha.length > 0
+    ? shortSha(report.current_head_sha)
+    : null;
+
+  const filteredFindings = findings.filter((finding) => {
     if (severityFilter !== "all" && finding.severity !== severityFilter) return false;
     if (dispositionFilter !== "all" && finding.disposition !== dispositionFilter) return false;
     return true;
@@ -64,9 +75,12 @@ export function SecurityReviewReport({
     <section className="psr-report" aria-label="Private security review report">
       <div className="psr-card">
         <div className="psr-card-head">
-          <div>
+          <div className="psr-card-head-main">
             <div className="psr-title-row">
-              <h2 className="psr-title">Private review report</h2>
+              <NarrowBack />
+              <h1 className="psr-title" data-page-title tabIndex={-1}>
+                Private review report
+              </h1>
               <span className={`psr-status-badge psr-status-${report.status}`}>
                 {STATUS_LABELS[report.status]}
               </span>
@@ -126,12 +140,12 @@ export function SecurityReviewReport({
         {report.stale && (
           <div className="psr-banner psr-banner-warn" role="status">
             <strong>Changes since review.</strong> This report covers revision{" "}
-            <span className="psr-mono">{shortSha(report.reviewed_head_sha)}</span>
-            {report.current_head_sha ? (
+            <span className="psr-mono">{reviewedSha}</span>
+            {currentSha ? (
               <>
                 {" "}
                 and the checkout is now at{" "}
-                <span className="psr-mono">{shortSha(report.current_head_sha)}</span>
+                <span className="psr-mono">{currentSha}</span>
               </>
             ) : null}
             .
@@ -142,16 +156,16 @@ export function SecurityReviewReport({
           <div>
             <dt>Reviewed revision</dt>
             <dd className="psr-mono" title={report.reviewed_head_sha}>
-              {shortSha(report.reviewed_head_sha)}
+              {reviewedSha}
             </dd>
           </div>
           <div>
             <dt>Reviewed files</dt>
-            <dd>{report.reviewed_files.length}</dd>
+            <dd>{reviewedFiles.length}</dd>
           </div>
           <div>
             <dt>Omitted files</dt>
-            <dd>{report.omitted_files.length}</dd>
+            <dd>{omittedFiles.length}</dd>
           </div>
           <div>
             <dt>Local retention</dt>
@@ -212,14 +226,14 @@ export function SecurityReviewReport({
         </div>
 
         <div className="psr-section">
-          {report.findings.length === 0 ? (
+          {findings.length === 0 ? (
             report.status === "completed" ? (
               <div className="psr-empty-state">
                 <strong>No concerns reported in the reviewed changes</strong>
                 <p className="psr-muted">
-                  Only the {report.reviewed_files.length} selected{" "}
-                  {report.reviewed_files.length === 1 ? "file was" : "files were"} reviewed at{" "}
-                  <span className="psr-mono">{shortSha(report.reviewed_head_sha)}</span>.
+                  Only the {reviewedFiles.length} selected{" "}
+                  {reviewedFiles.length === 1 ? "file was" : "files were"} reviewed at{" "}
+                  <span className="psr-mono">{reviewedSha}</span>.
                 </p>
               </div>
             ) : (

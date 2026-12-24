@@ -7,6 +7,10 @@
   margin: 0 auto;
   padding: 24px 32px 48px;
 }
+.shell:has(> .titlebar[data-bar="float"]) .screen-boundary {
+  padding-top: calc(var(--titlebar-h) + 12px);
+  padding-right: max(32px, calc(var(--bar-end-w, 0px) + 26px));
+}
 .page-centered {
   min-height: 100%;
   justify-content: center;
