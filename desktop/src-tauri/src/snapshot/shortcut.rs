@@ -62,6 +62,7 @@ pub(crate) fn apply_app_chord(
 pub(crate) fn coord_error(label: &str, err: &ApplyErr<String>, settings: bool) -> String {
     use {ApplyErr::Claim, ClaimErr::Conflict};
     let why = match err {
+        Claim(ClaimErr::InvalidShortcut) => "is not a supported shortcut".into(),
         Claim(Conflict(Sc::OwnedBy(o))) => format!("is already used by {o}"),
         Claim(Conflict(Sc::ReservedPanicKey)) => "is reserved for emergency stop".into(),
         _ if settings => "is held by another app".into(),
@@ -111,7 +112,7 @@ pub fn apply(
     };
     let res = apply_app_chord(app, owner, &chord, &mut registration.shortcut, emit);
     let label = chord_text(&chord);
-    registration.registered = res.is_ok();
+    registration.registered = registration.shortcut.is_some();
     registration.message = res.err().map(|e| coord_error(&label, &e, false));
 }
 
@@ -297,6 +298,10 @@ mod tests {
         let no = |_, _| unreachable!();
         let err = apply_coordinated(&c, (o, "Option+Space", b), &mut slot, no, unreg).unwrap_err();
         assert!(coord_error("⌥ Space", &err, true).contains("Quick Launcher") && slot == Some(a));
+        assert!(
+            coord_error("?", &ApplyErr::Claim(ClaimErr::InvalidShortcut), true)
+                .contains("not a supported shortcut")
+        );
         let fb = |sc, r| (sc != b).then(|| ok(sc, r)).unwrap_or(Err("busy".into()));
         assert!(apply_coordinated(&c, (o, "Cmd+Shift+8", b), &mut slot, fb, unreg).is_err());
         assert!(slot == Some(a) && *active.borrow() == vec![(a, true)]);

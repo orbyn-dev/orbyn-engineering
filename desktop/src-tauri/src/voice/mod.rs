@@ -118,6 +118,7 @@ pub(super) struct VoiceRuntimeState {
     cancel_flag: Option<Arc<AtomicBool>>,
     done_signal: Option<Arc<(Mutex<bool>, Condvar)>>,
     hotkey_shortcut: Option<Shortcut>,
+    hotkey_push_to_talk: bool,
 }
 
 impl Default for VoiceRuntimeState {
@@ -135,6 +136,7 @@ impl Default for VoiceRuntimeState {
             cancel_flag: None,
             done_signal: None,
             hotkey_shortcut: None,
+            hotkey_push_to_talk: false,
         }
     }
 }
@@ -151,6 +153,7 @@ fn wake_done_signal(signal: &(Mutex<bool>, Condvar)) {
 pub struct DesktopVoiceState {
     next_session_seq: AtomicU64,
     inner: Arc<Mutex<VoiceRuntimeState>>,
+    hotkey_apply_lock: Mutex<()>,
 }
 
 impl Default for DesktopVoiceState {
@@ -158,6 +161,7 @@ impl Default for DesktopVoiceState {
         Self {
             next_session_seq: AtomicU64::new(1),
             inner: Arc::new(Mutex::new(VoiceRuntimeState::default())),
+            hotkey_apply_lock: Mutex::new(()),
         }
     }
 }
@@ -378,11 +382,17 @@ impl DesktopVoiceState {
         hotkey: &str,
         push_to_talk: bool,
     ) -> Result<DesktopVoiceHotkeyResult, String> {
-        hotkey::configure_hotkey(&self.inner, app, hotkey, push_to_talk)
+        hotkey::configure_hotkey(
+            &self.inner,
+            &self.hotkey_apply_lock,
+            app,
+            hotkey,
+            push_to_talk,
+        )
     }
 
     fn unregister_hotkey(&self, app: &AppHandle) {
-        hotkey::unregister_hotkey(&self.inner, app);
+        hotkey::unregister_hotkey(&self.inner, &self.hotkey_apply_lock, app);
     }
 }
 

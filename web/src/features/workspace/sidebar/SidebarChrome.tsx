@@ -6,8 +6,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import { routeHref, type Route } from "../../../product/state/route";
 import { SidebarRail } from "../../../product/shell/SidebarRail";
-import { commandShortcutLabel } from "../../../product/shell/shortcutLabels";
-import { commandShortcut, formatShortcut, useShortcuts } from "../../../product/shell/shortcuts";
+import { chordToAriaKeyShortcuts, commandShortcutLabel, formatShortcutChord } from "../../../product/shell/shortcutLabels";
+import { FALLBACK_RULES, resolveActiveCommandChord, useShortcuts } from "../../../product/shell/shortcuts";
 import { useUi } from "../../../product/state/ui";
 import { useConnection } from "../../../product/state/connection";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
@@ -39,9 +39,9 @@ function UndoNotice() {
 
 export function SidebarTopBar({ route, onQuickJump }: { route: Route; onQuickJump: () => void }) {
   const mac = isMacClient(), rules = useShortcuts();
-  const searchLabel = commandShortcutLabel("commandPalette.toggle", rules, mac);
-  const searchChord = searchLabel ? commandShortcut(rules, "commandPalette.toggle") : null;
-  const searchAria = searchChord ? formatShortcut(searchChord, "Win32").replace(/\bCtrl\b/, mac ? "Meta" : "Control") : undefined;
+  const searchChord = resolveActiveCommandChord(rules ?? FALLBACK_RULES, "commandPalette.toggle");
+  const searchLabel = searchChord ? formatShortcutChord(searchChord, mac) || null : null;
+  const searchAria = searchChord ? chordToAriaKeyShortcuts(searchChord, mac) : undefined;
   const newChatLabel = commandShortcutLabel("chat.new", rules, mac);
   const focused = useWorkspace((state) => route.name === "thread" ? state.threads[route.id]?.project_id : null);
   const filter = useUi((state) => state.projectFilter);

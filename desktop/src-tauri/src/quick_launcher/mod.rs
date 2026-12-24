@@ -291,7 +291,7 @@ impl QuickLauncher {
                 registration.message = None;
             }
             Err(err) => {
-                registration.registered = false;
+                registration.registered = registration.shortcut.is_some();
                 let label = format_shortcut_label(&chord, platform);
                 registration.message = Some(chord_helpers::coord_error(&label, &err, true));
             }

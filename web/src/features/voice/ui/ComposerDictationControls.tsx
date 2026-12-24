@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, type JSX, type PointerEvent as R
 import type { KeybindingRule } from "../../../api/types";
 import { isMacClient } from "../../../lib/platform";
 import { commandShortcutLabel } from "../../../product/shell/shortcutLabels";
-import { commandShortcut, getActiveKeybindingRules, matchesKey, useShortcuts } from "../../../product/shell/shortcuts";
+import { FALLBACK_RULES, getActiveKeybindingRules, matchesKey, resolveActiveCommandChord, useShortcuts } from "../../../product/shell/shortcuts";
 import { useDictationStore } from "../state/dictationStore";
 import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
 import { useVoiceStore } from "../state/voiceStore";
@@ -23,7 +23,7 @@ export function dictateShortcutInfo(rules?: readonly KeybindingRule[] | null): {
 
 export function matchesDictateShortcut(event: KeyboardEvent, rules?: readonly KeybindingRule[] | null): boolean {
   const active = rules === undefined ? getActiveKeybindingRules() : rules;
-  const chord = commandShortcutLabel("composer.dictate", active) ? commandShortcut(active as KeybindingRule[] | null, "composer.dictate") : null;
+  const chord = resolveActiveCommandChord(active ?? FALLBACK_RULES, "composer.dictate");
   return !event.isComposing && chord !== null && matchesKey(chord, event);
 }
 

@@ -205,13 +205,27 @@ export function formatShortcut(rule: string, platform = clientPlatform()): strin
   return onMac ? `${modifiers.join("")}${label}` : [...modifiers, label].join("+");
 }
 
+/** Resolves the last active chord for `command` from an ordered rule list, honoring `remove: true` in order. */
+export function resolveActiveCommandChord(rules: readonly KeybindingRule[], command: string): string | null {
+  const active: string[] = [];
+  for (const rule of rules) {
+    if (rule.command !== command) continue;
+    const key = rule.key.trim();
+    if (!key) continue;
+    if (rule.remove) {
+      const norm = key.toLowerCase();
+      for (let i = active.length - 1; i >= 0; i -= 1) if (active[i]!.toLowerCase() === norm) active.splice(i, 1);
+    } else {
+      active.push(key);
+    }
+  }
+  return active.at(-1) ?? null;
+}
+
 /** The active key for a command, from the service's rules or the fallback. */
-export function commandShortcut(rules: KeybindingRule[] | null | undefined, command: string): string | null {
-  const known = rules?.filter((rule) => rule.command === command) ?? [];
-  const chosen = known.length > 0
-    ? known.filter((rule) => !rule.remove).at(-1)
-    : FALLBACK_RULES.find((rule) => rule.command === command && !rule.remove);
-  return chosen?.key ?? null;
+export function commandShortcut(rules: readonly KeybindingRule[] | null | undefined, command: string): string | null {
+  const hasCommand = rules?.some((rule) => rule.command === command) ?? false;
+  return resolveActiveCommandChord(hasCommand ? rules! : FALLBACK_RULES, command);
 }
 
 /**
