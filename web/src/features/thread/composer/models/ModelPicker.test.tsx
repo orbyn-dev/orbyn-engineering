@@ -97,11 +97,17 @@ it("Shift+Tab from the chips goes to the search field, and from the search field
   expect(screen.getByRole("button", { name: "Before" })).toHaveFocus();
 });
 
-it("Tab reaches the chips and available Recheck actions before closing past the trigger", async () => {
+it("Tab reaches the chips, collapsed readiness toggle, and expanded Recheck actions before closing past the trigger", async () => {
   const { user, chip, search } = await openWithNeighbours();
   expect(search).toHaveFocus();
   await user.keyboard("{Tab}");
   expect(chip).toHaveFocus();
+  const review = await screen.findByRole("button", { name: /1 provider issue/i });
+  expect(review).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("button", { name: "Recheck Codex" })).toBeNull();
+  await user.keyboard("{Tab}");
+  expect(review).toHaveFocus();
+  await user.keyboard("{Enter}");
   const recheck = await screen.findByRole("button", { name: "Recheck Codex" });
   await user.keyboard("{Tab}");
   expect(recheck).toHaveFocus();
@@ -111,6 +117,8 @@ it("Tab reaches the chips and available Recheck actions before closing past the 
 
 it.each(["success", "failure"])("keeps keyboard focus in the picker during Recheck and after %s", async (outcome) => {
   const { user, chip, search } = await openWithNeighbours();
+  const review = await screen.findByRole("button", { name: /1 provider issue/i });
+  await user.click(review);
   const recheck = await screen.findByRole("button", { name: "Recheck Codex" });
   const record = await api.readiness("codex");
   let finish!: () => void;
@@ -121,7 +129,8 @@ it.each(["success", "failure"])("keeps keyboard focus in the picker during Reche
     return { ...record, first_failing_step: undefined, actions: [], stages: record.stages.map(({ step }) => ({ step, status: "ready" })) };
   });
   try {
-    await user.keyboard("{Tab}{Tab}");
+    search.focus();
+    await user.keyboard("{Tab}{Tab}{Tab}");
     expect(recheck).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(recheck).toBeDisabled();

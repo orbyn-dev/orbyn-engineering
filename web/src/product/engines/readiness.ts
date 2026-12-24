@@ -104,22 +104,48 @@ export interface EngineReadinessState {
  * error: a refresh started by one view (or `refreshEngineReadiness` for a setup card) updates all of them. A second
  * consumer mounting while a read is in flight joins it, and a cached record stays visible while a fresh probe runs.
  */
-export function useEngineReadiness(engine: string | null): EngineReadinessState {
+export function useEngineReadiness(
+  engine: string | null,
+  options?: { skipInitialLoad?: boolean },
+): EngineReadinessState {
+  const skipInitialLoad = options?.skipInitialLoad === true;
   const [, setRevision] = useState(0);
   useEffect(() => {
     if (!engine) return;
     const target = entry(engine);
     const bump = () => setRevision((value) => value + 1);
     target.listeners.add(bump);
-    ensureLoaded(engine);
+    if (!skipInitialLoad || (!target.readiness && !target.error)) ensureLoaded(engine);
     // Pick up a load or record published between this render and the subscription.
     bump();
     return () => { target.listeners.delete(bump); };
-  }, [engine]);
+  }, [engine, skipInitialLoad]);
   const refresh = useCallback(() => { if (engine) void requestRefresh(engine); }, [engine]);
   if (!engine) return { readiness: null, loading: false, error: null, refresh };
   const target = entry(engine);
   return { readiness: target.readiness, loading: target.loading, error: target.error, refresh };
+}
+
+/** Subscribes to shared readiness records for a dynamic list of engines without breaking hook order. */
+export function useEnginesReadiness(engineIds: readonly string[]): Record<string, ProviderReadiness | null> {
+  const [, setRevision] = useState(0);
+  const key = engineIds.join("\0");
+  useEffect(() => {
+    const ids = key ? key.split("\0") : [];
+    if (ids.length === 0) return;
+    const bump = () => setRevision((value) => value + 1);
+    for (const id of ids) {
+      entry(id).listeners.add(bump);
+      ensureLoaded(id);
+    }
+    bump();
+    return () => {
+      for (const id of ids) entry(id).listeners.delete(bump);
+    };
+  }, [key]);
+  const snapshot: Record<string, ProviderReadiness | null> = {};
+  for (const id of engineIds) snapshot[id] = entry(id).readiness;
+  return snapshot;
 }
 export interface EngineCapabilitiesState {
   entry: EngineControlMatrixEntry | null;

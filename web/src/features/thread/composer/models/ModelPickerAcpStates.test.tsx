@@ -217,19 +217,27 @@ it("renders Gemini cleanly when installed and shows its not-installed gap row wh
   expect(within(missingGroup).queryByRole("option")).toBeNull();
 });
 
-it("places engine readiness rows outside the model listbox (picker-readiness frames)", async () => {
+it("collapses engine readiness rows outside the model listbox until reviewed (picker-readiness frames)", async () => {
   const view = await open([claude]);
   const listbox = view.getByRole("listbox", { name: "Models" });
-  const row = await view.findByRole("status", { name: "Claude" });
-  expect(row).toHaveTextContent("Session start unverified");
-  const recheck = within(row).getByRole("button", { name: "Recheck Claude" });
-  expect(recheck).toBeEnabled();
+  const review = await view.findByRole("button", { name: /1 provider issue/i });
+  expect(review).toHaveAttribute("aria-expanded", "false");
+  expect(view.queryByRole("status", { name: "Claude" })).toBeNull();
   const user = userEvent.setup();
   await user.tab();
   const all = view.getByRole("button", { name: "All" });
   expect(all).toHaveFocus();
   await user.tab();
+  expect(review).toHaveFocus();
+  await user.keyboard("{Enter}");
+  const row = await view.findByRole("status", { name: "Claude" });
+  expect(row).toHaveTextContent("Session start unverified");
+  const recheck = within(row).getByRole("button", { name: "Recheck Claude" });
+  expect(recheck).toBeEnabled();
+  await user.tab();
   expect(recheck).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(review).toHaveFocus();
   await user.tab({ shift: true });
   expect(all).toHaveFocus();
   expect(listbox.contains(row)).toBe(false);

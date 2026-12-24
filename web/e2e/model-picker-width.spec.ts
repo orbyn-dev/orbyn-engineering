@@ -20,7 +20,6 @@ test("the model picker is at most 300 px wide in a 600 px window and 380 px in a
   expect(narrow).toBeLessThanOrEqual(300);
   await page.keyboard.press("Escape");
   await expect(picker).toBeHidden();
-  await page.keyboard.press("Escape");
   await expect(page.getByRole("menu", { name: "Composer actions" })).toBeHidden();
   await page.setViewportSize({ width: 1200, height: 800 });
   const wide = await (await open()).evaluate((element) => element.getBoundingClientRect().width);
@@ -66,6 +65,6 @@ for (const width of [320, 1440]) {
     await expect(option).toBeVisible();
     expect(await option.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await page.keyboard.press("Escape");
-    await expect(action).toBeFocused();
+    await expect(page.getByRole("button", { name: "Composer actions" })).toBeFocused();
   });
 }
