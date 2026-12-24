@@ -49,7 +49,7 @@ export const useDictationStore = create<DictationState>((set, get) => ({
     set({ active: true, mode, threadId, interimText: "", error: null });
     const voice = useVoiceStore.getState();
     if (voice.voiceEnabled && voice.modelReady && canSendPersonKey()) {
-      void voice.startListening(threadId, { autoDeliver: false });
+      void voice.startListening(threadId === "new-thread" ? undefined : threadId, { autoDeliver: false });
       return;
     }
     if (typeof window === "undefined") return;
@@ -86,8 +86,8 @@ export const useDictationStore = create<DictationState>((set, get) => ({
     if (voice.phase === "listening" || voice.activeSessionId !== null) {
       void voice.stopListening({ send: false, cancel: true });
     }
-    if (voice.partialText || voice.finalText || !voice.autoDeliver) {
-      useVoiceStore.setState({ partialText: "", finalText: "", autoDeliver: true });
+    if (voice.partialText || voice.finalText || !voice.autoDeliver || voice.error) {
+      useVoiceStore.setState({ partialText: "", finalText: "", autoDeliver: true, error: null });
     }
     if (transcript) onInsert?.(transcript);
     return transcript;
@@ -100,8 +100,8 @@ export const useDictationStore = create<DictationState>((set, get) => ({
     if (voice.phase === "listening" || voice.activeSessionId !== null) {
       void voice.stopListening({ send: false, cancel: true });
     }
-    if (voice.partialText || voice.finalText || !voice.autoDeliver) {
-      useVoiceStore.setState({ partialText: "", finalText: "", autoDeliver: true });
+    if (voice.partialText || voice.finalText || !voice.autoDeliver || voice.error) {
+      useVoiceStore.setState({ partialText: "", finalText: "", autoDeliver: true, error: null });
     }
   },
 

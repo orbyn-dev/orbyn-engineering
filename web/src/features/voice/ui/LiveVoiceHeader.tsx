@@ -16,6 +16,8 @@ import {
   invokeLivePillHide,
   invokeLivePillShow,
 } from "../../live-pill";
+import { useDictationStore } from "../state/dictationStore";
+import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
 import { useLiveVoiceUiStore } from "../state/liveVoiceUiStore";
 import { useVoiceStore } from "../state/voiceStore";
 import "./liveVoiceHeader.css";
@@ -64,13 +66,23 @@ export function LiveVoiceHeader({
   const ensureSessionStarted = useLiveVoiceUiStore((state) => state.ensureSessionStarted);
   const clearSession = useLiveVoiceUiStore((state) => state.clearSession);
 
+  const liveCallActive = useLiveVoiceCallStore((state) => state.active);
+  const dictationActive = useDictationStore((state) => state.active);
+  const suppressedByOverlay = liveCallActive || dictationActive;
+
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const matchesThread = !threadId || !activeThreadId || activeThreadId === threadId;
   const hasCapturedText = Boolean(partialText.trim() || finalText.trim());
   const isLiveSession =
-    matchesThread && voiceEnabled && modelReady && autoDeliver && (phase !== "idle" || paused || micMuted);
+    !suppressedByOverlay &&
+    matchesThread &&
+    voiceEnabled &&
+    modelReady &&
+    autoDeliver &&
+    (phase !== "idle" || paused || micMuted);
   const isVisible =
+    !suppressedByOverlay &&
     matchesThread &&
     voiceEnabled &&
     modelReady &&
@@ -96,7 +108,7 @@ export function LiveVoiceHeader({
 
   const elapsedSec = computeElapsedSeconds(sessionStartedAt, nowMs);
 
-  if (!isVisible || handedOffToPill) {
+  if (suppressedByOverlay || !isVisible || handedOffToPill) {
     return null;
   }
 

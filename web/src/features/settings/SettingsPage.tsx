@@ -274,7 +274,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
       <aside ref={drawer} className="settings-side" aria-label="Settings navigation"
         aria-hidden={narrow && !navOpen ? true : undefined} inert={narrow && !navOpen}>
         <NativeButton className="preferences-back" size="sm" variant="ghost" onClick={onClose}
-          icon={<ArrowLeft size={16} strokeWidth={1.5} aria-hidden />}>Return to workspace</NativeButton>
+          icon={<ArrowLeft size={15} strokeWidth={1.5} aria-hidden />}>Return to workspace</NativeButton>
         <div className="settings-search">
           <Search size={16} strokeWidth={1.5} aria-hidden />
           <input

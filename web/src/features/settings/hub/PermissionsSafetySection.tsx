@@ -1,13 +1,14 @@
 import { useEffect, useId, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, ShieldCheck, Trash2 } from "lucide-react";
 import type { PermissionMode } from "../../../api/types";
 import { ACCESS } from "../../../product/composer/access";
 import { navigate, routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { LinkButton } from "../../../ui/controls";
 import { NativeButton, StatusPill, ToggleSwitch } from "../../../ui/native";
+import { openComputerUseGrantCompanion, useComputerControlStore } from "../../computer";
 import { useCrewProfiles } from "../../crew";
-import { usePluginsStore } from "../../plugins";
+import { isPermissionsBridgeAvailable, usePluginsStore } from "../../plugins";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { settingsLabel } from "../settingsSearch";
@@ -19,10 +20,25 @@ const accessDescription = (mode: unknown) => (typeof mode === "string" && mode i
 export function PermissionsSafetySection() {
   const excludedApps = useUi((state) => state.snapshotExcludedApps), setPrefs = useUi((state) => state.setPrefs);
   const computerUse = usePluginsStore((state) => state.overview?.computer_use ?? null);
+  const permissions = usePluginsStore((state) => state.permissions);
   const loadOverview = usePluginsStore((state) => state.loadOverview), saveComputerConfig = usePluginsStore((state) => state.saveComputerConfig);
+  const refreshPermissions = usePluginsStore((state) => state.refreshPermissions);
+  const tccStatus = useComputerControlStore((state) => state.tccStatus);
+  const applyTccStatus = useComputerControlStore((state) => state.applyTccStatus);
   const globalCrew = useCrewProfiles((state) => state.global), setGlobalCrew = useCrewProfiles((state) => state.setGlobal);
   const [newApp, setNewApp] = useState(""), inputId = useId();
+  const [openingGrant, setOpeningGrant] = useState(false);
   useEffect(() => { if (!computerUse) void loadOverview(); }, [computerUse, loadOverview]);
+  const desktopBridge = permissions?.supported === true || tccStatus?.supported === true || isPermissionsBridgeAvailable();
+  const allGranted = tccStatus?.all_granted ?? (permissions !== null && permissions.accessibility && permissions.screen_recording);
+  const companionOpen = tccStatus?.open === true && !allGranted;
+  const handleGrantComputerAccess = async () => {
+    setOpeningGrant(true);
+    try {
+      const next = await openComputerUseGrantCompanion(permissions?.helper_bundle_path ?? tccStatus?.helper_bundle_path);
+      if (next) { applyTccStatus(next); void refreshPermissions(); }
+    } finally { setOpeningGrant(false); }
+  };
   const go = (next: Parameters<typeof navigate>[0]) => (e: React.MouseEvent<HTMLAnchorElement>) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate(next); } };
   const addProtectedApp = () => {
     const trimmed = newApp.trim().slice(0, 255);
@@ -44,6 +60,13 @@ export function PermissionsSafetySection() {
       <SettingGroup title="Computer Use & macOS permissions">
         <SettingRow title="Computer Use" description="Screen observation, guidance overlays, and macOS Accessibility & Screen Recording permissions.">
           <StatusPill tone={computerUse?.enabled ? "done" : "idle"} label={computerUse?.enabled ? `Enabled (${computerUse.mode})` : "Off by default"} />
+          {desktopBridge && !allGranted ? (
+            <NativeButton size="sm" variant="primary" busy={openingGrant} disabled={openingGrant || companionOpen} icon={<ShieldCheck size={13} aria-hidden />} onClick={() => void handleGrantComputerAccess()}>
+              {companionOpen ? "Companion open" : "Grant Computer Access"}
+            </NativeButton>
+          ) : desktopBridge && allGranted ? (
+            <StatusPill tone="done" label="Access granted" />
+          ) : null}
           <LinkButton small href={routeHref({ name: "plugins", plugin: "computer_use" })} onClick={go({ name: "plugins", plugin: "computer_use" })}>Configure</LinkButton>
         </SettingRow>
         {computerUse ? <>

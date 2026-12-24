@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
+import { useDictationStore } from "../state/dictationStore";
+import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
 import { useLiveVoiceUiStore } from "../state/liveVoiceUiStore";
 import { useVoiceStore } from "../state/voiceStore";
 import { LivePillCoordinator } from "../ui/LivePillCoordinator";
@@ -12,6 +14,8 @@ describe("LiveVoiceHeader", () => {
     vi.useFakeTimers();
     useVoiceStore.getState().reset();
     useLiveVoiceUiStore.getState().reset();
+    useLiveVoiceCallStore.getState().reset();
+    useDictationStore.getState().reset();
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
   });
 
@@ -20,6 +24,8 @@ describe("LiveVoiceHeader", () => {
     vi.useRealTimers();
     useVoiceStore.getState().reset();
     useLiveVoiceUiStore.getState().reset();
+    useLiveVoiceCallStore.getState().reset();
+    useDictationStore.getState().reset();
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
     vi.restoreAllMocks();
   });
@@ -206,5 +212,31 @@ describe("LiveVoiceHeader", () => {
     expect(screen.queryByTestId("live-voice-header")).toBeNull();
     expect(useLiveVoiceUiStore.getState().handedOffToPill).toBe(true);
     expect(useLiveVoiceUiStore.getState().autoHandedOff).toBe(false);
+  });
+
+  it("never stacks while LiveVoiceCallOverlay or inline dictation is active, and clears stale errors on stopCall/stopDictation", async () => {
+    vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: "live-1" });
+    vi.spyOn(api, "voiceStop").mockResolvedValue({ stopped: true, session_id: "vs-1", last_transcript: null });
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true, autoDeliver: true, phase: "listening", error: "Microphone permission denied" });
+
+    render(<LiveVoiceHeader threadId="t-stack" />);
+    expect(screen.getByTestId("live-voice-header")).toBeVisible();
+
+    act(() => useLiveVoiceCallStore.setState({ active: true, status: "listening", threadId: "t-stack" }));
+    expect(screen.queryByTestId("live-voice-header")).toBeNull();
+
+    await act(async () => { await useLiveVoiceCallStore.getState().stopCall(); });
+    expect(useVoiceStore.getState()).toMatchObject({ error: null, phase: "idle" });
+    expect(screen.queryByTestId("live-voice-header")).toBeNull();
+
+    act(() => {
+      useVoiceStore.setState({ phase: "idle", autoDeliver: false, error: "Microphone access denied" });
+      useDictationStore.setState({ active: true, mode: "toggle", threadId: "t-stack", interimText: "" });
+    });
+    expect(screen.queryByTestId("live-voice-header")).toBeNull();
+
+    act(() => { useDictationStore.getState().stopDictation(); });
+    expect(useVoiceStore.getState()).toMatchObject({ error: null, autoDeliver: true });
+    expect(screen.queryByTestId("live-voice-header")).toBeNull();
   });
 });

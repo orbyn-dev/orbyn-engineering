@@ -9,7 +9,7 @@
   transition: background-color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io), box-shadow var(--m-fast) var(--m-io);
 }
 .dictate-mic-btn:hover:not(:disabled) { background: var(--color-hover); border-color: var(--color-borderHover); color: var(--color-text); }
-.dictate-mic-btn:focus-visible, .composer-pill .voice-start-btn:focus-visible, .lvo-btn:focus-visible, .vp-preview-btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.dictate-mic-btn:focus-visible, :is(.composer-pill, .composer-bar) .voice-start-btn:focus-visible, .lvo-btn:focus-visible, .vp-preview-btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .dictate-mic-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .dictate-mic-btn[data-dictating="true"] {
   border-color: var(--color-primary); background: var(--color-primary); color: var(--color-onAccent);
@@ -33,19 +33,19 @@
   font-family: var(--font-mono); font-size: var(--text-kbd); font-weight: 600; line-height: 1;
 }
 
-.composer-pill .voice-start-btn {
+:is(.composer-pill, .composer-bar) .voice-start-btn {
   width: 32px; height: 32px;
   border: 1px solid color-mix(in srgb, var(--composer-bot-accent, var(--color-primary)) 42%, var(--color-borderStrong));
   background: color-mix(in srgb, var(--composer-bot-accent, var(--color-primary)) 16%, var(--color-sunken));
   color: var(--color-text);
   transition: background-color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io), transform var(--m-fast) var(--m-out);
 }
-.composer-pill .voice-start-btn:hover:not(:disabled) {
+:is(.composer-pill, .composer-bar) .voice-start-btn:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--composer-bot-accent, var(--color-primary)) 60%, var(--color-borderHover));
   background: color-mix(in srgb, var(--composer-bot-accent, var(--color-primary)) 24%, var(--color-hover));
   color: var(--color-text);
 }
-.composer-pill .voice-start-btn[data-active="true"] { border-color: var(--color-primary); background: var(--color-primary); color: var(--color-onAccent); }
+:is(.composer-pill, .composer-bar) .voice-start-btn[data-active="true"] { border-color: var(--color-primary); background: var(--color-primary); color: var(--color-onAccent); }
 
 .dictate-inline-bar {
   display: flex; align-items: center; gap: 10px; padding: 7px 12px;

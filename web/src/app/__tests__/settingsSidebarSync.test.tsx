@@ -130,7 +130,11 @@ describe("Settings sidebar styles", () => {
     expect(rule(pages, ".settings-side")).toMatch(/overflow:\s*hidden;/);
     // The search menu is absolutely positioned from the page; the clipped sidebar must not become its containing block.
     expect(rule(pages, ".settings-side")).not.toMatch(/position:\s*relative/);
-    expect(pages).toMatch(/\.settings-page\s*\{\s*position:\s*relative;\s*\}/);
+    expect(rule(pages, ".settings-page")).toMatch(/position:\s*relative;/);
+    expect(rule(pages, ".settings-page .settings-side .preferences-back")).toMatch(/gap:\s*6px;/);
+    expect(rule(pages, ".settings-page .settings-side .preferences-back")).toMatch(/padding:\s*0 6px;/);
+    expect(rule(pages, ".settings-page .settings-side .preferences-back")).toMatch(/border:\s*0;/);
+    expect(rule(pages, ".settings-page .settings-side .preferences-back")).toMatch(/font-size:\s*var\(--text-meta\);/);
     expect(rule(pages, ".settings-nav a")).toMatch(/height:\s*32px;/);
     expect(rule(pages, ".settings-nav a")).toMatch(/min-height:\s*32px;/);
     expect(rule(pages, ".settings-nav a")).toMatch(/border-radius:\s*var\(--radius-7\);/);

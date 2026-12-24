@@ -1,10 +1,11 @@
 import { recordUserPrompt } from "../../workspace";
-import { ComposerVoiceButton, ComposerVoiceTray, LiveVoiceHeader } from "../../voice";
+import { resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
+import { ComposerDictationBar, ComposerVoiceTray, LiveVoiceCallOverlay, LiveVoiceHeader } from "../../voice";
 import { useDraftModelDefaults } from "../useDraftModelDefaults";
 import { useDraftPreviewScope } from "../../../product/state/navigation/filePreview";
 import { useDraftCheckout } from "../useDraftCheckout";
-import { ArrowUp, Bot, Paperclip, ShieldOff, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Bot, Paperclip, ShieldOff, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { api, queryPreferences } from "../api";
 import { useCommand } from "../../../product/shell/shortcuts";
 import type { PermissionMode, Project } from "../../../api/types";
@@ -32,6 +33,7 @@ import { DraftProjectPicker } from "../DraftProjectPicker";
 import { DRAFT_KEY, hasNewDraft, SCRATCH, useDraftStore } from "../../../product/state/draftStore";
 import { MissingDraftProject, ReviewLaunch } from "./DraftRecovery";
 import { DraftCheckoutFields } from "./DraftCheckoutFields";
+import { DraftComposerActions } from "./DraftComposerActions";
 import { DraftFallbackBanner } from "./DraftFallbackBanner";
 import { DraftThumbnail } from "./attachments/DraftThumbnail";
 import { DraftHero } from "./DraftHero";
@@ -97,6 +99,9 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const scratch = chosenProject === SCRATCH;
   const project: Project | null = scratch ? null : (chosenProject === null
     ? projects?.[0] : projects?.find((p) => p.id === chosenProject)) ?? null;
+  const globalCrewProfile = useCrewProfiles((state) => state.global);
+  const projectCrewProfile = useCrewProfiles((state) => (project?.id ? state.projects[project.id] : undefined));
+  const chiefAvatar = resolveConfiguredBotAvatar(globalCrewProfile, projectCrewProfile, "chief_of_staff");
   const [busy, setBusy] = useState(false);
   const draftCrew = useDraftCrewControls(project?.id ?? null, busy);
   const modelDefaults = useDraftModelDefaults(project?.id ?? null, engines, lastModel, draftCrew.chief);
@@ -190,6 +195,14 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     if (occupied && !chosenProject && target) setChosenProject(target);
     if (chosenProject || projectsLoaded) setPrefs({ draftProject: target });
   }, [chosenProject, target, occupied, projectsLoaded, setPrefs]);
+
+  const insertDictatedTranscript = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const current = useUi.getState().drafts[DRAFT_KEY] ?? "";
+    setDraft(DRAFT_KEY, current.trim() ? `${current.trimEnd()} ${trimmed}` : trimmed);
+    field.current?.focus();
+  }, [setDraft]);
 
   // A mode the chosen engine does not offer would run Supervised, so it starts that way.
   const access = shownAccess(engine, chosenAccess);
@@ -417,6 +430,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                   />
                 ) : null}
                 {pasteGuard.hasPending ? <PasteKeyReview guard={pasteGuard} /> : null}
+                <LiveVoiceCallOverlay projectId={project?.id} />
                 <LiveVoiceHeader />
                 <div className="composer-box">
                   {snapshot.capturing ? <SnapshotCapturingChip onCancel={snapshot.cancel} /> : null}
@@ -447,6 +461,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       ))}
                     </ul>
                   ) : null}
+                  <ComposerDictationBar threadId={DRAFT_KEY} onInsertTranscript={insertDictatedTranscript} />
                   <ComposerVoiceTray setupOnly />
                   <textarea
                     ref={field}
@@ -474,59 +489,39 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       if (!pasteGuard.hasPending) void submitDraft(false);
                     }}
                   />
-                  <div className="composer-bar">
+                  <div className="composer-bar" style={{ "--composer-bot-accent": chiefAvatar.colorHex } as CSSProperties}>
                     <span className="composer-left">
                       <input
-                        ref={fileInput}
-                        type="file"
-                        multiple
-                        hidden
-                        aria-label="Attach files"
-                        onChange={(event) => {
-                          appendFiles(Array.from(event.target.files ?? []));
-                          event.target.value = "";
-                        }}
+                        ref={fileInput} type="file" multiple hidden aria-label="Attach files"
+                        onChange={(event) => { appendFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }}
                       />
-                      <IconButton label="Attach files" onClick={() => fileInput.current?.click()}>
-                        <Paperclip size={16} aria-hidden />
-                      </IconButton>
+                      <IconButton label="Attach files" onClick={() => fileInput.current?.click()}><Paperclip size={16} aria-hidden /></IconButton>
                       {snapshot.button}
-                      <ComposerVoiceButton />
                       {draftCrew.modeToggle}
                     </span>
                     {draftCrew.setupBlocked ? null : engine ? (
                       <DraftModelControls
-                        engines={installed}
-                        engine={engine.id}
-                        model={pickedModel}
-                        effort={pickedEffort}
-                        extras={extras}
-                        access={unmanaged ? null : access}
-                        register={setOpenTraits}
+                        engines={installed} engine={engine.id} model={pickedModel} effort={pickedEffort}
+                        extras={extras} access={unmanaged ? null : access} register={setOpenTraits}
                         onModel={pickModel}
-                        onEffort={(value) => {
-                          const picked = { engine: engine.id, model: pickedModel, effort: value };
-                          setChoice(picked);
-                          setPrefs({ lastModel: picked });
-                        }}
+                        onEffort={(value) => { const picked = { engine: engine.id, model: pickedModel, effort: value }; setChoice(picked); setPrefs({ lastModel: picked }); }}
                         onOption={(option, value) => setExtras({ ...extras, [option]: value })}
                         onAccess={pickAccess}
                       />
                     ) : installed.length > 0 ? (
                       <ModelPickerTrigger engines={installed} selected={{ engine: installed[0]!.id, model: null }}
-                        onPick={(next) => {
-                          const picked = { ...next, effort: null };
-                          setChoice(picked); setPrefs({ lastModel: picked });
-                        }} />
+                        onPick={(next) => { const picked = { ...next, effort: null }; setChoice(picked); setPrefs({ lastModel: picked }); }} />
                     ) : (
-                      <span className="composer-control">
-                        <Bot size={14} aria-hidden />
-                        No engine
-                      </span>
+                      <span className="composer-control"><Bot size={14} aria-hidden />No engine</span>
                     )}
-                    <button type="submit" className="send-btn" aria-label={pasteGuard.hasPending ? "Send blocked until keys reviewed" : "Send"} title={pasteGuard.hasPending ? "Review keys before sending" : undefined} disabled={pasteGuard.hasPending || pending || missingAttachments || !!launchState || !prompt.trim() || busy || checkoutLoading || !!checkoutError || modelDefaults.loading || !!modelDefaults.error || !engine || draftCrew.isBlockedFor(prompt.trim())}>
-                      <ArrowUp size={16} aria-hidden />
-                    </button>
+                    <DraftComposerActions
+                      scopeId={DRAFT_KEY}
+                      showVoiceStart={!busy && !launchState && !missingAttachments && !prompt.trim() && files.length === 0 && snapShots.length === 0 && !pasteGuard.hasPending}
+                      dictateDisabled={pending || busy}
+                      pasteBlocked={pasteGuard.hasPending}
+                      sendDisabled={pasteGuard.hasPending || pending || missingAttachments || !!launchState || !prompt.trim() || busy || checkoutLoading || !!checkoutError || modelDefaults.loading || !!modelDefaults.error || !engine || draftCrew.isBlockedFor(prompt.trim())}
+                      onInsertTranscript={insertDictatedTranscript}
+                    />
                   </div>
                 </div>
                 {naming ? <NamingBranch /> : null}

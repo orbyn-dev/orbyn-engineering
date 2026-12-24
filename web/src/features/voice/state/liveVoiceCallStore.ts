@@ -1,7 +1,12 @@
 import { create } from "zustand";
 import { ApiFailure, api } from "../../../api/client";
 import type { LiveTalkerProvider, LiveTalkerStatus, VoiceCatalogPreset } from "../../../api/types";
+import { CURATED_VOICE_PRESETS } from "../../../product/voice/voiceCatalog";
 import type { BotState } from "../../crew";
+import { useLiveVoiceUiStore } from "./liveVoiceUiStore";
+import { useVoiceStore } from "./voiceStore";
+
+export { CURATED_VOICE_PRESETS };
 
 export type LiveCallStatus = "idle" | "connecting" | "listening" | "thinking" | "speaking" | "error";
 
@@ -25,15 +30,6 @@ export const VOICE_LANGUAGE_OPTIONS: readonly VoiceLanguageOption[] = [
   { value: "de", label: "German", locale: "de-DE" },
   { value: "ko", label: "Korean", locale: "ko-KR" },
   { value: "zh", label: "Chinese", locale: "zh-CN" },
-];
-
-export const CURATED_VOICE_PRESETS: readonly VoiceCatalogPreset[] = [
-  { id: "sage", name: "Sage", tagline: "Warm & calm", provider: "all", default_bot: "Chief of Staff", sample_text: "Ready when you are — ask anything or interrupt anytime." },
-  { id: "helix", name: "Helix", tagline: "Crisp & clear", provider: "all", default_bot: "Builder", sample_text: "Running the test suite and keeping your diff clean." },
-  { id: "liora", name: "Liora", tagline: "Bright & steady", provider: "all", default_bot: null, sample_text: "I can walk through the architecture step by step." },
-  { id: "atlas", name: "Atlas", tagline: "Low & focused", provider: "all", default_bot: "Reviewer", sample_text: "Checking edge cases and verification evidence now." },
-  { id: "nova", name: "Nova", tagline: "Neutral studio", provider: "all", default_bot: null, sample_text: "Clear, balanced voice tuned for technical briefings." },
-  { id: "cove", name: "Cove", tagline: "Light & fast", provider: "all", default_bot: null, sample_text: "Quick summaries and instant status updates." },
 ];
 
 const PREFS_KEY = "orbyn.voice.duplex.prefs";
@@ -247,8 +243,14 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
   async stopCall() {
     callSeq += 1;
     stopPreviewPlayback();
+    useLiveVoiceUiStore.getState().clearSession();
+    const closeLegacy = useVoiceStore.getState().closePill().catch(() => undefined);
+    const voice = useVoiceStore.getState();
+    if (voice.error || voice.partialText || voice.finalText || voice.phase !== "idle" || voice.paused || voice.pillOpen) {
+      useVoiceStore.setState({ pillOpen: false, phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", error: null });
+    }
     set({ active: false, status: "idle", sessionId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", error: null, pickerOpen: false, previewingVoiceId: null });
-    if (typeof api.voiceLiveStop === "function") await api.voiceLiveStop().catch(() => undefined);
+    await Promise.all([closeLegacy, typeof api.voiceLiveStop === "function" ? api.voiceLiveStop().catch(() => undefined) : Promise.resolve()]);
   },
 
   toggleMute() {

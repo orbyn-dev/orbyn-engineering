@@ -7,6 +7,7 @@ import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useCrewProfiles } from "../../crew";
 import { Composer } from "../../thread/composer/Composer";
 import { installComposerTransport } from "../../thread/composer/support/composerTransport";
 import { useDictationStore } from "../state/dictationStore";
@@ -303,5 +304,28 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
     }
     expect(useLiveVoiceCallStore.getState().active).toBe(false);
     expect(screen.queryByTestId("live-voice-call-overlay")).toBeNull();
+  });
+
+  it("renders Chief of Staff configured avatar style, shape, and color consistently inside LiveVoiceCallOverlay", () => {
+    const prevProfiles = useCrewProfiles.getState();
+    const customGlobal = structuredClone(prevProfiles.global);
+    customGlobal.defaultFaceStyle = "mochi";
+    customGlobal.roles = customGlobal.roles.map((r) =>
+      r.role === "chief"
+        ? { ...r, faceStyle: "mochi", savedFace: { face_shape: "star", face_color: "teal" } }
+        : r,
+    );
+    useCrewProfiles.setState({ global: customGlobal, projects: {} });
+    useLiveVoiceCallStore.setState({ active: true, status: "listening", threadId: thread.id });
+    try {
+      render(<LiveVoiceCallOverlay threadId={thread.id} projectId={thread.project_id} />);
+      const face = screen.getByRole("img", { name: "Chief of Staff live call" });
+      expect(face).toHaveAttribute("data-role", "chief_of_staff");
+      expect(face).toHaveAttribute("data-face-style", "mochi");
+      expect(face).toHaveAttribute("data-shape", "star");
+      expect(face).toHaveAttribute("data-palette-color", "teal");
+    } finally {
+      useCrewProfiles.setState({ global: prevProfiles.global, projects: prevProfiles.projects });
+    }
   });
 });
