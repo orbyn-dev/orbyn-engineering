@@ -41,6 +41,7 @@ pub struct AudioLeaseGrant {
 }
 
 /// Thread-safe arbiter ensuring at most one desktop audio owner is active at a time.
+/// Prefer [`Self::acquire_lease`] / [`Self::release_lease`] with unique per-session IDs so stale or ABA releases are rejected.
 #[derive(Debug, Default)]
 pub struct AudioArbiter {
     lease: Mutex<AudioLease>,

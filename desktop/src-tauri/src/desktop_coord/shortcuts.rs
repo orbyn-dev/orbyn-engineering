@@ -68,16 +68,27 @@ pub struct ShortcutClaim {
     pub owner: ShortcutOwner,
     pub claimed: String,
     pub previous: Option<String>,
+    pub generation: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShortcutApplyError<E> {
     Claim(ShortcutClaimError),
-    RegisterFailed { error: E, restored: Option<String> },
+    RegisterFailed {
+        error: E,
+        restored: Option<String>,
+        restore_error: Option<String>,
+    },
 }
 
 /// Canonicalizes a shortcut into lowercase `meta+ctrl+alt+shift+key` form, or `""` if malformed.
+///
+/// Accepts single-space key tokens (`" "` and trailing `"+ "` such as `"Alt+ "` or `"Ctrl+Shift+ "`)
+/// as `"space"` while rejecting empty strings and multi-space whitespace-only tokens.
 pub fn normalize_shortcut_key(raw: &str) -> String {
+    if raw == " " {
+        return "space".to_owned();
+    }
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return String::new();
@@ -95,10 +106,20 @@ pub fn normalize_shortcut_key(raw: &str) -> String {
         return "double-escape".to_owned();
     }
 
+    let raw_parts: Vec<&str> = raw.split('+').collect();
+    let last_idx = raw_parts.len() - 1;
     let (mut meta, mut ctrl, mut alt, mut shift, mut double_prefix) =
         (false, false, false, false, false);
     let mut key: Option<String> = None;
-    for raw_part in trimmed.split('+') {
+
+    for (idx, raw_part) in raw_parts.into_iter().enumerate() {
+        if idx == last_idx && raw_part == " " {
+            if key.is_some() {
+                return String::new();
+            }
+            key = Some("space".to_owned());
+            continue;
+        }
         let part = raw_part.trim();
         if part.is_empty() {
             return String::new();
@@ -178,13 +199,24 @@ pub fn is_reserved_panic_key(chord: &str) -> bool {
 
 #[derive(Debug, Default)]
 struct ShortcutState {
-    by_owner: HashMap<ShortcutOwner, String>,
+    by_owner: HashMap<ShortcutOwner, (String, u64)>,
     by_key: HashMap<String, ShortcutOwner>,
+    next_generation: u64,
+}
+
+impl ShortcutState {
+    fn bump_generation(&mut self) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1);
+        self.next_generation
+    }
 }
 
 /// Thread-safe registry preventing global shortcut collisions across desktop owners.
 #[derive(Debug, Default)]
 pub struct ShortcutCoordinator {
+    /// Serializes full OS register/restore transactions in [`Self::apply_with_rollback`] while
+    /// leaving `state` unlocked for non-blocking read queries (`current_for`, `conflicts_with`).
+    apply_lock: Mutex<()>,
     state: Mutex<ShortcutState>,
 }
 
@@ -193,7 +225,7 @@ impl ShortcutCoordinator {
         Self::default()
     }
 
-    fn lock(&self) -> MutexGuard<'_, ShortcutState> {
+    fn lock_state(&self) -> MutexGuard<'_, ShortcutState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -205,7 +237,7 @@ impl ShortcutCoordinator {
         if is_reserved_normalized(&key) {
             return Some(ShortcutConflict::ReservedPanicKey);
         }
-        self.lock()
+        self.lock_state()
             .by_key
             .get(&key)
             .copied()
@@ -214,10 +246,14 @@ impl ShortcutCoordinator {
     }
 
     pub fn current_for(&self, owner: ShortcutOwner) -> Option<String> {
-        self.lock().by_owner.get(&owner).cloned()
+        self.lock_state()
+            .by_owner
+            .get(&owner)
+            .map(|(key, _)| key.clone())
     }
 
-    /// Validates and claims `chord` before OS registration; re-claiming own chord is idempotent.
+    /// Validates and claims `chord` before OS registration; re-claiming own chord succeeds and
+    /// bumps the monotonic claim generation so earlier claim tokens cannot roll back newer state.
     pub fn try_claim(
         &self,
         owner: ShortcutOwner,
@@ -232,7 +268,7 @@ impl ShortcutCoordinator {
                 ShortcutConflict::ReservedPanicKey,
             ));
         }
-        let mut state = self.lock();
+        let mut state = self.lock_state();
         if let Some(&holder) = state.by_key.get(&key)
             && holder != owner
         {
@@ -240,46 +276,76 @@ impl ShortcutCoordinator {
                 holder,
             )));
         }
-        let previous = state.by_owner.get(&owner).cloned();
+        let previous = state.by_owner.get(&owner).map(|(k, _)| k.clone());
+        let generation = state.bump_generation();
         if previous.as_deref() != Some(key.as_str()) {
             if let Some(old) = previous.as_deref()
                 && state.by_key.get(old).copied() == Some(owner)
             {
                 state.by_key.remove(old);
             }
-            state.by_owner.insert(owner, key.clone());
             state.by_key.insert(key.clone(), owner);
         }
+        state.by_owner.insert(owner, (key.clone(), generation));
         Ok(ShortcutClaim {
             owner,
             claimed: key,
             previous,
+            generation,
         })
     }
 
     pub fn release(&self, owner: ShortcutOwner) -> Option<String> {
-        let mut state = self.lock();
-        let removed = state.by_owner.remove(&owner)?;
+        let mut state = self.lock_state();
+        let (removed, _) = state.by_owner.remove(&owner)?;
         if state.by_key.get(&removed).copied() == Some(owner) {
             state.by_key.remove(&removed);
         }
+        state.bump_generation();
         Some(removed)
     }
 
-    /// Restores the owner's previous chord if `claim` is still current; frees the failed chord.
-    pub fn rollback(&self, claim: &ShortcutClaim) -> Result<Option<String>, ShortcutClaimError> {
-        let mut state = self.lock();
-        if state.by_owner.get(&claim.owner).map(String::as_str) != Some(claim.claimed.as_str()) {
-            return Ok(None);
+    fn release_if_generation(&self, owner: ShortcutOwner, expected_gen: u64) -> bool {
+        let mut state = self.lock_state();
+        let matches = state
+            .by_owner
+            .get(&owner)
+            .is_some_and(|(_, g)| *g == expected_gen);
+        if !matches {
+            return false;
         }
-        if claim.previous.as_deref() == Some(claim.claimed.as_str()) {
-            return Ok(claim.previous.clone());
+        if let Some((removed, _)) = state.by_owner.remove(&owner)
+            && state.by_key.get(&removed).copied() == Some(owner)
+        {
+            state.by_key.remove(&removed);
+        }
+        state.bump_generation();
+        true
+    }
+
+    fn rollback_with_gen(
+        &self,
+        claim: &ShortcutClaim,
+    ) -> Result<Option<(String, u64)>, ShortcutClaimError> {
+        let mut state = self.lock_state();
+        let matches = state
+            .by_owner
+            .get(&claim.owner)
+            .is_some_and(|(k, g)| k == &claim.claimed && *g == claim.generation);
+        if !matches {
+            return Ok(None);
         }
         state.by_owner.remove(&claim.owner);
         if state.by_key.get(&claim.claimed).copied() == Some(claim.owner) {
             state.by_key.remove(&claim.claimed);
         }
-        let Some(prev) = &claim.previous else {
+        let next_gen = state.bump_generation();
+        // Failed brand-new claim or failed same-chord re-claim: leave owner cleanly unbound.
+        let Some(prev) = claim
+            .previous
+            .as_ref()
+            .filter(|prev| prev.as_str() != claim.claimed.as_str())
+        else {
             return Ok(None);
         };
         if let Some(&other) = state.by_key.get(prev)
@@ -289,12 +355,24 @@ impl ShortcutCoordinator {
                 other,
             )));
         }
-        state.by_owner.insert(claim.owner, prev.clone());
+        state.by_owner.insert(claim.owner, (prev.clone(), next_gen));
         state.by_key.insert(prev.clone(), claim.owner);
-        Ok(Some(prev.clone()))
+        Ok(Some((prev.clone(), next_gen)))
     }
 
-    /// Claims `chord`, runs `register` outside the mutex, and rolls back + calls `restore_os` on failure.
+    /// Restores the owner's previous chord if `claim` is still current (matching both key and
+    /// generation) and frees the failed chord. Failed same-chord re-claims release `owner` cleanly.
+    pub fn rollback(&self, claim: &ShortcutClaim) -> Result<Option<String>, ShortcutClaimError> {
+        self.rollback_with_gen(claim)
+            .map(|restored| restored.map(|(key, _)| key))
+    }
+
+    /// Serializes claim, OS `register`, and optional rollback + fallible `restore_os` across
+    /// concurrent `apply_with_rollback` calls while keeping read queries (`current_for`,
+    /// `conflicts_with`) non-blocking.
+    ///
+    /// Non-reentrant: `register` and `restore_os` must not call `apply_with_rollback` again on the
+    /// same [`ShortcutCoordinator`] instance (read queries remain safe).
     pub fn apply_with_rollback<T, E, F, R>(
         &self,
         owner: ShortcutOwner,
@@ -304,202 +382,39 @@ impl ShortcutCoordinator {
     ) -> Result<T, ShortcutApplyError<E>>
     where
         F: FnOnce(&str, Option<&str>) -> Result<T, E>,
-        R: FnOnce(&str),
+        R: FnOnce(&str) -> Result<(), String>,
     {
+        let _apply_guard = self
+            .apply_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let claim = self
             .try_claim(owner, chord)
             .map_err(ShortcutApplyError::Claim)?;
         match register(&claim.claimed, claim.previous.as_deref()) {
             Ok(val) => Ok(val),
             Err(error) => {
-                let restored = self.rollback(&claim).ok().flatten();
-                if let Some(prev) = restored.as_deref() {
-                    restore_os(prev);
-                }
-                Err(ShortcutApplyError::RegisterFailed { error, restored })
+                let (restored, restore_error) = match self.rollback_with_gen(&claim) {
+                    Ok(Some((prev, restored_gen))) => match restore_os(&prev) {
+                        Ok(()) => (Some(prev), None),
+                        Err(restore_err) => {
+                            let _ = self.release_if_generation(owner, restored_gen);
+                            (None, Some(restore_err))
+                        }
+                    },
+                    Ok(None) => (None, None),
+                    Err(rollback_err) => (None, Some(rollback_err.to_string())),
+                };
+                Err(ShortcutApplyError::RegisterFailed {
+                    error,
+                    restored,
+                    restore_error,
+                })
             }
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::{Arc, Barrier};
-
-    use super::ShortcutApplyError::RegisterFailed;
-    use super::ShortcutClaimError::{Conflict, InvalidShortcut};
-    use super::ShortcutConflict::{OwnedBy, ReservedPanicKey};
-    use super::ShortcutOwner::{PointAndChat, QuickLauncher, Voice};
-    use super::*;
-
-    #[test]
-    fn normalizes_aliases_case_whitespace_and_ordering() {
-        for s in [
-            "Alt+Space",
-            "Option+Space",
-            "option+space",
-            " Opt + Spacebar ",
-            "Option+Alt+Space",
-        ] {
-            assert_eq!(normalize_shortcut_key(s), "alt+space", "{s}");
-        }
-        for s in ["Cmd+Shift+9", "Meta+Shift+9", "Shift+Command+Digit9"] {
-            assert_eq!(normalize_shortcut_key(s), "meta+shift+9", "{s}");
-        }
-        assert_eq!(normalize_shortcut_key("Control+Option+KeyK"), "ctrl+alt+k");
-        for bad in [
-            "",
-            "   ",
-            "Option+",
-            "+Space",
-            "Cmd+Shift",
-            "Cmd+A+B",
-            "Double+A",
-        ] {
-            assert_eq!(normalize_shortcut_key(bad), "", "{bad}");
-        }
-    }
-
-    #[test]
-    fn rejects_reserved_panic_keys_and_invalid_chords() {
-        let c = ShortcutCoordinator::new();
-        c.try_claim(Voice, "Option+Shift+Space").unwrap();
-        assert_eq!(c.try_claim(Voice, "   "), Err(InvalidShortcut));
-        for key in [
-            "Escape",
-            "esc",
-            "Double-Esc",
-            "double-escape",
-            "Double Esc",
-            "Double+Esc",
-        ] {
-            assert!(is_reserved_panic_key(key), "{key}");
-            assert_eq!(c.conflicts_with(Voice, key), Some(ReservedPanicKey));
-            assert_eq!(c.try_claim(Voice, key), Err(Conflict(ReservedPanicKey)));
-        }
-        assert_eq!(c.current_for(Voice).as_deref(), Some("alt+shift+space"));
-    }
-
-    #[test]
-    fn detects_conflicts_and_allows_reclaiming_own_chord() {
-        let c = ShortcutCoordinator::new();
-        let first = c.try_claim(QuickLauncher, "Option+Space").unwrap();
-        assert_eq!(
-            (first.claimed.as_str(), first.previous),
-            ("alt+space", None)
-        );
-        assert_eq!(
-            c.conflicts_with(Voice, "Alt+Space"),
-            Some(OwnedBy(QuickLauncher))
-        );
-        assert_eq!(
-            c.try_claim(Voice, "option+space"),
-            Err(Conflict(OwnedBy(QuickLauncher)))
-        );
-
-        assert_eq!(c.conflicts_with(QuickLauncher, "Alt+Space"), None);
-        assert_eq!(
-            c.try_claim(QuickLauncher, "Alt+Space")
-                .unwrap()
-                .previous
-                .as_deref(),
-            Some("alt+space")
-        );
-
-        c.try_claim(PointAndChat, "Cmd+Shift+9").unwrap();
-        assert_eq!(
-            c.try_claim(Voice, "Meta+Shift+9"),
-            Err(Conflict(OwnedBy(PointAndChat)))
-        );
-        assert_eq!(c.release(QuickLauncher).as_deref(), Some("alt+space"));
-        assert_eq!(c.release(QuickLauncher), None);
-        assert!(c.try_claim(Voice, "Alt+Space").is_ok());
-    }
-
-    #[test]
-    fn rollback_restores_previous_chord_and_handles_unbound_or_stale() {
-        let c = ShortcutCoordinator::new();
-        c.try_claim(QuickLauncher, "Alt+Space").unwrap();
-        let mut restored_os = Vec::new();
-        let fail = |k: &str, p: Option<&str>| {
-            assert_eq!((k, p), ("alt+shift+k", Some("alt+space")));
-            Err::<(), _>("os busy")
-        };
-        let err = c
-            .apply_with_rollback(QuickLauncher, "Option+Shift+K", fail, |p| {
-                restored_os.push(p.to_owned())
-            })
-            .unwrap_err();
-        assert_eq!(
-            err,
-            RegisterFailed {
-                error: "os busy",
-                restored: Some("alt+space".into())
-            }
-        );
-        assert_eq!(restored_os, vec!["alt+space"]);
-        assert_eq!(c.current_for(QuickLauncher).as_deref(), Some("alt+space"));
-        assert!(c.try_claim(Voice, "Alt+Shift+K").is_ok());
-
-        let mut called = false;
-        let err = c
-            .apply_with_rollback(
-                PointAndChat,
-                "Cmd+Shift+8",
-                |_, _| Err::<(), _>("os busy"),
-                |_| called = true,
-            )
-            .unwrap_err();
-        assert_eq!(
-            err,
-            RegisterFailed {
-                error: "os busy",
-                restored: None
-            }
-        );
-        assert!(!called && c.current_for(PointAndChat).is_none());
-        assert!(c.try_claim(PointAndChat, "Meta+Shift+8").is_ok());
-
-        let stale = c.try_claim(Voice, "Alt+Shift+V").unwrap();
-        let moved = c.try_claim(Voice, "Alt+Shift+M").unwrap();
-        assert_eq!(c.rollback(&stale), Ok(None));
-        assert_eq!(c.current_for(Voice).as_deref(), Some("alt+shift+m"));
-        // Switching Voice to Alt+Shift+M freed Alt+Shift+V; if another owner takes it, rollback fails cleanly.
-        assert!(c.try_claim(QuickLauncher, "Alt+Shift+V").is_ok());
-        assert_eq!(c.rollback(&moved), Err(Conflict(OwnedBy(QuickLauncher))));
-        assert_eq!(c.current_for(Voice), None);
-    }
-
-    #[test]
-    fn concurrent_claims_allow_only_one_owner_to_win() {
-        let c = Arc::new(ShortcutCoordinator::new());
-        let b = Arc::new(Barrier::new(3));
-        let racers = [
-            (Voice, "Option+Space"),
-            (QuickLauncher, "Alt+Space"),
-            (PointAndChat, "option+space"),
-        ];
-        let handles: Vec<_> = racers
-            .into_iter()
-            .map(|(owner, chord)| {
-                let (c, b) = (Arc::clone(&c), Arc::clone(&b));
-                std::thread::spawn(move || {
-                    b.wait();
-                    (owner, c.try_claim(owner, chord))
-                })
-            })
-            .collect();
-        let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
-        let winners: Vec<_> = results
-            .iter()
-            .filter_map(|(o, r)| r.is_ok().then_some(*o))
-            .collect();
-        assert_eq!(winners.len(), 1);
-        assert_eq!(c.current_for(winners[0]).as_deref(), Some("alt+space"));
-        for (owner, res) in results {
-            if owner != winners[0] {
-                assert_eq!(res, Err(Conflict(OwnedBy(winners[0]))));
-            }
-        }
-    }
-}
+#[path = "shortcuts_tests.rs"]
+mod tests;
