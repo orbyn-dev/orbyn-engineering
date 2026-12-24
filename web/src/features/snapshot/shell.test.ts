@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readSnapShotGate, installSnapshotTransport, type SnapShotTransport } from "./shell";
+import {
+  installSnapshotTransport,
+  readSnapShotGate,
+  resetSnapshotShellForTests,
+  snapshotTransport,
+  type SnapShotTransport,
+} from "./shell";
 import { DEFAULT_SETTINGS, macState, takeOf } from "./snapshotFixture.test-support";
 
 const calls: { command: string; args?: Record<string, unknown> }[] = [];
@@ -25,7 +31,7 @@ function transport(answer: (command: string, args?: Record<string, unknown>) => 
 }
 
 afterEach(() => {
-  installSnapshotTransport(null);
+  resetSnapshotShellForTests();
   delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   calls.length = 0;
   listeners.clear();
@@ -96,5 +102,56 @@ describe("the typed client", () => {
     expect(calls.at(-1)).toEqual({ command: "listen", args: { event: "snapshot://ready" } });
     stop();
     expect(calls.at(-1)).toEqual({ command: "unlisten", args: { event: "snapshot://ready" } });
+  });
+});
+
+describe("the Tauri v2 event bridge", () => {
+  function installTauriBridge(opts?: { listenResult?: unknown; listenError?: Error; unlistenError?: Error }) {
+    const callbacks = new Map<number, (event: unknown) => void>();
+    let nextId = 10;
+    const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+      if (command === "plugin:event|listen") { if (opts?.listenError) throw opts.listenError; return "listenResult" in (opts ?? {}) ? opts!.listenResult : 501; }
+      if (command === "plugin:event|unlisten") { if (opts?.unlistenError) throw opts.unlistenError; return null; }
+      return args;
+    });
+    const transformCallback = vi.fn((callback: (event: unknown) => void) => { const id = ++nextId; callbacks.set(id, callback); return id; });
+    const unregisterCallback = vi.fn((id: number) => { callbacks.delete(id); });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke, transformCallback, unregisterCallback };
+    resetSnapshotShellForTests();
+    return { invoke, unregisterCallback, callbacks };
+  }
+
+  it("passes target Any, unwraps payloads, passes returned eventId to unlisten, and cleans up idempotently", async () => {
+    const { invoke, unregisterCallback, callbacks } = installTauriBridge({ listenResult: 901 });
+    const received: unknown[] = [];
+    const stop = await snapshotTransport()!.listen("snapshot://requested", (payload) => received.push(payload));
+    expect(invoke).toHaveBeenCalledWith("plugin:event|listen", { event: "snapshot://requested", target: { kind: "Any" }, handler: 11 });
+    const cb = callbacks.get(11)!;
+    cb({ event: "snapshot://requested", id: 901, payload: { id: "snap-42" } });
+    cb("raw-payload");
+    expect(received).toEqual([{ id: "snap-42" }, "raw-payload"]);
+    stop();
+    stop();
+    await vi.waitFor(() => expect(unregisterCallback).toHaveBeenCalledTimes(1));
+    expect(invoke).toHaveBeenCalledWith("plugin:event|unlisten", { event: "snapshot://requested", eventId: 901 });
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "plugin:event|unlisten")).toHaveLength(1);
+    expect(unregisterCallback).toHaveBeenCalledWith(11);
+    cb({ payload: { id: "late" } });
+    expect(received).toEqual([{ id: "snap-42" }, "raw-payload"]);
+  });
+
+  it("falls back to callbackId when listen returns a non-number and still unregisters if unlisten rejects", async () => {
+    const { invoke, unregisterCallback } = installTauriBridge({ listenResult: undefined, unlistenError: new Error("unlisten failed") });
+    const stop = await snapshotTransport()!.listen("snapshot://ready", vi.fn());
+    stop();
+    await vi.waitFor(() => expect(unregisterCallback).toHaveBeenCalledWith(11));
+    expect(invoke).toHaveBeenCalledWith("plugin:event|unlisten", { event: "snapshot://ready", eventId: 11 });
+  });
+
+  it("unregisters callback and rethrows when plugin:event|listen rejects", async () => {
+    const { unregisterCallback } = installTauriBridge({ listenError: new Error("missing target") });
+    await expect(snapshotTransport()!.listen("snapshot://failed", vi.fn())).rejects.toThrow("missing target");
+    expect(unregisterCallback).toHaveBeenCalledTimes(1);
+    expect(unregisterCallback).toHaveBeenCalledWith(11);
   });
 });

@@ -163,4 +163,16 @@ describe("the setup dialog", () => {
     expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.getByRole("switch", { name: "Include accessibility text" })).toBeDisabled();
   });
+
+  it("shows the updated Snap Shot copy and macOS local-rebuild guidance when Screen Recording is missing", async () => {
+    mock.setState(macState({ supported: true, permissions: { screen_recording: false, accessibility: false }, needs_setup: "screen_recording" }));
+    useUi.getState().setPrefs({ snapshotEnabled: true });
+    view();
+    expect(await screen.findByText("Select any window or region on screen and attach it directly to your chat.")).toBeVisible();
+    expect(
+      screen.getByText(
+        "Screen Recording is not allowed. Allow it in System Settings, then try a capture. On a local rebuild, remove (-) and re-add (+) Orbyn Engineering.app under Privacy & Security.",
+      ),
+    ).toBeVisible();
+  });
 });
