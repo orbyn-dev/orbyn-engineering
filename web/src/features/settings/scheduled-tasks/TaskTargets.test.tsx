@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -110,3 +111,41 @@ it.each([undefined, { kind: "branch_changed" }, { kind: "branch_changed", branch
     expect(body.prerequisite).toEqual(prerequisite);
   },
 );
+
+it("shows Webhook deliveries tab only on webhook tasks and displays friendly engine labels", () => {
+  ready();
+  installMockFetch();
+  const intervalTask = fixtures.scheduledTasks().find((entry) => entry.schedule.kind === "interval")!;
+  const view = render(<TaskView task={intervalTask} onBack={() => undefined} onEdit={() => undefined} />);
+  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Runs"]);
+  expect(screen.queryByRole("tab", { name: "Webhook deliveries" })).toBeNull();
+  expect(screen.getByText("Engine").parentElement).toHaveTextContent("Claude Code");
+  view.unmount();
+
+  // Even before workspace engines finish loading, canonical provider labels replace raw ids.
+  useWorkspace.setState({ engines: { data: null, error: null, loading: true } });
+  const unloaded = render(<TaskView task={intervalTask} onBack={() => undefined} onEdit={() => undefined} />);
+  expect(screen.getByText("Engine").parentElement).toHaveTextContent("Claude Code");
+  unloaded.unmount();
+
+  const webhookTask = fixtures.scheduledTasks().find((entry) => entry.schedule.kind === "webhook")!;
+  render(<TaskView task={webhookTask} onBack={() => undefined} onEdit={() => undefined} />);
+  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Runs", "Webhook deliveries"]);
+});
+
+it("opens a fresh New scheduled task dialog under React StrictMode with zero premature validation errors", async () => {
+  ready();
+  window.location.hash = "#/tasks";
+  installMockFetch();
+  const user = userEvent.setup();
+  render(
+    <StrictMode>
+      <ScheduledTasksPage />
+    </StrictMode>,
+  );
+  await waitFor(() => expect(screen.queryByText("Loading tasks")).toBeNull());
+  await user.click(await screen.findByRole("button", { name: "New task" }));
+  const dialog = await screen.findByRole("dialog", { name: "New scheduled task" });
+  expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveFocus();
+  expect(within(dialog).queryByText("Give the task a name.")).toBeNull();
+});

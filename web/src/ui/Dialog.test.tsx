@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
@@ -62,4 +63,52 @@ it("passes dialog attributes through and lets aria-label name it", () => {
   const dialog = screen.getByRole("dialog", { name: "Connect example" });
   expect(dialog).toHaveAttribute("aria-modal", "true");
   expect(dialog).toHaveAttribute("data-connect-dialog");
+});
+
+it("does not fire a synthetic blur on the auto-focused first field under React StrictMode", () => {
+  const onBlur = vi.fn();
+  render(
+    <StrictMode>
+      <Dialog title="New scheduled task" onClose={() => undefined} footer={<button type="button">Cancel</button>}>
+        <input aria-label="Name" onBlur={onBlur} />
+      </Dialog>
+    </StrictMode>,
+  );
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveFocus();
+  expect(onBlur).not.toHaveBeenCalled();
+});
+
+it("restores focus to the opener on unmount and does not steal focus from a newly opened second dialog", async () => {
+  const opener = document.createElement("button");
+  opener.textContent = "Open modal";
+  document.body.append(opener);
+  try {
+    opener.focus();
+    const first = render(
+      <Dialog title="First" onClose={() => undefined} footer={<button type="button">Cancel</button>}>
+        <input aria-label="First field" />
+      </Dialog>,
+    );
+    expect(screen.getByRole("textbox", { name: "First field" })).toHaveFocus();
+    first.unmount();
+    await Promise.resolve();
+    expect(opener).toHaveFocus();
+
+    const second = render(
+      <Dialog title="Alpha" onClose={() => undefined} footer={<button type="button">Cancel</button>}>
+        <input aria-label="Alpha field" />
+      </Dialog>,
+    );
+    second.unmount();
+    const third = render(
+      <Dialog title="Beta" onClose={() => undefined} footer={<button type="button">Cancel</button>}>
+        <input aria-label="Beta field" />
+      </Dialog>,
+    );
+    await Promise.resolve();
+    expect(screen.getByRole("textbox", { name: "Beta field" })).toHaveFocus();
+    third.unmount();
+  } finally {
+    opener.remove();
+  }
 });

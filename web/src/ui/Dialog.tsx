@@ -39,23 +39,37 @@ const usable = (element: HTMLElement | null): element is HTMLElement => {
  */
 export function Dialog({ title, id, describedBy, onClose, busy, showClose, className, children, footer, ...rest }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const mounted = useRef(false);
+  const openerRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const hasClose = showClose ?? !footer;
 
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialog.showModal();
-    // One deterministic initial focus: an explicit target, an autofocus field, else the first tabbable
-    // (the header Close on a footerless dialog, the first field on a form).
-    const preferred = dialog.querySelector<HTMLElement>("[data-dialog-focus], [autofocus]");
-    if (preferred) preferred.focus();
-    else tabbables(dialog)[0]?.focus();
+    mounted.current = true;
+    if (!dialog.open) {
+      openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      dialog.showModal();
+      // One deterministic initial focus: an explicit target, an autofocus field, else the first tabbable
+      // (the header Close on a footerless dialog, the first field on a form).
+      const preferred = dialog.querySelector<HTMLElement>("[data-dialog-focus], [autofocus]");
+      if (preferred) preferred.focus();
+      else tabbables(dialog)[0]?.focus();
+    }
     return () => {
-      if (dialog.open) dialog.close();
-      const target = usable(opener) ? opener : document.querySelector<HTMLElement>("[data-page-title]");
-      target?.focus();
+      mounted.current = false;
+      // StrictMode tears down and re-runs layout effects synchronously on the same <dialog>;
+      // closing immediately would blur the auto-focused first field and fire premature validation.
+      queueMicrotask(() => {
+        if (mounted.current) return;
+        if (dialog.open) dialog.close();
+        const active = document.activeElement;
+        if (active && active !== document.body && active !== document.documentElement && active !== dialog && !dialog.contains(active)) return;
+        const opener = openerRef.current;
+        const target = usable(opener) ? opener : document.querySelector<HTMLElement>("[data-page-title]");
+        target?.focus();
+      });
     };
   }, []);
 

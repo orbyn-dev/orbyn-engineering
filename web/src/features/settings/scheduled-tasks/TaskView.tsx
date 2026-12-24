@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePendingRuns } from "./manualRuns";
 import { api } from "../api";
 import { serviceUrl } from "../api";
-import type { PermissionMode, Project, ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from "../../../api/types";
+import type { EngineStatus, PermissionMode, Project, ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from "../../../api/types";
 import { dayStamp, tookWords, weekdayStamp } from "../../../lib/format";
 import { taskCheck } from "../../../product/tasks/taskSchedule";
 import { cadence, nextFiring } from "./scheduleTime";
@@ -13,7 +13,8 @@ import { RunDestination, ScheduleScope } from "./ScheduleScope";
 import { connectionKind, useConnection, useConnectionKind } from "../../../product/state/connection";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
-import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
+import { engineById, useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
+import { PROVIDER_BRAND_LABELS, resolveProviderBrand } from "../../../product/ui/ProviderLogo";
 import { useEngineModels } from "../../../product/state/modelStore";
 import { ACCESS, MODES } from "../../../product/composer/access";
 import { NativeButton, NativeSelect, StatusPill, type NativeSelectOption, type StatusPillTone } from "../../../ui/native";
@@ -291,6 +292,14 @@ export function TaskSelectField({ label, hint, value, options, onChange }: {
 
 const permissionLabel = (mode: string): string => ACCESS[mode as PermissionMode]?.label ?? mode;
 
+function engineDisplayName(id: string, engines: readonly EngineStatus[] | null): string {
+  const found = engineById(engines, id)?.name;
+  if (found) return found;
+  if (id.trim().toLowerCase() === "claude") return "Claude Code";
+  const brand = resolveProviderBrand(id);
+  return brand !== "custom" ? PROVIDER_BRAND_LABELS[brand] : id;
+}
+
 /** Engine, model and permission mode for a task's new threads. */
 export function TaskTargetFields({ engine, model, permissionMode, engineValue, engineHint, engineOptions, onEngine, onModel, onPermission }: {
   engine: string; model: string; permissionMode: string; engineValue: string; engineHint?: string;
@@ -332,10 +341,14 @@ export function TaskView({ task, onBack, onEdit }: { task: ScheduledTask; onBack
   const offline = useConnectionKind() !== null;
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
+  const engines = useWorkspace((state) => state.engines.data);
   const running = usePendingRuns((ids) => ids.has(task.id));
   const [tab, setTab] = useState<Tab>("runs");
   const hook = task.schedule.kind === "webhook";
-  const tabs: { id: Tab; label: string }[] = [{ id: "runs", label: "Runs" }, { id: "deliveries", label: "Webhook deliveries" }];
+  const tabs: { id: Tab; label: string }[] = hook
+    ? [{ id: "runs", label: "Runs" }, { id: "deliveries", label: "Webhook deliveries" }]
+    : [{ id: "runs", label: "Runs" }];
+  const activeTab: Tab = hook ? tab : "runs";
   const [runsVersion, setRunsVersion] = useState(0);
   useLayoutEffect(() => usePendingRuns.subscribe((now, before) => {
     if (before.has(task.id) && !now.has(task.id)) setRunsVersion((version) => version + 1);
@@ -371,7 +384,7 @@ export function TaskView({ task, onBack, onEdit }: { task: ScheduledTask; onBack
         <div><span>When</span><b>{cadence(task.schedule)}</b></div>
         <div><span>Next run</span><b>{nextFiring(task)}</b></div>
         <div><span>Project</span><b>{project || task.project_id}</b></div>
-        <div><span>Engine</span><b>{task.engine}</b></div>
+        <div><span>Engine</span><b>{engineDisplayName(task.engine, engines)}</b></div>
         {task.model ? <div><span>Model</span><b>{task.model}</b></div> : null}
         {task.permission_mode ? <div><span>Permission mode</span><b>{permissionLabel(task.permission_mode)}</b></div> : null}
         <ScheduleScope threadId={task.thread_id} projectId={task.project_id} />
@@ -380,12 +393,12 @@ export function TaskView({ task, onBack, onEdit }: { task: ScheduledTask; onBack
       {hook ? <WebhookAddressRow task={task} offline={offline} /> : null}
       <div role="tablist" aria-label="History" className="set-tabs" onKeyDown={(event) => tabKeys(event, (at) => setTab(tabs[at]?.id ?? "runs"))}>
         {tabs.map((entry) => (
-          <button key={entry.id} type="button" role="tab" id={`task-tab-${entry.id}`} aria-selected={tab === entry.id} aria-controls={`task-panel-${entry.id}`}
-            tabIndex={tab === entry.id ? 0 : -1} onClick={() => setTab(entry.id)}>{entry.label}</button>
+          <button key={entry.id} type="button" role="tab" id={`task-tab-${entry.id}`} aria-selected={activeTab === entry.id} aria-controls={`task-panel-${entry.id}`}
+            tabIndex={activeTab === entry.id ? 0 : -1} onClick={() => setTab(entry.id)}>{entry.label}</button>
         ))}
       </div>
-      <div role="tabpanel" id={`task-panel-${tab}`} aria-labelledby={`task-tab-${tab}`}>
-        {tab === "runs" ? <Runs key={runsVersion} task={task} /> : <Deliveries task={task} />}
+      <div role="tabpanel" id={`task-panel-${activeTab}`} aria-labelledby={`task-tab-${activeTab}`}>
+        {activeTab === "runs" ? <Runs key={runsVersion} task={task} /> : <Deliveries task={task} />}
       </div>
     </>
   );
