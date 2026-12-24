@@ -354,6 +354,9 @@ pub(crate) fn maybe_speak_completed_run(
     }
 
     if core.voice.is_live_active() {
+        if core.voice.is_live_routed_run(&run.thread_id, &run.id) {
+            return;
+        }
         match state {
             orbyn_contracts::RunState::Completed => {
                 let summary = core
