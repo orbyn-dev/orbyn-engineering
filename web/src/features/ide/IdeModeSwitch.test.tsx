@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ideApi } from "./api";
 import type { IdeStatus } from "../../api/types";
 import { useComposerChips } from "../../product/state/composerChipStore";
+import { consumeDirectoryIntent, resetCodeBufferBridge } from "../../product/state/navigation/codeBufferBridge";
+import { useUi } from "../../product/state/ui";
 import { effectiveDock, effectiveMode, useIdeMode } from "./ideModeStore";
 import { IdeModeSwitch } from "./IdeModeSwitch";
 
@@ -188,14 +190,16 @@ describe("IdeModeSwitch", () => {
     });
   });
 
-  it("catches API failures cleanly in setMode and openInIde without rejecting", async () => {
+  it("surfaces API failures cleanly in setMode and openInIde via lastError and toast without rejecting", async () => {
+    useUi.setState({ toasts: [] });
     vi.spyOn(ideApi, "setMode").mockRejectedValueOnce(new Error("network down"));
     vi.spyOn(ideApi, "openFile").mockRejectedValueOnce(new Error("shell offline"));
-    useIdeMode.setState({ status: AVAILABLE_ADE });
+    useIdeMode.setState({ status: AVAILABLE_ADE, lastError: null });
 
     await expect(useIdeMode.getState().setMode("ide")).resolves.toBeUndefined();
     expect(useIdeMode.getState().busy).toBe(false);
     expect(useIdeMode.getState().status).toEqual(AVAILABLE_ADE);
+    expect(useIdeMode.getState().lastError).toContain("network down");
 
     await expect(
       useIdeMode.getState().openInIde({
@@ -208,6 +212,53 @@ describe("IdeModeSwitch", () => {
     ).resolves.toBeUndefined();
     expect(useIdeMode.getState().busy).toBe(false);
     expect(useIdeMode.getState().status).toEqual(AVAILABLE_ADE);
+    expect(useIdeMode.getState().lastError).toContain("shell offline");
+    expect(useUi.getState().toasts.at(-1)?.text).toContain("shell offline");
+
+    useIdeMode.getState().clearError();
+    expect(useIdeMode.getState().lastError).toBeNull();
+  });
+
+  it("forwards worktree_id, repo_id, and worktree_path to POST /api/ide/open and stages directory intents", async () => {
+    resetCodeBufferBridge();
+    const openFile = vi.spyOn(ideApi, "openFile").mockResolvedValueOnce({ ...AVAILABLE_ADE, mode: "ide" });
+    useIdeMode.setState({ status: AVAILABLE_ADE, lastError: null });
+
+    await useIdeMode.getState().openInIde({
+      project_id: "p1",
+      path: "src/auth.ts",
+      line: 12,
+      endLine: 18,
+      column: 4,
+      switch_to_ide: true,
+      worktreeId: "wt-2",
+      repoId: "planner",
+      worktreePath: "/repo/planner",
+    });
+
+    expect(openFile).toHaveBeenCalledExactlyOnceWith({
+      project_id: "p1",
+      path: "src/auth.ts",
+      line: 12,
+      column: 4,
+      switch_to_ide: true,
+      worktree_id: "wt-2",
+      repo_id: "planner",
+      worktree_path: "/repo/planner",
+    });
+
+    useIdeMode.setState({ status: null, localMode: "ade" });
+    await useIdeMode.getState().openInIde({
+      project_id: "p1",
+      path: "src/components",
+      line: null,
+      column: null,
+      switch_to_ide: true,
+      worktreeId: "wt-2",
+      directory: true,
+    });
+    expect(consumeDirectoryIntent({ projectId: "p1", worktreeId: "wt-2" }, "src/components")).toBe(true);
+    resetCodeBufferBridge();
   });
 
   it("keeps Chat and Code toggle buttons at least 24px tall inside the titlebar switch", () => {

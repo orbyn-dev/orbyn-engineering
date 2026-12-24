@@ -5,3 +5,6 @@ export { IdeModeSwitch } from "./IdeModeSwitch";
 export const IdeWorkspace = lazy(() => import("./IdeWorkspace").then(module => ({ default: module.IdeWorkspace })));
 export { effectiveDock, effectiveMode, useIdeMode } from "./ideModeStore";
 export { pendingCodeChanges, prepareCodeExit } from "./session/codeSession";
+export { uniqueExternalDirtyBuffers, type ExternalDirtyBuffer } from "./session/codeBufferBridge";
+export { activeChatDropHint, subscribeChatDropOffer, useChatDropOffer } from "./tools/chatDrop";
+export { sendSelectionToThread, type FileHandoff, type FileHandoffSelection } from "./tools/useFileHandoff";

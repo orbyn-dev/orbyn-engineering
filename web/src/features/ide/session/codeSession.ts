@@ -15,6 +15,14 @@ import type { FileContent } from "../../../api/types";
 import type { FileDiff } from "../../../generated/FileDiff";
 import { checkoutApi, type CodeRoot } from "../api";
 
+import {
+  applyStagedBufferToFile,
+  clearStagedBufferForRoot,
+  hasAnyExternalDirtyBuffers,
+  hasStagedBufferForRoot,
+  resolveDirectoryOpen,
+  resolveStagedOnDirtyDoc,
+} from "./codeBufferBridge";
 import type { Document, Point, Tool } from "./codeTypes";
 export type { ConflictKind, Document, Point, Tool } from "./codeTypes";
 
@@ -131,6 +139,19 @@ function createSession(root: CodeRoot) {
   const canExpand = (doc: Document) => doc.file.truncated && !dirty(doc) && !doc.saving && !hasConflict(doc);
   async function open(path: string, pin = false, jump?: Jump, full = false) {
     reconnectHandoffActive = false;
+    const folderPrefixes = resolveDirectoryOpen(root, path);
+    if (folderPrefixes !== null) {
+      selection++;
+      read?.abort();
+      set({
+        tool: "Explorer",
+        diff: null,
+        loading: "",
+        error: "",
+        expanded: [...new Set([...get().expanded, ...folderPrefixes])],
+      });
+      return;
+    }
     // Only wait for this path's recovery, never unrelated slow checkouts.
     const intent = ++selection;
     if (unread.has(path)) {
@@ -141,9 +162,18 @@ function createSession(root: CodeRoot) {
     const previous = find(path);
     const retry = previous && unavailableDraft(previous);
     if (previous && !retry && !(full && canExpand(previous))) {
-      update(path, { pinned: previous.pinned || pin, ...(jump ? { jump } : {}) });
-      select(path, jump);
-      return;
+      if (dirty(previous) || previous.saving) {
+        const stagedError = resolveStagedOnDirtyDoc(root, previous);
+        update(path, { pinned: previous.pinned || pin, ...(jump ? { jump } : {}) });
+        select(path, jump);
+        if (stagedError) set({ error: stagedError });
+        return;
+      }
+      if (!hasStagedBufferForRoot(root, path)) {
+        update(path, { pinned: previous.pinned || pin, ...(jump ? { jump } : {}) });
+        select(path, jump);
+        return;
+      }
     }
     read?.abort();
     const request = new AbortController();
@@ -159,23 +189,34 @@ function createSession(root: CodeRoot) {
         const recovered = unavailableDraft(current)
           ? recover({ path: file.path, text: current.text, base: current.recoveryBase, point: current.jump }, file)
           : null;
-        update(file.path, { ...recovered, pinned: current.pinned || pin, ...(jump ? { jump } : {}) });
+        const stagedError = dirty(current) || current.saving ? resolveStagedOnDirtyDoc(root, current) : null;
+        const staged = !recovered && !dirty(current) && !current.saving ? applyStagedBufferToFile(root, file) : null;
+        update(file.path, {
+          ...(staged ? { file, ...staged } : recovered ?? {}),
+          pinned: current.pinned || pin,
+          ...(jump ? { jump } : {}),
+        });
         select(file.path, recovered && unavailableDraft(recovered) ? undefined : jump);
-        if (recovered && unavailableDraft(recovered)) set({ error: "Still unavailable. Your recovered draft is read-only." });
+        if (stagedError) set({ error: stagedError });
+        else if (recovered && unavailableDraft(recovered)) set({ error: "Still unavailable. Your recovered draft is read-only." });
         return;
       }
       const { docs, second, closedTabs } = get();
       const kept = docs.filter(doc => doc.file.path !== file.path &&
         (doc.pinned || dirty(doc) || doc.saving || hasConflict(doc) || doc.file.path === second));
+      const staged = applyStagedBufferToFile(root, file);
       const parts = file.path.split("/");
       const parents = parts.slice(1).map((_, i) => parts.slice(0, i + 1).join("/"));
       set({
-        docs: [...kept, { file, pinned: pin || !!current?.pinned, text: file.content, jump: jump ?? current?.jump }],
+        docs: [...kept, { file, pinned: pin || !!current?.pinned, text: file.content, jump: jump ?? current?.jump, ...(staged ?? {}) }],
         closedTabs: closedTabs.filter(item => item !== file.path),
         ...panes(jump), active: file.path, loading: "", expanded: [...new Set([...get().expanded, ...parents])],
       });
     } catch (error) {
-      if (!request.signal.aborted && !disposed) set({ error: errorText(error), loading: "" });
+      if (!request.signal.aborted && !disposed) {
+        clearStagedBufferForRoot(root, path);
+        set({ error: errorText(error), loading: "" });
+      }
     }
   }
 
@@ -451,7 +492,7 @@ export function activeSessionCount() {
 }
 
 export function hasUnsavedCode() {
-  return !reconnectHandoffActive && pendingCodeChanges().length > 0;
+  return !reconnectHandoffActive && (pendingCodeChanges().length > 0 || hasAnyExternalDirtyBuffers());
 }
 
 if (typeof window !== "undefined") {

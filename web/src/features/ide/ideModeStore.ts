@@ -5,8 +5,15 @@ import type { IdeDockState, IdeMode, IdeSelectionHandoff, IdeStatus, ShellEvent 
 import { chipId, languageForPath, type FileChip } from "../../product/composer/composerContext";
 import { useComposerChips } from "../../product/state/composerChipStore";
 import { parseRoute } from "../../product/state/route";
+import { useUi } from "../../product/state/ui";
+import { stageDirectoryIntent } from "../../product/state/navigation/codeBufferBridge";
 
-import { registerCodeNavigation, type OpenCodeLocation } from "../../product/state/navigation/codeNavigation";
+import {
+  normalizeCodeLocation,
+  registerCodeNavigation,
+  toIdeOpenFileRequest,
+  type OpenCodeLocation,
+} from "../../product/state/navigation/codeNavigation";
 export type { OpenCodeLocation } from "../../product/state/navigation/codeNavigation";
 
 export interface IdeModeState {
@@ -16,6 +23,8 @@ export interface IdeModeState {
   localMode: IdeMode;
   localDock: IdeDockState;
   busy: boolean;
+  lastError: string | null;
+  clearError(): void;
   load(signal?: AbortSignal): Promise<IdeStatus | null>;
   setMode(mode: IdeMode, dock?: IdeDockState): Promise<void>;
   toggleMode(): Promise<void>;
@@ -61,6 +70,14 @@ function activeThreadId(explicit: string | null): string | null {
   return route.name === "thread" ? route.id : null;
 }
 
+function errorReason(error: unknown): string {
+  if (error instanceof Error && error.message.trim()) return error.message.trim();
+  if (typeof error === "object" && error !== null && "message" in error && typeof error.message === "string" && error.message.trim()) {
+    return error.message.trim();
+  }
+  return "Check that the Code host is running and try again.";
+}
+
 export const useIdeMode = create<IdeModeState>((set, get) => ({
   status: null,
   location: null,
@@ -68,6 +85,11 @@ export const useIdeMode = create<IdeModeState>((set, get) => ({
   localMode: previousMode(),
   localDock: "docked",
   busy: false,
+  lastError: null,
+
+  clearError() {
+    set({ lastError: null });
+  },
 
   async load(signal) {
     try {
@@ -86,16 +108,19 @@ export const useIdeMode = create<IdeModeState>((set, get) => ({
       set((state) => ({
         localMode: mode,
         localDock: dock ?? state.localDock,
+        lastError: null,
       }));
       return;
     }
     if (mode === "ade" && current.mode !== "ide" && dock === undefined) return;
-    set({ busy: true });
+    set({ busy: true, lastError: null });
     try {
       const next = await ideApi.setMode({ mode, dock: mode === "ide" ? "hidden" : dock ?? null });
-      set({ status: next });
-    } catch {
-      // Leave current mode intact when the service rejects or drops the request.
+      set({ status: next, lastError: null });
+    } catch (error) {
+      const message = `Couldn’t switch workspace mode. ${errorReason(error)}`;
+      set({ lastError: message });
+      useUi.getState().pushToast(message);
     } finally {
       set({ busy: false });
     }
@@ -112,18 +137,22 @@ export const useIdeMode = create<IdeModeState>((set, get) => ({
   },
 
   async openInIde(req) {
+    const normalized = normalizeCodeLocation(req);
     const current = get().status;
     if (!current?.available) {
+      if (normalized.directory) stageDirectoryIntent(normalized);
       remember("mode", "ide");
-      set({ localMode: "ide", location: { ...req } });
+      set({ localMode: "ide", location: normalized, lastError: null });
       return;
     }
-    set({ busy: true });
+    set({ busy: true, lastError: null });
     try {
-      const next = await ideApi.openFile(req);
-      set({ status: next });
-    } catch {
-      // Leave current mode intact when the service rejects or drops the request.
+      const next = await ideApi.openFile(toIdeOpenFileRequest(normalized));
+      set({ status: next, lastError: null });
+    } catch (error) {
+      const message = `Couldn’t open ${normalized.path} in Code. ${errorReason(error)}`;
+      set({ lastError: message });
+      useUi.getState().pushToast(message);
     } finally {
       set({ busy: false });
     }

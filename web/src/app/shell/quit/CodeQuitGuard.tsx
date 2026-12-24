@@ -2,15 +2,51 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { bridge } from "../../../api/bridge";
 import type { Project } from "../../../api/types";
-import { pendingCodeChanges, prepareCodeExit } from "../../../features/ide";
+import { pendingCodeChanges, prepareCodeExit, uniqueExternalDirtyBuffers, type ExternalDirtyBuffer } from "../../../features/ide";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Dialog } from "../../../ui/Dialog";
 import { Button } from "../../../ui/controls";
 import "./codeQuit.css";
 
-type Request = { id: number; changes: ReturnType<typeof pendingCodeChanges> };
+type Request = {
+  id: number;
+  changes: ReturnType<typeof pendingCodeChanges>;
+  external: ExternalDirtyBuffer[];
+};
 type Reply = "arm" | "show" | "confirm" | "cancel" | "install" | "block" | "resume";
+
+function collectPending() {
+  const changes = pendingCodeChanges();
+  return { changes, external: uniqueExternalDirtyBuffers(changes) };
+}
+
+async function prepareExternalExit(external: ExternalDirtyBuffer[], discard: boolean): Promise<(() => void) | undefined> {
+  if (external.length === 0) return undefined;
+  const live = uniqueExternalDirtyBuffers(pendingCodeChanges());
+  if (live.some((buffer) => buffer.saving)) {
+    throw new Error("A file is being saved. Wait for it to finish, then try again.");
+  }
+  if (live.length !== external.length || live.some((buffer, index) => external[index]?.id !== buffer.id || external[index]?.text !== buffer.text)) {
+    throw new Error("The edited files changed. Review the list and try again.");
+  }
+  if (discard) {
+    const snapshots = live.map((buffer) => ({
+      buffer,
+      snapshot: { text: buffer.text, saved: buffer.saved, revision: buffer.revision },
+    }));
+    for (const { buffer } of snapshots) buffer.discard();
+    return () => {
+      for (const { buffer, snapshot } of snapshots) buffer.restore(snapshot);
+    };
+  }
+  for (const buffer of live) {
+    if (!await buffer.save()) {
+      throw new Error(`Couldn’t save ${buffer.path}. Review it in the file tab and try again.`);
+    }
+  }
+  return undefined;
+}
 
 async function reply(action: Reply, request: number) {
   const api = bridge();
@@ -18,11 +54,17 @@ async function reply(action: Reply, request: number) {
   await api.invoke("code_quit_guard", { action, request });
 }
 
-function formatDrafts(changes: Request["changes"], projects: Project[] | null): string {
-  return changes.map(({ session, doc }) => {
+function formatDrafts(changes: Request["changes"], external: ExternalDirtyBuffer[], projects: Project[] | null): string {
+  const codeParts = changes.map(({ session, doc }) => {
     const projectName = projects?.find(row => row.id === session.root.projectId)?.name ?? session.root.projectId;
     return `=== ${doc.file.path} (${projectName} · ${session.root.worktreeId}) ===\n${doc.text}`;
-  }).join("\n\n");
+  });
+  const externalParts = external.map((buffer) => {
+    const projectName = projects?.find(row => row.id === buffer.projectId)?.name ?? buffer.projectId;
+    const scope = buffer.worktreeId || buffer.worktreePath || "file panel";
+    return `=== ${buffer.path} (${projectName} · ${scope}) ===\n${buffer.text}`;
+  });
+  return [...codeParts, ...externalParts].join("\n\n");
 }
 
 /** Mounted independently of Chat, Code, Settings and the native host's return screen. */
@@ -49,20 +91,21 @@ export function CodeQuitGuard() {
       if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) return;
       if (handling.current) return;
       handling.current = true;
-      const changes = pendingCodeChanges();
-      if (!changes.length) {
+      const { changes, external } = collectPending();
+      if (!changes.length && !external.length) {
         void reply("confirm", id).catch(warn).finally(() => { handling.current = false; });
         return;
       }
       openRequestId.current = id;
       setError("");
-      setRequest({ id, changes });
+      setRequest({ id, changes, external });
       void reply("show", id).catch(warn);
     };
     const install = (id: number) => {
       // The download can finish long after the Updates page closed. Make the
       // document inert before acknowledging the install, including on Windows.
-      if (handling.current || pendingCodeChanges().length) {
+      const pending = collectPending();
+      if (handling.current || pending.changes.length || pending.external.length) {
         void reply("block", id).catch(warn);
         return;
       }
@@ -80,7 +123,7 @@ export function CodeQuitGuard() {
         handling.current = false;
         void reply("cancel", superseded).catch(() => undefined);
       }
-      const changes = pendingCodeChanges();
+      const { changes, external } = collectPending();
       setRequest(undefined);
       setInstallation(undefined);
       setError("");
@@ -89,8 +132,8 @@ export function CodeQuitGuard() {
       setPaused(false);
       resumingRef.current = false;
       setResuming(false);
-      flushSync(() => setReconnect({ id, changes }));
-      if (!changes.length) {
+      flushSync(() => setReconnect({ id, changes, external }));
+      if (!changes.length && !external.length) {
         resumingRef.current = true;
         setResuming(true);
         void reply("resume", id).catch(() => {
@@ -129,17 +172,22 @@ export function CodeQuitGuard() {
       setResuming(true);
       setReconnectError("");
       setDraftNotice("");
-      let undo: (() => void) | undefined;
+      let undoCode: (() => void) | undefined;
+      let undoExternal: (() => void) | undefined;
       try {
-        if (reconnect.changes.length > 0) undo = await prepareCodeExit(reconnect.changes, mode);
+        if (reconnect.changes.length > 0) undoCode = await prepareCodeExit(reconnect.changes, mode);
+        if (reconnect.external.length > 0 && mode === "discard") {
+          undoExternal = await prepareExternalExit(reconnect.external, true);
+        }
         await reply("resume", reconnect.id);
       } catch (reason) {
         resumingRef.current = false;
         setResuming(false);
-        undo?.();
-        setReconnect(current => current && ({ id: current.id, changes: pendingCodeChanges() }));
+        undoExternal?.();
+        undoCode?.();
+        setReconnect(current => current && ({ id: current.id, ...collectPending() }));
         setReconnectError(
-          mode === "reconnect-reapply" && !undo && reason instanceof Error && reason.message
+          mode === "reconnect-reapply" && !undoCode && reason instanceof Error && reason.message
             ? reason.message
             : "Couldn’t reconnect. Review the remaining edits and try again.",
         );
@@ -151,7 +199,7 @@ export function CodeQuitGuard() {
       setReconnectError("");
       setDraftNotice("");
       try {
-        await navigator.clipboard.writeText(formatDrafts(reconnect.changes, projects));
+        await navigator.clipboard.writeText(formatDrafts(reconnect.changes, reconnect.external, projects));
         setDraftNotice("Drafts copied to clipboard.");
       } catch {
         setReconnectError("Couldn’t copy drafts. Copy the text from each file below.");
@@ -161,7 +209,7 @@ export function CodeQuitGuard() {
       setReconnectError("");
       setDraftNotice("");
       try {
-        const blob = new Blob([formatDrafts(reconnect.changes, projects)], { type: "text/plain;charset=utf-8" });
+        const blob = new Blob([formatDrafts(reconnect.changes, reconnect.external, projects)], { type: "text/plain;charset=utf-8" });
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
@@ -176,14 +224,16 @@ export function CodeQuitGuard() {
         setReconnectError("Couldn’t download drafts. Copy the text from each file below.");
       }
     };
-    const edits = reconnect.changes.length > 0;
+    const edits = reconnect.changes.length > 0 || reconnect.external.length > 0;
     const locked = busy || resuming;
     return <Dialog title={edits ? "Keep your edits before reconnecting" : "Reconnecting to Orbyn"} busy={locked}
       onClose={() => setPaused(true)} showClose={false} footer={<>
         <Button disabled={locked} data-dialog-focus onClick={() => setPaused(true)}>Stay here</Button>
         {edits ? <>
           <Button tone="danger" disabled={locked} onClick={() => void resume("discard")}>Discard edits and reconnect</Button>
-          <Button tone="primary" busy={locked} disabled={locked} onClick={() => void resume("reconnect-reapply")}>Reconnect &amp; reapply drafts</Button>
+          {reconnect.changes.length > 0 ? (
+            <Button tone="primary" busy={locked} disabled={locked} onClick={() => void resume("reconnect-reapply")}>Reconnect &amp; reapply drafts</Button>
+          ) : null}
         </> : reconnectError ? <Button tone="primary" busy={locked} disabled={locked} onClick={() => void resume("discard")}>Retry</Button> : null}
       </>}>
       {edits ? <>
@@ -194,10 +244,17 @@ export function CodeQuitGuard() {
           {draftNotice && <span className="code-recover-status" role="status">{draftNotice}</span>}
         </div>
         {reconnect.changes.map(({ session, doc }, index) => (
-          <details key={index} className="code-recover">
+          <details key={`code-${index}`} className="code-recover">
             <summary>{doc.file.path} · {projects?.find(row => row.id === session.root.projectId)?.name ?? session.root.projectId} · {session.root.worktreeId}</summary>
             <textarea readOnly aria-label={"Unsaved text in " + doc.file.path} spellCheck={false}
               value={doc.text} onFocus={event => event.currentTarget.select()} />
+          </details>
+        ))}
+        {reconnect.external.map((buffer) => (
+          <details key={`ext-${buffer.id}`} className="code-recover">
+            <summary>{buffer.path} · {projects?.find(row => row.id === buffer.projectId)?.name ?? buffer.projectId} · {buffer.worktreeId || "File panel"}</summary>
+            <textarea readOnly aria-label={"Unsaved text in " + buffer.path} spellCheck={false}
+              value={buffer.text} onFocus={event => event.currentTarget.select()} />
           </details>
         ))}
       </> : null}
@@ -209,15 +266,21 @@ export function CodeQuitGuard() {
       if (busy) return;
       setBusy(true);
       setError("");
-      let undo: (() => void) | undefined;
+      let undoCode: (() => void) | undefined;
+      let undoExternal: (() => void) | undefined;
       try {
-        if (action !== "cancel") undo = await prepareCodeExit(request.changes, action === "discard");
+        if (action !== "cancel") {
+          const discard = action === "discard";
+          if (request.changes.length > 0) undoCode = await prepareCodeExit(request.changes, discard);
+          if (request.external.length > 0) undoExternal = await prepareExternalExit(request.external, discard);
+        }
         await reply(action === "cancel" ? "cancel" : "confirm", request.id);
         openRequestId.current = null;
         setRequest(undefined);
         handling.current = false;
       } catch (reason) {
-        undo?.();
+        undoExternal?.();
+        undoCode?.();
         if (openRequestId.current !== request.id) return;
         if (action === "cancel") {
           openRequestId.current = null;
@@ -225,7 +288,7 @@ export function CodeQuitGuard() {
           handling.current = false;
         } else {
           setError(reason instanceof Error ? reason.message : "Couldn’t quit. Your remaining edits are still open.");
-          setRequest({ id: request.id, changes: pendingCodeChanges() });
+          setRequest({ id: request.id, ...collectPending() });
         }
       } finally {
         setBusy(false);
@@ -242,7 +305,11 @@ export function CodeQuitGuard() {
         {request.changes.map(({ session, doc }, index) => {
           const { projectId, worktreeId } = session.root;
           const name = projects?.find(project => project.id === projectId)?.name ?? projectId;
-          return <li key={index}><strong>{doc.file.path}</strong> <span>{name} · {worktreeId}</span></li>;
+          return <li key={`code-${index}`}><strong>{doc.file.path}</strong> <span>{name} · {worktreeId}</span></li>;
+        })}
+        {request.external.map((buffer) => {
+          const name = projects?.find(project => project.id === buffer.projectId)?.name ?? buffer.projectId;
+          return <li key={`ext-${buffer.id}`}><strong>{buffer.path}</strong> <span>{name} · {buffer.worktreeId || "File panel"}</span></li>;
         })}
       </ul>
       {error && <p role="alert" className="field-error">{error}</p>}
@@ -255,7 +322,7 @@ export function CodeQuitGuard() {
   );
   if (reconnect && paused) {
     const review = () => {
-      setReconnect({ id: reconnect.id, changes: pendingCodeChanges() });
+      setReconnect({ id: reconnect.id, ...collectPending() });
       setDraftNotice("");
       setPaused(false);
     };
