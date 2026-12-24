@@ -542,6 +542,7 @@ export function handleSettingsRoutes(
         }
         break;
       case "DELETE /api/projects": {
+        if (seg[3] === "security-reviews") break;
         const project = ctx.projects.find((entry) => entry.id === seg[2]);
         if (!project) return err(404, "not_found", "Project not found.");
         if (ctx.threads.some((thread) => thread.project_id === project.id && thread.active_run)) {

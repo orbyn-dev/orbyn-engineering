@@ -1,3 +1,4 @@
+import { NarrowBack } from "../../../product/ui/states";
 import type { SecurityFindingDisposition, SecurityReviewFinding as FindingModel } from "./securityApi";
 
 export interface SecurityReviewFindingProps {
@@ -29,6 +30,7 @@ export function SecurityReviewFinding({
 }: SecurityReviewFindingProps) {
   const isDismissed = finding.disposition === "dismissed";
   const location = finding.line !== null ? `${finding.path}:${finding.line}` : finding.path;
+  const shortReviewedSha = typeof reviewedHeadSha === "string" && reviewedHeadSha.length > 0 ? reviewedHeadSha.slice(0, 10) : "—";
 
   return (
     <section className="psr-finding-detail" aria-label="Security finding detail">
@@ -39,16 +41,17 @@ export function SecurityReviewFinding({
               Back to report
             </button>
             <div className="psr-title-row">
+              <NarrowBack />
               <span className={`psr-sev psr-sev-${finding.severity}`}>
                 {SEVERITY_LABELS[finding.severity]}
               </span>
-              <h2 className="psr-title">{finding.title}</h2>
+              <h1 className="psr-title" data-page-title tabIndex={-1}>{finding.title}</h1>
               <span className={`psr-disp psr-disp-${finding.disposition}`}>
                 {isDismissed ? "Dismissed" : "Open"}
               </span>
             </div>
             <p className="psr-subtitle psr-mono">
-              {location} · reviewed at {reviewedHeadSha.slice(0, 10)}
+              {location} · reviewed at {shortReviewedSha}
             </p>
           </div>
           <div className="psr-head-actions">
@@ -66,7 +69,7 @@ export function SecurityReviewFinding({
         {stale && (
           <div className="psr-banner psr-banner-warn" role="status">
             <strong>Changes since review.</strong> This location refers to the originally reviewed revision{" "}
-            <span className="psr-mono">{reviewedHeadSha.slice(0, 10)}</span>.
+            <span className="psr-mono">{shortReviewedSha}</span>.
           </div>
         )}
 
