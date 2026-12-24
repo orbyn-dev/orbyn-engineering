@@ -14,7 +14,7 @@ const codeCommands = new Set([
 
 export function acceptsCommand(command: string) {
   if (inCode() && useIdeMode.getState().status?.available) {
-    return command === "ide.toggleMode" || command === "privacy.toggle";
+    return command === "ide.toggleMode" || command === "privacy.toggle" || command === "settings.open";
   }
   return !inCode() || codeCommands.has(command);
 }

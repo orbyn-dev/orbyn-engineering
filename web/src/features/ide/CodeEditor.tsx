@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { basicSetup } from "codemirror";
-import { Annotation, Compartment, EditorState, type Extension } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, Transaction, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { indentWithTab } from "@codemirror/commands";
 import { gotoLine, openSearchPanel } from "@codemirror/search";
@@ -231,22 +231,55 @@ type Props = {
   doc: Document;
   locked: boolean;
   onFocus(target: EditorTarget, path: string, point: Point): void;
+  onUnmount?(target: EditorTarget, path: string): void;
 };
 
-export function CodeEditor({ session, doc, locked, onFocus, focusRequest }: Props) {
+export function CodeEditor({ session, doc, locked, onFocus, onUnmount, focusRequest }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   // The session already owns this string. Track per-line EOLs so edits preserve mixed CRLF/LF/CR accurately.
   const eolState = useRef<LineEndingState | null>(null);
+  const imeActive = useRef(false);
+  const pendingExternalText = useRef<string | null>(null);
   const path = doc.file.path;
   const focus = useRef(onFocus);
-  useLayoutEffect(() => { focus.current = onFocus; });
+  const unmount = useRef(onUnmount);
+  useLayoutEffect(() => {
+    focus.current = onFocus;
+    unmount.current = onUnmount;
+  });
+
+  function applyExternalText(view: EditorView, nextText: string) {
+    if (!eolState.current || nextText === eolState.current.text || nextText !== session.find(path)?.text) return;
+    if (view.composing || imeActive.current) {
+      pendingExternalText.current = nextText;
+      return;
+    }
+    pendingExternalText.current = null;
+    eolState.current = createLineEndingState(nextText);
+    const normalized = normalizeLineBreaks(nextText);
+    if (normalized !== view.state.doc.toString()) {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: normalized },
+        annotations: [externalSync.of(true), Transaction.addToHistory.of(false)],
+      });
+    }
+  }
+
   useLayoutEffect(() => {
     const mount = host.current;
     const current = session.find(path);
     if (!mount || !current) return;
-    const cache = sessions.get(session) ?? new Map<string, Snapshot>();
-    sessions.set(session, cache);
+    let cache = sessions.get(session);
+    if (!cache) {
+      cache = new Map<string, Snapshot>();
+      sessions.set(session, cache);
+      const sessionCache = cache;
+      session.onTabClosed((closedPath) => {
+        if (closedPath === null) sessionCache.clear();
+        else sessionCache.delete(closedPath);
+      });
+    }
     const prior = cache.get(path);
     const restored = prior && prior.eol.text === current.text ? prior : undefined;
     let activeDark = isDarkTheme();
@@ -266,21 +299,91 @@ export function CodeEditor({ session, doc, locked, onFocus, focusRequest }: Prop
       ],
     });
     const view = new EditorView({ parent: mount, state });
+    let destroyed = false;
     editor.current = view;
     eolState.current = initialEol;
+    imeActive.current = false;
+    pendingExternalText.current = null;
     const target: EditorTarget = {
       run(command) {
+        if (destroyed || editor.current !== view) return;
         view.focus();
         if (command === "find") openSearchPanel(view);
         if (command === "line") gotoLine(view);
       },
       selection() {
+        if (destroyed || editor.current !== view) return null;
         const { from, to, empty } = view.state.selection.main;
         if (empty) return null;
         return { line: view.state.doc.lineAt(from).number, end: view.state.doc.lineAt(to).number, text: view.state.sliceDoc(from, Math.min(to, from + 4096)) };
       },
     };
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    const cancelFlushTimer = () => {
+      if (flushTimer !== undefined) {
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+      }
+    };
+    const MAX_IME_FLUSH_RETRIES = 8;
+    const tryFlushDeferredExternal = (attempt = 0) => {
+      if (destroyed || editor.current !== view || pendingExternalText.current === null) return;
+      if (view.composing || imeActive.current) {
+        // CodeMirror can keep `view.composing` true briefly after `compositionend`; retry with a bound.
+        if (attempt < MAX_IME_FLUSH_RETRIES) {
+          cancelFlushTimer();
+          flushTimer = setTimeout(() => {
+            flushTimer = undefined;
+            tryFlushDeferredExternal(attempt + 1);
+          }, 16);
+        }
+        return;
+      }
+      const deferred = pendingExternalText.current;
+      pendingExternalText.current = null;
+      if (eolState.current && deferred !== eolState.current.text && deferred === session.find(path)?.text) {
+        eolState.current = createLineEndingState(deferred);
+        const normalized = normalizeLineBreaks(deferred);
+        if (normalized !== view.state.doc.toString()) {
+          view.dispatch({
+            changes: { from: 0, to: view.state.doc.length, insert: normalized },
+            annotations: [externalSync.of(true), Transaction.addToHistory.of(false)],
+          });
+        }
+      }
+    };
+    const flushDeferredExternal = () => {
+      queueMicrotask(() => tryFlushDeferredExternal(0));
+    };
+    const onCompositionStart = () => {
+      imeActive.current = true;
+      cancelFlushTimer();
+    };
+    const onCompositionEnd = () => {
+      imeActive.current = false;
+      flushDeferredExternal();
+    };
+    const onImeKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) imeActive.current = true;
+    };
+    const onImeKeyUp = (event: KeyboardEvent) => {
+      if (!event.isComposing && event.keyCode !== 229 && !view.composing && imeActive.current) {
+        imeActive.current = false;
+        flushDeferredExternal();
+      }
+    };
+    const onImeBlur = () => {
+      imeActive.current = false;
+      if (!view.composing && pendingExternalText.current !== null) flushDeferredExternal();
+    };
+    const contentDom = view.contentDOM;
+    contentDom.addEventListener("compositionstart", onCompositionStart);
+    contentDom.addEventListener("compositionend", onCompositionEnd);
+    contentDom.addEventListener("keydown", onImeKeyDown);
+    contentDom.addEventListener("keyup", onImeKeyUp);
+    contentDom.addEventListener("blur", onImeBlur);
     function report() {
+      if (destroyed || editor.current !== view) return;
       const position = view.state.selection.main.head;
       const line = view.state.doc.lineAt(position);
       focus.current(target, path, { line: line.number, column: position - line.from + 1 });
@@ -293,6 +396,9 @@ export function CodeEditor({ session, doc, locked, onFocus, focusRequest }: Prop
           if (userDocChanged && eolState.current) {
             eolState.current = applyLineEndingChanges(eolState.current, update);
             session.update(path, { text: eolState.current.text, pinned: true });
+          }
+          if (!update.view.composing && !imeActive.current && pendingExternalText.current !== null) {
+            flushDeferredExternal();
           }
           if (view.hasFocus && (update.selectionSet || update.focusChanged || update.docChanged)) report();
           else if (update.selectionSet && session.store.getState().active === path && session.find(path)?.jump) report();
@@ -317,11 +423,21 @@ export function CodeEditor({ session, doc, locked, onFocus, focusRequest }: Prop
       report();
     }
     void syntax(path).then(extension => {
-      if (editor.current === view) view.dispatch({ effects: language.reconfigure(extension) });
+      if (!destroyed && editor.current === view) view.dispatch({ effects: language.reconfigure(extension) });
     }).catch(() => undefined);
     return () => {
+      destroyed = true;
+      cancelFlushTimer();
+      imeActive.current = false;
+      pendingExternalText.current = null;
+      contentDom.removeEventListener("compositionstart", onCompositionStart);
+      contentDom.removeEventListener("compositionend", onCompositionEnd);
+      contentDom.removeEventListener("keydown", onImeKeyDown);
+      contentDom.removeEventListener("keyup", onImeKeyUp);
+      contentDom.removeEventListener("blur", onImeBlur);
       themeObserver?.disconnect();
       editor.current = null;
+      unmount.current?.(target, path);
       view.dispatch({ effects: listener.reconfigure([]) });
       if (session.find(path) && eolState.current) {
         cache.set(path, {
@@ -353,16 +469,8 @@ export function CodeEditor({ session, doc, locked, onFocus, focusRequest }: Prop
   }, [focusRequest, path]);
   useEffect(() => {
     const view = editor.current;
-    if (view && eolState.current && doc.text !== eolState.current.text && doc.text === session.find(path)?.text) {
-      eolState.current = createLineEndingState(doc.text);
-      const normalized = normalizeLineBreaks(doc.text);
-      if (normalized !== view.state.doc.toString()) {
-        view.dispatch({
-          changes: { from: 0, to: view.state.doc.length, insert: normalized },
-          annotations: externalSync.of(true),
-        });
-      }
-    }
+    if (view) applyExternalText(view, doc.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- applyExternalText only depends on refs, session and path.
   }, [doc.text, session, path]);
   useEffect(() => {
     const view = editor.current;

@@ -19,7 +19,7 @@ function keyContext(route: Route): WhenContext {
   const active = document.activeElement;
   const ui = useUi.getState();
   return {
-    terminalFocus: active?.closest(".terminal-drawer-body") != null,
+    terminalFocus: active?.closest(".terminal-drawer-body, .code-pty") != null,
     previewFocus: active?.closest("[data-preview]") != null,
     composerFocus: active?.closest(".composer") != null,
     editableFocus: editing(active),
@@ -152,6 +152,13 @@ export function useGlobalKeys(route: Route) {
       }
       if (!rules.some((rule) => rule.command === "privacy.toggle") && matchesKey(SCREEN_SHARE_PRIVACY_SHORTCUT, event)) {
         if (runShellCommand("privacy.toggle", route)) event.preventDefault();
+        return;
+      }
+      if (!rules.some((rule) => rule.command === "settings.open") && matchesKey("mod+,", event)) {
+        const context = keyContext(route);
+        if (!context.terminalFocus && !context.dialogOpen && runShellCommand("settings.open", route)) {
+          event.preventDefault();
+        }
         return;
       }
       if (code) return;

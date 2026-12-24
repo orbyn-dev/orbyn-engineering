@@ -1,16 +1,21 @@
 import { languageForPath } from "../../product/composer/composerContext";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { Columns2, Command as CommandIcon, Files, GitBranch, Plus, Save, Search, SquareTerminal, X } from "lucide-react";
+import { canSendPersonKey } from "../../api/personKey";
+import { inDesktopApp } from "../../api/shell";
 import type { ExplorerWorktree } from "../../generated/ExplorerWorktree";
+import { isMacClient } from "../../lib/platform";
 import { useLayoutWidth } from "../../lib/useLayout";
+import { navigate } from "../../product/state/route";
 import { Dialog } from "../../ui/Dialog";
 import { Button, IconButton } from "../../ui/controls";
 import { PaneSplitter } from "../../ui/native";
 import type { EditorTarget } from "./CodeEditor";
+import { useIdeMode } from "./ideModeStore";
 import { ExplorerTool, GitTool, SearchTool } from "./tools/CodeTools";
 import { FilePicker, type Command } from "./tools/FilePicker";
-import { dirty, nameOf, type CodeSession, type Document, type Point, type Tool } from "./session/codeSession";
+import { dirty, hasConflict, nameOf, type CodeSession, type Document, type Point, type Tool } from "./session/codeSession";
 import { useExplorerOpen } from "./tools/useExplorerOpen";
 import { useFileHandoff } from "./tools/useFileHandoff";
 import {
@@ -27,6 +32,7 @@ const CodeEditor = lazy(() => import("./CodeEditor").then(module => ({ default: 
 const Terminal = lazy(() => import("./terminal/CodeTerminal").then(module => ({ default: module.CodeTerminal })));
 const tools = [["Explorer", Files], ["Search", Search], ["Source Control", GitBranch]] as const;
 const start = { line: 1, column: 1 };
+const isAgentLockReason = (reason: ExplorerWorktree["read_only_reason"]) => reason === "other_session";
 
 type Props = { session: CodeSession; row: ExplorerWorktree; git: boolean; refreshed: number; refreshCheckout(): void };
 
@@ -41,13 +47,14 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
       session.persist();
     };
   }, [session]);
-  const { docs, active, second, tool, diff, terminal, width, loading, error } = state;
+  const { docs, closedTabs, active, second, tool, diff, terminal, width, loading, error } = state;
   const set = session.store.setState;
   const layout = useLayoutWidth();
   const narrow = layout === "phone" || layout === "small";
   const [height, resize] = useState(() => readStoredTerminalHeight());
   const [areaHeight, setAreaHeight] = useState(0);
   const areaRef = useRef<HTMLDivElement>(null);
+  const toolsRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const el = areaRef.current;
     if (!el) return;
@@ -66,8 +73,17 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   const [picker, setPicker] = useState<"file" | "command">();
   const [comparing, setComparing] = useState(false);
   const editor = useRef<EditorTarget | null>(null);
+  const editors = useRef(new Map<string, EditorTarget>());
   const files = useFileHandoff(session, row);
-  const locked = row.read_only || !!files.running || row.threads.some(thread => thread.running);
+  const runningThread = row.threads.find(thread => thread.running);
+  const blockerThreadId = row.blocking_thread_id || runningThread?.id || (files.running ? files.target : undefined);
+  const blockerThreadTitle = row.blocking_thread_title || runningThread?.title || undefined;
+  const agentLocked = Boolean(row.blocking_thread_id)
+    || (row.read_only && isAgentLockReason(row.read_only_reason))
+    || Boolean(files.running)
+    || row.threads.some(thread => thread.running);
+  const browserReadOnly = !canSendPersonKey();
+  const locked = row.read_only || agentLocked || browserReadOnly;
   useEffect(() => {
     if (locked) return;
     const controller = new AbortController();
@@ -76,9 +92,9 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     // replace the editor text or its base revision with this read.
     async function recheck() {
       await session.restore();
-      for (const { file, saving } of session.store.getState().docs) {
+      for (const { file, saving, conflictKind } of session.store.getState().docs) {
         if (signal.aborted) return;
-        if (saving || !file.revision || file.binary || file.truncated || (!refreshed && !file.read_only)) continue;
+        if (saving || conflictKind === "deleted_on_disk" || !file.revision || file.binary || file.truncated || (!refreshed && !file.read_only)) continue;
         const fresh = await session.api.read(file.path, signal).catch(() => null);
         if (signal.aborted) return;
         const doc = session.find(file.path);
@@ -99,14 +115,49 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   const primary = docs.find(doc => doc.file.path === active);
   const secondary = narrow ? undefined : docs.find(doc => doc.file.path === second);
   const current = secondary && focused === second ? secondary : primary;
-  const toolVisible = !!tool && (git || tool !== "Source Control") && (!narrow || !terminal);
-  const blocked = narrow && (toolVisible || terminal);
+  const currentEditable = !!current && !diff && !current.file.binary && !current.file.truncated;
+  const currentPath = current?.file.path ?? null;
+  useEffect(() => {
+    if (!currentEditable) {
+      editor.current = null;
+      return;
+    }
+    if (currentPath) {
+      editor.current = editors.current.get(currentPath) ?? null;
+      setPoint(session.positions.get(currentPath) ?? start);
+    }
+  }, [currentEditable, currentPath, session]);
+  const activeEditor = () => {
+    if (!currentEditable || !current) return null;
+    return editors.current.get(current.file.path) ?? (focused === current.file.path ? editor.current : null);
+  };
+  const terminalVisible = !browserReadOnly && terminal;
+  const toolVisible = !!tool && (git || tool !== "Source Control") && (!narrow || !terminalVisible);
+  const blocked = narrow && (toolVisible || terminalVisible);
   const closeDoc = docs.find(doc => doc.file.path === closing);
+  const split = docs.find(doc => doc !== primary);
   const reveal = () => { if (narrow) set({ tool: null, terminal: false }); };
   function pickTool(next: Tool) {
     set({ tool: next, ...(narrow ? { terminal: false } : {}) });
   }
-  function toggleTerminal() { set({ terminal: !terminal, ...(narrow ? { tool: null } : {}) }); }
+  function focusSidebar(next: Tool) {
+    pickTool(next);
+    requestAnimationFrame(() => {
+      const aside = toolsRef.current;
+      if (!aside) return;
+      const focusable = next === "Search"
+        ? aside.querySelector<HTMLElement>("input")
+        : aside.querySelector<HTMLElement>(".code-row:not(:disabled), button:not(:disabled)");
+      focusable?.focus();
+    });
+  }
+  function toggleTerminal() {
+    if (browserReadOnly) return;
+    set({ terminal: !terminal, ...(narrow ? { tool: null } : {}) });
+  }
+  function toggleSplit() {
+    if (!narrow && split) set({ second: second ? null : split.file.path, diff: null });
+  }
   function selectTab(path: string) {
     setFocused(null);
     session.select(path);
@@ -118,84 +169,184 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     else session.close(doc.file.path);
   }
   function save() {
-    if (current && !diff && !locked && !current.file.read_only && dirty(current)) void session.save(current.file.path);
+    if (current && !diff && !locked && !current.file.read_only && !hasConflict(current) && dirty(current)) {
+      void session.save(current.file.path);
+    }
   }
-  function handoff() {
-    const selection = editor.current?.selection();
-    if (!selection || !current || focused !== current.file.path) { set({ error: "Select code to share first." }); return; }
+  function saveAll() {
+    if (!locked) void session.saveAll();
+  }
+  function handoff(requireSelection = true) {
+    if (!current || diff) { set({ error: "Open a file to share first." }); return; }
+    const target = activeEditor();
+    const selection = target?.selection() ?? undefined;
+    if (requireSelection && (!selection || focused !== current.file.path)) {
+      set({ error: "Select code to share first." });
+      return;
+    }
     files.attach(current.file.path, selection);
   }
+  const hasDirtySavable = !locked && docs.some(doc => !doc.file.read_only && !hasConflict(doc) && dirty(doc));
   const commands: Command[] = [
     { label: "Quick open", run: () => setPicker("file") },
-    { label: "Show Explorer", run: () => pickTool("Explorer") },
-    { label: "Find in files", run: () => pickTool("Search") },
+    { label: "Show Explorer", run: () => focusSidebar("Explorer") },
+    { label: "Find in files", run: () => focusSidebar("Search") },
     ...(git ? [{ label: "Show Source Control", run: () => pickTool("Source Control") }] : []),
-    { label: "Toggle terminal", run: toggleTerminal },
-    ...(current && !diff ? [
-      { label: "Find in file", run: () => editor.current?.run("find") },
-      { label: "Go to line", run: () => editor.current?.run("line") },
-      { label: "Send selection to Chat", run: handoff },
-      ...(!locked && !current.file.read_only && dirty(current) ? [{ label: "Save file", run: save }] : []),
+    ...(!browserReadOnly ? [{ label: "Toggle terminal", run: toggleTerminal }] : []),
+    ...(!narrow && split ? [{ label: "Toggle split editor", run: toggleSplit }] : []),
+    ...(closedTabs.length > 0 ? [{ label: "Reopen closed tab", run: () => void session.reopenClosed() }] : []),
+    ...(hasDirtySavable ? [{ label: "Save all files", run: saveAll }] : []),
+    ...(currentEditable && current ? [
+      { label: "Find in file", run: () => activeEditor()?.run("find") },
+      { label: "Go to line", run: () => activeEditor()?.run("line") },
+      { label: "Send selection to Chat", run: () => handoff(true) },
+      { label: "Send file or selection to Chat", run: () => handoff(false) },
+      ...(!locked && !current.file.read_only && !hasConflict(current) && dirty(current) ? [{ label: "Save file", run: save }] : []),
     ] : []),
   ];
-  useEffect(() => {
-    function key(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || event.altKey ||
-        document.querySelector("dialog[open], [hidden] .code-workspace")) return;
-      const target = event.target;
-      const term = target instanceof Element && target.closest(".code-pty");
-      const mod = event.metaKey || event.ctrlKey;
-      const key = event.key.toLowerCase();
-      if (event.ctrlKey && key === "`") toggleTerminal();
-      else if (narrow && key === "escape" && blocked) {
-        const inLocal = (node: EventTarget | null) =>
-          node instanceof Element && Boolean(node.closest(".term-search, .code-pty-rename-input"));
-        if (inLocal(target) || inLocal(document.activeElement)) return;
-        set({ tool: null, terminal: false });
-      }
-      else if (term || !mod) return;
-      else if (key === "p") setPicker(event.shiftKey ? "command" : "file");
-      else if (key === "b") { if (toolVisible) set({ tool: null }); else pickTool("Explorer"); }
-      else if (key === "f" && event.shiftKey) pickTool("Search");
-      else if (blocked) return;
-      else if (key === "s") save();
-      else if (key === "w" && diff) set({ diff: null });
-      else if (key === "w" && current) close(current);
-      else if ((key === "g" || key === "f") && current && !diff) editor.current?.run(key === "g" ? "line" : "find");
-      else if (key === "tab" && docs.length) {
-        const index = docs.findIndex(doc => doc === current);
-        const next = docs[(index + (event.shiftKey ? -1 : 1) + docs.length) % docs.length];
-        if (next) selectTab(next.file.path);
-      } else return;
-      event.preventDefault();
-      event.stopPropagation();
+  const handleShortcut = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+      document.querySelector('dialog[open], [aria-modal="true"], [hidden] .code-workspace')) return;
+    const target = event.target;
+    const inTerminal = (node: EventTarget | null) => node instanceof Element && Boolean(node.closest(".code-pty"));
+    const term = inTerminal(target) || inTerminal(document.activeElement);
+    const mac = isMacClient();
+    const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    const ctrlOnly = event.ctrlKey && !event.metaKey && !event.altKey;
+    const k = event.key.toLowerCase();
+    if (k === "escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      if (!narrow || !blocked) return;
+      // Let Escape reach interactive PTY apps inside `.code-pty-body` (vim/less) and local popovers/search/rename,
+      // while preserving narrow terminal overlay dismissal when focused on the terminal header/tab bar (#4757).
+      const inLocal = (node: EventTarget | null) =>
+        node instanceof Element && Boolean(node.closest('.code-pty-body, .term-search, .code-pty-rename-input, [role="menu"], [data-menu-root], [data-popover-root], .cm-panel'));
+      if (inLocal(target) || inLocal(document.activeElement)) return;
+      set({ tool: null, terminal: false });
+    } else if (ctrlOnly && !event.shiftKey && (k === "`" || event.code === "Backquote")) {
+      if (browserReadOnly) return;
+      toggleTerminal();
+    } else if (mod && !event.altKey && !event.shiftKey && k === "j" && (mac || !term)) {
+      if (browserReadOnly) return;
+      toggleTerminal();
+    } else if (term) {
+      return;
+    } else if (!inDesktopApp() && !event.metaKey && !event.ctrlKey && event.altKey && !event.shiftKey && (k === "w" || event.code === "KeyW")) {
+      if (blocked) return;
+      if (diff) set({ diff: null });
+      else if (current) close(current);
+      else return;
+    } else if (mod && event.altKey && !event.shiftKey && (k === "s" || event.code === "KeyS")) {
+      if (blocked) return;
+      saveAll();
+    } else if (ctrlOnly && !event.shiftKey && k === "g") {
+      if (blocked || !currentEditable) return;
+      activeEditor()?.run("line");
+    } else if (ctrlOnly && k === "tab") {
+      if (blocked || !docs.length) return;
+      const index = docs.findIndex(doc => doc === current);
+      const next = docs[(index + (event.shiftKey ? -1 : 1) + docs.length) % docs.length];
+      if (next) selectTab(next.file.path);
+    } else if (!mod || event.altKey) {
+      return;
+    } else if (k === "p") {
+      setPicker(event.shiftKey ? "command" : "file");
+    } else if (!event.shiftKey && k === "b") {
+      if (toolVisible) set({ tool: null }); else pickTool("Explorer");
+    } else if (event.shiftKey && k === "e") {
+      focusSidebar("Explorer");
+    } else if (event.shiftKey && k === "f") {
+      focusSidebar("Search");
+    } else if (event.shiftKey && k === "t") {
+      void session.reopenClosed();
+    } else if (blocked || event.shiftKey) {
+      return;
+    } else if (k === "s") {
+      save();
+    } else if (k === "w" && diff) {
+      set({ diff: null });
+    } else if (k === "w" && current) {
+      close(current);
+    } else if (k === "f" && currentEditable) {
+      activeEditor()?.run("find");
+    } else if (k === "\\" || event.code === "Backslash") {
+      if (narrow || !split) return;
+      toggleSplit();
+    } else if (k === "l" && current && !diff) {
+      handoff(false);
+    } else {
+      const digitMatch = /^([1-9])$/.exec(k) ?? /^Digit([1-9])$/.exec(event.code);
+      if (!digitMatch || !docs.length) return;
+      const n = Number(digitMatch[1]);
+      const next = n === 9 && docs.length > 9 ? docs[docs.length - 1] : docs[n - 1];
+      if (next) selectTab(next.file.path);
     }
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const shortcutRef = useRef(handleShortcut);
+  useLayoutEffect(() => { shortcutRef.current = handleShortcut; });
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => shortcutRef.current(event);
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-  });
+  }, []);
   function focus(target: EditorTarget, path: string, position: Point) {
     session.positions.set(path, position);
+    editors.current.set(path, target);
     editor.current = target;
     setFocused(path);
     setPoint(position);
+  }
+  function unmountEditor(target: EditorTarget, path: string) {
+    if (editors.current.get(path) === target) editors.current.delete(path);
+    if (editor.current === target) editor.current = null;
+    setFocused(previous => previous === path ? null : previous);
   }
   function renderDocument(doc: Document) {
     const path = doc.file.path;
     if (doc.file.binary) return <p className="code-center">Binary file · {Number(doc.file.size).toLocaleString()} bytes</p>;
     if (doc.file.truncated) return <div className="code-center"><p>This file exceeds the preview limit.</p>
       <Button onClick={() => void session.open(path, true, undefined, true)}>Open full file</Button></div>;
-    return <CodeEditor key={path} focusRequest={request} doc={doc} session={session} locked={locked || doc.file.read_only} onFocus={focus} />;
+    return <CodeEditor key={path} focusRequest={request} doc={doc} session={session} locked={locked || doc.file.read_only}
+      onFocus={focus} onUnmount={unmountEditor} />;
   }
-  const split = docs.find(doc => doc !== primary);
   const ToolPanel = tool === "Explorer" ? ExplorerTool : tool === "Search" ? SearchTool : GitTool;
   const conflict = current?.conflict;
+  const deletedOnDisk = current?.conflictKind === "deleted_on_disk";
+  const currentConflicted = !!conflict || deletedOnDisk;
   useEffect(() => {
     // A desktop split becomes a single pane on a phone. Keep the unresolved
     // file visible at that transition without pinning it over later choices.
-    if (narrow && conflict) set({ tool: null, terminal: false });
-  }, [narrow, conflict, set]);
+    if (narrow && currentConflicted) set({ tool: null, terminal: false });
+  }, [narrow, currentConflicted, set]);
   const patchStyle = (line: string) => line.startsWith("+") ? "code-plus" : line.startsWith("-") ? "code-minus" : undefined;
   const dirtyCount = row.dirty && row.dirty.changed + row.dirty.untracked + row.dirty.conflicted;
+  async function saveBeforeClose(doc: Document) {
+    const path = doc.file.path;
+    if (doc.conflict) {
+      session.select(path);
+      setFocused(path);
+      setClosing(undefined);
+      setComparing(true);
+      return;
+    }
+    if (doc.conflictKind === "deleted_on_disk") {
+      if (await session.save(path, null)) session.close(path);
+      else session.select(path);
+      setClosing(undefined);
+      return;
+    }
+    if (await session.save(path)) {
+      session.close(path);
+      setClosing(undefined);
+      return;
+    }
+    const latest = session.find(path);
+    session.select(path);
+    setFocused(path);
+    setClosing(undefined);
+    if (latest?.conflict) setComparing(true);
+  }
   return <div className="code-grid" data-narrow={narrow || undefined}>
     <nav className="code-rail" aria-label="Code tools">
       {tools.map(([name, Glyph]) => (git || name !== "Source Control") && <IconButton key={name} label={name} pressed={toolVisible && tool === name}
@@ -203,7 +354,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
       <IconButton label="Run command" onClick={() => setPicker("command")}><CommandIcon size={18} /></IconButton>
     </nav>
     {toolVisible && <>
-      <aside aria-label={tool} className="code-tools" style={{ width }}>
+      <aside ref={toolsRef} aria-label={tool} className="code-tools" style={{ width }}>
         <ToolPanel openFile={openFile} files={files} session={session} locked={locked} reveal={reveal} refreshCheckout={refreshCheckout} />
       </aside>
       {!narrow && <PaneSplitter orientation="vertical" label="Resize side pane" onDelta={delta => set(s => ({ width: Math.max(220, Math.min(320, s.width + delta)) }))} />}
@@ -247,15 +398,35 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
         </div>
         <IconButton label="Quick open" onClick={() => setPicker("file")}><Plus size={16} /></IconButton>
         <div className="code-space" />
-        {current && !diff && <IconButton label="Save file" busy={current.saving} disabled={locked || current.file.read_only || !dirty(current) || !!conflict} onClick={save}><Save size={15} /></IconButton>}
-        {!narrow && split && <IconButton label="Split editor" pressed={!!second} onClick={() => set({ second: second ? null : split.file.path, diff: null })}><Columns2 size={15} /></IconButton>}
+        {current && !diff && <IconButton label="Save file" busy={current.saving} disabled={locked || current.file.read_only || !dirty(current) || currentConflicted} onClick={save}><Save size={15} /></IconButton>}
+        {!narrow && split && <IconButton label="Split editor" pressed={!!second} onClick={toggleSplit}><Columns2 size={15} /></IconButton>}
       </div>
+      {browserReadOnly && <div className="code-banner" data-tone="info" role="status">
+        <span>Viewing in browser — editing, Git staging, and terminals require the Orbyn desktop app.</span>
+      </div>}
+      {agentLocked && <div className="code-banner" data-tone="warn" role="status">
+        <span>Read-only while <strong>{blockerThreadTitle || "Active thread"}</strong> is active on this checkout.</span>
+        {blockerThreadId && <span className="code-banner-actions">
+          <Button small onClick={() => { navigate({ name: "thread", id: blockerThreadId }); void useIdeMode.getState().setMode("ade"); }}>View thread</Button>
+        </span>}
+      </div>}
       {error && <div className="code-banner" role="alert">{error}<IconButton label="Dismiss error" onClick={() => set({ error: "" })}><X size={14} /></IconButton></div>}
       {state.recoveryLimited && <div className="code-banner" role="status">Some edits only live in this window. Save before reloading.</div>}
       {loading && <div className="code-banner" role="status">Opening {loading}…</div>}
-      {conflict && current && <div className="code-banner" role="alert">
-        {nameOf(current.file.path)} changed on disk
-        <Button small onClick={() => setComparing(true)}>Compare files</Button>
+      {conflict && current && !diff && <div className="code-banner" role="alert">
+        <span>{nameOf(current.file.path)} changed on disk</span>
+        <span className="code-banner-actions">
+          <Button small onClick={() => setComparing(true)}>Compare files</Button>
+        </span>
+      </div>}
+      {deletedOnDisk && current && !diff && <div className="code-banner" data-tone="error" role="alert">
+        <span>{nameOf(current.file.path)} was deleted on disk.</span>
+        <span className="code-banner-actions">
+          <Button small tone="primary" busy={current.saving} disabled={locked || current.file.read_only}
+            onClick={() => void session.save(current.file.path, null)}>Save as new file</Button>
+          <Button small tone="danger" disabled={current.saving}
+            onClick={() => session.close(current.file.path, false)}>Discard &amp; close</Button>
+        </span>
       </div>}
       {diff ? <div className="code-column">
         <div className="code-crumb">{diff.path} · +{diff.additions} −{diff.deletions}<div className="code-space" />
@@ -271,7 +442,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
       </Suspense></div> : <div className="code-center">
         <Files size={32} strokeWidth={1.3} /><Button small onClick={() => setPicker("file")}>Quick open</Button>
       </div>}
-      {terminal && <>
+      {terminalVisible && <>
         {!narrow && <TerminalResizer height={terminalHeight} min={TERMINAL_MIN_HEIGHT} max={terminalMax} containerHeight={areaHeight} onResize={resize}
           onCommit={next => writeStoredTerminalHeight(next, areaHeight)} onReset={() => { resize(TERMINAL_DEFAULT_HEIGHT); writeStoredTerminalHeight(TERMINAL_DEFAULT_HEIGHT, areaHeight); }} />}
         <div className="code-terminal" style={{ height: terminalHeight }}><Suspense fallback={<p>Opening terminal…</p>}>
@@ -284,9 +455,11 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
         {git && <Button small tone="quiet" icon={<GitBranch size={13} />} onClick={() => pickTool("Source Control")}>{row.branch || row.head}{dirtyCount ? "*" : ""}</Button>}
         {(locked || current?.file.read_only) && <span>Read only</span>}
         <div className="code-space" />
-        <Button small tone="quiet" icon={<SquareTerminal size={14} />} aria-pressed={terminal} onClick={toggleTerminal}>Terminal</Button>
-        {current && !diff && <>
-          <button type="button" onClick={() => editor.current?.run("line")}>Ln {point.line}, Col {point.column}</button>
+        <Button small tone="quiet" icon={<SquareTerminal size={14} />} disabled={browserReadOnly}
+          title={browserReadOnly ? "Terminals require the Orbyn desktop app." : undefined}
+          aria-pressed={terminalVisible} onClick={toggleTerminal}>Terminal</Button>
+        {currentEditable && current && <>
+          <button type="button" onClick={() => activeEditor()?.run("line")}>Ln {point.line}, Col {point.column}</button>
           <span className="code-wide">Spaces 2 · UTF-8</span><span>{languageForPath(current.file.path) ?? "Text"}</span>
         </>}
       </div>
@@ -294,17 +467,19 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     {picker && <FilePicker session={session} commands={picker === "command" ? commands : undefined} close={() => setPicker(undefined)} reveal={reveal} />}
     {closeDoc && <Dialog title={"Save " + nameOf(closeDoc.file.path) + " before closing?"} onClose={() => setClosing(undefined)} busy={closeDoc.saving}
       footer={<><Button disabled={closeDoc.saving} onClick={() => setClosing(undefined)}>Cancel</Button>
-        <Button disabled={closeDoc.saving} tone="danger" onClick={() => { session.close(closeDoc.file.path); setClosing(undefined); }}>Discard</Button>
-        <Button tone="primary" busy={closeDoc.saving} disabled={locked || closeDoc.file.read_only} onClick={async () => {
-          const path = closeDoc.file.path;
-          if (await session.save(path)) session.close(path);
-          else session.select(path);
-          setClosing(undefined);
-        }}>Save</Button></>}><p>Discarding removes your unsaved edits from this window.</p></Dialog>}
+        <Button disabled={closeDoc.saving} tone="danger" onClick={() => { session.close(closeDoc.file.path, closeDoc.conflictKind !== "deleted_on_disk"); setClosing(undefined); }}>Discard</Button>
+        <Button tone="primary" busy={closeDoc.saving} disabled={locked || closeDoc.file.read_only}
+          onClick={() => void saveBeforeClose(closeDoc)}>Save</Button></>}>
+      <p>{closeDoc.conflict
+        ? "This file changed on disk. Choose Save to compare and resolve the conflict before closing, or Discard to remove your unsaved edits."
+        : closeDoc.conflictKind === "deleted_on_disk"
+          ? "This file was deleted on disk. Choose Save to recreate it with your edits, or Discard to close without saving."
+          : "Discarding removes your unsaved edits from this window."}</p>
+    </Dialog>}
     {comparing && conflict && current && <Dialog title={"Compare " + current.file.path} className="code-compare" busy={current.saving} onClose={() => setComparing(false)}
       footer={<><Button disabled={current.saving} onClick={() => setComparing(false)}>Cancel</Button>
         <Button disabled={current.saving} onClick={() => {
-          session.update(current.file.path, { text: conflict.content, file: conflict, conflict: undefined, recoveryBase: undefined }); setComparing(false);
+          session.update(current.file.path, { text: conflict.content, file: conflict, conflict: undefined, conflictKind: undefined, recoveryBase: undefined }); setComparing(false);
         }}>Reload from disk</Button>
         <Button tone="primary" busy={current.saving} disabled={locked || conflict.read_only || conflict.binary} onClick={async () => {
           await session.save(current.file.path, conflict.revision); setComparing(false);
