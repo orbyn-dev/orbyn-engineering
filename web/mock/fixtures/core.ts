@@ -212,24 +212,6 @@ export const engines: EngineStatus[] = [
     updating: false,
     problem: null,
   },
-  {
-    id: "cursor-agent",
-    name: "Cursor Agent",
-    tier: "acp",
-    capabilities: caps({ skill_delivery: [] }),
-    installed: false,
-    path: null,
-    version: null,
-    auth: "unknown",
-    installer: "unknown",
-    latest: null,
-    support: "unknown",
-    update_command: null,
-    manual_hint: null,
-    sign_in_command: null,
-    updating: false,
-    problem: "Not found on PATH.",
-  },
 ];
 
 export const serverSettings = (): ServerSettings => ({

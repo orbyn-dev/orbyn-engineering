@@ -492,7 +492,8 @@ export function providerReadiness(entry: EngineStatus, models: EngineModels | nu
           : stageOf("session_startable", "unknown", "No session has been started since the last probe."));
   const first = stages.find((stage) => stage.status !== "ready")?.step;
   const account = entry.account?.trim() ? entry.account.trim() : undefined;
-  const profile = entry.instance_of ? entry.id : undefined;
+  const splitName = entry.name.indexOf(" · ");
+  const profile = entry.instance_of ? (splitName >= 0 ? entry.name.slice(splitName + 3).trim() || entry.name : entry.name) : undefined;
   const key = `${entry.id}@local:${runtime.source}:${runtime.version ?? runtime.path ?? "-"}:${profile ?? "-"}:-:g1`;
   const evidence = models !== null && !models.fallback && models.error === null ? "live" : models !== null ? "cached" : "unverified";
   // Core sets last_good_at only for a live probe with no failed stage; a failing provider records none.

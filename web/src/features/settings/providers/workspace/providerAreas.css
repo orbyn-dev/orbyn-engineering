@@ -28,7 +28,8 @@
   vertical-align: top;
   text-align: left;
   font-weight: 400;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .pw-table tbody tr:last-child td,
 .pw-table tbody tr:last-child th[scope="row"] {
@@ -43,7 +44,8 @@
   color: var(--color-muted);
   font-size: var(--text-meta);
   line-height: 1.4;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .pw-row-provider {
   min-width: 132px;
@@ -371,7 +373,13 @@
 
 /* Round-23 favourites wrappers are hooks around existing Callouts; layout-neutral. (R22 pw-ownership-* rules are owned by PR #3546.) */
 .pw-favourites-stale { display: contents; }
-.pw-favourite-toggle { white-space: nowrap; }
+.pw-favourite-toggle {
+  min-width: var(--hit);
+  min-height: var(--hit);
+}
+.pw-favourite-toggle[aria-pressed="true"] {
+  color: var(--color-warnText);
+}
 
 /* Round-28: Codex MCP server editor in Config ownership. */
 .pw-mcp { display: grid; gap: 0.85rem; margin-top: 1.25rem; }
@@ -382,4 +390,5 @@
 
 /* Model visibility and order controls in the Models table. */
 .pw-model-order { white-space: nowrap; }
+.pw-model-fav { width: 44px; text-align: center; white-space: nowrap; }
 .pw-hidden-models { margin-top: 1rem; }

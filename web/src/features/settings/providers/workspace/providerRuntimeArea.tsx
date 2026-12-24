@@ -3,7 +3,7 @@ import { CopyCommand } from "../../../../ui/controls";
 import { NativeButton } from "../../../../ui/native";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
 import {
-  STEP_LABELS, authText, displayedActions, familyOf, formatProbeTime, relativeFrom, shortenHome, stageOf,
+  STEP_LABELS, authText, displayedActions, familyOf, formatProbeTime, instanceLabel, relativeFrom, shortenHome, stageOf,
   localServiceHostLabel, useHostOsText, type MatrixEntry, type ReadinessRecord, type StatusTone,
 } from "./providerWorkspaceData";
 import { Callout, Facts, ReadinessSteps, RoleCapabilities, SummaryStrip, TonePill } from "./providerReadinessUi";
@@ -183,7 +183,7 @@ export function RuntimeArea(props: RuntimeAreaProps) {
         <Facts items={[
           ["Version", engine.version ?? record?.runtime.version ?? "Unknown"],
           ["Execution host", record ? (record.host === "local" ? localServiceHost : record.host) : localServiceHost],
-          ["Profile", engine.instance_of ? (record?.profile ?? engine.id) : "Default profile"],
+          ["Profile", engine.instance_of ? (record?.profile && record.profile !== engine.id ? record.profile : instanceLabel(engine)) : "Default profile"],
           ["Runtime source", record ? runtimeSourceText(record) : "Not read yet"],
           ["Last probe", record ? `${formatProbeTime(record.probed_at)}${relativeFrom(record.probed_at) ? ` · ${relativeFrom(record.probed_at)}` : ""} · ${evidenceText(record)}` : "Not read yet"],
           ["Last good probe", record ? (record.last_good_at ? `${formatProbeTime(record.last_good_at)}${relativeFrom(record.last_good_at) ? ` · ${relativeFrom(record.last_good_at)}` : ""}` : "None recorded (set only by a live probe with no failed stage)") : "Not read yet"],

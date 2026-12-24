@@ -80,6 +80,16 @@ export function instancesOf(engines: readonly EngineStatus[], family: string): E
   return engines.filter((engine) => engine.instance_of === family);
 }
 
+/** Human display label for a provider instance, stripping the `Provider · ` prefix instead of falling back to raw IDs. */
+export function instanceLabel(engine: Pick<EngineStatus, "id" | "name" | "instance_of">): string {
+  const split = engine.name.indexOf(" · ");
+  if (split >= 0) {
+    const suffix = engine.name.slice(split + 3).trim();
+    if (suffix) return suffix;
+  }
+  return engine.name || engine.id;
+}
+
 /** Known families outside the priority six that keep a page of their own; unknown adapters are "custom". */
 const KNOWN_LIMITED_FAMILIES = new Set([
   "gemini", "copilot", "cursor", "kiro", "muse", "fx", "cline", "grok", "glm", "devin", "kimi", "kilo", "hermes", "omp",
