@@ -364,3 +364,233 @@ fn tell_user_auth_refuses_workers_channel_bots_subagents_solo_standard_stale_war
     let solo_run = admit_with_mode(&core, &solo.id, ChiefCommsMode::Standard);
     deny(&solo, &solo_run);
 }
+
+fn setup_voice_core(
+    dir: &TempDir,
+    fake_tts: Arc<orbyn_voice::tts::FakeTtsEngine>,
+) -> (Arc<Core>, String, Thread) {
+    let mut cfg = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    cfg.engines.lookup_latest = false;
+    cfg.engines.claude_program = "orbyn-test-no-such-claude".into();
+    cfg.engines.codex_program = "orbyn-test-no-such-codex".into();
+    cfg.engines.known_engine_ids = Some(Vec::new());
+    cfg.crew_preview = true;
+    cfg.crew_confine_workers = false;
+    let mut raw = Core::open(cfg).unwrap();
+    raw.voice = Arc::new(crate::plugins::voice::VoiceService::new_with_tts(
+        &dir.path().join("data"),
+        fake_tts,
+    ));
+    let core = Arc::new(raw);
+    core.runs.ensure_crew_bound(&core);
+    core.mcp.bind_host(&core);
+    reg(&core, "claude", "claude", EngineTier::Native, true);
+    let project_id = ready_project(&core, dir);
+    let lead = thread(&core, &project_id, "claude", None);
+    core.set_voice_config(orbyn_contracts::VoiceConfig {
+        enabled: true,
+        tts_replies: true,
+        ..Default::default()
+    })
+    .unwrap();
+    (core, project_id, lead)
+}
+
+async fn wait_for_live_text(handle: &orbyn_voice::live::FakeLiveTalkerHandle, needle: &str) {
+    let mut rx = handle.subscribe_activity();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !handle.sent_texts().iter().any(|text| text.contains(needle)) {
+            rx.changed().await.expect("live activity open");
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("missing '{needle}' in {:?}", handle.sent_texts()));
+}
+
+fn append_scratchpad(core: &Core, run_id: &str, text: &str) {
+    let ev = orbyn_contracts::ChiefInternalTextEvent {
+        run_id: run_id.to_owned(),
+        internal_message_id: format!("int-{run_id}"),
+        seq_chunk: 0,
+        text: text.to_owned(),
+        done: true,
+        truncated: None,
+    }
+    .into_event();
+    core.store.append_run_event(run_id, &ev).unwrap();
+}
+
+#[tokio::test]
+async fn quiet_chief_zero_leak_consumers_and_live_voice_parity() {
+    use orbyn_voice::live::{
+        FakeLiveTalkerBackend, LiveTalkerEvent, LiveTalkerProvider as VoiceLiveProvider,
+    };
+
+    let dir = TempDir::new();
+    let fake_tts = Arc::new(orbyn_voice::tts::FakeTtsEngine::new());
+    let (core, project_id, lead) = setup_voice_core(&dir, fake_tts.clone());
+    let (backend, handle) = FakeLiveTalkerBackend::new(VoiceLiveProvider::LocalHybrid);
+    core.start_live_talker_with_backend(
+        crate::plugins::voice::LiveTalkerStartRequest {
+            thread_id: Some(lead.id.clone()),
+            ..Default::default()
+        },
+        Box::new(backend),
+    )
+    .await
+    .unwrap();
+
+    let secret = "PRIVATE_SCRATCHPAD_SECRET_TOKEN_XYZ";
+    let public_update = "Public user update";
+    let tell = |b: &McpBinding, kind: &str, msg: &str| {
+        core.crew_tell_user_tool(b, &json!({ "kind": kind, "message": msg }))
+            .unwrap()
+    };
+    let last_ann = || core.live_talker_status().unwrap().last_announcement;
+
+    // Run 1: scratchpad + mid-run `update` + trailing tool call -> speaks ONCE, dedupes on close.
+    let r1 = admit_with_mode(&core, &lead.id, ChiefCommsMode::ToolOnly);
+    append_scratchpad(&core, &r1, secret);
+    let b1 = binding_for(&lead, &r1);
+    let msg1_id = tell(&b1, "update", public_update)["message_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_for_live_text(&handle, public_update).await;
+    assert!(core.voice.was_chief_message_spoken(&r1, &msg1_id));
+    assert!(core.chief_comms_was_spoken(&r1, &msg1_id));
+    assert_eq!(tell(&b1, "update", public_update)["deduplicated"], true);
+    for ev in [
+        AgUiEvent::ToolCallStart {
+            tool_call_id: "tc-del".into(),
+            tool_call_name: "crew_delegate".into(),
+        },
+        AgUiEvent::ToolCallEnd {
+            tool_call_id: "tc-del".into(),
+        },
+    ] {
+        core.store.append_run_event(&r1, &ev).unwrap();
+    }
+    core.runs.close_run_for_test(&r1, RunState::Completed);
+    assert!(!core.voice.was_chief_message_spoken(&r1, &msg1_id));
+
+    // Live Voice `task_status` and every store/crew consumer see only public update, zero scratchpad.
+    let mut rx = handle.subscribe_activity();
+    handle.emit(LiveTalkerEvent::ToolCall {
+        call_id: "tc-status".into(),
+        name: "task_status".into(),
+        arguments: json!({ "thread_id": lead.id }),
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while handle.tool_results().is_empty() {
+            rx.changed().await.expect("live activity open");
+        }
+    })
+    .await
+    .expect("task_status tool result");
+    assert_eq!(
+        handle.tool_results()[0].result["latest_run"]["latest_summary"].as_str(),
+        Some(public_update)
+    );
+    let reply1 = core.store.run_assistant_reply(&lead.id, &r1).unwrap();
+    assert_eq!(reply1.as_deref(), Some(public_update));
+    let captured =
+        crate::crew::history_boundary::capture(&core.store, &lead, std::slice::from_ref(&r1))
+            .unwrap();
+    assert!(captured.block.contains(public_update) && !captured.block.contains(secret));
+    let scope = crate::store::search::SearchScope {
+        thread_id: Some(lead.id.clone()),
+        ..Default::default()
+    };
+    let pub_hits = core.store.search_messages(public_update, &scope).unwrap();
+    let sec_hits = core.store.search_messages(secret, &scope).unwrap();
+    assert_eq!(pub_hits.hits.len(), 1);
+    assert!(sec_hits.hits.is_empty());
+    let (transcript, _) = core.store.transcript_messages(&lead.id, 50).unwrap();
+    assert!(transcript.iter().any(|m| m.text.contains(public_update)));
+    assert!(transcript.iter().all(|m| !m.text.contains(secret)));
+    let recovery = core.store.recovery_handoff(&lead.id).unwrap();
+    assert!(recovery.contains(public_update) && !recovery.contains(secret));
+
+    // Run 2: silent handoff stays completely silent (no "Task completed.", no scratchpad).
+    let r2 = admit_with_mode(&core, &lead.id, ChiefCommsMode::ToolOnly);
+    append_scratchpad(&core, &r2, secret);
+    core.store.mark_run_silent_handoff(&r2).unwrap();
+    core.runs.close_run_for_test(&r2, RunState::Completed);
+    assert_eq!(core.store.run_assistant_reply(&lead.id, &r2).unwrap(), None);
+    assert_eq!(last_ann().as_deref(), Some(public_update));
+
+    // Run 3: mid-run `update` + `final` speaks each ONCE.
+    let r3 = admit_with_mode(&core, &lead.id, ChiefCommsMode::ToolOnly);
+    let b3 = binding_for(&lead, &r3);
+    tell(&b3, "update", "Step one started.");
+    wait_for_live_text(&handle, "Step one started.").await;
+    tell(&b3, "final", "All work complete.");
+    core.runs.close_run_for_test(&r3, RunState::Completed);
+    wait_for_live_text(&handle, "All work complete.").await;
+
+    // Run 4: mid-run `question` speaks ONCE and does not double-speak at close_run.
+    let r4 = admit_with_mode(&core, &lead.id, ChiefCommsMode::ToolOnly);
+    tell(&binding_for(&lead, &r4), "question", "Approve deploy?");
+    wait_for_live_text(&handle, "Approve deploy?").await;
+    core.runs.close_run_for_test(&r4, RunState::Completed);
+    assert_eq!(last_ann().as_deref(), Some("Approve deploy?"));
+
+    // Different thread's mid-run update does not interrupt a live session bound to `lead.id`.
+    let other = thread(&core, &project_id, "claude", None);
+    let r_other = admit_with_mode(&core, &other.id, ChiefCommsMode::ToolOnly);
+    let other_res = tell(&binding_for(&other, &r_other), "update", "Other thread");
+    let other_id = other_res["message_id"].as_str().unwrap();
+    assert!(!core.voice.was_chief_message_spoken(&r_other, other_id));
+    core.runs.close_run_for_test(&r_other, RunState::Cancelled);
+
+    // Run 5 sentinel flushes prior async sends before asserting exact announcement sequence.
+    let r5 = admit_with_mode(&core, &lead.id, ChiefCommsMode::ToolOnly);
+    tell(&binding_for(&lead, &r5), "final", "Done.");
+    core.runs.close_run_for_test(&r5, RunState::Completed);
+    wait_for_live_text(&handle, "Done.").await;
+
+    let sent = handle.sent_texts();
+    assert_eq!(
+        sent,
+        vec![
+            public_update.to_owned(),
+            "Step one started.".to_owned(),
+            "All work complete.".to_owned(),
+            "Approve deploy?".to_owned(),
+            "Done.".to_owned(),
+        ]
+    );
+    assert!(
+        sent.iter()
+            .all(|s| !s.contains(secret) && !s.contains("Task completed."))
+    );
+
+    let _ = core.stop_live_talker().await;
+
+    // With Live Talker stopped, TTS fallback skips silent handoff and scratchpad-only runs,
+    // and speaks ONLY deliberate `chief-msg-*` replies.
+    let r_sil = admit_with_mode(&core, &lead.id, ChiefCommsMode::ToolOnly);
+    append_scratchpad(&core, &r_sil, secret);
+    core.store.mark_run_silent_handoff(&r_sil).unwrap();
+    core.runs.close_run_for_test(&r_sil, RunState::Completed);
+
+    let r_int = admit_with_mode(&core, &lead.id, ChiefCommsMode::ToolOnly);
+    append_scratchpad(&core, &r_int, secret);
+    core.runs.close_run_for_test(&r_int, RunState::Completed);
+
+    let r_tts = admit_with_mode(&core, &lead.id, ChiefCommsMode::ToolOnly);
+    append_scratchpad(&core, &r_tts, secret);
+    tell(&binding_for(&lead, &r_tts), "final", "TTS final reply");
+    core.runs.close_run_for_test(&r_tts, RunState::Completed);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while fake_tts.spoken_texts().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("tts fallback reply");
+    assert_eq!(fake_tts.spoken_texts(), vec!["TTS final reply"]);
+
+    core.runs.shutdown().await;
+}

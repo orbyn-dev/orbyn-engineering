@@ -343,13 +343,26 @@ pub(crate) fn maybe_speak_completed_run(
     state: orbyn_contracts::RunState,
     run: &orbyn_contracts::Run,
 ) {
+    struct ClearSpokenGuard<'a>(&'a super::VoiceService, &'a str);
+    impl Drop for ClearSpokenGuard<'_> {
+        fn drop(&mut self) {
+            self.0.clear_spoken_for_run(self.1);
+        }
+    }
+
     let Some(core) = core_ref.get().and_then(std::sync::Weak::upgrade) else {
         return;
     };
+    let _clear_spoken = ClearSpokenGuard(&core.voice, &run.id);
     let Ok(cfg) = core.voice_config() else {
         return;
     };
     if !cfg.enabled || is_background_thread(&core, &run.thread_id) {
+        return;
+    }
+    if state == orbyn_contracts::RunState::Completed
+        && core.store.run_is_silent_handoff(&run.id).unwrap_or(false)
+    {
         return;
     }
 
@@ -359,11 +372,18 @@ pub(crate) fn maybe_speak_completed_run(
         }
         match state {
             orbyn_contracts::RunState::Completed => {
-                let summary = core
+                let reply = core
                     .store
-                    .run_assistant_reply(&run.thread_id, &run.id)
+                    .run_assistant_reply_with_id(&run.thread_id, &run.id)
                     .ok()
-                    .flatten()
+                    .flatten();
+                if let Some((ref message_id, _)) = reply
+                    && core.voice.was_chief_message_spoken(&run.id, message_id)
+                {
+                    return;
+                }
+                let summary = reply
+                    .map(|(_, text)| text)
                     .unwrap_or_else(|| "Task completed.".to_owned());
                 core.voice.announce_live_event(
                     Some(&cfg),
@@ -396,9 +416,92 @@ pub(crate) fn maybe_speak_completed_run(
     if state == orbyn_contracts::RunState::Completed
         && cfg.tts_replies
         && !core.voice.is_tts_muted()
-        && let Ok(Some(reply_text)) = core.store.run_assistant_reply(&run.thread_id, &run.id)
+        && let Ok(Some((message_id, reply_text))) = core
+            .store
+            .run_assistant_reply_with_id(&run.thread_id, &run.id)
+        && !core.voice.was_chief_message_spoken(&run.id, &message_id)
     {
         core.voice.speak_reply(&cfg, &reply_text);
+    }
+}
+
+impl super::VoiceService {
+    /// Announces a mid-run Chief `update` or `question` into an active Live Talker session
+    /// (matching the bound thread or an unbound session) and records `message_id` so run close
+    /// never double-speaks the same message. Returns `true` when announced.
+    pub(crate) fn announce_chief_mid_run(
+        &self,
+        config: Option<&orbyn_contracts::VoiceConfig>,
+        thread_id: &str,
+        run_id: &str,
+        message_id: &str,
+        kind: orbyn_contracts::ChiefMessageKind,
+        text: &str,
+    ) -> bool {
+        if !matches!(
+            kind,
+            orbyn_contracts::ChiefMessageKind::Update | orbyn_contracts::ChiefMessageKind::Question
+        ) {
+            return false;
+        }
+        if !config.is_some_and(|cfg| cfg.enabled) {
+            return false;
+        }
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let Some(snapshot) = self.inner.live.active_session_snapshot() else {
+            return false;
+        };
+        if snapshot
+            .thread_id
+            .as_deref()
+            .is_some_and(|bound| bound != thread_id)
+        {
+            return false;
+        }
+        if self.is_live_routed_run(thread_id, run_id) {
+            return false;
+        }
+        let recorded = {
+            let mut tracker = self
+                .inner
+                .spoken_chief_messages
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            tracker.record(run_id, message_id)
+        };
+        if !recorded {
+            return false;
+        }
+        self.announce_live_event(
+            config,
+            super::LiveAnnouncement::ChiefMessage {
+                thread_id: thread_id.to_owned(),
+                run_id: run_id.to_owned(),
+                message_id: message_id.to_owned(),
+                kind,
+                summary: trimmed.to_owned(),
+            },
+        );
+        true
+    }
+
+    pub(crate) fn was_chief_message_spoken(&self, run_id: &str, message_id: &str) -> bool {
+        self.inner
+            .spoken_chief_messages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(run_id, message_id)
+    }
+
+    pub(crate) fn clear_spoken_for_run(&self, run_id: &str) {
+        self.inner
+            .spoken_chief_messages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear_run(run_id);
     }
 }
 

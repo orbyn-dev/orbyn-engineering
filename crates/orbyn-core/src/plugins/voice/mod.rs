@@ -91,6 +91,7 @@ pub(super) struct VoiceServiceInner {
     pub(super) live: Arc<LiveTalkerController>,
     pub(super) events_tx: broadcast::Sender<VoiceStreamEvent>,
     pub(super) state: Mutex<VoiceRuntimeState>,
+    spoken_chief_messages: Mutex<types::SpokenChiefTracker>,
 }
 
 /// Owns the live Streaming Voice session lifecycle and SSE event broadcast.
@@ -131,6 +132,7 @@ impl VoiceService {
                 live: Arc::new(LiveTalkerController::new()),
                 events_tx,
                 state: Mutex::new(VoiceRuntimeState::default()),
+                spoken_chief_messages: Mutex::new(types::SpokenChiefTracker::default()),
             }),
         }
     }
