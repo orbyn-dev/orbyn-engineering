@@ -6,6 +6,7 @@ import type {
   PullCheck,
   PullCheckLog,
   PullCheckout,
+  PullConversation,
   PullDetailsResponse,
   PullFile,
   PullRequest,
@@ -146,6 +147,7 @@ export class FakePullsServer {
   checks: PullCheck[] = [];
   checkLogs: Record<string, PullCheckLog> = {};
   timeline: PullTimelineEvent[] = [];
+  conversation: PullConversation = { comments: [], threads: [] };
   files: PullFile[] = [];
   breakdown: PullChangeBreakdown = {
     files: 1n,
@@ -349,6 +351,7 @@ export class FakePullsServer {
       }
       if (sub === "checks/rerun" && method === "POST") return emptyResponse();
       if (sub === "timeline" && method === "GET") return jsonResponse(this.timeline);
+      if (sub === "comments" && method === "GET") return jsonResponse(this.conversation);
       if (sub === "files" && method === "GET") return jsonResponse(this.files);
       if (sub === "viewed" && method === "POST") return emptyResponse();
       if (sub === "breakdown" && method === "GET") return jsonResponse(this.breakdown);

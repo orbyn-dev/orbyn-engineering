@@ -27,6 +27,7 @@
 }
 .pull-page-tabs button {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 6px;
   height: 28px;
@@ -126,7 +127,7 @@
   container-type: inline-size;
 }
 .pulls-compact { container-type: inline-size; }
-@container (max-width: 760px) {
+@container (max-width: 680px) {
   :is(.pulls-workspace-detail, .pulls-compact) .pull-cols {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
@@ -139,6 +140,26 @@
     padding-top: 16px;
     border-left: 0;
     border-top: 1px solid var(--color-divider);
+  }
+}
+@container (max-width: 640px) {
+  :is(.pulls-workspace-detail, .pulls-compact) .pull-page-tabbar {
+    flex-wrap: nowrap;
+    padding-inline: 16px;
+  }
+  :is(.pulls-workspace-detail, .pulls-compact) .pull-page-tabs {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    padding-right: 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);
+  }
+  :is(.pulls-workspace-detail, .pulls-compact) .pull-page-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  :is(.pulls-workspace-detail, .pulls-compact) .pull-tab-diff-end {
+    flex: none;
   }
 }
 .pulls-rail {
@@ -433,8 +454,32 @@
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .pulls-workspace .pulls-rail-head {
   padding-top: var(--titlebar-h);
 }
+@media (max-width: 640px) {
+  .pull-page-tabbar {
+    flex-wrap: nowrap;
+    padding-inline: 16px;
+  }
+  .pull-page-tabs {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    padding-right: 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);
+  }
+  .pull-page-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .pull-tab-diff-end {
+    flex: none;
+  }
+}
 @media (max-width: 599px), (pointer: coarse) {
-  .pulls-compact .pulls-rail-pill { min-height: 44px; }
+  .pulls-compact .pulls-rail-pill {
+    min-height: var(--button-h-sm);
+    height: auto;
+    padding: 0 12px;
+  }
 }
 
 .pull-forge > svg { display: none; }

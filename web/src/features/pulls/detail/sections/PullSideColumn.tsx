@@ -8,7 +8,7 @@ import { ProviderNotice } from "../ProviderNotice";
 import { ChecksCard, MergeRow, Row } from "../PullDetailBlocks";
 import type { Tab } from "../PullDetailParts";
 import { canRequestChanges } from "../pullHost";
-import { LinkedThreadsCard } from "../PullLinkedCards";
+import { LinkedThreadsCard, useLinkedThreads } from "../PullLinkedCards";
 import { withRepoMergeHint } from "../pullRepo";
 import { PullWorkItemsCard } from "../PullWorkItemsCard";
 import { RequestChangesCard } from "../RequestChanges";
@@ -105,6 +105,8 @@ export function PullSideColumn({
   const loadingNames = forges.status === "loading" && current.reviewers.length > 0
     && !pull.draft && !mineAsked && pull.review_state !== "approved" && pull.review_state !== "changes_requested";
   const showLoading = useWaited(loadingNames);
+  const linkedThreads = useLinkedThreads(projectId, number);
+  const hasLinkedThreads = (linkedThreads.data ?? []).some((entry) => !entry.lifecycle?.archived_at);
   return (
     <>
       <div className="pull-card pull-status">
@@ -128,7 +130,7 @@ export function PullSideColumn({
         </Row>
         <Row name="Conflicts">{conflictWords(mergeable)}</Row>
       </div>
-      <LinkedThreadsCard projectId={projectId} number={number} />
+      <LinkedThreadsCard projectId={projectId} number={number} shared={linkedThreads} />
       <PullWorkItemsCard
         projectId={projectId}
         number={number}
@@ -155,6 +157,7 @@ export function PullSideColumn({
         gate={withRepoMergeHint(
           current.auto_merge ? { ...gate, hint: "Merges when checks pass" } : { ...gate, hint: askedHint },
           repoName,
+          hasLinkedThreads,
         )}
         menu={mergeMenu}
         onMenu={setMergeMenu}

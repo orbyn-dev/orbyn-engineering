@@ -375,6 +375,15 @@
   align-items: center;
   min-height: 18px;
 }
+.pull-patch-num {
+  flex: none;
+  width: 4ch;
+  padding-inline: 6px 4px;
+  color: var(--color-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
 .pull-patch-row .icon-btn {
   flex: none;
   width: 18px;

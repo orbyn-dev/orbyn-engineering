@@ -26,14 +26,14 @@ export function Timeline({ projectId, number }: { projectId: string; number: num
   return <TimelineList events={useTimelineEvents(projectId, number, true) as TimelineRead} />;
 }
 
-export function TimelineList({ events }: { events: TimelineRead }) {
+export function TimelineList({ events, hasConversation = false }: { events: TimelineRead; hasConversation?: boolean }) {
   const [kind, setKind] = useState("all");
   const kinds = useMemo(() => [...new Set((events.data ?? []).map((event) => event.kind))].sort(), [events.data]);
   if (events.status === "loading" || (events.status === "ready" && !events.data)) return <Loading label="Loading timeline" rows={4} />;
   if (events.status === "error") {
     return <ErrorState compact title="Couldn't load the timeline" failure={events.error} onRetry={events.reload} />;
   }
-  if (!events.data || events.data.length === 0) return <p className="muted">No activity yet.</p>;
+  if (!events.data || events.data.length === 0) return hasConversation ? null : <p className="muted">No activity yet.</p>;
   return (
     <>
       <NativeSelect

@@ -113,10 +113,33 @@ function stand(thread: Thread): { word: string; tone: "run" | "warn" | "fail" | 
   return { word: compactAge(thread.updated_at), tone: "age" };
 }
 
-/** Every thread the service links to this pull request; a row opens the thread. Titles are the people's text. */
-export function LinkedThreadsCard({ projectId, number }: { projectId: string; number: number }) {
+/** Reads the threads linked to this pull request; shared by the side column and LinkedThreadsCard. */
+export function useLinkedThreads(projectId: string, number: number) {
   const repoId = usePullRepo(), api = pullsIn(repoId);
-  const read = useAsync(`pull-linked-threads:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.linkedThreads(projectId, number, signal), { keep: true, refreshOn: pullChanged(projectId, number) });
+  return useAsync(
+    `pull-linked-threads:${projectId}${repoPart(repoId)}:${number}`,
+    (signal) => api.linkedThreads(projectId, number, signal),
+    { keep: true, refreshOn: pullChanged(projectId, number) },
+  );
+}
+
+/** Every thread the service links to this pull request; a row opens the thread. Titles are the people's text. */
+export function LinkedThreadsCard({
+  projectId,
+  number,
+  shared,
+}: {
+  projectId: string;
+  number: number;
+  shared?: ReturnType<typeof useLinkedThreads>;
+}) {
+  const repoId = usePullRepo(), api = pullsIn(repoId);
+  const own = useAsync(
+    `pull-linked-threads:${projectId}${repoPart(repoId)}:${number}`,
+    (signal) => api.linkedThreads(projectId, number, signal),
+    { enabled: !shared, keep: true, refreshOn: pullChanged(projectId, number) },
+  );
+  const read = shared ?? own;
   const engines = useWorkspace((state) => state.engines.data);
   const pushToast = useUi((state) => state.pushToast);
   const [archiving, setArchiving] = useState<string | null>(null);
