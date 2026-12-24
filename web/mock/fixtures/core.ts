@@ -58,6 +58,9 @@ const caps = (over: Partial<EngineStatus["capabilities"]> = {}): EngineStatus["c
   ...over,
 });
 
+export const ORBYN_HARNESS_SETUP_PROBLEM =
+  "Add an API key or local endpoint in Settings › Orbyn Harness";
+
 export const engines: EngineStatus[] = [
   {
     id: "claude",
@@ -95,6 +98,37 @@ export const engines: EngineStatus[] = [
     sign_in_command: "codex login",
     updating: false,
     problem: null,
+  },
+  {
+    id: "orbyn-harness",
+    name: "Orbyn Harness",
+    tier: "native",
+    capabilities: caps({
+      streaming: true,
+      approvals: true,
+      resume: false,
+      mcp: false,
+      sandbox: false,
+      managed: true,
+      skill_delivery: [],
+      background_tasks: false,
+      stop_task: false,
+      steer: false,
+      fork: false,
+      revert: false,
+    }),
+    installed: true,
+    path: "orbyn-harness",
+    version: "native",
+    auth: "logged_out",
+    installer: "unknown",
+    latest: null,
+    support: "unknown",
+    update_command: null,
+    manual_hint: null,
+    sign_in_command: null,
+    updating: false,
+    problem: ORBYN_HARNESS_SETUP_PROBLEM,
   },
   {
     id: "gemini",

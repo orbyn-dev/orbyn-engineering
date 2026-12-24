@@ -46,13 +46,15 @@ export function createHarnessMock(deps: HarnessMockDeps) {
     if (!deps.onCatalogChanged) return;
     const globalSel = selections.get("global");
     const models: ModelInfo[] = [];
+    let hasDefault = false;
     for (const profile of profiles.values()) {
       if (!isProfileUsable(profile)) continue;
       const listed = profile.allowed_models.length > 0 ? profile.allowed_models : [profile.model_id];
       for (const modelId of listed) {
         const isDefault = globalSel
           ? globalSel.profile_id === profile.profile_id && (globalSel.model_override ?? profile.model_id) === modelId
-          : models.length === 0 && modelId === profile.model_id;
+          : !hasDefault && modelId === profile.model_id;
+        if (isDefault) hasDefault = true;
         models.push({
           id: `${profile.profile_id}:${modelId}`,
           label: `${profile.name} · ${modelId}`,
@@ -65,6 +67,9 @@ export function createHarnessMock(deps: HarnessMockDeps) {
           supports_tools: profile.tools_permitted,
         });
       }
+    }
+    if (models.length > 0 && !hasDefault) {
+      models[0]!.is_default = true;
     }
     deps.onCatalogChanged({
       engine: "orbyn-harness",

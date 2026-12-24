@@ -2,8 +2,12 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure, NETWORK_ERROR } from "../../../api/client";
+import { ORBYN_HARNESS_ENGINE_ID } from "../../../product/engines/harnessModel";
+import { useModelStore } from "../../../product/state/modelStore";
 import { useRoute } from "../../../product/state/route";
+import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import { wire } from "../../../wire.test-support";
 import { SettingsPage } from "../SettingsPage";
 import { searchSettings } from "../settingsSearch";
 import { MAX_PROFILE_ID_LEN, formatHarnessError, slugifyProfileId, uniqueProfileId } from "./harnessPresets";
@@ -335,5 +339,111 @@ describe("Orbyn Harness Settings category (#/settings/harness)", () => {
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("OS Keychain refused to delete secret.");
     expect(within(dialog).queryByText("Something went wrong.")).toBeNull();
+  });
+
+  it("reloads useModelStore, refreshes useWorkspace engines, and refreshes readiness on every profile mutation without a page reload", async () => {
+    const user = userEvent.setup();
+    useModelStore.setState({ byEngine: {}, labels: {}, loading: {}, errors: {} });
+    await useWorkspace.getState().refreshEngines();
+    // Simulate Composer ModelPicker loading orbyn-harness while empty (populates started set with []).
+    await useModelStore.getState().reload(ORBYN_HARNESS_ENGINE_ID);
+    expect(useModelStore.getState().byEngine[ORBYN_HARNESS_ENGINE_ID]?.models).toEqual([]);
+    expect(useWorkspace.getState().engines.data?.find((e) => e.id === ORBYN_HARNESS_ENGINE_ID)?.auth).toBe("logged_out");
+
+    const syncCounts = () => {
+      const calls = wire().filter((c) => c.method === "GET");
+      return {
+        models: calls.filter((c) => c.path.startsWith(`/api/engines/${ORBYN_HARNESS_ENGINE_ID}/models`)).length,
+        engines: calls.filter((c) => /^\/api\/engines(?:\?|$)/.test(c.path)).length,
+        readiness: calls.filter((c) => c.path.startsWith(`/api/engines/${ORBYN_HARNESS_ENGINE_ID}/readiness`)).length,
+      };
+    };
+
+    render(<RoutedSettings />);
+
+    // 1. Save Anthropic with two enabled models -> live store sync populates models and flips engine auth to logged_in.
+    const presetGroup = await screen.findByRole("group", { name: "Quick-connect API provider presets" });
+    await user.click(within(presetGroup).getByRole("button", { name: /^Anthropic —/ }));
+    await user.type(screen.getByLabelText("API key"), "sk-ant-sync-key");
+    await user.click(screen.getByRole("button", { name: "Fetch models" }));
+    const checklist = await screen.findByRole("group", { name: "Enabled models" });
+    await user.click(within(checklist).getByRole("checkbox", { name: "claude-opus-4-6" }));
+    await user.click(screen.getByRole("button", { name: "Save provider" }));
+
+    const card = await screen.findByRole("article", { name: "API provider Anthropic" });
+    await waitFor(() => {
+      const models = useModelStore.getState().byEngine[ORBYN_HARNESS_ENGINE_ID]?.models ?? [];
+      expect(models.map((m) => m.id)).toEqual(expect.arrayContaining(["anthropic:claude-sonnet-4-6", "anthropic:claude-opus-4-6"]));
+      expect(models.find((m) => m.id === "anthropic:claude-sonnet-4-6")?.supports_tools).toBe(false);
+      expect(useWorkspace.getState().engines.data?.find((e) => e.id === ORBYN_HARNESS_ENGINE_ID)?.auth).toBe("logged_in");
+      expect(syncCounts().readiness).toBeGreaterThanOrEqual(1);
+    });
+
+    // 2. Verify coding tools -> store reflects supports_tools: true immediately.
+    await user.click(within(card).getByRole("button", { name: "Verify coding tools" }));
+    await waitFor(() => {
+      const model = useModelStore.getState().byEngine[ORBYN_HARNESS_ENGINE_ID]?.models.find(
+        (m) => m.id === "anthropic:claude-sonnet-4-6",
+      );
+      expect(model?.supports_tools).toBe(true);
+    });
+
+    // 3. Select default model -> updates is_default in useModelStore and triggers readiness refresh.
+    const beforeDefault = syncCounts();
+    const defaultSelect = screen.getByRole("combobox", { name: "Default model for this scope" });
+    await user.selectOptions(defaultSelect, "anthropic:claude-opus-4-6");
+    await waitFor(() => {
+      const models = useModelStore.getState().byEngine[ORBYN_HARNESS_ENGINE_ID]?.models ?? [];
+      expect(models.find((m) => m.id === "anthropic:claude-opus-4-6")?.is_default).toBe(true);
+      expect(models.find((m) => m.id === "anthropic:claude-sonnet-4-6")?.is_default).toBe(false);
+      const after = syncCounts();
+      expect(after.models).toBeGreaterThan(beforeDefault.models);
+      expect(after.engines).toBeGreaterThan(beforeDefault.engines);
+      expect(after.readiness).toBeGreaterThan(beforeDefault.readiness);
+    });
+
+    // 4. Replace key inline -> non-tautologically verifies reload, engines refresh, and readiness refresh all fire.
+    await user.click(within(card).getByRole("button", { name: "Edit" }));
+    const inlineForm = within(card).getByRole("form", { name: "Edit Anthropic" });
+    await user.click(within(inlineForm).getByRole("button", { name: "Replace key" }));
+    await user.type(within(inlineForm).getByLabelText("API key"), "sk-ant-rotated-sync");
+    const beforeReplace = syncCounts();
+    await user.click(within(inlineForm).getByRole("button", { name: "Save key" }));
+    expect(await within(inlineForm).findByText("API key saved to OS Keychain.")).toBeVisible();
+    await waitFor(() => {
+      const after = syncCounts();
+      expect(after.models).toBeGreaterThan(beforeReplace.models);
+      expect(after.engines).toBeGreaterThan(beforeReplace.engines);
+      expect(after.readiness).toBeGreaterThan(beforeReplace.readiness);
+      expect(useWorkspace.getState().engines.data?.find((e) => e.id === ORBYN_HARNESS_ENGINE_ID)?.auth).toBe("logged_in");
+    });
+    await user.click(within(inlineForm).getByRole("button", { name: "Cancel" }));
+
+    // 5. Revoke key -> store immediately empties models and flips engine auth back to logged_out.
+    await user.click(within(card).getByRole("button", { name: "Revoke key" }));
+    await waitFor(() => {
+      expect(useModelStore.getState().byEngine[ORBYN_HARNESS_ENGINE_ID]?.models).toEqual([]);
+      expect(useWorkspace.getState().engines.data?.find((e) => e.id === ORBYN_HARNESS_ENGINE_ID)?.auth).toBe("logged_out");
+    });
+
+    // 6. Re-save key via Edit -> Save changes -> store restores models and logged_in.
+    await user.click(within(card).getByRole("button", { name: "Edit" }));
+    const editForm = within(card).getByRole("form", { name: "Edit Anthropic" });
+    await user.type(within(editForm).getByLabelText("API key"), "sk-ant-restored-sync");
+    await user.click(within(editForm).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      const models = useModelStore.getState().byEngine[ORBYN_HARNESS_ENGINE_ID]?.models ?? [];
+      expect(models.map((m) => m.id)).toContain("anthropic:claude-sonnet-4-6");
+      expect(useWorkspace.getState().engines.data?.find((e) => e.id === ORBYN_HARNESS_ENGINE_ID)?.auth).toBe("logged_in");
+    });
+
+    // 7. Delete profile -> store clears models and flips engine auth back to logged_out.
+    await user.click(within(card).getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Anthropic?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete provider" }));
+    await waitFor(() => {
+      expect(useModelStore.getState().byEngine[ORBYN_HARNESS_ENGINE_ID]?.models).toEqual([]);
+      expect(useWorkspace.getState().engines.data?.find((e) => e.id === ORBYN_HARNESS_ENGINE_ID)?.auth).toBe("logged_out");
+    });
   });
 });

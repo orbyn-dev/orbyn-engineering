@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { EngineModels } from "../../../src/api/types.ts";
+import type { EngineModels, EngineStatus } from "../../../src/api/types.ts";
+import { createMockApi } from "../../api.ts";
+import { ORBYN_HARNESS_SETUP_PROBLEM } from "../../fixtures/core.ts";
 import { createHarnessMock } from "./store.ts";
 
 describe("createHarnessMock", () => {
@@ -231,5 +233,111 @@ describe("createHarnessMock", () => {
     const del = mock.handle("DELETE", "/api/harness/profiles/openai", q(), undefined);
     expect(del?.status).toBe(204);
     expect((mock.handle("GET", "/api/harness/effective-model", q(), undefined)?.body as { effective: unknown }).effective).toBeNull();
+  });
+
+  it("registers orbyn-harness in mock GET /api/engines and syncs auth, readiness, and catalog across profile lifecycle and reset", () => {
+    const api = createMockApi();
+    const harnessEngine = () =>
+      (api.handle("GET", "/api/engines").body as EngineStatus[]).find((engine) => engine.id === "orbyn-harness");
+    const harnessReadiness = () =>
+      api.handle("GET", "/api/engines/orbyn-harness/readiness").body as {
+        stages: { step: string; status: string; detail?: string }[];
+        first_failing_step?: string;
+      };
+
+    // Starts registered as native + logged_out with honest readiness stages matching orbynd.
+    expect(harnessEngine()).toMatchObject({
+      id: "orbyn-harness",
+      name: "Orbyn Harness",
+      tier: "native",
+      installed: true,
+      path: "orbyn-harness",
+      version: "native",
+      auth: "logged_out",
+      problem: ORBYN_HARNESS_SETUP_PROBLEM,
+    });
+    const readiness0 = harnessReadiness();
+    expect(readiness0.first_failing_step).toBe("authenticated");
+    expect(readiness0.stages.find((s) => s.step === "runtime_reachable")?.status).toBe("ready");
+    expect(readiness0.stages.find((s) => s.step === "authenticated")?.detail).toBe(ORBYN_HARNESS_SETUP_PROBLEM);
+
+    // Connecting a usable profile flips auth -> logged_in, clears problem, marks readiness authenticated, and marks primary model default.
+    const saved = api.handle("POST", "/api/harness/profiles", {
+      profile_id: "anthropic",
+      name: "Anthropic",
+      protocol: "anthropic_messages",
+      url_mode: "base_url",
+      endpoint_url: "https://api.anthropic.com",
+      auth_mode: "anthropic_api_key",
+      api_key: "sk-ant-mock-live",
+      model_id: "claude-sonnet-4-6",
+      allowed_models: ["claude-opus-4-6", "claude-sonnet-4-6"],
+      explicit_local_trust: false,
+    });
+    expect(saved.status).toBe(200);
+    expect(harnessEngine()).toMatchObject({ auth: "logged_in", problem: null });
+    const readiness1 = harnessReadiness();
+    expect(readiness1.stages.find((s) => s.step === "authenticated")?.status).toBe("ready");
+    expect(readiness1.first_failing_step).not.toBe("authenticated");
+
+    // Adding a second usable profile keeps at most one default model across all profiles.
+    const ollama = api.handle("POST", "/api/harness/profiles", {
+      profile_id: "ollama",
+      name: "Ollama Local",
+      protocol: "open_ai_chat_completions",
+      url_mode: "base_url",
+      endpoint_url: "http://127.0.0.1:11434/v1",
+      auth_mode: "none_local_trusted",
+      model_id: "qwen2.5-coder:14b",
+      allowed_models: ["qwen2.5-coder:14b", "llama3.3:70b"],
+      explicit_local_trust: true,
+    });
+    expect(ollama.status).toBe(200);
+    const modelsMulti = api.handle("GET", "/api/engines/orbyn-harness/models").body as EngineModels;
+    expect(modelsMulti.source).toBe("engine");
+    expect(modelsMulti.models.filter((m) => m.is_default).map((m) => m.id)).toEqual(["anthropic:claude-sonnet-4-6"]);
+
+    // Deleting Ollama leaves Anthropic active; revoking Anthropic reverts auth + readiness -> logged_out.
+    expect(api.handle("DELETE", "/api/harness/profiles/ollama").status).toBe(204);
+    expect(harnessEngine()).toMatchObject({ auth: "logged_in", problem: null });
+
+    expect(api.handle("POST", "/api/harness/profiles/anthropic/revoke").status).toBe(200);
+    expect(harnessEngine()).toMatchObject({ auth: "logged_out", problem: ORBYN_HARNESS_SETUP_PROBLEM });
+    expect((api.handle("GET", "/api/engines/orbyn-harness/models").body as EngineModels).models).toEqual([]);
+    const readinessRevoked = harnessReadiness();
+    expect(readinessRevoked.first_failing_step).toBe("authenticated");
+    expect(readinessRevoked.stages.find((s) => s.step === "authenticated")?.detail).toBe(ORBYN_HARNESS_SETUP_PROBLEM);
+
+    // Rotating key restores logged_in + readiness; DELETE reverts engine + readiness -> logged_out.
+    expect(api.handle("PUT", "/api/harness/profiles/anthropic/secret", { api_key: "sk-ant-rotated" }).status).toBe(200);
+    expect(harnessEngine()).toMatchObject({ auth: "logged_in", problem: null });
+    expect(harnessReadiness().stages.find((s) => s.step === "authenticated")?.status).toBe("ready");
+
+    expect(api.handle("DELETE", "/api/harness/profiles/anthropic").status).toBe(204);
+    expect(harnessEngine()).toMatchObject({ auth: "logged_out", problem: ORBYN_HARNESS_SETUP_PROBLEM });
+    expect((api.handle("GET", "/api/engines/orbyn-harness/models").body as EngineModels).models).toEqual([]);
+    expect(harnessReadiness().first_failing_step).toBe("authenticated");
+
+    // Re-add a usable profile then verify reset() returns engine, readiness, and catalog cleanly to logged_out.
+    expect(
+      api.handle("POST", "/api/harness/profiles", {
+        profile_id: "ollama-reset",
+        name: "Ollama Reset",
+        protocol: "open_ai_chat_completions",
+        url_mode: "base_url",
+        endpoint_url: "http://127.0.0.1:11434/v1",
+        auth_mode: "none_local_trusted",
+        model_id: "qwen2.5-coder:14b",
+        explicit_local_trust: true,
+      }).status,
+    ).toBe(200);
+    expect(harnessEngine()).toMatchObject({ auth: "logged_in", problem: null });
+
+    api.reset();
+    expect(harnessEngine()).toMatchObject({ auth: "logged_out", problem: ORBYN_HARNESS_SETUP_PROBLEM });
+    expect((api.handle("GET", "/api/engines/orbyn-harness/models").body as EngineModels).models).toEqual([]);
+    const readinessReset = harnessReadiness();
+    expect(readinessReset.first_failing_step).toBe("authenticated");
+    expect(readinessReset.stages.find((s) => s.step === "runtime_reachable")?.status).toBe("ready");
   });
 });
