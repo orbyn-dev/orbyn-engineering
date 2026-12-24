@@ -331,6 +331,9 @@ impl Core {
         &self,
         instance_id: &str,
     ) -> Result<InstanceSecretStatus, InstanceSecretError> {
+        if !crate::agents::engines::instances::valid_instance_id(instance_id) {
+            return Err(InstanceSecretError::InvalidInstanceId);
+        }
         self.instance_secrets_store().list_keys(instance_id)
     }
 
@@ -341,6 +344,9 @@ impl Core {
         key: &str,
         value: &str,
     ) -> Result<InstanceSecretStatus, InstanceSecretError> {
+        if !crate::agents::engines::instances::valid_instance_id(instance_id) {
+            return Err(InstanceSecretError::InvalidInstanceId);
+        }
         self.instance_secrets_store().save(instance_id, key, value)
     }
 
@@ -350,6 +356,9 @@ impl Core {
         instance_id: &str,
         key: &str,
     ) -> Result<InstanceSecretStatus, InstanceSecretError> {
+        if !crate::agents::engines::instances::valid_instance_id(instance_id) {
+            return Err(InstanceSecretError::InvalidInstanceId);
+        }
         self.instance_secrets_store().remove(instance_id, key)
     }
 

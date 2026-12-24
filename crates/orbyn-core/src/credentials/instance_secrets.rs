@@ -81,8 +81,30 @@ fn map_failure(failure: Failure) -> InstanceSecretError {
     }
 }
 
+/// Prefix reserving harness-managed keychain slots (`harness:{profile_id}`).
+pub const HARNESS_SECRET_INSTANCE_PREFIX: &str = "harness:";
+
+/// Returns `true` when `profile_id` is safe for a harness keychain account
+/// (`[A-Za-z0-9][A-Za-z0-9._-]{0,63}` without `..`).
+pub fn valid_harness_profile_id(profile_id: &str) -> bool {
+    let mut chars = profile_id.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && profile_id.len() <= 64
+        && !profile_id.contains("..")
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Accepts either a CLI provider instance ID or a reserved `harness:{profile_id}` slot.
+pub(crate) fn valid_secret_instance_id(instance_id: &str) -> bool {
+    if let Some(profile_id) = instance_id.strip_prefix(HARNESS_SECRET_INSTANCE_PREFIX) {
+        valid_harness_profile_id(profile_id)
+    } else {
+        valid_instance_id(instance_id)
+    }
+}
+
 fn check_instance_id(instance_id: &str) -> Result<(), InstanceSecretError> {
-    if valid_instance_id(instance_id) {
+    if valid_secret_instance_id(instance_id) {
         Ok(())
     } else {
         Err(InstanceSecretError::InvalidInstanceId)
