@@ -228,6 +228,21 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/voice/live/audio",
+        "streaming external microphone PCM16 audio into an active live talker session",
+    ),
+    (
+        "POST",
+        "/api/voice/live/interrupt",
+        "interrupting active full-duplex live talker playback for barge-in",
+    ),
+    (
+        "POST",
+        "/api/voice/live/mute",
+        "muting or unmuting microphone capture for an active live talker session",
+    ),
+    (
+        "POST",
         "/api/voice/live/start",
         "starting full-duplex live talker activates local microphone and spoken conversation",
     ),
@@ -235,6 +250,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/voice/live/stop",
         "stopping an active full-duplex live talker session",
+    ),
+    (
+        "POST",
+        "/api/voice/live/transcript",
+        "injecting externally captured user speech transcripts into an active live talker session",
     ),
     (
         "POST",

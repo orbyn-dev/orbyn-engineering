@@ -124,6 +124,9 @@ pub enum LiveTalkerEvent {
     },
     BargedIn,
     StoppedByVoice,
+    Muted {
+        muted: bool,
+    },
     Error {
         message: String,
     },
@@ -216,6 +219,16 @@ pub trait LiveTalkerBackend: Send + Sync {
 
     /// Immediately stops assistant audio playback (barge-in or stop phrase).
     async fn interrupt_playback(&self) -> VoiceResult<()>;
+
+    /// Pushes an externally captured user ASR transcript into the live session.
+    ///
+    /// Returns `Ok(true)` when the backend natively emits [`LiveTalkerEvent::UserTranscript`]
+    /// (and barge-in/stop-phrase events) on its own event stream, or `Ok(false)` when the
+    /// controller should broadcast the transcript directly.
+    async fn ingest_user_transcript(&self, text: &str, is_final: bool) -> VoiceResult<bool> {
+        let _ = (text, is_final);
+        Ok(false)
+    }
 
     /// Cleanly closes the live talker session and emits [`LiveTalkerEvent::Closed`].
     async fn close(&mut self) -> VoiceResult<()>;

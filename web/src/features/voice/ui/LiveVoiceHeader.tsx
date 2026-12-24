@@ -66,7 +66,7 @@ export function LiveVoiceHeader({
   const ensureSessionStarted = useLiveVoiceUiStore((state) => state.ensureSessionStarted);
   const clearSession = useLiveVoiceUiStore((state) => state.clearSession);
 
-  const liveCallActive = useLiveVoiceCallStore((state) => state.active);
+  const liveCallActive = useLiveVoiceCallStore((state) => state.active || state.status !== "idle");
   const dictationActive = useDictationStore((state) => state.active);
   const suppressedByOverlay = liveCallActive || dictationActive;
 

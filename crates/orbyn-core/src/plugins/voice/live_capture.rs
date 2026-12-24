@@ -38,6 +38,7 @@ pub(super) type BackendSlot = Arc<AsyncMutex<Box<dyn LiveTalkerBackend>>>;
 
 pub(super) struct CaptureHandles {
     stop_flag: Arc<AtomicBool>,
+    muted: Arc<AtomicBool>,
     reader_task: tokio::task::JoinHandle<()>,
     forward_task: tokio::task::JoinHandle<()>,
 }
@@ -48,26 +49,46 @@ impl CaptureHandles {
         self.forward_task.abort();
     }
 
+    pub(super) fn set_muted(&self, muted: bool) {
+        self.muted.store(muted, Ordering::Release);
+    }
+
     pub(super) async fn shutdown(self) {
         self.signal_stop_now();
         let _ = tokio::time::timeout(Duration::from_millis(500), self.reader_task).await;
     }
 }
 
-/// Opens the system default live microphone (preferring macOS hardware AEC) and 24 kHz output
-/// sink, gracefully falling back on headless hosts without audio devices.
-pub(super) fn open_live_io_defaults() -> (Option<Box<dyn AudioSource>>, Arc<dyn AudioOutputSink>) {
-    let mic_input = match open_default_live_input() {
-        Ok(source) => Some(source),
-        Err(err) => {
-            tracing::warn!(
-                %err,
-                "live talker microphone capture unavailable; running without local mic stream"
-            );
-            None
-        }
+pub(super) type LiveIoPair = (Option<Box<dyn AudioSource>>, Arc<dyn AudioOutputSink>);
+
+/// Opens the system default live microphone (unless `external_audio` is true) and 24 kHz output
+/// sink. When `external_audio` is `false`, a missing/inaccessible microphone fails loudly.
+pub(super) fn open_live_io(external_audio: bool) -> Result<LiveIoPair> {
+    open_live_io_with(
+        external_audio,
+        open_default_live_input,
+        open_default_output_sink,
+    )
+}
+
+pub(super) fn open_live_io_with<FMic, FSink>(
+    external_audio: bool,
+    open_mic: FMic,
+    open_sink: FSink,
+) -> Result<LiveIoPair>
+where
+    FMic: FnOnce() -> orbyn_voice::VoiceResult<Box<dyn AudioSource>>,
+    FSink: FnOnce() -> orbyn_voice::VoiceResult<Arc<dyn AudioOutputSink>>,
+{
+    let mic_input = if external_audio {
+        None
+    } else {
+        Some(
+            open_mic()
+                .map_err(|err| CoreError::Invalid(format!("Live microphone unavailable: {err}")))?,
+        )
     };
-    let output_sink = match open_default_output_sink() {
+    let output_sink = match open_sink() {
         Ok(sink) => sink,
         Err(err) => {
             tracing::warn!(
@@ -77,7 +98,7 @@ pub(super) fn open_live_io_defaults() -> (Option<Box<dyn AudioSource>>, Arc<dyn 
             Arc::new(NoopAudioOutputSink)
         }
     };
-    (mic_input, output_sink)
+    Ok((mic_input, output_sink))
 }
 
 pub(super) fn spawn_mic_capture_loop(
@@ -85,11 +106,14 @@ pub(super) fn spawn_mic_capture_loop(
     backend: BackendSlot,
     output_sink: Arc<dyn AudioOutputSink>,
     tts: Arc<dyn TtsEngine>,
+    muted: Arc<AtomicBool>,
     turn_end_silence_ms: u32,
 ) -> CaptureHandles {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let reader_stop = Arc::clone(&stop_flag);
     let forward_stop = Arc::clone(&stop_flag);
+    let reader_muted = Arc::clone(&muted);
+    let forward_muted = Arc::clone(&muted);
     let (tx, mut rx) = mpsc::channel::<(Vec<u8>, u32, bool)>(LIVE_MIC_CHANNEL_CAP);
 
     let reader_task = tokio::task::spawn_blocking(move || {
@@ -112,7 +136,7 @@ pub(super) fn spawn_mic_capture_loop(
             if reader_stop.load(Ordering::Acquire) {
                 break;
             }
-            if frame.samples.is_empty() {
+            if reader_muted.load(Ordering::Acquire) || frame.samples.is_empty() {
                 continue;
             }
 
@@ -140,6 +164,9 @@ pub(super) fn spawn_mic_capture_loop(
             if forward_stop.load(Ordering::Acquire) {
                 break;
             }
+            if forward_muted.load(Ordering::Acquire) {
+                continue;
+            }
             if local_barge_in {
                 let locked = backend.lock().await;
                 let _ = locked.interrupt_playback().await;
@@ -153,6 +180,7 @@ pub(super) fn spawn_mic_capture_loop(
 
     CaptureHandles {
         stop_flag,
+        muted,
         reader_task,
         forward_task,
     }
@@ -174,7 +202,12 @@ pub(super) async fn drive_live_events(
     loop {
         match rx.recv().await {
             Ok(event) => {
-                let _ = events_tx.send(event.clone());
+                // Never flood control/caption SSE subscribers with raw 24 kHz PCM frames;
+                // every other live event (including both UserTranscript and AssistantText) is
+                // delivered to `events_tx`.
+                if !matches!(event, LiveTalkerEvent::AssistantAudioPcm24k(_)) {
+                    let _ = events_tx.send(event.clone());
+                }
                 match event {
                     LiveTalkerEvent::UserTranscript { text, is_final } => {
                         let _ = voice_events_tx.send(VoiceStreamEvent {
@@ -204,6 +237,9 @@ pub(super) async fn drive_live_events(
                                 cancel_active_runs(&core_arc, tid);
                             }
                         }
+                    }
+                    LiveTalkerEvent::AssistantText { .. } => {
+                        // Already forwarded on `events_tx` for `/api/voice/live/stream` consumers.
                     }
                     LiveTalkerEvent::AssistantAudioPcm24k(pcm_bytes) => {
                         if !pcm_bytes.is_empty()
@@ -254,7 +290,7 @@ pub(super) async fn drive_live_events(
                         }
                     }
                     LiveTalkerEvent::Closed => break,
-                    LiveTalkerEvent::Listening | LiveTalkerEvent::AssistantText { .. } => {}
+                    LiveTalkerEvent::Listening | LiveTalkerEvent::Muted { .. } => {}
                 }
             }
             Err(broadcast::error::RecvError::Lagged(_)) => continue,
@@ -331,7 +367,7 @@ impl Core {
                 Box::new(OpenAiRealtimeBackend::new(key))
             }
         };
-        let (mic_input, output_sink) = open_live_io_defaults();
+        let (mic_input, output_sink) = open_live_io(req.external_audio)?;
         self.start_live_talker_with_io(req, backend, mic_input, output_sink)
             .await
     }
@@ -386,6 +422,11 @@ impl Core {
     /// Stops any active full-duplex Live Talker session and halts TTS playback.
     pub async fn stop_live_talker(&self) -> LiveTalkerStopResponse {
         self.voice.inner.live.stop(&self.voice.inner.tts).await
+    }
+
+    /// Subscribes to structured [`LiveTalkerEvent`] updates for the active Live Talker session.
+    pub fn subscribe_live_talker(&self) -> broadcast::Receiver<LiveTalkerEvent> {
+        self.voice.subscribe_live()
     }
 
     fn live_provider_key_configured(&self, provider: ContractLiveProvider) -> bool {

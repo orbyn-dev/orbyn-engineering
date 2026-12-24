@@ -58,6 +58,7 @@ export interface LiveTalkerStartRequest {
   voice_name?: string;
   tts_rate?: number;
   enable_screen_frames?: boolean;
+  external_audio?: boolean;
 }
 
 /** JSON response returned by `GET /api/voice/live/status` and `POST /api/voice/live/start`. */
@@ -70,6 +71,7 @@ export interface LiveTalkerStatus {
   tools: string[];
   screen_frames_enabled: boolean;
   key_configured: boolean;
+  muted?: boolean;
   last_announcement?: string | null;
   error?: string | null;
 }
@@ -78,6 +80,31 @@ export interface LiveTalkerStatus {
 export interface LiveTalkerStopResponse {
   stopped: boolean;
   session_id?: string | null;
+}
+
+export interface LiveTalkerMuteRequest { muted: boolean; }
+export interface LiveTalkerMuteResponse { ok: boolean; muted: boolean; }
+export interface LiveTalkerInterruptResponse { ok: boolean; }
+export interface LiveTalkerTranscriptRequest { text: string; is_final: boolean; }
+export interface LiveTalkerAudioRequest { pcm16_base64: string; sample_rate_hz: number; }
+export interface LiveTalkerIngestResponse { ok: boolean; accepted: boolean; muted: boolean; }
+
+export type LiveTalkerStreamEvent =
+  | { type: "status"; status: LiveTalkerStatus }
+  | { type: "listening" }
+  | { type: "user_transcript"; text: string; is_final: boolean }
+  | { type: "assistant_text"; text: string; is_final: boolean }
+  | { type: "barged_in" }
+  | { type: "stopped_by_voice" }
+  | { type: "muted"; muted: boolean }
+  | { type: "error"; message: string }
+  | { type: "closed" };
+
+export interface LiveVoiceStreamHandlers {
+  onStatus?: (status: LiveTalkerStatus) => void;
+  onEvent?: (event: LiveTalkerStreamEvent) => void;
+  onError?: (error: unknown) => void;
+  onClose?: () => void;
 }
 
 /** Curated voice preset returned by `GET /api/voice/catalog`. */
@@ -228,12 +255,25 @@ function dispatchVoiceFrame(frame: VoiceSseFrame, handlers: VoiceStreamHandlers)
   }
 }
 
-/**
- * Opens an authenticated `GET /api/voice/stream` SSE subscription and dispatches
- * `"status"` and `"transcript"` frames. Returns a teardown function that aborts the stream.
- */
-export function subscribeVoiceStream(
-  handlers: VoiceStreamHandlers,
+function parseLiveVoiceFrame(frame: VoiceSseFrame): LiveTalkerStreamEvent | null {
+  let parsed: unknown;
+  try { parsed = JSON.parse(frame.data); } catch { return null; }
+  const obj = isRecord(parsed) ? parsed : null;
+  const kind = frame.eventName ?? (obj && typeof obj.type === "string" ? obj.type : undefined);
+  if (kind === "status") return obj && typeof obj.active === "boolean" ? { type: "status", status: obj as unknown as LiveTalkerStatus } : null;
+  if (kind === "listening" || kind === "barged_in" || kind === "stopped_by_voice" || kind === "closed") return { type: kind };
+  if ((kind === "user_transcript" || kind === "assistant_text") && obj && typeof obj.text === "string") {
+    return { type: kind, text: obj.text, is_final: obj.is_final === true };
+  }
+  if (kind === "muted" && obj && typeof obj.muted === "boolean") return { type: "muted", muted: obj.muted };
+  if (kind === "error" && obj && typeof obj.message === "string") return { type: "error", message: obj.message };
+  return null;
+}
+
+function openAuthenticatedSse(
+  path: string,
+  onFrame: (frame: VoiceSseFrame) => void,
+  lifecycle: { onError?: (error: unknown) => void; onClose?: () => void },
   signal?: AbortSignal,
 ): () => void {
   const controller = new AbortController();
@@ -264,7 +304,7 @@ export function subscribeVoiceStream(
     let reader: ReadableStreamDefaultReader<string> | null = null;
     let errored = false;
     try {
-      const response = await fetch(serviceUrl("/api/voice/stream"), {
+      const response = await fetch(serviceUrl(path), {
         signal: controller.signal,
         credentials: "same-origin",
         headers: {
@@ -275,7 +315,7 @@ export function subscribeVoiceStream(
       if (!response.ok || !response.body) {
         errored = true;
         if (!stopped && !controller.signal.aborted) {
-          handlers.onError?.(await failureFrom(response));
+          lifecycle.onError?.(await failureFrom(response));
         }
         return;
       }
@@ -286,25 +326,64 @@ export function subscribeVoiceStream(
         if (done || stopped || controller.signal.aborted) break;
         for (const frame of parser.push(value)) {
           if (stopped || controller.signal.aborted) break;
-          dispatchVoiceFrame(frame, handlers);
+          onFrame(frame);
         }
       }
     } catch (error) {
       errored = true;
       if (!stopped && !controller.signal.aborted) {
-        handlers.onError?.(error);
+        lifecycle.onError?.(error);
       }
     } finally {
       reader?.releaseLock();
       signal?.removeEventListener("abort", onExternalAbort);
       if (!errored && !stopped && !controller.signal.aborted) {
-        handlers.onClose?.();
+        lifecycle.onClose?.();
       }
     }
   };
 
   void run();
   return stop;
+}
+
+/**
+ * Opens an authenticated `GET /api/voice/stream` SSE subscription and dispatches
+ * `"status"` and `"transcript"` frames. Returns a teardown function that aborts the stream.
+ */
+export function subscribeVoiceStream(
+  handlers: VoiceStreamHandlers,
+  signal?: AbortSignal,
+): () => void {
+  return openAuthenticatedSse(
+    "/api/voice/stream",
+    (frame) => dispatchVoiceFrame(frame, handlers),
+    handlers,
+    signal,
+  );
+}
+
+/**
+ * Opens an authenticated `GET /api/voice/live/stream` SSE subscription and dispatches
+ * structured Live Talker events. Returns a teardown function that aborts the stream.
+ */
+export function subscribeVoiceLiveStream(
+  handlers: LiveVoiceStreamHandlers,
+  signal?: AbortSignal,
+): () => void {
+  return openAuthenticatedSse(
+    "/api/voice/live/stream",
+    (frame) => {
+      const event = parseLiveVoiceFrame(frame);
+      if (!event) return;
+      if (event.type === "status") {
+        handlers.onStatus?.(event.status);
+      }
+      handlers.onEvent?.(event);
+    },
+    handlers,
+    signal,
+  );
 }
 
 export const voiceEndpoints = {
@@ -332,6 +411,22 @@ export const voiceEndpoints = {
   voiceLiveStop: () =>
     request<LiveTalkerStopResponse>("POST", "/api/voice/live/stop", {}),
 
+  /** Atomically mutes or unmutes microphone capture for an active Live Talker session. */
+  voiceLiveMute: (body: LiveTalkerMuteRequest) =>
+    request<LiveTalkerMuteResponse>("POST", "/api/voice/live/mute", body),
+
+  /** Interrupts active Live Talker playback (24 kHz sink, TTS, and backend barge-in). */
+  voiceLiveInterrupt: () =>
+    request<LiveTalkerInterruptResponse>("POST", "/api/voice/live/interrupt", {}),
+
+  /** Pushes an externally captured user transcript into an active Live Talker session. */
+  voiceLiveTranscript: (body: LiveTalkerTranscriptRequest) =>
+    request<LiveTalkerIngestResponse>("POST", "/api/voice/live/transcript", body),
+
+  /** Pushes externally captured PCM16 LE mono audio into an active Live Talker session. */
+  voiceLiveAudio: (body: LiveTalkerAudioRequest) =>
+    request<LiveTalkerIngestResponse>("POST", "/api/voice/live/audio", body),
+
   /** Reads curated Streaming Voice & Live Talker voice presets. */
   voiceCatalog: (signal?: AbortSignal) =>
     request<VoiceCatalogResponse>("GET", "/api/voice/catalog", undefined, signal),
@@ -342,4 +437,7 @@ export const voiceEndpoints = {
 
   /** Subscribes to the Streaming Voice status and transcript SSE stream. */
   subscribeVoiceStream,
+
+  /** Subscribes to the full-duplex Live Talker SSE event stream. */
+  subscribeVoiceLiveStream,
 };

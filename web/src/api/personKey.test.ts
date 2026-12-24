@@ -81,6 +81,12 @@ describe("which requests carry the person key", () => {
     expect(sendsPersonKey("GET", "/api/crew/skill-proposals?repo=p1")).toBe(false);
     expect(sendsPersonKey("POST", "/api/crew/skill-proposals/prop_1")).toBe(false);
     expect(sendsPersonKey("GET", "/api/crew/projects/p1/worker-provider")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/voice/live/mute")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/voice/live/interrupt")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/voice/live/transcript")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/voice/live/audio")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/voice/live/stream")).toBe(false);
+    expect(sendsPersonKey("GET", "/api/voice/live/status")).toBe(false);
     expect(sendsPersonKey("POST", "/api/threads/t1/runs")).toBe(true);
     // The routes that move a checkout (ruling F3).
     expect(sendsPersonKey("POST", "/api/projects/p1/git/init")).toBe(true);

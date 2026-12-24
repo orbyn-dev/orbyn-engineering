@@ -6,6 +6,7 @@ mod hotkey;
 mod live;
 mod live_capture;
 mod live_computer;
+mod live_controls;
 #[cfg(test)]
 mod live_io_tests;
 #[cfg(test)]
@@ -25,8 +26,11 @@ pub(crate) use driver::{bind_approval_announcements, maybe_speak_completed_run};
 pub(super) use hotkey::validate_voice_hotkey;
 pub use live::LiveTalkerController;
 pub use live_tools::{build_live_config, build_talker_tools};
+pub use orbyn_voice::live::LiveTalkerEvent;
 pub use types::{
-    LiveAnnouncement, LiveTalkerStartRequest, LiveTalkerStatus, LiveTalkerStopResponse,
+    LiveAnnouncement, LiveTalkerAudioRequest, LiveTalkerIngestResponse,
+    LiveTalkerInterruptResponse, LiveTalkerMuteRequest, LiveTalkerMuteResponse,
+    LiveTalkerStartRequest, LiveTalkerStatus, LiveTalkerStopResponse, LiveTalkerTranscriptRequest,
     TranscriptRouteFn, VoiceStartRequest, VoiceStartResponse, VoiceStopRequest, VoiceStopResponse,
     VoiceStreamEvent,
 };

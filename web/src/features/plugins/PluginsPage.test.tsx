@@ -142,7 +142,7 @@ describe("PluginsPage Hub", () => {
     expect(screen.getByRole("button", { name: "Voice mode" })).toBeVisible();
     expect(screen.getByRole("switch", { name: "Spoken replies (OS TTS)" })).toBeVisible();
     expect(screen.getByRole("switch", { name: "Include active window by default" })).toBeVisible();
-    expect(screen.getByText(/AVSpeechSynthesizer/i)).toBeVisible();
+    expect(screen.getByText(/AVSpeechSynthesizer|Windows Speech \(SAPI\)|speech synthesizer/i)).toBeVisible();
     expect(screen.getByText(/password managers, Keychain, Passwords/i)).toBeVisible();
     const shortcut = screen.getByLabelText("Global & in-app shortcut");
     await user.clear(shortcut);

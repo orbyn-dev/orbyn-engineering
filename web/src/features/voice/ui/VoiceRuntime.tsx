@@ -7,6 +7,7 @@ import {
   matchesVoiceHotkey,
   subscribeNativeVoiceHotkey,
 } from "../api/voiceBridge";
+import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
 import { useLiveVoiceUiStore } from "../state/liveVoiceUiStore";
 import { useVoiceStore } from "../state/voiceStore";
 
@@ -89,6 +90,7 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
 
   useEffect(() => {
     void bootstrap(threadIdRef.current);
+    void useLiveVoiceCallStore.getState().refreshLiveStatus();
     const stopStream = subscribeStream();
     const stopNativeHotkey = subscribeNativeVoiceHotkey((action) => {
       const state = useVoiceStore.getState();
@@ -116,6 +118,7 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
     };
     const onPluginsUpdated = () => {
       void bootstrap(threadIdRef.current);
+      void useLiveVoiceCallStore.getState().refreshLiveStatus();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || nativeHotkeyRegisteredRef.current) return;

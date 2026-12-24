@@ -1,6 +1,7 @@
 //! Plugin catalog, Computer Use configuration/grants/history, and Streaming Voice endpoints.
 
 mod voice;
+mod voice_live;
 pub(super) use voice::voice_frames;
 
 use axum::Json;
@@ -53,8 +54,19 @@ pub fn routes() -> Router<AppState> {
         .route("/api/voice/stop", post(voice::voice_stop))
         .route("/api/voice/tts/stop", post(voice::voice_tts_stop))
         .route("/api/voice/live/status", get(voice::voice_live_status))
+        .route("/api/voice/live/stream", get(voice_live::voice_live_stream))
         .route("/api/voice/live/start", post(voice::voice_live_start))
         .route("/api/voice/live/stop", post(voice::voice_live_stop))
+        .route("/api/voice/live/mute", post(voice_live::voice_live_mute))
+        .route(
+            "/api/voice/live/interrupt",
+            post(voice_live::voice_live_interrupt),
+        )
+        .route(
+            "/api/voice/live/transcript",
+            post(voice_live::voice_live_transcript),
+        )
+        .route("/api/voice/live/audio", post(voice_live::voice_live_audio))
 }
 
 async fn overview(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {

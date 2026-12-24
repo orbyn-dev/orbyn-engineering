@@ -7,6 +7,7 @@ import type {
   VoiceEngineKind,
   VoiceInputMode,
 } from "../../../api/types";
+import { clientPlatform, isMacPlatform } from "../../../lib/platform";
 import { VoicePickerContent, useLiveVoiceCallStore, validateVoiceHotkey } from "../../voice";
 import { routeHref } from "../../../product/state/route";
 import { Button } from "../../../ui/controls";
@@ -57,23 +58,35 @@ const ENGINE_OPTIONS: readonly { value: VoiceEngineKind; label: string; descript
   },
 ];
 
-const LIVE_PROVIDER_OPTIONS: readonly { value: LiveTalkerProvider; label: string; description: string }[] = [
-  {
-    value: "openai_realtime",
-    label: "OpenAI Realtime",
-    description: "Low-latency full-duplex speech-to-speech via OpenAI Realtime API.",
-  },
-  {
-    value: "gemini_live",
-    label: "Gemini Live",
-    description: "Streaming bidirectional voice session via Gemini Live.",
-  },
-  {
-    value: "local_hybrid",
-    label: "Local Whisper + macOS Voice",
-    description: "100% local speech recognition paired with native macOS voice playback.",
-  },
-];
+function osVoiceCopy(platform = clientPlatform()): { localLabel: string; localDescription: string; ttsDescription: string } {
+  if (isMacPlatform(platform) || /\bdarwin\b/i.test(platform)) {
+    return {
+      localLabel: "Local Speech + Apple Speech",
+      localDescription: "100% local speech recognition paired with native Apple speech synthesis.",
+      ttsDescription: "Read completed assistant replies aloud via in-process Apple AVSpeechSynthesizer. Speaking immediately interrupts playback.",
+    };
+  }
+  if (/\bwin(?:32|64|dows|ce|nt)?\b/i.test(platform)) {
+    return {
+      localLabel: "Local Speech + Windows Speech",
+      localDescription: "100% local speech recognition paired with native Windows speech synthesis.",
+      ttsDescription: "Read completed assistant replies aloud via native Windows Speech (SAPI). Speaking immediately interrupts playback.",
+    };
+  }
+  return {
+    localLabel: "Local Speech + System Speech",
+    localDescription: "100% local speech recognition paired with native OS speech synthesis.",
+    ttsDescription: "Read completed assistant replies aloud via the operating system speech synthesizer. Speaking immediately interrupts playback.",
+  };
+}
+
+function buildLiveProviderOptions(copy: ReturnType<typeof osVoiceCopy>) {
+  return [
+    { value: "openai_realtime" as const, label: "OpenAI Realtime", description: "Low-latency full-duplex speech-to-speech via OpenAI Realtime API." },
+    { value: "gemini_live" as const, label: "Gemini Live", description: "Streaming bidirectional voice session via Gemini Live." },
+    { value: "local_hybrid" as const, label: copy.localLabel, description: copy.localDescription },
+  ];
+}
 
 export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescriptor | null }) {
   const voice = usePluginsStore((state) => state.overview?.voice ?? DEFAULT_VOICE);
@@ -89,6 +102,9 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   const saveVoiceConfig = usePluginsStore((state) => state.saveVoiceConfig);
   const loadVoiceStatus = usePluginsStore((state) => state.loadVoiceStatus);
   const liveKeyConfigured = useLiveVoiceCallStore((state) => state.keyConfigured);
+  const liveStatusLoaded = useLiveVoiceCallStore((state) => state.liveStatusLoaded);
+  const liveStatusError = useLiveVoiceCallStore((state) => state.liveStatusError);
+  const liveCallError = useLiveVoiceCallStore((state) => state.error);
   const refreshLiveStatus = useLiveVoiceCallStore((state) => state.refreshLiveStatus);
   const setLiveProvider = useLiveVoiceCallStore((state) => state.setProvider);
 
@@ -168,7 +184,36 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
 
   const controlsDisabled = saving || !overviewLoaded;
   const activeLiveProvider: LiveTalkerProvider = voice.live_provider ?? "local_hybrid";
-  const liveProviderReady = activeLiveProvider === "local_hybrid" || liveKeyConfigured;
+  const voiceCopy = osVoiceCopy();
+  const liveProviderOptions = buildLiveProviderOptions(voiceCopy);
+  const effectiveLiveError = liveCallError ?? liveStatusError;
+
+  const liveBadge: { tone: "done" | "waiting" | "failed" | "idle"; label: string } =
+    activeLiveProvider === "local_hybrid"
+      ? statusFailureMessage ? { tone: "failed", label: "Local · Check failed" }
+        : !voiceStatus ? { tone: "idle", label: "Local · Checking…" }
+          : effectiveLiveError ? { tone: "failed", label: "Local · Unavailable" }
+            : !voice.enabled ? { tone: "idle", label: "Local · Disabled" }
+              : voiceStatus.ready ? { tone: "done", label: "Local · Ready" }
+                : voiceStatus.error ? { tone: "failed", label: "Local · Unavailable" }
+                  : { tone: "failed", label: "Local · Setup needed" }
+      : liveStatusError && !liveStatusLoaded ? { tone: "failed", label: "Check failed" }
+        : !liveKeyConfigured ? { tone: "waiting", label: "API key needed" }
+          : effectiveLiveError ? { tone: "failed", label: "Unavailable" }
+            : !voice.enabled ? { tone: "idle", label: "Key configured · Disabled" }
+              : { tone: "done", label: "Key configured" };
+
+  const liveProviderDetail =
+    activeLiveProvider === "local_hybrid"
+      ? statusFailureMessage ??
+        (!voiceStatus ? "Checking local speech engine readiness…"
+          : effectiveLiveError ??
+            (!voice.enabled ? "Enable Streaming Voice above to use local full-duplex voice (no cloud API key required)."
+              : !voiceStatus.ready ? voiceStatus.error ?? "Local speech recognition is not ready yet — configure a speech engine above."
+                : "Runs locally with no cloud API key required."))
+      : liveKeyConfigured
+        ? "Provider API key is stored securely in your OS Keychain."
+        : "Add a provider API key in Settings to use cloud full-duplex voice.";
 
   return (
     <PluginDetailChrome
@@ -290,16 +335,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
       <section className="plugins-detail-card" aria-label="Full-duplex live voice and voice picker">
         <div className="plugins-card-head">
           <h2>Full-duplex live voice &amp; voice picker</h2>
-          <StatusPill
-            tone={liveProviderReady ? "done" : "waiting"}
-            label={
-              activeLiveProvider === "local_hybrid"
-                ? "Local · Ready"
-                : liveKeyConfigured
-                  ? "Key configured"
-                  : "API key needed"
-            }
-          />
+          <StatusPill tone={liveBadge.tone} label={liveBadge.label} />
         </div>
 
         <div className="plugins-form-row">
@@ -310,7 +346,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
               ariaLabel="Live provider"
               value={activeLiveProvider}
               disabled={controlsDisabled}
-              options={LIVE_PROVIDER_OPTIONS}
+              options={liveProviderOptions}
               onChange={(next) => {
                 const provider = next as LiveTalkerProvider;
                 setLiveProvider(provider);
@@ -323,13 +359,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
         </div>
 
         <div className="voice-provider-status-row">
-          <span>
-            {activeLiveProvider === "local_hybrid"
-              ? "Runs locally with no cloud API key required."
-              : liveKeyConfigured
-                ? "Provider API key is stored securely in your OS Keychain."
-                : "Add a provider API key in Settings to use cloud full-duplex voice."}
-          </span>
+          <span>{liveProviderDetail}</span>
           <a className="voice-provider-link" href={routeHref({ name: "settings", section: "providers" })}>
             Settings → Providers
           </a>
@@ -401,7 +431,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
             <ToggleSwitch
               className="pg-toggle-row"
               label="Spoken replies (OS TTS)"
-              description="Read completed assistant replies aloud via in-process macOS AVSpeechSynthesizer. Speaking immediately interrupts playback."
+              description={voiceCopy.ttsDescription}
               checked={voice.tts_replies}
               disabled={controlsDisabled}
               onChange={(checked) => updateField({ tts_replies: checked })}

@@ -319,9 +319,12 @@ async fn voice_live_status_start_and_stop_routes_enforce_enabled_and_local_hybri
     })
     .unwrap();
 
-    let started = voice_live_start(State(state.clone()), Bytes::new())
-        .await
-        .into_response();
+    let started = voice_live_start(
+        State(state.clone()),
+        Bytes::from_static(br#"{"external_audio":true}"#),
+    )
+    .await
+    .into_response();
     assert_eq!(started.status(), StatusCode::OK);
     let started_json: Value = serde_json::from_slice(
         &axum::body::to_bytes(started.into_body(), 4096)

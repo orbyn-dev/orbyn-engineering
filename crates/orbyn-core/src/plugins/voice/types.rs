@@ -27,6 +27,10 @@ pub struct LiveTalkerStartRequest {
     pub tts_rate: Option<f32>,
     #[serde(default)]
     pub enable_screen_frames: Option<bool>,
+    /// When `true`, skips daemon-side `open_default_live_input()` because an external host
+    /// (such as the signed desktop app on macOS) feeds audio/transcripts via HTTP endpoints.
+    #[serde(default)]
+    pub external_audio: bool,
 }
 
 /// JSON response returned by `GET /api/voice/live/status` and `POST /api/voice/live/start`.
@@ -44,6 +48,8 @@ pub struct LiveTalkerStatus {
     pub tools: Vec<String>,
     pub screen_frames_enabled: bool,
     pub key_configured: bool,
+    #[serde(default)]
+    pub muted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_announcement: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -56,6 +62,48 @@ pub struct LiveTalkerStopResponse {
     pub stopped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+}
+
+/// Request payload for `POST /api/voice/live/mute`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveTalkerMuteRequest {
+    pub muted: bool,
+}
+
+/// JSON response returned by `POST /api/voice/live/mute`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveTalkerMuteResponse {
+    pub ok: bool,
+    pub muted: bool,
+}
+
+/// JSON response returned by `POST /api/voice/live/interrupt`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveTalkerInterruptResponse {
+    pub ok: bool,
+}
+
+/// Request payload for `POST /api/voice/live/transcript`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveTalkerTranscriptRequest {
+    pub text: String,
+    #[serde(default)]
+    pub is_final: bool,
+}
+
+/// Request payload for `POST /api/voice/live/audio`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveTalkerAudioRequest {
+    pub pcm16_base64: String,
+    pub sample_rate_hz: u32,
+}
+
+/// JSON response returned by `POST /api/voice/live/transcript` and `POST /api/voice/live/audio`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveTalkerIngestResponse {
+    pub ok: bool,
+    pub accepted: bool,
+    pub muted: bool,
 }
 
 /// Concise proactive status announcement injected into an active Live Talker session.
