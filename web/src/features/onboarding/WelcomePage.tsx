@@ -7,6 +7,7 @@ import { navigate, routeHref } from "../../product/state/route";
 import { reopenWelcome } from "../../product/state/welcomeSteps";
 import { useUi } from "../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
+import { isOrbynHarnessEngine } from "../../product/engines/harnessModel";
 import { UnmanagedLabel } from "../../product/engines/UnmanagedLabel";
 import { ProviderLogo } from "../../product/ui/ProviderLogo";
 import { ErrorState } from "../../product/ui/states";
@@ -52,7 +53,13 @@ function AgentRowView({ row, chosen, canChoose, onUse }: { row: AgentRow; chosen
             </NativeButton>
           )
         ) : row.state === "signin" ? (
-          engine.sign_in_command ? <NativeButton size="sm" onClick={() => void copy()}>Sign in</NativeButton> : <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })}>Sign in</a>
+          isOrbynHarnessEngine(engine.id) ? (
+            <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "harness" })}>Set up API key</a>
+          ) : engine.sign_in_command ? (
+            <NativeButton size="sm" onClick={() => void copy()}>Sign in</NativeButton>
+          ) : (
+            <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })}>Sign in</a>
+          )
         ) : row.state === "update" ? (
           <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })}>
             {row.status === "Needs update" ? "Update" : "Review"}

@@ -313,6 +313,9 @@ button.composer-control:hover:not(:disabled) {
   gap: 6px;
   min-width: 0;
 }
+.model-profile-logo {
+  flex: none;
+}
 .model-option-tag {
   display: inline-flex;
   align-items: center;
@@ -371,6 +374,9 @@ button.composer-control:hover:not(:disabled) {
   gap: 10px;
   padding: 6px 9px;
   border-radius: var(--radius-md);
+}
+.model-harness-setup {
+  align-items: center;
 }
 .model-state-row .model-row-text small {
   overflow: visible;

@@ -1,4 +1,5 @@
 import type { EngineStatus, Project, Thread } from "../../api/types";
+import { isOrbynHarnessEngine } from "../../product/engines/harnessModel";
 
 export type AgentState = "ready" | "signin" | "update" | "missing";
 
@@ -22,6 +23,12 @@ export function isEngineVersionBlocked(engine: EngineStatus): boolean {
 
 export function agentRow(engine: EngineStatus): AgentRow {
   if (!engine.installed) return { engine, state: "missing", detail: "Not installed", status: "Not found" };
+  if (isOrbynHarnessEngine(engine.id)) {
+    if (engine.auth !== "logged_in" || engine.start_issue?.kind === "signed_out") {
+      return { engine, state: "signin", detail: "No API provider connected yet", status: "Not configured" };
+    }
+    return { engine, state: "ready", detail: "Built-in Rust agent · connected", status: "Ready" };
+  }
   if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out") {
     return { engine, state: "signin", detail: "Not signed in", status: "Needs sign-in" };
   }

@@ -13,6 +13,7 @@ import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { setIssuesApi } from "../issues/api";
 import { WelcomePage } from "./WelcomePage";
+import { WelcomeWizard } from "./WelcomeWizard";
 
 let mock: MockApi;
 /** The saved-default writes the page sent, as the service received them. */
@@ -316,4 +317,63 @@ it("distinguishes failed agent and project reads from a fresh workspace and retr
   }
   expect(refreshEngines).toHaveBeenCalledTimes(1);
   expect(refreshProjects).toHaveBeenCalledTimes(1);
+});
+
+it("requires strict has_credential === true for bearer harness profiles and re-fetches profiles on Check again", async () => {
+  const user = userEvent.setup();
+  let profiles = [
+    {
+      profile_id: "anthropic",
+      name: "Anthropic",
+      protocol: "anthropic_messages",
+      url_mode: "base_url",
+      endpoint_url: "https://api.anthropic.com",
+      normalized_route: "https://api.anthropic.com/v1/messages",
+      is_local_loopback: false,
+      explicit_local_trust: false,
+      auth_mode: "anthropic_api_key",
+      credential_ref: null,
+      credential_revoked: false,
+      model_id: "claude-sonnet-4-6",
+      allowed_models: ["claude-sonnet-4-6"],
+      extra_headers: {},
+      verification: "configured",
+      capabilities: { declared_tools: true, observed_tools: null, declared_streaming: true, observed_streaming: null, max_context_tokens: null, version: 1 },
+      endpoint_capabilities: { streaming: "unverified", tools: "unverified", model_listing: "unverified" },
+      tools_permitted: false,
+      revision: 1,
+    },
+  ];
+  const harness = engine({
+    id: "orbyn-harness",
+    name: "Orbyn Harness",
+    tier: "native",
+    auth: "logged_in",
+    version: "native",
+    capabilities: { managed: true } as EngineStatus["capabilities"],
+  });
+  const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith("/api/harness/profiles")) {
+      return Promise.resolve(new Response(JSON.stringify({ profiles }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    if (url.endsWith("/api/engines")) {
+      return Promise.resolve(new Response(JSON.stringify([harness]), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    return baseFetch(input, init);
+  });
+
+  load([harness]);
+  useUi.getState().setWelcomeStep(1);
+
+  render(<WelcomeWizard onClose={() => undefined} />);
+  expect(await screen.findByRole("link", { name: "Set up API key" })).toHaveAttribute("href", "#/settings/harness");
+
+  profiles = [{ ...profiles[0]!, has_credential: true } as (typeof profiles)[number]];
+  await user.click(screen.getByRole("button", { name: "Check again" }));
+  await waitFor(() => {
+    const row = screen.getByText("Orbyn Harness", { selector: "b" }).closest("li")!;
+    expect(within(row).getByText("Ready")).toBeVisible();
+  });
 });

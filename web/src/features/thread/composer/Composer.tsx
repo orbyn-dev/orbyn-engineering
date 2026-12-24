@@ -221,7 +221,7 @@ export function Composer({
   const compacting = useCompacting(thread);
   const ready = outbound !== "" && !sending && !uploading && !transcripts.reading && overBy === 0 && !serviceDown && !compacting && !pasteGuard.hasPending;
   const hostLine = useHostLine(thread.engine, engine?.name ?? thread.engine, engine?.instance_of);
-  const harness = useHarnessChatStatus(thread, engine);
+  const harness = useHarnessChatStatus(thread, engine, error);
   const harnessDisabled = harness?.status.disabled === true;
   const canSend = ready && !gate.noticeOpen && !gate.refused && !hostLine.sendBlocked && !harnessDisabled;
   const queue = useAsync(`queue:${thread.id}`, (signal) => api.queue(thread.id, signal));

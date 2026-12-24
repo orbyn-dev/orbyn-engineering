@@ -40,6 +40,7 @@ export const PROVIDER_MODELS: Record<string, readonly string[]> = {
   OpenCode: [],
   Antigravity: [],
   DeepSeek: [],
+  "Orbyn Harness": [],
 };
 
 export const CREW_PROVIDERS: readonly string[] = Object.keys(PROVIDER_MODELS);
@@ -171,6 +172,7 @@ export function normalizeProviderName(input: EngineProbeInput): string {
   if (key.includes("antigravity") || /\bagy\b/.test(key)) return "Antigravity";
   if (key.includes("gemini")) return "Gemini CLI";
   if (key.includes("deepseek") || key === "dsh") return "DeepSeek";
+  if (key === "orbyn-harness" || key.includes("orbyn harness") || key === "harness") return "Orbyn Harness";
   return typeof input === "string" ? input : input.name || input.id;
 }
 

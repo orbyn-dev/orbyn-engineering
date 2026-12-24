@@ -390,7 +390,7 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
     <div className="thread-error" role="alert">
       <CircleAlert size={14} aria-hidden />
       <span>{copy.text}</span>
-      {showProviderSettings ? <Button small tone="primary" onClick={() => navigate({ name: "settings", section: "providers" })}>Open provider settings</Button> : null}
+      {showProviderSettings ? <Button small tone="primary" onClick={() => navigate({ name: "settings", section: disabledHarness ? "harness" : "providers" })}>Open provider settings</Button> : null}
       {!isHistoricalRecord(thread) && !disabledHarness && prompt && resend ? <ResendButton threadId={thread.id} seq={failure.seq} label="Resend" /> : null}
       {!isHistoricalRecord(thread) && !disabledHarness && prompt && !resend && !refusal ? (
         <Button small tone="quiet" disabled={retrying} icon={<RotateCcw size={12} aria-hidden />} onClick={retry}>Retry</Button>
