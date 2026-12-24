@@ -28,8 +28,11 @@ export interface UpsertProfileSpec {
   url_mode: EndpointUrlMode;
   endpoint_url: string;
   auth_mode: AuthMode;
-  credential_ref: string | null;
+  credential_ref?: string | null;
+  /** Write-only API key stored atomically into OS Keychain under `harness:{profile_id}/API_KEY`. Never echoed back. */
+  api_key?: string;
   model_id: string;
+  allowed_models?: string[];
   explicit_local_trust: boolean;
   extra_headers?: Record<string, string>;
   max_context_tokens?: number | null;
@@ -47,6 +50,8 @@ export interface ManagedProviderProfile {
   auth_mode: AuthMode;
   credential_ref: string | null;
   credential_revoked: boolean;
+  /** Safe read-only boolean indicating whether a credential is stored in OS Keychain. Never exposes raw secrets. */
+  has_credential?: boolean;
   model_id: string;
   allowed_models: string[];
   extra_headers: Record<string, string>;
@@ -105,6 +110,31 @@ export interface SetEffectiveHarnessModelPayload extends HarnessScopeQuery {
   model_override?: string | null;
 }
 
+export interface DiscoverHarnessModelsPayload {
+  protocol: ProviderProtocol;
+  url_mode: EndpointUrlMode;
+  endpoint_url: string;
+  auth_mode: AuthMode;
+  /** Optional write-only API key used only for this free `GET /models` preview; never persisted. */
+  api_key?: string;
+  profile_id?: string;
+  credential_ref?: string | null;
+  explicit_local_trust: boolean;
+  extra_headers?: Record<string, string>;
+}
+
+export interface DiscoverHarnessModelsResult {
+  discovered_models: string[];
+  models_probe_url: string | null;
+  error: string | null;
+}
+
+export interface TestHarnessProfileOptions {
+  allow_metered_text_probe?: boolean;
+  allow_metered_tool_probe?: boolean;
+  cancel?: boolean;
+}
+
 const q = encodeURIComponent;
 
 function buildScopeQuery(scope: HarnessScopeQuery): string {
@@ -122,6 +152,9 @@ export const listHarnessProfiles = (signal?: AbortSignal) =>
 export const upsertHarnessProfile = (spec: UpsertProfileSpec) =>
   request<ManagedProviderProfile>("POST", "/api/harness/profiles", spec);
 
+export const setHarnessProfileSecret = (id: string, api_key: string) =>
+  request<ManagedProviderProfile>("PUT", `/api/harness/profiles/${q(id)}/secret`, { api_key });
+
 export const deleteHarnessProfile = (id: string) =>
   request<void>("DELETE", `/api/harness/profiles/${q(id)}`);
 
@@ -130,15 +163,22 @@ export const revokeHarnessProfile = (id: string) =>
 
 export const testHarnessProfile = (
   id: string,
-  options: { allow_metered_text_probe?: boolean; cancel?: boolean } = {},
+  options: TestHarnessProfileOptions = {},
   signal?: AbortSignal,
 ) =>
   request<ProfileConnectionTestResult>(
     "POST",
     `/api/harness/profiles/${q(id)}/test`,
-    { allow_metered_text_probe: Boolean(options.allow_metered_text_probe), ...(options.cancel ? { cancel: true } : {}) },
+    {
+      allow_metered_text_probe: Boolean(options.allow_metered_text_probe),
+      ...(options.allow_metered_tool_probe ? { allow_metered_tool_probe: true } : {}),
+      ...(options.cancel ? { cancel: true } : {}),
+    },
     signal,
   );
+
+export const discoverHarnessModels = (payload: DiscoverHarnessModelsPayload, signal?: AbortSignal) =>
+  request<DiscoverHarnessModelsResult>("POST", "/api/harness/discover-models", payload, signal);
 
 export const getEffectiveHarnessModel = (scope: HarnessScopeQuery = {}, signal?: AbortSignal) =>
   request<EffectiveHarnessModelResponse>("GET", `/api/harness/effective-model${buildScopeQuery(scope)}`, undefined, signal);
@@ -149,9 +189,11 @@ export const setEffectiveHarnessModel = (payload: SetEffectiveHarnessModelPayloa
 export const harnessEndpoints = {
   listHarnessProfiles,
   upsertHarnessProfile,
+  setHarnessProfileSecret,
   deleteHarnessProfile,
   revokeHarnessProfile,
   testHarnessProfile,
+  discoverHarnessModels,
   getEffectiveHarnessModel,
   setEffectiveHarnessModel,
 };
