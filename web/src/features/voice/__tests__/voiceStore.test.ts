@@ -3,7 +3,7 @@ import { api } from "../../../api/client";
 import * as hub from "../../../api/streamHub";
 import { DRAFT_KEY } from "../../../product/state/draftStore";
 import { useUi } from "../../../product/state/ui";
-import { readVoiceStatus, resolveTargetThreadId } from "../api/voiceBridge";
+import { readVoiceStatus, resolveTargetThreadId, startVoiceSession } from "../api/voiceBridge";
 import { botStateForVoicePhase, useVoiceStore } from "../state/voiceStore";
 
 describe("useVoiceStore", () => {
@@ -524,5 +524,28 @@ describe("useVoiceStore", () => {
     expect(await useVoiceStore.getState().startListening("t-gated")).toBe(false);
     expect(startSpy).not.toHaveBeenCalled();
     expect(useVoiceStore.getState().error).toBe("Open the desktop app to use Streaming Voice.");
+  });
+
+  it("forwards manual_stop through startVoiceSession on both HTTP and native Tauri bridges", async () => {
+    const httpStart = vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-http-manual",
+      listening: true,
+      engine: "builtin_sherpa",
+      ready: true,
+      error: null,
+    });
+    await startVoiceSession({ thread_id: "t-manual", manual_stop: true });
+    expect(httpStart).toHaveBeenCalledWith({ thread_id: "t-manual", manual_stop: true });
+
+    const invoke = vi.fn(async () => ({
+      session_id: "vs-native-manual",
+      listening: true,
+      engine: "os_native",
+    }));
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = { invoke };
+    await startVoiceSession({ thread_id: "t-manual", manual_stop: true });
+    expect(invoke).toHaveBeenCalledWith("voice_start", {
+      options: { thread_id: "t-manual", manual_stop: true },
+    });
   });
 });

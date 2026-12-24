@@ -1,3 +1,7 @@
+import { DEFAULT_VOICE_HOTKEY } from "../../../product/shell/shortcutDefaults.ts";
+
+export { DEFAULT_VOICE_HOTKEY };
+
 const MODIFIER_TOKENS = new Set([
   "option",
   "alt",
@@ -45,7 +49,7 @@ export function validateVoiceHotkey(hotkey: string): string | null {
   for (const raw of trimmed.split("+")) {
     const part = raw.trim();
     if (!part) {
-      return "Voice shortcut must use modifiers and one key, like Option+Space.";
+      return `Voice shortcut must use modifiers and one key, like ${DEFAULT_VOICE_HOTKEY}.`;
     }
     const lower = part.toLowerCase();
     if (MODIFIER_TOKENS.has(lower)) {
@@ -54,14 +58,14 @@ export function validateVoiceHotkey(hotkey: string): string | null {
     }
     if (isSupportedHotkeyKey(lower)) {
       if (hasKey) {
-        return "Voice shortcut must have exactly one key, like Option+Space.";
+        return `Voice shortcut must have exactly one key, like ${DEFAULT_VOICE_HOTKEY}.`;
       }
       hasKey = true;
       continue;
     }
     return `Voice shortcut key '${part}' is not supported. Use a letter, number, Space, Enter, Escape, or F1-F24.`;
   }
-  if (!hasKey) return "Voice shortcut must include a key, like Option+Space.";
+  if (!hasKey) return `Voice shortcut must include a key, like ${DEFAULT_VOICE_HOTKEY}.`;
   if (!hasModifier) {
     return "Voice shortcut must include a modifier such as Option, Command, or Control.";
   }

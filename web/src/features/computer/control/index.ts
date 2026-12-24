@@ -2,6 +2,7 @@ export { BotsComputerCard, type BotsComputerCardProps } from "./BotsComputerCard
 export { ComputerControlBar } from "./ComputerControlBar";
 export type { ComputerControlBarProps } from "./ComputerControlBar";
 export {
+  DOUBLE_ESC_WINDOW_MS,
   computerSafetyConfigure,
   isComputerSafetyHelperOwned,
   setComputerSafetyHelperOwned,

@@ -1,9 +1,13 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import { resetPluginsStore } from "../../plugins";
 import { ComputerControlBar } from "./ComputerControlBar";
-import { isComputerSafetyHelperOwned, setComputerSafetyHelperOwned } from "./computerSafety";
+import {
+  DOUBLE_ESC_WINDOW_MS,
+  isComputerSafetyHelperOwned,
+  setComputerSafetyHelperOwned,
+} from "./computerSafety";
 import { resetComputerControlStore, useComputerControlStore } from "./useComputerControl";
 
 function installMockTauri() {
@@ -38,6 +42,7 @@ describe("useComputerControl cold-launch helper safety bootstrap", () => {
     setComputerSafetyHelperOwned(false);
     resetPluginsStore();
     resetComputerControlStore();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   });
@@ -135,5 +140,42 @@ describe("useComputerControl cold-launch helper safety bootstrap", () => {
     });
     expect(tauri.invokeCalls.map((c) => c.command)).toContain("computer_safety_start");
     tauri.cleanup();
+  });
+
+  it("triggers double-Esc panic abort within the unified 1000ms window and ignores presses past 1000ms", async () => {
+    vi.useFakeTimers();
+    expect(DOUBLE_ESC_WINDOW_MS).toBe(1000);
+    const updateConfig = vi.spyOn(api, "updateComputerConfig").mockResolvedValue({
+      enabled: false,
+      mode: "off",
+      pointer_pause: true,
+      double_esc_abort: true,
+    });
+
+    useComputerControlStore.getState().syncConfig({
+      enabled: true,
+      mode: "controlled",
+      pointer_pause: true,
+      double_esc_abort: true,
+    });
+    render(<ComputerControlBar disableConfigSync disableTauriBridge />);
+
+    // 1050ms apart: outside 1000ms window -> must not abort.
+    fireEvent.keyDown(window, { key: "Escape" });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1050);
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(updateConfig).not.toHaveBeenCalled();
+
+    // 750ms later (within unified 1000ms window, previously missed by 600ms) -> triggers panic abort.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(750);
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Escape" });
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(updateConfig).toHaveBeenCalledTimes(1);
   });
 });

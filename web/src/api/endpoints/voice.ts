@@ -21,6 +21,7 @@ export interface VoiceStartRequest {
   locale?: string;
   thread_id?: string;
   continuous?: boolean;
+  manual_stop?: boolean;
   include_active_window?: boolean;
   active_app_id?: string;
   active_window_id?: string;

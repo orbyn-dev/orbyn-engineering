@@ -1,3 +1,5 @@
+import { DEFAULT_VOICE_HOTKEY } from "../../product/shell/shortcutLabels";
+
 export type LivePillMode = "ready" | "voice" | "approval";
 
 export type LivePillVoicePhase = "idle" | "listening" | "thinking" | "speaking" | "operating";
@@ -31,7 +33,7 @@ export interface LivePillSnapshot {
   decisionError: string | null;
 }
 
-export const DEFAULT_LIVE_PILL_SHORTCUT = "Option+Shift+Space";
+export const DEFAULT_LIVE_PILL_SHORTCUT = DEFAULT_VOICE_HOTKEY;
 
 export const INITIAL_LIVE_PILL_SNAPSHOT: LivePillSnapshot = {
   mode: "ready",

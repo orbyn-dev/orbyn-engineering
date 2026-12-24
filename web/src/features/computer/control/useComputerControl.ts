@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { api } from "../../../api/client";
 import type { ComputerMode, ComputerUseConfig } from "../../../api/types";
 import {
+  DOUBLE_ESC_WINDOW_MS,
   computerOverlayClear,
   computerSafetyConfigure,
   computerSafetyPanicStop,
@@ -543,7 +544,6 @@ export function useComputerControl(options: UseComputerControlOptions = {}): Com
 
   useEffect(() => {
     if (!doubleEscEnabled) return;
-    const DOUBLE_ESC_WINDOW_MS = 600;
     let lastEscapeAt = 0;
     let resetTimer: ReturnType<typeof setTimeout> | null = null;
 
