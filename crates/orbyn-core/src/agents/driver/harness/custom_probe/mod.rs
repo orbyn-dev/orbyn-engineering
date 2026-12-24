@@ -1,34 +1,41 @@
 //! Explicit connection probe for custom OpenAI and Anthropic endpoints.
 //!
 //! Zero silent network probes on app start; network I/O runs ONLY when
-//! [`probe_custom_endpoint`] is explicitly invoked. Default [`ProbePolicy`]
-//! runs non-generating checks only (`allow_metered_text_probe == false`).
-//! Metered text probes send ONLY a fixed synthetic `"ping"` payload with
-//! `max_tokens: 1` (never checkout or project content). Redirects are disabled
-//! (`redirect::Policy::none()`), loopback routes disable ambient proxies
-//! (`.no_proxy()`), credentials resolve via [`HarnessCredentialResolver`],
-//! error strings are scrubbed, and `/models` alone never claims `ToolsVerified`.
+//! [`probe_custom_endpoint`] or [`discover_models_for_endpoint`] is explicitly
+//! invoked. Default [`ProbePolicy`] runs non-generating checks only
+//! (`allow_metered_text_probe == false`). Metered text probes send ONLY a fixed
+//! synthetic `"ping"` payload with `max_tokens: 1` (never checkout or project
+//! content). Metered tool probes verify that the endpoint actually returns a
+//! valid protocol-appropriate tool call before marking `ToolsVerified`.
 
-use std::collections::BTreeMap;
+mod discover;
+mod http;
+
 use std::time::Duration;
 
-use futures_util::StreamExt;
 use orbyn_harness::{
     AdmittedProviderPlan, AuthMode, CapabilitySnapshot, CapabilitySupport,
-    CustomEndpointCapabilities, CustomEndpointError, CustomEndpointSpec, DEFAULT_ANTHROPIC_VERSION,
-    ProviderProtocol, VerificationState, resolve_custom_endpoint, validate_extra_headers,
+    CustomEndpointCapabilities, CustomEndpointError, CustomEndpointSpec, ProviderProtocol,
+    VerificationState, resolve_custom_endpoint, validate_extra_headers,
 };
-use reqwest::{Client, RequestBuilder, StatusCode, redirect};
+use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::agents::driver::harness::credentials::{HarnessCredentialResolver, RedactedSecret};
+pub use discover::{DiscoverModelsResult, discover_models_for_endpoint};
+use http::{
+    DEFAULT_PROBE_TIMEOUT, MAX_DISCOVER_MODELS_BODY_BYTES, MAX_PROBE_BODY_BYTES,
+    build_probe_client, extract_and_scrub_error, format_http_error, parse_discovered_models,
+    read_bounded_body, redirect_err, send_authed,
+};
+
+use crate::agents::driver::harness::credentials::HarnessCredentialResolver;
 use crate::agents::driver::harness::receipts::redact_and_bound_result;
 
-const DEFAULT_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_PROBE_BODY_BYTES: usize = 64 * 1024;
-const MAX_ERROR_MESSAGE_BYTES: usize = 512;
 const SYNTHETIC_PING_CONTENT: &str = "ping";
+const SYNTHETIC_TOOL_PROBE_CONTENT: &str = "Call the ping tool now.";
+const TEXT_ONLY_TOOL_PROBE_DIAGNOSTIC: &str =
+    "Endpoint answered with text only and did not invoke the test tool.";
 
 /// Explicit policy controlling whether a connection probe may spend metered tokens.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -81,6 +88,9 @@ pub struct ProbeOutcome {
     pub capabilities: CustomEndpointCapabilities,
     pub verification_state: VerificationState,
     pub manual_model_fallback: bool,
+    /// Optional non-fatal diagnostic note (for example when a tool probe got
+    /// HTTP 2xx text without invoking the test tool).
+    pub diagnostic: Option<String>,
 }
 
 impl ProbeOutcome {
@@ -98,7 +108,13 @@ struct ProbeState {
 }
 
 impl ProbeState {
-    fn finish(self, status: ProbeStatus, metered: bool, vs: VerificationState) -> ProbeOutcome {
+    fn finish(
+        self,
+        status: ProbeStatus,
+        metered: bool,
+        vs: VerificationState,
+        diagnostic: Option<String>,
+    ) -> ProbeOutcome {
         ProbeOutcome {
             status,
             final_request_url: self.final_request_url,
@@ -108,6 +124,7 @@ impl ProbeState {
             capabilities: self.capabilities,
             verification_state: vs,
             manual_model_fallback: self.manual_model_fallback,
+            diagnostic,
         }
     }
 
@@ -116,6 +133,7 @@ impl ProbeState {
             ProbeStatus::Failed(error),
             metered,
             VerificationState::Configured,
+            None,
         )
     }
 }
@@ -169,18 +187,9 @@ pub async fn probe_custom_endpoint_at_revision(
     }
 
     let timeout = policy.timeout.unwrap_or(DEFAULT_PROBE_TIMEOUT);
-    let mut builder = Client::builder()
-        .redirect(redirect::Policy::none())
-        .connect_timeout(timeout)
-        .timeout(timeout);
-    if preview.is_loopback {
-        builder = builder.no_proxy();
-    }
-    let client = match builder.build() {
+    let client = match build_probe_client(timeout, preview.is_loopback, secret.as_ref()) {
         Ok(c) => c,
-        Err(err) => {
-            return Ok(state.failed(false, scrub_error_text(&err.to_string(), secret.as_ref())));
-        }
+        Err(err) => return Ok(state.failed(false, err)),
     };
 
     let run_metered = policy.allow_metered_text_probe || policy.allow_metered_tool_probe;
@@ -197,7 +206,14 @@ pub async fn probe_custom_endpoint_at_revision(
             return Ok(state.failed(false, redirect_err(status)));
         }
         if status.is_success() {
-            let body = match read_bounded_body(resp, &cancel).await {
+            let body = match read_bounded_body(
+                resp,
+                MAX_DISCOVER_MODELS_BODY_BYTES,
+                &cancel,
+                secret.as_ref(),
+            )
+            .await
+            {
                 Ok(body) => body,
                 Err(err) => return Ok(state.failed(false, err)),
             };
@@ -230,6 +246,7 @@ pub async fn probe_custom_endpoint_at_revision(
                 ProbeStatus::Unsupported,
                 false,
                 VerificationState::Configured,
+                None,
             ));
         }
         if !(status.is_success() || status == StatusCode::METHOD_NOT_ALLOWED) {
@@ -239,7 +256,12 @@ pub async fn probe_custom_endpoint_at_revision(
     }
 
     if !run_metered {
-        return Ok(state.finish(ProbeStatus::Reachable, false, VerificationState::Reachable));
+        return Ok(state.finish(
+            ProbeStatus::Reachable,
+            false,
+            VerificationState::Reachable,
+            None,
+        ));
     }
 
     let payload = if policy.allow_metered_tool_probe {
@@ -268,6 +290,7 @@ pub async fn probe_custom_endpoint_at_revision(
             ProbeStatus::Unsupported,
             true,
             VerificationState::Configured,
+            None,
         ));
     }
     if !status.is_success() {
@@ -276,7 +299,7 @@ pub async fn probe_custom_endpoint_at_revision(
         return Ok(state.failed(true, msg));
     }
 
-    let body = match read_bounded_body(resp, &cancel).await {
+    let body = match read_bounded_body(resp, MAX_PROBE_BODY_BYTES, &cancel, secret.as_ref()).await {
         Ok(body) => body,
         Err(err) => {
             drop(secret);
@@ -300,34 +323,30 @@ pub async fn probe_custom_endpoint_at_revision(
     }
     drop(secret);
     if policy.allow_metered_tool_probe {
-        state.capabilities.tools = CapabilitySupport::Verified;
-        Ok(state.finish(
-            ProbeStatus::ToolsVerified,
-            true,
-            VerificationState::ToolsVerified,
-        ))
+        if response_contains_valid_tool_call(profile.protocol, &parsed) {
+            state.capabilities.tools = CapabilitySupport::Verified;
+            Ok(state.finish(
+                ProbeStatus::ToolsVerified,
+                true,
+                VerificationState::ToolsVerified,
+                None,
+            ))
+        } else {
+            state.capabilities.tools = CapabilitySupport::Unsupported;
+            Ok(state.finish(
+                ProbeStatus::TextVerified,
+                true,
+                VerificationState::TextVerified,
+                Some(TEXT_ONLY_TOOL_PROBE_DIAGNOSTIC.into()),
+            ))
+        }
     } else {
         Ok(state.finish(
             ProbeStatus::TextVerified,
             true,
             VerificationState::TextVerified,
+            None,
         ))
-    }
-}
-
-async fn format_http_error(
-    status: StatusCode,
-    resp: reqwest::Response,
-    cancel: &CancellationToken,
-    secret: Option<&RedactedSecret>,
-) -> String {
-    match read_bounded_body(resp, cancel).await {
-        Ok(body) => format!(
-            "HTTP {}: {}",
-            status.as_u16(),
-            extract_and_scrub_error(&body, secret)
-        ),
-        Err(err) => err,
     }
 }
 
@@ -349,134 +368,104 @@ fn build_synthetic_text_probe_payload(protocol: ProviderProtocol, model_id: &str
 }
 
 fn build_synthetic_tool_probe_payload(protocol: ProviderProtocol, model_id: &str) -> Value {
-    let mut payload = build_synthetic_text_probe_payload(protocol, model_id);
-    let tools = match protocol {
-        ProviderProtocol::OpenAiChatCompletions => json!([{
-            "type": "function",
-            "function": {
+    match protocol {
+        ProviderProtocol::OpenAiChatCompletions => json!({
+            "model": model_id,
+            "messages": [{ "role": "user", "content": SYNTHETIC_TOOL_PROBE_CONTENT }],
+            "max_tokens": 64,
+            "stream": false,
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "ping",
+                    "description": "Synthetic tool capability probe.",
+                    "parameters": { "type": "object", "properties": {} }
+                }
+            }],
+            "tool_choice": "required"
+        }),
+        ProviderProtocol::OpenAiResponses => json!({
+            "model": model_id,
+            "input": [{ "role": "user", "content": SYNTHETIC_TOOL_PROBE_CONTENT }],
+            "max_output_tokens": 64,
+            "stream": false,
+            "tools": [{
+                "type": "function",
                 "name": "ping",
                 "description": "Synthetic tool capability probe.",
                 "parameters": { "type": "object", "properties": {} }
-            }
-        }]),
-        ProviderProtocol::OpenAiResponses => json!([{
-            "type": "function",
-            "name": "ping",
-            "description": "Synthetic tool capability probe.",
-            "parameters": { "type": "object", "properties": {} }
-        }]),
-        ProviderProtocol::AnthropicMessages => json!([{
-            "name": "ping",
-            "description": "Synthetic tool capability probe.",
-            "input_schema": { "type": "object", "properties": {} }
-        }]),
-    };
-    if let Some(obj) = payload.as_object_mut() {
-        obj.insert("tools".to_owned(), tools);
-    }
-    payload
-}
-
-fn redirect_err(status: StatusCode) -> String {
-    format!("provider redirect rejected (HTTP {})", status.as_u16())
-}
-
-async fn send_authed(
-    mut req: RequestBuilder,
-    profile: &orbyn_harness::ProviderProfile,
-    secret: Option<&RedactedSecret>,
-    extra_headers: &BTreeMap<String, String>,
-    cancel: &CancellationToken,
-) -> Result<reqwest::Response, String> {
-    if profile.protocol == ProviderProtocol::AnthropicMessages {
-        req = req.header("anthropic-version", DEFAULT_ANTHROPIC_VERSION);
-    }
-    match (profile.auth_mode, secret) {
-        (AuthMode::NoneLocalTrusted, _) => {}
-        (AuthMode::BearerKey, Some(token)) => req = req.bearer_auth(token.expose()),
-        (AuthMode::AnthropicApiKey, Some(token)) => req = req.header("x-api-key", token.expose()),
-        (AuthMode::BearerKey | AuthMode::AnthropicApiKey, None) => {
-            return Err("credential is missing".into());
-        }
-    }
-    for (name, value) in extra_headers {
-        req = req.header(name.as_str(), value.as_str());
-    }
-    tokio::select! {
-        biased;
-        _ = cancel.cancelled() => Err("probe cancelled".into()),
-        res = req.send() => res.map_err(|err| scrub_error_text(&err.to_string(), secret)),
+            }],
+            "tool_choice": "required"
+        }),
+        ProviderProtocol::AnthropicMessages => json!({
+            "model": model_id,
+            "messages": [{ "role": "user", "content": SYNTHETIC_TOOL_PROBE_CONTENT }],
+            "max_tokens": 64,
+            "stream": false,
+            "tools": [{
+                "name": "ping",
+                "description": "Synthetic tool capability probe.",
+                "input_schema": { "type": "object", "properties": {} }
+            }],
+            "tool_choice": { "type": "tool", "name": "ping" }
+        }),
     }
 }
 
-async fn read_bounded_body(
-    response: reqwest::Response,
-    cancel: &CancellationToken,
-) -> Result<String, String> {
-    let (mut stream, mut buf) = (response.bytes_stream(), Vec::new());
-    while buf.len() < MAX_PROBE_BODY_BYTES {
-        let next = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err("probe cancelled".into()),
-            item = stream.next() => item,
-        };
-        let Some(Ok(chunk)) = next else { break };
-        let take = chunk
-            .len()
-            .min(MAX_PROBE_BODY_BYTES.saturating_sub(buf.len()));
-        buf.extend_from_slice(&chunk[..take]);
+fn response_contains_valid_tool_call(protocol: ProviderProtocol, parsed: &Value) -> bool {
+    let matches_ping = |name: &str| name.trim().eq_ignore_ascii_case("ping");
+    match protocol {
+        ProviderProtocol::OpenAiChatCompletions => parsed
+            .get("choices")
+            .and_then(Value::as_array)
+            .is_some_and(|choices| {
+                choices.iter().any(|choice| {
+                    choice
+                        .pointer("/message/tool_calls")
+                        .and_then(Value::as_array)
+                        .is_some_and(|calls| {
+                            calls.iter().any(|tc| {
+                                tc.is_object()
+                                    && tc
+                                        .get("type")
+                                        .and_then(Value::as_str)
+                                        .is_none_or(|t| t == "function")
+                                    && tc
+                                        .pointer("/function/name")
+                                        .and_then(Value::as_str)
+                                        .is_some_and(matches_ping)
+                            })
+                        })
+                })
+            }),
+        ProviderProtocol::OpenAiResponses => parsed
+            .get("output")
+            .and_then(Value::as_array)
+            .is_some_and(|output| {
+                output.iter().any(|item| {
+                    item.get("type").and_then(Value::as_str) == Some("function_call")
+                        && item
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(matches_ping)
+                })
+            }),
+        ProviderProtocol::AnthropicMessages => parsed
+            .get("content")
+            .and_then(Value::as_array)
+            .is_some_and(|content| {
+                content.iter().any(|block| {
+                    block.get("type").and_then(Value::as_str) == Some("tool_use")
+                        && block
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(matches_ping)
+                })
+            }),
     }
-    if cancel.is_cancelled() {
-        return Err("probe cancelled".into());
-    }
-    Ok(String::from_utf8_lossy(&buf).into_owned())
-}
-
-fn parse_discovered_models(body: &str) -> Vec<String> {
-    let Ok(val) = serde_json::from_str::<Value>(body) else {
-        return Vec::new();
-    };
-    val.get("data")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|item| item.get("id").and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|id| !id.is_empty() && !id.chars().any(char::is_control))
-        .map(str::to_owned)
-        .collect()
-}
-
-fn extract_and_scrub_error(body: &str, secret: Option<&RedactedSecret>) -> String {
-    let raw = serde_json::from_str::<Value>(body)
-        .ok()
-        .and_then(|v| {
-            v.pointer("/error/message")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| body.trim().to_owned());
-    if raw.is_empty() {
-        return "upstream request failed".into();
-    }
-    scrub_error_text(&raw, secret)
-}
-
-fn scrub_error_text(text: &str, secret: Option<&RedactedSecret>) -> String {
-    let cleaned = match secret.map(RedactedSecret::expose).filter(|s| !s.is_empty()) {
-        Some(raw) => text.replace(raw, "[REDACTED]"),
-        None => text.to_owned(),
-    };
-    let redacted = redact_and_bound_result(&cleaned);
-    if redacted.len() <= MAX_ERROR_MESSAGE_BYTES {
-        return redacted;
-    }
-    let mut end = MAX_ERROR_MESSAGE_BYTES;
-    while end > 0 && !redacted.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}...", &redacted[..end])
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tool_and_discover_tests;

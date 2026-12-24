@@ -27,8 +27,8 @@ pub use credentials::{
     is_harness_managed_credential_ref, validate_secret_value,
 };
 pub use custom_probe::{
-    ProbeOutcome, ProbePolicy, ProbeStatus, probe_custom_endpoint,
-    probe_custom_endpoint_at_revision,
+    DiscoverModelsResult, ProbeOutcome, ProbePolicy, ProbeStatus, discover_models_for_endpoint,
+    probe_custom_endpoint, probe_custom_endpoint_at_revision,
 };
 pub use edit_host::{
     ApprovalDecision, ApprovedEditHostPort, EditApprovalGate, EditError, EditGrantBinding,

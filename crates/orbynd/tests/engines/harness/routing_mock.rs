@@ -113,6 +113,67 @@ pub(super) fn is_probe_req(req: &RecordedReq) -> bool {
     req.method == "GET" || req.body["stream"] == json!(false)
 }
 
+pub(super) fn probe_reply(req: &RecordedReq) -> MockReply {
+    if req.method == "GET" {
+        return MockReply::Json(200, json!({ "data": [] }));
+    }
+    if req.body.get("tools").is_some() {
+        if req.path.ends_with("/responses") {
+            return MockReply::Json(
+                200,
+                json!({
+                    "id": "resp-probe",
+                    "status": "completed",
+                    "output": [{
+                        "type": "function_call",
+                        "id": "fc_probe",
+                        "call_id": "call_probe",
+                        "name": "ping",
+                        "arguments": "{}"
+                    }]
+                }),
+            );
+        }
+        if req.path.ends_with("/messages") {
+            return MockReply::Json(
+                200,
+                json!({
+                    "id": "msg-probe",
+                    "type": "message",
+                    "content": [{
+                        "type": "tool_use",
+                        "id": "toolu_probe",
+                        "name": "ping",
+                        "input": {}
+                    }]
+                }),
+            );
+        }
+        return MockReply::Json(
+            200,
+            json!({
+                "id": "cmpl-probe",
+                "choices": [{
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": null,
+                        "tool_calls": [{
+                            "id": "call_probe",
+                            "type": "function",
+                            "function": { "name": "ping", "arguments": "{}" }
+                        }]
+                    }
+                }]
+            }),
+        );
+    }
+    MockReply::Json(
+        200,
+        json!({ "id": "probe-ok", "choices": [{ "message": { "role": "assistant", "content": "pong" } }] }),
+    )
+}
+
 pub(super) fn openai_chunk(
     id: &str,
     delta: Value,
