@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
-import { Command as CommandIcon, Files, GitBranch, Search, SquareTerminal, X } from "lucide-react";
+import { Command as CommandIcon, Files, GitBranch, Search, SquareTerminal } from "lucide-react";
 import { canSendPersonKey } from "../../api/personKey";
 import type { ExplorerWorktree } from "../../generated/ExplorerWorktree";
 import { useLayoutWidth } from "../../lib/useLayout";
@@ -23,6 +23,10 @@ import {
 } from "./terminal/TerminalResizer";
 import { ExplorerTool, GitTool, SearchTool } from "./tools/CodeTools";
 import { FilePicker, type Command } from "./tools/FilePicker";
+import { ConflictResolverPane } from "./tools/sourceControl/ConflictResolverPane";
+import { DiffViewerPane } from "./tools/sourceControl/DiffViewerPane";
+import { resolveCheckoutThreadId } from "./tools/sourceControl/sourceControlApi";
+import { useWorkbenchDiffSync } from "./tools/sourceControl/useWorkbenchDiffSync";
 import { useExplorerOpen } from "./tools/useExplorerOpen";
 import { useFileHandoff } from "./tools/useFileHandoff";
 import { BinaryPreview } from "./workbench/BinaryPreview";
@@ -185,11 +189,13 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     return editors.current.get(current.file.path) ?? (focused === current.file.path ? editor.current : null);
   };
   const terminalVisible = !browserReadOnly && terminal;
-  const toolVisible = !!tool && (git || tool !== "Source Control") && (!narrow || !terminalVisible);
+  const toolVisible = !!tool && (!narrow || !terminalVisible);
   const blocked = narrow && (toolVisible || terminalVisible);
   const closeDoc = docs.find((doc) => doc.file.path === closing);
   const split = docs.find((doc) => doc !== primary);
   const reveal = () => { if (narrow) set({ tool: null, terminal: false }); };
+  const diffSync = useWorkbenchDiffSync(session, diff, reveal, narrow);
+  const scmThreadId = resolveCheckoutThreadId(row, files.target);
 
   function pickTool(next: Tool) {
     set({ tool: next, ...(narrow ? { terminal: false } : {}) });
@@ -264,7 +270,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     { label: "Quick open", run: () => setPicker("file") },
     { label: "Show Explorer", run: () => focusSidebar("Explorer") },
     { label: "Find in files", run: () => focusSidebar("Search") },
-    ...(git ? [{ label: "Show Source Control", run: () => pickTool("Source Control") }] : []),
+    { label: "Show Source Control", run: () => pickTool("Source Control") },
     ...(!browserReadOnly ? [{ label: "Toggle terminal", run: toggleTerminal }] : []),
     ...(!narrow && split ? [{ label: "Toggle split editor", run: toggleSplit }] : []),
     ...(closedTabs.length > 0 ? [{ label: "Reopen closed tab", run: () => void session.reopenClosed() }] : []),
@@ -327,7 +333,6 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     if (narrow && currentConflicted) set({ tool: null, terminal: false });
   }, [narrow, currentConflicted, set]);
 
-  const patchStyle = (line: string) => (line.startsWith("+") ? "code-plus" : line.startsWith("-") ? "code-minus" : undefined);
   const dirtyCount = row.dirty && row.dirty.changed + row.dirty.untracked + row.dirty.conflicted;
   const sidebarWidth = clampSidebarWidth(width);
 
@@ -354,7 +359,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   return (
     <div className="code-grid" data-narrow={narrow || undefined}>
       <nav className="code-rail" aria-label="Code tools">
-        {tools.map(([name, Glyph]) => (git || name !== "Source Control") && (
+        {tools.map(([name, Glyph]) => (
           <IconButton
             key={name}
             label={name}
@@ -370,14 +375,11 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
         <>
           <aside ref={toolsRef} aria-label={tool} className="code-tools" style={{ width: sidebarWidth }}>
             <ToolPanel
-              openFile={openFile}
-              files={files}
-              session={session}
-              locked={locked}
-              reveal={reveal}
-              refreshCheckout={refreshCheckout}
-              cwd={row.path}
-              searchFocusTick={searchFocusTick}
+              openFile={openFile} files={files} session={session} locked={locked} reveal={reveal}
+              refreshCheckout={refreshCheckout} cwd={row.path} searchFocusTick={searchFocusTick}
+              row={row} git={git} agentLocked={agentLocked} browserReadOnly={browserReadOnly}
+              diffScope={diffSync.diffScope} sharedBusy={diffSync.mutating} runExclusive={diffSync.runExclusive}
+              onOpenDiff={diffSync.openDiff} onDiffListsLoaded={diffSync.syncFromLists}
             />
           </aside>
           {!narrow && (
@@ -430,15 +432,23 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
           onCompare={() => setComparing(true)}
         />
         {diff ? (
-          <div className="code-column">
-            <div className="code-crumb">
-              {diff.path} · +{diff.additions} −{diff.deletions}
-              <div className="code-space" />
-              {diff.status !== "deleted" && <Button small tone="quiet" onClick={() => void session.open(diff.path, true)}>Open file</Button>}
-              <IconButton label="Close diff" onClick={() => set({ diff: null })}><X size={14} /></IconButton>
-            </div>
-            <pre className="code-patch">{diff.patch.split("\n").map((line, i) => <span key={i} className={patchStyle(line)}>{line + "\n"}</span>)}</pre>
-          </div>
+          <DiffViewerPane
+            session={session}
+            diff={diff}
+            diffScope={diffSync.diffScope}
+            otherScopeAvailable={diffSync.otherScopeAvailable}
+            threadId={scmThreadId}
+            locked={locked}
+            browserReadOnly={browserReadOnly}
+            sharedBusy={diffSync.mutating}
+            runExclusive={diffSync.runExclusive}
+            cleanNotice={diffSync.cleanNotice}
+            onSelectScope={diffSync.selectScope}
+            onAfterMutation={diffSync.afterDiffMutation}
+            onJumpToLine={diffSync.jumpToLine}
+            onOpenFile={(path) => { void session.open(path, true); }}
+            onClose={() => set({ diff: null })}
+          />
         ) : primary ? (
           <div className="code-split" ref={splitRef} data-split={secondary ? "true" : undefined}>
             <Suspense fallback={<p role="status">Loading editor…</p>}>
@@ -563,7 +573,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
       <WorkbenchDialogs
         session={session}
         closeDoc={closeDoc}
-        comparing={comparing}
+        comparing={false}
         conflict={conflict}
         current={current}
         locked={locked}
@@ -571,6 +581,16 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
         onSaveBeforeClose={saveBeforeClose}
         onDismissCompare={() => setComparing(false)}
       />
+      {comparing && conflict && current && (
+        <ConflictResolverPane
+          session={session}
+          current={current}
+          conflict={conflict}
+          locked={locked}
+          browserReadOnly={browserReadOnly}
+          onClose={() => setComparing(false)}
+        />
+      )}
     </div>
   );
 }
