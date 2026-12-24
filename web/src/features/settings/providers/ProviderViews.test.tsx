@@ -94,7 +94,7 @@ it("install-registry: lists binary, npx, and uvx registry agents, installs only 
   const vibeMark = vibe.querySelector<HTMLElement>(".set-mark")!;
   expect(vibeMark).toHaveAttribute("title", "Mistral Vibe");
   const vibeLogo = vibeMark.querySelector<SVGElement>("svg.provider-logo")!;
-  expect(vibeLogo).toHaveAttribute("data-provider", "custom");
+  expect(vibeLogo).toHaveAttribute("data-provider", "mistral-vibe");
   expect(vibeLogo).toHaveAttribute("aria-hidden", "true");
   expect(vibeLogo).toHaveAttribute("width", "16");
   expect(within(vibe).getByText("Runs with uvx · downloads when you start it")).toBeVisible();

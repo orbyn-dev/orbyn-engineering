@@ -601,7 +601,7 @@ it("usage-providers, usage-providers-unsupported: collapses Not reported provide
   await openLimits();
   expect(screen.queryByText(/Orbyn reads a limit through the engine\u2019s own CLI/)).toBeNull();
   const disclosure = await expandOtherProviders(4);
-  for (const [name, brand] of [["OpenCode Go", "opencode"], ["Antigravity", "antigravity"], ["Cursor", "cursor"], ["Grok", "custom"]] as const) {
+  for (const [name, brand] of [["OpenCode Go", "opencode"], ["Antigravity", "antigravity"], ["Cursor", "cursor"], ["Grok", "grok"]] as const) {
     const rowOf = within(disclosure).getByText(name).closest(".limit-prow") as HTMLElement;
     expect(within(rowOf).getByText("No supported route yet")).toBeVisible(); expect(within(rowOf).getByText("Not reported")).toBeVisible();
     expect(rowOf.querySelector(`.provider-logo[data-provider="${brand}"]`)).not.toBeNull();
