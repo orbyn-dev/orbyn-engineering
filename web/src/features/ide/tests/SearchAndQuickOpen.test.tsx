@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileContent } from "../../../api/types";
@@ -98,6 +99,28 @@ describe("Search craft: focus/select, toggles, globs, grouping, exact jump, and 
     const matchBtn = await screen.findByTitle("src/app.ts:2:7");
     fireEvent.click(matchBtn);
     const textbox = await screen.findByRole("textbox", { name: "src/app.ts" });
+    await waitFor(() => expect(textbox).toHaveFocus());
+    expect(screen.getByRole("button", { name: "Ln 2, Col 7" })).toBeVisible();
+  });
+
+  it("keeps editor focus and exact line/column jump when opening a SearchPanel match under React StrictMode", async () => {
+    const session = sessionFor({ projectId: `srch-strict-${++seq}`, worktreeId: "wt-main", revision: "rev" });
+    mocks.read.mockResolvedValue(makeFile("src/strict.ts", "const first = 1;\nconst target = 42;\n"));
+    mocks.search.mockResolvedValue({
+      hits: [{ path: "src/strict.ts", line: 2, text: "const target = 42;" }],
+      truncated: false,
+    });
+    session.store.setState({ tool: "Search", query: "target" });
+
+    render(
+      <StrictMode>
+        <Workbench session={session} row={worktree} git={false} refreshed={0} refreshCheckout={vi.fn()} />
+      </StrictMode>,
+    );
+
+    const matchBtn = await screen.findByTitle("src/strict.ts:2:7");
+    fireEvent.click(matchBtn);
+    const textbox = await screen.findByRole("textbox", { name: "src/strict.ts" });
     await waitFor(() => expect(textbox).toHaveFocus());
     expect(screen.getByRole("button", { name: "Ln 2, Col 7" })).toBeVisible();
   });

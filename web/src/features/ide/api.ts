@@ -37,10 +37,12 @@ export interface CodeRoot {
 const encode = encodeURIComponent;
 const rootsPath = (id: string) => `/projects/${encode(id)}/worktrees`;
 
-export function codeRoots(projectId: string, repoId?: string, signal?: AbortSignal) {
-  const query = new URLSearchParams({ refresh: "1" });
+export function codeRoots(projectId: string, repoId?: string, signal?: AbortSignal, refresh = false) {
+  const query = new URLSearchParams();
+  if (refresh) query.set("refresh", "1");
   if (repoId) query.set("repo_id", repoId);
-  return request<ExplorerWorktrees>("GET", `/api${rootsPath(projectId)}?${query}`, undefined, signal);
+  const qs = query.toString();
+  return request<ExplorerWorktrees>("GET", `/api${rootsPath(projectId)}${qs ? `?${qs}` : ""}`, undefined, signal);
 }
 
 /** Capture the checkout once. An outstanding save or terminal must never follow a project switch. */

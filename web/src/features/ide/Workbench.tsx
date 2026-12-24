@@ -13,13 +13,8 @@ import { languageLabelForPath } from "./editor/extraGrammars";
 import { mergeFileDiffMarks, type GitChangeKind } from "./editor/gitGutter";
 import { dirty, hasConflict, type CodeSession, type Document, type Point, type Tool } from "./session/codeSession";
 import {
-  clampTerminalHeight,
-  maxTerminalHeight,
-  readStoredTerminalHeight,
-  TERMINAL_DEFAULT_HEIGHT,
-  TERMINAL_MIN_HEIGHT,
-  TerminalResizer,
-  writeStoredTerminalHeight,
+  clampTerminalHeight, maxTerminalHeight, readStoredTerminalHeight, TERMINAL_DEFAULT_HEIGHT,
+  TERMINAL_MIN_HEIGHT, TerminalResizer, writeStoredTerminalHeight,
 } from "./terminal/TerminalResizer";
 import { ExplorerTool, GitTool, SearchTool } from "./tools/CodeTools";
 import { FilePicker, type Command } from "./tools/FilePicker";
@@ -34,15 +29,8 @@ import { BreadcrumbBar } from "./workbench/BreadcrumbBar";
 import { TabStrip } from "./workbench/TabStrip";
 import { WorkbenchBanners, WorkbenchDialogs } from "./workbench/WorkbenchDialogs";
 import {
-  clampSidebarWidth,
-  clampSplitRatio,
-  readStoredSidebarWidth,
-  readStoredSplitRatio,
-  revealInFinder,
-  SIDEBAR_DEFAULT_WIDTH,
-  SPLIT_DEFAULT_RATIO,
-  writeStoredSidebarWidth,
-  writeStoredSplitRatio,
+  clampSidebarWidth, clampSplitRatio, readStoredSidebarWidth, readStoredSplitRatio, revealInFinder,
+  SIDEBAR_DEFAULT_WIDTH, SPLIT_DEFAULT_RATIO, writeStoredSidebarWidth, writeStoredSplitRatio,
 } from "./workbench/tabUtils";
 import { useWorkbenchMenuCommands } from "./workbench/useWorkbenchMenuCommands";
 import { useWorkbenchShortcuts } from "./workbench/useWorkbenchShortcuts";
@@ -119,6 +107,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   const locked = row.read_only || agentLocked || browserReadOnly;
 
   const hasOpenDocs = docs.length > 0;
+  const gitSignal = `${row.head}:${row.branch ?? ""}:${row.dirty?.changed ?? 0}:${row.dirty?.untracked ?? 0}:${row.dirty?.conflicted ?? 0}`;
   useEffect(() => {
     if (!git || !hasOpenDocs || typeof session.api.diff !== "function") {
       setGitMarks(new Map());
@@ -134,17 +123,23 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
       }
     }).catch(() => undefined);
     return () => abort.abort();
-  }, [session, git, hasOpenDocs, version, refreshed]);
+  }, [session, git, hasOpenDocs, version, refreshed, gitSignal]);
 
+  const recheckRef = useRef({ session, refreshed, locked });
   useEffect(() => {
-    if (locked) return;
+    if (locked) {
+      recheckRef.current = { session, refreshed, locked };
+      return;
+    }
+    const prev = recheckRef.current;
+    const recheckAll = prev.refreshed !== refreshed || (prev.session === session && prev.locked);
     const controller = new AbortController();
     const { signal } = controller;
     async function recheck() {
       await session.restore();
       for (const { file, saving, conflictKind } of session.store.getState().docs) {
         if (signal.aborted) return;
-        if (saving || conflictKind === "deleted_on_disk" || !file.revision || file.binary || file.truncated || (!refreshed && !file.read_only)) continue;
+        if (saving || conflictKind === "deleted_on_disk" || !file.revision || file.binary || file.truncated || (!recheckAll && !file.read_only)) continue;
         const fresh = await session.api.read(file.path, signal).catch(() => null);
         if (signal.aborted) return;
         const doc = session.find(file.path);
@@ -158,6 +153,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
         }
         if (!fresh) session.store.setState({ error: "Some files could not be checked and are read-only. Refresh to retry." });
       }
+      if (!signal.aborted) recheckRef.current = { session, refreshed, locked };
     }
     void recheck();
     return () => controller.abort();

@@ -17,13 +17,8 @@ import { BranchPopover } from "./BranchPopover";
 import { ChangeSection } from "./ChangeSection";
 import { CommitComposer, DiscardConfirmDialog, NonGitEmptyState, ScmHeading } from "./SourceControlPanels";
 import {
-  bumpSessionVersion,
-  checkoutChanges,
-  discardWorktreeFile,
-  gitActionFailure,
-  resolveCheckoutThreadId,
-  sourceControlApi,
-  type DiffScope,
+  bumpSessionVersion, checkoutChanges, discardWorktreeFile, gitActionFailure,
+  resolveCheckoutThreadId, sourceControlApi, type DiffScope,
 } from "./sourceControlApi";
 import "./sourceControl.css";
 
@@ -43,11 +38,7 @@ export interface SourceControlToolProps {
   sharedBusy?: boolean;
   runExclusive?<T>(task: () => Promise<T>): Promise<T | undefined>;
   onOpenDiff?(file: FileDiff, scope: DiffScope): void;
-  onDiffListsLoaded?(
-    staged: FileDiff[],
-    worktree: FileDiff[],
-    hint?: { path: string; preferredScope: DiffScope },
-  ): void;
+  onDiffListsLoaded?(staged: FileDiff[], worktree: FileDiff[], hint?: { path: string; preferredScope: DiffScope }): void;
 }
 
 type SyncOp = "fetch" | "pull" | "push" | "commit" | "init" | null;
@@ -97,6 +88,8 @@ export function SourceControlTool({
   const pendingHintRef = useRef<{ path: string; preferredScope: DiffScope } | undefined>(undefined);
   const syncCallbackRef = useRef(onDiffListsLoaded);
   syncCallbackRef.current = onDiffListsLoaded;
+  const inFlightRef = useRef<AbortController | null>(null);
+  const queuedReloadRef = useRef(false);
 
   useEffect(() => {
     setVcsStatus(null);
@@ -105,6 +98,44 @@ export function SourceControlTool({
     setActionError("");
   }, [session, row?.id, session.root.repoId]);
 
+  const runDiffLoad = useCallback(() => {
+    if (!git) return;
+    if (inFlightRef.current) {
+      queuedReloadRef.current = true;
+      return;
+    }
+    const abort = new AbortController();
+    inFlightRef.current = abort;
+    queuedReloadRef.current = false;
+    const loadHint = pendingHintRef.current;
+    setLoadError("");
+    void Promise.all([session.api.diff("staged", abort.signal), session.api.diff("worktree", abort.signal)])
+      .then(([rawStaged, rawWorktree]) => {
+        if (abort.signal.aborted) return;
+        const staged = checkoutChanges(rawStaged);
+        const worktree = checkoutChanges(rawWorktree);
+        setChanges([staged, worktree]);
+        if (loadHint && pendingHintRef.current === loadHint) pendingHintRef.current = undefined;
+        syncCallbackRef.current?.(staged, worktree, loadHint);
+      })
+      .catch((failure) => {
+        if (abort.signal.aborted) return;
+        if (!queuedReloadRef.current) {
+          if (loadHint && pendingHintRef.current === loadHint) pendingHintRef.current = undefined;
+          setChanges(null);
+          setLoadError("Couldn’t read changes. " + errorText(failure));
+        }
+      })
+      .finally(() => {
+        if (inFlightRef.current !== abort) return;
+        inFlightRef.current = null;
+        if (!abort.signal.aborted && queuedReloadRef.current) {
+          queuedReloadRef.current = false;
+          runDiffLoad();
+        }
+      });
+  }, [git, session]);
+
   // Live FS/VCS refresh matching ExplorerTool; never wipes an active actionError.
   useRefreshOn(
     git ? (what) => what === `explorer:${session.root.projectId}` || what === "explorer" || what === AWAKE : undefined,
@@ -112,35 +143,16 @@ export function SourceControlTool({
   );
 
   useEffect(() => {
-    if (!git) {
-      setChanges(null);
-      setLoadError("");
-      return;
-    }
-    const abort = new AbortController();
-    setLoadError("");
-    void Promise.all([
-      session.api.diff("staged", abort.signal),
-      session.api.diff("worktree", abort.signal),
-    ])
-      .then(([rawStaged, rawWorktree]) => {
-        if (abort.signal.aborted) return;
-        const staged = checkoutChanges(rawStaged);
-        const worktree = checkoutChanges(rawWorktree);
-        setChanges([staged, worktree]);
-        const hint = pendingHintRef.current;
-        pendingHintRef.current = undefined;
-        syncCallbackRef.current?.(staged, worktree, hint);
-      })
-      .catch((failure) => {
-        if (!abort.signal.aborted) {
-          pendingHintRef.current = undefined;
-          setChanges(null);
-          setLoadError("Couldn’t read changes. " + errorText(failure));
-        }
-      });
-    return () => abort.abort();
-  }, [git, session, version, reloadTick]);
+    if (!git) { setChanges(null); setLoadError(""); }
+    return () => {
+      inFlightRef.current?.abort();
+      inFlightRef.current = null;
+      queuedReloadRef.current = false;
+      pendingHintRef.current = undefined;
+    };
+  }, [git, session]);
+
+  useEffect(() => { runDiffLoad(); }, [runDiffLoad, version, reloadTick]);
 
   const stagedFiles = changes?.[0] ?? EMPTY_FILES;
   const worktreeFiles = changes?.[1] ?? EMPTY_FILES;
