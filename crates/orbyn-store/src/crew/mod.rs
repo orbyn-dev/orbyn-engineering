@@ -19,6 +19,8 @@ mod crew_bus;
 #[cfg(test)]
 #[path = "core/crew_bus_tests.rs"]
 mod crew_bus_tests;
+#[path = "core/crew_chief_comms.rs"]
+mod crew_chief_comms;
 #[path = "core/crew_dispatch_intents.rs"]
 mod crew_dispatch_intents;
 #[path = "core/crew_flow.rs"]

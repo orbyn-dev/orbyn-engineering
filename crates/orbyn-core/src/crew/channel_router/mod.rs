@@ -230,22 +230,8 @@ impl ThreadChannelService {
     pub fn thread_bots(&self, thread_id: &str) -> ThreadBotsResponse {
         let threads = self.threads.lock().expect("channel_router mutex poisoned");
         match threads.get(thread_id) {
-            Some(rec) => ThreadBotsResponse {
-                goal: None,
-                policy: None,
-                goal_status: None,
-                thread_id: thread_id.to_owned(),
-                state: rec.state,
-                bots: rec.sorted_bots(),
-            },
-            None => ThreadBotsResponse {
-                goal: None,
-                policy: None,
-                goal_status: None,
-                thread_id: thread_id.to_owned(),
-                state: ThreadChannelState::Idle,
-                bots: Vec::new(),
-            },
+            Some(rec) => thread_bots_response(thread_id, rec.state, rec.sorted_bots()),
+            None => thread_bots_response(thread_id, ThreadChannelState::Idle, Vec::new()),
         }
     }
 
@@ -267,22 +253,8 @@ impl ThreadChannelService {
             .unwrap_or(0);
         if persisted.is_empty() {
             let response = match threads.get(thread_id) {
-                Some(rec) => ThreadBotsResponse {
-                    goal: None,
-                    policy: None,
-                    goal_status: None,
-                    thread_id: thread_id.to_owned(),
-                    state: rec.state,
-                    bots: rec.sorted_bots(),
-                },
-                None => ThreadBotsResponse {
-                    goal: None,
-                    policy: None,
-                    goal_status: None,
-                    thread_id: thread_id.to_owned(),
-                    state: ThreadChannelState::Idle,
-                    bots: Vec::new(),
-                },
+                Some(rec) => thread_bots_response(thread_id, rec.state, rec.sorted_bots()),
+                None => thread_bots_response(thread_id, ThreadChannelState::Idle, Vec::new()),
             };
             let seq = threads.get(thread_id).map_or(0, |r| r.seq).max(retired);
             return (response, seq);
@@ -314,14 +286,7 @@ impl ThreadChannelService {
         }
         let seq = rec.seq.max(retired);
         (
-            ThreadBotsResponse {
-                goal: None,
-                policy: None,
-                goal_status: None,
-                thread_id: thread_id.to_owned(),
-                state: rec.state,
-                bots: rec.sorted_bots(),
-            },
+            thread_bots_response(thread_id, rec.state, rec.sorted_bots()),
             seq,
         )
     }
@@ -596,5 +561,23 @@ impl ThreadChannelService {
             threads.remove(thread_id);
         }
         retired
+    }
+}
+
+fn thread_bots_response(
+    thread_id: &str,
+    state: ThreadChannelState,
+    bots: Vec<DelegatedBotSummary>,
+) -> ThreadBotsResponse {
+    ThreadBotsResponse {
+        goal: None,
+        policy: None,
+        goal_status: None,
+        chief_comms_mode: None,
+        effective_chief_comms_mode: None,
+        chief_comms_downgrade_reason: None,
+        thread_id: thread_id.to_owned(),
+        state,
+        bots,
     }
 }

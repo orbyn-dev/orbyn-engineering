@@ -61,6 +61,10 @@ pub struct Thread {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub profile_application: Option<ProfileApplication>,
+    /// True when the latest run ended as a silent Chief handoff with active delegated work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_run_silent_handoff: Option<bool>,
 }
 }
 

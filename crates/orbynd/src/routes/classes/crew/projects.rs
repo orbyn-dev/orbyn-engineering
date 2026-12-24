@@ -287,4 +287,9 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "/api/crew/threads/{id}/stop-all",
         "Crew write behind local_only: the person stops all delegated Crew bots and clears queued bot tasks on a thread",
     ),
+    (
+        "PUT",
+        "/api/crew/threads/{id}/comms-mode",
+        "Crew write behind local_only: the person sets or clears a thread's Chief communication mode override",
+    ),
 ];

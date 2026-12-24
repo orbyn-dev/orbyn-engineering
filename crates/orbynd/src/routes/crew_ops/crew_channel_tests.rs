@@ -418,6 +418,11 @@ async fn remote_caller_is_refused_on_all_crew_channel_writes() {
             "/api/crew/threads/th-remote/stop-all".to_owned(),
             None,
         ),
+        (
+            "PUT",
+            "/api/crew/threads/th-remote/comms-mode".to_owned(),
+            Some(json!({ "mode": "tool_only" })),
+        ),
     ] {
         let (status, resp) = served.call(method, &path, body, true).await;
         assert_eq!(status, 403, "{method} {path} must be local_only");
@@ -482,6 +487,7 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         roster: vec![builder.clone(), reviewer.clone()],
         max_parallel_bots: 4,

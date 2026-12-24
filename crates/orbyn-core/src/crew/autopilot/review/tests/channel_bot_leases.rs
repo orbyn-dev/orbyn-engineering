@@ -61,6 +61,7 @@ async fn channel_bot_autopilot_approves_in_lease_writes_and_checks_and_denies_ou
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         max_parallel_bots: 2,
         turn_budget: 20,

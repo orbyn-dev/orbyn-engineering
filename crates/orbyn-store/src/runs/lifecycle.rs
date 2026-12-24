@@ -1,6 +1,6 @@
 //! Run admission, state transitions, event appending, and active-run queries.
 
-use orbyn_contracts::{AgUiEvent, Run, RunState, ThreadEvent};
+use orbyn_contracts::{AgUiEvent, ChiefCommsMode, Run, RunState, ThreadEvent};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::json;
 
@@ -138,6 +138,105 @@ impl Store {
         })
     }
 
+    /// Atomically verifies the run is active and owned by this process, writes one audit row
+    /// before the effect (rule 6), and appends every event in `events` inside one `Immediate`
+    /// transaction. Subscribers wake via `EventHub::committed` strictly post-commit.
+    pub fn append_run_events_with_audit(
+        &self,
+        run_id: &str,
+        audit: &AuditRecord,
+        events: &[AgUiEvent],
+    ) -> Result<Vec<ThreadEvent>> {
+        if events.is_empty() {
+            return Err(CoreError::Invalid("at least one event is required".into()));
+        }
+        self.commit(|tx, appended| {
+            let guard = guard_active(tx, &self.epoch, run_id)?;
+            insert_audit(tx, audit)?;
+            let mut written = Vec::with_capacity(events.len());
+            for event in events {
+                written.push(insert_event(
+                    tx,
+                    appended,
+                    &guard.thread_id,
+                    Some(run_id),
+                    event,
+                )?);
+            }
+            Ok(written)
+        })
+    }
+
+    /// Persists the Chief communication mode for an active run once. If a mode is already
+    /// stored (for example on session-loss retry), keeps and returns the existing mode so
+    /// per-run visibility stays immutable.
+    pub fn set_run_chief_comms_mode(
+        &self,
+        run_id: &str,
+        mode: ChiefCommsMode,
+    ) -> Result<ChiefCommsMode> {
+        self.commit(|tx, _| {
+            guard_active(tx, &self.epoch, run_id)?;
+            let existing: Option<String> = tx
+                .query_row(
+                    "SELECT chief_comms_mode FROM runs WHERE id = ?1",
+                    [run_id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            if let Some(raw) = existing {
+                return Ok(parse_wire(0, raw)?);
+            }
+            tx.execute(
+                "UPDATE runs SET chief_comms_mode = ?2 WHERE id = ?1",
+                params![run_id, wire_name(mode)?],
+            )?;
+            Ok(mode)
+        })
+    }
+
+    /// Reads the persisted Chief communication mode for `run_id`, if one was recorded.
+    pub fn run_chief_comms_mode(&self, run_id: &str) -> Result<Option<ChiefCommsMode>> {
+        let raw: Option<String> = self
+            .reader()
+            .query_row(
+                "SELECT chief_comms_mode FROM runs WHERE id = ?1",
+                [run_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        raw.map(|text| parse_wire(0, text))
+            .transpose()
+            .map_err(Into::into)
+    }
+
+    /// Marks an active run as ending in a silent Chief handoff with active delegated work.
+    pub fn mark_run_silent_handoff(&self, run_id: &str) -> Result<()> {
+        self.commit(|tx, _| {
+            guard_active(tx, &self.epoch, run_id)?;
+            tx.execute(
+                "UPDATE runs SET chief_silent_handoff = 1 WHERE id = ?1",
+                [run_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// True when `run_id` was marked as a silent Chief handoff.
+    pub fn run_is_silent_handoff(&self, run_id: &str) -> Result<bool> {
+        Ok(self
+            .reader()
+            .query_row(
+                "SELECT chief_silent_handoff != 0 FROM runs WHERE id = ?1",
+                [run_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+    }
+
     /// Appends an event that belongs to the thread rather than to one run, such as a
     /// steer's mark after its message moved to the queue.
     pub fn append_thread_event(&self, thread_id: &str, event: &AgUiEvent) -> Result<ThreadEvent> {
@@ -262,6 +361,8 @@ pub fn admit_in_for_engine(
         error: None,
         started_at: now(),
         ended_at: None,
+        chief_comms_mode: None,
+        chief_silent_handoff: false,
     };
     let inserted = tx.execute(
         "INSERT INTO runs (id, thread_id, engine, state, owner_epoch, started_at)

@@ -271,6 +271,7 @@ async fn ready_team_thread_hides_legacy_crew_route_and_directs_crew_delegate() {
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         roster: vec![
             CrewBotConfig {

@@ -179,6 +179,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/threads/{id}/session/deliverables"],
   ["POST", "/api/crew/threads/{id}/session/deliverables/remove"],
   ["POST", "/api/crew/threads/{id}/stop-all"],
+  ["PUT", "/api/crew/threads/{id}/comms-mode"],
   ["POST", "/api/crew/flow/tasks/{id}/lanes"],
   ["POST", "/api/crew/flow/tasks/{id}/lanes/cancel"],
   ["POST", "/api/crew/review/{task_id}/consent"],

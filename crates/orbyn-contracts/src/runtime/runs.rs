@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
-use crate::PermissionMode;
+use crate::{ChiefCommsMode, PermissionMode};
 
 wire! {
 /// One request Orbyn makes without being asked.
@@ -86,6 +86,14 @@ pub struct Run {
     pub error: Option<String>,
     pub started_at: String,
     pub ended_at: Option<String>,
+    /// Resolved Chief communication mode for this run, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub chief_comms_mode: Option<ChiefCommsMode>,
+    /// True when this run ended as a silent Chief handoff with active delegated work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub chief_silent_handoff: bool,
 }
 }
 

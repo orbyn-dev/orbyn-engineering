@@ -419,6 +419,10 @@ pub fn delete_thread_in(tx: &Transaction<'_>, id: &str, actor: &str) -> Result<V
             "DELETE FROM settings WHERE key = ?1",
             [format!("crew_thread_mode:{member}")],
         )?;
+        tx.execute(
+            "DELETE FROM settings WHERE key = ?1",
+            [format!("crew_chief_comms_mode:{member}")],
+        )?;
     }
     let deleted = tx.execute("DELETE FROM threads WHERE id = ?1", [id])?;
     if deleted == 0 {
@@ -432,14 +436,18 @@ pub fn delete_thread_in(tx: &Transaction<'_>, id: &str, actor: &str) -> Result<V
 pub(crate) fn with_run_state(conn: &Connection, mut thread: Thread) -> Result<Thread> {
     let latest: Option<Run> = conn
         .query_row(
-            "SELECT id, thread_id, state, error, started_at, ended_at FROM runs
-             WHERE thread_id = ?1 ORDER BY started_at DESC, id DESC LIMIT 1",
+            &format!(
+                "SELECT {} FROM runs
+                 WHERE thread_id = ?1 ORDER BY started_at DESC, id DESC LIMIT 1",
+                crate::runs::RUN_COLUMNS
+            ),
             [&thread.id],
             run_row,
         )
         .optional()?;
     if let Some(run) = latest {
         thread.last_run_state = Some(run.state);
+        thread.last_run_silent_handoff = run.chief_silent_handoff.then_some(true);
         if !run.state.is_terminal() {
             thread.active_run = Some(run);
         }
@@ -483,6 +491,7 @@ pub(crate) fn thread_row(row: &Row<'_>) -> rusqlite::Result<Thread> {
         source: row.get("source")?,
         imported_at: row.get("imported_at")?,
         profile_application: None,
+        last_run_silent_handoff: None,
         cwd: row.get("cwd")?,
         worktree,
         skill_profile: row.get("skill_profile")?,

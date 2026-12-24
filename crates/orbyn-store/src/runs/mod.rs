@@ -34,4 +34,5 @@ pub use usage_retention::{MAX_USAGE_REQUEST_ROWS, USAGE_REQUEST_RETENTION_DAYS};
 pub use usage_totals::RunUsageTotal;
 pub use writer_recovery::WriterRecoveryInput;
 
-const RUN_COLUMNS: &str = "id, thread_id, state, error, started_at, ended_at";
+pub(crate) const RUN_COLUMNS: &str =
+    "id, thread_id, state, error, started_at, ended_at, chief_comms_mode, chief_silent_handoff";

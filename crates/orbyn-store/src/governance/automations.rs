@@ -337,8 +337,11 @@ impl Store {
         Ok(self
             .reader()
             .query_row(
-                "SELECT id, thread_id, state, error, started_at, ended_at FROM runs
-                 WHERE thread_id = ?1 ORDER BY started_at DESC, id DESC LIMIT 1",
+                &format!(
+                    "SELECT {} FROM runs
+                     WHERE thread_id = ?1 ORDER BY started_at DESC, id DESC LIMIT 1",
+                    crate::runs::RUN_COLUMNS
+                ),
                 [thread_id],
                 run_row,
             )

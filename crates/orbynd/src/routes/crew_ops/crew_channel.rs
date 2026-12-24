@@ -25,6 +25,7 @@
 //! - `POST /api/crew/threads/{id}/session/deliverables`
 //! - `POST /api/crew/threads/{id}/session/deliverables/remove`
 //! - `POST /api/crew/threads/{id}/stop-all`
+//! - `PUT /api/crew/threads/{id}/comms-mode`
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -104,6 +105,10 @@ pub fn writes() -> Router<AppState> {
         .route(
             "/api/crew/threads/{id}/stop-all",
             post(stop_all_thread_bots),
+        )
+        .route(
+            "/api/crew/threads/{id}/comms-mode",
+            put(put_thread_chief_comms_mode),
         )
 }
 
@@ -302,6 +307,16 @@ async fn stop_all_thread_bots(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_stop_all_thread_bots(&id)?))
+}
+
+async fn put_thread_chief_comms_mode(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<wire::SetThreadChiefCommsMode>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        state.core.set_thread_chief_comms_mode(&id, body.mode)?,
+    ))
 }
 
 async fn stream_thread_channel(

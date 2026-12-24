@@ -176,6 +176,7 @@ pub(super) fn add_project(inner: &fixture::Served, bot: CrewBotConfig) -> String
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         roster: vec![bot],
         max_parallel_bots: 4,

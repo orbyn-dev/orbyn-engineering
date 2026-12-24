@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 use super::bot_drain::BotSessionState;
 use super::session_view::SessionWorkspaceLease;
+use crate::crew::chief_comms::{ChiefCommsDowngradeReason, ChiefCommsMode};
 use crate::crew::profile::{
     BotFaceShape, BotFaceStyle, CrewBotRole, CrewGoalStatusRead, CrewPolicyRead, CrewThreadMode,
 };
@@ -198,6 +199,18 @@ pub struct ThreadBotsResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub goal_status: Option<CrewGoalStatusRead>,
+    /// Saved per-thread Chief communication mode override (`None` inherits project/global).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub chief_comms_mode: Option<ChiefCommsMode>,
+    /// Effective Chief communication mode resolved for this thread's next turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub effective_chief_comms_mode: Option<ChiefCommsMode>,
+    /// Why a requested `tool_only` mode downgraded to `standard`, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub chief_comms_downgrade_reason: Option<ChiefCommsDowngradeReason>,
 }
 }
 

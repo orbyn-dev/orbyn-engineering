@@ -4515,6 +4515,23 @@ and drivers whose native `FullAccess` skips the gate (`codex`, `fx`) receive `Au
 for allowed coordinator actions. Solo-mode threads, non-Ready profiles, rosters with
 no enabled writer bot, Crew worker threads, and Orbyn/Crew MCP tools are unaffected.
 
+**Chief communication mode (`#4668`).** Team Chief threads resolve a per-run
+`ChiefCommsMode` (`standard` default or opt-in `tool_only`) with precedence
+`thread override (settings key crew_chief_comms_mode:<thread_id>) -> ProjectCrewProfile.chief_comms_mode -> CrewGlobalSettings.chief_comms_mode -> standard`.
+Before a run starts (and in `GET /api/crew/threads/{id}/bots`), `orbyn-core`
+(`crew::channel_runner::chief_comms`) evaluates eligibility and MCP delivery synchronously:
+non-Team/Solo/subagent/worker threads downgrade to `standard` (`not_team_chief_thread`),
+engines with `capabilities.mcp == false` downgrade (`engine_without_mcp`), and ACP engines
+that are neither Antigravity nor served by a direct engine-host MCP family downgrade when
+`acp_mcp_bridge::bridge_program()` is absent (`mcp_bridge_unavailable`). Migration 162 adds
+`runs.chief_comms_mode` and `runs.chief_silent_handoff` to `runs` and protects both under
+`runs_terminal_is_final`; `Store::set_run_chief_comms_mode` is idempotent on retries,
+`Store::append_run_events_with_audit` commits audit and multi-event writes in one
+`Immediate` transaction, `Thread.last_run_silent_handoff` projects silent handoffs to
+thread reads, and `PUT /api/crew/threads/{id}/comms-mode` (`Person`, `local_only`,
+`STATE_CHANGING`) audits `crew.chief_comms.mode_changed` before mutating or clearing a
+thread override (cleaned up on thread deletion).
+
 A person can start an interactive Crew goal from a trusted Git project with a Ready Team
 profile and Full Autopilot. The admitted run has the actor `person:crew_goal`. Only that live
 parent run may create its plan, once. The service reads the objective, acceptance criteria and
