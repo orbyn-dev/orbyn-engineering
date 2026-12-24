@@ -408,11 +408,83 @@ describe("mock plugins voice & computer-consent scenario", () => {
     const beforeStatus = await api.voiceLiveStatus();
     expect(beforeStatus.active).toBe(false);
 
-    const started = await api.voiceLiveStart({ thread_id: "t-done", voice_name: "sage", tts_rate: 1.1 });
+    const started = await api.voiceLiveStart({ thread_id: "t-done", voice_name: "sage", tts_rate: 1.1, external_audio: true });
     expect(started.active).toBe(true);
     expect(started.thread_id).toBe("t-done");
+    expect(started.muted).toBe(false);
+
+    const muted = await api.voiceLiveMute({ muted: true });
+    expect(muted).toEqual({ ok: true, muted: true });
+    expect((await api.voiceLiveStatus()).muted).toBe(true);
+
+    const mutedTranscript = await api.voiceLiveTranscript({ text: "ignored", is_final: true });
+    expect(mutedTranscript).toEqual({ ok: true, accepted: false, muted: true });
+
+    const unmuted = await api.voiceLiveMute({ muted: false });
+    expect(unmuted).toEqual({ ok: true, muted: false });
+
+    const acceptedTranscript = await api.voiceLiveTranscript({ text: "hello chief", is_final: true });
+    expect(acceptedTranscript).toEqual({ ok: true, accepted: true, muted: false });
+
+    const acceptedAudio = await api.voiceLiveAudio({ pcm16_base64: "AAAA", sample_rate_hz: 16000 });
+    expect(acceptedAudio).toEqual({ ok: true, accepted: true, muted: false });
+
+    const interrupted = await api.voiceLiveInterrupt();
+    expect(interrupted).toEqual({ ok: true });
 
     const stopped = await api.voiceLiveStop();
     expect(stopped.stopped).toBe(true);
+  });
+
+  it("parses structured Live Talker SSE events across split chunks and aborts cleanly", async () => {
+    sessionStorage.setItem("orbyn.token", "live-secret");
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      sseResponse([
+        'event: status\ndata: {"active":true,"provider":"openai_realtime","locale":"en-US","tools":[],"screen_frames_enabled":false,"key_configured":true,"muted":false}\n\n',
+        'event: listening\ndata: {"type":"listening"}\n\n',
+        'event: user_transcript\ndata: {"type":"user_transcript","text":"Check ',
+        'CI","is_final":true}\n\n',
+        'event: assistant_text\ndata: {"type":"assistant_text","text":"All green.","is_final":true}\n\n',
+        'event: muted\ndata: {"type":"muted","muted":true}\n\n',
+        'event: barged_in\ndata: {"type":"barged_in"}\n\n',
+        'event: stopped_by_voice\ndata: {"type":"stopped_by_voice"}\n\n',
+        'event: error\ndata: {"type":"error","message":"Upstream reset"}\n\n',
+        'event: closed\ndata: {"type":"closed"}\n\n',
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const events: string[] = [];
+    const controller = new AbortController();
+    const stop = api.subscribeVoiceLiveStream(
+      {
+        onEvent: (ev) => events.push(ev.type),
+      },
+      controller.signal,
+    );
+
+    await waitFor(() => expect(events).toHaveLength(9));
+    expect(events).toEqual([
+      "status",
+      "listening",
+      "user_transcript",
+      "assistant_text",
+      "muted",
+      "barged_in",
+      "stopped_by_voice",
+      "error",
+      "closed",
+    ]);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/voice/live/stream",
+      expect.objectContaining({
+        credentials: "same-origin",
+        headers: {
+          Authorization: "Bearer live-secret",
+          Accept: "text/event-stream",
+        },
+      }),
+    );
+    stop();
   });
 });

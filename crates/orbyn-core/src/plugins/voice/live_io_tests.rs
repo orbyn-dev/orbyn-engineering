@@ -293,3 +293,249 @@ async fn voice_config_clamps_rate_and_silence_propagates_to_tts_and_supports_cat
     assert_eq!(last.locale.as_deref(), Some("en-US"));
     assert_eq!(last.rate, Some(0.75));
 }
+
+#[tokio::test]
+async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD as B64;
+    use orbyn_voice::live::LocalHybridBackend;
+    use orbyn_voice::{NoopAudioOutputSink, VoiceError};
+
+    // 1. open_live_io_with fails loudly when external_audio=false and skips mic when external_audio=true.
+    let mic_err = live_capture::open_live_io_with(
+        false,
+        || Err(VoiceError::Audio("no capture device".into())),
+        || Ok(Arc::new(NoopAudioOutputSink)),
+    )
+    .err()
+    .expect("daemon mic mode must fail loudly");
+    assert!(
+        mic_err.to_string().contains("Live microphone unavailable:")
+            && mic_err.to_string().contains("no capture device")
+    );
+    let (ext_mic, _) = live_capture::open_live_io_with(
+        true,
+        || panic!("external_audio=true must skip open_default_live_input"),
+        || Err(VoiceError::Audio("headless".into())),
+    )
+    .expect("external_audio=true skips mic");
+    assert!(ext_mic.is_none());
+
+    // 2. Forward UserTranscript + AssistantText without PCM flooding/lag; mute halts mic + ingress; interrupt clears sink/TTS.
+    let (_dir, core, fake_tts) = io_test_core();
+    let (backend, handle) = FakeLiveTalkerBackend::new(VoiceLiveProvider::OpenAiRealtime);
+    let sink = Arc::new(MemoryAudioOutputSink::new());
+    let mic_emitted = Arc::new(AtomicUsize::new(0));
+    let mic = ObservableMicSource {
+        samples: FakeAudioSource::sine_wave_ms(440.0, 0.1, 40),
+        hardware_aec: true,
+        stopped: Arc::new(AtomicBool::new(false)),
+        emitted: Arc::clone(&mic_emitted),
+        _guard: Arc::new(Mutex::new(())),
+    };
+    let mut live_rx = core.subscribe_live_talker();
+    core.start_live_talker_with_io(
+        LiveTalkerStartRequest::default(),
+        Box::new(backend),
+        Some(Box::new(mic)),
+        sink.clone(),
+    )
+    .await
+    .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while handle.audio_chunks().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("mic frames stream before mute");
+
+    let chunk = f32_to_pcm16_le(&vec![0.1_f32; 64]);
+    for _ in 0..160 {
+        handle.emit(LiveTalkerEvent::AssistantAudioPcm24k(chunk.clone()));
+    }
+    handle.emit(LiveTalkerEvent::UserTranscript {
+        text: "Run tests".into(),
+        is_final: true,
+    });
+    handle.emit(LiveTalkerEvent::AssistantText {
+        text: "Running suite.".into(),
+        is_final: true,
+    });
+
+    let (mut saw_user, mut saw_asst) = (false, false);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !(saw_user && saw_asst) {
+            match live_rx.recv().await.expect("channel must not lag") {
+                LiveTalkerEvent::UserTranscript {
+                    text,
+                    is_final: true,
+                } if text == "Run tests" => saw_user = true,
+                LiveTalkerEvent::AssistantText {
+                    text,
+                    is_final: true,
+                } if text == "Running suite." => saw_asst = true,
+                LiveTalkerEvent::AssistantAudioPcm24k(_) => {
+                    panic!("PCM must not enter control channel")
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("both user and assistant captions delivered");
+    assert!(sink.total_bytes_enqueued() > 0);
+
+    assert_eq!(
+        core.set_live_talker_muted(true).unwrap(),
+        LiveTalkerMuteResponse {
+            ok: true,
+            muted: true
+        }
+    );
+    assert!(core.live_talker_status().unwrap().muted);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !matches!(
+            live_rx.recv().await.unwrap(),
+            LiveTalkerEvent::Muted { muted: true }
+        ) {}
+    })
+    .await
+    .expect("Muted event");
+
+    let emitted_at_mute = mic_emitted.load(Ordering::Acquire);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while mic_emitted.load(Ordering::Acquire) < emitted_at_mute + 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("mic reader observes mute");
+    tokio::task::yield_now().await;
+    let frozen = handle.audio_chunks().len();
+    let emitted_settled = mic_emitted.load(Ordering::Acquire);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while mic_emitted.load(Ordering::Acquire) < emitted_settled + 64 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("mic reader keeps cycling while muted");
+    assert_eq!(
+        handle.audio_chunks().len(),
+        frozen,
+        "muted mic must stop forwarding PCM"
+    );
+
+    assert_eq!(
+        core.ingest_live_transcript(LiveTalkerTranscriptRequest {
+            text: "ignored".into(),
+            is_final: true
+        })
+        .await
+        .unwrap(),
+        LiveTalkerIngestResponse {
+            ok: true,
+            accepted: false,
+            muted: true
+        }
+    );
+    assert_eq!(
+        core.ingest_live_audio(LiveTalkerAudioRequest {
+            pcm16_base64: B64.encode([1u8, 2, 3, 4]),
+            sample_rate_hz: 16_000
+        })
+        .await
+        .unwrap(),
+        LiveTalkerIngestResponse {
+            ok: true,
+            accepted: false,
+            muted: true
+        }
+    );
+
+    core.set_live_talker_muted(false).unwrap();
+    assert!(!core.live_talker_status().unwrap().muted);
+    assert!(
+        core.ingest_live_audio(LiveTalkerAudioRequest {
+            pcm16_base64: B64.encode([5u8, 6, 7, 8]),
+            sample_rate_hz: 24_000
+        })
+        .await
+        .unwrap()
+        .accepted
+    );
+    assert!(
+        handle
+            .audio_chunks()
+            .iter()
+            .any(|(b, r)| b == &[5u8, 6, 7, 8] && *r == 24_000)
+    );
+
+    sink.enqueue_pcm16(
+        &f32_to_pcm16_le(&vec![0.25_f32; 480]),
+        PLAYBACK_SAMPLE_RATE_HZ,
+    )
+    .unwrap();
+    let (tts_before, int_before) = (fake_tts.stop_count(), handle.interrupt_count());
+    assert_eq!(
+        core.interrupt_live_talker().await.unwrap(),
+        LiveTalkerInterruptResponse { ok: true }
+    );
+    assert!(!sink.is_playing() && sink.buffered_samples() == 0);
+    assert!(fake_tts.stop_count() > tts_before && handle.interrupt_count() > int_before);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !matches!(live_rx.recv().await.unwrap(), LiveTalkerEvent::BargedIn) {}
+    })
+    .await
+    .expect("BargedIn event");
+    let _ = core.stop_live_talker().await;
+
+    // 3. External transcript drives LocalHybridBackend + stop phrase triggers immediate barge-in.
+    core.start_live_talker_with_backend(
+        LiveTalkerStartRequest {
+            external_audio: true,
+            ..LiveTalkerStartRequest::default()
+        },
+        Box::new(LocalHybridBackend::new(fake_tts.clone())),
+    )
+    .await
+    .unwrap();
+    assert!(
+        core.ingest_live_transcript(LiveTalkerTranscriptRequest {
+            text: "Check CI".into(),
+            is_final: false
+        })
+        .await
+        .unwrap()
+        .accepted
+    );
+    let stop_before = fake_tts.stop_count();
+    assert!(
+        core.ingest_live_transcript(LiveTalkerTranscriptRequest {
+            text: "stop everything".into(),
+            is_final: true
+        })
+        .await
+        .unwrap()
+        .accepted
+    );
+    let (mut saw_partial, mut saw_stop) = (false, false);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !(saw_partial && saw_stop) {
+            match live_rx.recv().await.unwrap() {
+                LiveTalkerEvent::UserTranscript {
+                    text,
+                    is_final: false,
+                } if text == "Check CI" => saw_partial = true,
+                LiveTalkerEvent::StoppedByVoice => saw_stop = true,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("LocalHybrid partial + StoppedByVoice");
+    assert!(fake_tts.stop_count() > stop_before);
+    let _ = core.stop_live_talker().await;
+}

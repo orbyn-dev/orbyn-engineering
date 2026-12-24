@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { ApiFailure, api } from "../../../api/client";
-import type { LiveTalkerProvider, LiveTalkerStatus, VoiceCatalogPreset } from "../../../api/types";
+import type { LiveTalkerProvider, LiveTalkerStatus, LiveTalkerStreamEvent, VoiceCatalogPreset } from "../../../api/types";
 import { CURATED_VOICE_PRESETS } from "../../../product/voice/voiceCatalog";
 import type { BotState } from "../../crew";
 import { useLiveVoiceUiStore } from "./liveVoiceUiStore";
@@ -90,6 +90,24 @@ let previewTimer: ReturnType<typeof setTimeout> | null = null;
 let previewToken = 0;
 let callSeq = 0;
 let liveStatusSeq = 0;
+let muteSeq = 0;
+let mountedOverlays = 0;
+let liveStreamAbort: AbortController | null = null;
+let stopLiveStreamFn: (() => void) | null = null;
+let assistantCaptionFinal = true;
+
+function teardownLiveStream(): void {
+  if (stopLiveStreamFn) { const stop = stopLiveStreamFn; stopLiveStreamFn = null; stop(); }
+  if (liveStreamAbort) { liveStreamAbort.abort(); liveStreamAbort = null; }
+  assistantCaptionFinal = true;
+}
+
+function clearLegacyVoiceArtifacts(): void {
+  const voice = useVoiceStore.getState();
+  if (voice.error || voice.partialText || voice.finalText || voice.phase !== "idle" || voice.paused || voice.pillOpen || !voice.autoDeliver) {
+    useVoiceStore.setState({ pillOpen: false, phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", error: null, autoDeliver: true });
+  }
+}
 
 function stopPreviewPlayback(): void {
   previewToken += 1;
@@ -109,7 +127,10 @@ export interface LiveVoiceCallState {
   sessionId: string | null;
   threadId: string | null;
   provider: LiveTalkerProvider;
+  providerExplicit: boolean;
   keyConfigured: boolean;
+  liveStatusLoaded: boolean;
+  liveStatusError: string | null;
   micMuted: boolean;
   startedAt: number | null;
   voiceId: string;
@@ -126,11 +147,13 @@ export interface LiveVoiceCallState {
   refreshLiveStatus(expectedProvider?: LiveTalkerProvider): Promise<LiveTalkerStatus | null>;
   startCall(opts?: { threadId?: string; provider?: LiveTalkerProvider }): Promise<boolean>;
   stopCall(): Promise<void>;
-  toggleMute(): void;
-  interrupt(): void;
+  toggleMute(): Promise<boolean>;
+  interrupt(): Promise<boolean>;
+  registerOverlayMount(): () => void;
   setVoiceId(voiceId: string): void;
   setSpeed(speed: number): void;
   setLanguage(language: string): void;
+  hydrateProvider(provider: LiveTalkerProvider): void;
   setProvider(provider: LiveTalkerProvider): void;
   setPickerOpen(open: boolean): void;
   setStatus(status: LiveCallStatus): void;
@@ -146,7 +169,10 @@ const baseState = (stored: StoredPrefs) => ({
   sessionId: null as string | null,
   threadId: null as string | null,
   provider: "local_hybrid" as LiveTalkerProvider,
+  providerExplicit: false,
   keyConfigured: false,
+  liveStatusLoaded: false,
+  liveStatusError: null as string | null,
   micMuted: false,
   startedAt: null as number | null,
   voiceId: stored.voiceId ?? "sage",
@@ -160,6 +186,90 @@ const baseState = (stored: StoredPrefs) => ({
   catalogLoaded: false,
   previewingVoiceId: null as string | null,
 });
+
+function resetEndedCall(
+  set: (partial: Partial<LiveVoiceCallState>) => void,
+  extra?: Partial<LiveVoiceCallState>,
+): void {
+  teardownLiveStream();
+  useLiveVoiceUiStore.getState().clearSession();
+  clearLegacyVoiceArtifacts();
+  set({ active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", pickerOpen: false, previewingVoiceId: null, ...extra });
+}
+
+function applyLiveStreamEvent(
+  event: LiveTalkerStreamEvent,
+  set: (partial: Partial<LiveVoiceCallState> | ((s: LiveVoiceCallState) => Partial<LiveVoiceCallState> | LiveVoiceCallState)) => void,
+  get: () => LiveVoiceCallState,
+): void {
+  if (event.type === "status") {
+    const live = event.status;
+    const cur = get();
+    if (!live.active && !live.error && cur.active && cur.status !== "connecting" && cur.status !== "error") {
+      resetEndedCall(set, { provider: live.provider, keyConfigured: live.key_configured, liveStatusLoaded: true, liveStatusError: null });
+      return;
+    }
+    set((s) => ({
+      provider: live.provider, keyConfigured: live.key_configured, liveStatusLoaded: true, liveStatusError: null,
+      micMuted: live.active ? Boolean(live.muted) : s.micMuted,
+      sessionId: live.active ? (live.session_id ?? s.sessionId) : s.sessionId,
+      assistantCaption: !s.assistantCaption && live.last_announcement ? live.last_announcement : s.assistantCaption,
+      status: live.error ? "error" : live.active && s.status === "connecting" ? "listening" : s.status,
+      error: live.error ?? s.error,
+    }));
+  } else if (event.type === "listening") {
+    set((s) => (s.active ? { status: "listening", error: null } : s));
+  } else if (event.type === "user_transcript") {
+    set((s) => (s.active ? { userCaption: event.text, status: !s.micMuted && s.status !== "error" ? (event.is_final ? "thinking" : "listening") : s.status } : s));
+  } else if (event.type === "assistant_text") {
+    set((s) => {
+      if (!s.active) return s;
+      const next = event.is_final ? event.text : assistantCaptionFinal ? event.text : `${s.assistantCaption}${event.text}`;
+      assistantCaptionFinal = event.is_final;
+      return { assistantCaption: next, status: s.status !== "error" ? "speaking" : s.status };
+    });
+  } else if (event.type === "barged_in" || event.type === "stopped_by_voice") {
+    assistantCaptionFinal = true;
+    set((s) => (s.active && s.status !== "error" ? { status: "listening" } : s));
+  } else if (event.type === "muted") {
+    set((s) => (s.active ? { micMuted: event.muted, status: !event.muted && s.status === "idle" ? "listening" : s.status } : s));
+  } else if (event.type === "error") {
+    set((s) => (s.active ? { status: "error", error: event.message.trim() || "Live voice session error." } : s));
+  } else if (event.type === "closed") {
+    if (get().status === "error") { teardownLiveStream(); set({ sessionId: null }); }
+    else resetEndedCall(set);
+  }
+}
+
+function attachLiveStream(
+  seq: number,
+  set: (partial: Partial<LiveVoiceCallState> | ((s: LiveVoiceCallState) => Partial<LiveVoiceCallState> | LiveVoiceCallState)) => void,
+  get: () => LiveVoiceCallState,
+): void {
+  teardownLiveStream();
+  if (typeof api.subscribeVoiceLiveStream !== "function") return;
+  const controller = new AbortController();
+  liveStreamAbort = controller;
+  stopLiveStreamFn = api.subscribeVoiceLiveStream(
+    {
+      onEvent: (event) => { if (seq === callSeq) applyLiveStreamEvent(event, set, get); },
+      onError: (failure) => { if (seq === callSeq && !controller.signal.aborted) set((s) => (s.active ? { status: "error", error: errorText(failure) } : s)); },
+      onClose: () => {
+        if (seq !== callSeq || controller.signal.aborted) return;
+        if (liveStreamAbort === controller) { liveStreamAbort = null; stopLiveStreamFn = null; }
+        void get().refreshLiveStatus().then((live) => {
+          if (seq !== callSeq) return;
+          const cur = get();
+          if (!cur.active || cur.status === "error") return;
+          if (!live || !live.active) {
+            resetEndedCall(set, live?.error ? { active: true, status: "error", error: live.error } : undefined);
+          }
+        });
+      },
+    },
+    controller.signal,
+  );
+}
 
 export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
   ...baseState(readPrefs()),
@@ -182,36 +292,55 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
   },
 
   async refreshLiveStatus(expectedProvider) {
-    if (typeof api.voiceLiveStatus !== "function") return null;
     const seq = ++liveStatusSeq;
+    if (typeof api.voiceLiveStatus !== "function") {
+      if (typeof api.voiceConfig === "function") {
+        try {
+          const cfg = await api.voiceConfig();
+          if (seq === liveStatusSeq && cfg.live_provider && (!expectedProvider || cfg.live_provider === expectedProvider)) {
+            set((s) => (s.active || (s.providerExplicit && !expectedProvider) ? s : { provider: cfg.live_provider, keyConfigured: cfg.live_provider === "local_hybrid" }));
+          }
+        } catch { /* ignore */ }
+      }
+      return null;
+    }
     try {
       const live = await api.voiceLiveStatus();
       if (seq !== liveStatusSeq) return null;
       if (expectedProvider && live.provider !== expectedProvider) return null;
       set((s) => {
-        if (!live.active && !expectedProvider && live.provider !== s.provider) return s;
+        if (!live.active && !expectedProvider && s.providerExplicit && live.provider !== s.provider) return s;
         return {
           provider: live.provider,
+          providerExplicit: expectedProvider ? false : s.providerExplicit,
           keyConfigured: live.key_configured,
+          liveStatusLoaded: true,
+          liveStatusError: live.error ?? null,
           active: live.active || s.active,
+          micMuted: live.active ? Boolean(live.muted) : s.micMuted,
           sessionId: live.active ? (live.session_id ?? s.sessionId) : s.active ? s.sessionId : null,
           threadId: live.active ? (live.thread_id ?? s.threadId) : s.threadId,
-          status: live.active ? (s.status === "idle" ? "listening" : s.status) : s.active ? s.status : "idle",
+          status: live.error ? "error" : live.active ? (s.status === "idle" ? "listening" : s.status) : s.active ? s.status : "idle",
           assistantCaption: live.last_announcement ?? s.assistantCaption,
           error: live.error ?? (live.active ? null : s.error),
         };
       });
       return live;
-    } catch { return null; }
+    } catch (failure: unknown) {
+      if (seq === liveStatusSeq) set({ liveStatusError: errorText(failure) });
+      return null;
+    }
   },
 
   async startCall(opts) {
     const seq = ++callSeq;
+    muteSeq += 1;
+    teardownLiveStream();
     const s = get();
-    const provider = opts?.provider ?? s.provider;
+    const explicitProvider = opts?.provider ?? (s.providerExplicit ? s.provider : undefined);
     const threadId = opts?.threadId?.trim() || undefined;
     const locale = localeForLanguage(s.language);
-    set({ active: true, status: "connecting", threadId: threadId ?? null, provider, micMuted: false, error: null, startedAt: s.startedAt ?? Date.now(), userCaption: "" });
+    set({ active: true, status: "connecting", threadId: threadId ?? null, ...(explicitProvider ? { provider: explicitProvider } : {}), micMuted: false, error: null, startedAt: s.startedAt ?? Date.now(), userCaption: "", assistantCaption: "" });
     const voice = useVoiceStore.getState();
     if (voice.phase !== "idle" || voice.activeSessionId !== null || voice.paused || voice.error || voice.pillOpen) {
       await voice.closePill().catch(() => undefined);
@@ -219,27 +348,30 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     }
     if (typeof api.voiceLiveStart !== "function") {
       if (seq !== callSeq) return false;
-      set({ status: "listening", sessionId: "local-preview", error: null });
-      return true;
+      set({ active: true, status: "error", sessionId: null, error: "Live voice endpoint is unavailable." });
+      return false;
     }
     try {
-      const res = await api.voiceLiveStart({ provider, ...(threadId ? { thread_id: threadId } : {}), ...(locale ? { locale } : {}), voice_name: s.voiceId, tts_rate: s.speed });
+      const res = await api.voiceLiveStart({ ...(explicitProvider ? { provider: explicitProvider } : {}), ...(threadId ? { thread_id: threadId } : {}), ...(locale ? { locale } : {}), voice_name: s.voiceId, tts_rate: s.speed });
       if (seq !== callSeq) {
         if (res.active && typeof api.voiceLiveStop === "function") void api.voiceLiveStop().catch(() => undefined);
         return false;
       }
+      if (!res.active || res.error) {
+        set({ active: true, status: "error", sessionId: null, provider: res.provider, keyConfigured: res.key_configured, micMuted: false, error: res.error ?? "Live voice session could not be started." });
+        return false;
+      }
       set({
-        active: true, status: res.error ? "error" : "listening", sessionId: res.session_id ?? "live-session",
-        provider: res.provider, keyConfigured: res.key_configured, assistantCaption: res.last_announcement ?? s.assistantCaption,
-        error: res.error ?? null, startedAt: get().startedAt ?? Date.now(),
+        active: true, status: "listening", sessionId: res.session_id ?? "live-session",
+        provider: res.provider, keyConfigured: res.key_configured, liveStatusLoaded: true, liveStatusError: null,
+        micMuted: Boolean(res.muted), assistantCaption: res.last_announcement ?? "",
+        error: null, startedAt: get().startedAt ?? Date.now(),
       });
-      return !res.error;
+      attachLiveStream(seq, set, get);
+      return true;
     } catch (failure: unknown) {
       if (seq !== callSeq) return false;
-      if (failure instanceof ApiFailure && failure.status === 404) {
-        set({ active: true, status: "listening", sessionId: "local-preview", error: null });
-        return true;
-      }
+      teardownLiveStream();
       set({ active: true, status: "error", sessionId: null, error: errorText(failure) });
       return false;
     }
@@ -247,25 +379,74 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
 
   async stopCall() {
     callSeq += 1;
+    muteSeq += 1;
+    teardownLiveStream();
     stopPreviewPlayback();
     useLiveVoiceUiStore.getState().clearSession();
     const closeLegacy = useVoiceStore.getState().closePill().catch(() => undefined);
-    const voice = useVoiceStore.getState();
-    if (voice.error || voice.partialText || voice.finalText || voice.phase !== "idle" || voice.paused || voice.pillOpen || !voice.autoDeliver) {
-      useVoiceStore.setState({ pillOpen: false, phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", error: null, autoDeliver: true });
-    }
+    clearLegacyVoiceArtifacts();
     set({ active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", error: null, pickerOpen: false, previewingVoiceId: null });
     await Promise.all([closeLegacy, typeof api.voiceLiveStop === "function" ? api.voiceLiveStop().catch(() => undefined) : Promise.resolve()]);
   },
 
-  toggleMute() {
-    set((s) => ({ micMuted: !s.micMuted, status: s.micMuted && s.active && s.status !== "error" ? "listening" : s.status }));
+  async toggleMute() {
+    const s = get();
+    if (!s.active) return false;
+    const prevMuted = s.micMuted;
+    const nextMuted = !prevMuted;
+    const seq = callSeq;
+    const mSeq = ++muteSeq;
+    set({ micMuted: nextMuted, error: s.status === "error" ? s.error : null });
+    if (typeof api.voiceLiveMute !== "function") {
+      set({ micMuted: prevMuted, error: "Live mute endpoint is unavailable." });
+      return false;
+    }
+    try {
+      const res = await api.voiceLiveMute({ muted: nextMuted });
+      if (seq !== callSeq || mSeq !== muteSeq) return false;
+      set((cur) => ({ micMuted: res.muted, status: !res.muted && cur.active && cur.status !== "error" ? "listening" : cur.status }));
+      return true;
+    } catch (failure: unknown) {
+      if (seq !== callSeq || mSeq !== muteSeq) return false;
+      set({ micMuted: prevMuted, error: errorText(failure) });
+      return false;
+    }
   },
 
-  interrupt() {
+  async interrupt() {
     stopPreviewPlayback();
-    if (typeof api.voiceStopTts === "function") void api.voiceStopTts().catch(() => undefined);
-    set((s) => ({ previewingVoiceId: null, status: s.active && !s.micMuted ? "listening" : s.status }));
+    const s = get();
+    set((cur) => ({ previewingVoiceId: null, status: cur.active && !cur.micMuted && cur.status !== "error" ? "listening" : cur.status }));
+    if (!s.active) {
+      if (typeof api.voiceStopTts === "function") void api.voiceStopTts().catch(() => undefined);
+      return true;
+    }
+    const seq = callSeq;
+    if (typeof api.voiceLiveInterrupt !== "function") {
+      set({ error: "Live interrupt endpoint is unavailable." });
+      return false;
+    }
+    try {
+      await api.voiceLiveInterrupt();
+      if (seq !== callSeq) return false;
+      assistantCaptionFinal = true;
+      set((cur) => ({ status: cur.active && !cur.micMuted && cur.status !== "error" ? "listening" : cur.status }));
+      return true;
+    } catch (failure: unknown) {
+      if (seq !== callSeq) return false;
+      set({ error: errorText(failure) });
+      return false;
+    }
+  },
+
+  registerOverlayMount() {
+    mountedOverlays += 1;
+    const cur = get();
+    if (cur.active && cur.status !== "error" && !liveStreamAbort) attachLiveStream(callSeq, set, get);
+    return () => {
+      mountedOverlays = Math.max(0, mountedOverlays - 1);
+      if (mountedOverlays === 0) teardownLiveStream();
+    };
   },
 
   setVoiceId(voiceId) {
@@ -284,9 +465,12 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     set((s) => { writePrefs({ voiceId: s.voiceId, speed: s.speed, language: valid }); return { language: valid }; });
   },
 
+  hydrateProvider(provider) {
+    set((s) => (s.active || s.providerExplicit || s.provider === provider ? s : { provider, keyConfigured: provider === "local_hybrid" }));
+  },
   setProvider(provider) {
     liveStatusSeq += 1;
-    set({ provider, keyConfigured: provider === "local_hybrid" });
+    set({ provider, providerExplicit: true, keyConfigured: provider === "local_hybrid" });
   },
   setPickerOpen(pickerOpen) { set({ pickerOpen }); },
   setStatus(status) { set({ status }); },
@@ -348,7 +532,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
   },
 
   stopPreview() { stopPreviewPlayback(); set({ previewingVoiceId: null }); },
-  reset() { callSeq += 1; liveStatusSeq += 1; stopPreviewPlayback(); set(baseState({})); },
+  reset() { callSeq += 1; liveStatusSeq += 1; muteSeq += 1; mountedOverlays = 0; teardownLiveStream(); stopPreviewPlayback(); set(baseState({})); },
 }));
 
 if (typeof window !== "undefined") {

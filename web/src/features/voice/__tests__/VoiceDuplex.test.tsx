@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../../../api/client";
-import type { Thread } from "../../../api/types";
+import { ApiFailure, api } from "../../../api/client";
+import type { LiveVoiceStreamHandlers, Thread } from "../../../api/types";
 import { isMacClient } from "../../../lib/platform";
 import { setActiveKeybindingRules } from "../../../product/shell/shortcuts";
 import { useComposerChips } from "../../../product/state/composerChipStore";
@@ -269,9 +269,12 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
     const user = userEvent.setup();
     const startSpy = vi.spyOn(api, "voiceLiveStart").mockResolvedValue({
       active: true, session_id: "live-42", provider: "local_hybrid", thread_id: thread.id, locale: "en-US",
-      tools: ["delegate_task"], screen_frames_enabled: false, key_configured: true,
+      tools: ["delegate_task"], screen_frames_enabled: false, key_configured: true, muted: false,
       last_announcement: "Ready to review the PR — interrupt anytime.", error: null,
     });
+    const muteSpy = vi.spyOn(api, "voiceLiveMute").mockImplementation(async ({ muted }) => ({ ok: true, muted }));
+    const interruptSpy = vi.spyOn(api, "voiceLiveInterrupt").mockResolvedValue({ ok: true });
+    vi.spyOn(api, "subscribeVoiceLiveStream").mockImplementation(() => () => undefined);
     const stopSpy = vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: "live-42" });
     vi.spyOn(api, "voiceCatalog").mockRejectedValue(new Error("offline fallback"));
 
@@ -280,9 +283,11 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
 
     await user.click(screen.getByRole("button", { name: "Start voice chat" }));
     await waitFor(() => expect(startSpy).toHaveBeenCalledWith(expect.objectContaining({ thread_id: thread.id, voice_name: "sage", tts_rate: 1 })));
+    // When user has not explicitly overridden provider, omit `provider` so daemon uses persisted live_provider.
+    expect(startSpy.mock.calls[0]?.[0]).not.toHaveProperty("provider");
 
     const overlay = (await screen.findAllByTestId("live-voice-call-overlay"))[0]!;
-    expect(within(overlay).getByTestId("live-call-assistant-caption")).toHaveTextContent("Ready to review the PR — interrupt anytime.");
+    expect(within(overlay).getByTestId("live-call-assistant-caption")).toHaveTextContent("Assistant:Ready to review the PR — interrupt anytime.");
     expect(within(overlay).getByRole("img", { name: "Chief of Staff live call" })).toHaveAttribute("data-state", "waiting");
 
     act(() => {
@@ -290,12 +295,17 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
       useLiveVoiceCallStore.getState().setCaptions({ user: "Summarize the diff" });
     });
     expect(within(overlay).getByRole("img", { name: "Chief of Staff live call" })).toHaveAttribute("data-state", "thinking");
-    expect(within(overlay).getByTestId("live-call-user-caption")).toHaveTextContent("Summarize the diff");
+    expect(within(overlay).getByTestId("live-call-user-caption")).toHaveTextContent("You:Summarize the diff");
 
     act(() => useLiveVoiceCallStore.getState().setStatus("speaking"));
     expect(within(overlay).getByRole("img", { name: "Chief of Staff live call" })).toHaveAttribute("data-state", "working");
 
+    await user.click(within(overlay).getByRole("button", { name: "Interrupt assistant" }));
+    await waitFor(() => expect(interruptSpy).toHaveBeenCalledTimes(1));
+    expect(useLiveVoiceCallStore.getState().status).toBe("listening");
+
     await user.click(within(overlay).getByRole("button", { name: "Mute microphone" }));
+    await waitFor(() => expect(muteSpy).toHaveBeenCalledWith({ muted: true }));
     expect(within(overlay).getByRole("button", { name: "Unmute microphone" })).toHaveAttribute("aria-pressed", "true");
 
     await user.click(within(overlay).getByRole("button", { name: "Switch voice" }));
@@ -325,7 +335,8 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
     customGlobal.defaultFaceStyle = "mochi";
     customGlobal.roles = customGlobal.roles.map((r) => (r.role === "chief" ? { ...r, faceStyle: "mochi", savedFace: { face_shape: "star", face_color: "teal" } } : r));
     useCrewProfiles.setState({ global: customGlobal, projects: {} });
-    vi.spyOn(api, "voiceLiveStart").mockResolvedValue({ active: true, session_id: "live-mx", provider: "local_hybrid", thread_id: thread.id, locale: "en-US", tools: [], screen_frames_enabled: false, key_configured: true, last_announcement: null, error: null });
+    vi.spyOn(api, "voiceLiveStart").mockResolvedValue({ active: true, session_id: "live-mx", provider: "local_hybrid", thread_id: thread.id, locale: "en-US", tools: [], screen_frames_enabled: false, key_configured: true, muted: false, last_announcement: null, error: null });
+    vi.spyOn(api, "subscribeVoiceLiveStream").mockImplementation(() => () => undefined);
     vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: "live-mx" });
     try {
       render(<Composer thread={thread} engine={null} showContext />);
@@ -350,5 +361,94 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
     } finally {
       useCrewProfiles.setState({ global: prevProfiles.global, projects: prevProfiles.projects });
     }
+  });
+
+  it("surfaces HTTP 404/400 start failures honestly (no fake success), hydrates cloud live_provider, streams live captions, reverts failed mute, and aborts SSE on stop/unmount/double-start", async () => {
+    const startSpy = vi.spyOn(api, "voiceLiveStart")
+      .mockRejectedValueOnce(new ApiFailure("not_found", "Live endpoint missing", 404));
+    const view = render(<LiveVoiceCallOverlay threadId={thread.id} projectId={thread.project_id} />);
+
+    // 1. HTTP 404 MUST surface real error banner instead of faking local-preview success.
+    const ok404 = await act(async () => useLiveVoiceCallStore.getState().startCall({ threadId: thread.id }));
+    expect(ok404).toBe(false);
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({ status: "error", sessionId: null, error: "Live endpoint missing" });
+    expect(screen.getByTestId("live-call-error")).toHaveTextContent("Live endpoint missing");
+
+    // 2. refreshLiveStatus hydrates configured cloud provider (openai_realtime) without hardcoding local_hybrid.
+    vi.spyOn(api, "voiceLiveStatus").mockResolvedValue({
+      active: false, session_id: null, provider: "openai_realtime", thread_id: null,
+      locale: "en-US", tools: [], screen_frames_enabled: false, key_configured: true, muted: false,
+      last_announcement: null, error: null,
+    });
+    await act(async () => { await useLiveVoiceCallStore.getState().refreshLiveStatus(); });
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({ provider: "openai_realtime", keyConfigured: true });
+
+    // 3. Live SSE subscription streams UserTranscript + AssistantText deltas + mute revert + AbortController cleanup.
+    const signals: AbortSignal[] = [];
+    let activeHandlers: LiveVoiceStreamHandlers | null = null;
+    vi.spyOn(api, "subscribeVoiceLiveStream").mockImplementation((handlers, signal) => {
+      activeHandlers = handlers;
+      if (signal) signals.push(signal);
+      return () => undefined;
+    });
+    startSpy.mockResolvedValue({
+      active: true, session_id: "live-cloud-1", provider: "openai_realtime", thread_id: thread.id,
+      locale: "en-US", tools: ["delegate_task"], screen_frames_enabled: false, key_configured: true,
+      muted: false, last_announcement: null, error: null,
+    });
+    vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: "live-cloud-1" });
+
+    const started = await act(async () => useLiveVoiceCallStore.getState().startCall({ threadId: thread.id }));
+    expect(started).toBe(true);
+    expect(useLiveVoiceCallStore.getState().provider).toBe("openai_realtime");
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+
+    act(() => {
+      activeHandlers?.onEvent?.({ type: "user_transcript", text: "Check deploy", is_final: true });
+    });
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({ userCaption: "Check deploy", status: "thinking" });
+    expect(screen.getByTestId("live-call-user-caption")).toHaveTextContent("You:Check deploy");
+
+    act(() => {
+      activeHandlers?.onEvent?.({ type: "assistant_text", text: "Deploy ", is_final: false });
+      activeHandlers?.onEvent?.({ type: "assistant_text", text: "is green.", is_final: false });
+    });
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({ assistantCaption: "Deploy is green.", status: "speaking" });
+    expect(screen.getByTestId("live-call-assistant-caption")).toHaveTextContent("Assistant:Deploy is green.");
+
+    // Failed mute reverts micMuted and surfaces real error banner!
+    vi.spyOn(api, "voiceLiveMute").mockRejectedValueOnce(new ApiFailure("invalid_input", "Mute rejected by daemon", 400));
+    const muteOk = await act(async () => useLiveVoiceCallStore.getState().toggleMute());
+    expect(muteOk).toBe(false);
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({ micMuted: false, error: "Mute rejected by daemon" });
+    expect(screen.getByTestId("live-call-error")).toHaveTextContent("Mute rejected by daemon");
+
+    // Double-start aborts first AbortController cleanly before opening second stream.
+    await act(async () => { await useLiveVoiceCallStore.getState().startCall({ threadId: thread.id }); });
+    expect(signals).toHaveLength(2);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+
+    // Non-explicit hydrateProvider never clobbers active call or sets providerExplicit; SSE status(active:false) & onClose end call cleanly.
+    act(() => useLiveVoiceCallStore.getState().hydrateProvider("local_hybrid"));
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({ provider: "openai_realtime", providerExplicit: false });
+    act(() => activeHandlers?.onEvent?.({ type: "status", status: { active: false, session_id: null, provider: "openai_realtime", thread_id: null, locale: "en-US", tools: [], screen_frames_enabled: false, key_configured: true, muted: false, last_announcement: null, error: null } }));
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({ active: false, status: "idle", sessionId: null });
+
+    // refreshLiveStatus surfaces errored active session as "error", and clean SSE EOF reconciles inactive daemon session.
+    vi.spyOn(api, "voiceLiveStatus").mockResolvedValueOnce({ active: true, session_id: "live-err", provider: "openai_realtime", thread_id: thread.id, locale: "en-US", tools: [], screen_frames_enabled: false, key_configured: true, muted: false, last_announcement: null, error: "Mic disconnected" });
+    await act(async () => { await useLiveVoiceCallStore.getState().refreshLiveStatus(); });
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({ active: true, status: "error", error: "Mic disconnected" });
+
+    await act(async () => { await useLiveVoiceCallStore.getState().startCall({ threadId: thread.id }); });
+    vi.spyOn(api, "voiceLiveStatus").mockResolvedValueOnce({ active: false, session_id: null, provider: "openai_realtime", thread_id: null, locale: "en-US", tools: [], screen_frames_enabled: false, key_configured: true, muted: false, last_announcement: null, error: null });
+    await act(async () => { activeHandlers?.onClose?.(); await Promise.resolve(); });
+    await waitFor(() => expect(useLiveVoiceCallStore.getState()).toMatchObject({ active: false, status: "idle" }));
+
+    // Unmounting last overlay aborts active AbortController cleanly.
+    await act(async () => { await useLiveVoiceCallStore.getState().startCall({ threadId: thread.id }); });
+    view.unmount();
+    expect(signals.at(-1)?.aborted).toBe(true);
   });
 });

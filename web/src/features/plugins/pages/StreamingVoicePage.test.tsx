@@ -27,11 +27,17 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
     await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
 
+    // Honest local readiness: disabled + unavailable mock must NEVER claim "Local · Ready", and mount must not set providerExplicit.
+    expect(screen.queryByText("Local · Ready")).toBeNull();
+    expect(await screen.findByText("Local · Disabled")).toBeVisible();
+    expect(useLiveVoiceCallStore.getState().providerExplicit).toBe(false);
+
     expect(screen.getByRole("link", { name: "Settings → Providers" })).toHaveAttribute(
       "href",
       "#/settings/providers",
     );
     await user.click(screen.getByRole("button", { name: "Live provider" }));
+    expect(screen.queryByRole("option", { name: /Local Whisper \+ macOS Voice/ })).toBeNull();
     await user.click(screen.getByRole("option", { name: /OpenAI Realtime/ }));
     await waitFor(() =>
       expect(usePluginsStore.getState().overview?.voice.live_provider).toBe("openai_realtime"),
@@ -42,5 +48,60 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
     expect(screen.getByRole("slider", { name: "Voice speed" })).toBeVisible();
     expect(screen.getByRole("combobox", { name: "Voice language" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Preview Sage" })).toBeVisible();
+  });
+
+  it("shows honest Local · Unavailable when enabled without a ready recognizer and Local · Ready only when ready", async () => {
+    const mock = installMockFetch();
+    mock.handle("PUT", "/api/voice/config", {
+      enabled: true,
+      engine: "builtin_sherpa",
+      hotkey: "Option+Shift+Space",
+      floating_pill: true,
+      tts_replies: false,
+      include_active_window_default: false,
+      mode: "dictation",
+      live_provider: "local_hybrid",
+    });
+
+    render(<PluginsPage plugin="streaming_voice" />);
+    expect(await screen.findByText("Local · Unavailable")).toBeVisible();
+    expect(screen.queryByText("Local · Ready")).toBeNull();
+
+    // Flip voiceStatus to ready=true -> pill honestly becomes Local · Ready.
+    usePluginsStore.setState({
+      voiceStatus: {
+        ready: true,
+        engine: "builtin_sherpa",
+        model_installed: true,
+        model_name: "sherpa-onnx-streaming-zipformer-en",
+        listening: false,
+      },
+    });
+    expect(await screen.findByText("Local · Ready")).toBeVisible();
+  });
+
+  it("renders OS-appropriate voice engine labels on macOS, Windows, and Linux", async () => {
+    const origPlatform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
+    const setPlatform = (value: string) =>
+      Object.defineProperty(window.navigator, "platform", { configurable: true, value });
+    try {
+      const cases = [
+        ["MacIntel", "Local Speech + Apple Speech", /Apple AVSpeechSynthesizer/i],
+        ["Win32", "Local Speech + Windows Speech", /Windows Speech \(SAPI\)/i],
+        ["Linux x86_64", "Local Speech + System Speech", /operating system speech synthesizer/i],
+      ] as const;
+      for (const [platform, optionLabel, ttsPattern] of cases) {
+        cleanup();
+        resetPluginsStore();
+        useLiveVoiceCallStore.getState().reset();
+        setPlatform(platform);
+        render(<PluginsPage plugin="streaming_voice" />);
+        expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
+        expect(screen.getByRole("button", { name: "Live provider" })).toHaveTextContent(optionLabel);
+        expect(screen.getByText(ttsPattern)).toBeVisible();
+      }
+    } finally {
+      if (origPlatform) Object.defineProperty(window.navigator, "platform", origPlatform);
+    }
   });
 });

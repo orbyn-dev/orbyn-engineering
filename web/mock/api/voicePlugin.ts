@@ -9,7 +9,13 @@ import type {
   VoiceStopResponse,
   VoiceTranscriptEvent,
 } from "../../src/api/types.ts";
-import type { LiveTalkerStatus, LiveTalkerStopResponse } from "../../src/api/endpoints/voice.ts";
+import type {
+  LiveTalkerIngestResponse,
+  LiveTalkerInterruptResponse,
+  LiveTalkerMuteResponse,
+  LiveTalkerStatus,
+  LiveTalkerStopResponse,
+} from "../../src/api/endpoints/voice.ts";
 import { DEFAULT_VOICE_HOTKEY } from "../../src/product/shell/shortcutDefaults.ts";
 import { err, type MockResponse } from "./types.ts";
 
@@ -25,6 +31,8 @@ const MOCK_VOICE_CATALOG: readonly VoiceCatalogPreset[] = [
 export type VoiceStreamFrame =
   | { event: "status"; data: VoiceStatus }
   | { event: "transcript"; data: VoiceTranscriptEvent };
+
+export type LiveVoiceStreamFrame = { event: string; data: unknown };
 
 const LIVE_PROVIDERS = new Set<LiveTalkerProvider>([
   "local_hybrid",
@@ -69,8 +77,10 @@ export function createVoicePluginMock(
   let liveProvider: LiveTalkerProvider = "local_hybrid";
   let liveThreadId: string | null = null;
   let liveScreenFrames = false;
+  let liveMuted = false;
   let liveSeq = 0;
   const voiceSubscribers = new Set<(frame: VoiceStreamFrame) => void>();
+  const liveSubscribers = new Set<(frame: LiveVoiceStreamFrame) => void>();
 
   function voiceSnapshot(): VoiceStatus {
     const voice = getVoiceConfig();
@@ -103,8 +113,20 @@ export function createVoicePluginMock(
       tools,
       screen_frames_enabled: liveActive && liveScreenFrames,
       key_configured: provider === "local_hybrid",
+      muted: liveActive && liveMuted,
       last_announcement: null,
       error: null,
+    };
+  }
+
+  function emitLiveVoiceEvent(frame: LiveVoiceStreamFrame): void {
+    for (const subscriber of liveSubscribers) subscriber(structuredClone(frame));
+  }
+
+  function subscribeLiveVoice(listener: (frame: LiveVoiceStreamFrame) => void): () => void {
+    liveSubscribers.add(listener);
+    return () => {
+      liveSubscribers.delete(listener);
     };
   }
 
@@ -133,6 +155,7 @@ export function createVoicePluginMock(
     liveProvider = "local_hybrid";
     liveThreadId = null;
     liveScreenFrames = false;
+    liveMuted = false;
     liveSeq = 0;
   }
 
@@ -178,11 +201,13 @@ export function createVoicePluginMock(
         return err(400, "invalid_input", "Cloud live talker requires an API key saved in the OS Keychain.");
       }
       liveActive = true;
+      liveMuted = false;
       liveSessionId = `live-${++liveSeq}`;
       liveProvider = requestedProvider;
       liveThreadId = isRecord(body) && typeof body.thread_id === "string" ? body.thread_id : null;
       liveScreenFrames =
         isComputerUseEnabled() && isRecord(body) && body.enable_screen_frames === true;
+      emitLiveVoiceEvent({ event: "listening", data: { type: "listening" } });
       return { status: 200, body: liveSnapshot() };
     }
     if (method === "POST" && action === "stop") {
@@ -191,9 +216,38 @@ export function createVoicePluginMock(
         session_id: liveSessionId,
       };
       liveActive = false;
+      liveMuted = false;
       liveSessionId = null;
       liveScreenFrames = false;
+      emitLiveVoiceEvent({ event: "closed", data: { type: "closed" } });
       return { status: 200, body: response };
+    }
+    if (method === "POST" && action === "mute") {
+      if (!isRecord(body) || typeof body.muted !== "boolean") return err(400, "invalid_input", "Invalid live talker mute request.");
+      if (!liveActive) return err(400, "invalid_input", "No active Live Talker session.");
+      liveMuted = body.muted;
+      emitLiveVoiceEvent({ event: "muted", data: { type: "muted", muted: liveMuted } });
+      return { status: 200, body: { ok: true, muted: liveMuted } satisfies LiveTalkerMuteResponse };
+    }
+    if (method === "POST" && action === "interrupt") {
+      if (!liveActive) return err(400, "invalid_input", "No active Live Talker session.");
+      emitLiveVoiceEvent({ event: "barged_in", data: { type: "barged_in" } });
+      return { status: 200, body: { ok: true } satisfies LiveTalkerInterruptResponse };
+    }
+    if (method === "POST" && action === "transcript") {
+      if (!isRecord(body) || typeof body.text !== "string") return err(400, "invalid_input", "Invalid live talker transcript request.");
+      if (!liveActive) return err(400, "invalid_input", "No active Live Talker session.");
+      if (liveMuted) return { status: 200, body: { ok: true, accepted: false, muted: true } satisfies LiveTalkerIngestResponse };
+      const text = body.text.trim();
+      if (text) emitLiveVoiceEvent({ event: "user_transcript", data: { type: "user_transcript", text, is_final: body.is_final === true } });
+      return { status: 200, body: { ok: true, accepted: Boolean(text), muted: false } satisfies LiveTalkerIngestResponse };
+    }
+    if (method === "POST" && action === "audio") {
+      if (!isRecord(body) || typeof body.pcm16_base64 !== "string" || typeof body.sample_rate_hz !== "number") {
+        return err(400, "invalid_input", "Invalid live talker audio request.");
+      }
+      if (!liveActive) return err(400, "invalid_input", "No active Live Talker session.");
+      return { status: 200, body: { ok: true, accepted: !liveMuted, muted: liveMuted } satisfies LiveTalkerIngestResponse };
     }
     return null;
   }
@@ -234,9 +288,12 @@ export function createVoicePluginMock(
   return {
     reset,
     voiceSnapshot,
+    liveSnapshot,
     emitVoiceStatus,
     emitVoiceTranscript,
     subscribeVoice,
+    emitLiveVoiceEvent,
+    subscribeLiveVoice,
     handleStart,
     handleStop,
     handleLive,

@@ -326,6 +326,11 @@ impl LiveTalkerBackend for LocalHybridBackend {
         Ok(())
     }
 
+    async fn ingest_user_transcript(&self, text: &str, is_final: bool) -> VoiceResult<bool> {
+        self.ingest_asr_transcript(text, is_final)?;
+        Ok(true)
+    }
+
     async fn close(&mut self) -> VoiceResult<()> {
         self.mark_assistant_finished();
         let _ = self.tts.stop();

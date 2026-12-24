@@ -313,9 +313,17 @@ export interface ComputerHelperRestartResult {
 }
 
 export type {
+  LiveTalkerAudioRequest,
+  LiveTalkerIngestResponse,
+  LiveTalkerInterruptResponse,
+  LiveTalkerMuteRequest,
+  LiveTalkerMuteResponse,
   LiveTalkerStartRequest,
   LiveTalkerStatus,
   LiveTalkerStopResponse,
+  LiveTalkerStreamEvent,
+  LiveTalkerTranscriptRequest,
+  LiveVoiceStreamHandlers,
   VoiceCatalogPreset,
   VoiceCatalogResponse,
   VoicePreviewRequest,

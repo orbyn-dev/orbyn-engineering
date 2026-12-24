@@ -61,12 +61,20 @@ impl Default for LiveRuntimeState {
     }
 }
 
+pub(super) struct ActiveSessionSnapshot {
+    pub(super) session_id: String,
+    pub(super) thread_id: Option<String>,
+    pub(super) backend: Option<BackendSlot>,
+    pub(super) output_sink: Option<Arc<dyn AudioOutputSink>>,
+}
+
 /// Owns the active full-duplex Live Talker session, 24 kHz PCM playback sink, live mic capture
 /// loop, event loop, tool dispatch, and announcements.
 pub struct LiveTalkerController {
     state: Mutex<LiveRuntimeState>,
     lifecycle: AsyncMutex<()>,
-    events_tx: broadcast::Sender<LiveTalkerEvent>,
+    pub(super) muted: Arc<AtomicBool>,
+    pub(super) events_tx: broadcast::Sender<LiveTalkerEvent>,
 }
 
 impl Drop for LiveTalkerController {
@@ -108,6 +116,7 @@ impl LiveTalkerController {
         Self {
             state: Mutex::new(LiveRuntimeState::default()),
             lifecycle: AsyncMutex::new(()),
+            muted: Arc::new(AtomicBool::new(false)),
             events_tx,
         }
     }
@@ -118,6 +127,42 @@ impl LiveTalkerController {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .active
+    }
+
+    /// Returns `true` when an active Live Talker session has its microphone muted.
+    pub fn is_muted(&self) -> bool {
+        self.is_active() && self.muted.load(Ordering::Acquire)
+    }
+
+    pub(super) fn active_session_snapshot(&self) -> Option<ActiveSessionSnapshot> {
+        let guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !guard.active {
+            return None;
+        }
+        Some(ActiveSessionSnapshot {
+            session_id: guard.session_id.clone().unwrap_or_default(),
+            thread_id: guard.thread_id.clone(),
+            backend: guard.backend.clone(),
+            output_sink: guard.output_sink.clone(),
+        })
+    }
+
+    pub(super) fn set_muted_if_active(&self, muted: bool) -> bool {
+        let guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !guard.active {
+            return false;
+        }
+        self.muted.store(muted, Ordering::Release);
+        if let Some(ref capture) = guard.capture {
+            capture.set_muted(muted);
+        }
+        true
     }
 
     /// Subscribes to [`LiveTalkerEvent`] updates forwarded by the active live session.
@@ -158,6 +203,7 @@ impl LiveTalkerController {
             tools,
             screen_frames_enabled: guard.active && guard.screen_frames_enabled,
             key_configured,
+            muted: guard.active && self.muted.load(Ordering::Acquire),
             last_announcement: guard.last_announcement.clone(),
             error: guard.last_error.clone(),
         }
@@ -225,6 +271,7 @@ impl LiveTalkerController {
             .turn_end_silence_ms
             .map_or(TURN_END_SILENCE_DEFAULT_MS, clamp_turn_end_silence_ms);
         let backend_slot: BackendSlot = Arc::new(AsyncMutex::new(backend));
+        self.muted.store(false, Ordering::Release);
 
         let capture = mic_input.map(|source| {
             spawn_mic_capture_loop(
@@ -232,6 +279,7 @@ impl LiveTalkerController {
                 Arc::clone(&backend_slot),
                 Arc::clone(&output_sink),
                 Arc::clone(&tts),
+                Arc::clone(&self.muted),
                 turn_end_silence_ms,
             )
         });
@@ -306,6 +354,7 @@ impl LiveTalkerController {
             tools: tool_names,
             screen_frames_enabled,
             key_configured,
+            muted: false,
             last_announcement,
             error: None,
         })
@@ -326,6 +375,7 @@ impl LiveTalkerController {
             let stopped = guard.active || guard.session_id.is_some();
             guard.active = false;
             guard.screen_frames_enabled = false;
+            self.muted.store(false, Ordering::Release);
             (
                 stopped,
                 guard.session_id.take(),
@@ -365,6 +415,7 @@ impl LiveTalkerController {
             guard.active = false;
             guard.session_id = None;
             guard.screen_frames_enabled = false;
+            self.muted.store(false, Ordering::Release);
             (
                 guard.backend.take(),
                 guard.output_sink.take(),
@@ -498,6 +549,7 @@ impl LiveTalkerController {
             guard.backend = None;
             guard.output_sink = None;
             guard.driver_task = None;
+            self.muted.store(false, Ordering::Release);
             guard.capture.take()
         } else {
             None

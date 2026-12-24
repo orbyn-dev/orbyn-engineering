@@ -1,4 +1,4 @@
-import { ChevronDown, Mic, MicOff, PhoneOff, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, Hand, Mic, MicOff, PhoneOff, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type JSX } from "react";
 import { BotFace, resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
 import { formatElapsedTimer } from "../../live-pill";
@@ -43,8 +43,10 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
   const error = useLiveVoiceCallStore((s) => s.error);
   const pickerOpen = useLiveVoiceCallStore((s) => s.pickerOpen);
   const toggleMute = useLiveVoiceCallStore((s) => s.toggleMute);
+  const interrupt = useLiveVoiceCallStore((s) => s.interrupt);
   const stopCall = useLiveVoiceCallStore((s) => s.stopCall);
   const setPickerOpen = useLiveVoiceCallStore((s) => s.setPickerOpen);
+  const registerOverlayMount = useLiveVoiceCallStore((s) => s.registerOverlayMount);
 
   const streamPartial = useVoiceStore((s) => s.partialText);
   const streamFinal = useVoiceStore((s) => s.finalText);
@@ -55,6 +57,8 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
   const switcherRef = useRef<HTMLButtonElement>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const visible = active && (!threadId || !activeThreadId || activeThreadId === threadId);
+
+  useEffect(() => registerOverlayMount(), [registerOverlayMount]);
 
   useEffect(() => {
     if (!visible || startedAt === null) return;
@@ -77,7 +81,7 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
       }
       if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "m" && !isEditable(event.target)) {
         event.preventDefault();
-        useLiveVoiceCallStore.getState().toggleMute();
+        void useLiveVoiceCallStore.getState().toggleMute();
       }
     };
     document.addEventListener("keydown", onKeyDown, true);
@@ -129,27 +133,41 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
           </div>
           <div className="lvo-captions" aria-live="polite">
             {error ? (
-              <p className="lvo-caption lvo-caption-error" role="alert">{error}</p>
-            ) : (
+              <p className="lvo-caption lvo-caption-error" role="alert" data-testid="live-call-error">
+                {error}
+              </p>
+            ) : null}
+            {(!error || liveUserText || assistantCaption.trim()) ? (
               <>
                 {liveUserText ? (
                   <p className="lvo-caption lvo-caption-user" data-testid="live-call-user-caption">
-                    <span className="lvo-caption-who">You</span><span>{liveUserText}</span>
+                    <span className="lvo-caption-who">You:</span>
+                    <span className="lvo-caption-text">{liveUserText}</span>
                   </p>
                 ) : null}
-                <p className="lvo-caption lvo-caption-assistant" data-testid="live-call-assistant-caption">{liveAssistantText}</p>
+                <p className="lvo-caption lvo-caption-assistant" data-testid="live-call-assistant-caption">
+                  <span className="lvo-caption-who">Assistant:</span>
+                  <span className="lvo-caption-text">{liveAssistantText}</span>
+                </p>
               </>
-            )}
+            ) : null}
           </div>
         </div>
       </div>
 
       <div className="lvo-controls">
-        <button type="button" className="lvo-btn" aria-label={micMuted ? "Unmute microphone" : "Mute microphone"} aria-pressed={micMuted} onClick={toggleMute}>
+        <button type="button" className="lvo-btn" aria-label={micMuted ? "Unmute microphone" : "Mute microphone"} aria-pressed={micMuted} onClick={() => void toggleMute()}>
           {micMuted ? <MicOff size={14} aria-hidden /> : <Mic size={14} aria-hidden />}
           <span>{micMuted ? "Unmute" : "Mute"}</span>
           <kbd className="lvo-kbd">M</kbd>
         </button>
+
+        {status === "speaking" ? (
+          <button type="button" className="lvo-btn" aria-label="Interrupt assistant" onClick={() => void interrupt()}>
+            <Hand size={14} aria-hidden />
+            <span>Interrupt</span>
+          </button>
+        ) : null}
 
         <div className="lvo-switcher-wrap">
           <button ref={switcherRef} type="button" className="lvo-btn" aria-label="Switch voice" aria-haspopup="dialog" aria-expanded={pickerOpen} onClick={() => setPickerOpen(!pickerOpen)}>
