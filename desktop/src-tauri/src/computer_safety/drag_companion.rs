@@ -1,7 +1,7 @@
 //! Platform-neutral state machine, docking math, and controller for the macOS Drag-to-Grant TCC Companion.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -17,6 +17,8 @@ pub const COMPANION_WIDTH: f64 = 520.0;
 pub const COMPANION_HEIGHT: f64 = 84.0;
 pub const COMPANION_GAP_Y: f64 = 12.0;
 pub const HELPER_APP_NAME: &str = "Orbyn Computer Use.app";
+pub const DOCK_CLEARANCE_MARGIN: f64 = 16.0;
+pub const SETTINGS_MISSING_DISMISS_TICKS: u32 = 15;
 #[cfg(target_os = "macos")]
 const TCC_CHECK_TICKS: u32 = 5;
 const MARGIN: f64 = 8.0;
@@ -107,7 +109,7 @@ impl Rect2D {
 }
 
 fn clamp_frame(rx: f64, ry: f64, v: Rect2D) -> Rect2D {
-    let (mx, my) = (v.x + MARGIN, v.y + MARGIN);
+    let (mx, my) = (v.x + MARGIN, v.y + DOCK_CLEARANCE_MARGIN);
     let x = rx
         .clamp(mx, (v.x + v.width - COMPANION_WIDTH - MARGIN).max(mx))
         .round();
@@ -139,30 +141,46 @@ pub fn is_system_settings_owner(owner: &str) -> bool {
     t.eq_ignore_ascii_case("System Settings") || t.eq_ignore_ascii_case("System Preferences")
 }
 
+/// Tracks System Settings presence across poll ticks.
+/// Returns `(seen_system_settings, consecutive_missing_ticks, should_dismiss)`.
+pub const fn update_settings_presence(
+    seen: bool,
+    missing_ticks: u32,
+    settings_visible: bool,
+) -> (bool, u32, bool) {
+    if settings_visible {
+        return (true, 0, false);
+    }
+    if !seen {
+        return (false, 0, false);
+    }
+    let next_missing = missing_ticks.saturating_add(1);
+    (
+        true,
+        next_missing,
+        next_missing >= SETTINGS_MISSING_DISMISS_TICKS,
+    )
+}
+
 fn valid_app_bundle(raw: &str) -> Option<String> {
     let p = PathBuf::from(raw.trim());
     (p.is_absolute() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")) && p.exists())
         .then(|| p.to_string_lossy().into_owned())
 }
 
-pub fn resolve_helper_bundle_path(explicit: Option<&str>) -> Option<String> {
-    if let Some(v) = explicit.and_then(valid_app_bundle) {
-        return Some(v);
-    }
-    if let Ok(env) = std::env::var("ORBYN_COMPUTER_HELPER_APP")
-        && let Some(v) = valid_app_bundle(&env)
-    {
-        return Some(v);
-    }
+fn helper_bundle_candidates(home: Option<&Path>, exe: Option<&Path>) -> Vec<PathBuf> {
     let mut cands = Vec::new();
-    if let Some(h) = std::env::var_os("HOME") {
+    if let Some(h) = home {
         cands.push(
-            PathBuf::from(h)
-                .join("Library/Application Support/Orbyn")
+            h.join("Library/Application Support/Orbyn Engineering/Computer Use")
+                .join(HELPER_APP_NAME),
+        );
+        cands.push(
+            h.join("Library/Application Support/Orbyn")
                 .join(HELPER_APP_NAME),
         );
     }
-    if let Ok(exe) = std::env::current_exe() {
+    if let Some(exe) = exe {
         if let Some(c) = exe.parent().and_then(|p| p.parent()) {
             cands.push(c.join("Helpers").join(HELPER_APP_NAME));
             cands.push(c.join("Resources/helpers").join(HELPER_APP_NAME));
@@ -175,10 +193,37 @@ pub fn resolve_helper_bundle_path(explicit: Option<&str>) -> Option<String> {
         }
     }
     cands
+}
+
+fn resolve_helper_bundle_path_from(
+    explicit: Option<&str>,
+    env_app: Option<&str>,
+    home: Option<&Path>,
+    exe: Option<&Path>,
+) -> Option<String> {
+    if let Some(v) = explicit.and_then(valid_app_bundle) {
+        return Some(v);
+    }
+    if let Some(v) = env_app.and_then(valid_app_bundle) {
+        return Some(v);
+    }
+    helper_bundle_candidates(home, exe)
         .into_iter()
         .find(|p| p.exists())
         .map(|p| p.to_string_lossy().into_owned())
-        .or_else(platform::default_bundle_path)
+}
+
+pub fn resolve_helper_bundle_path(explicit: Option<&str>) -> Option<String> {
+    let env_app = std::env::var("ORBYN_COMPUTER_HELPER_APP").ok();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let exe = std::env::current_exe().ok();
+    resolve_helper_bundle_path_from(
+        explicit,
+        env_app.as_deref(),
+        home.as_deref(),
+        exe.as_deref(),
+    )
+    .or_else(platform::default_bundle_path)
 }
 
 struct Active {
@@ -332,7 +377,12 @@ fn spawn_tracker(
             }
             emit(false, perms);
         };
-        let (mut last, mut tick): (Option<Rect2D>, u32) = (None, 0);
+        let (mut last_cg, mut tick, mut seen_settings, mut missing_ticks): (
+            Option<Rect2D>,
+            u32,
+            bool,
+            u32,
+        ) = (None, 0, false, 0);
         while !*sig
             .1
             .wait_timeout_while(lock_unpoison(&sig.0), DOCK_POLL_INTERVAL, |c| !*c)
@@ -342,11 +392,26 @@ fn spawn_tracker(
             if dismissed.load(Ordering::SeqCst) {
                 return finish(false);
             }
-            if let Some(r) = platform::compute_docked_frame()
-                && last.is_none_or(|p| (p.x - r.x).abs() > 0.5 || (p.y - r.y).abs() > 0.5)
-            {
-                last = Some(r);
-                panel.set_frame(&app, r);
+            let settings_rect = platform::find_system_settings_window_rect();
+            let (next_seen, next_missing, should_dismiss) =
+                update_settings_presence(seen_settings, missing_ticks, settings_rect.is_some());
+            seen_settings = next_seen;
+            missing_ticks = next_missing;
+            if should_dismiss {
+                dismissed.store(true, Ordering::SeqCst);
+                return finish(false);
+            }
+            if let Some(cg) = settings_rect {
+                let changed = last_cg.is_none_or(|p| {
+                    (p.x - cg.x).abs() > 0.5
+                        || (p.y - cg.y).abs() > 0.5
+                        || (p.width - cg.width).abs() > 0.5
+                        || (p.height - cg.height).abs() > 0.5
+                });
+                if changed || tick.is_multiple_of(TCC_CHECK_TICKS) {
+                    last_cg = Some(cg);
+                    panel.dock_below(&app, cg);
+                }
             }
             tick = tick.wrapping_add(1);
             if !tick.is_multiple_of(TCC_CHECK_TICKS) {
@@ -432,7 +497,7 @@ mod tests {
         let c = dock_below_system_settings(Rect2D::new(980.0, 260.0, 600.0, 540.0), 800.0, ev);
         assert_eq!(
             (c.x, c.y, fallback_centered_frame(ev).x),
-            (752.0, 58.0, 380.0)
+            (752.0, 50.0 + DOCK_CLEARANCE_MARGIN, 380.0)
         );
         assert_eq!(resolve_tcc_step(false, false), TccStep::Accessibility);
         assert_eq!(resolve_tcc_step(true, false), TccStep::ScreenRecording);
@@ -464,5 +529,85 @@ mod tests {
             resolve_helper_bundle_path(Some("/etc/passwd")).as_deref(),
             Some("/etc/passwd")
         );
+    }
+
+    #[test]
+    fn tall_system_settings_clamps_above_dock_and_centers_horizontally() {
+        let vis = Rect2D::new(0.0, 84.0, 1728.0, 995.0);
+        let cg = Rect2D::new(504.0, 39.0, 720.0, 1072.0);
+        let frame = dock_below_system_settings(cg, 1117.0, vis);
+        assert_eq!(frame.x, 604.0);
+        assert_eq!(frame.y, vis.y + DOCK_CLEARANCE_MARGIN);
+        assert!(frame.y >= vis.y + MARGIN);
+        assert!(frame.y + frame.height <= vis.y + vis.height - MARGIN);
+    }
+
+    #[test]
+    fn settings_presence_auto_dismiss_rules() {
+        // Before Settings ever appears, never dismiss prematurely.
+        let (mut seen, mut missing) = (false, 0);
+        for _ in 0..30 {
+            let dismiss;
+            (seen, missing, dismiss) = update_settings_presence(seen, missing, false);
+            assert_eq!((seen, missing, dismiss), (false, 0, false));
+        }
+
+        // Observing Settings marks it seen and resets missing count.
+        let dismiss;
+        (seen, missing, dismiss) = update_settings_presence(seen, missing, true);
+        assert_eq!((seen, missing, dismiss), (true, 0, false));
+
+        // Brief transient miss (<15 ticks) stays open and resets once visible again.
+        for expected in 1..SETTINGS_MISSING_DISMISS_TICKS {
+            let dismiss;
+            (seen, missing, dismiss) = update_settings_presence(seen, missing, false);
+            assert_eq!((seen, missing, dismiss), (true, expected, false));
+        }
+        let dismiss;
+        (seen, missing, dismiss) = update_settings_presence(seen, missing, true);
+        assert_eq!((seen, missing, dismiss), (true, 0, false));
+
+        // Sustained disappearance for 15 consecutive ticks after being seen triggers auto-dismiss.
+        for expected in 1..SETTINGS_MISSING_DISMISS_TICKS {
+            let dismiss;
+            (seen, missing, dismiss) = update_settings_presence(seen, missing, false);
+            assert_eq!((seen, missing, dismiss), (true, expected, false));
+        }
+        let dismiss;
+        (seen, missing, dismiss) = update_settings_presence(seen, missing, false);
+        assert_eq!(
+            (seen, missing, dismiss),
+            (true, SETTINGS_MISSING_DISMISS_TICKS, true)
+        );
+    }
+
+    #[test]
+    fn helper_bundle_path_prefers_orbyn_engineering_computer_use_over_legacy() {
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home =
+            std::env::temp_dir().join(format!("orbyn-helper-lookup-{}-{uniq}", std::process::id()));
+        let staged = home
+            .join("Library/Application Support/Orbyn Engineering/Computer Use")
+            .join(HELPER_APP_NAME);
+        let legacy = home
+            .join("Library/Application Support/Orbyn")
+            .join(HELPER_APP_NAME);
+        std::fs::create_dir_all(&staged).unwrap();
+        std::fs::create_dir_all(&legacy).unwrap();
+
+        let preferred = resolve_helper_bundle_path_from(None, None, Some(&home), None);
+        assert_eq!(
+            preferred.as_deref(),
+            Some(staged.to_string_lossy().as_ref())
+        );
+
+        std::fs::remove_dir_all(&staged).unwrap();
+        let fallback = resolve_helper_bundle_path_from(None, None, Some(&home), None);
+        assert_eq!(fallback.as_deref(), Some(legacy.to_string_lossy().as_ref()));
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

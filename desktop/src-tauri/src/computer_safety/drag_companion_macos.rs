@@ -143,33 +143,51 @@ unsafe fn cf_str(val: CFTypeRef) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn primary_screen_metrics() -> (f64, Rect2D) {
-    // SAFETY: Pure thread-safe Quartz display query.
+fn rect_from_ns(r: NSRect) -> Rect2D {
+    Rect2D::new(r.origin.x, r.origin.y, r.size.width, r.size.height)
+}
+
+fn primary_screen_metrics(mtm: Option<MainThreadMarker>) -> (f64, Rect2D) {
+    if let Some(mtm) = mtm {
+        let screens = NSScreen::screens(mtm);
+        if let Some(screen) = screens.firstObject().or_else(|| NSScreen::mainScreen(mtm)) {
+            let frame = screen.frame();
+            return (
+                frame.size.height.max(640.0),
+                rect_from_ns(screen.visibleFrame()),
+            );
+        }
+    }
+    // SAFETY: Pure thread-safe Quartz display query fallback when off main thread or headless.
     let b = unsafe { CGDisplayBounds(CGMainDisplayID()) };
     let (w, h) = (b.w.max(1024.0), b.h.max(640.0));
     (h, Rect2D::new(0.0, 48.0, w, (h - 76.0).max(400.0)))
 }
 
-pub fn compute_docked_frame() -> Option<Rect2D> {
-    let (h, vis) = primary_screen_metrics();
-    Some(dock_below_system_settings(
-        find_system_settings_window_rect()?,
-        h,
-        vis,
-    ))
+fn screen_metrics_for_cg_on_main(mtm: MainThreadMarker, cg: Rect2D) -> (f64, Rect2D) {
+    let (primary_h, primary_vis) = primary_screen_metrics(Some(mtm));
+    let cx = cg.x + cg.width * 0.5;
+    let cy = primary_h - (cg.y + cg.height * 0.5);
+    let vis = NSScreen::screens(mtm)
+        .iter()
+        .find(|s| {
+            let f = s.frame();
+            cx >= f.origin.x
+                && cx <= f.origin.x + f.size.width
+                && cy >= f.origin.y
+                && cy <= f.origin.y + f.size.height
+        })
+        .map_or(primary_vis, |s| rect_from_ns(s.visibleFrame()));
+    (primary_h, vis)
 }
 
 fn initial_panel_frame(mtm: MainThreadMarker) -> Rect2D {
-    compute_docked_frame().unwrap_or_else(|| {
-        let vis = NSScreen::mainScreen(mtm).map_or_else(
-            || primary_screen_metrics().1,
-            |s| {
-                let v = s.visibleFrame();
-                Rect2D::new(v.origin.x, v.origin.y, v.size.width, v.size.height)
-            },
-        );
-        fallback_centered_frame(vis)
-    })
+    if let Some(cg) = find_system_settings_window_rect() {
+        let (h, vis) = screen_metrics_for_cg_on_main(mtm, cg);
+        return dock_below_system_settings(cg, h, vis);
+    }
+    let (_, vis) = primary_screen_metrics(Some(mtm));
+    fallback_centered_frame(vis)
 }
 
 pub fn drag_pill_rect(w: f64, h: f64) -> NSRect {
@@ -463,9 +481,22 @@ impl MacCompanionHandle {
         let id = self.id;
         let _ = app.run_on_main_thread(move || LIVE.with(|s| f(&mut s.borrow_mut(), id)));
     }
-    pub fn set_frame(&self, app: &AppHandle, r: Rect2D) {
+    pub fn dock_below(&self, app: &AppHandle, cg: Rect2D) {
         self.with_live(app, move |m, id| {
-            if let Some((p, _)) = m.get(&id) {
+            let Some((p, _)) = m.get(&id) else {
+                return;
+            };
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            let (h, vis) = screen_metrics_for_cg_on_main(mtm, cg);
+            let r = dock_below_system_settings(cg, h, vis);
+            let cur = p.frame();
+            if (cur.origin.x - r.x).abs() > 0.5
+                || (cur.origin.y - r.y).abs() > 0.5
+                || (cur.size.width - r.width).abs() > 0.5
+                || (cur.size.height - r.height).abs() > 0.5
+            {
                 p.setFrame_display(ns_rect(r.x, r.y, r.width, r.height), true);
             }
         });
@@ -509,7 +540,7 @@ mod tests {
         assert!(url.isFileURL());
         let w: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(&*url);
         let _ = NSDraggingItem::initWithPasteboardWriter(NSDraggingItem::alloc(), w);
-        let (h, vis) = primary_screen_metrics();
+        let (h, vis) = primary_screen_metrics(MainThreadMarker::new());
         assert!(h >= 640.0 && vis.width >= 1024.0);
     }
 }
