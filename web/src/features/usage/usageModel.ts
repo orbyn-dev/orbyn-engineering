@@ -196,6 +196,85 @@ export function usageTotals(reports: readonly EngineUsage[], days: number, today
   };
 }
 
+export interface SpendProviderSummary {
+  id: string;
+  tokens: number;
+  /** Total priced spend (reported + estimated) in the period, or null when unpriced. */
+  cost: number | null;
+  unpriced: boolean;
+}
+
+export interface UsageSpendSummary {
+  /** Sum of priced spend across active engines in the period. */
+  periodCost: number;
+  /** Sum of priced spend for `today` (UTC YYYY-MM-DD) across active engines. */
+  dailyCost: number;
+  /** Total tokens across active engines in the period. */
+  totalTokens: number;
+  /** Per-engine spend summary ordered by tokens descending. */
+  byProvider: SpendProviderSummary[];
+}
+
+/**
+ * Canonical spend totals for Usage and Settings › Budgets.
+ * Reads `usageTotals()` (which sums each model's `estimated_cost` + `reported_cost` and each day's cost)
+ * with fallback to daily or top-level engine totals only when an engine has no priced model rows.
+ */
+export function usageSpendSummary(
+  reports: readonly EngineUsage[],
+  days: number,
+  today: Date = new Date(),
+): UsageSpendSummary {
+  const todayKey = today.toISOString().slice(0, 10);
+  const totals = usageTotals(reports, days, today);
+  const rawById = new Map(reports.map((report) => [report.engine, report]));
+  const seen = new Set<string>();
+  const byProvider: SpendProviderSummary[] = [];
+  let periodCost = 0;
+  let dailyCost = 0;
+  let totalTokens = 0;
+
+  for (const engine of totals.engines) {
+    seen.add(engine.engine);
+    const raw = rawById.get(engine.engine);
+    const daySum = engine.dailyCost.size > 0
+      ? [...engine.dailyCost.values()].reduce((sum, value) => sum + value, 0)
+      : null;
+    const hasTopCost = raw !== undefined && ((raw.estimated_cost ?? null) !== null || (raw.reported_cost ?? null) !== null);
+    const topCost = hasTopCost ? (raw.estimated_cost ?? 0) + (raw.reported_cost ?? 0) : null;
+    const cost = engine.cost ?? daySum ?? topCost;
+    if (cost !== null) periodCost += cost;
+    dailyCost += engine.dailyCost.get(todayKey) ?? 0;
+    totalTokens += engine.tokens;
+    byProvider.push({ id: engine.engine, tokens: engine.tokens, cost, unpriced: cost === null || engine.unpriced });
+  }
+
+  for (const raw of reports) {
+    if (raw.status === "no_history" || seen.has(raw.engine)) continue;
+    let tokens = 0;
+    let daySum: number | null = null;
+    for (const day of raw.days) {
+      tokens += Number(day.tokens ?? 0);
+      if ((day.estimated_cost ?? null) !== null || (day.reported_cost ?? null) !== null) {
+        const amt = (day.estimated_cost ?? 0) + (day.reported_cost ?? 0);
+        daySum = (daySum ?? 0) + amt;
+        if (day.date === todayKey) dailyCost += amt;
+      }
+    }
+    const hasTopCost = (raw.estimated_cost ?? null) !== null || (raw.reported_cost ?? null) !== null;
+    const topCost = hasTopCost ? (raw.estimated_cost ?? 0) + (raw.reported_cost ?? 0) : null;
+    const cost = daySum ?? topCost;
+    if (tokens > 0 || cost !== null) {
+      if (cost !== null) periodCost += cost;
+      totalTokens += tokens;
+      byProvider.push({ id: raw.engine, tokens, cost, unpriced: cost === null });
+    }
+  }
+
+  byProvider.sort((a, b) => b.tokens - a.tokens);
+  return { periodCost, dailyCost, totalTokens, byProvider };
+}
+
 export const formatUsd = (value: number) =>
   value.toLocaleString("en-US", { style: "currency", currency: "USD" });
 

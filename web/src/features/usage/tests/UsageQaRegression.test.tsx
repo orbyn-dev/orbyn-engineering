@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { UsageReport, UsageRequestPage, UsageSessionPage, UsageSessionRow } from "../../../api/types";
 import { createMockApi } from "../../../../mock/api";
+import { useUi } from "../../../product/state/ui";
 import { codexLimits, createFakeUsageServer, type FakeUsageServer } from "../support/fakeUsageServer";
 import { UsageCostDetails } from "../UsageCostDetails";
 import { UsagePage } from "../UsagePage";
@@ -286,4 +287,28 @@ it("renders every Usage reading against the development mock API without crashin
 
   // No duplicate React key errors across the readings (R3).
   expect(errors.mock.calls.some((call) => call.some((arg) => String(arg).includes("same key")))).toBe(false);
+});
+
+it("computes the monthly spend budget bar from canonical model/daily totals instead of $0.00", async () => {
+  useUi.getState().setPrefs({
+    spendCaps: { dailyCapUsd: null, monthlyCapUsd: 50, alertAtPercent: 80, pauseCrewAtLimit: false },
+  });
+  const mock = createMockApi();
+  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    const reply = mock.handle(method, url, body);
+    return Promise.resolve(new Response(JSON.stringify(reply.body ?? null), { status: reply.status, headers: { "Content-Type": "application/json" } }));
+  });
+
+  render(<UsagePage />);
+  await userEvent.click(await screen.findByRole("tab", { name: "Cost" }));
+  const callout = await screen.findByText(/Monthly budget/);
+  const spendBox = callout.closest("[data-usage-spend-caps='true']") as HTMLElement;
+  expect(spendBox).toHaveTextContent("Monthly budget · $16.65 / $50.00");
+  expect(spendBox).not.toHaveTextContent("$0.00 / $50.00");
+  const meter = spendBox.querySelector("[role='progressbar']");
+  expect(meter).toHaveAttribute("aria-valuenow", "33");
+  expect(spendBox.innerHTML).not.toMatch(/--bg-subtle|--status-error|--status-warn|--accent\b|#ef4444|#f59e0b|#2563eb/);
 });
