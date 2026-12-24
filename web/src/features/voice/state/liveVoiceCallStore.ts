@@ -153,6 +153,7 @@ export interface LiveVoiceCallState {
   setVoiceId(voiceId: string): void;
   setSpeed(speed: number): void;
   setLanguage(language: string): void;
+  hydrateProvider(provider: LiveTalkerProvider): void;
   setProvider(provider: LiveTalkerProvider): void;
   setPickerOpen(open: boolean): void;
   setStatus(status: LiveCallStatus): void;
@@ -186,6 +187,16 @@ const baseState = (stored: StoredPrefs) => ({
   previewingVoiceId: null as string | null,
 });
 
+function resetEndedCall(
+  set: (partial: Partial<LiveVoiceCallState>) => void,
+  extra?: Partial<LiveVoiceCallState>,
+): void {
+  teardownLiveStream();
+  useLiveVoiceUiStore.getState().clearSession();
+  clearLegacyVoiceArtifacts();
+  set({ active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", pickerOpen: false, previewingVoiceId: null, ...extra });
+}
+
 function applyLiveStreamEvent(
   event: LiveTalkerStreamEvent,
   set: (partial: Partial<LiveVoiceCallState> | ((s: LiveVoiceCallState) => Partial<LiveVoiceCallState> | LiveVoiceCallState)) => void,
@@ -193,6 +204,11 @@ function applyLiveStreamEvent(
 ): void {
   if (event.type === "status") {
     const live = event.status;
+    const cur = get();
+    if (!live.active && !live.error && cur.active && cur.status !== "connecting" && cur.status !== "error") {
+      resetEndedCall(set, { provider: live.provider, keyConfigured: live.key_configured, liveStatusLoaded: true, liveStatusError: null });
+      return;
+    }
     set((s) => ({
       provider: live.provider, keyConfigured: live.key_configured, liveStatusLoaded: true, liveStatusError: null,
       micMuted: live.active ? Boolean(live.muted) : s.micMuted,
@@ -220,14 +236,8 @@ function applyLiveStreamEvent(
   } else if (event.type === "error") {
     set((s) => (s.active ? { status: "error", error: event.message.trim() || "Live voice session error." } : s));
   } else if (event.type === "closed") {
-    teardownLiveStream();
-    if (get().status === "error") {
-      set({ sessionId: null });
-    } else {
-      useLiveVoiceUiStore.getState().clearSession();
-      clearLegacyVoiceArtifacts();
-      set({ active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", pickerOpen: false, previewingVoiceId: null });
-    }
+    if (get().status === "error") { teardownLiveStream(); set({ sessionId: null }); }
+    else resetEndedCall(set);
   }
 }
 
@@ -244,6 +254,18 @@ function attachLiveStream(
     {
       onEvent: (event) => { if (seq === callSeq) applyLiveStreamEvent(event, set, get); },
       onError: (failure) => { if (seq === callSeq && !controller.signal.aborted) set((s) => (s.active ? { status: "error", error: errorText(failure) } : s)); },
+      onClose: () => {
+        if (seq !== callSeq || controller.signal.aborted) return;
+        if (liveStreamAbort === controller) { liveStreamAbort = null; stopLiveStreamFn = null; }
+        void get().refreshLiveStatus().then((live) => {
+          if (seq !== callSeq) return;
+          const cur = get();
+          if (!cur.active || cur.status === "error") return;
+          if (!live || !live.active) {
+            resetEndedCall(set, live?.error ? { active: true, status: "error", error: live.error } : undefined);
+          }
+        });
+      },
     },
     controller.signal,
   );
@@ -298,7 +320,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
           micMuted: live.active ? Boolean(live.muted) : s.micMuted,
           sessionId: live.active ? (live.session_id ?? s.sessionId) : s.active ? s.sessionId : null,
           threadId: live.active ? (live.thread_id ?? s.threadId) : s.threadId,
-          status: live.active ? (s.status === "idle" ? "listening" : s.status) : s.active ? s.status : "idle",
+          status: live.error ? "error" : live.active ? (s.status === "idle" ? "listening" : s.status) : s.active ? s.status : "idle",
           assistantCaption: live.last_announcement ?? s.assistantCaption,
           error: live.error ?? (live.active ? null : s.error),
         };
@@ -443,6 +465,9 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     set((s) => { writePrefs({ voiceId: s.voiceId, speed: s.speed, language: valid }); return { language: valid }; });
   },
 
+  hydrateProvider(provider) {
+    set((s) => (s.active || s.providerExplicit || s.provider === provider ? s : { provider, keyConfigured: provider === "local_hybrid" }));
+  },
   setProvider(provider) {
     liveStatusSeq += 1;
     set({ provider, providerExplicit: true, keyConfigured: provider === "local_hybrid" });

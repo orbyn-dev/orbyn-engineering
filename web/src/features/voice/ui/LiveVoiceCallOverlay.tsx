@@ -142,12 +142,12 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
                 {liveUserText ? (
                   <p className="lvo-caption lvo-caption-user" data-testid="live-call-user-caption">
                     <span className="lvo-caption-who">You:</span>
-                    <span>{liveUserText}</span>
+                    <span className="lvo-caption-text">{liveUserText}</span>
                   </p>
                 ) : null}
                 <p className="lvo-caption lvo-caption-assistant" data-testid="live-call-assistant-caption">
                   <span className="lvo-caption-who">Assistant:</span>
-                  <span>{liveAssistantText}</span>
+                  <span className="lvo-caption-text">{liveAssistantText}</span>
                 </p>
               </>
             ) : null}

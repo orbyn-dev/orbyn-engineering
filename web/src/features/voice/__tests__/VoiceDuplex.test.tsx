@@ -430,8 +430,25 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
     expect(signals[0]?.aborted).toBe(true);
     expect(signals[1]?.aborted).toBe(false);
 
+    // Non-explicit hydrateProvider never clobbers active call or sets providerExplicit; SSE status(active:false) & onClose end call cleanly.
+    act(() => useLiveVoiceCallStore.getState().hydrateProvider("local_hybrid"));
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({ provider: "openai_realtime", providerExplicit: false });
+    act(() => activeHandlers?.onEvent?.({ type: "status", status: { active: false, session_id: null, provider: "openai_realtime", thread_id: null, locale: "en-US", tools: [], screen_frames_enabled: false, key_configured: true, muted: false, last_announcement: null, error: null } }));
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({ active: false, status: "idle", sessionId: null });
+
+    // refreshLiveStatus surfaces errored active session as "error", and clean SSE EOF reconciles inactive daemon session.
+    vi.spyOn(api, "voiceLiveStatus").mockResolvedValueOnce({ active: true, session_id: "live-err", provider: "openai_realtime", thread_id: thread.id, locale: "en-US", tools: [], screen_frames_enabled: false, key_configured: true, muted: false, last_announcement: null, error: "Mic disconnected" });
+    await act(async () => { await useLiveVoiceCallStore.getState().refreshLiveStatus(); });
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({ active: true, status: "error", error: "Mic disconnected" });
+
+    await act(async () => { await useLiveVoiceCallStore.getState().startCall({ threadId: thread.id }); });
+    vi.spyOn(api, "voiceLiveStatus").mockResolvedValueOnce({ active: false, session_id: null, provider: "openai_realtime", thread_id: null, locale: "en-US", tools: [], screen_frames_enabled: false, key_configured: true, muted: false, last_announcement: null, error: null });
+    await act(async () => { activeHandlers?.onClose?.(); await Promise.resolve(); });
+    await waitFor(() => expect(useLiveVoiceCallStore.getState()).toMatchObject({ active: false, status: "idle" }));
+
     // Unmounting last overlay aborts active AbortController cleanly.
+    await act(async () => { await useLiveVoiceCallStore.getState().startCall({ threadId: thread.id }); });
     view.unmount();
-    expect(signals[1]?.aborted).toBe(true);
+    expect(signals.at(-1)?.aborted).toBe(true);
   });
 });

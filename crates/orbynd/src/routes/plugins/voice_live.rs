@@ -200,6 +200,24 @@ mod tests {
             .status(),
             StatusCode::BAD_REQUEST
         );
+        let idle_audio =
+            json!({ "pcm16_base64": B64.encode([0u8, 0, 1, 0]), "sample_rate_hz": 16000 })
+                .to_string();
+        assert_eq!(
+            voice_live_audio(State(state.clone()), Bytes::from(idle_audio))
+                .await
+                .into_response()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        let huge_tr = json!({ "text": "x".repeat(16 * 1024 + 1), "is_final": true }).to_string();
+        assert_eq!(
+            voice_live_transcript(State(state.clone()), Bytes::from(huge_tr))
+                .await
+                .into_response()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
 
         core.set_voice_config(VoiceConfig {
             enabled: true,

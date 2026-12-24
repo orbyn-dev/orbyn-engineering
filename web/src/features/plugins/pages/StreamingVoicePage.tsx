@@ -106,6 +106,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   const liveStatusError = useLiveVoiceCallStore((state) => state.liveStatusError);
   const liveCallError = useLiveVoiceCallStore((state) => state.error);
   const refreshLiveStatus = useLiveVoiceCallStore((state) => state.refreshLiveStatus);
+  const hydrateLiveProvider = useLiveVoiceCallStore((state) => state.hydrateProvider);
   const setLiveProvider = useLiveVoiceCallStore((state) => state.setProvider);
 
   const [hotkeyDraft, setHotkeyDraft] = useState(voice.hotkey);
@@ -134,9 +135,9 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   useEffect(() => {
     if (!overviewLoaded) return;
     const provider: LiveTalkerProvider = voice.live_provider ?? "local_hybrid";
-    setLiveProvider(provider);
+    hydrateLiveProvider(provider);
     void refreshLiveStatus(provider);
-  }, [overviewLoaded, voice.live_provider, setLiveProvider, refreshLiveStatus]);
+  }, [overviewLoaded, voice.live_provider, hydrateLiveProvider, refreshLiveStatus]);
 
   const updateField = (patch: Partial<VoiceConfig>) => {
     void saveVoiceConfig({ ...voice, ...patch });
@@ -211,9 +212,11 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
             (!voice.enabled ? "Enable Streaming Voice above to use local full-duplex voice (no cloud API key required)."
               : !voiceStatus.ready ? voiceStatus.error ?? "Local speech recognition is not ready yet — configure a speech engine above."
                 : "Runs locally with no cloud API key required."))
-      : liveKeyConfigured
-        ? "Provider API key is stored securely in your OS Keychain."
-        : "Add a provider API key in Settings to use cloud full-duplex voice.";
+      : liveStatusError && !liveStatusLoaded ? liveStatusError
+        : !liveKeyConfigured ? "Add a provider API key in Settings to use cloud full-duplex voice."
+          : effectiveLiveError ??
+            (!voice.enabled ? "Enable Streaming Voice above to use cloud full-duplex voice."
+              : "Provider API key is stored securely in your OS Keychain.");
 
   return (
     <PluginDetailChrome

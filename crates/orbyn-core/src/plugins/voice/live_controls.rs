@@ -19,6 +19,7 @@ use super::types::{
     LiveTalkerMuteResponse, LiveTalkerTranscriptRequest, VoiceStreamEvent,
 };
 
+const MAX_LIVE_TRANSCRIPT_BYTES: usize = 16 * 1024;
 const MAX_EXTERNAL_AUDIO_BYTES: usize = 512 * 1024;
 const MIN_EXTERNAL_SAMPLE_RATE_HZ: u32 = 8_000;
 const MAX_EXTERNAL_SAMPLE_RATE_HZ: u32 = 96_000;
@@ -74,6 +75,11 @@ impl LiveTalkerController {
         voice_events_tx: &broadcast::Sender<VoiceStreamEvent>,
         tts: &Arc<dyn TtsEngine>,
     ) -> Result<LiveTalkerIngestResponse> {
+        if req.text.len() > MAX_LIVE_TRANSCRIPT_BYTES {
+            return Err(CoreError::Invalid(format!(
+                "Live transcript exceeds {MAX_LIVE_TRANSCRIPT_BYTES} bytes."
+            )));
+        }
         let snapshot = self
             .active_session_snapshot()
             .ok_or_else(|| CoreError::Invalid("No active Live Talker session.".into()))?;

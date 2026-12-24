@@ -158,11 +158,12 @@
 .lvo-wave[data-active="true"] i:nth-child(4) { height: 17px; }
 .lvo-wave[data-active="true"] i:nth-child(5) { height: 10px; }
 .lvo-captions { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.lvo-caption {
-  margin: 0; font-size: var(--text-meta); line-height: 1.4; color: var(--color-textSoft);
-  overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+.lvo-caption { margin: 0; font-size: var(--text-meta); line-height: 1.4; color: var(--color-textSoft); }
+.lvo-caption-user, .lvo-caption-assistant { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.lvo-caption-text {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
 }
-.lvo-caption-user, .lvo-caption-assistant { display: flex; align-items: baseline; gap: 6px; }
 .lvo-caption-user { color: var(--color-text); }
 .lvo-caption-who {
   flex: none; padding: 0 5px; border-radius: var(--radius-xs); background: var(--color-chip);

@@ -27,9 +27,10 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
     await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
 
-    // Honest local readiness: disabled + unavailable mock must NEVER claim "Local · Ready".
+    // Honest local readiness: disabled + unavailable mock must NEVER claim "Local · Ready", and mount must not set providerExplicit.
     expect(screen.queryByText("Local · Ready")).toBeNull();
     expect(await screen.findByText("Local · Disabled")).toBeVisible();
+    expect(useLiveVoiceCallStore.getState().providerExplicit).toBe(false);
 
     expect(screen.getByRole("link", { name: "Settings → Providers" })).toHaveAttribute(
       "href",
