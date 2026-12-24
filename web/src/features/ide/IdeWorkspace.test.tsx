@@ -550,10 +550,15 @@ it("does not abort an in-flight hard refresh on passive SSE and coalesces into o
     expect(api.codeRoots).toHaveBeenLastCalledWith(project.id, undefined, expect.any(AbortSignal), true);
 
     // Passive explorer SSE bursts arrive while the hard refresh is still in flight.
-    act(() => { dataChanged(`explorer:${project.id}`); });
-    await new Promise((resolve) => setTimeout(resolve, 240));
-    act(() => { dataChanged(`explorer:${project.id}`); });
-    await new Promise((resolve) => setTimeout(resolve, 240));
+    vi.useFakeTimers();
+    try {
+      act(() => { dataChanged(`explorer:${project.id}`); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(240); });
+      act(() => { dataChanged(`explorer:${project.id}`); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(240); });
+    } finally {
+      vi.useRealTimers();
+    }
 
     // The hard refresh must NOT be aborted or re-sent with refresh=true!
     expect(hardSignal?.aborted).toBe(false);

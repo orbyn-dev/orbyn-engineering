@@ -340,13 +340,18 @@ describe("SourceControl Round-2 hardening regressions", () => {
       expect(apiMocks.diff).toHaveBeenCalledTimes(2);
 
       // Fire multiple passive explorer bursts + window focus (AWAKE) while initial diff is still in flight.
-      act(() => { dataChanged(`explorer:${projectId}`); });
-      await new Promise((resolve) => setTimeout(resolve, 240));
-      act(() => {
-        dataChanged(`explorer:${projectId}`);
-        window.dispatchEvent(new Event("focus"));
-      });
-      await new Promise((resolve) => setTimeout(resolve, 240));
+      vi.useFakeTimers();
+      try {
+        act(() => { dataChanged(`explorer:${projectId}`); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(240); });
+        act(() => {
+          dataChanged(`explorer:${projectId}`);
+          window.dispatchEvent(new Event("focus"));
+        });
+        await act(async () => { await vi.advanceTimersByTimeAsync(240); });
+      } finally {
+        vi.useRealTimers();
+      }
 
       // Initial diff load must NEVER have been aborted or replaced while in flight!
       expect(initialSignals.every((signal) => !signal.aborted)).toBe(true);
@@ -414,8 +419,13 @@ describe("SourceControl Round-2 hardening regressions", () => {
 
       // Queue a trailing explorer reload BEFORE the in-flight load rejects.
       holdFailOnce = false;
-      act(() => { dataChanged(`explorer:${projectId}`); });
-      await new Promise((resolve) => setTimeout(resolve, 240));
+      vi.useFakeTimers();
+      try {
+        act(() => { dataChanged(`explorer:${projectId}`); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(240); });
+      } finally {
+        vi.useRealTimers();
+      }
 
       // Rejecting the first load suppresses the error and runs the coalesced retry WITH pendingHintRef intact!
       await act(async () => { rejectStageLoad(new Error("Transient git lock")); });
