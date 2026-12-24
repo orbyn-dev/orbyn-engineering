@@ -113,6 +113,20 @@ The real-service spec captures app screenshots separately from the design galler
 Implementation lives in [crew/nextgen](../web/src/features/crew/nextgen/) with
 [unit tests](../web/src/features/crew/nextgen/NextGenCards.test.tsx).
 
+## Quiet Chief (Tool-Call-Only User Comms) · Design-Ahead · #4668
+
+[Orbyn Designs](https://github.com/orbyn-dev/orbyn-designs/pull/1138) (`43c84b5b`) adds five frames in `artifacts/engineer-designs.html` and `briefs/engineering-design-match/` covering Light, Dark, Dim, and 390 px narrow parity while preserving the 4-slot topbar budget (`data-topbar-budget="4"`) and three-color discipline (Ink / Amber / Red).
+
+| Frame ID | App surface | Verification |
+| --- | --- | --- |
+| `chat-chief-quiet-live` | Quiet Chief thread while coordinating internally with parallel workers active: calm clickable footer status (`Chief is coordinating…` / `Drafting update…`), `<LiveBotActivityLine>`, zero raw Chief tools/thinking in main chat | 4-slot topbar untouched; zero raw Chief tool names exposed in live status |
+| `chat-chief-quiet-comms` | Main-chat `ChiefMessageKind` treatments (`update`, amber `question` + `Needs your decision` pill, `final` + clickable `worker_refs` chips, `fallback` + `Captured from work log · Inspect`) and `crew.chief_empty_notice` amber warning row | Three-color discipline; WCAG >= 4.5:1 across Light, Dark and Dim |
+| `chat-chief-quiet-worklog` | Docked right-side `PanelHost` `Activity -> Work log` slot (private scratchpad, collapsed reasoning & raw tools, `<crew-bot-results>` wake, `crew_tell_user` `"Jump to chat"`, filter chips + search) and `SessionPanel` quiet `"Chief work log"` jump row | Injected via `ThreadView -> PanelBody` `activitySections.workLog` slot (zero `features/panels -> features/thread` imports) |
+| `chat-chief-quiet-narrow` | 390 px narrow layout pairing touch-friendly quiet chat (`worker_refs` chips) with `PanelHost` `sheet` mode for `Activity -> Work log` | Zero horizontal overflow; keyboard/touch reachable |
+| `chief-settings-comms` | `CrewSettingsPage` `Chief communication` segmented control (`Standard` / `Comms only`) at Global & Project scope with MCP auto-fallback helper line, plus `ThreadHeaderMenu` (`...`) per-thread `"Quiet Chief (comms only)"` toggle | Reversibly toggles next-turn mode without altering past turns |
+
+Tracked by `#4668` (`#4674`, `#4675`, `#4676`).
+
 ## Screens (231)
 
 **Tools update.** The [route registry](../web/src/product/state/route.ts) and
