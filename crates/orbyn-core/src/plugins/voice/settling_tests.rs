@@ -337,3 +337,54 @@ fn preview_voice_honors_mute_and_manual_stop_propagates() {
     assert!(ok.ok && ok.spoken && ok.played && fake_tts.spoken_texts().len() == 1);
     assert!(super::driver::to_pipeline_config(&cfg, None, None, true, dir.path()).manual_stop);
 }
+
+#[test]
+fn spoken_chief_tracker_enforces_bounds_and_chief_announcement_formats_cleanly() {
+    use orbyn_contracts::ChiefMessageKind;
+
+    use super::types::{
+        LiveAnnouncement, MAX_SPOKEN_IDS_PER_RUN, MAX_SPOKEN_TRACKED_RUNS, SpokenChiefTracker,
+    };
+
+    let mut tracker = SpokenChiefTracker::default();
+    for idx in 0..MAX_SPOKEN_IDS_PER_RUN {
+        assert!(tracker.record("run-1", &format!("chief-msg-run-1-{idx}")));
+    }
+    assert!(!tracker.record("run-1", "chief-msg-run-1-0"));
+    assert!(!tracker.record("run-1", "chief-msg-run-1-overflow"));
+    assert!(tracker.contains("run-1", "chief-msg-run-1-0"));
+    tracker.clear_run("run-1");
+    assert!(!tracker.contains("run-1", "chief-msg-run-1-0"));
+
+    for idx in 0..(MAX_SPOKEN_TRACKED_RUNS + 5) {
+        assert!(tracker.record(&format!("r-{idx:04}"), "chief-msg-1"));
+    }
+    assert!(!tracker.contains("r-0000", "chief-msg-1"));
+    assert!(!tracker.contains("r-0004", "chief-msg-1"));
+    assert!(tracker.contains("r-0005", "chief-msg-1"));
+    assert!(tracker.contains(
+        &format!("r-{:04}", MAX_SPOKEN_TRACKED_RUNS + 4),
+        "chief-msg-1"
+    ));
+
+    let formatted = LiveAnnouncement::ChiefMessage {
+        thread_id: "t1".into(),
+        run_id: "r1".into(),
+        message_id: "chief-msg-r1-1".into(),
+        kind: ChiefMessageKind::Update,
+        summary: "  Build\n\tpassed  cleanly.  ".into(),
+    }
+    .format_spoken();
+    assert_eq!(formatted, "Build passed cleanly.");
+    assert_eq!(
+        LiveAnnouncement::ChiefMessage {
+            thread_id: "t1".into(),
+            run_id: "r1".into(),
+            message_id: "chief-msg-r1-2".into(),
+            kind: ChiefMessageKind::Question,
+            summary: "   ".into(),
+        }
+        .format_spoken(),
+        "Chief has a question for you."
+    );
+}

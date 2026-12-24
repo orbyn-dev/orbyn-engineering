@@ -445,11 +445,27 @@ impl Core {
                     call_index,
                     message_id.clone(),
                     parsed.kind,
-                    sanitized_message,
+                    sanitized_message.clone(),
                     message_hash,
                     parsed.idempotency_key,
                 );
             });
+        drop(_commit_guard);
+        if matches!(
+            parsed.kind,
+            ChiefMessageKind::Update | ChiefMessageKind::Question
+        ) && let Ok(voice_cfg) = self.voice_config()
+            && self.voice.announce_chief_mid_run(
+                Some(&voice_cfg),
+                &binding.scope.thread_id,
+                &binding.scope.run_id,
+                &message_id,
+                parsed.kind,
+                &sanitized_message,
+            )
+        {
+            self.record_chief_comms_spoken(&binding.scope.run_id, &message_id);
+        }
         Ok(tell_user_reply(&message_id, parsed.kind, false))
     }
 }

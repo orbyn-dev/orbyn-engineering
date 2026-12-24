@@ -1,10 +1,11 @@
 //! Request, response, and SSE payload types for Streaming Voice.
 
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use orbyn_contracts::{LiveTalkerProvider, VoiceEngineKind};
+use orbyn_contracts::{ChiefMessageKind, LiveTalkerProvider, VoiceEngineKind};
 use orbyn_voice::{ActiveWindowContext, FinalTranscript};
 use serde::{Deserialize, Serialize};
 
@@ -126,6 +127,13 @@ pub enum LiveAnnouncement {
         actor: String,
         summary: String,
     },
+    ChiefMessage {
+        thread_id: String,
+        run_id: String,
+        message_id: String,
+        kind: ChiefMessageKind,
+        summary: String,
+    },
 }
 
 impl LiveAnnouncement {
@@ -162,6 +170,17 @@ impl LiveAnnouncement {
                     format!("{subject} wants approval to {what}")
                 }
             }
+            Self::ChiefMessage { kind, summary, .. } => {
+                let clean = collapse_ws(summary);
+                if clean.is_empty() {
+                    match kind {
+                        ChiefMessageKind::Question => "Chief has a question for you.".to_owned(),
+                        _ => "Chief sent an update.".to_owned(),
+                    }
+                } else {
+                    clean
+                }
+            }
         };
         if raw.chars().count() <= MAX_SPOKEN_SUMMARY_CHARS {
             raw
@@ -178,6 +197,52 @@ impl LiveAnnouncement {
 
 fn collapse_ws(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub(super) const MAX_SPOKEN_TRACKED_RUNS: usize = 256;
+pub(super) const MAX_SPOKEN_IDS_PER_RUN: usize = 12;
+
+/// Bounded tracker of `chief-msg-*` IDs announced mid-run so `maybe_speak_completed_run`
+/// never double-speaks the same message on run close.
+#[derive(Default)]
+pub(super) struct SpokenChiefTracker {
+    runs: HashMap<String, HashSet<String>>,
+    order: VecDeque<String>,
+}
+
+impl SpokenChiefTracker {
+    pub(super) fn record(&mut self, run_id: &str, message_id: &str) -> bool {
+        if let Some(ids) = self.runs.get_mut(run_id) {
+            if ids.contains(message_id) || ids.len() >= MAX_SPOKEN_IDS_PER_RUN {
+                return false;
+            }
+            return ids.insert(message_id.to_owned());
+        }
+        while self.runs.len() >= MAX_SPOKEN_TRACKED_RUNS {
+            if let Some(evict) = self.order.pop_front() {
+                self.runs.remove(&evict);
+            } else {
+                break;
+            }
+        }
+        let mut ids = HashSet::with_capacity(2);
+        ids.insert(message_id.to_owned());
+        self.runs.insert(run_id.to_owned(), ids);
+        self.order.push_back(run_id.to_owned());
+        true
+    }
+
+    pub(super) fn contains(&self, run_id: &str, message_id: &str) -> bool {
+        self.runs
+            .get(run_id)
+            .is_some_and(|ids| ids.contains(message_id))
+    }
+
+    pub(super) fn clear_run(&mut self, run_id: &str) {
+        if self.runs.remove(run_id).is_some() {
+            self.order.retain(|id| id != run_id);
+        }
+    }
 }
 
 /// Optional request payload for `POST /api/voice/start`.
