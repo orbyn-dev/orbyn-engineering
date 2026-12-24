@@ -128,7 +128,7 @@ impl EngineDriver for BlockingDriver {
     }
 }
 
-async fn live_test_core(
+pub(super) async fn live_test_core(
     driver: Arc<dyn EngineDriver>,
 ) -> (TempDir, Arc<Core>, Arc<FakeTtsEngine>, String) {
     let dir = TempDir::new();

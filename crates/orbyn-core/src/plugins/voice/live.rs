@@ -17,6 +17,7 @@ use crate::util::new_id;
 
 use super::VoiceService;
 use super::live_capture::{BackendSlot, CaptureHandles, drive_live_events, spawn_mic_capture_loop};
+use super::live_hybrid_router::{LocalHybridCancel, TtsSpeakOptions};
 use super::live_tools::{build_talker_tools, from_voice_provider};
 use super::types::{LiveAnnouncement, LiveTalkerStatus, LiveTalkerStopResponse, VoiceStreamEvent};
 
@@ -75,10 +76,12 @@ pub struct LiveTalkerController {
     lifecycle: AsyncMutex<()>,
     pub(super) muted: Arc<AtomicBool>,
     pub(super) events_tx: broadcast::Sender<LiveTalkerEvent>,
+    pub(super) hybrid_cancel: Arc<LocalHybridCancel>,
 }
 
 impl Drop for LiveTalkerController {
     fn drop(&mut self) {
+        self.hybrid_cancel.cancel_active_turn();
         let (output_sink, capture, driver_task) = {
             let mut guard = self
                 .state
@@ -118,6 +121,7 @@ impl LiveTalkerController {
             lifecycle: AsyncMutex::new(()),
             muted: Arc::new(AtomicBool::new(false)),
             events_tx,
+            hybrid_cancel: Arc::new(LocalHybridCancel::new()),
         }
     }
 
@@ -284,9 +288,11 @@ impl LiveTalkerController {
             )
         });
 
+        let tts_options = TtsSpeakOptions::from_live_config(&config);
         let handle = tokio::spawn(drive_live_events(
             Arc::downgrade(self),
             session_id.clone(),
+            provider,
             thread_id.clone(),
             Arc::clone(&backend_slot),
             rx,
@@ -295,6 +301,8 @@ impl LiveTalkerController {
             voice_events_tx,
             Arc::clone(&tts),
             Arc::clone(&output_sink),
+            tts_options,
+            Arc::clone(&self.hybrid_cancel),
         ));
 
         let (
@@ -385,6 +393,7 @@ impl LiveTalkerController {
                 guard.driver_task.take(),
             )
         };
+        self.hybrid_cancel.cancel_active_turn();
         if let Some(sink) = output_sink {
             sink.stop();
         }
@@ -423,6 +432,7 @@ impl LiveTalkerController {
                 guard.driver_task.take(),
             )
         };
+        self.hybrid_cancel.cancel_active_turn();
         if let Some(cap) = capture {
             cap.signal_stop_now();
         }
@@ -561,6 +571,13 @@ impl VoiceService {
     /// Returns whether a full-duplex Live Talker session is active.
     pub fn is_live_active(&self) -> bool {
         self.inner.live.is_active()
+    }
+
+    pub(super) fn is_live_routed_run(&self, thread_id: &str, run_id: &str) -> bool {
+        self.inner
+            .live
+            .hybrid_cancel
+            .is_routed_run(thread_id, run_id)
     }
 
     /// Subscribes to Live Talker events emitted by the active session.

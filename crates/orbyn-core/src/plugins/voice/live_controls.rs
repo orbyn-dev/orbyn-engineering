@@ -48,6 +48,7 @@ impl LiveTalkerController {
         let snapshot = self
             .active_session_snapshot()
             .ok_or_else(|| CoreError::Invalid("No active Live Talker session.".into()))?;
+        self.hybrid_cancel.cancel_active_turn();
         if let Some(sink) = snapshot.output_sink {
             sink.clear();
         }
@@ -106,6 +107,11 @@ impl LiveTalkerController {
                 && sink.is_playing()
             {
                 sink.clear();
+            }
+            if tts.is_speaking() {
+                self.hybrid_cancel.cancel_active_turn();
+                let _ = tts.stop();
+                let _ = self.events_tx.send(LiveTalkerEvent::BargedIn);
             }
             return Ok(ingest_resp(true, false));
         }

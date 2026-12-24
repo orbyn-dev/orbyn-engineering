@@ -23,6 +23,7 @@ use crate::app::Core;
 use crate::error::{CoreError, Result};
 
 use super::live::LiveTalkerController;
+use super::live_hybrid_router::{LocalHybridCancel, LocalHybridRouter, TtsSpeakOptions};
 use super::live_tools::{
     build_live_config, cancel_active_runs, execute_talker_tool, from_voice_provider,
 };
@@ -190,6 +191,7 @@ pub(super) fn spawn_mic_capture_loop(
 pub(super) async fn drive_live_events(
     controller_weak: Weak<LiveTalkerController>,
     session_id: String,
+    provider: ContractLiveProvider,
     default_thread_id: Option<String>,
     backend: BackendSlot,
     mut rx: broadcast::Receiver<LiveTalkerEvent>,
@@ -198,7 +200,18 @@ pub(super) async fn drive_live_events(
     voice_events_tx: broadcast::Sender<VoiceStreamEvent>,
     tts: Arc<dyn TtsEngine>,
     output_sink: Arc<dyn AudioOutputSink>,
+    tts_options: TtsSpeakOptions,
+    hybrid_cancel: Arc<LocalHybridCancel>,
 ) {
+    let hybrid_router = (provider == ContractLiveProvider::LocalHybrid).then(|| {
+        LocalHybridRouter::new(
+            controller_weak.clone(),
+            Arc::clone(&hybrid_cancel),
+            events_tx.clone(),
+            Arc::clone(&tts),
+            tts_options,
+        )
+    });
     loop {
         match rx.recv().await {
             Ok(event) => {
@@ -224,6 +237,9 @@ pub(super) async fn drive_live_events(
                             error: None,
                         });
                         if is_final && is_stop_phrase(&text) {
+                            if let Some(ref router) = hybrid_router {
+                                router.cancel_active_turn();
+                            }
                             output_sink.clear();
                             let _ = tts.stop();
                             {
@@ -236,6 +252,23 @@ pub(super) async fn drive_live_events(
                             ) {
                                 cancel_active_runs(&core_arc, tid);
                             }
+                        } else if !is_final && !text.trim().is_empty() {
+                            if tts.is_speaking() {
+                                if let Some(ref router) = hybrid_router {
+                                    router.cancel_active_turn();
+                                }
+                                let _ = tts.stop();
+                            }
+                        } else if is_final
+                            && !text.trim().is_empty()
+                            && let Some(ref router) = hybrid_router
+                        {
+                            router.route_user_turn(
+                                core.as_ref().and_then(Weak::upgrade),
+                                default_thread_id.clone(),
+                                session_id.clone(),
+                                text,
+                            );
                         }
                     }
                     LiveTalkerEvent::AssistantText { .. } => {
@@ -250,10 +283,16 @@ pub(super) async fn drive_live_events(
                         }
                     }
                     LiveTalkerEvent::BargedIn => {
+                        if let Some(ref router) = hybrid_router {
+                            router.cancel_active_turn();
+                        }
                         output_sink.clear();
                         let _ = tts.stop();
                     }
                     LiveTalkerEvent::StoppedByVoice => {
+                        if let Some(ref router) = hybrid_router {
+                            router.cancel_active_turn();
+                        }
                         output_sink.clear();
                         let _ = tts.stop();
                         if let (Some(tid), Some(core_arc)) = (
@@ -298,6 +337,9 @@ pub(super) async fn drive_live_events(
         }
     }
 
+    if let Some(ref router) = hybrid_router {
+        router.cancel_active_turn();
+    }
     output_sink.stop();
     if let Some(controller) = controller_weak.upgrade()
         && let Some(capture) = controller.finish_session(&session_id)

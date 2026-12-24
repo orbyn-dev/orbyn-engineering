@@ -7,6 +7,7 @@ mod live;
 mod live_capture;
 mod live_computer;
 mod live_controls;
+mod live_hybrid_router;
 #[cfg(test)]
 mod live_io_tests;
 #[cfg(test)]
