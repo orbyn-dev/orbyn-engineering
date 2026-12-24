@@ -493,12 +493,47 @@ async fn wait_for_pid_exit(pid: u32) {
     }
 }
 
-fn pid_alive(pid: u32) -> bool {
-    // SAFETY: signal 0 only checks process existence without delivering a signal.
-    let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    if rc == 0 {
-        return true;
+pub(super) fn pid_alive_from_kill(rc: libc::c_int, errno: Option<i32>) -> bool {
+    rc == 0 || errno == Some(libc::EPERM)
+}
+
+pub(super) fn pid_alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    if pid <= 0 {
+        return false;
     }
-    let errno = std::io::Error::last_os_error().raw_os_error();
-    errno != Some(libc::ESRCH) && errno != Some(libc::EPERM)
+    // SAFETY: signal 0 only checks process existence without delivering a signal.
+    let rc = unsafe { libc::kill(pid, 0) };
+    let errno = (rc != 0)
+        .then(|| std::io::Error::last_os_error().raw_os_error())
+        .flatten();
+    pid_alive_from_kill(rc, errno)
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) async fn terminate_pids_gracefully(pids: &[u32], grace: Duration) {
+    let targets: Vec<libc::pid_t> = pids
+        .iter()
+        .filter_map(|&p| libc::pid_t::try_from(p).ok().filter(|&v| v > 0))
+        .filter(|&p| p as u32 != std::process::id())
+        .collect();
+    if targets.is_empty() {
+        return;
+    }
+    for &pid in &targets {
+        // SAFETY: validated positive PID distinct from our own process.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+    let deadline = Instant::now() + grace;
+    while !targets.iter().all(|&pid| !pid_alive(pid as u32)) && Instant::now() < deadline {
+        tokio::time::sleep(RESTART_POLL_INTERVAL).await;
+    }
+    for &pid in &targets {
+        if pid_alive(pid as u32) {
+            // SAFETY: validated positive PID distinct from our own process.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
 }

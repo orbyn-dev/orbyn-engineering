@@ -425,4 +425,27 @@ describe("permissionsBridge single-owner helper mode", () => {
     mock.plugins.setPermissions({ helper_installed: false });
     await expect(api.restartComputerHelper()).rejects.toMatchObject({ status: 422 });
   });
+
+  it("computes all_granted from accessibility && screen_recording without requiring helper microphone permission", async () => {
+    mock.plugins.setPermissions({
+      platform: "macos",
+      accessibility: true,
+      screen_recording: true,
+      microphone: false,
+      helper_installed: true,
+      helper_running: true,
+      helper_bundle_id: "com.orbyn.computer-use",
+    });
+    const granted = await readPermissionsGuideStatus();
+    expect(granted.all_granted).toBe(true);
+    expect(granted.microphone).toBe(false);
+
+    mock.plugins.setPermissions({
+      accessibility: true,
+      screen_recording: false,
+      microphone: true,
+    });
+    const missingScreen = await readPermissionsGuideStatus();
+    expect(missingScreen.all_granted).toBe(false);
+  });
 });

@@ -10,14 +10,16 @@ pub mod launcher;
 mod tests;
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use orbyn_computer::{HelperEvent, HelperPermissionsStatus};
-use orbyn_contracts::{ComputerMode, ComputerUseConfig, SystemPermissionStatus};
+use orbyn_contracts::{ActionKind, ComputerMode, ComputerUseConfig, SystemPermissionStatus};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use tokio::sync::{broadcast, watch};
 
-use super::ComputerBackend;
 use super::native_parse::plain_permission_status;
+use super::{ComputerBackend, ComputerCommand, ResolvedAction};
 use crate::store::Store;
 
 #[cfg(unix)]
@@ -126,8 +128,24 @@ impl HelperEventBridge {
                         "failed to persist disabled Computer Use config on helper interrupt"
                     );
                 }
+                let _ = tokio::time::timeout(Duration::from_secs(2), backend.stop_stream()).await;
+                let _ =
+                    tokio::time::timeout(Duration::from_secs(2), backend.sync_safety_monitor(&next))
+                        .await;
+                let overlay_backend = Arc::clone(&backend);
+                tokio::spawn(async move {
+                    let clear = ResolvedAction {
+                        kind: ActionKind::Computer,
+                        target: "overlay.stop".to_owned(),
+                        summary: "Clear desktop overlay after human interrupt".to_owned(),
+                        command: ComputerCommand::DesktopOverlay {
+                            command: "overlay.stop".to_owned(),
+                            payload: json!({ "stopped": true }),
+                        },
+                    };
+                    let _ = overlay_backend.perform(&clear).await;
+                });
                 let _ = tx.send(Some(interrupt));
-                backend.stop_stream().await;
             }
         });
         *self.task.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
@@ -183,7 +201,7 @@ pub fn helper_unavailable_permissions(
     out.helper_running = Some(false);
     out.helper_bundle_id = s.and_then(|x| x.bundle_id.clone());
     out.helper_bundle_path = s.and_then(|x| x.bundle_path.clone());
-    out.helper_installed = Some(s.is_none_or(|x| x.installed));
+    out.helper_installed = Some(s.is_some_and(|x| x.installed));
     out.ad_hoc_signed = s.and_then(|x| x.ad_hoc_signed);
     out
 }

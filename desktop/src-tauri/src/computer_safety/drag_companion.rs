@@ -7,6 +7,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
+pub use super::commands::bundle_pill_label;
+use super::commands::{probe_daemon_helper_permissions, resolve_tcc_grants};
 #[cfg(target_os = "macos")]
 use super::permissions_guide::{EVENT_PERMISSIONS_UPDATED, PermissionsGuide};
 use super::permissions_guide::{PermissionChecker, PermissionPane, PlatformPermissionChecker};
@@ -192,12 +194,15 @@ fn is_intact_app_bundle(p: &Path, require_helper_bin: bool) -> bool {
         && (!require_helper_bin || is_regular_file(&p.join(HELPER_BINARY_REL_PATH)))
 }
 
-fn valid_app_bundle(raw: &str) -> Option<String> {
-    let p = PathBuf::from(raw.trim());
-    let helper = p
+pub fn is_helper_bundle_str(raw: &str) -> bool {
+    Path::new(raw.trim())
         .file_name()
-        .is_some_and(|n| n.eq_ignore_ascii_case(HELPER_APP_NAME));
-    is_intact_app_bundle(&p, helper).then(|| p.to_string_lossy().into_owned())
+        .is_some_and(|n| n.eq_ignore_ascii_case(HELPER_APP_NAME))
+}
+
+fn same_bundle_path(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 fn helper_bundle_candidates(home: Option<&Path>, exe: Option<&Path>) -> Vec<(PathBuf, bool)> {
@@ -211,7 +216,7 @@ fn helper_bundle_candidates(home: Option<&Path>, exe: Option<&Path>) -> Vec<(Pat
         }
     }
     if let Some(exe) = exe.filter(|e| e.is_absolute()) {
-        if let Some(c) = exe.parent().and_then(|p| p.parent()) {
+        if let Some(c) = exe.parent().and_then(Path::parent) {
             cands.push((c.join("Helpers").join(HELPER_APP_NAME), true));
             cands.push((c.join("Resources/helpers").join(HELPER_APP_NAME), true));
         }
@@ -231,28 +236,47 @@ fn resolve_helper_bundle_path_from(
     home: Option<&Path>,
     exe: Option<&Path>,
 ) -> Option<String> {
-    explicit
-        .and_then(valid_app_bundle)
-        .or_else(|| env_app.and_then(valid_app_bundle))
-        .or_else(|| {
-            helper_bundle_candidates(home, exe)
-                .into_iter()
-                .find(|(p, helper)| is_intact_app_bundle(p, *helper))
-                .map(|(p, _)| p.to_string_lossy().into_owned())
-        })
+    let mut trusted: Vec<(PathBuf, bool)> = env_app
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| (PathBuf::from(s), true))
+        .into_iter()
+        .collect();
+    trusted.extend(helper_bundle_candidates(home, exe));
+    let intact = |p: &Path, h: bool| {
+        (!h || is_helper_bundle_str(&p.to_string_lossy())) && is_intact_app_bundle(p, h)
+    };
+    if let Some(raw) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        let p = PathBuf::from(raw);
+        let any_helper = trusted.iter().any(|(c, h)| *h && intact(c, true));
+        return trusted
+            .iter()
+            .any(|(c, h)| {
+                (*h || !any_helper) && intact(c, *h) && intact(&p, *h) && same_bundle_path(&p, c)
+            })
+            .then(|| p.to_string_lossy().into_owned());
+    }
+    trusted
+        .into_iter()
+        .find(|(p, h)| intact(p, *h))
+        .map(|(p, _)| p.to_string_lossy().into_owned())
 }
 
 pub fn resolve_helper_bundle_path(explicit: Option<&str>) -> Option<String> {
     let env_app = std::env::var("ORBYN_COMPUTER_HELPER_APP").ok();
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let exe = std::env::current_exe().ok();
-    resolve_helper_bundle_path_from(
+    let res = resolve_helper_bundle_path_from(
         explicit,
         env_app.as_deref(),
         home.as_deref(),
         exe.as_deref(),
-    )
-    .or_else(platform::default_bundle_path)
+    );
+    if explicit.is_some_and(|s| !s.trim().is_empty()) {
+        res
+    } else {
+        res.or_else(platform::default_bundle_path)
+    }
 }
 
 struct Active {
@@ -291,7 +315,33 @@ impl DragCompanionController {
         self.status_with(&PlatformPermissionChecker)
     }
 
+    pub fn status_for_app(&self, app: &AppHandle) -> TccCompanionStatus {
+        self.status_with_probe(&PlatformPermissionChecker, |_| {
+            probe_daemon_helper_permissions(app)
+        })
+    }
+
     pub fn status_with(&self, checker: &dyn PermissionChecker) -> TccCompanionStatus {
+        let (open, path) = self.active_state();
+        build_status(
+            checker.is_granted(PermissionPane::Accessibility),
+            checker.is_granted(PermissionPane::ScreenRecording),
+            open,
+            path,
+        )
+    }
+
+    pub fn status_with_probe<F: FnOnce(&str) -> Option<(bool, bool)>>(
+        &self,
+        checker: &dyn PermissionChecker,
+        probe: F,
+    ) -> TccCompanionStatus {
+        let (open, path) = self.active_state();
+        let (ax, sr) = resolve_tcc_grants(path.as_deref(), checker, probe);
+        build_status(ax, sr, open, path)
+    }
+
+    fn active_state(&self) -> (bool, Option<String>) {
         let (open, path) = self
             .active
             .lock()
@@ -300,37 +350,41 @@ impl DragCompanionController {
                 Some(e) if !e.dismissed.load(Ordering::SeqCst) => (true, e.path.clone()),
                 _ => (false, None),
             });
-        snapshot(
-            checker,
-            open,
-            path.or_else(|| resolve_helper_bundle_path(None)),
-        )
+        (open, path.or_else(|| resolve_helper_bundle_path(None)))
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub fn open(&self, _: AppHandle, _: Option<String>) -> Result<TccCompanionStatus, String> {
-        Ok(self.status())
+    pub fn open(&self, app: AppHandle, path: Option<String>) -> Result<TccCompanionStatus, String> {
+        if path.as_deref().is_some_and(|s| !s.trim().is_empty())
+            && resolve_helper_bundle_path(path.as_deref()).is_none()
+        {
+            return Err("Untrusted helper bundle path".to_owned());
+        }
+        Ok(self.status_for_app(&app))
     }
 
     #[cfg(target_os = "macos")]
     pub fn open(&self, app: AppHandle, path: Option<String>) -> Result<TccCompanionStatus, String> {
-        let cur = self.status();
-        if cur.all_granted {
-            let _ = self.close(Some(&app));
-            let _ = app.emit_to("main", EVENT_TCC_UPDATED, &cur);
-            return Ok(cur);
-        }
+        let bundle = resolve_helper_bundle_path(path.as_deref())
+            .ok_or("Missing or untrusted Orbyn Computer Use.app path")?;
+        let helper_mode = is_helper_bundle_str(&bundle);
+        let (ax, sr) = resolve_tcc_grants(Some(&bundle), &PlatformPermissionChecker, |_| {
+            probe_daemon_helper_permissions(&app)
+        });
+        let cur = build_status(ax, sr, false, Some(bundle.clone()));
         if let Some(prev) = self.active.lock().ok().and_then(|mut g| g.take()) {
             prev.cancel();
             prev.panel.close(&app);
         }
-        let bundle = resolve_helper_bundle_path(path.as_deref())
-            .ok_or("Missing Orbyn Computer Use.app path")?;
+        if cur.all_granted {
+            let _ = app.emit_to("main", EVENT_TCC_UPDATED, &cur);
+            return Ok(cur);
+        }
         let pane_opened = Arc::new(AtomicBool::new(cur.step.pane().is_none()));
         if let Some(pane) = cur.step.pane() {
             let opened = pane_opened.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                let _ = PermissionsGuide::open_pane(pane);
+                let _ = open_pane_for_mode(pane, helper_mode);
                 opened.store(true, Ordering::SeqCst);
             });
         }
@@ -339,15 +393,14 @@ impl DragCompanionController {
         let panel =
             platform::MacCompanionHandle::open(&app, bundle.clone(), cur.step, dismissed.clone())?;
         if let Ok(mut g) = self.active.lock() {
-            let active = Active {
+            *g = Some(Active {
                 sig: sig.clone(),
                 dismissed: dismissed.clone(),
                 path: Some(bundle.clone()),
                 panel: panel.clone(),
-            };
-            *g = Some(active);
+            });
         }
-        let status = self.status();
+        let status = build_status(ax, sr, true, Some(bundle.clone()));
         let _ = app.emit_to("main", EVENT_TCC_UPDATED, &status);
         spawn_tracker(
             self.active.clone(),
@@ -358,6 +411,7 @@ impl DragCompanionController {
             panel,
             cur.step,
             bundle,
+            (ax, sr),
         );
         Ok(status)
     }
@@ -370,7 +424,7 @@ impl DragCompanionController {
                 a.panel.close(h);
             }
         }
-        let s = self.status();
+        let s = app.map_or_else(|| self.status(), |h| self.status_for_app(h));
         if let Some(h) = app {
             let _ = h.emit_to("main", EVENT_TCC_UPDATED, &s);
         }
@@ -389,11 +443,13 @@ fn spawn_tracker(
     panel: Arc<platform::MacCompanionHandle>,
     mut step: TccStep,
     bundle: String,
+    mut last_grants: (bool, bool),
 ) {
     use tauri::Manager;
+    let helper_mode = is_helper_bundle_str(&bundle);
     std::thread::spawn(move || {
         let emit_perms = || {
-            if let Some(cs) = app.try_state::<super::ComputerSafety>() {
+            if !helper_mode && let Some(cs) = app.try_state::<super::ComputerSafety>() {
                 let _ = app.emit_to(
                     "main",
                     EVENT_PERMISSIONS_UPDATED,
@@ -401,14 +457,14 @@ fn spawn_tracker(
                 );
             }
         };
-        let emit = |open, perms| {
-            let s = snapshot(&PlatformPermissionChecker, open, Some(bundle.clone()));
+        let emit = |open, perms, (ax, sr)| {
+            let s = build_status(ax, sr, open, Some(bundle.clone()));
             let _ = app.emit_to("main", EVENT_TCC_UPDATED, &s);
             if perms {
                 emit_perms();
             }
         };
-        let finish = |perms| {
+        let finish = |perms, grants| {
             panel.close(&app);
             let owns_slot = slot.lock().ok().is_some_and(|mut g| {
                 g.as_ref()
@@ -417,7 +473,7 @@ fn spawn_tracker(
                     .is_some()
             });
             if owns_slot {
-                emit(false, perms);
+                emit(false, perms, grants);
             } else if perms {
                 emit_perms();
             }
@@ -430,7 +486,7 @@ fn spawn_tracker(
             .0
         {
             if dismissed.load(Ordering::SeqCst) {
-                return finish(false);
+                return finish(false, last_grants);
             }
             let rect = platform::find_system_settings_window_rect();
             let ready = pane_opened.load(Ordering::SeqCst);
@@ -446,7 +502,7 @@ fn spawn_tracker(
                 update_settings_presence(ready, seen, missing, presence);
             if should_dismiss {
                 dismissed.store(true, Ordering::SeqCst);
-                return finish(false);
+                return finish(false, last_grants);
             }
             if let Some(cg) = rect {
                 let changed = last_cg.is_none_or(|p| {
@@ -464,32 +520,48 @@ fn spawn_tracker(
             if !tick.is_multiple_of(TCC_CHECK_TICKS) {
                 continue;
             }
-            let c = PlatformPermissionChecker;
-            let next = resolve_tcc_step(
-                c.is_granted(PermissionPane::Accessibility),
-                c.is_granted(PermissionPane::ScreenRecording),
-            );
+            let grants = if helper_mode {
+                let Some(g) = probe_daemon_helper_permissions(&app) else {
+                    continue;
+                };
+                g
+            } else {
+                let c = PlatformPermissionChecker;
+                (
+                    c.is_granted(PermissionPane::Accessibility),
+                    c.is_granted(PermissionPane::ScreenRecording),
+                )
+            };
+            last_grants = grants;
+            let next = resolve_tcc_step(grants.0, grants.1);
             match step_transition_action(step, next) {
                 StepTransition::None => {}
                 StepTransition::AdvanceTo(pane) => {
                     step = next;
                     missing = 0;
-                    let _ = PermissionsGuide::open_pane(pane);
+                    let _ = open_pane_for_mode(pane, helper_mode);
                     panel.update_step(&app, next);
-                    emit(true, true);
+                    emit(true, !helper_mode, last_grants);
                 }
                 StepTransition::AutoDismiss => {
                     dismissed.store(true, Ordering::SeqCst);
-                    return finish(true);
+                    return finish(!helper_mode, last_grants);
                 }
             }
         }
     });
 }
 
-fn snapshot(c: &dyn PermissionChecker, open: bool, path: Option<String>) -> TccCompanionStatus {
-    let ax = c.is_granted(PermissionPane::Accessibility);
-    let sr = c.is_granted(PermissionPane::ScreenRecording);
+#[cfg(target_os = "macos")]
+fn open_pane_for_mode(pane: PermissionPane, helper_mode: bool) -> Result<(), String> {
+    if helper_mode {
+        platform::open_settings_url_only(pane)
+    } else {
+        PermissionsGuide::open_pane(pane)
+    }
+}
+
+fn build_status(ax: bool, sr: bool, open: bool, path: Option<String>) -> TccCompanionStatus {
     let step = resolve_tcc_step(ax, sr);
     let all = matches!(step, TccStep::Complete);
     TccCompanionStatus {
@@ -499,11 +571,7 @@ fn snapshot(c: &dyn PermissionChecker, open: bool, path: Option<String>) -> TccC
         screen_recording: sr,
         all_granted: all,
         step,
-        step_index: if matches!(step, TccStep::Accessibility) {
-            1
-        } else {
-            2
-        },
+        step_index: u8::from(!matches!(step, TccStep::Accessibility)) + 1,
         total_steps: 2,
         helper_bundle_path: path,
     }
@@ -522,65 +590,3 @@ mod platform {
 #[cfg(test)]
 #[path = "drag_companion_tests.rs"]
 mod extra_tests;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct Stub(bool, bool);
-    impl PermissionChecker for Stub {
-        fn is_granted(&self, p: PermissionPane) -> bool {
-            match p {
-                PermissionPane::Accessibility => self.0,
-                PermissionPane::ScreenRecording => self.1,
-                _ => false,
-            }
-        }
-        fn open_pane(&self, _: PermissionPane) -> Result<(), String> {
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn docking_math_step_progression_and_controller_stubs() {
-        let vis = Rect2D::new(0.0, 48.0, 1440.0, 827.0);
-        let d = dock_below_system_settings(Rect2D::new(300.0, 100.0, 720.0, 500.0), 900.0, vis);
-        assert_eq!((d.x, d.y), (400.0, 204.0));
-        let ev = Rect2D::new(0.0, 50.0, 1280.0, 725.0);
-        let c = dock_below_system_settings(Rect2D::new(980.0, 260.0, 600.0, 540.0), 800.0, ev);
-        assert_eq!(
-            (c.x, c.y, fallback_centered_frame(ev).x),
-            (752.0, 50.0 + DOCK_CLEARANCE_MARGIN, 380.0)
-        );
-        assert_eq!(resolve_tcc_step(false, false), TccStep::Accessibility);
-        assert_eq!(resolve_tcc_step(true, false), TccStep::ScreenRecording);
-        assert_eq!(resolve_tcc_step(true, true), TccStep::Complete);
-        let a = step_transition_action(TccStep::Accessibility, TccStep::ScreenRecording);
-        assert_eq!(
-            a,
-            StepTransition::AdvanceTo(PermissionPane::ScreenRecording)
-        );
-        let b = step_transition_action(TccStep::ScreenRecording, TccStep::Complete);
-        assert_eq!(b, StepTransition::AutoDismiss);
-        assert!(is_system_settings_owner("System Settings") && !is_system_settings_owner("Finder"));
-        let ctrl = DragCompanionController::default();
-        let s1 = ctrl.status_with(&Stub(false, false));
-        assert_eq!(
-            (s1.supported, s1.open, s1.step_index),
-            (cfg!(target_os = "macos"), false, 1)
-        );
-        assert_eq!(
-            ctrl.status_with(&Stub(true, false)).step,
-            TccStep::ScreenRecording
-        );
-        assert!(ctrl.status_with(&Stub(true, true)).all_granted && !ctrl.close(None).open);
-        assert_ne!(
-            resolve_helper_bundle_path(Some("rel/Evil.app")).as_deref(),
-            Some("rel/Evil.app")
-        );
-        assert_ne!(
-            resolve_helper_bundle_path(Some("/etc/passwd")).as_deref(),
-            Some("/etc/passwd")
-        );
-    }
-}

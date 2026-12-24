@@ -6,11 +6,9 @@
 use std::ffi::c_void;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use block2::RcBlock;
-use objc2::msg_send;
-use objc2::runtime::{AnyClass, Bool};
-use objc2_foundation::{NSBundle, NSString};
+use objc2_foundation::NSBundle;
 use orbyn_computer::HelperPermissionPane;
 
 type Boolean = u8;
@@ -18,16 +16,17 @@ type CFTypeRef = *const c_void;
 type CFDictionaryRef = *const c_void;
 type CFAllocatorRef = *const c_void;
 
-/// `AVAuthorizationStatus` values in AVFoundation.
-const AV_AUTHORIZATION_STATUS_NOT_DETERMINED: isize = 0;
-const AV_AUTHORIZATION_STATUS_AUTHORIZED: isize = 3;
-
 /// `kSecCSSigningInformation` flag for `SecCodeCopySigningInformation`.
 const K_SEC_CS_SIGNING_INFORMATION: u32 = 2;
 /// `kSecCodeSignatureAdhoc` bit in `kSecCodeInfoFlags`.
 const K_SEC_CODE_SIGNATURE_ADHOC: u64 = 0x0002;
 /// `kCFNumberSInt64Type` in CoreFoundation.
 const K_CF_NUMBER_SINT64_TYPE: i32 = 4;
+
+/// Tracks whether the user has triggered the Screen Recording prompt/pane in this helper process.
+/// macOS caches per-process Screen Recording denial until restart, so the relaunch hint only
+/// applies after Screen Recording has been requested while still ungranted.
+static SCREEN_RECORDING_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -73,22 +72,6 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-#[link(name = "AVFoundation", kind = "framework")]
-unsafe extern "C" {}
-
-fn microphone_authorization_status() -> Option<isize> {
-    let cls = AnyClass::get(c"AVCaptureDevice")?;
-    let media_type = NSString::from_str("soun");
-    // SAFETY: `AVCaptureDevice` is a standard AVFoundation class and
-    // `+authorizationStatusForMediaType:` takes an `NSString *` and returns `NSInteger`.
-    let status: isize = unsafe { msg_send![cls, authorizationStatusForMediaType: &*media_type] };
-    Some(status)
-}
-
-fn microphone_granted() -> bool {
-    microphone_authorization_status() == Some(AV_AUTHORIZATION_STATUS_AUTHORIZED)
-}
-
 fn request_accessibility_prompt() {
     // SAFETY: `kAXTrustedCheckOptionPrompt` and `kCFBooleanTrue` are immortal CoreFoundation
     // constants; `CFDictionaryCreate` builds a temporary 1-entry dictionary passed to
@@ -112,31 +95,12 @@ fn request_accessibility_prompt() {
 }
 
 fn request_screen_recording_access() {
+    SCREEN_RECORDING_REQUESTED.store(true, Ordering::Release);
     // SAFETY: takes no arguments, touches no memory, and asks macOS to register this process
     // in System Settings -> Screen Recording and show the consent prompt when appropriate.
     unsafe {
         let _ = CGRequestScreenCaptureAccess();
     }
-}
-
-fn request_microphone_access() {
-    let Some(cls) = AnyClass::get(c"AVCaptureDevice") else {
-        return;
-    };
-    let media_type = NSString::from_str("soun");
-    let handler = RcBlock::new(|_granted: Bool| {});
-    // SAFETY: `AVCaptureDevice` is a standard AVFoundation class and
-    // `+requestAccessForMediaType:completionHandler:` takes an `NSString *` and
-    // a `void (^)(BOOL)` block (which AVFoundation copies asynchronously).
-    let _: () = unsafe {
-        msg_send![cls, requestAccessForMediaType: &*media_type, completionHandler: &*handler]
-    };
-}
-
-fn has_microphone_usage_description() -> bool {
-    let bundle = NSBundle::mainBundle();
-    let key = NSString::from_str("NSMicrophoneUsageDescription");
-    bundle.objectForInfoDictionaryKey(&key).is_some()
 }
 
 fn open_settings_url(url: &str) -> Result<(), String> {
@@ -157,17 +121,22 @@ fn open_settings_url(url: &str) -> Result<(), String> {
 }
 
 /// Checks whether the current helper process holds the given macOS TCC grant.
+///
+/// `Orbyn Computer Use.app` never records audio (`audio-input` entitlement is forbidden),
+/// so `Microphone` always reports `false` without querying AVFoundation.
 pub fn is_granted(pane: HelperPermissionPane) -> bool {
     match pane {
         // SAFETY: takes no arguments and only reads the Accessibility grant.
         HelperPermissionPane::Accessibility => unsafe { AXIsProcessTrusted() != 0 },
         // SAFETY: takes no arguments and only reads the Screen Recording grant.
         HelperPermissionPane::ScreenRecording => unsafe { CGPreflightScreenCaptureAccess() != 0 },
-        HelperPermissionPane::Microphone => microphone_granted(),
+        HelperPermissionPane::Microphone => false,
     }
 }
 
 /// Triggers the native OS consent prompt (where applicable) and opens the matching Settings pane.
+///
+/// Never prompts Microphone TCC on `Orbyn Computer Use.app` (which never accesses audio).
 pub fn open_pane(pane: HelperPermissionPane) -> Result<(), String> {
     match pane {
         HelperPermissionPane::Accessibility => {
@@ -178,21 +147,24 @@ pub fn open_pane(pane: HelperPermissionPane) -> Result<(), String> {
             request_screen_recording_access();
             open_settings_url(pane.settings_url())
         }
-        HelperPermissionPane::Microphone => {
-            if microphone_authorization_status() == Some(AV_AUTHORIZATION_STATUS_NOT_DETERMINED)
-                && has_microphone_usage_description()
-            {
-                request_microphone_access();
-                return Ok(());
-            }
-            open_settings_url(pane.settings_url())
-        }
+        HelperPermissionPane::Microphone => open_settings_url(pane.settings_url()),
     }
 }
 
+/// Pure helper computing whether the Screen Recording relaunch hint should be displayed.
+pub const fn screen_recording_requires_relaunch_with(
+    granted: bool,
+    requested: bool,
+) -> Option<bool> {
+    Some(!granted && requested)
+}
+
 /// Reports whether Screen Recording requires relaunching the helper once granted.
-pub const fn screen_recording_requires_relaunch(granted: bool) -> Option<bool> {
-    Some(!granted)
+pub fn screen_recording_requires_relaunch(granted: bool) -> Option<bool> {
+    screen_recording_requires_relaunch_with(
+        granted,
+        SCREEN_RECORDING_REQUESTED.load(Ordering::Acquire),
+    )
 }
 
 /// Inspects the current helper's code signature to report whether it is ad-hoc signed.
@@ -239,4 +211,35 @@ pub fn bundle_info() -> (Option<String>, Option<String>) {
     let bundle_id = bundle.bundleIdentifier().map(|s| s.to_string());
     let bundle_path = Some(bundle.bundlePath().to_string()).filter(|p| !p.is_empty());
     (bundle_id, bundle_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screen_recording_relaunch_hint_only_shows_after_request_while_ungranted() {
+        assert_eq!(
+            screen_recording_requires_relaunch_with(false, false),
+            Some(false)
+        );
+        assert_eq!(
+            screen_recording_requires_relaunch_with(false, true),
+            Some(true)
+        );
+        assert_eq!(
+            screen_recording_requires_relaunch_with(true, false),
+            Some(false)
+        );
+        assert_eq!(
+            screen_recording_requires_relaunch_with(true, true),
+            Some(false)
+        );
+        assert_eq!(screen_recording_requires_relaunch(true), Some(false));
+    }
+
+    #[test]
+    fn helper_never_reports_or_requires_microphone_grant() {
+        assert!(!is_granted(HelperPermissionPane::Microphone));
+    }
 }

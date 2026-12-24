@@ -152,7 +152,7 @@ function parseDesktopStatus(raw: unknown): PermissionsGuideStatus | null {
   const microphone = raw.microphone === true;
   const platform = typeof raw.platform === "string" ? raw.platform : "unknown";
   const allGranted =
-    typeof raw.all_granted === "boolean" ? raw.all_granted : accessibility && screenRecording && microphone;
+    typeof raw.all_granted === "boolean" ? raw.all_granted : accessibility && screenRecording;
   const polling = raw.polling === true;
   const parsedPanes: PermissionPaneStatus[] = Array.isArray(raw.panes)
     ? raw.panes.flatMap((item): PermissionPaneStatus[] => {
@@ -185,7 +185,7 @@ function parseDesktopStatus(raw: unknown): PermissionsGuideStatus | null {
 
 function fromSystemStatus(status: SystemPermissionStatus, polling = false): PermissionsGuideStatus {
   const helperInstalled = status.helper_installed === true;
-  const allGranted = status.accessibility && status.screen_recording && status.microphone;
+  const allGranted = status.accessibility && status.screen_recording;
   return {
     supported: helperInstalled,
     platform: status.platform,

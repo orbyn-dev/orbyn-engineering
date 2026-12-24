@@ -21,6 +21,12 @@ pub const HELPER_SHA256_STAMP: &str = ".orbyn-helper.sha256";
 pub const HELPER_APP_ENV: &str = "ORBYN_COMPUTER_HELPER_APP";
 pub const HELPER_STAGE_DIR_ENV: &str = "ORBYN_COMPUTER_HELPER_STAGE_DIR";
 
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const ORPHAN_PS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const ORPHAN_SIGTERM_GRACE: std::time::Duration = std::time::Duration::from_millis(400);
 #[cfg(target_os = "macos")]
 const OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 #[cfg(target_os = "macos")]
@@ -360,19 +366,23 @@ async fn launch_managed_app(src: &Path, stage_dir: &Path) -> Result<LaunchedHelp
     .map_err(|e| err(format!("helper staging task panic: {e}")))?
     .map_err(|e| err(format!("stage helper: {e}")))?;
 
-    launch_via_open(
+    if let Err(e) = launch_via_open(
         &staged.staged_app,
         &rt.socket_path,
         &rt.token_path,
         std::process::id(),
     )
     .await
-    .map_err(|e| err(format!("launch helper: {e}")))?;
+    {
+        terminate_orphaned_helper(&rt.socket_path).await;
+        return Err(err(format!("launch helper: {e}")));
+    }
 
     let deadline = tokio::time::Instant::now() + LAUNCH_CONNECT_TIMEOUT;
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
+            terminate_orphaned_helper(&rt.socket_path).await;
             return Err(err(format!(
                 "timed out waiting for {HELPER_APP_NAME} to listen"
             )));
@@ -385,7 +395,10 @@ async fn launch_managed_app(src: &Path, stage_dir: &Path) -> Result<LaunchedHelp
                     runtime_guard: Some(rt),
                 });
             }
-            Err(e) if tokio::time::Instant::now() >= deadline => return Err(e),
+            Err(e) if tokio::time::Instant::now() >= deadline => {
+                terminate_orphaned_helper(&rt.socket_path).await;
+                return Err(e);
+            }
             Err(_) => {
                 let wait = LAUNCH_POLL_INTERVAL
                     .min(deadline.saturating_duration_since(tokio::time::Instant::now()));
@@ -395,6 +408,71 @@ async fn launch_managed_app(src: &Path, stage_dir: &Path) -> Result<LaunchedHelp
             }
         }
     }
+}
+
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn contains_arg_boundary(args: &str, needle: &str) -> bool {
+    args.match_indices(needle).any(|(idx, _)| {
+        let before = idx == 0 || args[..idx].ends_with(char::is_whitespace);
+        let after = &args[idx + needle.len()..];
+        before && (after.is_empty() || after.starts_with(char::is_whitespace))
+    })
+}
+
+/// Parses `ps -ww -u <uid> -o pid=,args=` output to find any orphaned helper PID launched for
+/// the exact unique `socket_path` (excluding `self_pid`).
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) fn find_pids_matching_socket(
+    ps_output: &str,
+    socket_path: &Path,
+    self_pid: u32,
+) -> Vec<u32> {
+    let Some(sock_str) = socket_path.to_str() else {
+        return Vec::new();
+    };
+    let needle = format!("--socket {sock_str}");
+    ps_output
+        .lines()
+        .filter_map(|line| {
+            let (pid_str, args) = line.trim_start().split_once(char::is_whitespace)?;
+            let pid = pid_str.parse::<u32>().ok()?;
+            (pid > 0
+                && pid != self_pid
+                && args.contains("orbyn-computer-use")
+                && contains_arg_boundary(args, &needle))
+            .then_some(pid)
+        })
+        .collect()
+}
+
+/// Terminates any helper process launched for `socket_path` before `RuntimeSessionGuard` drops.
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) async fn terminate_orphaned_helper(socket_path: &Path) {
+    // SAFETY: `geteuid` takes no arguments and cannot fail.
+    let uid = unsafe { libc::geteuid() }.to_string();
+    let mut std_cmd = std::process::Command::new("/bin/ps");
+    orbyn_host::child_env::for_tool(&mut std_cmd);
+    let mut cmd = tokio::process::Command::from(std_cmd);
+    cmd.args(["-ww", "-u", &uid, "-o", "pid=,args="])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let Ok(child) = cmd.spawn() else {
+        return;
+    };
+    let Ok(Ok(out)) = tokio::time::timeout(ORPHAN_PS_TIMEOUT, child.wait_with_output()).await
+    else {
+        return;
+    };
+    let pids = find_pids_matching_socket(
+        &String::from_utf8_lossy(&out.stdout),
+        socket_path,
+        std::process::id(),
+    );
+    super::driver::terminate_pids_gracefully(&pids, ORPHAN_SIGTERM_GRACE).await;
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
