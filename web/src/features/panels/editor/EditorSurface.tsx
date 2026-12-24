@@ -139,10 +139,10 @@ export function EditorSurface({
       event.preventDefault();
       event.stopPropagation();
       open(key === "f" ? "find" : "goto");
-    } else if (key === "s" && onSave) {
+    } else if (key === "s") {
       event.preventDefault();
       event.stopPropagation();
-      onSave();
+      onSave?.();
     }
   };
   const count = needle === "" ? "" : matches.length === 0 ? "No matches" : `${shown + 1} of ${matches.length}`;
@@ -157,10 +157,13 @@ export function EditorSurface({
             <ChevronRight size={12} aria-hidden />
           </span>
         ))}
-        {onOpenInCode ? (
+        {onOpenInCode && standing === "read-only" ? (
           <Button small onClick={() => onOpenInCode(position.line, position.col)}>Open in Code</Button>
         ) : <b title={path}>{name}</b>}
         <span className="ed-sp" />
+        {onOpenInCode && standing !== "read-only" ? (
+          <Button small tone="quiet" onClick={() => onOpenInCode(position.line, position.col)}>Open in Code</Button>
+        ) : null}
         <IconButton label={`Find ${formatShortcut("mod+f")}`} pressed={bar === "find"} onClick={() => (bar === "find" ? closeBar() : open("find"))}>
           <Search size={14} aria-hidden />
         </IconButton>
@@ -272,7 +275,7 @@ export function EditorSurface({
         <span className="ed-meta">
           {language.label} · UTF-8 · {eolLabel ?? rawEnding} · {indentOf(text)}
         </span>
-        {onOpenInCode ? null : <span className="ed-end" data-standing={standing}>
+        {onOpenInCode && standing === "read-only" ? null : <span className="ed-end" data-standing={standing}>
           {standing === "read-only" ? <Lock size={12} aria-hidden /> : null}
           {standing === "saved" ? "Saved" : standing === "unsaved" ? "Unsaved" : "Read-only"}
         </span>}

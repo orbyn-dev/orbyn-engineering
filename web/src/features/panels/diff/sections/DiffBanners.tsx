@@ -150,7 +150,7 @@ export function DiffConflictBanner({ conflicts, threadId }: { conflicts: number;
     <div className="x2banner">
       <span>{conflicts === 1 ? "Merge conflict in 1 file." : `Merge conflict in ${conflicts} files.`} Resolve them in the editor, then refresh.</span>
       <span className="sp" />
-      <Button small tone="quiet" onClick={() => void openInEditor(threadId, ".")}>Open in editor</Button>
+      <Button small tone="quiet" onClick={() => void openInEditor(threadId, ".")}>Open in External Editor</Button>
     </div>
   );
 }

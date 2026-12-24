@@ -1,12 +1,13 @@
 import { AlertTriangle, Check, Info, Loader2, RotateCw, X } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { parseFileLocation } from "../../../product/state/navigation/codeNavigation";
 import { navigate } from "../../../product/state/route";
 import { SemReviewCertificate } from "../../../product/sem/SemReviewCertificate";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Empty } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { BotFace, resolveConfiguredFaceStyle, useCrewFlag, useCrewProfiles, type BotFaceStyle } from "../../crew";
-import { openInEditor } from "../files/openInEditor";
+import { openThreadFileInCode } from "../files/openInEditor";
 import { gateApi, notifyGateChanged, useThreadGate } from "./gateClient";
 import type { GateFinding, GateFindingSeverity, GateStep, ThreadGateState } from "./gateTypes";
 import { checkLabels, checkReasons } from "./runEvidence";
@@ -29,6 +30,7 @@ function FindingCard({
   selected,
   busyAction,
   onSelect,
+  onOpenLocation,
   onApplyFix,
   onDismiss,
   onKeyDown,
@@ -38,6 +40,7 @@ function FindingCard({
   selected: boolean;
   busyAction: string | null;
   onSelect(): void;
+  onOpenLocation?(): void;
   onApplyFix?(): void;
   onDismiss?(): void;
   onKeyDown(event: KeyboardEvent<HTMLButtonElement>): void;
@@ -88,8 +91,13 @@ function FindingCard({
           {finding.log}
         </pre>
       ) : null}
-      {selected && (onApplyFix || onDismiss) ? (
+      {selected && (onOpenLocation || onApplyFix || onDismiss) ? (
         <div className="gate-actions">
+          {onOpenLocation ? (
+            <Button small tone="quiet" onClick={onOpenLocation}>
+              Open in Code
+            </Button>
+          ) : null}
           {onApplyFix ? (
             <Button small tone="primary" busy={busyAction === `apply:${finding.id}`} disabled={busyAction !== null} onClick={onApplyFix}>
               Apply fix
@@ -170,22 +178,37 @@ function SelectedFindings({
         <span className="gate-count">{gate.countLabel}</span>
       </div>
       <ul className="gate-findings" aria-label="Gate findings">
-        {gate.findings.map((finding, index) => (
-          <FindingCard
-            key={finding.id}
-            finding={finding}
-            selected={finding.id === selectedId}
-            busyAction={busyAction}
-            onSelect={() => choose(finding.id)}
-            onApplyFix={client.applyFix ? () => void runAction(`apply:${finding.id}`, () => client.applyFix!(threadId, finding.id)) : undefined}
-            onDismiss={client.dismissFinding ? () => void runAction(`dismiss:${finding.id}`, () => client.dismissFinding!(threadId, finding.id)) : undefined}
-            onKeyDown={(event) => onKeyDown(index, event)}
-            buttonRef={(element) => {
-              if (element) refs.current.set(finding.id, element);
-              else refs.current.delete(finding.id);
-            }}
-          />
-        ))}
+        {gate.findings.map((finding, index) => {
+          const parsedLoc = finding.location ? parseFileLocation(finding.location) : null;
+          const canOpenLoc = Boolean(parsedLoc && parsedLoc.path && /[/.]/.test(parsedLoc.path));
+          return (
+            <FindingCard
+              key={finding.id}
+              finding={finding}
+              selected={finding.id === selectedId}
+              busyAction={busyAction}
+              onSelect={() => choose(finding.id)}
+              onOpenLocation={
+                canOpenLoc && parsedLoc
+                  ? () =>
+                      void openThreadFileInCode(threadId, parsedLoc.path, {
+                        line: parsedLoc.line,
+                        endLine: parsedLoc.endLine,
+                        column: parsedLoc.column,
+                        basis: "repository",
+                      })
+                  : undefined
+              }
+              onApplyFix={client.applyFix ? () => void runAction(`apply:${finding.id}`, () => client.applyFix!(threadId, finding.id)) : undefined}
+              onDismiss={client.dismissFinding ? () => void runAction(`dismiss:${finding.id}`, () => client.dismissFinding!(threadId, finding.id)) : undefined}
+              onKeyDown={(event) => onKeyDown(index, event)}
+              buttonRef={(element) => {
+                if (element) refs.current.set(finding.id, element);
+                else refs.current.delete(finding.id);
+              }}
+            />
+          );
+        })}
       </ul>
       {gate.canCommitAnyway || gate.canAskAgentFix ? (
         <div className="gate-actions">
@@ -242,7 +265,11 @@ export function GatePanel({ threadId }: { threadId: string }) {
         compact
         icon={<BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" size={24} halo animated={animated} />}
         onJumpToCaller={(caller) => {
-          void openInEditor(threadId, caller.file_path, caller.start_line);
+          void openThreadFileInCode(threadId, caller.file_path, {
+            line: caller.start_line,
+            endLine: caller.end_line ?? null,
+            basis: "repository",
+          });
         }}
       />
     ) : null;

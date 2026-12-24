@@ -3,7 +3,10 @@ import { toFailure } from "../../../lib/useAsync";
 import { saveThreadFile } from "../api";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { remapReviewChips } from "../../../product/composer/annotationRemap";
-import { saveFailureReason, withEol, type Eol } from "./editorModel";
+import { registerDirtyBuffer, unregisterDirtyBuffer } from "../../../product/state/navigation/codeBufferBridge";
+import { useWorkspace } from "../../../product/state/workspace";
+import { matchingThreadWorktreeId } from "../files/openInEditor";
+import { saveFailureReason, toLF, withEol, type Eol } from "./editorModel";
 
 /**
  * What an open file holds for the header and the tab strip: the text being edited, the text last saved and the revision
@@ -146,19 +149,64 @@ export async function saveSession(key: string, against?: string | null, endingsO
   }
 }
 
-// Leaving with unsaved text asks first.
-if (typeof window !== "undefined") {
-  const ask = (event: BeforeUnloadEvent) => {
-    event.preventDefault();
-    event.returnValue = "";
-  };
-  let on = false;
-  useEditorSessions.subscribe((state) => {
-    const dirty = Object.values(state.sessions).some(isDirty);
-    if (dirty === on) return;
-    on = dirty;
-    if (dirty) window.addEventListener("beforeunload", ask);
-    else window.removeEventListener("beforeunload", ask);
-  });
+// Sync dirty/saving panel editor sessions into the shared buffer bridge so beforeunload and CodeQuitGuard protect them.
+const registeredBridgeIds = new Set<string>();
+const bridgeIdFor = (key: string) => `file-editor:${key}`;
+
+function syncSessionsToBridge(sessions: Record<string, EditorSession>) {
+  const activeIds = new Set<string>();
+  const threads = useWorkspace.getState().threads;
+  for (const session of Object.values(sessions)) {
+    if (!isDirty(session) && !session.saving) continue;
+    const id = bridgeIdFor(session.key);
+    activeIds.add(id);
+    registeredBridgeIds.add(id);
+    const projectId = threads[session.threadId]?.project_id ?? "";
+    const worktreePath = session.repoId && session.repoName && session.cwd
+      ? `${session.cwd.replace(/[\\/]+$/, "")}/${session.repoName}`
+      : session.cwd;
+    const worktreeId =
+      projectId && worktreePath
+        ? matchingThreadWorktreeId(projectId, session.threadId, worktreePath, session.repoId)
+        : undefined;
+    registerDirtyBuffer({
+      id,
+      source: "file-editor",
+      projectId,
+      repoId: session.repoId,
+      ...(worktreeId ? { worktreeId } : {}),
+      worktreePath,
+      path: session.path,
+      text: withEol(session.text, session.eol),
+      saved: withEol(session.saved, session.eol),
+      revision: session.revision,
+      saving: session.saving,
+      save: () => saveSession(session.key),
+      discard: () => {
+        const current = useEditorSessions.getState().sessions[session.key];
+        if (current) useEditorSessions.getState().patch(session.key, { text: current.saved, trouble: null });
+      },
+      restore: (snapshot) => {
+        const current = useEditorSessions.getState().sessions[session.key];
+        if (current) {
+          useEditorSessions.getState().patch(session.key, {
+            text: toLF(snapshot.text),
+            saved: toLF(snapshot.saved),
+            revision: snapshot.revision,
+          });
+        }
+      },
+    });
+  }
+  for (const id of [...registeredBridgeIds]) {
+    if (!activeIds.has(id)) {
+      registeredBridgeIds.delete(id);
+      unregisterDirtyBuffer(id);
+    }
+  }
 }
+
+useEditorSessions.subscribe((state) => {
+  syncSessionsToBridge(state.sessions);
+});
 

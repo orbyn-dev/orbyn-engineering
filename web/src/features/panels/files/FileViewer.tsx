@@ -1,8 +1,10 @@
-import { AppWindow, Copy, Download, ExternalLink, Paperclip } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { AppWindow, Code2, Copy, Download, ExternalLink, Paperclip } from "lucide-react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { openThreadFileInBrowser, readThreadFile, saveThreadFile } from "../api";
 import type { FileContent } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
+import { clearStagedBuffer, registerDirtyBuffer, stageBufferHandoff, unregisterDirtyBuffer } from "../../../product/state/navigation/codeBufferBridge";
+import { openCodeLocation } from "../../../product/state/navigation/codeNavigation";
 import { useUi } from "../../../product/state/ui";
 import { useFileTabRefresh } from "../../../product/state/fileTabRefresh";
 import { useComposerChips } from "../../../product/state/composerChipStore";
@@ -14,7 +16,7 @@ import { FileBytes, FileMedia } from "./FileMedia";
 import { mediaKind, rawUrl } from "../../../product/media/media";
 import { FilePreview, previewKind } from "./FilePreview";
 import { ZipViewer, isZipPath } from "./ZipViewer";
-import { openInEditor } from "./openInEditor";
+import { matchingThreadWorktreeId, openInEditor, resolveSecondaryWorktreePath } from "./openInEditor";
 import { TrustOffer } from "../../repos";
 import { useWorkspace } from "../../../product/state/workspace";
 import { FileComments } from "./FileComments";
@@ -26,6 +28,14 @@ import { LargeFile, OpenedInFull } from "../editor/LargeFile";
 import { useEditorSessions } from "../editor/editorSessions";
 
 
+interface FileBodyDraftHandle {
+  dirty: boolean;
+  text: string;
+  saved: string;
+  revision: string | null;
+  clear(): void;
+}
+
 /** Reads a file by what it holds, with the source a click away and edits saved safely. */
 function FileBody({
   threadId,
@@ -35,8 +45,10 @@ function FileBody({
   cwd,
   repoId,
   repoName,
+  repoFolder,
   onSaved,
   readOnly = false,
+  draftRef,
 }: {
   threadId: string;
   path: string;
@@ -47,9 +59,12 @@ function FileBody({
   repoId?: string;
   /** That repository's name, so a line comment says where the file is. */
   repoName?: string;
+  /** Unsanitized folder name for secondary repo checkout path matching. */
+  repoFolder?: string;
   onSaved(): void;
   /** The service says the file cannot be written: Preview and Source stay, Edit and Save go. */
   readOnly?: boolean;
+  draftRef?: MutableRefObject<FileBodyDraftHandle | null>;
 }) {
   const kind = previewKind(path);
   const [mode, setMode] = useState<"preview" | "source" | "edit">(kind && !line ? "preview" : "source");
@@ -68,7 +83,8 @@ function FileBody({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const modified = text !== base.content;
-  const save = async () => {
+  const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? "");
+  const save = async (): Promise<boolean> => {
     setSaving(true);
     setError(null);
     try {
@@ -76,13 +92,71 @@ function FileBody({
       setBase({ content: text, revision: saved.revision });
       setMode(kind ? "preview" : "source");
       onSaved();
+      return true;
     } catch (failure) {
       const known = toFailure(failure);
       setError(known.status === 409 ? "This file changed on disk. Reload it before saving." : `Couldn't save. ${known.message}`);
+      return false;
     } finally {
       setSaving(false);
     }
   };
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  const clearDraft = () => {
+    setText(base.content);
+    setError(null);
+  };
+  if (draftRef) {
+    draftRef.current = {
+      dirty: modified,
+      text,
+      saved: base.content,
+      revision: base.revision,
+      clear: clearDraft,
+    };
+  }
+  const bridgeId = `file-viewer:${JSON.stringify([threadId, cwd, path, repoId ?? ""])}`;
+  useEffect(() => {
+    if (!modified && !saving) {
+      unregisterDirtyBuffer(bridgeId);
+      return;
+    }
+    const worktreePath =
+      repoId && (repoFolder ?? repoName) && cwd
+        ? `${cwd.replace(/[\\/]+$/, "")}/${repoFolder ?? repoName}`
+        : cwd;
+    const worktreeId =
+      projectId && worktreePath
+        ? matchingThreadWorktreeId(projectId, threadId, worktreePath, repoId)
+        : undefined;
+    registerDirtyBuffer({
+      id: bridgeId,
+      source: "file-viewer",
+      projectId,
+      repoId,
+      ...(worktreeId ? { worktreeId } : {}),
+      worktreePath,
+      path,
+      text,
+      saved: base.content,
+      revision: base.revision,
+      saving,
+      save: () => saveRef.current(),
+      discard: () => {
+        setText(base.content);
+        setError(null);
+      },
+      restore: (snapshot) => {
+        setText(snapshot.text);
+        setBase({ content: snapshot.saved, revision: snapshot.revision ?? "" });
+      },
+    });
+  }, [bridgeId, modified, saving, projectId, threadId, repoId, repoFolder, repoName, cwd, path, text, base.content, base.revision]);
+  useEffect(() => () => {
+    unregisterDirtyBuffer(bridgeId);
+    if (draftRef) draftRef.current = null;
+  }, [bridgeId, draftRef]);
   return (
     <>
       <div className="file-modes segment" role="radiogroup" aria-label="View">
@@ -122,8 +196,10 @@ function FileBody({
 }
 
 /** A file of the thread's checkout, or of a repository it holds, by what it holds. Exported so the bar's own controls can be tested from one file. */
-export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryRepo, previewRepoId, locked: worktreeLocked = false, onBack }: { threadId: string; tabId: string; path: string; line: number | null; /** Another repository of a multi-repository thread: `path` is relative to it, and every read and write carries its `repo_id`. Absent is the thread's own checkout, as always. */ repoId?: string; /** The repository's name, so its chip and its line comments say where the file is. */ repoName?: string; /** The tab names the thread's primary repository of a multi-repository thread. */ primaryRepo?: boolean; /** Browser previews need the primary id because their absent-id path is relative to the task folder. */ previewRepoId?: string; /** The thread's own worktree is locked: its files read and are never saved. */ locked?: boolean; onBack?(): void }) {
+export function Viewer({ threadId, tabId, path, line, repoId, repoName, repoFolder, primaryRepo, previewRepoId, locked: worktreeLocked = false, onBack }: { threadId: string; tabId: string; path: string; line: number | null; /** Another repository of a multi-repository thread: `path` is relative to it, and every read and write carries its `repo_id`. Absent is the thread's own checkout, as always. */ repoId?: string; /** The repository's name, so its chip and its line comments say where the file is. */ repoName?: string; /** Unsanitized folder name for secondary repository checkout paths. */ repoFolder?: string; /** The tab names the thread's primary repository of a multi-repository thread. */ primaryRepo?: boolean; /** Browser previews need the primary id because their absent-id path is relative to the task folder. */ previewRepoId?: string; /** The thread's own worktree is locked: its files read and are never saved. */ locked?: boolean; onBack?(): void }) {
   const cwd = useWorkspace((state) => state.threads[threadId]?.cwd ?? "");
+  const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? "");
+  const draftRef = useRef<FileBodyDraftHandle | null>(null);
   // Every preview reads the raw route, which takes the repository: another repository's image, PDF, media, archive
   // and document load from its own worktree. The outside editor (`open-in-editor`) and the browser preview
   // (`previews/file`) take it too, so a foreign tab offers both; its line comment and its file chip name the repository.
@@ -200,7 +276,59 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryR
       setCopying(false);
     }
   };
-  const open = () => openInEditor(threadId, path, line, repoId);
+  const openExternal = () => openInEditor(threadId, path, line, repoId);
+  const openInCode = async () => {
+    if (!projectId) {
+      pushToast("Couldn't open this checkout in Code.");
+      return;
+    }
+    try {
+      const worktreePath = await resolveSecondaryWorktreePath(threadId, cwd, repoId, repoFolder ?? repoName);
+      if (repoId !== undefined && !worktreePath) {
+        pushToast("Couldn't open this checkout in Code.");
+        return;
+      }
+      const worktreeId = worktreePath ? matchingThreadWorktreeId(projectId, threadId, worktreePath, repoId) : undefined;
+      const draft = draftRef.current;
+      let stagedIdentity: { projectId: string; repoId?: string; worktreeId?: string; worktreePath?: string; path: string } | null = null;
+      if (draft?.dirty) {
+        const snapshotText = draft.text;
+        stagedIdentity = {
+          projectId,
+          ...(repoId === undefined ? {} : { repoId }),
+          ...(worktreeId ? { worktreeId } : {}),
+          ...(worktreePath ? { worktreePath } : {}),
+          path,
+        };
+        stageBufferHandoff({
+          ...stagedIdentity,
+          text: snapshotText,
+          saved: draft.saved,
+          revision: draft.revision,
+          onTransferred: () => {
+            if (draftRef.current?.text === snapshotText) draftRef.current.clear();
+          },
+        });
+      }
+      try {
+        await openCodeLocation({
+          project_id: projectId,
+          path,
+          line,
+          column: null,
+          switch_to_ide: true,
+          ...(worktreeId ? { worktreeId } : {}),
+          ...(worktreePath ? { worktreePath } : {}),
+          ...(repoId === undefined ? {} : { repoId }),
+        });
+      } catch (failure) {
+        if (stagedIdentity) clearStagedBuffer(stagedIdentity);
+        throw failure;
+      }
+    } catch {
+      pushToast("Couldn't open this checkout in Code.");
+    }
+  };
   // Markdown and its siblings are drawn by what they hold, with Source and Edit beside Preview. Any other text file is the
   // editor (Engineer Designs v106), which has no bar of its own: what it offers is in the header and the tab menu. Another
   // repository's file is drawn the same way as the thread's own: this read, its save on screen, its rendered preview and its
@@ -274,7 +402,12 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryR
             <AppWindow size={14} aria-hidden />
           </IconButton>
         ) : null}
-        <IconButton label="Open in editor" onClick={() => void open()}>
+        {projectId ? (
+          <IconButton label="Open in Code" onClick={() => void openInCode()}>
+            <Code2 size={14} aria-hidden />
+          </IconButton>
+        ) : null}
+        <IconButton label="Open in External Editor" onClick={() => void openExternal()}>
           <ExternalLink size={14} aria-hidden />
         </IconButton>
       </div>
@@ -303,7 +436,7 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryR
       ) : file.data.truncated ? (
         <FileBytes threadId={threadId} path={path} size={file.data.size} as="text" repoId={repoId} />
       ) : editing ? (
-        <FileEditor threadId={threadId} tabId={tabId} path={path} file={file.data} line={line} cwd={cwd} {...(repoId === undefined ? {} : { repoId })} {...(repoName === undefined ? {} : { repoName })} locked={worktreeLocked} openedInFull={whole !== null} onReload={(fresh) => (whole === null ? file.reload() : setOpened({ key: readKey, whole: fresh }))} />
+        <FileEditor threadId={threadId} tabId={tabId} path={path} file={file.data} line={line} cwd={cwd} {...(repoId === undefined ? {} : { repoId })} {...(repoName === undefined ? {} : { repoName })} {...(repoFolder === undefined ? {} : { repoFolder })} locked={worktreeLocked} openedInFull={whole !== null} onReload={(fresh) => (whole === null ? file.reload() : setOpened({ key: readKey, whole: fresh }))} />
       ) : (
         <>
         {whole ? <OpenedInFull size={whole.size} /> : null}
@@ -313,7 +446,7 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryR
             <div className="ed-banner-end"><Button small onClick={() => void reloadWhole()}>Try again</Button></div>
           </div>
         ) : null}
-        <FileBody threadId={threadId} cwd={cwd} path={path} file={file.data} line={line} {...(repoId === undefined ? {} : { repoId })} {...(repoName === undefined ? {} : { repoName })} onSaved={whole === null ? file.reload : () => void reloadWhole()} readOnly={worktreeLocked || file.data.read_only === true} />
+        <FileBody threadId={threadId} cwd={cwd} path={path} file={file.data} line={line} {...(repoId === undefined ? {} : { repoId })} {...(repoName === undefined ? {} : { repoName })} {...(repoFolder === undefined ? {} : { repoFolder })} onSaved={whole === null ? file.reload : () => void reloadWhole()} readOnly={worktreeLocked || file.data.read_only === true} draftRef={draftRef} />
         </>
       )}
     </div>

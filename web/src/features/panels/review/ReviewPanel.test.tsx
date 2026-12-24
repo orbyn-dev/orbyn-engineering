@@ -7,6 +7,7 @@ import type { ComposerChip, ReviewChip } from "../../../product/composer/compose
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import * as openInEditor from "../files/openInEditor";
 import { ReviewPanel } from "./ReviewPanel";
 
 const thread = { id: "t1", project_id: "p-app", cwd: "/r", engine: "codex", worktree: { path: "/r", branch: "fix/login", base: "main" }, active_run: null } as unknown as Thread;
@@ -195,20 +196,29 @@ describe("Review and comments tab", () => {
 
   it("jumps to the file and line of a forge comment", async () => {
     forge([forgeThread("open")]);
-    const reveal = vi.spyOn(useUi.getState(), "revealFile");
+    const openSpy = vi.spyOn(openInEditor, "openThreadFileInCode").mockResolvedValue(undefined);
     render(<ReviewPanel threadId="t1" />);
     fireEvent.click(await screen.findByRole("button", { name: "Open auth/redirect.ts:15" }));
-    expect(reveal).toHaveBeenCalledWith("auth/redirect.ts", 15, { threadId: "t1", cwd: "/r" });
+    expect(openSpy).toHaveBeenCalledWith("t1", "auth/redirect.ts", {
+      line: 15,
+      cwd: "/r",
+      basis: "repository",
+    });
   });
 
   it("jumps to the repository's file and line of a draft comment", () => {
-    put([draft("a", "notes.txt", 2, "why?", { repoId: "planner", repoName: "orbyn-planner" })]);
-    const reveal = vi.spyOn(useUi.getState(), "revealFile");
+    put([draft("a", "notes.txt", 2, "why?", { repoId: "planner", repoName: "orbyn-planner", endLine: 5 })]);
+    const openSpy = vi.spyOn(openInEditor, "openThreadFileInCode").mockResolvedValue(undefined);
     render(<ReviewPanel threadId="t1" />);
     // The comment names its repository, so the file opened is that repository's notes.txt.
-    expect(screen.getByText("orbyn-planner/notes.txt:2")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Open orbyn-planner/notes.txt:2" }));
-    expect(reveal).toHaveBeenCalledWith("notes.txt", 2, { threadId: "t1", cwd: "/r" }, "planner");
+    expect(screen.getByText("orbyn-planner/notes.txt:2–5")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open orbyn-planner/notes.txt:2–5" }));
+    expect(openSpy).toHaveBeenCalledWith("t1", "notes.txt", {
+      line: 2,
+      endLine: 5,
+      cwd: "/r",
+      repoId: "planner",
+    });
   });
 
   it("shows a forge comment body as text, never as markup", async () => {

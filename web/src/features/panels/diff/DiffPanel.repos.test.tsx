@@ -183,7 +183,7 @@ it("says so when the repository is not in the project's list, and writes nothing
 });
 
 // #1055: a file of another repository opens as a tab of that repository instead of a notice.
-it.each([["Open in editor"], ["Actions for auth/redirect.ts"]])("%s on a file of another repository opens its tab, with its repo_id, and no notice", async (label) => {
+it.each([["Open in External Editor"], ["Actions for auth/redirect.ts"]])("%s on a file of another repository opens its tab, with its repo_id, and no notice", async (label) => {
   const user = userEvent.setup();
   setReposApi(createReposMock({ threads: { t: repos } }));
   setup([FILE], "planner");
@@ -192,8 +192,8 @@ it.each([["Open in editor"], ["Actions for auth/redirect.ts"]])("%s on a file of
   render(<DiffPanel threadId="t" />);
   await screen.findByRole("button", { name: "Repository: app" }).catch(() => undefined);
   await waitFor(() => expect(screen.getAllByText("orbyn-planner").length).toBeGreaterThan(0));
-  if (label === "Open in editor") await user.click(await screen.findByRole("button", { name: "Open in editor" }));
-  else { await user.click(await screen.findByRole("button", { name: label })); await user.click(await screen.findByRole("menuitem", { name: "Open in editor" })); }
+  if (label === "Open in External Editor") await user.click(await screen.findByRole("button", { name: "Open in External Editor" }));
+  else { await user.click(await screen.findByRole("button", { name: label })); await user.click(await screen.findByRole("menuitem", { name: "Open in External Editor" })); }
   const id = fileTabId({ kind: "thread", path: "auth/redirect.ts", repoId: "planner" });
   await waitFor(() => expect(useUi.getState().panelTab).toBe(id));
   expect(useUi.getState().panelTabOrder).toContain(id);
@@ -213,7 +213,7 @@ it("a file its repository's working tree does not hold still opens as that repos
   useUi.setState({ panelTab: "diff", panelTabOrder: ["diff"], toasts: [] } as never);
   render(<DiffPanel threadId="t" />);
   await waitFor(() => expect(screen.getAllByText("orbyn-planner").length).toBeGreaterThan(0));
-  await user.click(await screen.findByRole("button", { name: "Open in editor" }));
+  await user.click(await screen.findByRole("button", { name: "Open in External Editor" }));
   const id = fileTabId({ kind: "thread", path: "gone.ts", repoId: "planner" });
   await waitFor(() => expect(useUi.getState().panelTab).toBe(id));
   expect(useUi.getState().toasts).toEqual([]);
@@ -404,7 +404,7 @@ it("opens a file of the primary repository as its own named tab, resolving it as
   expect(resolve.mock.calls.at(-1)![1]).not.toHaveProperty("repo_id");
 });
 
-it("keeps Open in editor opening the outside editor for a primary repository's changed file", async () => {
+it("keeps Open in External Editor opening the outside editor for a primary repository's changed file", async () => {
   const user = userEvent.setup();
   setReposApi(createReposMock({ threads: { t: repos } }));
   const { diff } = setup();
@@ -421,7 +421,7 @@ it("keeps Open in editor opening the outside editor for a primary repository's c
   // click again until the editor opens. The primary repository's changed file still opens the person's own editor, as
   // before; only a tab's Open names the repository.
   await waitFor(async () => {
-    await user.click(await screen.findByRole("button", { name: "Open in editor" }));
+    await user.click(await screen.findByRole("button", { name: "Open in External Editor" }));
     expect(opened).toHaveBeenCalledWith("t", { path: "auth/redirect.ts", editor: "vscode" });
   });
   expect(opened.mock.calls[0]).toHaveLength(2);

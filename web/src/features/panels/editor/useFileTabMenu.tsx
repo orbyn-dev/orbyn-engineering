@@ -116,7 +116,7 @@ export function useFileTabMenu(threadId: string, tab: string | null, close: () =
         ]
       : []),
     ...(own !== null && primary
-      ? [{ label: "Open in an outside editor", icon: <Pencil size={14} aria-hidden />, separatorBefore: true, children: picker }]
+      ? [{ label: "Open in External Editor", icon: <Pencil size={14} aria-hidden />, separatorBefore: true, children: picker }]
       : []),
     { ...closeItem, separatorBefore: true },
   ];

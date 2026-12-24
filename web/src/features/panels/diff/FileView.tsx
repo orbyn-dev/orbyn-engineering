@@ -107,7 +107,7 @@ export function FileView({ file, lines, threadId, origin, needle, current, full,
   // worktree rather than in the primary checkout. It has no outside editor route of its own. The primary
   // repository's file opens as its own tab when a tab is what is wanted (a binary file's Open), which names
   // it and reads as the thread's own; its Open in editor still opens the outside editor, as it always has.
-  const open = async (as: "editor" | "tab") => {
+  const open = async (as: "code" | "editor" | "tab") => {
     await openChanged(threadId, cwd, file.path, as, repoId, as === "tab" ? primaryRepoId : undefined);
   };
   // A deleted or conflicted file has no lines to write back to; in Staged scope, hunks can still be unstaged.
@@ -136,15 +136,16 @@ export function FileView({ file, lines, threadId, origin, needle, current, full,
             +{count(file.additions)} <span className="r">−{count(file.deletions)}</span>
           </span>
         )}
-        <IconButton label={binary ? "Open" : "Open in editor"} onClick={() => void open(binary ? "tab" : "editor")}>
+        <IconButton label={binary ? "Open" : "Open in External Editor"} onClick={() => void open(binary ? "tab" : "editor")}>
           <SquarePen size={14} aria-hidden />
         </IconButton>
         <MenuButton
           menuLabel={`Actions for ${file.path}`}
           align="end"
           items={[
+            ...(file.status === "deleted" ? [] : [{ label: "Open in Code", onSelect: () => void open("code") }]),
             ...(file.status === "deleted" ? [] : [{ label: "Open in tab", onSelect: () => void open("tab") }]),
-            { label: "Open in editor", onSelect: () => void open("editor") },
+            { label: "Open in External Editor", onSelect: () => void open("editor") },
             { label: "Copy path", onSelect: () => void navigator.clipboard?.writeText(file.path).then(() => useUi.getState().pushToast("Path copied")) },
           ]}
         >

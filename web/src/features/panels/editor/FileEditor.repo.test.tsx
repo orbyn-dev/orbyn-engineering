@@ -210,7 +210,7 @@ it("offers the outside editor on another repository's file tab, with its repo-re
   const tab = fileTabId({ kind: "thread", path: "notes.txt", repoId: REPO });
   render(<><Viewer threadId="t" tabId="planner" path="notes.txt" repoId={REPO} line={null} /><RepoMenu tab={tab} /></>);
   await planner();
-  await waitFor(() => expect(screen.getByRole("button", { name: "Open in an outside editor" })).toBeVisible());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Open in External Editor" })).toBeVisible());
   await userEvent.click(await screen.findByRole("button", { name: "VS Code" }));
   await waitFor(() => expect(served.opens).toHaveLength(1));
   expect(served.opens[0]).toEqual({ path: "notes.txt", editor: "vscode", repo_id: REPO });
@@ -356,7 +356,7 @@ it("editor-open-outside: lists the editors found with the favourite marked; anot
   const tab = fileTabId({ kind: "thread", path: "notes.txt" });
   function Picker() {
     const items = useFileTabMenu("t", tab, () => undefined);
-    const outside = items?.find((item) => item.label === "Open in an outside editor");
+    const outside = items?.find((item) => item.label === "Open in External Editor");
     return (
       <ul aria-label="Open in">
         {outside?.children?.map((child) => (

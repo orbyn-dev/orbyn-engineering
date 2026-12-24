@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../api";
 import { useComposerChips } from "../../../product/state/composerChipStore";
+import * as codeNavigation from "../../../product/state/navigation/codeNavigation";
 import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { Toasts } from "../../../product/ui/Toasts";
 import { TerminalPanel } from "./TerminalPanel";
 import { controlsOf, fitAllTerminals, terminalKey } from "./terminalControls";
@@ -492,15 +494,17 @@ describe("what the terminal controls do", () => {
     expect(socket.sent).toEqual([]);
   });
 
-  it("opens an in-app address and a workspace file, and says when the file cannot open", async () => {
+  it("opens an in-app address and routes a workspace file:line:col link to Code, and says when it cannot open", async () => {
+    useWorkspace.setState({ threads: { th: { id: "th", project_id: "p1", cwd: "/repo" } as never } });
+    const openCode = vi.spyOn(codeNavigation, "openCodeLocation").mockResolvedValue(undefined);
     const { terminal, socket } = await show();
     act(() => socket.open());
-    terminal.lines = [{ text: "see https://example.com/a and src/main.ts:12", wrapped: false }];
+    terminal.lines = [{ text: "see https://example.com/a and src/main.ts:12:4", wrapped: false }];
     const links: { text: string; activate(): void }[] = [];
     terminal.linkProviders[0]!.provideLinks(1, (found) => {
       if (Array.isArray(found)) links.push(...(found as { text: string; activate(): void }[]));
     });
-    expect(links.map((link) => link.text)).toEqual(["https://example.com/a", "src/main.ts:12"]);
+    expect(links.map((link) => link.text)).toEqual(["https://example.com/a", "src/main.ts:12:4"]);
 
     const opened = vi.spyOn(window, "open").mockReturnValue(null);
     links[0]!.activate();
@@ -512,11 +516,12 @@ describe("what the terminal controls do", () => {
     expect(useUi.getState().panelTab).toBe("browser");
 
     const preview = vi.spyOn(api, "openPreviewFile").mockResolvedValue({} as never);
+    const resolve = vi.spyOn(api, "resolveThreadPath").mockResolvedValue({ cwd: "/repo", checkout_path: "src/main.ts", repository_path: "src/main.ts" });
     await act(async () => links[1]!.activate());
-    expect(preview).toHaveBeenCalledWith("th", "src/main.ts");
-    expect(useUi.getState().previewRequest).toBe("");
+    expect(preview).not.toHaveBeenCalled();
+    expect(openCode).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p1", path: "src/main.ts", line: 12, column: 4, worktreePath: "/repo", switch_to_ide: true }));
 
-    preview.mockRejectedValue(new ApiFailure("not_found", "The file is gone.", 404));
+    resolve.mockRejectedValue(new ApiFailure("not_found", "The file is gone.", 404));
     render(<Toasts />);
     await act(async () => links[1]!.activate());
     expect(await screen.findByText("Couldn't open it. The file is gone.")).toBeVisible();

@@ -4,7 +4,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { useResolvedThreadPath } from "../../../product/composer/useResolvedThreadPath";
-import { openInEditor } from "../files/openInEditor";
+import { openThreadFileInCode } from "../files/openInEditor";
 import { ChangedFiles, fileKey, type RepoFile } from "./ChangedFiles";
 import { useHunkActions } from "./useHunkActions";
 import { ChangesHeader, DIFF_SOURCES, NARROW, WIDE, type ComparePair, type DiffSource } from "./ChangesHeader";
@@ -232,9 +232,9 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   ) : undefined;
   const semRepoId = choice.multi && repoId && repoId !== projectId ? undefined : repoId;
   const jumpToLine = (filePath: string, line: number | null) => {
-    if (line != null) { void openInEditor(threadId, filePath, line, semRepoId); return; }
+    if (line != null) { void openThreadFileInCode(threadId, filePath, { line, repoId: semRepoId, basis: "repository" }); return; }
     const found = files.find((file) => file.path === filePath);
-    if (found) { setViewMode("line"); setPickedPath(fileKey(found)); } else void openInEditor(threadId, filePath, null, semRepoId);
+    if (found) { setViewMode("line"); setPickedPath(fileKey(found)); } else void openThreadFileInCode(threadId, filePath, { line: null, repoId: semRepoId, basis: "repository" });
   };
   const view = selected ? (
     <FileView

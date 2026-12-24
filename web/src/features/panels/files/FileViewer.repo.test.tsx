@@ -364,13 +364,13 @@ it("offers the outside editor for another repository as it does for the thread's
   // The request body that carries the repo_id is checked in client.test.ts and FileEditor.repo.test.tsx.
   serve({ binary: true, size: 64 }, new Uint8Array([1, 2]));
   const foreign = render(<Viewer threadId="t" tabId="tab" path="art/logo.png" repoId={REPO} line={null} />);
-  expect(await screen.findByRole("button", { name: "Open in editor" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "Open in External Editor" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: /not available for another repository/ })).toBeNull();
   foreign.unmount();
 
   serve({ binary: true, size: 64 }, new Uint8Array([1, 2]));
   render(<Viewer threadId="t" tabId="tab" path="art/logo.png" line={null} />);
-  expect(await screen.findByRole("button", { name: "Open in editor" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "Open in External Editor" })).toBeEnabled();
 });
 
 it("says an untrusted repository in words rather than only failing to load the media", async () => {

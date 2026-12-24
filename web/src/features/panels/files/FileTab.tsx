@@ -44,7 +44,7 @@ function useOwnWorktree(threadId: string): ExplorerWorktree | undefined {
  * tab: the read, the write and every failure stay the thread's own (the service's absent `repo_id` is the primary), and
  * the chip, the copy path and the line comments say which repository the file is in.
  */
-function ThreadFile({ threadId, tabId, path, locked, repoName, primaryRepo, previewRepoId }: { threadId: string; tabId: FileTabId; path: string; locked?: boolean; repoName?: string; primaryRepo?: boolean; previewRepoId?: string }) {
+function ThreadFile({ threadId, tabId, path, locked, repoName, repoFolder, primaryRepo, previewRepoId }: { threadId: string; tabId: FileTabId; path: string; locked?: boolean; repoName?: string; repoFolder?: string; primaryRepo?: boolean; previewRepoId?: string }) {
   const cwd = useWorkspace((state) => state.threads[threadId]?.cwd);
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? "");
   const ownWorktree = useOwnWorktree(threadId);
@@ -81,7 +81,7 @@ function ThreadFile({ threadId, tabId, path, locked, repoName, primaryRepo, prev
   }
   if (elsewhere) return <Loading label="Opening file" rows={6} />;
   if (resolved.value?.checkout_path) {
-    return <Viewer threadId={threadId} tabId={tabId} path={resolved.value.checkout_path} line={line} locked={locked ?? own} {...(repoName === undefined ? {} : { repoName })} {...(primaryRepo === true ? { primaryRepo: true } : {})} {...(previewRepoId === undefined ? {} : { previewRepoId })} />;
+    return <Viewer threadId={threadId} tabId={tabId} path={resolved.value.checkout_path} line={line} locked={locked ?? own} {...(repoName === undefined ? {} : { repoName })} {...(repoFolder === undefined ? {} : { repoFolder })} {...(primaryRepo === true ? { primaryRepo: true } : {})} {...(previewRepoId === undefined ? {} : { previewRepoId })} />;
   }
   if (resolved.value && isFullPath(full)) return <OutsideFileViewer threadId={threadId} path={full} />;
   if (resolved.value || resolved.error) return <Empty title={resolved.error?.message ?? "That path is outside this checkout."} />;
@@ -93,7 +93,7 @@ function ThreadFile({ threadId, tabId, path, locked, repoName, primaryRepo, prev
  * there, so nothing is resolved against the thread's own checkout; a path outside the repository or a repository that is not the
  * thread's comes back from the service as an error the viewer draws.
  */
-function RepoFile({ threadId, tabId, path, repoId, repoName }: { threadId: string; tabId: string; path: string; repoId: string; repoName?: string }) {
+function RepoFile({ threadId, tabId, path, repoId, repoName, repoFolder }: { threadId: string; tabId: string; path: string; repoId: string; repoName?: string; repoFolder?: string }) {
   const reveal = useUi((state) => state.fileReveal);
   const consume = useUi((state) => state.consumeFileReveal);
   // A comment in Changes or the Review panel names this repository and its repo-relative path: the line it was made on is
@@ -104,7 +104,7 @@ function RepoFile({ threadId, tabId, path, repoId, repoName }: { threadId: strin
     setLine(reveal.line);
     consume(reveal.nonce);
   }, [reveal, repoId, threadId, path, consume]);
-  return <Viewer threadId={threadId} tabId={tabId} path={path} line={line} repoId={repoId} {...(repoName === undefined ? {} : { repoName })} />;
+  return <Viewer threadId={threadId} tabId={tabId} path={path} line={line} repoId={repoId} {...(repoName === undefined ? {} : { repoName })} {...(repoFolder === undefined ? {} : { repoFolder })} />;
 }
 
 /** A file of any worktree, read through the explorer and never written. */
@@ -220,9 +220,9 @@ export function FileTab({ id, threadId, repoName: named }: { id: FileTabId; thre
     // The primary repository's file is still the thread's own tab, which now names the repository; another repository's tab
     // reads and writes with its repo_id.
     if (target.repoId !== undefined && target.primary !== true) {
-      return <RepoFile threadId={threadId} tabId={id} path={target.path} repoId={target.repoId} {...(repoName === undefined ? {} : { repoName })} />;
+      return <RepoFile threadId={threadId} tabId={id} path={target.path} repoId={target.repoId} {...(repoName === undefined ? {} : { repoName })} {...(named === undefined ? {} : { repoFolder: named })} />;
     }
-    return <ThreadFile threadId={threadId} tabId={id} path={target.path} {...(repoName === undefined ? {} : { repoName })} {...(target.primary === true ? { primaryRepo: true, previewRepoId: target.repoId } : {})} />;
+    return <ThreadFile threadId={threadId} tabId={id} path={target.path} {...(repoName === undefined ? {} : { repoName })} {...(named === undefined ? {} : { repoFolder: named })} {...(target.primary === true ? { primaryRepo: true, previewRepoId: target.repoId } : {})} />;
   }
   return <ExplorerFile threadId={threadId} tabId={id} target={target} />;
 }

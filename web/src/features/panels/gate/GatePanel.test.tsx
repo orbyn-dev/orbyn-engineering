@@ -442,7 +442,7 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
       limits: null,
       fallback_reason: null,
     });
-    const openSpy = vi.spyOn(editorModule, "openInEditor").mockResolvedValue(undefined);
+    const openSpy = vi.spyOn(editorModule, "openThreadFileInCode").mockResolvedValue(undefined);
     setGateApi({ read: async () => passedGate });
 
     render(<GatePanel threadId={thread.id} />);
@@ -451,7 +451,11 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
     const cert = await within(panel).findByRole("article", { name: "Review Certificate" });
     expect(await within(cert).findByText("validateNextUrl")).toBeInTheDocument();
     await user.click(within(cert).getByRole("button", { name: /Jump to caller/i }));
-    expect(openSpy).toHaveBeenCalledWith(thread.id, "web/src/login/CallbackPage.tsx", 84);
+    expect(openSpy).toHaveBeenCalledWith(thread.id, "web/src/login/CallbackPage.tsx", {
+      line: 84,
+      endLine: 98,
+      basis: "repository",
+    });
   });
 
   it("keeps gate.css strictly on design tokens without literal colors or the faint step token", () => {
