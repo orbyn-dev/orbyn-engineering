@@ -221,10 +221,10 @@ function IssuesList({ trackers, place, wide, detail }: {
   const active = shown && [shown.tracker, shown.scope, shown.key];
   const list = (
     <>
-      {wide ? <h1 className="sr-only" data-page-title tabIndex={-1}>Issues</h1> : <PageBar actions={phone ? refresh : <>{newIssue}<span className="iss-upd" role="status">{status}</span>{refresh}</>}>
+      {wide ? <h1 className="sr-only" data-page-title tabIndex={-1}>Issues</h1> : <PageBar actions={phone ? <>{newIssue}{refresh}</> : <>{newIssue}<span className="iss-upd" role="status">{status}</span>{refresh}</>}>
         <h1 tabIndex={-1} data-page-title>Issues</h1>
       </PageBar>}
-      {phone ? null : <NewIssueNote trackers={trackers} />}
+      <NewIssueNote trackers={trackers} />
       <IssuesToolbar
         compact={wide}
         actions={wide ? <>{newIssue}{refresh}<span className="sr-only" role="status">{status}</span></> : undefined}

@@ -49,9 +49,10 @@ it("makes no task read while Preview is off", async () => {
   mock.reset("default");
   useConnection.setState({ crewPreview: false });
   const read = vi.spyOn(flowApi, "task");
-  const { container } = render(<CrewSurface tab="flow" task="older-task" />);
+  render(<CrewSurface tab="flow" task="older-task" />);
   expect(vi.mocked(fetch).mock.calls).toHaveLength(0);
-  expect(container).toBeEmptyDOMElement();
+  expect(screen.getByRole("heading", { level: 1, name: "Crew is turned off" })).toBeVisible();
+  expect(screen.queryByRole("tablist")).toBeNull();
   expect(read).not.toHaveBeenCalled();
   expect(writes()).toHaveLength(0);
 });
