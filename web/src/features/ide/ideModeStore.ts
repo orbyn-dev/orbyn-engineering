@@ -6,7 +6,13 @@ import { chipId, languageForPath, type FileChip } from "../../product/composer/c
 import { useComposerChips } from "../../product/state/composerChipStore";
 import { parseRoute } from "../../product/state/route";
 import { useUi } from "../../product/state/ui";
+import { useWorkspace } from "../../product/state/workspace";
 import { stageDirectoryIntent } from "../../product/state/navigation/codeBufferBridge";
+import {
+  resolveChatContextForCode,
+  type CodeChromeSnapshot,
+  type InheritedChatContext,
+} from "./chrome/chromeTypes";
 
 import {
   normalizeCodeLocation,
@@ -16,15 +22,40 @@ import {
 } from "../../product/state/navigation/codeNavigation";
 export type { OpenCodeLocation } from "../../product/state/navigation/codeNavigation";
 
+const SAVED_DOCK_KEY = "orbyn:code-recovery:v2:dock";
+
+function previousDock(): IdeDockState {
+  try {
+    const raw = sessionStorage.getItem(SAVED_DOCK_KEY);
+    if (!raw) return "docked";
+    return JSON.parse(raw) === "hidden" ? "hidden" : "docked";
+  } catch {
+    return "docked";
+  }
+}
+
 export interface IdeModeState {
   location: OpenCodeLocation | null;
   projectName: string | null;
+  chrome: CodeChromeSnapshot | null;
+  chromeOwner: symbol | null;
+  topBarHosted: boolean;
+  backToChat: boolean;
+  inheritedContext: InheritedChatContext | null;
+  narrowThreadActive: boolean;
   status: IdeStatus | null;
   localMode: IdeMode;
   localDock: IdeDockState;
   busy: boolean;
   lastError: string | null;
   clearError(): void;
+  setChrome(chrome: CodeChromeSnapshot | null, owner?: symbol): void;
+  clearChrome(owner: symbol): void;
+  setTopBarHosted(hosted: boolean): void;
+  setThreadDock(dock: IdeDockState): void;
+  toggleThreadDock(): boolean;
+  setNarrowThreadActive(active: boolean): void;
+  clearInheritedContext(): void;
   load(signal?: AbortSignal): Promise<IdeStatus | null>;
   setMode(mode: IdeMode, dock?: IdeDockState): Promise<void>;
   toggleMode(): Promise<void>;
@@ -82,13 +113,53 @@ export const useIdeMode = create<IdeModeState>((set, get) => ({
   status: null,
   location: null,
   projectName: null,
+  chrome: null,
+  chromeOwner: null,
+  topBarHosted: false,
+  backToChat: false,
+  inheritedContext: null,
+  narrowThreadActive: false,
   localMode: previousMode(),
-  localDock: "docked",
+  localDock: previousDock(),
   busy: false,
   lastError: null,
 
   clearError() {
     set({ lastError: null });
+  },
+
+  setChrome(chrome, owner) {
+    set({ chrome, chromeOwner: chrome ? (owner ?? null) : null });
+  },
+
+  clearChrome(owner) {
+    if (get().chromeOwner === owner) {
+      set({ chrome: null, chromeOwner: null });
+    }
+  },
+
+  setTopBarHosted(topBarHosted) {
+    set({ topBarHosted });
+  },
+
+  setThreadDock(dock) {
+    remember("dock", dock);
+    set({ localDock: dock });
+  },
+
+  toggleThreadDock() {
+    const next: IdeDockState = get().localDock === "docked" ? "hidden" : "docked";
+    remember("dock", next);
+    set({ localDock: next });
+    return next === "docked";
+  },
+
+  setNarrowThreadActive(narrowThreadActive) {
+    set({ narrowThreadActive });
+  },
+
+  clearInheritedContext() {
+    set({ inheritedContext: null });
   },
 
   async load(signal) {
@@ -105,9 +176,20 @@ export const useIdeMode = create<IdeModeState>((set, get) => ({
     const current = get().status;
     if (!current?.available) {
       remember("mode", mode);
+      if (dock) remember("dock", dock);
+      const enteringCode = mode === "ide" && get().localMode !== "ide";
+      const inherited =
+        enteringCode && typeof window !== "undefined" && !get().location
+          ? resolveChatContextForCode(parseRoute(window.location.hash), useWorkspace.getState().threads)
+          : null;
       set((state) => ({
         localMode: mode,
         localDock: dock ?? state.localDock,
+        ...(mode === "ade"
+          ? { backToChat: false, inheritedContext: null, narrowThreadActive: false }
+          : enteringCode
+            ? { inheritedContext: inherited, narrowThreadActive: false }
+            : {}),
         lastError: null,
       }));
       return;
@@ -116,7 +198,7 @@ export const useIdeMode = create<IdeModeState>((set, get) => ({
     set({ busy: true, lastError: null });
     try {
       const next = await ideApi.setMode({ mode, dock: mode === "ide" ? "hidden" : dock ?? null });
-      set({ status: next, lastError: null });
+      set({ status: next, lastError: null, ...(mode === "ade" ? { backToChat: false, inheritedContext: null } : {}) });
     } catch (error) {
       const message = `Couldn’t switch workspace mode. ${errorReason(error)}`;
       set({ lastError: message });
@@ -142,13 +224,20 @@ export const useIdeMode = create<IdeModeState>((set, get) => ({
     if (!current?.available) {
       if (normalized.directory) stageDirectoryIntent(normalized);
       remember("mode", "ide");
-      set({ localMode: "ide", location: normalized, lastError: null });
+      set({
+        localMode: "ide",
+        location: normalized,
+        backToChat: true,
+        inheritedContext: null,
+        narrowThreadActive: false,
+        lastError: null,
+      });
       return;
     }
     set({ busy: true, lastError: null });
     try {
       const next = await ideApi.openFile(toIdeOpenFileRequest(normalized));
-      set({ status: next, lastError: null });
+      set({ status: next, backToChat: true, lastError: null });
     } catch (error) {
       const message = `Couldn’t open ${normalized.path} in Code. ${errorReason(error)}`;
       set({ lastError: message });
