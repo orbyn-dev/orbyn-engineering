@@ -1,6 +1,8 @@
 //! Code roots must work when there has never been a thread.
 use super::*;
-use orbyn_contracts::{OpenTerminal, SetCheckoutStage, WriteFile};
+use orbyn_contracts::{
+    ExplorerFileAction, OpenCheckoutFileOutside, OpenTerminal, SetCheckoutStage, WriteFile,
+};
 
 async fn open(core: &Arc<Core>, project: &Project) -> CodeCheckout {
     let listed = core
@@ -198,5 +200,140 @@ async fn a_shell_can_reconnect_only_to_its_own_checkout_without_a_thread() {
     reconnect.rename_terminal(&info.id, "Tests").unwrap();
     reconnect.close_terminal(&info.id).unwrap();
     assert!(reconnect.list_terminals().is_empty());
+    assert!(core.store.list_threads(None, false).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn case_only_file_and_folder_renames_succeed_cleanly() {
+    let dir = TempDir::new();
+    let core = Arc::new(core(&dir).await);
+    let (project, root) = project(&core, &dir, "app").await;
+    write(&root.join("Foo.ts"), "export const x = 1;\n");
+    write(&root.join("MyDir/nested.txt"), "inside\n");
+
+    open(&core, &project)
+        .await
+        .file_action(
+            ExplorerFileAction::Move {
+                path: "Foo.ts".into(),
+                destination: "foo.ts".into(),
+            },
+            "test",
+        )
+        .await
+        .unwrap();
+    let file_names: Vec<String> = std::fs::read_dir(&root)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(file_names.iter().any(|name| name == "foo.ts"));
+    assert!(!file_names.iter().any(|name| name == "Foo.ts"));
+    assert!(
+        !file_names
+            .iter()
+            .any(|name| name.starts_with(".orbyn-rename-"))
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("foo.ts")).unwrap(),
+        "export const x = 1;\n"
+    );
+
+    open(&core, &project)
+        .await
+        .file_action(
+            ExplorerFileAction::Move {
+                path: "MyDir".into(),
+                destination: "mydir".into(),
+            },
+            "test",
+        )
+        .await
+        .unwrap();
+    let dir_names: Vec<String> = std::fs::read_dir(&root)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(dir_names.iter().any(|name| name == "mydir"));
+    assert!(!dir_names.iter().any(|name| name == "MyDir"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("mydir/nested.txt")).unwrap(),
+        "inside\n"
+    );
+}
+
+#[tokio::test]
+async fn open_outside_validates_paths_positions_and_editors_without_a_thread() {
+    let dir = TempDir::new();
+    let core = Arc::new(core(&dir).await);
+    let (project, _root) = project(&core, &dir, "app").await;
+
+    for req in [
+        OpenCheckoutFileOutside {
+            path: "../outside.txt".into(),
+            editor: Some("vscode".into()),
+            reveal: None,
+            line: None,
+            column: None,
+        },
+        OpenCheckoutFileOutside {
+            path: ".git/config".into(),
+            editor: None,
+            reveal: Some(true),
+            line: None,
+            column: None,
+        },
+        OpenCheckoutFileOutside {
+            path: "a.txt".into(),
+            editor: Some("unknown-editor".into()),
+            reveal: None,
+            line: None,
+            column: None,
+        },
+        OpenCheckoutFileOutside {
+            path: "a.txt".into(),
+            editor: None,
+            reveal: None,
+            line: None,
+            column: None,
+        },
+        OpenCheckoutFileOutside {
+            path: "a.txt".into(),
+            editor: Some("vscode".into()),
+            reveal: None,
+            line: Some(0),
+            column: None,
+        },
+        OpenCheckoutFileOutside {
+            path: "a.txt".into(),
+            editor: Some("vscode".into()),
+            reveal: None,
+            line: None,
+            column: Some(3),
+        },
+    ] {
+        assert!(matches!(
+            open(&core, &project).await.open_outside(req, "test").await,
+            Err(CoreError::Invalid(_))
+        ));
+    }
+
+    assert!(matches!(
+        open(&core, &project)
+            .await
+            .open_outside(
+                OpenCheckoutFileOutside {
+                    path: "does-not-exist.txt".into(),
+                    editor: None,
+                    reveal: Some(true),
+                    line: None,
+                    column: None,
+                },
+                "test"
+            )
+            .await,
+        Err(CoreError::FileMissing)
+    ));
     assert!(core.store.list_threads(None, false).unwrap().is_empty());
 }

@@ -43,6 +43,21 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/ide/handoff",
+        "hands off code or diagnostics from the desktop IDE into the person's workspace",
+    ),
+    (
+        "POST",
+        "/api/ide/mode",
+        "switches between ADE and IDE surfaces and controls desktop shell dock state",
+    ),
+    (
+        "POST",
+        "/api/ide/open",
+        "opens a file location and focuses the desktop IDE shell",
+    ),
+    (
+        "POST",
         "/api/keybindings/reset",
         "the person resets one of their own keybindings to its built-in default",
     ),

@@ -11,6 +11,7 @@ mod scope_guard;
 mod tests;
 
 pub use editors::installed_editors;
+pub(crate) use editors::{FILE_MANAGER, resolve_editor_launch, spawn_external};
 pub(crate) use ops::atomic_write;
 pub(crate) use scope_guard::{inside, names_git, open_inside, opened_path};
 

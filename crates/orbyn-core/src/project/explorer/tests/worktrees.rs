@@ -397,3 +397,125 @@ async fn scheduled_checkout_has_one_owner_across_enqueue_drain_and_hold() {
     store.remove_queued(&follow_up.id).unwrap();
     store.enqueue_scheduled(other, "available again").unwrap();
 }
+
+#[tokio::test]
+async fn worktrees_expose_blocking_thread_metadata_and_avoid_false_cross_project_locks() {
+    let dir = TempDir::new();
+    let core = Arc::new(core(&dir).await);
+    let parent_dir = dir.path().join("workspace");
+    write(&parent_dir.join("root.txt"), "root\n");
+    let nested_dir = repo(&parent_dir.join("nested/child"));
+    let parent = core
+        .add_project(&parent_dir.to_string_lossy())
+        .await
+        .unwrap();
+    let parent = core.store.trust_project(&parent.id, "test").unwrap();
+    let child = core
+        .add_project(&nested_dir.to_string_lossy())
+        .await
+        .unwrap();
+    let child = core.store.trust_project(&child.id, "test").unwrap();
+
+    let child_thread = thread_in(&core, &child, None).await;
+    core.store
+        .admit_run(Admission {
+            thread_id: &child_thread.id,
+            prompt: "working in child",
+            actor: "test",
+        })
+        .unwrap();
+
+    let child_list = core
+        .explorer_worktrees(&child.id, None, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        child_list.worktrees[0].blocking_thread_id.as_deref(),
+        Some(child_thread.id.as_str())
+    );
+    assert_eq!(
+        child_list.worktrees[0].blocking_thread_title.as_deref(),
+        Some(child_thread.title.as_str())
+    );
+
+    // An active run in the nested child project must not falsely lock the unrelated parent project.
+    let parent_list = core
+        .explorer_worktrees(&parent.id, None, true)
+        .await
+        .unwrap();
+    let parent_row = &parent_list.worktrees[0];
+    assert!(parent_row.blocking_thread_id.is_none());
+    assert!(parent_row.blocking_thread_title.is_none());
+    assert!(!parent_row.read_only);
+    core.code_checkout(
+        &parent.id,
+        &parent_row.id,
+        None,
+        parent_row.checkout_revision.as_deref().unwrap(),
+    )
+    .await
+    .unwrap()
+    .file_action(
+        orbyn_contracts::ExplorerFileAction::CreateFile {
+            path: "parent-write.txt".into(),
+        },
+        "test",
+    )
+    .await
+    .unwrap();
+    assert!(parent_dir.join("parent-write.txt").is_file());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn live_engine_console_marks_worktree_blocked_with_blocker_thread_metadata() {
+    use crate::agents::console::CONSOLE_TERMINAL;
+    use crate::host::terminal::{PtySpec, TerminalLabel};
+
+    let dir = TempDir::new();
+    let core = core(&dir).await;
+    let (project, root) = project(&core, &dir, "app").await;
+    let main_thread = thread_in(&core, &project, None).await;
+    let other_thread = thread_in(&core, &project, Some("other")).await;
+
+    core.terminals
+        .open_named(
+            &main_thread.id,
+            CONSOLE_TERMINAL,
+            TerminalLabel::default(),
+            PtySpec {
+                program: "/bin/sleep".into(),
+                args: vec!["30".into()],
+                cwd: root,
+                cols: 80,
+                rows: 24,
+                engine: false,
+            },
+        )
+        .unwrap();
+
+    let listed = core
+        .explorer_worktrees(&project.id, Some(&other_thread.id), true)
+        .await
+        .unwrap();
+    let main = &listed.worktrees[0];
+    assert!(main.read_only);
+    assert_eq!(
+        main.read_only_reason,
+        Some(ExplorerReadOnlyReason::OtherSession)
+    );
+    assert!(main.threads[0].running);
+    assert_eq!(
+        main.blocking_thread_id.as_deref(),
+        Some(main_thread.id.as_str())
+    );
+    assert_eq!(
+        main.blocking_thread_title.as_deref(),
+        Some(main_thread.title.as_str())
+    );
+
+    core.terminals
+        .named(&main_thread.id, CONSOLE_TERMINAL)
+        .unwrap()
+        .kill();
+}

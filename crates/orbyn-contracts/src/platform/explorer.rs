@@ -118,6 +118,14 @@ pub struct ExplorerWorktree {
     pub threads: Vec<ExplorerThread>,
     /// `None` until the first Git status has been read; a `data_changed` follows.
     pub dirty: Option<ExplorerDirty>,
+    /// Active thread currently blocking writes in this checkout, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocking_thread_id: Option<String>,
+    /// Title of the active thread currently blocking writes in this checkout, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocking_thread_title: Option<String>,
 }
 }
 

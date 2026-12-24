@@ -113,6 +113,9 @@ fn open_file_validates_path_and_emits_events() {
                     line: Some(1),
                     column: None,
                     switch_to_ide: None,
+                    worktree_id: None,
+                    repo_id: None,
+                    worktree_path: None,
                 },
             )
             .unwrap_err();
@@ -122,7 +125,7 @@ fn open_file_validates_path_and_emits_events() {
         );
     }
 
-    // Rejects 0-based line or column and oversized or control-char project_id.
+    // Rejects 0-based line or column and oversized or control-char metadata fields.
     for bad_req in [
         IdeOpenFileRequest {
             project_id: None,
@@ -130,6 +133,9 @@ fn open_file_validates_path_and_emits_events() {
             line: Some(0),
             column: None,
             switch_to_ide: None,
+            worktree_id: None,
+            repo_id: None,
+            worktree_path: None,
         },
         IdeOpenFileRequest {
             project_id: None,
@@ -137,6 +143,9 @@ fn open_file_validates_path_and_emits_events() {
             line: Some(1),
             column: Some(0),
             switch_to_ide: None,
+            worktree_id: None,
+            repo_id: None,
+            worktree_path: None,
         },
         IdeOpenFileRequest {
             project_id: Some("p".repeat(MAX_ID_CHARS + 1)),
@@ -144,6 +153,9 @@ fn open_file_validates_path_and_emits_events() {
             line: Some(1),
             column: None,
             switch_to_ide: None,
+            worktree_id: None,
+            repo_id: None,
+            worktree_path: None,
         },
         IdeOpenFileRequest {
             project_id: Some("proj\n1".into()),
@@ -151,6 +163,73 @@ fn open_file_validates_path_and_emits_events() {
             line: Some(1),
             column: None,
             switch_to_ide: None,
+            worktree_id: None,
+            repo_id: None,
+            worktree_path: None,
+        },
+        IdeOpenFileRequest {
+            project_id: None,
+            path: "src/lib.rs".into(),
+            line: Some(1),
+            column: None,
+            switch_to_ide: None,
+            worktree_id: Some("w".repeat(MAX_ID_CHARS + 1)),
+            repo_id: None,
+            worktree_path: None,
+        },
+        IdeOpenFileRequest {
+            project_id: None,
+            path: "src/lib.rs".into(),
+            line: Some(1),
+            column: None,
+            switch_to_ide: None,
+            worktree_id: None,
+            repo_id: Some("repo\0id".into()),
+            worktree_path: None,
+        },
+        IdeOpenFileRequest {
+            project_id: None,
+            path: "src/lib.rs".into(),
+            line: Some(1),
+            column: None,
+            switch_to_ide: None,
+            worktree_id: None,
+            repo_id: None,
+            worktree_path: Some("/tmp/\nwt".into()),
+        },
+        IdeOpenFileRequest {
+            project_id: None,
+            path: "src/lib.rs".into(),
+            line: Some(1),
+            column: None,
+            switch_to_ide: None,
+            worktree_id: None,
+            repo_id: None,
+            worktree_path: Some("   ".into()),
+        },
+        IdeOpenFileRequest {
+            project_id: None,
+            path: "src/lib.rs".into(),
+            line: Some(1),
+            column: None,
+            switch_to_ide: None,
+            worktree_id: None,
+            repo_id: None,
+            worktree_path: Some("relative/worktree".into()),
+        },
+        IdeOpenFileRequest {
+            project_id: None,
+            path: "src/lib.rs".into(),
+            line: Some(1),
+            column: None,
+            switch_to_ide: None,
+            worktree_id: None,
+            repo_id: None,
+            worktree_path: Some(if cfg!(windows) {
+                r"C:\tmp\..\secret".into()
+            } else {
+                "/tmp/../secret".into()
+            }),
         },
     ] {
         assert!(matches!(
@@ -169,22 +248,34 @@ fn open_file_validates_path_and_emits_events() {
                 line: None,
                 column: None,
                 switch_to_ide: None,
+                worktree_id: None,
+                repo_id: None,
+                worktree_path: None,
             }
         ),
         Err(CoreError::Invalid(_))
     ));
 
-    // Valid open switches to IDE by default and emits both events.
+    // Valid open switches to IDE by default, forwards worktree/repo context, and emits both events.
+    let wt_path = if cfg!(windows) {
+        r"C:\tmp\worktree"
+    } else {
+        "/tmp/worktree"
+    };
     let req = IdeOpenFileRequest {
         project_id: Some("proj-1".into()),
         path: "src/lib.rs".into(),
         line: Some(42),
         column: Some(7),
         switch_to_ide: None,
+        worktree_id: Some("wt-0123456789abcdef".into()),
+        repo_id: Some("repo-2".into()),
+        worktree_path: Some(wt_path.into()),
     };
     let status = ide.open_file(&shell, req.clone()).unwrap();
     assert_eq!(status.mode, IdeMode::Ide);
     assert_eq!(status.project_id.as_deref(), Some("proj-1"));
+    assert_eq!(status.worktree_path.as_deref(), Some(wt_path));
     assert_eq!(
         status.active_file,
         Some(IdeFileLocation {
@@ -201,6 +292,25 @@ fn open_file_validates_path_and_emits_events() {
         watch.events.try_recv().unwrap(),
         ShellEvent::IdeModeChanged { status }
     );
+
+    // Switching projects without a new `worktree_path` clears the previous project's stale path.
+    let switched = ide
+        .open_file(
+            &shell,
+            IdeOpenFileRequest {
+                project_id: Some("proj-2".into()),
+                path: "src/main.rs".into(),
+                line: Some(1),
+                column: None,
+                switch_to_ide: Some(false),
+                worktree_id: None,
+                repo_id: None,
+                worktree_path: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(switched.project_id.as_deref(), Some("proj-2"));
+    assert_eq!(switched.worktree_path, None);
 }
 
 #[test]
@@ -216,6 +326,9 @@ fn open_file_refuses_when_unavailable() {
                 line: Some(1),
                 column: None,
                 switch_to_ide: Some(false),
+                worktree_id: None,
+                repo_id: None,
+                worktree_path: None,
             },
         )
         .unwrap_err();

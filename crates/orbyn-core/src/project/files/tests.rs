@@ -326,3 +326,92 @@ fn keybindings_write_rules_failure_cleans_up_partial_temp_file() {
         .collect();
     assert!(debris.is_empty(), "left temp files behind: {debris:?}");
 }
+
+#[tokio::test]
+async fn list_files_survives_dangling_symlink_and_nul_files_are_binary() {
+    let dir = crate::testing::TempDir::new();
+    let (core, _project_id, thread_id, project_dir) = setup_project_thread(&dir).await;
+    std::fs::write(project_dir.join("nul.bin"), b"utf8\0with-nul").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("missing-target", project_dir.join("dangling")).unwrap();
+
+    let entries = core.list_files(&thread_id, "").await.unwrap();
+    assert!(entries.iter().any(|e| e.name == "keep.txt"));
+    #[cfg(unix)]
+    {
+        let link = entries.iter().find(|e| e.name == "dangling").unwrap();
+        assert!(!link.is_dir);
+        assert_eq!(link.size, 0);
+    }
+
+    let read = core.read_file(&thread_id, "nul.bin").await.unwrap();
+    assert!(read.binary);
+    assert!(read.content.is_empty());
+
+    let err = core
+        .write_file(
+            &thread_id,
+            &orbyn_contracts::WriteFile {
+                path: "new.txt".into(),
+                content: "bad\0content".into(),
+                base_revision: None,
+                repo_id: None,
+            },
+            "user",
+        )
+        .await;
+    assert!(matches!(err, Err(crate::error::CoreError::Invalid(_))));
+    assert!(!project_dir.join("new.txt").exists());
+    assert_eq!(file_write_audit_count(&core), 0);
+}
+
+#[test]
+fn macos_app_bundle_discovery_finds_known_editors() {
+    let dir = crate::testing::TempDir::new();
+    let apps = dir.path().join("Applications");
+    std::fs::create_dir_all(apps.join("Visual Studio Code.app")).unwrap();
+    let found = super::editors::find_macos_app_in(&[apps.clone()], &["Visual Studio Code.app"]);
+    assert_eq!(found, Some(apps.join("Visual Studio Code.app")));
+    assert!(super::editors::find_macos_app_in(&[apps], &["Missing.app"]).is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn spawn_external_catches_immediate_failures_and_does_not_block_on_gui_apps() {
+    use crate::host::process::ResolvedCommand;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    let dir = crate::testing::TempDir::new();
+    let missing = ResolvedCommand {
+        program: dir.path().join("does-not-exist-editor"),
+        prefix: Vec::new(),
+        path: dir.path().join("does-not-exist-editor"),
+    };
+    assert!(
+        super::editors::spawn_external(&missing, &[], dir.path())
+            .await
+            .is_err()
+    );
+
+    let sh = ResolvedCommand {
+        program: PathBuf::from("/bin/sh"),
+        prefix: Vec::new(),
+        path: PathBuf::from("/bin/sh"),
+    };
+    let fail_args: Vec<OsString> = vec!["-c".into(), "echo launch-boom >&2; exit 2".into()];
+    let err = super::editors::spawn_external(&sh, &fail_args, dir.path())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("launch-boom"), "{err}");
+
+    let started = std::time::Instant::now();
+    let sleep_args: Vec<OsString> = vec!["-c".into(), "sleep 1".into()];
+    super::editors::spawn_external(&sh, &sleep_args, dir.path())
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(800),
+        "GUI app spawn must not block waiting for process exit"
+    );
+}
