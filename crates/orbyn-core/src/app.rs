@@ -189,12 +189,17 @@ impl Core {
             .build()
             .map_err(|error| CoreError::Internal(error.to_string()))?;
         let credentials = Self::system_credentials();
+        let harness_backend = if cfg!(debug_assertions) {
+            Self::issue_credentials().backend().clone()
+        } else {
+            credentials.backend().clone()
+        };
         let harness_credentials: Arc<
             dyn crate::agents::driver::harness::HarnessCredentialResolver,
         > = Arc::new(
             crate::agents::driver::harness::InstanceSecretHarnessResolver::new(
                 crate::credentials::InstanceSecrets::new(
-                    credentials.backend().clone(),
+                    harness_backend,
                     crate::credentials::default_instance_env_service(),
                 ),
             ),
@@ -205,6 +210,7 @@ impl Core {
                 Arc::clone(&harness_credentials),
             ),
         );
+        let _ = harness_connections.hydrate_bound_credentials();
         let mut engine_config = config.engines.clone();
         engine_config.cache_dir = Some(config.data_dir.join("model-cache"));
         engine_config.cursor_auth_dir = Some(config.data_dir.join("cursor-auth"));

@@ -18,8 +18,18 @@ impl EngineManager {
         connections: Arc<crate::agents::driver::harness::HarnessConnectionsManager>,
         credentials: Arc<dyn crate::agents::driver::harness::HarnessCredentialResolver>,
     ) -> Self {
+        self.set_harness_connections(connections, credentials);
+        self
+    }
+
+    /// Replaces the `orbyn-harness` driver's connections and credential resolver in place.
+    pub(crate) fn set_harness_connections(
+        &self,
+        connections: Arc<crate::agents::driver::harness::HarnessConnectionsManager>,
+        credentials: Arc<dyn crate::agents::driver::harness::HarnessCredentialResolver>,
+    ) {
         if !self.config.harness_beta && self.config.harness_readonly_beta.is_none() {
-            return self;
+            return;
         }
         let id = crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID;
         let custom_collides = self
@@ -27,7 +37,7 @@ impl EngineManager {
             .list_custom_engines()
             .map_or(true, |rows| rows.iter().any(|row| row.id == id));
         if custom_collides {
-            return self;
+            return;
         }
         if let Ok(driver) = crate::agents::driver::harness::OrbynHarnessDriver::with_connections(
             Arc::clone(&self.store),
@@ -68,6 +78,5 @@ impl EngineManager {
                 registered: true,
             });
         }
-        self
     }
 }

@@ -222,8 +222,17 @@ fn map_error(error: HarnessConnectionError) -> ApiFailure {
         HarnessConnectionError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
         HarnessConnectionError::DuplicateName { .. } => (StatusCode::CONFLICT, "duplicate_name"),
         HarnessConnectionError::InvalidEndpoint(_) => (StatusCode::BAD_REQUEST, "invalid_endpoint"),
-        HarnessConnectionError::InvalidModelId(_) | HarnessConnectionError::InvalidScope(_) => {
+        HarnessConnectionError::InvalidModelId(_)
+        | HarnessConnectionError::InvalidScope(_)
+        | HarnessConnectionError::InvalidCredential(_) => {
             (StatusCode::BAD_REQUEST, "invalid_input")
+        }
+        HarnessConnectionError::CredentialUnavailable => {
+            (StatusCode::SERVICE_UNAVAILABLE, "keychain_unavailable")
+        }
+        HarnessConnectionError::CredentialBlocked => (StatusCode::CONFLICT, "keychain_blocked"),
+        HarnessConnectionError::CredentialStoreFailed => {
+            (StatusCode::SERVICE_UNAVAILABLE, "keychain_failed")
         }
         HarnessConnectionError::CredentialRevoked { .. } => {
             (StatusCode::FORBIDDEN, "credential_revoked")
