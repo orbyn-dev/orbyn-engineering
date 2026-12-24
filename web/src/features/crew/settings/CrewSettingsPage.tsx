@@ -487,18 +487,8 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
               </div>
             </SettingLine>
           ) : (
-            <SettingLine
-              id="crew-chief-wake-ceiling"
-              title="Chief wake ceiling"
-              description={`Automatic Chief-of-Staff wakes in a row before pausing (default ${DEFAULT_CHIEF_WAKE_CEILING} per project). Select a project above to customize.`}
-            >
-              {projectsList[0] ? (
-                <NativeButton variant="ghost" size="sm" onClick={() => selectProject(projectsList[0]!.id)}>
-                  Select {projectsList[0]!.name}
-                </NativeButton>
-              ) : (
-                <span className="crew-setting-desc">Default {DEFAULT_CHIEF_WAKE_CEILING} wakes</span>
-              )}
+            <SettingLine id="crew-chief-wake-ceiling" title="Chief wake ceiling" description={projectsList.length > 0 ? `Automatic Chief-of-Staff wakes in a row before pausing (default ${DEFAULT_CHIEF_WAKE_CEILING} per project). Select a project above to customize.` : "Add a project to customize the chief wake ceiling."}>
+              {projectsList.length === 1 ? <NativeButton variant="ghost" size="sm" onClick={() => selectProject(projectsList[0]!.id)}>Open {projectsList[0]!.name}</NativeButton> : <span className="crew-setting-desc">Default {DEFAULT_CHIEF_WAKE_CEILING} wakes</span>}
             </SettingLine>
           )}
 

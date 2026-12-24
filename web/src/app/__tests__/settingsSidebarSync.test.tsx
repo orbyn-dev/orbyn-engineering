@@ -127,9 +127,9 @@ describe("Settings sidebar styles", () => {
     expect(rule(pages, ".settings-side")).toMatch(/padding:\s*46px 10px 10px;/);
     expect(rule(pages, ".settings-side")).toMatch(/border-right:\s*1px solid var\(--color-border\);/);
     expect(rule(pages, ".settings-side")).toMatch(/background:\s*var\(--color-sidebar\);/);
-    expect(rule(pages, ".settings-side")).toMatch(/overflow:\s*hidden;/);
-    // The search menu is absolutely positioned from the page; the clipped sidebar must not become its containing block.
-    expect(rule(pages, ".settings-side")).not.toMatch(/position:\s*relative/);
+    expect(rule(pages, ".settings-side")).toMatch(/overflow:\s*visible;/);
+    // The search menu anchors inside .settings-search-wrap so the sidebar never clips its drop shadow.
+    expect(rule(pages, ".settings-side")).toMatch(/position:\s*relative;/);
     expect(rule(pages, ".settings-page")).toMatch(/position:\s*relative;/);
     expect(rule(pages, ".settings-page .settings-side .preferences-back")).toMatch(/gap:\s*6px;/);
     expect(rule(pages, ".settings-page .settings-side .preferences-back")).toMatch(/padding:\s*0 6px;/);
@@ -141,7 +141,10 @@ describe("Settings sidebar styles", () => {
     expect(rule(pages, ".settings-nav a")).toMatch(/font-size:\s*var\(--text-nav\);/);
     expect(rule(pages, ".settings-nav a:hover")).toMatch(/background:\s*var\(--color-rowHover\);/);
     expect(pages).not.toMatch(/\.settings-nav a:hover\s*\{[^}]*--color-hover/);
-    expect(controls).toContain("left: calc(var(--sidebar-w, 260px) - 4px);");
+    expect(rule(controls, ".settings-search-wrap")).toMatch(/position:\s*relative;/);
+    expect(rule(controls, ".settings-search-menu")).toMatch(/left:\s*0;/);
+    expect(rule(controls, ".settings-search-menu")).toMatch(/right:\s*0;/);
+    expect(rule(controls, ".settings-search-menu")).toMatch(/width:\s*100%;/);
   });
 
   it("scrolls only the nav and hides its desktop scrollbar", () => {

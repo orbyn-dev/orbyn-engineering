@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { ApiFailure } from "../../api/client";
 import type { IssuesApi, TrackerKind, TrackerRow } from "./contract";
 import { createLiveIssuesApi } from "./http";
 import { useAsync } from "../../lib/useAsync";
@@ -47,7 +48,7 @@ export function useApiVersion(): number {
 }
 
 /** The trackers the service reports; `rows` is `null` while loading and when the service reports none at all. */
-export function useTrackers(): { rows: TrackerRow[] | null; settled: boolean; reload(): void; refresh(): void; replace(next: TrackerRow): void } {
+export function useTrackers(): { rows: TrackerRow[] | null; status: "loading" | "ready" | "error"; error: ApiFailure | null; settled: boolean; reload(): void; refresh(): void; replace(next: TrackerRow): void } {
   const seen = useApiVersion();
   const read = useAsync(`issues:trackers:${seen}`, (signal) => issuesApi().trackers(signal));
   const rows = read.status === "ready" ? read.data : null;
@@ -61,7 +62,7 @@ export function useTrackers(): { rows: TrackerRow[] | null; settled: boolean; re
     latest.current = updated;
     setData(updated);
   };
-  return { rows, settled: read.status !== "loading", reload: read.reload, refresh: () => void read.refreshQuietly(), replace };
+  return { rows, status: read.status, error: read.status === "error" ? read.error : null, settled: read.status !== "loading", reload: read.reload, refresh: () => void read.refreshQuietly(), replace };
 }
 
 export type { TrackerKind };

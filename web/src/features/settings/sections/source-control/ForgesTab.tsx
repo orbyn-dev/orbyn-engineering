@@ -133,14 +133,18 @@ export function ForgesTab() {
         onRulesChanged={bumpRules}
         scanning={forges.refreshing || hosts.busy !== null}
       />
-      {trackers.rows !== null ? (
-        <IssueTrackersSettings projectId={scopedProject?.id ?? null} />
-      ) : trackers.settled ? (
-        <section id="source-control-issue-trackers" tabIndex={-1} aria-labelledby="trk-unavailable-head">
-          <div className="set-hosts-head"><b id="trk-unavailable-head">Issue trackers</b></div>
-          <p className="setting-line-desc">Issue trackers are not enabled on this service.</p>
-        </section>
-      ) : null}
+      {trackers.rows !== null ? <IssueTrackersSettings projectId={scopedProject?.id ?? null} />
+        : trackers.status === "error" ? (
+          <section id="source-control-issue-trackers" tabIndex={-1} aria-labelledby="trk-error-head">
+            <div className="set-hosts-head"><b id="trk-error-head">Issue trackers</b></div>
+            <ErrorState title="Couldn’t load issue trackers" failure={trackers.error!} onRetry={trackers.reload} />
+          </section>
+        ) : trackers.status === "ready" ? (
+          <section id="source-control-issue-trackers" tabIndex={-1} aria-labelledby="trk-unavailable-head">
+            <div className="set-hosts-head"><b id="trk-unavailable-head">Issue trackers</b></div>
+            <p className="setting-line-desc">Issue trackers are not enabled on this service.</p>
+          </section>
+        ) : null}
     </>
   );
 }

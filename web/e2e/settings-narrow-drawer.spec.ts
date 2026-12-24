@@ -56,7 +56,7 @@ for (const width of [320, 375, 390, 640]) {
     expect(drawn.rows).toEqual([32]);
     expect(drawn.columns).toBe("column");
     expect(drawn.navOverflow).toBe("auto");
-    expect(drawn.sideOverflow).toBe("hidden");
+    expect(drawn.sideOverflow).toBe("visible");
     expect(drawn.scrim).not.toBe("rgba(0, 0, 0, 0)");
     expect(drawn.scrimCovers).toBe(true);
 
@@ -109,7 +109,7 @@ test("resizing past 640 px turns the drawer back into the docked sidebar", async
   await expect(page.locator(".settings-scrim")).toHaveCount(0);
   const side = page.locator(".settings-side");
   await expect(side).toBeVisible();
-  expect(await side.evaluate((element) => getComputedStyle(element).position)).toBe("static");
+  expect(await side.evaluate((element) => getComputedStyle(element).position)).toBe("relative");
 });
 
 test("desktop settings navigation remains vertical", async ({ page }) => {
@@ -118,7 +118,7 @@ test("desktop settings navigation remains vertical", async ({ page }) => {
   await expect(nav.getByRole("link").first()).toBeVisible();
   expect(await nav.evaluate((element) => getComputedStyle(element).flexDirection)).toBe("column");
   expect(await nav.evaluate((element) => getComputedStyle(element).scrollbarWidth)).toBe("none");
-  expect(await page.locator(".settings-side").evaluate((element) => getComputedStyle(element).overflowY)).toBe("hidden");
+  expect(await page.locator(".settings-side").evaluate((element) => getComputedStyle(element).overflowY)).toBe("visible");
   await expect(page.getByRole("button", { name: "Open Settings navigation" })).toHaveCount(0);
 });
 

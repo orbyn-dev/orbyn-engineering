@@ -328,18 +328,8 @@ function ProjectSelection({ hideModelDefaults }: { hideModelDefaults: boolean })
           render: (value, save, control) => <BaseDirectoryControl value={value} save={save} disabled={control.disabled || blocked} />,
         }] }]} />
         <SettingGroup>
-          <SettingRow
-            settingId="projects-actions"
-            title={settingsLabel("projects-actions")}
-            description={catalog.groups.length > 0
-              ? "Reusable commands and scripts are configured per project. Choose a project above to edit its actions."
-              : "Add a project to configure reusable commands and scripts."}
-          >
-            {catalog.groups.length === 1 ? (
-              <Button small tone="quiet" onClick={() => scope.select({ kind: "project_group", group_key: catalog.groups[0]!.key })}>
-                Open {catalog.groups[0]!.label}
-              </Button>
-            ) : null}
+          <SettingRow settingId="projects-actions" title={settingsLabel("projects-actions")} description={catalog.groups.length > 0 ? "Reusable commands and scripts are configured per project. Choose a project above to edit its actions." : "Add a project to configure reusable commands and scripts."}>
+            {catalog.groups.length === 1 ? <Button small tone="quiet" onClick={() => scope.select({ kind: "project_group", group_key: catalog.groups[0]!.key })}>Open {catalog.groups[0]!.label}</Button> : null}
           </SettingRow>
         </SettingGroup>
         {!hideModelDefaults ? (

@@ -12,15 +12,11 @@ const TABS: readonly { id: SourceControlTab; label: string }[] = [
   { id: "forges", label: "Forges & Accounts" },
 ];
 
-const WORKTREES_ROW_RE = /^(start-from-origin|submodules|branch-|automatic-worktree-cleanup|delete-settled-worktrees)/;
-const FORGES_ROW_RE = /^(repository-access|issue-trackers)$/;
-
-function tabForRow(row?: string): SourceControlTab | undefined {
-  if (!row) return undefined;
-  if (FORGES_ROW_RE.test(row)) return "forges";
-  if (WORKTREES_ROW_RE.test(row)) return "worktrees";
-  return undefined;
-}
+const tabForRow = (row?: string): SourceControlTab | undefined =>
+  !row ? undefined
+    : /^(repository-access|issue-trackers)$/.test(row) ? "forges"
+    : /^(start-from-origin|submodules|branch-|automatic-worktree-cleanup|delete-settled-worktrees)/.test(row) ? "worktrees"
+    : undefined;
 
 export function SourceControlSection({ initialTab }: { initialTab?: SourceControlTab } = {}) {
   const route = useRoute();

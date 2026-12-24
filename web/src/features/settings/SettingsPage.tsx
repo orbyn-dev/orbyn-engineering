@@ -190,10 +190,10 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   const reloadShell = shell.reloadNow;
   useEffect(() => onShellChange(reloadShell), [reloadShell]);
   const results = useMemo(() => {
-    const available = new Set<"cli" | "accessibility" | "screen_recording">();
+    const available = new Set<"cli" | "accessibility">();
     if (shell.data?.facts?.cli) available.add("cli");
     for (const permission of shell.data?.facts?.permissions ?? []) {
-      if (permission.id === "accessibility" || permission.id === "screen_recording") available.add(permission.id);
+      if (permission.id === "accessibility") available.add(permission.id);
     }
     return searchSettings(query, shell.data?.attached === true, available, info.data?.platform === "macos");
   }, [query, shell.data, info.data]);
@@ -271,6 +271,8 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     if (scroller) scroller.scrollTop = 0;
   }, [current, open]);
 
+  const optionProps = (index: number) => ({ id: `${searchMenuId}-opt-${index}`, role: "option" as const, "aria-selected": safeActiveSearchIndex === index, "data-active": safeActiveSearchIndex === index ? "true" : undefined, onPointerEnter: () => setActiveSearchIndex(index) });
+
   return (
     <section
       ref={setRef}
@@ -288,43 +290,16 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
           <div className="settings-search">
             <Search size={16} strokeWidth={1.5} aria-hidden />
             <input
-              ref={searchInput}
-              type="search"
-              role="combobox"
-              aria-label="Search settings"
-              aria-expanded={searching}
-              aria-autocomplete="list"
-              aria-controls={searching ? searchMenuId : undefined}
-              aria-activedescendant={activeOptionId}
-              placeholder="Search settings"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setActiveSearchIndex(0);
-              }}
+              ref={searchInput} type="search" role="combobox" aria-label="Search settings" aria-expanded={searching}
+              aria-autocomplete="list" aria-controls={searching ? searchMenuId : undefined} aria-activedescendant={activeOptionId}
+              placeholder="Search settings" value={query}
+              onChange={(event) => { setQuery(event.target.value); setActiveSearchIndex(0); }}
               onKeyDown={(event) => {
-                if (event.key === "ArrowDown" && searching && totalSearchItems > 0) {
-                  event.preventDefault();
-                  setActiveSearchIndex((safeActiveSearchIndex + 1) % totalSearchItems);
-                  return;
-                }
-                if (event.key === "ArrowUp" && searching && totalSearchItems > 0) {
-                  event.preventDefault();
-                  setActiveSearchIndex((safeActiveSearchIndex - 1 + totalSearchItems) % totalSearchItems);
-                  return;
-                }
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  if (searching) {
-                    setQuery("");
-                    setActiveSearchIndex(0);
-                  } else if (narrow && navOpen) closeNav(true);
-                  else onClose();
-                }
+                if (event.key === "ArrowDown" && searching && totalSearchItems > 0) { event.preventDefault(); setActiveSearchIndex((safeActiveSearchIndex + 1) % totalSearchItems); return; }
+                if (event.key === "ArrowUp" && searching && totalSearchItems > 0) { event.preventDefault(); setActiveSearchIndex((safeActiveSearchIndex - 1 + totalSearchItems) % totalSearchItems); return; }
+                if (event.key === "Escape") { event.preventDefault(); if (searching) { setQuery(""); setActiveSearchIndex(0); } else if (narrow && navOpen) closeNav(true); else onClose(); }
                 if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                  const active = ref.current?.querySelector<HTMLElement>('.settings-search-menu a[data-active="true"]')
-                    ?? ref.current?.querySelector<HTMLElement>(".settings-search-menu a");
-                  active?.click();
+                  (ref.current?.querySelector<HTMLElement>('.settings-search-menu a[data-active="true"]') ?? ref.current?.querySelector<HTMLElement>(".settings-search-menu a"))?.click();
                 }
               }}
             />
@@ -336,70 +311,35 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
               {totalSearchItems ? <>
                 {results.length ? <p className="mh" role="presentation">Settings</p> : null}
                 {results.map((item, index) => (
-                  <a
-                    id={`${searchMenuId}-opt-${index}`}
-                    role="option"
-                    aria-selected={safeActiveSearchIndex === index}
-                    className="settings-search-result"
-                    key={item.id}
-                    data-active={safeActiveSearchIndex === index ? "true" : undefined}
-                    aria-label={`${item.title} · ${labels[item.section]}`}
+                  <a {...optionProps(index)} className="settings-search-result" key={item.id}
+                    aria-label={`${item.title} · ${labels[item.section]}`} aria-description={groupOf.get(item.section)}
                     href={routeHref(sectionRoute(item.section, item.id))}
-                    aria-description={groupOf.get(item.section)}
-                    onPointerEnter={() => setActiveSearchIndex(index)}
                     onClick={(event) => {
                       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                       event.preventDefault();
-                      setQuery("");
-                      setActiveSearchIndex(0);
-                      setTarget({ id: item.id });
+                      setQuery(""); setActiveSearchIndex(0); setTarget({ id: item.id });
                       if (narrow) closeNav();
                       navigate(sectionRoute(item.section, item.id));
                     }}>
-                    <span>{item.title}</span><small>{groupOf.get(item.section)} › {labels[item.section]}</small>
-                    <ChevronRight size={14} aria-hidden />
+                    <span>{item.title}</span><small>{groupOf.get(item.section)} › {labels[item.section]}</small><ChevronRight size={14} aria-hidden />
                   </a>
                 ))}
                 {sectionResults.length ? <p className="mh" role="presentation">Sections</p> : null}
-                {sectionResults.map((section, index) => {
-                  const flatIndex = results.length + index;
-                  return (
-                    <a
-                      id={`${searchMenuId}-opt-${flatIndex}`}
-                      role="option"
-                      aria-selected={safeActiveSearchIndex === flatIndex}
-                      key={section}
-                      data-active={safeActiveSearchIndex === flatIndex ? "true" : undefined}
-                      aria-label={labels[section]}
-                      aria-description={groupOf.get(section)}
-                      onPointerEnter={() => setActiveSearchIndex(flatIndex)}
-                      onClick={() => { setQuery(""); setActiveSearchIndex(0); setTarget(null); if (narrow) closeNav(); }}
-                      href={routeHref(sectionRoute(section))}
-                    >
-                      <span>{labels[section]}</span><small>{groupOf.get(section)}</small>
-                      <ChevronRight size={14} aria-hidden />
-                    </a>
-                  );
-                })}
+                {sectionResults.map((section, index) => (
+                  <a {...optionProps(results.length + index)} key={section}
+                    aria-label={labels[section]} aria-description={groupOf.get(section)} href={routeHref(sectionRoute(section))}
+                    onClick={() => { setQuery(""); setActiveSearchIndex(0); setTarget(null); if (narrow) closeNav(); }}>
+                    <span>{labels[section]}</span><small>{groupOf.get(section)}</small><ChevronRight size={14} aria-hidden />
+                  </a>
+                ))}
                 {destinationResults.length ? <p className="mh" role="presentation">Open</p> : null}
-                {destinationResults.map((item, index) => {
-                  const flatIndex = results.length + sectionResults.length + index;
-                  return (
-                    <a
-                      id={`${searchMenuId}-opt-${flatIndex}`}
-                      role="option"
-                      aria-selected={safeActiveSearchIndex === flatIndex}
-                      key={item.name}
-                      data-active={safeActiveSearchIndex === flatIndex ? "true" : undefined}
-                      href={routeHref({ name: item.name })}
-                      aria-label={item.label}
-                      onPointerEnter={() => setActiveSearchIndex(flatIndex)}
-                      onClick={() => { setQuery(""); setActiveSearchIndex(0); if (narrow) closeNav(); }}
-                    >
-                      <span>{item.label}</span><small>{item.group}</small><ArrowUpRight size={14} aria-hidden />
-                    </a>
-                  );
-                })}
+                {destinationResults.map((item, index) => (
+                  <a {...optionProps(results.length + sectionResults.length + index)} key={item.name}
+                    href={routeHref({ name: item.name })} aria-label={item.label}
+                    onClick={() => { setQuery(""); setActiveSearchIndex(0); if (narrow) closeNav(); }}>
+                    <span>{item.label}</span><small>{item.group}</small><ArrowUpRight size={14} aria-hidden />
+                  </a>
+                ))}
               </> : <p role="status">No settings found</p>}
             </div>
           ) : null}

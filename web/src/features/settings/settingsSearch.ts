@@ -11,7 +11,7 @@ export interface SettingSearchItem {
   macosOnly?: boolean;
   /** The row is drawn only when the client itself is a Mac. */
   macClientOnly?: boolean;
-  availability?: "cli" | "accessibility" | "screen_recording";
+  availability?: "cli" | "accessibility";
 }
 
 /** Labels shared by the actual rows and search; dynamic records are not settings. */
@@ -137,7 +137,7 @@ const SECTION_LABELS: Readonly<Record<SettingsSection, string>> = {
 };
 
 const wordMatches = (text: string, word: string) =>
-  word === "pr" || word === "prs" ? text.includes("pull request") : text.includes(word);
+  text.includes(word) || ((word === "pr" || word === "prs") && text.includes("pull request"));
 
 function matchRank(item: SettingSearchItem, title: string, query: string, words: readonly string[]): number {
   if (title === query) return 0;

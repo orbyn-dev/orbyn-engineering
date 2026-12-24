@@ -94,7 +94,7 @@
   left: 0;
   right: 0;
   width: 100%;
-  max-height: min(440px, calc(100dvh - var(--titlebar-h, 44px) - 104px));
+  max-height: min(440px, calc(100dvh - max(var(--titlebar-h, 44px), 44px) - 104px));
   overflow-y: auto;
   display: flex;
   flex-direction: column;
