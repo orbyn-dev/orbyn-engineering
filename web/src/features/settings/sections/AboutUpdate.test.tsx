@@ -111,7 +111,7 @@ it("keeps the notice hidden after Later while the person moves into the licence 
   render(<MaintenanceSection />);
   await user.click(await screen.findByRole("button", { name: "Later" }));
   await user.click(screen.getByRole("button", { name: "View" }));
-  await user.click(screen.getByRole("button", { name: "System & About" }));
+  await user.click(screen.getByRole("button", { name: "System & Shortcuts" }));
   expect(screen.getByRole("button", { name: "View" })).toBeVisible();
   expect(screen.queryByText("Update 0.43.0 downloaded")).toBeNull();
 });

@@ -7,10 +7,11 @@ import type {
   PluginDescriptor,
   RunningDesktopApp,
 } from "../../../api/types";
-import { Button } from "../../../ui/controls";
-import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
+import { navigate, routeHref } from "../../../product/state/route";
+import { Button, LinkButton } from "../../../ui/controls";
+import { NativeSelect, StatusPill } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
-import { BotsComputerCard, computerSafetyConfigure } from "../../computer";
+import { BotsComputerCard } from "../../computer";
 import { invokeLivePillShow } from "../../live-pill";
 import { isPermissionsBridgeAvailable, subscribePermissionsUpdates } from "../state/permissionsBridge";
 import { hasActivePermissionPollListener, usePluginsStore } from "../state/pluginsStore";
@@ -119,18 +120,6 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   }, [applyPermissionsUpdate, pollingPermissions]);
 
   const controlsDisabled = saving || !overviewLoaded;
-
-  const handleSafetyToggle = (patch: Partial<Pick<ComputerUseConfig, "pointer_pause" | "double_esc_abort">>) => {
-    const next = { ...config, ...patch };
-    void saveComputerConfig(next).then((saved) => {
-      if (saved && usePluginsStore.getState().permissions?.helper_installed !== true) {
-        void computerSafetyConfigure({
-          pointerPause: saved.pointer_pause,
-          doubleEscAbort: saved.double_esc_abort,
-        });
-      }
-    });
-  };
 
   const handleModeChange = (nextMode: ComputerMode) => {
     if (controlsDisabled) return;
@@ -387,29 +376,21 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
       </section>
 
       <section className="plugins-detail-card" aria-label="Safety and interrupts">
-        <h2>Safety &amp; interrupts</h2>
-        <div className="setting-list">
-          <div className="setting-line">
-            <ToggleSwitch
-              className="pg-toggle-row"
-              label="Auto-pause on pointer movement"
-              description="Pause active desktop automation automatically when you move the pointer or press a key."
-              checked={config.pointer_pause}
-              disabled={controlsDisabled}
-              onChange={(checked) => handleSafetyToggle({ pointer_pause: checked })}
-            />
-          </div>
-          <div className="setting-line">
-            <ToggleSwitch
-              className="pg-toggle-row"
-              label="Double-Esc panic abort"
-              description="Press Escape twice to abort any active Computer Use sequence."
-              checked={config.double_esc_abort}
-              disabled={controlsDisabled}
-              onChange={(checked) => handleSafetyToggle({ double_esc_abort: checked })}
-            />
-          </div>
+        <div className="plugins-card-head">
+          <h2>Safety &amp; interrupts</h2>
+          <LinkButton small href={routeHref({ name: "settings", section: "safety" })} onClick={(event) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate({ name: "settings", section: "safety" }); } }}>
+            Manage safety &amp; panic abort in Settings › Permissions &amp; Safety
+          </LinkButton>
         </div>
+        {([
+          ["Auto-pause on pointer movement", "Pause active desktop automation automatically when you move the pointer or press a key.", config.pointer_pause],
+          ["Double-Esc panic abort", "Press Escape twice to abort any active Computer Use sequence.", config.double_esc_abort],
+        ] as const).map(([label, detail, on]) => (
+          <div key={label} className="plugins-perm-row">
+            <div className="plugins-grant-meta"><strong>{label}</strong><span>{detail}</span></div>
+            <div className="plugins-grant-actions"><StatusPill tone={on ? "done" : "idle"} label={on ? "On" : "Off"} /></div>
+          </div>
+        ))}
       </section>
 
       <section className="plugins-detail-card" aria-label="Per-app consent">

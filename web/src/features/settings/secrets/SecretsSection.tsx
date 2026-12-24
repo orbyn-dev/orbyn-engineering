@@ -96,7 +96,9 @@ export function SecretsSection() {
           : "Automatically hides API keys and secrets in terminal output and agent inputs."}
       </p>
       <p className="secrets-providers-note">
-        Looking for API keys? <a href={routeHref({ name: "settings", section: "providers" })}>Manage credentials in Providers</a>.
+        OS keychain API keys and external CLI credentials live in{" "}
+        <a href={routeHref({ name: "settings", section: "providers" })}>Settings › Providers &amp; Models</a>;
+        use <strong>Vault › API tokens</strong> for reusable project and workflow tokens.
       </p>
       {error ? <SettingsBanner tone="err">{error}</SettingsBanner> : null}
       <SettingGroup title="Where values are hidden">

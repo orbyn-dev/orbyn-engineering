@@ -200,6 +200,14 @@ describe("BotAvatarPicker persistence and cross-surface propagation", () => {
     await user.click(shadesBtn);
     expect(shadesBtn).toHaveAttribute("aria-pressed", "true");
     expect(container.querySelector('.bf-avatar-preview-stage [data-eye-style="shades"]')).not.toBeNull();
+
+    // User-facing avatar picker hides raw developer contrast telemetry (e.g., "5.17:1 AA").
+    const previewSub = container.querySelector(".bf-avatar-preview-sub");
+    expect(previewSub).toHaveTextContent("Block · Cobalt");
+    expect(previewSub?.textContent ?? "").not.toMatch(/AA|:1/);
+    for (const dot of within(colorGroup).getAllByRole("radio")) {
+      expect(dot.getAttribute("title") ?? "").not.toMatch(/AA|:1|#/);
+    }
   });
 
   it("persists per-bot face_shape + face_color from CrewSettingsPage through wire round-trip and local sanitizer", async () => {

@@ -61,7 +61,7 @@ export function LicenceLists({ onBack }: { onBack(): void }) {
   return (
     <>
       <div className="set-back">
-        <Button small tone="quiet" icon={<ChevronLeft size={13} aria-hidden />} onClick={onBack}>System &amp; About</Button>
+        <Button small tone="quiet" icon={<ChevronLeft size={13} aria-hidden />} onClick={onBack}>System &amp; Shortcuts</Button>
         <h2 className="set-back-title">Open-source licences</h2>
       </div>
       <div className="set-licence-bar">
@@ -185,7 +185,7 @@ export function VersionCard({ info, update }: { info: ServerInfo | null; update:
   const version = info?.version ?? "";
   return (
     <>
-      <div className="set-card">
+      <div className="set-card set-version-card">
         <LogoTile size={40} />
         <div>
           <b>{version ? `Orbyn Engineering ${version}` : "Orbyn Engineering"}</b>

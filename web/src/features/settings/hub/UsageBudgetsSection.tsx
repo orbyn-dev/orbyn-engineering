@@ -2,11 +2,10 @@ import { useEffect, useState } from "react";
 import { useAsync } from "../../../lib/useAsync";
 import { navigate, routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
-import { useWorkspace } from "../../../product/state/workspace";
 import { LinkButton } from "../../../ui/controls";
 import { StatusPill } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
-import { defaultProviderLabel, usageSpendSummary } from "../../usage";
+import { usageSpendSummary } from "../../usage";
 import { api } from "../api";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { settingsLabel } from "../settingsSearch";
@@ -15,11 +14,9 @@ const ALERT_THRESHOLDS = ["50", "75", "80", "90"].map((value) => ({ value, label
 const usd = (amount: number) => (amount > 0 && amount < 0.01 ? "<$0.01" : `$${amount.toFixed(2)}`);
 const fmtTok = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${Math.round(n / 1_000)}k` : String(n));
 
-/** Consolidated Usage & Budgets tab: local spend tracker, visual cap/alerts, and token/cost breakdown. */
+/** Usage & Budgets tab: local spend caps, alert threshold, and compact live spend summary linking to Usage analytics. */
 export function UsageBudgetsSection() {
   const spendCaps = useUi((state) => state.spendCaps), setPrefs = useUi((state) => state.setPrefs);
-  const workspaceEngines = useWorkspace((state) => state.engines.data);
-  const nameOf = (id: string) => workspaceEngines?.find((engine) => engine.id === id)?.name ?? defaultProviderLabel(id);
   const usage = useAsync("settings-usage-budgets", (signal) => api.usage(30, signal, "all"), { keep: true });
   const [dailyDraft, setDailyDraft] = useState(() => (spendCaps.dailyCapUsd === null ? "" : String(spendCaps.dailyCapUsd)));
   const [monthlyDraft, setMonthlyDraft] = useState(() => (spendCaps.monthlyCapUsd === null ? "" : String(spendCaps.monthlyCapUsd)));
@@ -59,13 +56,8 @@ export function UsageBudgetsSection() {
         ))}
         <SettingRow settingId="budgets-alert-threshold" title={settingsLabel("budgets-alert-threshold")} description="Highlight the local spend meter in Settings and Usage before reaching your target."><Segmented label="Alert at" value={String(spendCaps.alertAtPercent)} options={ALERT_THRESHOLDS} onChange={(next) => setPrefs({ spendCaps: { ...spendCaps, alertAtPercent: Number(next) } })} /></SettingRow>
       </SettingGroup>
-      <SettingGroup title="Token & cost breakdown">
+      <SettingGroup title="Usage & team limits">
         <SettingRow title="30-day usage overview" description={`${fmtTok(summary.totalTokens)} tokens · ${usd(summary.periodCost)} estimated across ${summary.byProvider.length} active ${summary.byProvider.length === 1 ? "provider" : "providers"}.`}><LinkButton small href={routeHref({ name: "usage" })} onClick={go({ name: "usage" })}>Open Usage analytics</LinkButton></SettingRow>
-        {summary.byProvider.map((p) => (
-          <SettingRow key={p.id} title={nameOf(p.id)} description={`${fmtTok(p.tokens)} tokens`}>
-            <span className={p.cost === null ? "setting-line-desc" : "mono"}>{p.cost === null ? "Unpriced" : usd(p.cost)}</span>
-          </SettingRow>
-        ))}
         <SettingRow title="Crew turn budgets" description="Per-project turn caps and limits live under Crew & Bots."><LinkButton small href={routeHref({ name: "settings", section: "crew" })} onClick={go({ name: "settings", section: "crew" })}>Crew &amp; Bots</LinkButton></SettingRow>
       </SettingGroup>
     </>

@@ -173,6 +173,9 @@ describe("Phase 3B (#4638) 7-Tab Settings consolidation & legacy redirects", () 
     window.location.hash = "#/settings/maintenance?project=mock%3Ap-app&checkout=p-app";
     const sys = render(<SettingsPage section="maintenance" onClose={() => undefined} />);
     for (const label of ["Dictate (in composer)", "Point & Chat", "Quick Launcher", "Toggle Sidebar", "Toggle Diff", "Toggle Terminal"]) expect(await screen.findByText(label)).toBeVisible();
+    const shortcutsEl = sys.container.querySelector("#maintenance-shortcuts") as HTMLElement;
+    await waitFor(() => expect(within(shortcutsEl).queryByText("Not set")).toBeNull());
+    expect(sys.container.querySelector(".set-card.set-version-card")).not.toBeNull();
     await user.click(await screen.findByRole("button", { name: "Back to All projects" }));
     expect(window.location.hash).toBe("#/settings/maintenance");
     sys.unmount();

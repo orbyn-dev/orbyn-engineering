@@ -86,7 +86,6 @@ export function BotAvatarPicker({
   const activeColorId: BotColorId | null = resolvedColor.id;
   const activeColorWire = activeColorId ?? resolvedColor.bg;
   const activeShapeMeta = silhouetteMetaOf(activeShape, role);
-  const activeSwatch = BOT_COLOR_PALETTE.find((s) => s.id === activeColorId);
   const shapeIndex = Math.max(0, BOT_SILHOUETTES.findIndex((s) => s.id === activeShape));
   const colorIndex = Math.max(0, BOT_COLOR_PALETTE.findIndex((s) => s.id === activeColorId));
   const usingOrganic = faceStyle === "mochi";
@@ -124,7 +123,6 @@ export function BotAvatarPicker({
           <span className="bf-avatar-preview-name">{botName}</span>
           <span className="bf-avatar-preview-sub">
             {activeShapeMeta.label} · {resolvedColor.label}
-            {activeSwatch ? ` · ${activeSwatch.contrastLabel} AA` : ""}
           </span>
         </div>
         <button
@@ -189,7 +187,7 @@ export function BotAvatarPicker({
               role="radio"
               aria-checked={swatch.id === activeColorId}
               aria-label={swatch.label}
-              title={`${swatch.label} (${swatch.bg} · ${swatch.contrastLabel} AA)`}
+              title={swatch.label}
               tabIndex={index === colorIndex ? 0 : -1}
               className="bf-swatch-dot"
               data-color-option={swatch.id}
