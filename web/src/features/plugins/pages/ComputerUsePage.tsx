@@ -415,7 +415,9 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
       <section className="plugins-detail-card" aria-label="Per-app consent">
         <div className="plugins-card-head">
           <h2>Per-app consent</h2>
-          <span className="plugins-section-count">{grants.length} rule(s)</span>
+          <span className="plugins-section-count">
+            {grants.length} {grants.length === 1 ? "rule" : "rules"}
+          </span>
         </div>
 
         {grants.length === 0 ? (

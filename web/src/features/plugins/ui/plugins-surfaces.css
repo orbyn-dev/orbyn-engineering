@@ -226,3 +226,41 @@
   display: inline-flex;
   align-items: center;
 }
+
+/* Device toolchain status table: 4-col grid on wide screens, stacked cards on narrow viewports. */
+.plugins-page .plugins-devices-table { container-type: inline-size; }
+.plugins-page .plugins-devices-table .set-tr { grid-template-columns: 1.4fr 0.8fr 1fr 1.6fr; }
+.plugins-page .plugins-devices-table .set-tr > span { min-width: 0; overflow-wrap: anywhere; }
+
+@container (max-width: 520px) {
+  .plugins-page .plugins-devices-table .set-tr.h { display: none; }
+  .plugins-page .plugins-devices-table .set-tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "tool status"
+      "role status"
+      "details details";
+    gap: 4px 10px;
+    padding: 12px;
+  }
+  .plugins-page .plugins-devices-table .set-tr > :nth-child(1) { grid-area: tool; }
+  .plugins-page .plugins-devices-table .set-tr > :nth-child(2) { grid-area: role; font-size: var(--text-caption); }
+  .plugins-page .plugins-devices-table .set-tr > :nth-child(3) { grid-area: status; justify-self: end; align-self: start; }
+  .plugins-page .plugins-devices-table .set-tr > :nth-child(4) { grid-area: details; font-size: var(--text-meta); padding-top: 2px; }
+}
+@media (max-width: 640px) {
+  .plugins-page .plugins-devices-table .set-tr.h { display: none; }
+  .plugins-page .plugins-devices-table .set-tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "tool status"
+      "role status"
+      "details details";
+    gap: 4px 10px;
+    padding: 12px;
+  }
+  .plugins-page .plugins-devices-table .set-tr > :nth-child(1) { grid-area: tool; }
+  .plugins-page .plugins-devices-table .set-tr > :nth-child(2) { grid-area: role; font-size: var(--text-caption); }
+  .plugins-page .plugins-devices-table .set-tr > :nth-child(3) { grid-area: status; justify-self: end; align-self: start; }
+  .plugins-page .plugins-devices-table .set-tr > :nth-child(4) { grid-area: details; font-size: var(--text-meta); padding-top: 2px; }
+}

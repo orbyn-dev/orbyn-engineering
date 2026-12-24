@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -81,5 +83,18 @@ describe("Unified Browser settings in #/plugins/browser", () => {
     await user.click(within(alert).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(sentEdits()).toContainEqual({ preview_zoom: { op: "set", value: 2 } }));
     expect(screen.queryByText("Could not save zoom.")).toBeNull();
+  });
+
+  it("defines .setting-toggle-bare in base.css and responsive plugin chrome styles outside Settings", () => {
+    const baseCss = readFileSync(join(process.cwd(), "src/styles/base.css"), "utf8");
+    const pluginsCss = readFileSync(join(process.cwd(), "src/features/plugins/ui/plugins.css"), "utf8");
+    const surfacesCss = readFileSync(join(process.cwd(), "src/features/plugins/ui/plugins-surfaces.css"), "utf8");
+
+    expect(baseCss).toMatch(/\.setting-toggle-bare\s*\{[^}]*gap:\s*0;/s);
+    expect(baseCss).toMatch(/\.setting-toggle-bare\s+\.native-toggle-copy\s*\{[^}]*clip-path:\s*inset\(50%\);/s);
+    expect(pluginsCss).toMatch(/\.plugins-search-wrap\s+\.native-search-pill\s*\{[^}]*width:\s*100%;/s);
+    expect(pluginsCss).toMatch(/\.plugins-detail-head\s*>\s*\.plugins-crumb-bar\s*\{[^}]*padding-right:/s);
+    expect(pluginsCss).toMatch(/\.plugins-detail-title-left\s+h1\s*\{[^}]*font-size:\s*var\(--text-page\);/s);
+    expect(surfacesCss).toMatch(/\.plugins-devices-table\s+\.set-tr\.h\s*\{\s*display:\s*none;\s*\}/s);
   });
 });

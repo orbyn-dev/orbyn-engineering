@@ -58,12 +58,24 @@ const ENGINE_OPTIONS: readonly { value: VoiceEngineKind; label: string; descript
   },
 ];
 
-function osVoiceCopy(platform = clientPlatform()): { localLabel: string; localDescription: string; ttsDescription: string } {
+function osVoiceCopy(platform = clientPlatform()): {
+  localLabel: string;
+  localDescription: string;
+  ttsDescription: string;
+  hotkeyPlaceholder: string;
+  hotkeyExamples: string;
+  keychainLabel: string;
+  excludedContextNote: string;
+} {
   if (isMacPlatform(platform) || /\bdarwin\b/i.test(platform)) {
     return {
       localLabel: "Local Speech + Apple Speech",
       localDescription: "100% local speech recognition paired with native Apple speech synthesis.",
       ttsDescription: "Read completed assistant replies aloud via in-process Apple AVSpeechSynthesizer. Speaking immediately interrupts playback.",
+      hotkeyPlaceholder: "Option+Shift+Space",
+      hotkeyExamples: "Option+Shift+Space or Command+Shift+V",
+      keychainLabel: "your macOS Keychain",
+      excludedContextNote: "password managers, Keychain, Passwords, and auth dialogs",
     };
   }
   if (/\bwin(?:32|64|dows|ce|nt)?\b/i.test(platform)) {
@@ -71,12 +83,20 @@ function osVoiceCopy(platform = clientPlatform()): { localLabel: string; localDe
       localLabel: "Local Speech + Windows Speech",
       localDescription: "100% local speech recognition paired with native Windows speech synthesis.",
       ttsDescription: "Read completed assistant replies aloud via native Windows Speech (SAPI). Speaking immediately interrupts playback.",
+      hotkeyPlaceholder: "Alt+Shift+Space",
+      hotkeyExamples: "Alt+Shift+Space or Ctrl+Shift+V",
+      keychainLabel: "Windows Credential Manager",
+      excludedContextNote: "password managers, Credential Manager, and auth dialogs",
     };
   }
   return {
     localLabel: "Local Speech + System Speech",
     localDescription: "100% local speech recognition paired with native OS speech synthesis.",
     ttsDescription: "Read completed assistant replies aloud via the operating system speech synthesizer. Speaking immediately interrupts playback.",
+    hotkeyPlaceholder: "Alt+Shift+Space",
+    hotkeyExamples: "Alt+Shift+Space or Ctrl+Shift+V",
+    keychainLabel: "your system keyring",
+    excludedContextNote: "password managers, system keyrings, and auth dialogs",
   };
 }
 
@@ -216,7 +236,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
         : !liveKeyConfigured ? "Add a provider API key in Settings to use cloud full-duplex voice."
           : effectiveLiveError ??
             (!voice.enabled ? "Enable Streaming Voice above to use cloud full-duplex voice."
-              : "Provider API key is stored securely in your OS Keychain.");
+              : `Provider API key is stored securely in ${voiceCopy.keychainLabel}.`);
 
   return (
     <PluginDetailChrome
@@ -397,7 +417,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
               disabled={controlsDisabled}
               aria-describedby={hotkeyHintId}
               aria-invalid={hotkeyError ? true : undefined}
-              placeholder="Option+Shift+Space"
+              placeholder={voiceCopy.hotkeyPlaceholder}
               onChange={(event) => {
                 setHotkeyDraft(event.target.value);
                 if (hotkeyError) setHotkeyError(null);
@@ -410,8 +430,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
         </form>
         <p id={hotkeyHintId} className="field-hint">
           Works globally on desktop (including Push to talk press/release) and while an Orbyn
-          window is focused. Use modifiers plus one key, such as Option+Shift+Space or
-          Command+Shift+V.
+          window is focused. Use modifiers plus one key, such as {voiceCopy.hotkeyExamples}.
         </p>
         {hotkeyError ? (
           <p className="field-error" role="alert">
@@ -444,7 +463,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
             <ToggleSwitch
               className="pg-toggle-row"
               label="Include active window by default"
-              description="Attach the frontmost app and window name as context (password managers, Keychain, Passwords, and auth dialogs are always excluded)."
+              description={`Attach the frontmost app and window name as context (${voiceCopy.excludedContextNote} are always excluded).`}
               checked={voice.include_active_window_default}
               disabled={controlsDisabled}
               onChange={(checked) => updateField({ include_active_window_default: checked })}

@@ -1,4 +1,4 @@
-import { ArrowRight, Plus, RefreshCw } from "lucide-react";
+import { ArrowRight, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import type { PluginDescriptor, PluginGroup } from "../../../api/types";
 import { navigate, routeHref, type Route } from "../../../product/state/route";
@@ -21,6 +21,9 @@ const CORE_PILLAR_IDS = new Set([
   "scheduled_tasks",
   "providers",
 ]);
+
+/** Retired placeholder entries stay reachable by direct URL but do not clutter the hub catalog. */
+const RETIRED_HUB_IDS = new Set(["labs"]);
 
 function detailRouteFor(plugin: PluginDescriptor): Route {
   if (plugin.group !== "installed") {
@@ -112,7 +115,10 @@ export function PluginsHubView() {
   const panelId = `${baseId}-panel`;
 
   const catalog = useMemo(
-    () => (overview?.plugins ?? []).filter((plugin) => !CORE_PILLAR_IDS.has(plugin.id)),
+    () =>
+      (overview?.plugins ?? []).filter(
+        (plugin) => !CORE_PILLAR_IDS.has(plugin.id) && !RETIRED_HUB_IDS.has(plugin.id),
+      ),
     [overview?.plugins],
   );
 
@@ -197,10 +203,10 @@ export function PluginsHubView() {
           <Button
             small
             tone="primary"
-            icon={<Plus size={13} aria-hidden />}
+            icon={<SlidersHorizontal size={13} aria-hidden />}
             onClick={() => setAddOpen(true)}
           >
-            Add plugin
+            Manage sources
           </Button>
         </div>
       </header>
@@ -300,7 +306,7 @@ export function PluginsHubView() {
                 >
                   <span className="plugin-quick-copy">
                     <strong>MCP Servers</strong>
-                    <span>{installedCounts.mcp} configured</span>
+                    <span>{installedCounts.mcp} configured · CLI tool servers</span>
                   </span>
                   <ArrowRight size={14} aria-hidden />
                 </a>
@@ -311,7 +317,7 @@ export function PluginsHubView() {
                 >
                   <span className="plugin-quick-copy">
                     <strong>Connectors</strong>
-                    <span>{installedCounts.connectors} installed</span>
+                    <span>{installedCounts.connectors} installed · Account integrations</span>
                   </span>
                   <ArrowRight size={14} aria-hidden />
                 </a>
@@ -324,7 +330,7 @@ export function PluginsHubView() {
                 >
                   <span className="plugin-quick-copy">
                     <strong>Provider Plugins</strong>
-                    <span>{installedCounts.providers} installed</span>
+                    <span>{installedCounts.providers} installed · Skill bundles</span>
                   </span>
                   <ArrowRight size={14} aria-hidden />
                 </a>

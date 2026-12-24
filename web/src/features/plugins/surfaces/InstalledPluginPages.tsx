@@ -137,7 +137,7 @@ export function McpPluginsPage() {
     <PluginDetailChrome
       pluginId="mcp"
       title="MCP Servers"
-      description="Configured Model Context Protocol servers and per-engine tool inspections."
+      description="Local and remote Model Context Protocol tool servers configured in Claude Code or Codex, plus per-engine tool inspections."
       badge="MCP"
     >
       <OverviewErrorBanner
@@ -191,7 +191,7 @@ export function ConnectorsPluginsPage() {
     <PluginDetailChrome
       pluginId="connectors"
       title="Connectors"
-      description="External issue tracker, protocol, and provider-backed connectors."
+      description="Account-linked issue trackers and external service protocols (such as Linear or AG-UI) managed per provider."
       badge="Connector"
       headerExtra={
         <LinkButton

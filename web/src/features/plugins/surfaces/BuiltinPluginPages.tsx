@@ -178,7 +178,7 @@ export function BrowserPluginPage({ descriptor }: SurfaceProps) {
 }
 
 export function SemPluginPage({ descriptor }: SurfaceProps) {
-  const { storeError, retryOverview } = usePluginToggle(
+  const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
     "sem",
     descriptor,
     true,
@@ -194,6 +194,9 @@ export function SemPluginPage({ descriptor }: SurfaceProps) {
       }
       badge="Built-in"
       descriptor={descriptor}
+      enabled={enabled}
+      saving={saving}
+      onToggle={onToggle}
       headerExtra={<StatusPill tone="done" label="Local helper" />}
     >
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
@@ -203,7 +206,7 @@ export function SemPluginPage({ descriptor }: SurfaceProps) {
 }
 
 export function CodeModePluginPage({ descriptor }: SurfaceProps) {
-  const { storeError, retryOverview } = usePluginToggle(
+  const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
     "code_mode",
     descriptor,
     false,
@@ -230,6 +233,9 @@ export function CodeModePluginPage({ descriptor }: SurfaceProps) {
       }
       badge="Built-in"
       descriptor={descriptor}
+      enabled={enabled}
+      saving={saving}
+      onToggle={onToggle}
       headerExtra={<StatusPill tone="idle" label="Per-engine setting" />}
     >
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
@@ -268,7 +274,7 @@ export function CodeModePluginPage({ descriptor }: SurfaceProps) {
 }
 
 export function DevicesPluginPage({ descriptor }: SurfaceProps) {
-  const { storeError, retryOverview } = usePluginToggle(
+  const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
     "devices",
     descriptor,
     true,
@@ -284,6 +290,9 @@ export function DevicesPluginPage({ descriptor }: SurfaceProps) {
       }
       badge="Built-in"
       descriptor={descriptor}
+      enabled={enabled}
+      saving={saving}
+      onToggle={onToggle}
       headerExtra={<StatusPill tone="idle" label="Toolchain status" />}
     >
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
@@ -314,24 +323,15 @@ export function DevicesPluginPage({ descriptor }: SurfaceProps) {
             <span>Check that the Orbyn service is running on a supported host.</span>
           </div>
         ) : (
-          <div className="set-tbl" role="table" aria-label="Device tools">
-            <div
-              role="row"
-              className="set-tr h"
-              style={{ gridTemplateColumns: "1.4fr 0.8fr 1fr 1.6fr" }}
-            >
+          <div className="set-tbl plugins-devices-table" role="table" aria-label="Device tools">
+            <div role="row" className="set-tr h">
               <span role="columnheader">Tool</span>
               <span role="columnheader">Role</span>
               <span role="columnheader">Status</span>
               <span role="columnheader">Details</span>
             </div>
             {tools.data.tools.map((row) => (
-              <div
-                key={row.id}
-                role="row"
-                className="set-tr"
-                style={{ gridTemplateColumns: "1.4fr 0.8fr 1fr 1.6fr" }}
-              >
+              <div key={row.id} role="row" className="set-tr">
                 <span role="cell">
                   <strong>{row.name}</strong>
                 </span>
@@ -382,21 +382,18 @@ export function LabsPluginPage({ descriptor }: SurfaceProps) {
     <PluginDetailChrome
       pluginId="labs"
       title={descriptor?.name ?? "Labs"}
-      description={
-        descriptor?.description ?? "Experimental opt-in capabilities and preview workflows."
-      }
-      badge="Beta"
-      beta
+      description="Retired preview workspace for past experimental options."
+      badge="Retired"
       descriptor={descriptor}
       headerExtra={<StatusPill tone="idle" label="No active experiments" />}
     >
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
-      <section className="plugins-detail-card" aria-label="Experimental options">
-        <h2>Experimental options</h2>
+      <section className="plugins-detail-card" aria-label="Retired experiments">
+        <h2>No active experiments</h2>
         <div className="plugins-empty">
-          <strong>No duplicate composer toggles here</strong>
+          <strong>Labs has no active preview plugins</strong>
           <span>
-            Context window indicator now lives in one place under Settings → General.
+            Graduated options such as Context window indicator now live in Settings → General.
           </span>
           <LinkButton
             small
