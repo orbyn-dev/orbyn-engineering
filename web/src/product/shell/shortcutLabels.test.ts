@@ -118,23 +118,23 @@ describe("shortcutLabels", () => {
   });
 
   it("formats quickLauncherShortcutLabel and snapshotShortcutLabel for macOS and Windows/Linux", () => {
-    const defaultLauncher = { kind: "chord" as const, key: " ", mod: false, shift: false, alt: true, ctrl: false };
-    expect(quickLauncherShortcutLabel(defaultLauncher, true)).toBe("⌥ Space");
-    expect(quickLauncherShortcutLabel(defaultLauncher, false)).toBe("Alt+Space");
-    expect(quickLauncherShortcutLabel(undefined, true)).toBe("⌥ Space");
-    expect(quickLauncherShortcutLabel(null, false)).toBe("Alt+Space");
+    const defaultLauncher = { kind: "chord" as const, key: "k", mod: true, shift: true, alt: false, ctrl: false };
+    expect(quickLauncherShortcutLabel(defaultLauncher, true)).toBe("⌘⇧K");
+    expect(quickLauncherShortcutLabel(defaultLauncher, false)).toBe("Ctrl+Shift+K");
+    expect(quickLauncherShortcutLabel(undefined, true)).toBe("⌘⇧K");
+    expect(quickLauncherShortcutLabel(null, false)).toBe("Ctrl+Shift+K");
     expect(
-      quickLauncherShortcutLabel({ kind: "chord", key: "k", mod: true, shift: true, alt: false, ctrl: false }, true),
-    ).toBe("⌘⇧K");
+      quickLauncherShortcutLabel({ kind: "chord", key: " ", mod: false, shift: false, alt: true, ctrl: false }, true),
+    ).toBe("⌥ Space");
     expect(
-      quickLauncherShortcutLabel({ kind: "chord", key: "k", mod: true, shift: true, alt: false, ctrl: false }, false),
-    ).toBe("Ctrl+Shift+K");
+      quickLauncherShortcutLabel({ kind: "chord", key: " ", mod: false, shift: false, alt: true, ctrl: false }, false),
+    ).toBe("Alt+Space");
 
-    const defaultSnapshot = { kind: "chord" as const, key: "9", mod: true, shift: true, alt: false, ctrl: false };
-    expect(snapshotShortcutLabel(defaultSnapshot, true)).toBe("⌘⇧9");
-    expect(snapshotShortcutLabel(defaultSnapshot, false)).toBe("Ctrl+Shift+9");
-    expect(snapshotShortcutLabel(undefined, true)).toBe("⌘⇧9");
-    expect(snapshotShortcutLabel(null, false)).toBe("Ctrl+Shift+9");
+    const defaultSnapshot = { kind: "chord" as const, key: " ", mod: false, shift: false, alt: true, ctrl: false };
+    expect(snapshotShortcutLabel(defaultSnapshot, true)).toBe("⌥ Space");
+    expect(snapshotShortcutLabel(defaultSnapshot, false)).toBe("Alt+Space");
+    expect(snapshotShortcutLabel(undefined, true)).toBe("⌥ Space");
+    expect(snapshotShortcutLabel(null, false)).toBe("Alt+Space");
     expect(
       snapshotShortcutLabel({ kind: "chord", key: "s", mod: true, shift: false, alt: true, ctrl: false }, true),
     ).toBe("⌘⌥S");

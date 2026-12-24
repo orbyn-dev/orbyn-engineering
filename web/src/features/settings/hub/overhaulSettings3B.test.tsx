@@ -11,6 +11,10 @@ import { fromWireGlobalSettings, fromWireProjectProfile, toWireGlobalSettings, t
 import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL } from "../../crew/home/crewProfileModel";
 import { sanitizeGlobal } from "../../crew/home/crewProfileSanitize";
 import { PerBotEditorModal } from "../../crew/settings/PerBotEditorModal";
+import { createSnapshotMock } from "../../../../mock/snapshot";
+import { installSnapshotTransport } from "../../snapshot/shell";
+import { resetSnapshotRuntimeForTests, useSnapshot } from "../../snapshot/runtime";
+import { macState, recordingTarget } from "../../snapshot/snapshotFixture.test-support";
 import { PointAndChatTip } from "../../onboarding/pointAndChat/PointAndChatTip";
 import { PluginsPage, resetPluginsStore } from "../../plugins";
 import { UsagePage } from "../../usage/UsagePage";
@@ -34,6 +38,8 @@ beforeEach(() => {
 afterEach(() => {
   delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   useLiveVoiceCallStore.getState().reset();
+  resetSnapshotRuntimeForTests();
+  installSnapshotTransport(null);
   resetPluginsStore();
   resetComputerControlStore();
   vi.restoreAllMocks();
@@ -155,16 +161,35 @@ describe("Phase 3B (#4638) 7-Tab Settings consolidation & legacy redirects", () 
 
     window.location.hash = "#/settings/maintenance?project=mock%3Ap-app&checkout=p-app";
     const sys = render(<SettingsPage section="maintenance" onClose={() => undefined} />);
-    for (const label of ["Dictate (in composer)", "Point & Chat", "Toggle Sidebar", "Toggle Diff", "Toggle Terminal"]) expect(await screen.findByText(label)).toBeVisible();
+    for (const label of ["Dictate (in composer)", "Point & Chat", "Quick Launcher", "Toggle Sidebar", "Toggle Diff", "Toggle Terminal"]) expect(await screen.findByText(label)).toBeVisible();
     await user.click(await screen.findByRole("button", { name: "Back to All projects" }));
     expect(window.location.hash).toBe("#/settings/maintenance");
     sys.unmount();
 
+    // Hidden in browser-only / unsupported mode (no snapshot runtime).
+    const hiddenBrowser = render(<PointAndChatTip />);
+    expect(screen.queryByRole("region", { name: "Point and Chat tip" })).toBeNull();
+    hiddenBrowser.unmount();
+
+    // Visible on desktop when Point & Chat is supported, enabled, and a composer target is registered.
+    const snapMock = createSnapshotMock({
+      manual: true,
+      state: macState({ supported: true, enabled: true, permissions: { screen_recording: true, accessibility: true }, needs_setup: null }),
+    });
+    installSnapshotTransport(snapMock);
+    await useSnapshot.getState().start();
+    // Still hidden when no target chat composer is mounted.
+    const hiddenNoTarget = render(<PointAndChatTip />);
+    expect(screen.queryByRole("region", { name: "Point and Chat tip" })).toBeNull();
+    hiddenNoTarget.unmount();
+
+    const { target } = recordingTarget("draft", "new-thread composer");
+    useSnapshot.getState().registerTarget(target);
     render(<PointAndChatTip />);
     const region = screen.getByRole("region", { name: "Point and Chat tip" });
-    expect(region).toHaveTextContent(/Select anything, anywhere.*Point and Chat/);
+    expect(region).toHaveTextContent(/Select anything, anywhere.*Point and Chat.*⌥ Space/);
     await user.click(within(region).getByRole("button", { name: "Try Point and Chat" }));
-    await waitFor(() => expect(useUi.getState().palette).toBe("root"));
+    await waitFor(() => expect(snapMock.calls.some((call) => call.command === "snapshot_capture")).toBe(true));
     await user.click(within(region).getByRole("button", { name: "Dismiss Point and Chat tip" }));
     expect(useUi.getState().pointAndChatTipDismissed).toBe(true);
     expect(screen.queryByRole("region", { name: "Point and Chat tip" })).toBeNull();

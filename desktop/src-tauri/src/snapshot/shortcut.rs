@@ -240,9 +240,9 @@ mod tests {
     fn the_default_chord_reads_as_a_person_writes_it() {
         let text = chord_text(&Chord::default());
         if cfg!(target_os = "macos") {
-            assert_eq!(text, "Cmd+Shift+9");
+            assert_eq!(text, "Option+Space");
         } else {
-            assert_eq!(text, "Ctrl+Shift+9");
+            assert_eq!(text, "Alt+Space");
         }
     }
 
@@ -263,12 +263,8 @@ mod tests {
     #[test]
     fn a_chord_becomes_the_plugin_shortcut() {
         let shortcut = parse_chord(&Chord::default()).unwrap();
-        assert_eq!(shortcut.key, Code::Digit9);
-        if cfg!(target_os = "macos") {
-            assert_eq!(shortcut.mods, Modifiers::SUPER | Modifiers::SHIFT);
-        } else {
-            assert_eq!(shortcut.mods, Modifiers::CONTROL | Modifiers::SHIFT);
-        }
+        assert_eq!(shortcut.key, Code::Space);
+        assert_eq!(shortcut.mods, Modifiers::ALT);
         let shortcut = parse_chord(&chord("F1", false, false, true, true)).unwrap();
         assert_eq!(shortcut.key, Code::F1);
         assert_eq!(shortcut.mods, Modifiers::CONTROL | Modifiers::ALT);
@@ -280,10 +276,14 @@ mod tests {
             snapshot_enabled: true,
             ..Settings::default()
         };
+        let disabled = Settings {
+            snapshot_enabled: false,
+            ..Settings::default()
+        };
         assert!(should_register(&enabled, true));
         assert!(!should_register(&enabled, false));
-        assert!(!should_register(&Settings::default(), true));
-        assert!(!should_register(&Settings::default(), false));
+        assert!(!should_register(&disabled, true));
+        assert!(!should_register(&disabled, false));
     }
 
     #[test]
@@ -332,7 +332,13 @@ mod tests {
             )
             .contains("not a supported shortcut")
         );
-        let fb = |sc, r| (sc != b).then(|| ok(sc, r)).unwrap_or(Err("busy".into()));
+        let fb = |sc, r| {
+            if sc != b {
+                ok(sc, r)
+            } else {
+                Err("busy".into())
+            }
+        };
         let res = apply_coordinated(&c, (o, "Cmd+Shift+8", b), &mut reg.shortcut, fb, unreg);
         apply_outcome(&mut reg, "Cmd+Shift+8", res);
         assert!(!reg.registered && reg.shortcut == Some(a) && *active.borrow() == vec![(a, true)]);
@@ -352,5 +358,90 @@ mod tests {
                 .unwrap()
                 .contains("Previous shortcut remains active.")
         );
+    }
+
+    #[test]
+    fn swapped_quick_launcher_and_snapshot_chords_resolve_in_either_order() {
+        let ql_default = crate::quick_launcher::default_shortcut();
+        let snap_default = Chord::default();
+        let ql_key = chord_text(&ql_default);
+        let snap_key = chord_text(&snap_default);
+        let ql_sc = parse_chord(&ql_default).unwrap();
+        let snap_sc = parse_chord(&snap_default).unwrap();
+
+        for snap_first in [false, true] {
+            let coord = ShortcutCoordinator::new();
+            let active = std::cell::RefCell::new(Vec::<Shortcut>::new());
+            let reg_os = |sc, _| -> Result<(), String> {
+                active.borrow_mut().push(sc);
+                Ok(())
+            };
+            let unreg_os = |sc| active.borrow_mut().retain(|s| *s != sc);
+            let mut ql_reg = Registration::default();
+            let mut snap_reg = Registration::default();
+
+            // Rust `.setup` only eagerly claims Quick Launcher's default (`Cmd+Shift+K`);
+            // Snap Shot waits for Web hydration (`snapshot_configure`).
+            let init = apply_coordinated(
+                &coord,
+                (ShortcutOwner::QuickLauncher, &ql_key, ql_sc),
+                &mut ql_reg.shortcut,
+                reg_os,
+                unreg_os,
+            );
+            apply_outcome(&mut ql_reg, &ql_key, init);
+            assert!(ql_reg.registered && !snap_reg.registered);
+
+            // User kept swapped chords: QL = Alt+Space, SnapShot = Cmd+Shift+K.
+            let configure_ql = |ql_reg: &mut Registration, snap_reg: &mut Registration| {
+                let res = apply_coordinated(
+                    &coord,
+                    (ShortcutOwner::QuickLauncher, &snap_key, snap_sc),
+                    &mut ql_reg.shortcut,
+                    reg_os,
+                    unreg_os,
+                );
+                apply_outcome(ql_reg, &snap_key, res);
+                if !snap_reg.registered && snap_reg.message.is_some() {
+                    // Peer retry mirrors `SnapShot::retry_if_unregistered` after QL releases `ql_key`.
+                    let retry = apply_coordinated(
+                        &coord,
+                        (ShortcutOwner::PointAndChat, &ql_key, ql_sc),
+                        &mut snap_reg.shortcut,
+                        reg_os,
+                        unreg_os,
+                    );
+                    apply_outcome(snap_reg, &ql_key, retry);
+                }
+            };
+            let configure_snap = |snap_reg: &mut Registration| {
+                let res = apply_coordinated(
+                    &coord,
+                    (ShortcutOwner::PointAndChat, &ql_key, ql_sc),
+                    &mut snap_reg.shortcut,
+                    reg_os,
+                    unreg_os,
+                );
+                apply_outcome(snap_reg, &ql_key, res);
+            };
+
+            if snap_first {
+                configure_snap(&mut snap_reg);
+                assert!(!snap_reg.registered);
+                configure_ql(&mut ql_reg, &mut snap_reg);
+            } else {
+                configure_ql(&mut ql_reg, &mut snap_reg);
+                configure_snap(&mut snap_reg);
+            }
+
+            assert!(
+                ql_reg.registered && ql_reg.shortcut == Some(snap_sc) && ql_reg.message.is_none()
+            );
+            assert!(
+                snap_reg.registered
+                    && snap_reg.shortcut == Some(ql_sc)
+                    && snap_reg.message.is_none()
+            );
+        }
     }
 }

@@ -1,7 +1,10 @@
 import { Archive, BookOpen, Crosshair, Paperclip, Repeat, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useEffect, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { snapshotShortcutLabel } from "../../../../product/shell/shortcutLabels";
+import { useUi } from "../../../../product/state/ui";
 import { usePopover } from "../../../../ui/usePopover";
-import { openSkillsWorkflows, pointAndChatShortcut, triggerPointAndChat } from "./composerQuickActions";
+import { useSnapshot } from "../../../snapshot";
+import { openSkillsWorkflows, triggerPointAndChat } from "./composerQuickActions";
 
 /** The composer + menu: attach, model, effort, permissions, Chief and reply scope, optional actions and stashes. */
 export function ComposerPlusMenu({
@@ -55,6 +58,12 @@ export function ComposerPlusMenu({
   children?: ReactNode;
 }) {
   const popover = usePopover({ kind: "menu", root: panelRef, trigger, active: open, onClose });
+  const snapshotShortcut = useUi((state) => state.snapshotShortcut);
+  const snapshotStatus = useSnapshot((state) => state.status);
+  const snapshotSupported = useSnapshot((state) => state.state?.supported ?? false);
+  const snapshotPlatform = useSnapshot((state) => state.state?.platform);
+  const showPointAndChat = snapshotStatus === "ready" && snapshotSupported;
+  const pointAndChatBadge = snapshotShortcutLabel(snapshotShortcut, snapshotPlatform ? snapshotPlatform === "macos" : undefined);
 
   useEffect(() => {
     if (!open) return;
@@ -111,19 +120,21 @@ export function ComposerPlusMenu({
           <Paperclip size={17} aria-hidden />
           <span className="composer-plus-label">Attach files</span>
         </button>
-        <button
-          type="button"
-          role="menuitem"
-          className="composer-plus-item"
-          onClick={() => {
-            popover.dismiss("select");
-            onPointAndChat();
-          }}
-        >
-          <Crosshair size={17} aria-hidden />
-          <span className="composer-plus-label">Point and Chat</span>
-          <kbd className="composer-plus-kbd">{pointAndChatShortcut()}</kbd>
-        </button>
+        {showPointAndChat ? (
+          <button
+            type="button"
+            role="menuitem"
+            className="composer-plus-item"
+            onClick={() => {
+              popover.dismiss("select");
+              onPointAndChat();
+            }}
+          >
+            <Crosshair size={17} aria-hidden />
+            <span className="composer-plus-label">Point and Chat</span>
+            <kbd className="composer-plus-kbd">{pointAndChatBadge}</kbd>
+          </button>
+        ) : null}
         {onCreateRoutine ? (
           <button
             type="button"

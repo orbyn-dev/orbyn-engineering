@@ -2,7 +2,12 @@
 //! window lifecycle, and routing actions back to the main application window.
 
 mod overlays;
+mod window_placement;
 pub(crate) use overlays::{hide_overlays, hide_window};
+#[cfg(test)]
+pub use window_placement::{
+    LogicalBounds, launcher_position_in_bounds, popover_position_in_bounds,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -10,7 +15,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::webview::WebviewWindowBuilder;
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager, Rect, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, Rect, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 use crate::snapshot::{Chord, ShortcutKind, shortcut as chord_helpers};
@@ -18,10 +23,10 @@ use crate::snapshot::{Chord, ShortcutKind, shortcut as chord_helpers};
 pub const MENUBAR_WINDOW: &str = "menubar";
 pub const LAUNCHER_WINDOW: &str = "quick-launcher";
 
-const MENUBAR_WIDTH: f64 = 340.0;
-const MENUBAR_HEIGHT: f64 = 480.0;
-const LAUNCHER_WIDTH: f64 = 560.0;
-const LAUNCHER_HEIGHT: f64 = 460.0;
+pub(super) const MENUBAR_WIDTH: f64 = 340.0;
+pub(super) const MENUBAR_HEIGHT: f64 = 480.0;
+pub(super) const LAUNCHER_WIDTH: f64 = 560.0;
+pub(super) const LAUNCHER_HEIGHT: f64 = 460.0;
 const BLUR_DEBOUNCE: Duration = Duration::from_millis(200);
 const MAX_DRAFT_CHARS: usize = 4096;
 
@@ -35,10 +40,10 @@ const BAD_KEY: &str = "quick_launcher_shortcut needs a single-character or named
 pub fn default_shortcut() -> Chord {
     Chord {
         kind: ShortcutKind::Chord,
-        key: " ".to_owned(),
-        mod_key: false,
-        shift: false,
-        alt: true,
+        key: "k".to_owned(),
+        mod_key: true,
+        shift: true,
+        alt: false,
         ctrl: false,
     }
 }
@@ -138,7 +143,7 @@ pub const fn platform_supported() -> bool {
     cfg!(any(target_os = "macos", windows))
 }
 
-/// Formats a chord for quick-launcher display and alerts: `⌥ Space` on macOS and `Alt+Space` on Windows.
+/// Formats a chord for quick-launcher display and alerts: `⌘⇧K` on macOS and `Ctrl+Shift+K` on Windows.
 pub fn format_shortcut_label(chord: &Chord, platform: &str) -> String {
     let key = match chord.key.as_str() {
         " " | "Space" | "space" => "Space".to_owned(),
@@ -262,9 +267,26 @@ impl QuickLauncher {
             Err(_) => return Err(UNAVAILABLE),
         }
         self.apply_shortcut(app);
+        if let Some(snap) = app.try_state::<crate::snapshot::SnapShot>() {
+            snap.retry_if_unregistered(app);
+        }
         let state = self.state();
         emit_state_changed(app);
         Ok(state)
+    }
+
+    /// Re-attempts global shortcut registration once after another owner releases a chord.
+    pub fn retry_if_unregistered(&self, app: &AppHandle) {
+        let needs_retry = self
+            .registration
+            .lock()
+            .map(|guard| !guard.registered)
+            .unwrap_or(false);
+        if !needs_retry {
+            return;
+        }
+        self.apply_shortcut(app);
+        emit_state_changed(app);
     }
 
     pub fn apply_shortcut(&self, app: &AppHandle) {
@@ -359,68 +381,9 @@ fn build_overlay_window(
         .always_on_top(true)
         .skip_taskbar(true)
         .visible(false);
-    crate::links::route_links(builder, app, label).build()
-}
-
-/// Logical-pixel bounding rectangle used for tray/monitor placement calculations.
-#[derive(Debug, Clone, Copy)]
-pub struct LogicalBounds {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
-
-/// Computes the top-left logical position for the menu-bar popover within a monitor's logical bounds.
-pub fn popover_position_in_bounds(
-    tray: LogicalBounds,
-    monitor: LogicalBounds,
-    is_macos: bool,
-) -> (f64, f64) {
-    let margin = 8.0;
-    let min_x = monitor.x + margin;
-    let max_x = (monitor.x + monitor.width - MENUBAR_WIDTH - margin).max(min_x);
-    let centered_x = tray.x + (tray.width / 2.0) - (MENUBAR_WIDTH / 2.0);
-    let x = centered_x.clamp(min_x, max_x);
-    let min_y = monitor.y + margin;
-    let max_y = (monitor.y + monitor.height - MENUBAR_HEIGHT - margin).max(min_y);
-    let y = if is_macos {
-        (tray.y + tray.height + 6.0).clamp(min_y, max_y)
-    } else if tray.y - monitor.y < monitor.height / 2.0 {
-        (tray.y + tray.height + 8.0).clamp(min_y, max_y)
-    } else {
-        (tray.y - MENUBAR_HEIGHT - 8.0).clamp(min_y, max_y)
-    };
-    (x, y)
-}
-
-/// Computes the top-left logical position for the quick launcher within a monitor's logical bounds.
-pub fn launcher_position_in_bounds(monitor: LogicalBounds) -> (f64, f64) {
-    let x = monitor.x + ((monitor.width - LAUNCHER_WIDTH) / 2.0).max(16.0);
-    let y = monitor.y
-        + (monitor.height * 0.16).clamp(48.0, (monitor.height - LAUNCHER_HEIGHT - 24.0).max(48.0));
-    (x, y)
-}
-
-fn monitor_logical_bounds(monitor: Option<&tauri::Monitor>) -> LogicalBounds {
-    monitor
-        .map(|m| {
-            let scale = m.scale_factor();
-            let pos = m.position();
-            let size = m.size();
-            LogicalBounds {
-                x: f64::from(pos.x) / scale,
-                y: f64::from(pos.y) / scale,
-                width: f64::from(size.width) / scale,
-                height: f64::from(size.height) / scale,
-            }
-        })
-        .unwrap_or(LogicalBounds {
-            x: 0.0,
-            y: 0.0,
-            width: 1440.0,
-            height: 900.0,
-        })
+    let window = crate::links::route_links(builder, app, label).build()?;
+    window_placement::configure_window(&window);
+    Ok(window)
 }
 
 pub fn toggle_menubar_popover(app: &AppHandle, rect: Option<Rect>) {
@@ -436,7 +399,8 @@ pub fn toggle_menubar_popover(app: &AppHandle, rect: Option<Rect>) {
         {
             return;
         }
-        position_menubar_window(app, &window, rect);
+        window_placement::configure_window(&window);
+        window_placement::position_menubar_window(app, &window, rect);
         let _ = window.show();
         overlays::note_active(app, MENUBAR_WINDOW);
         let _ = window.set_focus();
@@ -456,7 +420,7 @@ pub fn toggle_menubar_popover(app: &AppHandle, rect: Option<Rect>) {
         MENUBAR_WIDTH,
         MENUBAR_HEIGHT,
     ) {
-        position_menubar_window(app, &window, rect);
+        window_placement::position_menubar_window(app, &window, rect);
         let _ = window.show();
         overlays::note_active(app, MENUBAR_WINDOW);
         let _ = window.set_focus();
@@ -464,52 +428,11 @@ pub fn toggle_menubar_popover(app: &AppHandle, rect: Option<Rect>) {
     }
 }
 
-fn monitor_for_rect(app: &AppHandle, rect: Option<&Rect>) -> Option<tauri::Monitor> {
-    let monitors = app.available_monitors().ok().unwrap_or_default();
-    if let Some(rect) = rect
-        && let Some(found) = monitors.into_iter().find(|monitor| {
-            let scale = monitor.scale_factor();
-            let phys = rect.position.to_physical::<f64>(scale);
-            let pos = monitor.position();
-            let size = monitor.size();
-            phys.x >= f64::from(pos.x)
-                && phys.x < f64::from(pos.x) + f64::from(size.width)
-                && phys.y >= f64::from(pos.y)
-                && phys.y < f64::from(pos.y) + f64::from(size.height)
-        })
-    {
-        return Some(found);
-    }
-    app.primary_monitor().ok().flatten()
-}
-
-fn position_menubar_window(app: &AppHandle, window: &WebviewWindow, rect: Option<Rect>) {
-    let monitor = monitor_for_rect(app, rect.as_ref());
-    let scale = monitor.as_ref().map(|m| m.scale_factor()).unwrap_or(1.0);
-    let mon = monitor_logical_bounds(monitor.as_ref());
-    let (x, y) = if let Some(rect) = rect {
-        let pos = rect.position.to_logical::<f64>(scale);
-        let size = rect.size.to_logical::<f64>(scale);
-        let tray = LogicalBounds {
-            x: pos.x,
-            y: pos.y,
-            width: size.width,
-            height: size.height,
-        };
-        popover_position_in_bounds(tray, mon, cfg!(target_os = "macos"))
-    } else {
-        (
-            (mon.x + mon.width - MENUBAR_WIDTH - 16.0).max(mon.x + 8.0),
-            mon.y + 32.0,
-        )
-    };
-    let _ = window.set_position(LogicalPosition::new(x, y));
-}
-
 pub fn open_quick_launcher(app: &AppHandle) {
     hide_window(app, MENUBAR_WINDOW);
     if let Some(window) = app.get_webview_window(LAUNCHER_WINDOW) {
-        position_launcher_window(app, &window);
+        window_placement::configure_window(&window);
+        window_placement::position_launcher_window(app, &window);
         let _ = window.show();
         overlays::note_active(app, LAUNCHER_WINDOW);
         let _ = window.set_focus();
@@ -529,7 +452,7 @@ pub fn open_quick_launcher(app: &AppHandle) {
         LAUNCHER_WIDTH,
         LAUNCHER_HEIGHT,
     ) {
-        position_launcher_window(app, &window);
+        window_placement::position_launcher_window(app, &window);
         let _ = window.show();
         overlays::note_active(app, LAUNCHER_WINDOW);
         let _ = window.set_focus();
@@ -545,13 +468,6 @@ pub fn toggle_quick_launcher(app: &AppHandle) {
         return;
     }
     open_quick_launcher(app);
-}
-
-fn position_launcher_window(app: &AppHandle, window: &WebviewWindow) {
-    let monitor = app.primary_monitor().ok().flatten();
-    let mon = monitor_logical_bounds(monitor.as_ref());
-    let (x, y) = launcher_position_in_bounds(mon);
-    let _ = window.set_position(LogicalPosition::new(x, y));
 }
 
 fn require_product_caller(window: &WebviewWindow) -> Result<(), &'static str> {
@@ -703,7 +619,7 @@ pub fn menubar_action(
             let _ = app.emit_to(
                 "main",
                 "launcher://navigate",
-                json!({ "href": "#/settings/general/quick-launcher" }),
+                json!({ "href": "#/settings/maintenance/quick-launcher" }),
             );
         }
         MenubarAction::NewThread { project_id, draft } => {

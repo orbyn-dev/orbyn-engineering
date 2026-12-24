@@ -86,14 +86,14 @@ const approval = (threadId: string): Approval => ({
 });
 
 describe("Pass 514 shortcut formatting", () => {
-  it("formats default shortcut as ⌥ Space on macOS and Alt+Space on Windows", () => {
-    expect(quickLauncherShortcutText(DEFAULT_QUICK_LAUNCHER_SHORTCUT, "macos")).toBe("⌥ Space");
-    expect(quickLauncherShortcutText(DEFAULT_QUICK_LAUNCHER_SHORTCUT, "windows")).toBe("Alt+Space");
+  it("formats default shortcut as ⌘⇧K on macOS and Ctrl+Shift+K on Windows", () => {
+    expect(quickLauncherShortcutText(DEFAULT_QUICK_LAUNCHER_SHORTCUT, "macos")).toBe("⌘⇧K");
+    expect(quickLauncherShortcutText(DEFAULT_QUICK_LAUNCHER_SHORTCUT, "windows")).toBe("Ctrl+Shift+K");
     expect(quickLauncherConflictText(DEFAULT_QUICK_LAUNCHER_SHORTCUT, "macos")).toBe(
-      "Global shortcut ⌥ Space is held by another app — choose a new key in Settings.",
+      "Global shortcut ⌘⇧K is held by another app — choose a new key in Settings.",
     );
     expect(quickLauncherConflictText(DEFAULT_QUICK_LAUNCHER_SHORTCUT, "windows")).toBe(
-      "Global shortcut Alt+Space is held by another app — choose a new key in Settings.",
+      "Global shortcut Ctrl+Shift+K is held by another app — choose a new key in Settings.",
     );
   });
 });

@@ -296,6 +296,9 @@ describe("routes", () => {
     });
     expect(parseRoute("#/settings/worktrees/naming")).toEqual({ name: "settings", section: "providers", tab: "worktrees", row: "branch-naming" });
     expect(parseRoute("#/settings/general/poll-pull-requests")).toEqual({ name: "settings", section: "providers", row: "poll-pull-requests" });
+    expect(parseRoute("#/settings/general/quick-launcher")).toEqual({ name: "settings", section: "maintenance", row: "quick-launcher" });
+    expect(parseRoute("#/settings/maintenance/quick-launcher")).toEqual({ name: "settings", section: "maintenance", row: "quick-launcher" });
+    expect(parseRoute("#/settings/safety/protected-apps")).toEqual({ name: "settings", section: "safety", row: "protected-apps" });
     expect(routeHref({ name: "settings", section: "source-control", tab: "worktrees" })).toBe("#/settings/source-control?tab=worktrees");
     expect(routeHref({ name: "settings", section: "source-control", tab: "git-prs" })).toBe("#/settings/source-control");
   });

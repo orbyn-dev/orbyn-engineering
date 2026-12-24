@@ -2,6 +2,8 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../test-support";
+import { useQuickLauncher } from "../launcher/runtime";
+import { DEFAULT_QUICK_LAUNCHER_SHORTCUT } from "../launcher/types";
 import { SettingsPage } from "./SettingsPage";
 
 beforeEach(() => {
@@ -94,5 +96,34 @@ describe("a deep link to a row (pb-k55-row-anchor)", () => {
     render(<SettingsPage section="general" row="recover-context" onClose={() => undefined} />);
     await waitFor(() => expect(window.location.hash).toBe("#/settings/general/recover-context"));
     await waitFor(() => expect(ringed()?.id).toBe("chat-recover-context"));
+  });
+
+  it("canonicalizes legacy quick-launcher hash and anchors protected-apps without unavailable notes", async () => {
+    const prevLauncher = useQuickLauncher.getState();
+    useQuickLauncher.setState({
+      status: "ready",
+      state: {
+        supported: true,
+        platform: "macos",
+        shortcut: DEFAULT_QUICK_LAUNCHER_SHORTCUT,
+        shortcut_registered: true,
+        shortcut_message: null,
+      },
+    });
+    try {
+      window.location.hash = "#/settings/general/quick-launcher";
+      const first = render(<SettingsPage section="maintenance" row="quick-launcher" onClose={() => undefined} />);
+      await waitFor(() => expect(window.location.hash).toBe("#/settings/maintenance/quick-launcher"));
+      await waitFor(() => expect(ringed()?.id).toBe("keybindings-quick-launcher"));
+      expect(screen.queryByText(/This setting is unavailable/i)).toBeNull();
+      first.unmount();
+    } finally {
+      useQuickLauncher.setState({ status: prevLauncher.status, state: prevLauncher.state });
+    }
+
+    window.location.hash = "#/settings/safety/protected-apps";
+    render(<SettingsPage section="safety" row="protected-apps" onClose={() => undefined} />);
+    await waitFor(() => expect(ringed()?.id).toBe("safety-protected-apps"));
+    expect(screen.queryByText(/This setting is unavailable/i)).toBeNull();
   });
 });

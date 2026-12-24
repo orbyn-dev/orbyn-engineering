@@ -1,5 +1,5 @@
 import { isMacClient } from "../../../lib/platform";
-import { commandShortcutLabel, quickLauncherShortcutLabel } from "../../../product/shell/shortcutLabels";
+import { commandShortcutLabel, quickLauncherShortcutLabel, snapshotShortcutLabel } from "../../../product/shell/shortcutLabels";
 import { useShortcuts } from "../../../product/shell/shortcuts";
 import { useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
@@ -15,7 +15,8 @@ import { DesktopApp } from "../sections/DesktopApp";
 
 const CORE_SHORTCUTS = [
   ["dictate", "Dictate (in composer)", "Push-to-talk or toggle voice dictation from anywhere in a thread", "composer.dictate"],
-  ["point-and-chat", "Point & Chat", "Screen overlay and quick launcher", null],
+  ["point-and-chat", "Point & Chat", "Capture any window or region directly into chat", "snapshot"],
+  ["quick-launcher", "Quick Launcher", "Search chats or start a new one from anywhere", "quick-launcher"],
   ["sidebar", "Toggle Sidebar", "Show or collapse the workspace rail", "sidebar.toggle"],
   ["diff", "Toggle Diff", "Open or hide the Changes panel", "diff.toggle"],
   ["terminal", "Toggle Terminal", "Open or hide the integrated terminal", "terminal.toggle"],
@@ -29,12 +30,17 @@ function ProjectsScopeBanner() {
 
 /** Consolidated System & Shortcuts tab: unified shortcuts, CLI, Projects & Workspaces, Account & Sync, and Updates & About. */
 export function SystemShortcutsSection() {
-  const mac = isMacClient(), account = useAccountGate(), rules = useShortcuts(), quickLauncher = useUi((s) => s.quickLauncherShortcut);
+  const mac = isMacClient(), account = useAccountGate(), rules = useShortcuts();
+  const quickLauncher = useUi((s) => s.quickLauncherShortcut), snapshot = useUi((s) => s.snapshotShortcut);
+  const labelFor = (cmd: (typeof CORE_SHORTCUTS)[number][3]) =>
+    cmd === "snapshot" ? snapshotShortcutLabel(snapshot, mac)
+      : cmd === "quick-launcher" ? quickLauncherShortcutLabel(quickLauncher, mac)
+        : (commandShortcutLabel(cmd, rules, mac) ?? "Not set");
   return (
     <>
       <SettingGroup title="Keyboard shortcuts">
         <div id="maintenance-shortcuts" tabIndex={-1} className="settings-shortcuts-summary" data-system-shortcuts="true">
-          {CORE_SHORTCUTS.map(([id, label, detail, cmd]) => <SettingRow key={id} title={label} description={detail}><kbd className="settings-shortcut-cap">{cmd ? (commandShortcutLabel(cmd, rules, mac) ?? "Not set") : quickLauncherShortcutLabel(quickLauncher, mac)}</kbd></SettingRow>)}
+          {CORE_SHORTCUTS.map(([id, label, detail, cmd]) => <SettingRow key={id} title={label} description={detail}><kbd className="settings-shortcut-cap">{labelFor(cmd)}</kbd></SettingRow>)}
         </div>
       </SettingGroup>
       <AdvancedGroup id="system-all-keybindings" label="Customize all keybindings" summary="Quick launcher hotkey, custom chords, and keybindings.json"><KeybindingsSection /></AdvancedGroup>

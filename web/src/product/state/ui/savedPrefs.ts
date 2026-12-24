@@ -20,6 +20,7 @@ import {
 import { PREFS_KEY, defaults } from "./defaults";
 
 const MIGRATED_KEY = "orbyn.prefs.migrated";
+const SHORTCUT_SPLIT_MIGRATED_KEY = "orbyn.prefs.shortcutSplit.v1";
 const OLD_SIDEBAR_WIDTH = 208;
 /** Hidden and ordered models moved from browser-local UI state to the service's hidden_models and model_order preferences. */
 export const LEGACY_MODEL_PREFS_KEY = "orbyn.prefs.legacyModelVisibility";
@@ -194,6 +195,63 @@ function migratePrefs(saved: Partial<Prefs>): Partial<Prefs> {
   return next;
 }
 
+const isChordObj = (value: unknown): value is Prefs["snapshotShortcut"] =>
+  isPlainObject(value) && value.kind === "chord" && typeof value.key === "string";
+
+const normalizeChordKey = (key: string): string => {
+  const lower = key.toLowerCase();
+  return key === " " || lower === "space" ? "space" : lower;
+};
+
+const chordsEqual = (a: unknown, b: Prefs["snapshotShortcut"]): boolean =>
+  isChordObj(a)
+  && normalizeChordKey(a.key) === normalizeChordKey(b.key)
+  && (a.mod === true) === b.mod
+  && (a.shift === true) === b.shift
+  && (a.alt === true) === b.alt
+  && (a.ctrl === true) === b.ctrl;
+
+const LEGACY_QUICK_LAUNCHER_DEFAULT: Prefs["snapshotShortcut"] = {
+  kind: "chord", key: " ", mod: false, shift: false, alt: true, ctrl: false,
+};
+const LEGACY_SNAPSHOT_DEFAULT: Prefs["snapshotShortcut"] = {
+  kind: "chord", key: "9", mod: true, shift: true, alt: false, ctrl: false,
+};
+
+/**
+ * One-time upgrade migration for the Point & Chat (`Alt+Space`) / Quick Launcher (`Mod+Shift+K`)
+ * shortcut split. Migrates uncustomized legacy defaults while preserving custom chords and avoiding collisions.
+ */
+function migrateShortcutSplitPrefs(saved: Partial<Prefs>): Partial<Prefs> {
+  try {
+    if (localStorage.getItem(SHORTCUT_SPLIT_MIGRATED_KEY) === "1") return saved;
+  } catch {
+    return saved;
+  }
+  const next: Partial<Prefs> = { ...saved };
+  let changed = false;
+  const qlWasLegacy = chordsEqual(saved.quickLauncherShortcut, LEGACY_QUICK_LAUNCHER_DEFAULT);
+  const snapWasLegacy = chordsEqual(saved.snapshotShortcut, LEGACY_SNAPSHOT_DEFAULT);
+  const snapUsesNewQl = chordsEqual(saved.snapshotShortcut, defaults.quickLauncherShortcut);
+  if (qlWasLegacy && !snapUsesNewQl) {
+    next.quickLauncherShortcut = { ...defaults.quickLauncherShortcut };
+    changed = true;
+  }
+  const effectiveQl = next.quickLauncherShortcut ?? defaults.quickLauncherShortcut;
+  if (snapWasLegacy && !chordsEqual(effectiveQl, defaults.snapshotShortcut)) {
+    next.snapshotShortcut = { ...defaults.snapshotShortcut };
+    changed = true;
+    if (saved.snapshotEnabled === false) next.snapshotEnabled = true;
+  }
+  try {
+    if (changed) localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+    localStorage.setItem(SHORTCUT_SPLIT_MIGRATED_KEY, "1");
+  } catch {
+    return saved;
+  }
+  return next;
+}
+
 /** A saved tab row with its file tabs under today's ids. */
 const canonicalList = (list: unknown) => (Array.isArray(list) ? list.map(canonicalFileTab) : list);
 
@@ -303,7 +361,7 @@ export function savedPrefs(): Partial<Prefs> {
       writeJson(PREFS_KEY, raw);
     }
   }
-  const saved = retainLegacyModelPrefs(migratePrefs(raw));
+  const saved = retainLegacyModelPrefs(migrateShortcutSplitPrefs(migratePrefs(raw)));
   // The favourites list was removed; an old save still carries it.
   delete (saved as Record<string, unknown>).modelFavorites;
   delete (saved as Record<string, unknown>).detailsOpen;
@@ -416,7 +474,7 @@ function cleanSnapshotPrefs(saved: Partial<Prefs>): Pick<Prefs,
     ? [...new Set(saved.snapshotExcludedApps.filter((id): id is string => typeof id === "string").map((id) => id.trim()).filter((id) => id !== "" && id.length <= 255))].slice(0, 64)
     : [];
   return {
-    snapshotEnabled: saved.snapshotEnabled === true,
+    snapshotEnabled: saved.snapshotEnabled !== false,
     snapshotShortcut: shortcut,
     snapshotIncludeAccessibility: saved.snapshotIncludeAccessibility === true,
     snapshotPlaySound: saved.snapshotPlaySound !== false,

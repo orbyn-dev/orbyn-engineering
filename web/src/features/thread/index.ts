@@ -11,7 +11,7 @@ export { SessionPlanDialog } from "./session-plan/SessionPlanDialog";
 export { ThreadView } from "./ThreadView";
 export { ThreadModeToggle } from "./crew/mode/ThreadModeToggle";
 export { TranscriptImportHost } from "./transcriptFile/TranscriptImportHost";
-export { pointAndChatShortcut, triggerPointAndChat } from "./composer/menu/composerQuickActions";
+export { triggerPointAndChat } from "./composer/menu/composerQuickActions";
 export {
   CREW_THREAD_MODES_STORAGE_KEY,
   clearInitialThreadModes,

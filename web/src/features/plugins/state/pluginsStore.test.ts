@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
 import { api } from "../api";
 import {
@@ -535,5 +536,60 @@ describe("pluginsStore and plugins mock API", () => {
     vi.spyOn(api, "voiceStatus").mockResolvedValueOnce(latest);
     expect(await usePluginsStore.getState().loadVoiceStatus()).toEqual(latest);
     expect(usePluginsStore.getState().voiceStatusError).toBeNull();
+  });
+
+  it("keeps snap_shot plugin enabled state unified two-way with useUi.snapshotEnabled", async () => {
+    useUi.getState().setPrefs({ snapshotEnabled: false });
+    resetPluginsStore();
+    await usePluginsStore.getState().loadOverview();
+    expect(useUi.getState().snapshotEnabled).toBe(true);
+
+    // Turning snap_shot off in Plugins updates useUi.snapshotEnabled.
+    await usePluginsStore.getState().togglePlugin("snap_shot", false);
+    expect(useUi.getState().snapshotEnabled).toBe(false);
+
+    // Flipping useUi.snapshotEnabled back on propagates to snap_shot plugin toggle.
+    const spy = vi.spyOn(api, "togglePlugin");
+    useUi.getState().setPrefs({ snapshotEnabled: true });
+    await vi.waitFor(() =>
+      expect(usePluginsStore.getState().overview?.plugins.find((p) => p.id === "snap_shot")?.enabled).toBe(true),
+    );
+    expect(spy).toHaveBeenCalledWith("snap_shot", { enabled: true });
+
+    // Failed toggle rolls back both plugin descriptor and useUi.snapshotEnabled.
+    spy.mockRejectedValueOnce(new Error("toggle failed"));
+    expect(await usePluginsStore.getState().togglePlugin("snap_shot", false)).toBeNull();
+    expect(useUi.getState().snapshotEnabled).toBe(true);
+  });
+
+  it("queues user snapshotEnabled toggles during overview load and in-flight saves so the user wins", async () => {
+    const overview = await api.pluginsOverview();
+    let resolveOverview!: (value: typeof overview) => void;
+    vi.spyOn(api, "pluginsOverview").mockImplementationOnce(() => new Promise((r) => { resolveOverview = r; }));
+    const toggleSpy = vi.spyOn(api, "togglePlugin");
+
+    // Race 1: user switches Snap Shot off while loadOverview() is still in flight.
+    const loading = usePluginsStore.getState().loadOverview();
+    useUi.getState().setPrefs({ snapshotEnabled: false });
+    resolveOverview(overview);
+    await loading;
+    await vi.waitFor(() => expect(toggleSpy).toHaveBeenCalledWith("snap_shot", { enabled: false }));
+    expect(useUi.getState().snapshotEnabled).toBe(false);
+    expect(usePluginsStore.getState().overview?.plugins.find((p) => p.id === "snap_shot")?.enabled).toBe(false);
+
+    // Race 2: user flips Snap Shot back off while an enable save is in flight.
+    type Descriptor = NonNullable<Awaited<ReturnType<typeof api.togglePlugin>>>;
+    let resolveFirst!: (value: Descriptor) => void;
+    const snapDesc = overview.plugins.find((p) => p.id === "snap_shot")!;
+    toggleSpy
+      .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }))
+      .mockResolvedValueOnce({ ...snapDesc, enabled: false });
+    const first = usePluginsStore.getState().togglePlugin("snap_shot", true);
+    useUi.getState().setPrefs({ snapshotEnabled: false });
+    resolveFirst({ ...snapDesc, enabled: true });
+    await first;
+    await vi.waitFor(() => expect(toggleSpy).toHaveBeenLastCalledWith("snap_shot", { enabled: false }));
+    expect(useUi.getState().snapshotEnabled).toBe(false);
+    expect(usePluginsStore.getState().overview?.plugins.find((p) => p.id === "snap_shot")?.enabled).toBe(false);
   });
 });

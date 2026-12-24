@@ -120,6 +120,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     scopeKey: JSON.stringify([chosenProject ?? project?.id, worktree]),
     threadId: null,
     label: "new-thread composer",
+    focus: () => field.current?.focus(),
     receive: async (draft) => {
       setSnapShots([...useDraftStore.getState().snapShots, {
         key: draft.captureId,

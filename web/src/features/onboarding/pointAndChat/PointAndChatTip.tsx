@@ -1,17 +1,24 @@
 import { Sparkles, X } from "lucide-react";
-import { quickLauncherShortcutLabel } from "../../../product/shell/shortcutLabels";
+import { snapshotShortcutLabel } from "../../../product/shell/shortcutLabels";
 import { useUi } from "../../../product/state/ui";
 import { NativeButton } from "../../../ui/native";
+import { useSnapshot } from "../../snapshot";
 import { triggerPointAndChat } from "../../thread";
 import "./pointAndChatTip.css";
 
-/** Calm, 1-time dismissible onboarding tip card highlighting Point and Chat. */
+/** Calm, 1-time dismissible onboarding tip card highlighting Point and Chat when desktop capture & a composer are active. */
 export function PointAndChatTip() {
   const dismissed = useUi((state) => state.pointAndChatTipDismissed);
-  const quickLauncherShortcut = useUi((state) => state.quickLauncherShortcut);
+  const snapshotEnabled = useUi((state) => state.snapshotEnabled);
+  const snapshotShortcut = useUi((state) => state.snapshotShortcut);
   const setPrefs = useUi((state) => state.setPrefs);
-  if (dismissed) return null;
-  const shortcut = quickLauncherShortcutLabel(quickLauncherShortcut);
+  const status = useSnapshot((state) => state.status);
+  const snapshotState = useSnapshot((state) => state.state);
+  const target = useSnapshot((state) => state.target);
+  if (dismissed || status !== "ready" || !snapshotState?.supported || !snapshotState.enabled || !snapshotEnabled || !target) {
+    return null;
+  }
+  const shortcut = snapshotShortcutLabel(snapshotShortcut, snapshotState.platform === "macos");
   return (
     <div className="point-chat-tip" role="region" aria-label="Point and Chat tip" data-point-and-chat-tip="true">
       <div className="point-chat-tip-copy"><Sparkles size={15} strokeWidth={1.6} aria-hidden /><span><strong>Select anything, anywhere</strong> · Point and Chat <kbd className="point-chat-tip-kbd">{shortcut}</kbd></span></div>
