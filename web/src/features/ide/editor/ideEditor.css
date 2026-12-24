@@ -1,0 +1,101 @@
+/* Native editor polish: popover glass panels, VCS diff gutter, jump flash, and large-file banner. */
+.code-editor-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.code-perf-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: none;
+  padding: 5px 12px;
+  background: var(--color-sunken);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-textSoft);
+  font-size: var(--text-meta);
+}
+
+/* Native popover surface glass on CM6 search, goto-line panels, and tooltips. */
+.code-editor .cm-panels {
+  background: var(--surface-popover);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: var(--color-text);
+  border-color: var(--color-border);
+  box-shadow: var(--shadow-popover);
+}
+
+.code-editor .cm-tooltip {
+  background: var(--surface-popover);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
+}
+
+/* Git diff gutter: crisp 3px vertical markers + red delete tick. */
+.code-editor .cm-git-gutter {
+  width: 6px;
+  padding-inline: 1px 2px;
+}
+
+.code-editor .cm-git-gutter .cm-gutterElement {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.cm-git-marker-spacer {
+  display: block;
+  width: 3px;
+  height: 1px;
+}
+
+.cm-git-marker {
+  display: block;
+  width: 3px;
+  height: 100%;
+  border-radius: 1.5px;
+}
+
+.cm-git-marker-added {
+  background: var(--sem-add);
+}
+
+.cm-git-marker-modified {
+  background: var(--sem-mod);
+}
+
+.cm-git-marker-deleted {
+  width: 0;
+  height: 0;
+  border-radius: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 5px solid var(--sem-del);
+  align-self: flex-end;
+  margin-bottom: -3px;
+}
+
+/* Transient search / Quick Open match jump flash. */
+.code-editor .cm-jump-flash {
+  background: color-mix(in srgb, var(--color-amberSolid) 24%, transparent);
+  transition: background-color var(--m-slow) var(--m-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .code-editor .cm-jump-flash {
+    animation: code-jump-flash 1200ms var(--m-out) forwards;
+  }
+  @keyframes code-jump-flash {
+    0% { background: color-mix(in srgb, var(--color-amberSolid) 32%, transparent); }
+    100% { background: transparent; }
+  }
+}
