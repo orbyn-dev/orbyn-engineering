@@ -32,7 +32,7 @@ use super::drag_companion::{
 };
 
 pub const SUPPORTED: bool = true;
-const WINDOW_LEVEL: isize = 25;
+const WINDOW_LEVEL: isize = crate::desktop_coord::window_levels::TCC_COMPANION;
 type CFTypeRef = *const c_void;
 
 #[repr(C)]
@@ -555,6 +555,10 @@ mod tests {
         assert!(url.isFileURL());
         let w: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(&*url);
         let _ = NSDraggingItem::initWithPasteboardWriter(NSDraggingItem::alloc(), w);
+        assert_eq!(
+            WINDOW_LEVEL,
+            crate::desktop_coord::window_levels::TCC_COMPANION
+        );
         let (h, vis) = screen_metrics(MainThreadMarker::new(), None);
         assert!(h >= 640.0 && vis.width >= 1024.0);
     }

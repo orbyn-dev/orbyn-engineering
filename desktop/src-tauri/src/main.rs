@@ -7,6 +7,7 @@ mod chrome;
 mod computer_overlay;
 mod computer_safety;
 mod core_process;
+mod desktop_coord;
 mod desktop_origin;
 mod engine_host;
 mod folder_picker;
@@ -70,7 +71,6 @@ fn navigate(window: &WebviewWindow, url: url::Url) -> tauri::Result<()> {
     snap_overlay::clear(window);
     window.navigate(url)
 }
-
 fn show_restarting(app: &AppHandle) {
     activity::reset_idle(app);
     if let Some(window) = main_window(app)
@@ -79,7 +79,6 @@ fn show_restarting(app: &AppHandle) {
         let _ = navigate(&window, desktop_origin::restarting());
     }
 }
-
 /// Starts the service again at a person's request, which also gives the next crash
 /// its one automatic restart.
 pub(crate) fn restart_service(app: &AppHandle) {
@@ -91,7 +90,6 @@ pub(crate) fn restart_service(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || launch_core(&app));
 }
-
 /// Shows the service log in the file manager. The place is the app's own log folder,
 /// never one a caller names.
 fn reveal_service_log(app: &AppHandle) -> Result<(), String> {
@@ -577,6 +575,8 @@ fn main() {
         .manage(computer_safety::ComputerSafety::default())
         .manage(voice::DesktopVoiceState::default())
         .manage(live_pill::LivePill::default())
+        .manage(desktop_coord::ShortcutCoordinator::default())
+        .manage(desktop_coord::AudioArbiter::default())
         .menu(menu::build)
         .on_menu_event(menu::on_event)
         .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, window_actions::quit::code_quit_guard, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, run_page_save::save_run_page, run_page_save::reveal_saved_run_page, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, quick_launcher::quick_launcher_state, quick_launcher::quick_launcher_configure, quick_launcher::quick_launcher_setup, quick_launcher::quick_launcher_open, quick_launcher::quick_launcher_hide, quick_launcher::menubar_action, window_frame::window_menu_run, window_frame::window_set_maximize_rect, chrome::window_set_theme, computer_overlay::computer_overlay_dispatch, computer_overlay::computer_overlay_clear, computer_overlay::computer_overlay_set_mode, computer_overlay::computer_overlay_state, computer_safety::computer_safety_start, computer_safety::computer_safety_configure, computer_safety::computer_safety_stop, computer_safety::computer_safety_status, computer_safety::computer_safety_panic_stop, computer_safety::computer_permissions_status, computer_safety::computer_permissions_open_pane, computer_safety::computer_permissions_start_poll, computer_safety::computer_permissions_stop_poll, computer_safety::open_computer_use_grant_companion, computer_safety::close_computer_use_grant_companion, computer_safety::computer_use_tcc_status, computer_safety::computer_preview_acquire, computer_safety::computer_preview_release, computer_safety::computer_preview_status, voice::voice_status, voice::voice_start, voice::voice_stop, voice::voice_cancel, voice::voice_configure_hotkey, voice::voice_list_models, live_pill::live_pill_show, live_pill::live_pill_hide, live_pill::live_pill_toggle, live_pill::live_pill_set_bounds, live_pill::live_pill_state, live_pill::live_pill_sync, live_pill::live_pill_action])
