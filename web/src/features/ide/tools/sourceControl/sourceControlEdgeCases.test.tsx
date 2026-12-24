@@ -1,0 +1,315 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dataChanged } from "../../../../api/shell";
+import type { FileContent } from "../../../../api/types";
+import type { ExplorerWorktree } from "../../../../generated/ExplorerWorktree";
+import type { FileDiff } from "../../../../generated/FileDiff";
+import { startDataRefresh } from "../../../../lib/dataRefresh";
+import { useUi } from "../../../../product/state/ui";
+import { Workbench } from "../../Workbench";
+import { pruneProjectSessions, sessionFor, type CodeSession } from "../../session/codeSession";
+import { sourceControlApi } from "./sourceControlApi";
+
+const apiMocks = vi.hoisted(() => ({
+  tree: vi.fn(),
+  read: vi.fn(),
+  save: vi.fn(),
+  search: vi.fn(),
+  diff: vi.fn(),
+  stage: vi.fn(),
+  fileAction: vi.fn(),
+  openOutside: vi.fn(),
+}));
+
+const scmMocks = vi.hoisted(() => ({
+  listBranches: vi.fn(),
+  switchBranch: vi.fn(),
+  refreshVcsStatus: vi.fn(),
+  runGitAction: vi.fn(),
+}));
+
+vi.mock("../../api", () => ({ checkoutApi: () => apiMocks, codeRoots: vi.fn() }));
+vi.mock("../../../../lib/useLayout", () => ({ useLayoutWidth: () => "wide" }));
+vi.mock("../useFileHandoff", () => ({
+  useFileHandoff: () => ({ target: undefined, running: false, attach: vi.fn(), outside: vi.fn() }),
+}));
+vi.mock("../../CodeEditor", () => ({
+  CodeEditor: ({ session, doc }: { session: CodeSession; doc: { file: FileContent; text: string } }) => (
+    <textarea
+      aria-label={doc.file.path}
+      value={doc.text}
+      onChange={(e) => session.update(doc.file.path, { text: e.target.value, pinned: true })}
+    />
+  ),
+}));
+
+const SAMPLE_PATCH = [
+  "diff --git a/src/a.ts b/src/a.ts",
+  "--- a/src/a.ts",
+  "+++ b/src/a.ts",
+  "@@ -1,2 +1,2 @@",
+  "-const a = 1;",
+  "+const a = 2;",
+  " export { a };",
+].join("\n");
+
+const baseRow: ExplorerWorktree = {
+  id: "wt-main",
+  path: "/workspace",
+  branch: "main",
+  name: "app",
+  checkout_revision: "rev",
+  is_main: true,
+  detached: false,
+  head: "abc1234",
+  is_subfolder: false,
+  read_only: false,
+  read_only_reason: null,
+  dirty: null,
+  threads: [{ id: "t-1", title: "Session", running: false }],
+};
+
+const makeFile = (path: string, content = "const a = 2;\nexport { a };\n", overrides: Partial<FileContent> = {}): FileContent => ({
+  path,
+  content,
+  revision: "r1",
+  read_only: false,
+  size: content.length,
+  max_bytes: 1024 * 1024,
+  binary: false,
+  truncated: false,
+  ...overrides,
+});
+
+const makeDiff = (path = "src/a.ts", overrides: Partial<FileDiff> = {}): FileDiff => ({
+  path,
+  status: "modified",
+  additions: 1,
+  deletions: 1,
+  patch: SAMPLE_PATCH,
+  ...overrides,
+});
+
+let seq = 0;
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.spyOn(sourceControlApi, "listBranches").mockImplementation(scmMocks.listBranches);
+  vi.spyOn(sourceControlApi, "switchBranch").mockImplementation(scmMocks.switchBranch);
+  vi.spyOn(sourceControlApi, "refreshVcsStatus").mockImplementation(scmMocks.refreshVcsStatus);
+  vi.spyOn(sourceControlApi, "runGitAction").mockImplementation(scmMocks.runGitAction);
+
+  useUi.setState({ diffLayout: "stacked", diffWrapLines: true });
+  apiMocks.tree.mockResolvedValue({ entries: [] });
+  apiMocks.read.mockImplementation(async (path: string) => makeFile(path));
+  apiMocks.save.mockImplementation(async ({ path, content }) => makeFile(path, content, { revision: "r2" }));
+  apiMocks.diff.mockResolvedValue([]);
+  apiMocks.stage.mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  pruneProjectSessions(new Set());
+});
+
+describe("SourceControl Round-2 hardening regressions", () => {
+  it("preserves stageAll action errors across partial bumpSessionVersion and live explorer refreshes", async () => {
+    const projectId = `err-keep-${++seq}`;
+    const session = sessionFor({ projectId, worktreeId: "wt-main", revision: "rev" });
+    const fileA = makeDiff("src/a.ts");
+    const fileB = makeDiff("src/b.ts");
+    let staged: FileDiff[] = [];
+    let worktree: FileDiff[] = [fileA, fileB];
+
+    apiMocks.diff.mockImplementation(async (scope: string) => (scope === "staged" ? staged : worktree));
+    apiMocks.stage.mockImplementation(async ({ path }: { path: string }) => {
+      if (path === "src/a.ts") {
+        worktree = [fileB];
+        staged = [fileA];
+        return;
+      }
+      throw new Error("Permission denied on src/b.ts");
+    });
+
+    session.store.setState({ tool: "Source Control" });
+    const stopRefresh = startDataRefresh();
+    try {
+      render(<Workbench session={session} row={baseRow} git refreshed={0} refreshCheckout={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Stage all changes" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Permission denied on src/b.ts");
+      expect(await screen.findByText("Staged Changes")).toBeVisible();
+
+      // Live explorer event refreshes diffs without erasing the action error!
+      const callsBefore = apiMocks.diff.mock.calls.length;
+      act(() => { dataChanged(`explorer:${projectId}`); });
+      await waitFor(() => expect(apiMocks.diff.mock.calls.length).toBeGreaterThan(callsBefore));
+      expect(screen.getByRole("alert")).toHaveTextContent("Permission denied on src/b.ts");
+
+      // Commit composer also shows honest checkout-wide commit note whenever unstaged files exist.
+      expect(screen.getByText("Commits all changes in this checkout.")).toBeVisible();
+    } finally {
+      stopRefresh();
+    }
+  });
+
+  it("disables Fetch status on secondary repositories and checks out local tracking names for remote branches", async () => {
+    const session = sessionFor({ projectId: `sec-${++seq}`, repoId: "repo-2", worktreeId: "wt-main", revision: "rev" });
+    apiMocks.diff.mockResolvedValue([]);
+    scmMocks.listBranches.mockResolvedValue([
+      { name: "main", current: true, remote: false },
+      { name: "origin/main", current: false, remote: true },
+      { name: "origin/release-2", current: false, remote: true },
+    ]);
+    scmMocks.switchBranch.mockResolvedValue(undefined);
+    session.store.setState({ tool: "Source Control" });
+
+    render(<Workbench session={session} row={baseRow} git refreshed={0} refreshCheckout={vi.fn()} />);
+    expect(await screen.findByText("Working tree clean")).toBeVisible();
+
+    const fetchBtn = screen.getByRole("button", { name: "Fetch status" });
+    expect(fetchBtn).toBeDisabled();
+    fireEvent.click(fetchBtn);
+    expect(scmMocks.refreshVcsStatus).not.toHaveBeenCalled();
+
+    // Remote branch already present locally is disabled; remote-only strips remote prefix to switch local tracking branch.
+    const branchBtn = screen.getByRole("button", { name: /main/i, expanded: false });
+    fireEvent.click(branchBtn);
+    expect(branchBtn).toHaveAttribute("aria-expanded", "true");
+    const remoteMain = await screen.findByRole("button", { name: "origin/main" });
+    expect(remoteMain).toBeDisabled();
+    const remoteRelease = screen.getByRole("button", { name: "origin/release-2" });
+    expect(remoteRelease).toBeEnabled();
+    fireEvent.click(remoteRelease);
+    await waitFor(() => expect(scmMocks.switchBranch).toHaveBeenCalledWith("t-1", "release-2", "repo-2"));
+  });
+
+  it("suppresses Chat comment hotkeys (C / Shift+Arrow) in DiffViewerPane and provides working 10s Undo after Revert hunk", async () => {
+    const session = sessionFor({ projectId: `hunk-${++seq}`, worktreeId: "wt-main", revision: "rev" });
+    let currentDiff: FileDiff[] = [makeDiff()];
+    apiMocks.diff.mockImplementation(async (scope: string) => (scope === "worktree" ? currentDiff : []));
+    apiMocks.read.mockResolvedValue(makeFile("src/a.ts", "const a = 2;\nexport { a };\n", { revision: "rev-1" }));
+    apiMocks.save
+      .mockResolvedValueOnce(makeFile("src/a.ts", "const a = 1;\nexport { a };\n", { revision: "rev-reverted" }))
+      .mockResolvedValueOnce(makeFile("src/a.ts", "const a = 2;\nexport { a };\n", { revision: "rev-restored" }));
+
+    session.store.setState({ tool: "Source Control" });
+    const { container } = render(<Workbench session={session} row={baseRow} git refreshed={0} refreshCheckout={vi.fn()} />);
+    fireEvent.click(await screen.findByTitle("src/a.ts"));
+
+    // Pressing C or Shift+ArrowDown inside DiffPatch must NEVER open Chat review comment UI!
+    const patch = container.querySelector<HTMLElement>(".d2")!;
+    fireEvent.keyDown(patch, { key: "ArrowDown" });
+    fireEvent.keyDown(patch, { key: "c" });
+    fireEvent.keyDown(patch, { key: "ArrowDown", shiftKey: true });
+    expect(screen.queryByRole("textbox", { name: /Review comment/i })).toBeNull();
+    expect(screen.queryByRole("toolbar", { name: "Selection" })).toBeNull();
+
+    // Revert hunk -> confirm -> offers working Undo revert banner that restores prior content against rev-reverted!
+    currentDiff = [];
+    fireEvent.click(screen.getByRole("button", { name: "Revert hunk" }));
+    const dialog = screen.getByRole("dialog", { name: "Revert this hunk?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revert hunk" }));
+
+    const undoBtn = await screen.findByRole("button", { name: "Undo revert" });
+    currentDiff = [makeDiff()];
+    fireEvent.click(undoBtn);
+    await waitFor(() =>
+      expect(apiMocks.save).toHaveBeenLastCalledWith({
+        path: "src/a.ts",
+        content: "const a = 2;\nexport { a };\n",
+        base_revision: "rev-reverted",
+      }),
+    );
+  });
+
+  it("keeps ConflictResolverPane open when Save my version fails and disables save when current.file.read_only is true", async () => {
+    const session = sessionFor({ projectId: `conf-${++seq}`, worktreeId: "wt-main", revision: "rev" });
+    apiMocks.read.mockResolvedValue(makeFile("locked.ts", "base", { read_only: true }));
+    await session.open("locked.ts", true);
+    act(() => {
+      session.update("locked.ts", {
+        text: "draft v1",
+        file: makeFile("locked.ts", "base", { read_only: true }),
+        conflict: makeFile("locked.ts", "disk v1", { revision: "disk-r1", read_only: false }),
+        conflictKind: "changed_on_disk",
+      });
+    });
+
+    const { rerender } = render(<Workbench session={session} row={baseRow} git refreshed={0} refreshCheckout={vi.fn()} />);
+    await waitFor(() => expect(apiMocks.read).toHaveBeenCalledTimes(2));
+    fireEvent.click(await screen.findByRole("button", { name: "Compare files" }));
+    expect(screen.getByRole("button", { name: "Save my version" })).toBeDisabled();
+
+    // Unlock file and simulate save failure -> dialog must remain open with alert!
+    apiMocks.read.mockResolvedValue(makeFile("locked.ts", "base", { read_only: false }));
+    act(() => {
+      session.update("locked.ts", {
+        file: makeFile("locked.ts", "base", { read_only: false }),
+        conflict: makeFile("locked.ts", "disk v1", { revision: "disk-r1", read_only: false }),
+      });
+    });
+    rerender(<Workbench session={session} row={baseRow} git refreshed={0} refreshCheckout={vi.fn()} />);
+    const saveBtn = screen.getByRole("button", { name: "Save my version" });
+    expect(saveBtn).toBeEnabled();
+    apiMocks.save.mockRejectedValueOnce(new Error("Disk full"));
+    fireEvent.click(saveBtn);
+
+    const dialog = await screen.findByRole("dialog", { name: "Compare locked.ts" });
+    expect(dialog).toBeVisible();
+    expect(await within(dialog).findByText(/Disk full/)).toBeVisible();
+  });
+
+  it("swallows AbortError quietly when post-mutation diff refresh is superseded by a live reload and keeps Undo banner across scope flip", async () => {
+    const projectId = `abort-safe-${++seq}`;
+    const session = sessionFor({ projectId, worktreeId: "wt-main", revision: "rev" });
+    const stagedPeer = makeDiff("src/a.ts", { patch: SAMPLE_PATCH });
+    let worktreeDiffs: FileDiff[] = [makeDiff("src/a.ts")];
+    let resolvePendingDiff!: (rows: FileDiff[]) => void;
+    let holdNextDiff = false;
+
+    apiMocks.diff.mockImplementation((scope: string, signal?: AbortSignal) => {
+      if (holdNextDiff) {
+        return new Promise<FileDiff[]>((resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(Object.assign(new Error("Aborted"), { name: "AbortError" })), { once: true });
+          resolvePendingDiff = resolve;
+        });
+      }
+      return Promise.resolve(scope === "staged" ? [stagedPeer] : worktreeDiffs);
+    });
+    apiMocks.read.mockResolvedValue(makeFile("src/a.ts", "const a = 2;\nexport { a };\n", { revision: "rev-1" }));
+    apiMocks.save.mockResolvedValue(makeFile("src/a.ts", "const a = 1;\nexport { a };\n", { revision: "rev-reverted" }));
+
+    session.store.setState({ tool: "Source Control" });
+    const stopRefresh = startDataRefresh();
+    try {
+      render(<Workbench session={session} row={baseRow} git refreshed={0} refreshCheckout={vi.fn()} />);
+      const rows = await screen.findAllByTitle("src/a.ts");
+      // Open worktree diff (second row, under Changes)
+      fireEvent.click(rows[1]!);
+
+      // Revert hunk on partially staged file: flips scope worktree -> staged while Undo banner survives!
+      worktreeDiffs = [];
+      fireEvent.click(screen.getByRole("button", { name: "Revert hunk" }));
+      const confirmDialog = screen.getByRole("dialog", { name: "Revert this hunk?" });
+      fireEvent.click(within(confirmDialog).getByRole("button", { name: "Revert hunk" }));
+      expect(await screen.findByRole("button", { name: "Undo revert" })).toBeVisible();
+
+      // Trigger inline Unstage file while post-mutation diff read is held, then supersede with live explorer reload!
+      holdNextDiff = true;
+      fireEvent.click(screen.getByRole("button", { name: "Unstage file" }));
+      await waitFor(() => expect(apiMocks.stage).toHaveBeenCalledTimes(1));
+
+      holdNextDiff = false;
+      act(() => { dataChanged(`explorer:${projectId}`); });
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+      // Ensure aborted promise never surfaces an AbortError alert banner.
+      resolvePendingDiff?.([]);
+      await act(async () => {});
+      expect(screen.queryByText(/Aborted/i)).toBeNull();
+    } finally {
+      stopRefresh();
+    }
+  });
+});
