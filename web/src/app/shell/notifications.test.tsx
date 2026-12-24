@@ -233,6 +233,38 @@ describe("thread notifications", () => {
     expect(toasts()).toEqual([{ text: "First finished", kind: "done" }]);
   });
 
+  it("suppresses done alerts on silent Chief handoffs and notifies when a later turn completes normally", () => {
+    const sent: { title: string; body?: string }[] = [];
+    class SentNotification {
+      static permission: NotificationPermission = "granted";
+      constructor(title: string, options?: NotificationOptions) {
+        sent.push({ title, body: options?.body });
+      }
+    }
+    vi.stubGlobal("Notification", SentNotification);
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    useUi.setState({ inAppNotifications: true, threadNotifications: true });
+
+    render(<Probe />);
+    seed(thread("t1", { title: "Quiet Chief", active_run: run("running") }), thread("t2"));
+    seed(
+      thread("t1", { title: "Quiet Chief", active_run: null, last_run_state: "completed", last_run_silent_handoff: true }),
+      thread("t2"),
+    );
+    expect(toasts()).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+    expect(status()).not.toHaveTextContent("Quiet Chief");
+
+    seed(thread("t1", { title: "Quiet Chief", active_run: run("running") }), thread("t2"));
+    seed(
+      thread("t1", { title: "Quiet Chief", active_run: null, last_run_state: "completed", last_run_silent_handoff: false }),
+      thread("t2"),
+    );
+    expect(status()).toHaveTextContent("Quiet Chief finished");
+    expect(toasts()).toEqual([{ text: "Quiet Chief finished", kind: "done" }]);
+    expect(sent).toEqual([{ title: "Quiet Chief", body: "finished" }]);
+  });
+
   it("stops listening when it unmounts", () => {
     const view = render(<Probe />);
     seed(thread("t1"));

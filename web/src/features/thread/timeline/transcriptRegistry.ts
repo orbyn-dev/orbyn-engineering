@@ -6,6 +6,8 @@ export interface TranscriptHandle {
   root(): HTMLElement | null;
   /** Brings a row into the DOM and into view; resolves with its element once mounted. */
   reveal(index: number, align: "start" | "center"): Promise<HTMLElement | null>;
+  /** Scrolls to and highlights the visible row matching `messageId` (returns false if absent). */
+  scrollToMessage?(messageId: string): boolean;
 }
 
 const handles = new Map<string, TranscriptHandle>();

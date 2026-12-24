@@ -182,7 +182,9 @@ export function Transcript({
   const completionRead = useThreadSessionView(chiefThread ? threadId : "", completionToken);
   const delegatedWork = chiefThread && completionRead.view && completionRead.view.environment?.trusted !== false ? delegatedWorkOf(completionRead.view) : null;
   const chiefRunActive = Boolean(thread?.active_run);
-  const replyTarget = delegatedWork ? replyFooterTargetOf(items, delegatedWork, chiefRunActive) : null;
+  const replyTarget = delegatedWork
+    ? replyFooterTargetOf(items, delegatedWork, chiefRunActive, logRuns, thread?.last_run_silent_handoff === true)
+    : null;
   const replyRowIndex = replyTarget ? rowOfItem.get(replyTarget.itemKey) : undefined;
   const replyEntryKey = replyRowIndex !== undefined ? entries[replyRowIndex]?.key ?? null : null;
   const tools = useMemo(() => active && run?.id === activeRunId ? liveRunTools(log, run, threadId) : [],
@@ -223,14 +225,44 @@ export function Transcript({
       if (!pinned.current && at) scrollMemory.set(threadId, at);
     };
   }, [threadId]);
+  const revealTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const revealedRowRef = useRef<HTMLElement | null>(null);
+  const clearRevealed = useCallback(() => {
+    clearTimeout(revealTimer.current);
+    revealedRowRef.current?.removeAttribute("data-revealed");
+    revealedRowRef.current = null;
+  }, []);
+  const highlightRow = useCallback((row: HTMLElement | null) => {
+    clearRevealed();
+    if (!row) return;
+    row.setAttribute("data-revealed", "true");
+    revealedRowRef.current = row;
+    revealTimer.current = setTimeout(() => {
+      row.removeAttribute("data-revealed");
+      if (revealedRowRef.current === row) revealedRowRef.current = null;
+    }, REVEAL_MS);
+  }, [clearRevealed]);
+  useEffect(() => clearRevealed, [clearRevealed]);
+  const scrollToMessage = useCallback(
+    (messageId: string): boolean => {
+      const key = entryForMessage(entriesNow.current, messageId);
+      if (!key) return false;
+      const at = entriesNow.current.findIndex((entry) => entry.key === key);
+      if (at < 0) return false;
+      void scrollToIndex(at, "center").then(highlightRow);
+      return true;
+    },
+    [scrollToIndex, highlightRow],
+  );
   useEffect(
-    () => registerTranscript(threadId, { entries: () => entriesNow.current, root: () => scroller.current, reveal: scrollToIndex }),
-    [threadId, scrollToIndex],
+    () => registerTranscript(threadId, { entries: () => entriesNow.current, root: () => scroller.current, reveal: scrollToIndex, scrollToMessage }),
+    [threadId, scrollToIndex, scrollToMessage],
   );
   // "Open the run" asks by the row's place in the list, since a long thread mounts only the rows near the view.
   const scrollToRun = useCallback(
     (runId: string): boolean => {
-      const at = rowWhere(entriesNow.current, (item) => item.kind === "tool" && runIdOf(item) === runId);
+      const toolAt = rowWhere(entriesNow.current, (item) => item.kind === "tool" && runIdOf(item) === runId);
+      const at = toolAt >= 0 ? toolAt : rowWhere(entriesNow.current, (item) => (item.runId ?? item.implicitRunId ?? null) === runId);
       if (at < 0) return false;
       void scrollToIndex(at, "center");
       return true;
@@ -276,20 +308,14 @@ export function Transcript({
 
   const reveal = useUi((state) => (state.messageReveal?.threadId === threadId ? state.messageReveal : null));
   const clearReveal = useUi((state) => state.clearMessageReveal);
-  const revealTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(revealTimer.current), []);
   useEffect(() => {
     if (!reveal || entries.length === 0) return;
     const key = entryForMessage(entries, reveal.messageId);
     const at = key ? indexByKey.get(key) : undefined;
     if (at === undefined) return;
     clearReveal();
-    void scrollToIndex(at, "center").then((row) => {
-      row?.setAttribute("data-revealed", "true");
-      clearTimeout(revealTimer.current);
-      revealTimer.current = setTimeout(() => row?.removeAttribute("data-revealed"), REVEAL_MS);
-    });
-  }, [reveal, entries, indexByKey, clearReveal, scrollToIndex]);
+    void scrollToIndex(at, "center").then(highlightRow);
+  }, [reveal, entries, indexByKey, clearReveal, scrollToIndex, highlightRow]);
 
   // Only a move up lets go of the end. A scroll event can arrive after the view has shrunk,
   // which leaves the end farther away without anyone having scrolled from it.

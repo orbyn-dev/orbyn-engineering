@@ -31,6 +31,7 @@ import { TrailRun, trailKeys } from "../trail/ToolTrail";
 import { useThreadOfTimeline, useTimelineRuns } from "./timelineThread";
 import { ContextHandoffPill } from "../handoff/ContextHandoffPill";
 import { BotResultRow } from "../crew/BotResultRow";
+import { ChiefMessageFooter, ChiefMessageHeader, ChiefWarnNotice } from "../crew/chiefComms/ChiefMessageChrome";
 import { renderBotMentions } from "../crew/studio/BotMentionText";
 import { ComparisonCard, InlineFindingCard } from "../../crew";
 import type { ActivityItem, ApprovalItem, DiffSummaryItem, MessageItem, NoticeItem, ReasoningItem, StoppedItem, StoppedTask, ToolItem } from "../../../product/timeline/types";
@@ -67,8 +68,15 @@ function Message({ item, live, quoteToBot }: { item: MessageItem; live: boolean;
     );
   }
   const plan = item.done ? proposedPlanIn(item.text) : null;
+  const chief = item.chiefMessage;
+  const className = chief ? `msg-assistant chief-msg chief-msg-${chief.kind}` : "msg-assistant";
   return (
-    <div className="msg-assistant" data-message-key={item.key}>
+    <div
+      className={className}
+      data-message-key={item.key}
+      data-chief-message-kind={chief?.kind}
+    >
+      {chief ? <ChiefMessageHeader meta={chief} /> : null}
       {plan ? (
         <>
           {textAroundPlan(item.text) ? <Markdown text={textAroundPlan(item.text)} renderText={renderBotMentions} /> : null}
@@ -77,6 +85,7 @@ function Message({ item, live, quoteToBot }: { item: MessageItem; live: boolean;
       ) : (
         <Markdown text={item.text} renderText={renderBotMentions} />
       )}
+      {chief ? <ChiefMessageFooter meta={chief} runId={item.runId} /> : null}
       {item.done ? (
         <MessageActions text={item.text} runId={item.runId} role="assistant" at={item.ts} done={item.role === "assistant" && item.done} quoteToBot={quoteToBot} />
       ) : live ? (
@@ -222,6 +231,7 @@ function Notice({ item }: { item: NoticeItem }) {
       </div>
     );
   }
+  if (item.tone === "warn") return <ChiefWarnNotice item={item} />;
   if (item.tone === "neutral") return <p className="notice">{item.text}</p>;
   const copy = formatFailureCopy(item, thread?.engine, engines);
   // When ThreadErrorBanner is actively showing this failure above the composer, keep the

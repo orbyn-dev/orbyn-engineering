@@ -1,0 +1,78 @@
+/* Quiet Chief (#4668 / #4675): Tool-Call-Only user comms & calm live status. Pure Orbyn tokens only. */
+.msg-assistant.chief-msg { display: flex; flex-direction: column; gap: 6px; }
+.msg-assistant.chief-msg-update { padding: 2px 0 2px 12px; border-left: 2px solid var(--color-borderStrong); }
+.msg-assistant.chief-msg-question {
+  padding: 10px 12px 10px 14px;
+  border-radius: var(--radius-10);
+  border: 1px solid var(--color-warnBorder);
+  box-shadow: inset 3px 0 0 var(--color-warn);
+  background: var(--color-warnSoft);
+  overflow: hidden;
+}
+.msg-assistant.chief-msg-final, .msg-assistant.chief-msg-fallback { padding: 2px 0; }
+.chief-msg-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.chief-micro-label {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: var(--color-muted);
+}
+.chief-headline { font-size: var(--text-meta); font-weight: 500; color: var(--color-textSoft); }
+.chief-decision-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px; border-radius: var(--radius-pill);
+  font-size: 11px; font-weight: 600; white-space: nowrap;
+  background: var(--color-warnSoft); color: var(--color-warnText); border: 1px solid var(--color-warnBorder);
+}
+.chief-worker-refs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.chief-worker-chip {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 24px;
+  padding: 2px 9px 2px 5px; border-radius: var(--radius-pill);
+  background: var(--color-sunken); border: 1px solid var(--color-borderStrong);
+  color: var(--color-text); font-size: var(--text-caption); font-weight: 500;
+  white-space: nowrap; cursor: pointer;
+}
+button.chief-worker-chip:hover { background: var(--color-selected); }
+.chief-worker-chip-static { cursor: default; }
+.chief-fallback-foot {
+  display: flex; align-items: baseline; gap: 5px; flex-wrap: wrap;
+  font-size: var(--text-caption); line-height: 1.4; color: var(--color-muted);
+}
+.chief-inline-link {
+  display: inline-flex; align-items: baseline; padding: 0 2px; border: 0;
+  border-radius: var(--radius-xs); background: transparent;
+  font-size: var(--text-caption); line-height: 1.4; font-weight: 600;
+  color: var(--color-text); text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+}
+.chief-inline-link:hover { opacity: 0.8; }
+.notice-warn {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 9px 12px; border-radius: var(--radius-10);
+  background: var(--color-warnSoft); border: 1px solid var(--color-warnBorder);
+  color: var(--color-warnText); font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere;
+}
+.notice-warn-copy { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
+.notice-warn-copy > svg { flex: none; color: var(--color-warnText); }
+.chief-live-status {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; min-height: 30px; margin-top: 4px; padding: 5px 10px;
+  border-radius: var(--radius-md); border: 1px solid var(--color-border);
+  background: var(--color-sidebar); color: var(--color-text);
+  font-size: 12.5px; font-weight: 500; text-align: left; cursor: pointer;
+}
+.chief-live-status:hover { background: var(--color-hover); border-color: var(--color-borderStrong); }
+.chief-live-lead { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.chief-live-dot {
+  width: 7px; height: 7px; border-radius: var(--radius-pill); background: var(--color-text);
+  display: inline-block; flex: none; animation: chief-live-pulse 1.8s ease-in-out infinite;
+}
+.chief-live-label { display: inline-flex; align-items: baseline; gap: 6px; color: var(--color-text); }
+.chief-live-elapsed { color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.chief-live-cue {
+  display: inline-flex; align-items: center; gap: 2px; flex: none;
+  color: var(--color-muted); font-size: var(--text-caption);
+}
+@keyframes chief-live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@media (max-width: 640px), (pointer: coarse) {
+  .chief-worker-chip { min-height: 36px; padding: 6px 12px 6px 8px; font-size: 12.5px; }
+}
+@media (prefers-reduced-motion: reduce) { .chief-live-dot { animation: none; } }
+@media (forced-colors: active) { .chief-live-dot { background: CanvasText; } }

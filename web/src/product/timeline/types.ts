@@ -1,5 +1,8 @@
 import type { McpAppView } from "./mcpAppBridge";
 import type { Approval, AttachmentSource, JsonValue, WireThreadEvent } from "../../api/types";
+import type { ChiefCommsDowngradeReason } from "../../generated/ChiefCommsDowngradeReason";
+import type { ChiefCommsMode } from "../../generated/ChiefCommsMode";
+import type { ChiefMessageKind } from "../../generated/ChiefMessageKind";
 import type { ContextHandoffStrategy } from "../../generated/ContextHandoffStrategy";
 
 export interface ItemBase {
@@ -7,6 +10,8 @@ export interface ItemBase {
   seq: number;
   ts: string;
   runId: string | null;
+  /** Inherited parent run id reconstructed from `RUN_STARTED` when `wire.run_id === null` (e.g. `/fork`). */
+  implicitRunId?: string;
 }
 
 /** A file the message carried, as the server recorded it at send time. */
@@ -19,6 +24,27 @@ export interface SentAttachment {
   source?: AttachmentSource;
 }
 
+/** Service-attested metadata attached to a user-facing Chief message from `crew.chief_message`. */
+export interface ChiefMessageMeta {
+  kind: ChiefMessageKind;
+  headline?: string;
+  workerRefs: readonly string[];
+  fallbackReason?: string;
+  callIndex: number;
+}
+
+/** One private Chief scratchpad block from `chief.internal_text` (never stored in `ThreadLog.items`). */
+export interface ChiefInternalTextItem {
+  key: string;
+  seq: number;
+  ts: string;
+  runId: string | null;
+  internalMessageId: string;
+  text: string;
+  done: boolean;
+  truncated?: boolean;
+}
+
 export interface MessageItem extends ItemBase {
   kind: "message";
   role: string;
@@ -28,6 +54,8 @@ export interface MessageItem extends ItemBase {
   attachments?: readonly SentAttachment[];
   /** Where this mid-turn message went, when it was sent into a running turn. */
   steer?: "pending" | "delivered" | "queued" | "failed";
+  /** Chief communication metadata when emitted through `crew.chief_message`. */
+  chiefMessage?: ChiefMessageMeta;
 }
 export interface ReasoningItem extends ItemBase {
   kind: "reasoning";
@@ -92,7 +120,7 @@ export interface SignInRequirement {
 
 export interface NoticeItem extends ItemBase {
   kind: "notice";
-  tone: "error" | "neutral";
+  tone: "error" | "warn" | "neutral";
   text: string;
   code: string | null;
   /** Sign-in metadata for auth failures, recorded from the failed run's `engine.sign_in_required` event. */
@@ -133,6 +161,10 @@ export interface BotResultItem extends ItemBase {
   reviewerBotId?: string | null;
   reviewWarning?: string | null;
   reviewDecision?: string | null;
+  /** Chief parent run that delegated this bot task, when reported on `crew.bot_result`. */
+  callerRunId?: string | null;
+  /** True when the worker outcome explicitly requires person attention (`needs_person`). */
+  needsPerson?: boolean;
 }
 
 export type CounterexampleConfidence = "repeatable" | "unstable" | "inconclusive";
@@ -230,6 +262,10 @@ export interface RunSpan {
   startedAt: string;
   endedAt: string | null;
   outcome: "success" | "cancelled" | "failed" | null;
+  chiefCommsMode?: ChiefCommsMode;
+  chiefCommsRequested?: ChiefCommsMode;
+  chiefCommsDowngradeReason?: ChiefCommsDowngradeReason;
+  chiefSilentHandoff?: boolean;
 }
 
 /** A delegated agent the engine reported on this thread's stream. */
@@ -300,4 +336,6 @@ export interface ThreadLog {
   usage: JsonValue | null;
   /** What each run's message carried, kept until that run's message starts. */
   sent: Readonly<Record<string, readonly SentAttachment[]>>;
+  /** Private Chief scratchpad entries grouped by run id (`""` when unattributed); never in `items`. */
+  internalWork?: Readonly<Record<string, readonly ChiefInternalTextItem[]>>;
 }

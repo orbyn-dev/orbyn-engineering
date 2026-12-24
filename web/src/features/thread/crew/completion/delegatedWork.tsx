@@ -237,27 +237,66 @@ export function delegatedWorkAttrs(status: DelegatedWorkStatus, surface: "reply"
   return attrs;
 }
 
+type RunSpanLike = {
+  startedAt?: string;
+  endedAt?: string | null;
+  chiefSilentHandoff?: boolean;
+};
+
+function latestFinishedRunId(runs: Readonly<Record<string, RunSpanLike>> | undefined): string | null {
+  if (!runs) return null;
+  let bestId: string | null = null;
+  let bestTs = "";
+  for (const [id, span] of Object.entries(runs)) {
+    if (!span || span.endedAt == null) continue;
+    const stamp = span.endedAt || span.startedAt || "";
+    if (bestId === null || stamp >= bestTs) {
+      bestId = id;
+      bestTs = stamp;
+    }
+  }
+  return bestId;
+}
+
 /**
  * Finds the finished Chief reply the footer belongs to: the last message must be a finished
  * assistant reply (a newer user message means a new turn, so no footer), and W5's optional reply
- * run id, when present, must match it. Returns null while streaming or when no reply finished.
+ * run id, when present, must match it. Returns null while streaming, when no reply finished, or
+ * when the latest finished run was a silent Chief handoff with no visible reply (unless W5
+ * explicitly targets an earlier reply run).
  */
 export function replyFooterTargetOf(
-  items: readonly { kind: string; key: string; role?: string; done?: boolean; runId?: string | null }[],
+  items: readonly { kind: string; key: string; role?: string; done?: boolean; runId?: string | null; implicitRunId?: string }[],
   status: DelegatedWorkStatus,
   chiefRunActive = false,
+  runs?: Readonly<Record<string, RunSpanLike>>,
+  lastRunSilentHandoff = false,
 ): { itemKey: string; runId: string | null } | null {
   // W5: attach to the latest finished Chief reply; while a Chief run is active/streaming there is no footer.
   if (chiefRunActive) return null;
   if (status.replyFinished === false) return null;
+  const runOf = (item: { runId?: string | null; implicitRunId?: string }): string | null =>
+    item.runId ?? item.implicitRunId ?? null;
   const messages = items.filter((item) => item.kind === "message");
   const last = messages[messages.length - 1];
   if (!last || last.role !== "assistant" || last.done !== true) return null;
-  if (status.replyRunId && last.runId !== status.replyRunId) {
-    const match = [...messages].reverse().find((item) => item.role === "assistant" && item.done === true && item.runId === status.replyRunId);
-    return match ? { itemKey: match.key, runId: match.runId ?? null } : null;
+  const latestFinished = latestFinishedRunId(runs);
+  const latestSilent = Boolean(latestFinished && runs?.[latestFinished]?.chiefSilentHandoff === true);
+  if (latestSilent) {
+    const latestHasReply = messages.some((item) => item.role === "assistant" && runOf(item) === latestFinished);
+    if (!latestHasReply) {
+      if (!status.replyRunId || status.replyRunId === latestFinished) return null;
+      const match = [...messages].reverse().find((item) => item.role === "assistant" && item.done === true && runOf(item) === status.replyRunId);
+      return match ? { itemKey: match.key, runId: runOf(match) } : null;
+    }
+  } else if (lastRunSilentHandoff && !status.replyRunId) {
+    return null;
   }
-  return { itemKey: last.key, runId: last.runId ?? null };
+  if (status.replyRunId && runOf(last) !== status.replyRunId) {
+    const match = [...messages].reverse().find((item) => item.role === "assistant" && item.done === true && runOf(item) === status.replyRunId);
+    return match ? { itemKey: match.key, runId: runOf(match) } : null;
+  }
+  return { itemKey: last.key, runId: runOf(last) };
 }
 
 /** Chief reply footer row, rendered directly under the finished Chief reply when delegated work is open or unknown. */
