@@ -83,7 +83,9 @@ impl Capturer for WindowsCapturer {
             return Err(Failure::NoWindow);
         }
         if width > MAX_SIDE || height > MAX_SIDE {
-            return Err(Failure::CaptureError);
+            return Err(Failure::capture_error(
+                "Window dimensions exceed the maximum capture size.",
+            ));
         }
         let png = capture_png(hwnd, width as u32, height as u32)?;
         Ok(Captured {
@@ -91,6 +93,8 @@ impl Capturer for WindowsCapturer {
             app_name,
             window_title: title,
             app_id,
+            width: Some(width as u32),
+            height: Some(height as u32),
             accessible_text: None,
         })
     }
@@ -135,17 +139,18 @@ fn window_title(hwnd: HWND) -> String {
 }
 
 fn capture_png(hwnd: HWND, width: u32, height: u32) -> Result<Vec<u8>, Failure> {
+    let err = |msg: &str| Failure::capture_error(msg);
     // SAFETY: a null HWND asks for the screen DC, which the guard releases with ReleaseDC.
     let screen = unsafe { GetDC(std::ptr::null_mut()) };
     if screen.is_null() {
-        return Err(Failure::CaptureError);
+        return Err(err("GetDC(NULL) returned null"));
     }
     let _screen = ScreenDc(screen);
 
     // SAFETY: `screen` is a live DC and the guard deletes the compatible memory DC.
     let memory = unsafe { CreateCompatibleDC(screen) };
     if memory.is_null() {
-        return Err(Failure::CaptureError);
+        return Err(err("CreateCompatibleDC failed"));
     }
     let _memory = MemoryDc(memory);
 
@@ -171,7 +176,7 @@ fn capture_png(hwnd: HWND, width: u32, height: u32) -> Result<Vec<u8>, Failure> 
         )
     };
     if bitmap.is_null() || bits.is_null() {
-        return Err(Failure::CaptureError);
+        return Err(err("CreateDIBSection failed"));
     }
     let _bitmap = Dib(bitmap);
 
@@ -184,7 +189,7 @@ fn capture_png(hwnd: HWND, width: u32, height: u32) -> Result<Vec<u8>, Failure> 
             INVALID_HANDLE_VALUE as *const c_void,
         )
     {
-        return Err(Failure::CaptureError);
+        return Err(err("SelectObject failed"));
     }
     let _selected = SelectedObject {
         dc: memory,
@@ -194,19 +199,19 @@ fn capture_png(hwnd: HWND, width: u32, height: u32) -> Result<Vec<u8>, Failure> 
     // SAFETY: `memory` holds a DIB of exactly `width` by `height` pixels, so PrintWindow draws
     // within the DIB's pixel buffer.
     if unsafe { PrintWindow(hwnd, memory, PW_RENDERFULLCONTENT) } == 0 {
-        return Err(Failure::CaptureError);
+        return Err(err("PrintWindow returned failure"));
     }
 
     let len = (width as usize)
         .checked_mul(height as usize)
         .and_then(|pixels| pixels.checked_mul(4))
-        .ok_or(Failure::CaptureError)?;
+        .ok_or_else(|| err("Pixel buffer size overflow"))?;
     // SAFETY: `bits` points at the DIB's pixel buffer, which holds `width * height * 4` bytes
     // because CreateDIBSection allocated it for those dimensions; `len` is that same count and
     // the bitmap stays alive until the copy is complete.
     let mut rgba = unsafe { std::slice::from_raw_parts(bits.cast::<u8>(), len) }.to_vec();
     bgra_to_rgba(&mut rgba);
-    encode_png(width, height, &rgba).ok_or(Failure::CaptureError)
+    encode_png(width, height, &rgba).ok_or_else(|| err("PNG encoding failed"))
 }
 
 struct ScreenDc(HDC);

@@ -19,12 +19,34 @@ const CAPTURE_LIMIT: Duration = Duration::from_secs(10);
 pub enum Failure {
     // Only the macOS capturer refuses for permission; the test covers this reason on every OS.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    Permission,
+    Permission {
+        detail: Option<String>,
+    },
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     NoWindow,
-    CaptureError,
+    #[cfg_attr(not(test), allow(dead_code))]
+    Cancelled,
+    CaptureError {
+        detail: Option<String>,
+    },
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Excluded {
         app_name: String,
     },
+}
+
+impl Failure {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn permission(detail: Option<String>) -> Self {
+        Self::Permission { detail }
+    }
+
+    pub fn capture_error(detail: impl Into<String>) -> Self {
+        let message = detail.into();
+        Self::CaptureError {
+            detail: (!message.trim().is_empty()).then_some(message),
+        }
+    }
 }
 
 pub struct Captured {
@@ -32,6 +54,8 @@ pub struct Captured {
     pub app_name: String,
     pub window_title: String,
     pub app_id: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
     pub accessible_text: Option<String>,
 }
 
@@ -41,10 +65,15 @@ pub trait Capturer: Send + Sync {
         is_excluded: &dyn Fn(&str, &str) -> bool,
     ) -> Result<Captured, Failure>;
 
+    /// Optional timeout override for interactive selection overlays (e.g. macOS Point & Chat),
+    /// honored only when `Flow` uses the default `CAPTURE_LIMIT`.
+    fn timeout_override(&self) -> Option<Duration> {
+        None
+    }
+
     /// Asks the capturer to give up and return soon. The default does nothing: the stub and the
-    /// Windows capturer have no long platform read to stop. The macOS capturer checks it before
-    /// the AX read and the AX walk checks it on every node, so a capture the flow has given up on
-    /// cannot keep reading another app's window.
+    /// Windows capturer have no long platform read to stop. The macOS capturer dismisses any live
+    /// selection overlay and stops any AX walk so a cancelled capture cannot linger on screen.
     fn cancel(&self) {}
 }
 
@@ -156,7 +185,12 @@ impl Flow {
             };
             let _ = sender.send(reading.capture_frontmost(&excluded));
         });
-        let deadline = Instant::now() + self.limit;
+        let effective_limit = if self.limit == CAPTURE_LIMIT {
+            capturer.timeout_override().unwrap_or(self.limit)
+        } else {
+            self.limit
+        };
+        let deadline = Instant::now() + effective_limit;
         loop {
             if cancelled.load(Ordering::SeqCst) {
                 // The page discarded the capture: stop the read instead of leaving it running.
@@ -167,9 +201,9 @@ impl Flow {
             let now = Instant::now();
             if now >= deadline {
                 // Ask the capture thread to stop, so a platform read that honours the flag cannot
-                // outlive the ten-second capture limit.
+                // outlive the capture limit.
                 capturer.cancel();
-                self.fail(&id, "timeout");
+                self.fail(&id, "timeout", None);
                 return;
             }
             match receiver.recv_timeout((deadline - now).min(Duration::from_millis(10))) {
@@ -178,39 +212,67 @@ impl Flow {
                     self.gate.settle(&id, move || self.store(&stored, captured));
                     return;
                 }
-                Ok(Err(Failure::Excluded { app_name })) => {
-                    let event_id = id.clone();
-                    self.gate.settle(&id, move || {
-                        self.events.emit(
-                            "snapshot://excluded",
-                            json!({ "id": event_id, "app_name": app_name }),
-                        )
-                    });
-                    return;
-                }
                 Ok(Err(failure)) => {
-                    let reason = match failure {
-                        Failure::Permission => "permission",
-                        Failure::NoWindow => "no_window",
-                        Failure::CaptureError => "capture_error",
-                        Failure::Excluded { .. } => "excluded",
-                    };
-                    self.fail(&id, reason);
+                    match failure {
+                        Failure::Cancelled => {
+                            let event_id = id.clone();
+                            self.gate.settle(&id, move || {
+                                self.events
+                                    .emit("snapshot://cancelled", json!({ "id": event_id }))
+                            });
+                        }
+                        Failure::Excluded { app_name } => {
+                            let event_id = id.clone();
+                            self.gate.settle(&id, move || {
+                                self.events.emit(
+                                    "snapshot://excluded",
+                                    json!({ "id": event_id, "app_name": app_name }),
+                                )
+                            });
+                        }
+                        Failure::Permission { detail } => {
+                            self.warn_and_fail(&id, "permission", detail.as_deref());
+                        }
+                        Failure::NoWindow => self.fail(&id, "no_window", None),
+                        Failure::CaptureError { detail } => {
+                            self.warn_and_fail(&id, "capture_error", detail.as_deref());
+                        }
+                    }
                     return;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
-                    self.fail(&id, "capture_error");
+                    self.fail(
+                        &id,
+                        "capture_error",
+                        Some("Capture worker disconnected before returning a result."),
+                    );
                     return;
                 }
             }
         }
     }
 
-    fn fail(&self, id: &str, reason: &str) {
+    fn warn_and_fail(&self, id: &str, reason: &str, detail: Option<&str>) {
+        if let Some(message) = detail {
+            tracing::warn!(
+                target: "snapshot::flow",
+                capture_id = %id,
+                reason,
+                message = %message,
+                "Snap Shot capture failed"
+            );
+        }
+        self.fail(id, reason, detail);
+    }
+
+    fn fail(&self, id: &str, reason: &str, detail: Option<&str>) {
         self.gate.settle(id, || {
-            self.events
-                .emit("snapshot://failed", json!({ "id": id, "reason": reason }))
+            let payload = match detail.map(str::trim).filter(|msg| !msg.is_empty()) {
+                Some(message) => json!({ "id": id, "reason": reason, "message": message }),
+                None => json!({ "id": id, "reason": reason }),
+            };
+            self.events.emit("snapshot://failed", payload)
         });
     }
 
@@ -229,6 +291,7 @@ impl Flow {
             captured.app_id,
             pending::captured_at_now(),
         )
+        .with_dimensions(captured.width, captured.height)
         .with_accessible_text(captured.accessible_text);
         let stored = match self.pending.lock() {
             Ok(mut pending) => {

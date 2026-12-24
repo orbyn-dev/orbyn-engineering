@@ -51,6 +51,7 @@ export type SnapShotFailureReason = "permission" | "no_window" | "too_large" | "
 export interface SnapShotEventPayload {
   id?: string;
   reason?: SnapShotFailureReason;
+  message?: string;
   app_name?: string;
 }
 
@@ -58,6 +59,7 @@ export type SnapShotEventName =
   | "snapshot://requested"
   | "snapshot://started"
   | "snapshot://ready"
+  | "snapshot://cancelled"
   | "snapshot://failed"
   | "snapshot://excluded"
   | "snapshot://state_changed";
@@ -66,6 +68,7 @@ export const SNAPSHOT_EVENTS: readonly SnapShotEventName[] = [
   "snapshot://requested",
   "snapshot://started",
   "snapshot://ready",
+  "snapshot://cancelled",
   "snapshot://failed",
   "snapshot://excluded",
   "snapshot://state_changed",
@@ -288,7 +291,7 @@ export const FAILURE_COPY: Record<SnapShotFailureReason, FailureCopy> = {
   },
   timeout: {
     title: "The capture timed out",
-    body: "The window did not answer within 10 seconds, so the capture was stopped and nothing was kept. Try again.",
+    body: "The capture did not finish within 2 minutes, so it was stopped and nothing was kept. Try again.",
     action: null,
   },
   capture_error: {

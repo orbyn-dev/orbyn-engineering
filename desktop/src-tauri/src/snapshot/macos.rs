@@ -158,16 +158,19 @@ impl Capturer for MacCapturer {
         is_excluded: &dyn Fn(&str, &str) -> bool,
     ) -> Result<Captured, Failure> {
         if self.stop.load(Ordering::SeqCst) {
-            return Err(Failure::CaptureError);
+            return Err(Failure::capture_error("Capture cancelled."));
         }
         if !supported() {
-            return Err(Failure::CaptureError);
+            return Err(Failure::capture_error(NEEDS_MACOS_14));
         }
         if !screen_recording_granted() {
-            return Err(Failure::Permission);
+            return Err(Failure::permission(None));
         }
-        let content = SCShareableContent::get().map_err(|_| Failure::CaptureError)?;
-        let snapshot = content.snapshot().ok_or(Failure::CaptureError)?;
+        let content =
+            SCShareableContent::get().map_err(|e| Failure::capture_error(e.to_string()))?;
+        let snapshot = content
+            .snapshot()
+            .ok_or_else(|| Failure::capture_error("Shareable content snapshot unavailable."))?;
         let own_pid = i32::try_from(std::process::id()).unwrap_or(i32::MAX);
         let front = NSWorkspace::sharedWorkspace().frontmostApplication();
         let front_bundle = front
@@ -249,7 +252,7 @@ impl Capturer for MacCapturer {
         let filter = SCContentFilter::create()
             .with_window(&live)
             .build()
-            .map_err(|_| Failure::CaptureError)?;
+            .map_err(|e| Failure::capture_error(e.to_string()))?;
         let (width, height) = SCShareableContentInfo::for_filter(&filter)
             .map(|info| info.pixel_size())
             .unwrap_or((0, 0));
@@ -269,8 +272,10 @@ impl Capturer for MacCapturer {
             .with_width(width)
             .with_height(height);
         let image = SCScreenshotManager::capture_image(&filter, &configuration)
-            .map_err(|_| Failure::CaptureError)?;
+            .map_err(|e| Failure::capture_error(e.to_string()))?;
         let png = png_bytes(&image)?;
+        let actual_w = u32::try_from(image.width()).ok();
+        let actual_h = u32::try_from(image.height()).ok();
         let accessible_text = if self.include_accessibility && !self.stop.load(Ordering::SeqCst) {
             // The capture identity the AX reader may use to confirm the app's focused window.
             // is_active is not a focus signal (Apple documents it as whether the window is
@@ -289,6 +294,8 @@ impl Capturer for MacCapturer {
             app_name,
             window_title,
             app_id,
+            width: actual_w,
+            height: actual_h,
             accessible_text,
         })
     }
@@ -299,17 +306,20 @@ impl Capturer for MacCapturer {
 }
 
 fn png_bytes(image: &CGImage) -> Result<Vec<u8>, Failure> {
-    let mut rgba = image.rgba_data().map_err(|_| Failure::CaptureError)?;
-    let width = isize::try_from(image.width()).map_err(|_| Failure::CaptureError)?;
-    let height = isize::try_from(image.height()).map_err(|_| Failure::CaptureError)?;
-    let bytes_per_row = width.checked_mul(4).ok_or(Failure::CaptureError)?;
-    let height_usize = usize::try_from(height).map_err(|_| Failure::CaptureError)?;
+    let err = || Failure::capture_error("PNG encoding failed.");
+    let mut rgba = image
+        .rgba_data()
+        .map_err(|e| Failure::capture_error(e.to_string()))?;
+    let width = isize::try_from(image.width()).map_err(|_| err())?;
+    let height = isize::try_from(image.height()).map_err(|_| err())?;
+    let bytes_per_row = width.checked_mul(4).ok_or_else(err)?;
+    let height_usize = usize::try_from(height).map_err(|_| err())?;
     let expected = usize::try_from(bytes_per_row)
         .ok()
         .and_then(|row| row.checked_mul(height_usize))
-        .ok_or(Failure::CaptureError)?;
+        .ok_or_else(err)?;
     if rgba.len() < expected {
-        return Err(Failure::CaptureError);
+        return Err(err());
     }
     let plane = rgba.as_mut_ptr();
     let mut planes = [plane];
@@ -330,12 +340,12 @@ fn png_bytes(image: &CGImage) -> Result<Vec<u8>, Failure> {
             32,
         )
     }
-    .ok_or(Failure::CaptureError)?;
+    .ok_or_else(err)?;
     let properties = NSDictionary::<NSBitmapImageRepPropertyKey, AnyObject>::new();
     // SAFETY: an empty properties dictionary is valid for every image file type.
     let data = unsafe {
         bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &properties)
     }
-    .ok_or(Failure::CaptureError)?;
+    .ok_or_else(err)?;
     Ok(data.to_vec())
 }

@@ -352,6 +352,35 @@ describe("failures and exclusions", () => {
     await vi.waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toContain("Not captured: 1Password"));
     expect(useUi.getState().toasts.at(-1)?.text).not.toContain("Private vault");
   });
+
+  it("clears the capturing state silently on snapshot://cancelled with no error toast", async () => {
+    await start();
+    useUi.getState().setPrefs({ snapshotEnabled: true });
+    await vi.waitFor(() => expect(useSnapshot.getState().state?.enabled).toBe(true));
+    const { target, phases } = recordingTarget();
+    useSnapshot.getState().registerTarget(target);
+    await useSnapshot.getState().captureFromPerson();
+    const id = useSnapshot.getState().capture!.id;
+    const toastsBefore = useUi.getState().toasts.length;
+
+    mock.emit("snapshot://cancelled", { id });
+    expect(useSnapshot.getState().capture).toBeNull();
+    expect(phases.at(-1)).toBeNull();
+    expect(useUi.getState().toasts).toHaveLength(toastsBefore);
+  });
+
+  it("surfaces structured shell diagnostic message on snapshot://failed", async () => {
+    await start();
+    useUi.getState().setPrefs({ snapshotEnabled: true });
+    await vi.waitFor(() => expect(useSnapshot.getState().state?.enabled).toBe(true));
+    const { target } = recordingTarget();
+    useSnapshot.getState().registerTarget(target);
+    await useSnapshot.getState().captureFromPerson();
+    const id = useSnapshot.getState().capture!.id;
+
+    mock.emit("snapshot://failed", { id, reason: "capture_error", message: "SCScreenshotManager failed: stream busy" });
+    await vi.waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toContain("SCScreenshotManager failed: stream busy"));
+  });
 });
 
 describe("the no-thread composer", () => {

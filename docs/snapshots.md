@@ -71,7 +71,7 @@ The screen-recording Allow action runs only from the person's click: it reads th
 | `needs_setup` | `screen_recording`, `accessibility`, or null | what blocks the next capture, if anything; `accessibility` appears only when the setting asks for text and the Accessibility grant is missing |
 | `message` | string or null | |
 
-Events (Tauri event names `snapshot://requested`, `started`, `ready`, `failed`, `excluded`, `state_changed`), each `{id?}`: `requested` is the shortcut asking the page to start; `ready` means `snapshot_take` will answer. `failed` carries `{reason}`: `permission`, `no_window`, `too_large`, `capture_error`, `timeout` (10 s). `excluded` carries `{id, app_name}`; the page clears the capture only when that id matches it, and holds an event that arrives before `snapshot_capture` has named its id (up to 16 ids, 10 s) and replays it when the id arrives. The shell emits these to the main window only.
+Events (Tauri event names `snapshot://requested`, `started`, `ready`, `cancelled`, `failed`, `excluded`, `state_changed`), each `{id?}`: `requested` is the shortcut asking the page to start; `ready` means `snapshot_take` will answer; `cancelled` clears the capturing state silently with no error toast. `failed` carries `{id, reason, message?}`: `permission`, `no_window`, `too_large`, `capture_error`, `timeout` (120 s for interactive macOS selection; 10 s non-interactive). `excluded` carries `{id, app_name}`; the page clears the capture only when that id matches it, and holds an event that arrives before `snapshot_capture` has named its id (up to 16 ids, 10 s) and replays it when the id arrives. The shell emits these to the main window only.
 
 ## What the page sends to the service
 
