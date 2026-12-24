@@ -132,6 +132,12 @@ describe("TerminalResizer", () => {
     expect(window.localStorage.getItem(TERMINAL_HEIGHT_KEY)).toBe("319");
     expect(readStoredTerminalHeight()).toBe(319);
 
+    writeStoredTerminalHeight(640, 1000);
+    expect(window.localStorage.getItem(TERMINAL_HEIGHT_KEY)).toBe("640");
+    expect(readStoredTerminalHeight()).toBe(640);
+    expect(readStoredTerminalHeight(1000)).toBe(640);
+    expect(readStoredTerminalHeight(600)).toBe(432);
+
     window.localStorage.setItem(TERMINAL_HEIGHT_KEY, "bad");
     expect(readStoredTerminalHeight()).toBe(TERMINAL_DEFAULT_HEIGHT);
 
@@ -181,6 +187,26 @@ describe("TerminalResizer", () => {
     fireEvent.keyDown(sep, { key: "Enter" });
     fireEvent.doubleClick(sep);
     expect(onReset).toHaveBeenCalledTimes(2);
+  });
+
+  it("derives aria-valuemax and End clamping from containerHeight * TERMINAL_MAX_RATIO", () => {
+    const onResize = vi.fn();
+    const onCommit = vi.fn();
+    render(
+      <TerminalResizer
+        height={240}
+        min={120}
+        containerHeight={1000}
+        onResize={onResize}
+        onCommit={onCommit}
+        onReset={vi.fn()}
+      />,
+    );
+    const sep = screen.getByRole("separator", { name: "Resize terminal" });
+    expect(sep).toHaveAttribute("aria-valuemax", "720");
+    fireEvent.keyDown(sep, { key: "End" });
+    expect(onResize).toHaveBeenLastCalledWith(720);
+    expect(onCommit).toHaveBeenLastCalledWith(720);
   });
 
   it("fits all registered terminals via fitAllTerminals()", () => {

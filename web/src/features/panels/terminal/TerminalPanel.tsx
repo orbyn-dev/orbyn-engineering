@@ -20,7 +20,7 @@ import { ShellMarks, type Position, type ShellCommand } from "./shellMarks";
 import { hearShellFolder } from "./shellFolder";
 import { clearReportedCommands, publishFinished } from "./shellOutcomes";
 import { TerminalInput } from "./input/TerminalInput";
-import type { Terminal as XTerm } from "@xterm/xterm";
+import type { ITheme, Terminal as XTerm } from "@xterm/xterm";
 
 type Connection = "connecting" | "open" | "closed";
 
@@ -94,17 +94,93 @@ function parseColor(value: string): [number, number, number, number] | null {
   return null;
 }
 
-export const terminalTheme = () => {
-  const bg = solid("--color-raised", "#ffffff", "#ffffff");
-  const fg = solid("--color-text", bg, "#111111");
+const ANSI_FALLBACK = {
+  light: {
+    black: "#27272a",
+    red: "#b91c1c",
+    green: "#166534",
+    yellow: "#854d0e",
+    blue: "#1d4ed8",
+    magenta: "#a21caf",
+    cyan: "#155e75",
+    white: "#52525b",
+    brightBlack: "#71717a",
+    brightRed: "#dc2626",
+    brightGreen: "#15803d",
+    brightYellow: "#a16207",
+    brightBlue: "#2563eb",
+    brightMagenta: "#c026d3",
+    brightCyan: "#0e7490",
+    brightWhite: "#3f3f46",
+  },
+  dark: {
+    black: "#3f3f46",
+    red: "#f87171",
+    green: "#4ade80",
+    yellow: "#facc15",
+    blue: "#60a5fa",
+    magenta: "#e879f9",
+    cyan: "#22d3ee",
+    white: "#d4d4d8",
+    brightBlack: "#a1a1aa",
+    brightRed: "#fca5a5",
+    brightGreen: "#86efac",
+    brightYellow: "#fde047",
+    brightBlue: "#93c5fd",
+    brightMagenta: "#f0abfc",
+    brightCyan: "#67e8f9",
+    brightWhite: "#fafafa",
+  },
+} as const;
+
+const isDarkTheme = () =>
+  typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "dark";
+
+export const terminalTheme = (): ITheme => {
+  const dark = isDarkTheme();
+  const baseBg = dark ? "#0a0a0a" : "#ffffff";
+  const bg = solid("--color-raised", baseBg, baseBg);
+  const fg = solid("--color-text", bg, dark ? "#f0f0f0" : "#111111");
+  const ansi = dark ? ANSI_FALLBACK.dark : ANSI_FALLBACK.light;
   return {
     background: bg,
     foreground: fg,
     cursor: fg,
     cursorAccent: bg,
     selectionBackground: solid("--color-selected", bg),
+    black: solid("--ansi-black", bg, ansi.black),
+    red: solid("--ansi-red", bg, ansi.red),
+    green: solid("--ansi-green", bg, ansi.green),
+    yellow: solid("--ansi-yellow", bg, ansi.yellow),
+    blue: solid("--ansi-blue", bg, ansi.blue),
+    magenta: solid("--ansi-magenta", bg, ansi.magenta),
+    cyan: solid("--ansi-cyan", bg, ansi.cyan),
+    white: solid("--ansi-white", bg, ansi.white),
+    brightBlack: solid("--ansi-bright-black", bg, ansi.brightBlack),
+    brightRed: solid("--ansi-bright-red", bg, ansi.brightRed),
+    brightGreen: solid("--ansi-bright-green", bg, ansi.brightGreen),
+    brightYellow: solid("--ansi-bright-yellow", bg, ansi.brightYellow),
+    brightBlue: solid("--ansi-bright-blue", bg, ansi.brightBlue),
+    brightMagenta: solid("--ansi-bright-magenta", bg, ansi.brightMagenta),
+    brightCyan: solid("--ansi-bright-cyan", bg, ansi.brightCyan),
+    brightWhite: solid("--ansi-bright-white", bg, ansi.brightWhite),
   };
 };
+
+export function terminalSearchMarks() {
+  const dark = isDarkTheme();
+  const baseBg = dark ? "#0a0a0a" : "#ffffff";
+  const back = solid("--color-raised", baseBg, baseBg);
+  const match = solid("--color-selected", back);
+  const text = solid("--color-textSoft", back, dark ? "#cccccc" : "#444444");
+  return {
+    matchBackground: match,
+    matchOverviewRuler: match,
+    activeMatchBackground: match,
+    activeMatchBorder: text,
+    activeMatchColorOverviewRuler: text,
+  };
+}
 
 /** Loaded on first use. xterm's default DOM renderer: WebGL is unsafe on WebKit. */
 const loadXterm = async () => {
@@ -131,7 +207,8 @@ function solid(name: string, backdrop: string, fallback = "#808080"): string {
     return parseColor(computed);
   };
   const raw = cssVar(name);
-  const front = resolve(raw || `var(${name})`);
+  if (!raw) return fallback;
+  const front = resolve(raw);
   const back = resolve(backdrop) ?? [255, 255, 255, 1];
   if (!front) return fallback;
   const alpha = front[3];
@@ -210,6 +287,13 @@ export function TerminalPanel({
       applyThemeRef.current = () => {
         terminal.options.theme = terminalTheme();
       };
+      const themeObserver = new MutationObserver(() => {
+        if (!disposed) applyThemeRef.current();
+      });
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["style", "data-theme", "data-preset"],
+      });
       const themeFrame = requestAnimationFrame(() => {
         if (!disposed) applyThemeRef.current();
       });
@@ -317,19 +401,13 @@ export function TerminalPanel({
       });
       observer.observe(element);
 
-      const searchMarks = () => {
-        const back = cssVar("--color-raised") || "#ffffff";
-        const match = solid("--color-selected", back);
-        const text = solid("--color-textSoft", back);
-        return { matchBackground: match, matchOverviewRuler: match, activeMatchBackground: match, activeMatchBorder: text, activeMatchColorOverviewRuler: text };
-      };
       const unregister = registerTerminal(terminalKey(threadId, terminalId), {
         find: (text, direction) => {
           if (text === "") {
             search.clearDecorations();
             return;
           }
-          const options = { decorations: searchMarks() };
+          const options = { decorations: terminalSearchMarks() };
           if (direction === "previous") search.findPrevious(text, options);
           else search.findNext(text, options);
         },
@@ -370,6 +448,7 @@ export function TerminalPanel({
       });
       cleanup = () => {
         unregister();
+        themeObserver.disconnect();
         cancelAnimationFrame(themeFrame);
         cancelAnimationFrame(frame);
         observer.disconnect();
