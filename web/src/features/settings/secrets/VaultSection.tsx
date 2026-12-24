@@ -100,7 +100,7 @@ export function VaultSection() {
   };
   return (
     <>
-      <section className="vault-card" aria-label="Local encrypted Vault" data-vault-panel="encrypted">
+      <section id="secrets-vault" tabIndex={-1} className="vault-card" aria-label="Local encrypted Vault" data-vault-panel="encrypted">
         <div className="vault-head">
           <div className="vault-head-title"><h2 className="vault-title">Vault</h2><span className="vault-badge"><Lock size={12} aria-hidden /><span>{data?.cipher ?? "XChaCha20-Poly1305"} · {data ? BACKENDS[data.backend] : "Local Keychain"}</span></span></div>
           <Button tone="primary" small icon={<Plus size={13} aria-hidden />} onClick={() => setDialog({ editing: null })}>Add item</Button>

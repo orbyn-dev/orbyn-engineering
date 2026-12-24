@@ -340,6 +340,15 @@ export function PluginsHubView() {
             </section>
           ) : null}
 
+          {!overview && !error ? (
+            <div className="loading" role="status" aria-busy="true">
+              <span className="muted">Loading plugins…</span>
+              <div className="skeleton" aria-hidden="true" />
+              <div className="skeleton" aria-hidden="true" />
+              <div className="skeleton" aria-hidden="true" />
+            </div>
+          ) : null}
+
           {overview && !loading && filtered.length === 0 && !showInstalledSection ? (
             <div className="plugins-empty" role="status">
               <strong>No matching plugins</strong>

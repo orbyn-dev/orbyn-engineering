@@ -119,6 +119,13 @@ function LivePillHost() {
 /** A platform design screen (dev builds only) skips the boot and makes no request. */
 export function App() {
   const hash = useSyncExternalStore(subscribeHash, readHash);
+  useEffect(() => {
+    const sync = () => useUi.getState().syncReduceMotion();
+    sync();
+    const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    query?.addEventListener?.("change", sync);
+    return () => query?.removeEventListener?.("change", sync);
+  }, []);
   if (__ORBYN_PREVIEWS__ && hash.startsWith("#/preview/")) {
     return <DevPreviewHost hash={hash} fallback={<BootedApp />} />;
   }

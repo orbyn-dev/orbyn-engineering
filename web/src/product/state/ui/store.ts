@@ -23,8 +23,17 @@ import { fileTabId, type FileTarget } from "./fileTab";
 import { PREFS_KEY, currentLayout, defaults, layoutDefaults, withLayout } from "./defaults";
 import { foldersMigrated, prefsOf, savedPrefs } from "./savedPrefs";
 
-const TOAST_MS = 4000;
+const TOAST_MS = 4000, MAX_TOASTS = 3;
 let toastCounter = 0;
+type ToastTimer = { handle: ReturnType<typeof setTimeout> | null; remainingMs: number; startedAt: number | null; paused: boolean };
+const toastTimers = new Map<number, ToastTimer>();
+const clearToastTimer = (id: number) => { const e = toastTimers.get(id); if (e?.handle != null) clearTimeout(e.handle); toastTimers.delete(id); };
+export function syncReduceMotionAttr(panelAnimationMs: number): void {
+  if (typeof document === "undefined") return;
+  const osReduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+  if (panelAnimationMs === 0 || osReduced) document.documentElement.dataset.reduceMotion = "true";
+  else delete document.documentElement.dataset.reduceMotion;
+}
 const DRAFTS_KEY = "orbyn.drafts.v1";
 /** How many closed panel tabs Reopen closed tab remembers for one thread. */
 export const CLOSED_TABS_KEPT = 20;
@@ -54,6 +63,9 @@ interface UiState extends Prefs {
   toasts: { id: number; text: string; kind?: ToastKind; action?: ToastAction; busy?: boolean }[];
   pushToast(text: string, kind?: ToastKind, action?: ToastAction, options?: ToastOptions): number;
   dismissToast(id: number): void;
+  pauseToast(id: number): void;
+  resumeToast(id: number): void;
+  syncReduceMotion(): void;
   /** The open welcome step, or null; not saved, so it lasts while the app runs. */
   welcomeStep: number | null;
   setWelcomeStep(step: number | null): void;
@@ -169,14 +181,45 @@ export const useUi = create<UiState>((set, get) => {
     lastThreadId: null,
     toasts: [],
     pushToast(text, kind, action, options) {
-      const id = ++toastCounter;
-      const busy = options?.busy === true;
-      set((state) => ({ toasts: [...state.toasts, { id, text, kind, ...(action ? { action } : {}), ...(busy ? { busy } : {}) }] }));
-      if (!busy) setTimeout(() => get().dismissToast(id), options?.durationMs ?? TOAST_MS);
+      const busy = options?.busy === true, durationMs = options?.durationMs ?? TOAST_MS, current = get().toasts;
+      const schedule = (toastId: number, ms: number) => {
+        clearToastTimer(toastId);
+        toastTimers.set(toastId, { handle: setTimeout(() => get().dismissToast(toastId), ms), remainingMs: ms, startedAt: Date.now(), paused: false });
+      };
+      for (const timerId of toastTimers.keys()) if (!current.some((toast) => toast.id === timerId)) clearToastTimer(timerId);
+      const existing = current.find((toast) => toast.text === text);
+      if (existing) {
+        const updated = { id: existing.id, text, kind, ...(action ? { action } : {}), ...(busy ? { busy } : {}) };
+        set({ toasts: current.map((toast) => (toast.id === existing.id ? updated : toast)) });
+        if (busy) clearToastTimer(existing.id);
+        else if (toastTimers.get(existing.id)?.paused) toastTimers.set(existing.id, { handle: null, remainingMs: durationMs, startedAt: null, paused: true });
+        else schedule(existing.id, durationMs);
+        return existing.id;
+      }
+      const id = ++toastCounter, next = [...current, { id, text, kind, ...(action ? { action } : {}), ...(busy ? { busy } : {}) }];
+      while (next.length > MAX_TOASTS) {
+        const evictIdx = next.findIndex((toast, idx) => !toast.busy && idx < next.length - 1);
+        if (evictIdx === -1) break;
+        clearToastTimer(next.splice(evictIdx, 1)[0]!.id);
+      }
+      set({ toasts: next });
+      if (!busy) schedule(id, durationMs);
       return id;
     },
-    dismissToast(id) {
-      set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) }));
+    dismissToast(id) { clearToastTimer(id); set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) })); },
+    pauseToast(id) {
+      const entry = toastTimers.get(id);
+      if (!entry || entry.paused) return;
+      if (entry.handle !== null) clearTimeout(entry.handle);
+      const elapsed = entry.startedAt !== null ? Math.max(0, Date.now() - entry.startedAt) : 0;
+      toastTimers.set(id, { handle: null, remainingMs: Math.max(0, entry.remainingMs - elapsed), startedAt: null, paused: true });
+    },
+    resumeToast(id) {
+      const entry = toastTimers.get(id);
+      if (!entry || !entry.paused) return;
+      if (!get().toasts.some((toast) => toast.id === id)) { clearToastTimer(id); return; }
+      clearToastTimer(id);
+      toastTimers.set(id, { handle: setTimeout(() => get().dismissToast(id), entry.remainingMs), remainingMs: entry.remainingMs, startedAt: Date.now(), paused: false });
     },
     setTheme(theme) {
       set({ theme });
@@ -337,8 +380,11 @@ export const useUi = create<UiState>((set, get) => {
       set({ panelOpen: true });
       savePrefs();
     },
+    syncReduceMotion() { syncReduceMotionAttr(get().panelAnimationMs); },
     setPanelAnimationMs(ms) {
-      set({ panelAnimationMs: Math.min(Math.max(ms, 0), 400) });
+      const clamped = Math.min(Math.max(ms, 0), 400);
+      set({ panelAnimationMs: clamped });
+      syncReduceMotionAttr(clamped);
       savePrefs();
     },
     setPanelMaximized(maximized) {
@@ -417,6 +463,7 @@ export const useUi = create<UiState>((set, get) => {
   };
 });
 
+if (typeof document !== "undefined") syncReduceMotionAttr(useUi.getState().panelAnimationMs);
 // Navigation cancellation must outlive a closed/unmounted surface. These intents
 // are transient and are never written by savePrefs.
 const cancelPathNavigation = () => useUi.setState({ fileReveal: null, diffReveal: null });

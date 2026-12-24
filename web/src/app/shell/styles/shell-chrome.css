@@ -300,6 +300,7 @@
   position: absolute;
   top: 50%;
   right: 6px;
+  z-index: 2;
   display: grid;
   place-items: center;
   min-width: 18px;
@@ -308,8 +309,13 @@
   background: var(--color-chip);
   color: var(--color-text);
   font-size: var(--text-caption);
+  pointer-events: none;
   transform: translateY(-50%);
 }
+li[data-jump-hint] > a.thread-row .row-trailing { min-width: 22px; }
+li[data-jump-hint] > a.thread-row :is(.row-rest, .row-age, .row-status, .row-actions, .row-woke, .row-pin) { opacity: 0; visibility: hidden; pointer-events: none; }
+.nav-row[data-active="true"] { background: var(--color-selected); color: var(--color-text); }
+:root[data-reduce-motion="true"] :is(.bf-root *, .bf-pill, .bf-pill *) { animation: none !important; transition: none !important; }
 .draft-row .thread-row {
   color: var(--color-muted);
 }

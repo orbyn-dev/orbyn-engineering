@@ -35,10 +35,24 @@ const notices: Partial<Record<Attention, string>> = {
   failed: "failed",
 };
 
-/** A short tone. Browsers refuse audio before a first click, which costs nothing here. */
+const CHIME_COOLDOWN_MS = 400;
+let sharedAudio: AudioContext | null = null, sharedAudioCtor: typeof AudioContext | null = null, lastChimeAt = -Infinity;
+
+/** Resets cached notification audio state; for tests. */
+export function resetNotificationAudio() { sharedAudio = null; sharedAudioCtor = null; lastChimeAt = -Infinity; }
+
+/** A short tone. Reuses one shared AudioContext with a short cooldown to avoid overlap or resource churn. */
 function playChime() {
+  const now = Date.now();
+  if (now >= lastChimeAt && now - lastChimeAt < CHIME_COOLDOWN_MS) return;
   try {
-    const audio = new AudioContext();
+    if (typeof AudioContext === "undefined") return;
+    if (!sharedAudio || sharedAudio.state === "closed" || sharedAudioCtor !== AudioContext) {
+      sharedAudio = new AudioContext();
+      sharedAudioCtor = AudioContext;
+    }
+    if (sharedAudio.state === "suspended") void sharedAudio.resume?.().catch(() => undefined);
+    const audio = sharedAudio;
     const tone = audio.createOscillator();
     const level = audio.createGain();
     tone.frequency.value = 660;
@@ -47,7 +61,8 @@ function playChime() {
     tone.connect(level).connect(audio.destination);
     tone.start();
     tone.stop(audio.currentTime + 0.18);
-    tone.onended = () => void audio.close();
+    tone.onended = () => { tone.disconnect?.(); level.disconnect?.(); };
+    lastChimeAt = now;
   } catch {
     // No audio device. The other notices still go out.
   }
@@ -68,7 +83,8 @@ export function useThreadNotifications(openId: string | null) {
         const { inAppNotifications, threadNotifications, threadSound, pushToast } = useUi.getState();
         if (inAppNotifications) pushToast(`${thread.title} ${notice}`, now === "waiting" ? "needs" : now === "done" ? "done" : "failed");
         if (threadSound) playChime();
-        if (threadNotifications && document.hidden && "Notification" in window && Notification.permission === "granted") {
+        const away = document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus());
+        if (threadNotifications && away && "Notification" in window && Notification.permission === "granted") {
           new Notification(thread.title, { body: notice });
         }
       }
