@@ -10,6 +10,8 @@
   color: var(--color-text);
 }
 .settings-side {
+  position: relative;
+  z-index: 4;
   display: flex;
   flex-direction: column;
   width: var(--sidebar-w, 260px);
@@ -17,7 +19,7 @@
   min-height: 0;
   /* The title bar floats over the top 44px of the page, as over the Chat sidebar. */
   padding: 46px 10px 10px;
-  overflow: hidden;
+  overflow: visible;
   background: var(--color-sidebar);
   border-right: 1px solid var(--color-border);
 }
@@ -27,7 +29,7 @@
   align-items: center;
   gap: 8px;
   height: 32px;
-  margin: 6px 0 8px;
+  margin: 0;
   padding: 0 9px;
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
@@ -528,10 +530,6 @@ p.settings-scope {
     --settings-column: 920px;
   }
 }
-@media (min-width: 641px) {
-  .settings-page .settings-search-menu { top: calc(var(--titlebar-h) + 48px); }
-}
-
 /* The wide side panel: every page under its group heading. At 640px and below the six group chips in settings-extras.css
    take its place. */
 @media (min-width: 641px) {
@@ -565,7 +563,6 @@ p.settings-scope {
   }
   .settings-page .settings-search {
     gap: 10px;
-    margin: 6px 0 8px;
     /* 9px and the 1px border line the icon up with the rows. */
     padding: 0 9px;
     border-color: var(--color-border);

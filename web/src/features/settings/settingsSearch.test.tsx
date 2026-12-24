@@ -424,9 +424,9 @@ it("navigates Settings search results with ArrowDown, ArrowUp, and Enter while t
   expect(search).toHaveAttribute("aria-activedescendant", links[0]!.id);
 
   await user.keyboard("{ArrowDown}{Enter}");
-  const targetId = links[1]!.getAttribute("aria-label")?.startsWith("In-app toasts")
-    ? "general-in-app-notifications"
-    : "general-scheduled-run-alerts";
+  const secondTitle = links[1]!.getAttribute("aria-label")?.split(" · ")[0];
+  const targetId = SETTINGS.find((item) => item.title === secondTitle)?.id ?? "";
+  expect(targetId).toBe("crew-device-notifications");
   await waitFor(() => expect(document.getElementById(targetId)).toHaveFocus());
   expect(search).toHaveValue("");
 });
