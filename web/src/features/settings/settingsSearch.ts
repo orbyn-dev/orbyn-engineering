@@ -135,8 +135,8 @@ export function settingSearchId(section: SettingsSection, title: string): string
 }
 
 const SECTION_LABELS: Readonly<Record<SettingsSection, string>> = {
-  general: "general", crew: "crew & bots", providers: "providers & models", safety: "permissions & safety",
-  secrets: "vault", budgets: "usage & budgets", maintenance: "system & shortcuts",
+  general: "general", crew: "crew & bots", harness: "orbyn harness", providers: "providers & models",
+  safety: "permissions & safety", secrets: "vault", budgets: "usage & budgets", maintenance: "system & shortcuts",
 };
 
 const wordMatches = (text: string, word: string) =>
