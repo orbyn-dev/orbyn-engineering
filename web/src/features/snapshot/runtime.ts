@@ -43,8 +43,6 @@ interface SnapshotRuntimeState {
   state: SnapShotState | null;
   target: SnapShotTarget | null;
   capture: Capture | null;
-  review: { target: SnapShotTarget; draft: SnapShotDraft } | null;
-  attach(id: string, removeText: boolean): Promise<void>;
   setupOpen: boolean;
   setupFocus: SetupFocus;
   waitingFor: WaitingFor;
@@ -79,6 +77,7 @@ let acceptForeignCapture = false;
 let testDestination: SnapShotTarget | null = null;
 let testGeneration = 0;
 let captureInFlight = false;
+let stateSeq = 0;
 
 let discardedIds = new Set<string>();
 let bufferedEvents = new Map<string, BufferedEvent>();
@@ -157,7 +156,6 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
   client: null,
   state: null,
   target: null,
-  review: null,
   capture: null,
   setupOpen: false,
   setupFocus: "all",
@@ -195,9 +193,9 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
       });
       sent = serialized();
       await get().configureNow();
-      // Turning the setting on opens the setup dialog once; the shell registers nothing while it is off.
+      // Only auto-open setup on boot when the user explicitly opted into Accessibility text that is not yet granted.
       const state = get().state;
-      if (state?.enabled && state.needs_setup !== null) get().openSetup(state.needs_setup === "accessibility" ? "accessibility" : "all");
+      if (state?.enabled && state.needs_setup === "accessibility") get().openSetup("accessibility");
     })();
     return started;
   },
@@ -205,8 +203,10 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
   async refreshState() {
     const { client, status } = get();
     if (!client || status !== "ready") return;
+    const seq = ++stateSeq;
     try {
       const state = await client.state();
+      if (seq !== stateSeq) return;
       set({ state, status: state.supported ? "ready" : "hidden" });
     } catch {
       // A failed read changes nothing; the next focus or state_changed reads again.
@@ -215,29 +215,19 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
 
   registerTarget(target) {
     const old = get();
-    if (old.review && old.review.target !== target) void old.discard(old.review.draft.captureId);
     if (old.capture && old.capture.target !== target) void old.discard(old.capture.id);
     set({ target });
     return () => {
       const current = get();
       if (current.target !== target) return;
       set({ target: null });
-      if (current.review?.target === target) void get().discard(current.review.draft.captureId);
-      else if (current.capture?.target === target) void get().discard(current.capture.id);
+      if (current.capture?.target === target) void get().discard(current.capture.id);
     };
-  },
-
-  async attach(id, removeText) {
-    const { review, target } = get();
-    if (!review || review.draft.captureId !== id || target !== review.target) return;
-    set({ review: null });
-    const { draft } = review;
-    await deliver(removeText ? { ...draft, source: withoutAccessibleText(draft.source) } : draft, target);
   },
 
   async captureFromPerson() {
     const { status, client, state, capture, target } = get();
-    if (status !== "ready" || !client || !state?.enabled || !useUi.getState().snapshotEnabled || capture || get().review || acceptForeignCapture || captureInFlight || !target) return;
+    if (status !== "ready" || !client || !state?.enabled || !useUi.getState().snapshotEnabled || capture || acceptForeignCapture || captureInFlight || !target) return;
     captureInFlight = true;
     try {
       pruneBufferedEvents();
@@ -262,11 +252,6 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
     discardedIds.add(id);
     settleBufferedEvents(id);
     const { client, capture, target } = get();
-    const review = get().review;
-    if (review?.draft.captureId === id) {
-      URL.revokeObjectURL(review.draft.preview);
-      set({ review: null });
-    }
     if (capture?.id === id) set({ capture: null });
     const test = get().testDraft;
     if (test?.captureId === id) {
@@ -309,7 +294,7 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
       toast(
         name ? `Not captured: ${name}. ${EXCLUDED_TEXT}` : EXCLUDED_TEXT,
         "failed",
-        { label: "Open Settings", run: () => navigate({ name: "settings", section: "general" }) },
+        { label: "Open Settings", run: () => navigate({ name: "settings", section: "safety", row: "protected-apps" }) },
       );
       return;
     }
@@ -382,7 +367,7 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
 
   async testCapture() {
     const { client, state } = get();
-    if (!client || get().review || get().capture || !state?.enabled || !useUi.getState().snapshotEnabled) return;
+    if (!client || get().capture || !state?.enabled || !useUi.getState().snapshotEnabled) return;
     if (acceptForeignCapture || captureInFlight) return;
     const previous = get().testDraft;
     if (previous) void get().discard(previous.captureId);
@@ -413,9 +398,15 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
     if (!client || status !== "ready") return;
     const settings = settingsNow();
     configureQueue = configureQueue.then(async () => {
+      const seq = ++stateSeq;
       try {
         const state = await client.configure(settings);
-        set({ state, status: state.supported ? "ready" : "hidden", lastSent: JSON.stringify(settings) });
+        const lastSent = JSON.stringify(settings);
+        if (seq !== stateSeq) {
+          set({ lastSent });
+          return;
+        }
+        set({ state, status: state.supported ? "ready" : "hidden", lastSent });
       } catch {
         // The shell keeps what it had; the state still says what it last read.
       }
@@ -458,7 +449,7 @@ async function takeAndDeliver(id: string, target: SnapShotTarget | null, generat
   else useSnapshot.setState({ capture: null });
   target?.phase(null);
   flash();
-  if (target) useSnapshot.setState({ review: { draft, target } });
+  if (target) await deliver(draft, target);
   else if (wasTest) useSnapshot.setState({ testDraft: draft });
   else URL.revokeObjectURL(preview);
 }
@@ -467,6 +458,9 @@ async function deliver(draft: SnapShotDraft, destination: SnapShotTarget) {
   const { captureId: id, preview } = draft;
   try {
     await destination.receive(draft);
+    if (useSnapshot.getState().target === destination) {
+      destination.focus?.();
+    }
     const app = draft.source.app_name;
     toast(
       destination.kind === "draft"
@@ -493,10 +487,9 @@ export function resetSnapshotRuntimeForTests(): void {
   sent = "";
   acceptForeignCapture = false;
   captureInFlight = false;
+  stateSeq = 0;
   testDestination = null;
   testGeneration++;
-  const review = useSnapshot.getState().review;
-  if (review) URL.revokeObjectURL(review.draft.preview);
   discardedIds = new Set<string>();
   bufferedEvents = new Map<string, BufferedEvent>();
   quietPreview = false;

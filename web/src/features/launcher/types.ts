@@ -32,10 +32,10 @@ export type MenubarAction =
 
 export const DEFAULT_QUICK_LAUNCHER_SHORTCUT: LauncherChord = {
   kind: "chord",
-  key: " ",
-  mod: false,
-  shift: false,
-  alt: true,
+  key: "k",
+  mod: true,
+  shift: true,
+  alt: false,
   ctrl: false,
 };
 
@@ -49,7 +49,7 @@ const displayKey = (key: string): string => {
   return key.length === 1 ? key.toUpperCase() : key;
 };
 
-/** Key caps for the quick launcher shortcut on macOS (`⌥ Space`) and Windows (`Alt+Space`). */
+/** Key caps for the quick launcher shortcut on macOS (`⌘⇧K`) and Windows (`Ctrl+Shift+K`). */
 export function quickLauncherShortcutKeys(shortcut: LauncherChord, platform: LauncherPlatform): ShortcutKeyCap[] {
   const keys: ShortcutKeyCap[] = [];
   if (shortcut.mod) keys.push(platform === "macos" ? { label: "⌘", aria: "Command" } : { label: "Ctrl", aria: "Control" });
@@ -63,7 +63,7 @@ export function quickLauncherShortcutKeys(shortcut: LauncherChord, platform: Lau
   return keys;
 }
 
-/** Single-line shortcut text matching Pass 514 (`⌥ Space` on macOS, `Alt+Space` on Windows). */
+/** Single-line shortcut text (`⌘⇧K` on macOS, `Ctrl+Shift+K` on Windows by default). */
 export function quickLauncherShortcutText(shortcut: LauncherChord, platform: LauncherPlatform): string {
   const caps = quickLauncherShortcutKeys(shortcut, platform);
   if (platform !== "macos") return caps.map((cap) => cap.label).join("+");

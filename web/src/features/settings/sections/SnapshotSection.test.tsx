@@ -55,17 +55,24 @@ describe("when the shell is not there", () => {
 });
 
 describe("the settings, off and on", () => {
-  it("starts off with one switch, no shortcut and the contract default chord stored", async () => {
+  it("starts enabled by default with the Alt+Space chord and hides shortcut when switched off", async () => {
+    const user = userEvent.setup();
     view();
     const snap = await screen.findByRole("switch", { name: "Snap Shot" });
+    expect(snap).toBeChecked();
+    expect(useUi.getState().snapshotShortcut).toEqual(DEFAULT_SETTINGS.snapshot_shortcut);
+    expect(useUi.getState().snapshotEnabled).toBe(true);
+    expect(screen.getByText("Shortcut")).toBeVisible();
+
+    await user.click(snap);
     expect(snap).not.toBeChecked();
     expect(screen.queryByText("Shortcut")).toBeNull();
-    expect(useUi.getState().snapshotShortcut).toEqual(DEFAULT_SETTINGS.snapshot_shortcut);
     expect(useUi.getState().snapshotEnabled).toBe(false);
     expect(screen.getByText(/Orbyn registers no shortcut and asks macOS for nothing/)).toBeVisible();
   });
 
   it("turns on, sends the full settings and opens the Screen Recording setup", async () => {
+    useUi.getState().setPrefs({ snapshotEnabled: false });
     const user = userEvent.setup();
     view();
     const snap = await screen.findByRole("switch", { name: "Snap Shot" });
@@ -91,10 +98,8 @@ describe("the settings, off and on", () => {
   });
 
   it("shows the accessibility warning in plain words, off by default", async () => {
-    mock.setState(macState({ supported: true, enabled: false, permissions: { screen_recording: true, accessibility: false } }));
-    const user = userEvent.setup();
+    mock.setState(macState({ supported: true, enabled: true, permissions: { screen_recording: true, accessibility: false } }));
     view();
-    await user.click(await screen.findByRole("switch", { name: "Snap Shot" }));
     const ax = await screen.findByRole("switch", { name: "Include accessibility text" });
     expect(ax).not.toBeChecked();
     expect(screen.getByText(/Off by default: it sends what is in another app's window/)).toBeVisible();
@@ -104,7 +109,6 @@ describe("the settings, off and on", () => {
     mock.setState(macState({ supported: true }));
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("switch", { name: "Snap Shot" }));
     await waitFor(() => expect(mock.configured.at(-1)?.snapshot_enabled).toBe(true));
     const count = mock.configured.length;
 
@@ -127,7 +131,6 @@ describe("the shortcut recorder", () => {
     mock.setState(macState({ supported: true }));
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("switch", { name: "Snap Shot" }));
     await user.click(await screen.findByRole("button", { name: "Change" }));
     const recorder = screen.getByRole("group", { name: "Shortcut recorder" });
     fireEvent.keyDown(recorder, { key: "9" });
@@ -140,7 +143,6 @@ describe("the shortcut recorder", () => {
     mock.setState(macState({ supported: true }));
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("switch", { name: "Snap Shot" }));
     await user.click(await screen.findByRole("button", { name: "Change" }));
     const recorder = screen.getByRole("group", { name: "Shortcut recorder" });
     // Shift turns the 9 key into "(" in the browser; the physical key is what the chord records.
@@ -156,7 +158,6 @@ describe("the shortcut recorder", () => {
     mock.setState(macState({ supported: true }));
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("switch", { name: "Snap Shot" }));
     await user.click(await screen.findByRole("button", { name: "Change" }));
     fireEvent.keyDown(screen.getByRole("group", { name: "Shortcut recorder" }), { key: "Escape" });
     expect(screen.queryByRole("group", { name: "Shortcut recorder" })).toBeNull();
@@ -167,7 +168,6 @@ describe("the shortcut recorder", () => {
     mock.setState(macState({ supported: true }));
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("switch", { name: "Snap Shot" }));
     await user.click(await screen.findByRole("button", { name: "Change" }));
     expect(screen.queryByRole("button", { name: "Both Shift keys" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Modifier pair" })).toBeNull();
@@ -178,11 +178,11 @@ describe("the shortcut recorder", () => {
 
 describe("the shell's state", () => {
   it("shows a shortcut the shell could not register, its reason, and asks it to try again", async () => {
-    mock.setState(macState({ supported: true, shortcut_registered: false, shortcut_message: "Another app uses Cmd+Shift+9.", permissions: { screen_recording: true, accessibility: true }, needs_setup: null }));
+    mock.setState(macState({ supported: true, shortcut_registered: false, shortcut_message: "Another app uses Option+Space.", permissions: { screen_recording: true, accessibility: true }, needs_setup: null }));
     useUi.getState().setPrefs({ snapshotEnabled: true });
     const user = userEvent.setup();
     view();
-    expect(await screen.findByText("Another app uses Cmd+Shift+9.")).toBeVisible();
+    expect(await screen.findByText("Another app uses Option+Space.")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(mock.calls).toContainEqual({ command: "snapshot_setup", args: { action: "retry_shortcut" } }));
   });
@@ -193,7 +193,6 @@ describe("the exclusion list", () => {
     mock.setState(macState({ supported: true }));
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("switch", { name: "Snap Shot" }));
     await user.click(await screen.findByRole("button", { name: "Edit list…" }));
     const dialog = await screen.findByRole("dialog", { name: "Apps to skip" });
     for (const name of ["Orbyn (its own windows)", "1Password", "Keychain Access", "Passwords"]) {

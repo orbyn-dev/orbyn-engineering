@@ -115,7 +115,7 @@ export function SnapshotSetupDialog() {
           <Row
             title="Test capture"
             description={worked
-              ? "Capture worked. Review the image before attaching it."
+              ? "Capture worked. Captures attach directly to your draft."
               : testBlocked
                 ? "Available once Screen Recording is allowed."
                 : "Captures the window behind Orbyn as a draft."}
@@ -138,7 +138,7 @@ export function SnapshotSetupDialog() {
           <Row title="Accessibility text" description="Unavailable on Windows — image only." />
           <Row
             title="Test capture"
-            description={worked ? "Capture worked. Review the image before attaching it." : "Captures the window behind Orbyn as a draft."}
+            description={worked ? "Capture worked. Captures attach directly to your draft." : "Captures the window behind Orbyn as a draft."}
           >
             {worked ? <SnapshotWorks /> : null}
             <NativeButton size="sm" onClick={() => void test()}>{worked ? "Test again" : "Test capture"}</NativeButton>

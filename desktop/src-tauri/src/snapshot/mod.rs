@@ -55,7 +55,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use flow::{Events, Flow, Gate};
 use pending::Pending;
@@ -239,9 +239,29 @@ impl SnapShot {
             Err(_) => return Err("unavailable"),
         }
         self.apply_shortcut(app);
+        if let Some(ql) = app.try_state::<crate::quick_launcher::QuickLauncher>() {
+            ql.retry_if_unregistered(app);
+        }
         let state = self.state();
         let _ = app.emit_to("main", "snapshot://state_changed", json!({}));
         Ok(state)
+    }
+
+    /// Re-attempts global shortcut registration once after another owner releases a chord.
+    pub fn retry_if_unregistered(&self, app: &AppHandle) {
+        if !self.enabled() {
+            return;
+        }
+        let needs_retry = self
+            .registration
+            .lock()
+            .map(|registration| !registration.registered && registration.message.is_some())
+            .unwrap_or(false);
+        if !needs_retry {
+            return;
+        }
+        self.apply_shortcut(app);
+        let _ = app.emit_to("main", "snapshot://state_changed", json!({}));
     }
 
     pub fn apply_shortcut(&self, app: &AppHandle) {

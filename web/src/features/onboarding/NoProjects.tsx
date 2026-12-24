@@ -7,7 +7,6 @@ import { Logo } from "../../product/ui/Logo";
 import { ErrorState } from "../../product/ui/states";
 import { NativeButton } from "../../ui/native";
 import { SkillsNotice } from "./SkillsNotice";
-import { PointAndChatTip } from "./pointAndChat/PointAndChatTip";
 import { recentProjects } from "./welcomeModel";
 import "./onboarding.css";
 import "./styles/start.css";
@@ -49,7 +48,6 @@ export function NoProjects() {
         <NativeButton size="sm" variant="ghost" onClick={() => reopenWelcome(WELCOME_STEPS[2].at)}>Import history</NativeButton>
       </div>
       <SkillsNotice />
-      <PointAndChatTip />
     </div>
   );
 }

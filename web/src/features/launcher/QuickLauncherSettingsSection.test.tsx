@@ -107,14 +107,15 @@ it("shows conflict diagnostics from state.shortcut_message when a requested shor
   expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
 });
 
-it("shows Alt+Space on Windows and lets the user record a new shortcut", async () => {
+it("shows Ctrl+Shift+K on Windows and lets the user record a new shortcut", async () => {
   const { transport, calls } = mockTransport({ platform: "windows", shortcut_registered: true });
   installLauncherTransport(transport);
   await useQuickLauncher.getState().start();
 
   render(<QuickLauncherSettingsSection />);
-  expect(await screen.findByText("Alt")).toBeVisible();
-  expect(screen.getByText("Space")).toBeVisible();
+  expect(await screen.findByText("Ctrl")).toBeVisible();
+  expect(screen.getByText("Shift")).toBeVisible();
+  expect(screen.getByText("K")).toBeVisible();
 
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Change" }));

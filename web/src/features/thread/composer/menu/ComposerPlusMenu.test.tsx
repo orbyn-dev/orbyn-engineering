@@ -88,8 +88,9 @@ describe("composer + menu", () => {
     render(<><Composer thread={makeThread()} engine={makeEngine()} showContext /><p>Outside the composer</p></>);
     const plus = screen.getByRole("button", { name: "Composer actions" });
     await user.click(plus);
+    expect(screen.queryByRole("menuitem", { name: /^Point and Chat/ })).toBeNull();
     await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("menuitem", { name: /^Point and Chat/ })).toHaveFocus();
+    expect(screen.getByRole("menuitem", { name: "Create a routine" })).toHaveFocus();
     await user.keyboard("{ArrowUp}");
     expect(screen.getByRole("menuitem", { name: "Attach files" })).toHaveFocus();
     await user.keyboard("{Escape}");

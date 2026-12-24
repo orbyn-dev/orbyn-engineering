@@ -89,8 +89,8 @@ export function createSnapshotMock(options: SnapshotMockOptions = {}): SnapShotM
   const discarded = new Set<string>();
   const taken = new Set<string>();
   const settings: SnapShotSettings = {
-    snapshot_enabled: false,
-    snapshot_shortcut: { kind: "chord", key: "9", mod: true, shift: true, alt: false, ctrl: false },
+    snapshot_enabled: true,
+    snapshot_shortcut: { kind: "chord", key: " ", mod: false, shift: false, alt: true, ctrl: false },
     snapshot_include_accessibility: false,
     snapshot_play_sound: true,
     snapshot_sound: "soft-pop",
@@ -99,7 +99,7 @@ export function createSnapshotMock(options: SnapshotMockOptions = {}): SnapShotM
     snapshot_excluded_apps: [],
   };
   let state = baseState(options.state);
-  if (options.shortcutConflict) state = { ...state, shortcut_registered: false, shortcut_message: "Another app uses Cmd+Shift+9." };
+  if (options.shortcutConflict) state = { ...state, shortcut_registered: false, shortcut_message: "Another app uses Option+Space." };
   let take = takeBase(options.take);
   // Merge the text into the complete default source: takeBase replaces the whole source with a patch's.
   if (options.accessibleText !== undefined) take = { ...take, source: { ...take.source, accessible_text: options.accessibleText } };
@@ -183,7 +183,7 @@ export function createSnapshotMock(options: SnapshotMockOptions = {}): SnapShotM
       } else if (frame === "snapshot-setup-asked") {
         state = baseState({ enabled: true, permissions: { screen_recording: false, accessibility: false }, needs_setup: "screen_recording" });
       } else if (frame === "snapshot-settings-conflict") {
-        state = baseState({ enabled: true, ...GRANTED, shortcut_registered: false, shortcut_message: "Another app uses Cmd+Shift+9." });
+        state = baseState({ enabled: true, ...GRANTED, shortcut_registered: false, shortcut_message: "Another app uses Option+Space." });
       } else {
         state = baseState({ enabled: true, ...GRANTED });
       }

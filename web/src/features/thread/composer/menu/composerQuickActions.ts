@@ -1,7 +1,5 @@
-import { quickLauncherShortcutLabel } from "../../../../product/shell/shortcutLabels";
 import { navigate } from "../../../../product/state/route";
 import { useUi } from "../../../../product/state/ui";
-import { useQuickLauncher } from "../../../launcher";
 import { useSnapshot } from "../../../snapshot";
 
 /** Guided conversational prompt pre-filled when selecting "Create a routine" from the composer + menu. */
@@ -15,27 +13,25 @@ export function appendRoutinePrompt(currentDraft: string): string {
     : ROUTINE_PROMPT_TEMPLATE;
 }
 
-/** Platform-appropriate shortcut badge shown beside "Point and Chat". */
-export function pointAndChatShortcut(): string {
-  return quickLauncherShortcutLabel(useUi.getState().quickLauncherShortcut);
-}
-
 /**
- * Triggers the Point and Chat quick-launcher / snap overlay action when running in the desktop
- * shell, falling back to Snap Shot capture or the in-app Quick Jump palette in pure web mode.
+ * Triggers the real interactive Point and Chat capture overlay (`snapshot_capture`) on desktop.
+ * Routes to Snap Shot settings when disabled or running in browser-only mode.
  */
 export function triggerPointAndChat(): void {
-  const launcherClient = useQuickLauncher.getState().client;
-  if (launcherClient) {
-    void launcherClient.openLauncher();
-    return;
-  }
   const snapshot = useSnapshot.getState();
-  if (snapshot.status === "ready" && snapshot.state?.enabled) {
-    void snapshot.captureFromPerson();
+  if (snapshot.status === "ready" && snapshot.state?.supported) {
+    if (snapshot.state.enabled && useUi.getState().snapshotEnabled) {
+      void snapshot.captureFromPerson();
+      return;
+    }
+    navigate({ name: "plugins", plugin: "snap_shot" });
     return;
   }
-  useUi.getState().setPalette("root");
+  useUi.getState().pushToast(
+    "Point and Chat requires the Orbyn desktop app.",
+    "done",
+    { label: "Open Snap Shot", run: () => navigate({ name: "plugins", plugin: "snap_shot" }) },
+  );
 }
 
 /** Opens the Skills & workflows library route. */

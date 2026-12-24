@@ -148,7 +148,7 @@ it("menubar-popover: draws Needs you, Running, today's Finished (capped at 3), p
   await waitFor(() => expect(within(dialog).getByText("Pro · 38% of weekly limit")).toBeVisible());
 
   const quickJump = within(dialog).getByRole("button", { name: /Search chats/ });
-  expect(quickJump).toHaveTextContent("⌥ Space");
+  expect(quickJump).toHaveTextContent("⌘⇧K");
   await user.click(quickJump);
   expect(onOpenQuickLauncher).toHaveBeenCalledTimes(1);
 
@@ -187,7 +187,7 @@ it("menubar-popover-empty: shows muted empty line, Free / local engines when loc
   await waitFor(() => expect(within(dialog).getByText("Free / local engines")).toBeVisible());
   expect(within(dialog).getByText("Ctrl+O")).toBeVisible();
   expect(within(dialog).getByText("Ctrl+N")).toBeVisible();
-  expect(within(dialog).getByText("Alt+Space")).toBeVisible();
+  expect(within(dialog).getByText("Ctrl+Shift+K")).toBeVisible();
   expect(within(dialog).getByText("Ctrl+,")).toBeVisible();
   expect(within(dialog).getByText("Ctrl+Q")).toBeVisible();
 });

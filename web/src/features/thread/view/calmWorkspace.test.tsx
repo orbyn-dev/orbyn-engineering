@@ -9,6 +9,10 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import { createSnapshotMock } from "../../../../mock/snapshot";
+import { installSnapshotTransport } from "../../snapshot/shell";
+import { resetSnapshotRuntimeForTests, useSnapshot } from "../../snapshot/runtime";
+import { macState } from "../../snapshot/snapshotFixture.test-support";
 import { RootPicker } from "../../ide/RootPicker";
 import { useQuickLauncher } from "../../launcher";
 import { NoProjects } from "../../onboarding/NoProjects";
@@ -141,6 +145,8 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
 
   afterEach(() => {
     clearBotTranscriptCacheForTest();
+    resetSnapshotRuntimeForTests();
+    installSnapshotTransport(null);
     useQuickLauncher.setState({ client: null });
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -366,10 +372,16 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
     expect(screen.getByRole("button", { name: /Ask before overwriting/ })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("streamlines composer + menu with Point and Chat and Create a routine prompt pre-fill", async () => {
+  it("streamlines composer + menu with Point and Chat (real overlay capture) and Create a routine prompt pre-fill", async () => {
     vi.spyOn(api, "queue").mockResolvedValue([]);
     vi.spyOn(api, "models").mockResolvedValue(SAMPLE_CATALOG);
     vi.spyOn(api, "thread").mockResolvedValue(SAMPLE_THREAD);
+    const snapMock = createSnapshotMock({
+      manual: true,
+      state: macState({ supported: true, enabled: true, shortcut_registered: true, permissions: { screen_recording: true, accessibility: true }, needs_setup: null }),
+    });
+    installSnapshotTransport(snapMock);
+    await useSnapshot.getState().start();
     const openLauncher = vi.fn(async () => undefined);
     useQuickLauncher.setState({
       client: {
@@ -389,12 +401,15 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
     const plus = screen.getByRole("button", { name: "Composer actions" });
     await user.click(plus);
     expect(screen.getByRole("menuitem", { name: "Attach files" })).toBeVisible();
-    expect(screen.getByRole("menuitem", { name: /^Point and Chat/ })).toBeVisible();
+    const pointAndChatItem = screen.getByRole("menuitem", { name: /^Point and Chat/ });
+    expect(pointAndChatItem).toBeVisible();
+    expect(pointAndChatItem).toHaveTextContent("⌥ Space");
     expect(screen.getByRole("menuitem", { name: "Create a routine" })).toBeVisible();
     expect(screen.getByRole("menuitem", { name: "Skills & workflows" })).toBeVisible();
 
-    await user.click(screen.getByRole("menuitem", { name: /^Point and Chat/ }));
-    expect(openLauncher).toHaveBeenCalledTimes(1);
+    await user.click(pointAndChatItem);
+    await waitFor(() => expect(snapMock.calls.some((call) => call.command === "snapshot_capture")).toBe(true));
+    expect(openLauncher).not.toHaveBeenCalled();
 
     await user.click(plus);
     await user.click(screen.getByRole("menuitem", { name: "Create a routine" }));
@@ -442,6 +457,7 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
 
     const noProj = render(<NoProjects />);
     expect(noProj.container.querySelector('[data-launchpad="warm"]')).not.toBeNull();
+    expect(screen.queryByRole("region", { name: "Point and Chat tip" })).toBeNull();
     expect(screen.getByRole("navigation", { name: "Recent projects" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Open folder" })).toBeVisible();
   });

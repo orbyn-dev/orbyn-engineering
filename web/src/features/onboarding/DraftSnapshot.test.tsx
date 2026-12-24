@@ -56,9 +56,10 @@ describe("the new-thread composer", () => {
     await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
     await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
-    await user.click(await screen.findByRole("button", { name: "Attach to draft" }));
     expect(await screen.findByText("Snap Shot · Safari")).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "Review capture" })).toBeNull();
     expect(screen.getByText(/Not sent yet/)).toBeVisible();
+    expect(screen.getByRole("textbox")).toHaveFocus();
     expect(uploads()).toHaveLength(0);
     expect(runs()).toHaveLength(0);
 
@@ -86,7 +87,6 @@ describe("the new-thread composer", () => {
     view();
     await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
-    await user.click(await screen.findByRole("button", { name: "Attach to draft" }));
     await screen.findByText("Snap Shot · Safari");
     await user.click(screen.getByRole("button", { name: "Remove Snap Shot · Safari" }));
     await waitFor(() => expect(mock.calls).toContainEqual({ command: "snapshot_discard", args: { id: "snap-1" } }));

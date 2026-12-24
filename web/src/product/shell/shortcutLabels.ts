@@ -6,8 +6,8 @@ import { FALLBACK_RULES, resolveActiveCommandChord } from "./shortcuts";
 
 export { DEFAULT_VOICE_HOTKEY, DOUBLE_ESC_WINDOW_MS };
 
-const DEFAULT_QUICK_LAUNCHER_CHORD = "alt+space";
-const DEFAULT_SNAPSHOT_CHORD = "mod+shift+9";
+const DEFAULT_QUICK_LAUNCHER_CHORD = "mod+shift+k";
+const DEFAULT_SNAPSHOT_CHORD = "alt+space";
 
 const KEY_LABELS: Record<string, string> = {
   space: "Space",
@@ -134,7 +134,7 @@ function formatChordPrefOrDefault(
   return formatShortcutChord(chord || fallbackChord, isMac);
 }
 
-/** Formats the configured Quick Launcher shortcut (`⌥ Space` on macOS, `Alt+Space` elsewhere by default). */
+/** Formats the configured Quick Launcher shortcut (`⌘⇧K` on macOS, `Ctrl+Shift+K` elsewhere by default). */
 export function quickLauncherShortcutLabel(
   shortcut?: SnapShotShortcutPref | string | null,
   isMac: boolean = isMacClient(),
@@ -142,7 +142,7 @@ export function quickLauncherShortcutLabel(
   return formatChordPrefOrDefault(shortcut, DEFAULT_QUICK_LAUNCHER_CHORD, isMac);
 }
 
-/** Formats the configured Snap Shot shortcut (`⌘⇧9` on macOS, `Ctrl+Shift+9` elsewhere by default). */
+/** Formats the configured Snap Shot / Point & Chat shortcut (`⌥ Space` on macOS, `Alt+Space` elsewhere by default). */
 export function snapshotShortcutLabel(
   shortcut?: SnapShotShortcutPref | string | null,
   isMac: boolean = isMacClient(),

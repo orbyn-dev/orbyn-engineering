@@ -111,11 +111,13 @@ export interface SnapShotTarget {
   receive(draft: SnapShotDraft): Promise<void>;
   /** Shows or clears the capturing chip. */
   phase(phase: "capturing" | null): void;
+  /** Focuses the composer input after a capture attaches directly to the draft. */
+  focus?(): void;
 }
 
 export const DEFAULT_SNAPSHOT_SETTINGS: SnapShotSettings = {
-  snapshot_enabled: false,
-  snapshot_shortcut: { kind: "chord", key: "9", mod: true, shift: true, alt: false, ctrl: false },
+  snapshot_enabled: true,
+  snapshot_shortcut: { kind: "chord", key: " ", mod: false, shift: false, alt: true, ctrl: false },
   snapshot_include_accessibility: false,
   snapshot_play_sound: true,
   snapshot_sound: "soft-pop",
@@ -252,6 +254,11 @@ export function fileOfTake(take: SnapShotTake): File {
 
 export interface ShortcutKey { label: string; aria: string }
 
+const displayShortcutKey = (key: string): string => {
+  if (key === " " || key.toLowerCase() === "space") return "Space";
+  return key.length === 1 ? key.toUpperCase() : key;
+};
+
 /** The keys as the person's keyboard names them: Cmd on macOS, Ctrl on Windows. */
 export function shortcutKeys(shortcut: SnapShotShortcut, platform: SnapShotPlatform): ShortcutKey[] {
   const keys: ShortcutKey[] = [];
@@ -259,17 +266,24 @@ export function shortcutKeys(shortcut: SnapShotShortcut, platform: SnapShotPlatf
   if (shortcut.ctrl && !(platform === "windows" && shortcut.mod)) keys.push(platform === "macos" ? { label: "⌃", aria: "Control" } : { label: "Ctrl", aria: "Control" });
   if (shortcut.alt) keys.push(platform === "macos" ? { label: "⌥", aria: "Option" } : { label: "Alt", aria: "Alt" });
   if (shortcut.shift) keys.push(platform === "macos" ? { label: "⇧", aria: "Shift" } : { label: "Shift", aria: "Shift" });
-  keys.push({ label: shortcut.key.length === 1 ? shortcut.key.toUpperCase() : shortcut.key, aria: shortcut.key });
+  const key = displayShortcutKey(shortcut.key);
+  keys.push({ label: key, aria: key });
   return keys;
 }
 
 /** The chord in one line, for a toast, a tooltip or a message. */
-export const shortcutText = (shortcut: SnapShotShortcut, platform: SnapShotPlatform): string =>
-  shortcutKeys(shortcut, platform).map((key) => key.label).join(platform === "macos" ? "" : "+");
+export function shortcutText(shortcut: SnapShotShortcut, platform: SnapShotPlatform): string {
+  const caps = shortcutKeys(shortcut, platform);
+  if (platform !== "macos") return caps.map((key) => key.label).join("+");
+  const last = caps.at(-1)?.label ?? "";
+  const mods = caps.slice(0, -1).map((key) => key.label).join("");
+  if (!mods) return last;
+  return last === "Space" ? `${mods} ${last}` : `${mods}${last}`;
+}
 
-/** The chord the button's hint names, with a space between plain-letter modifiers on Windows. */
+/** The chord the button's hint names. */
 export const shortcutHint = (shortcut: SnapShotShortcut, platform: SnapShotPlatform): string =>
-  platform === "macos" ? shortcutText(shortcut, platform) : shortcutKeys(shortcut, platform).map((key) => key.label).join("+");
+  shortcutText(shortcut, platform);
 
 export interface FailureCopy { title: string; body: string; action: "allow_screen_recording" | "setup" | null }
 

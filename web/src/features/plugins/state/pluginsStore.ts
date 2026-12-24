@@ -27,6 +27,7 @@ import {
 } from "./permissionsBridge";
 import {
   COMPUTER_USE_ID,
+  SNAP_SHOT_ID,
   STREAMING_VOICE_ID,
   applyComputerOptimistic,
   applyVoiceOptimistic,
@@ -35,6 +36,7 @@ import {
   sortGrants,
   updatePluginList,
 } from "./pluginsStoreHelpers";
+import { createSnapshotPrefSync } from "./snapshotPrefSync";
 
 export const PLUGINS_UPDATED_EVENT = "orbyn:plugins-updated";
 
@@ -169,9 +171,11 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
             }
             const merged = reconcileOverview(fetched, current.voiceConfig, current.computerConfig);
             set({ overview: merged, voiceConfig: merged.voice, computerConfig: merged.computer_use, loading: false });
+            snapshotPrefSync.onOverviewLoaded(merged);
             return merged;
           }
           set({ overview: fetched, voiceConfig: fetched.voice, computerConfig: fetched.computer_use, error: null, loading: false });
+          snapshotPrefSync.onOverviewLoaded(fetched);
           return fetched;
         },
         (failure: unknown) => {
@@ -205,6 +209,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
       const nextEnabled = nextComputer?.enabled ?? nextVoice?.enabled ?? enabled;
       return { savingIds, error: null, ...applyScopedUpdate(state, id, { enabled: nextEnabled }, nextComputer, nextVoice) };
     });
+    if (id === SNAP_SHOT_ID) snapshotPrefSync.onToggleStarted(enabled);
 
     try {
       const updated = await api.togglePlugin(id, config !== undefined ? { enabled, config } : { enabled });
@@ -217,12 +222,14 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
         const nextVoice = id === STREAMING_VOICE_ID ? applyVoiceOptimistic(state.overview.voice, updated.enabled, config) : null;
         return { savingIds, ...applyScopedUpdate(state, id, updated, nextComputer, nextVoice) };
       });
-      if (id === COMPUTER_USE_ID || id === STREAMING_VOICE_ID) {
+      if (id === SNAP_SHOT_ID) snapshotPrefSync.onToggleSettled(get().overview, updated.enabled);
+      if (id === COMPUTER_USE_ID || id === STREAMING_VOICE_ID || id === SNAP_SHOT_ID) {
         notifyPluginsUpdated();
       }
       return updated;
     } catch (failure: unknown) {
       if (rSeq !== resetSeq || toggleSeq !== toggleSeqById.get(id)) return null;
+      const rollbackEnabled = prevDescriptor?.enabled ?? !enabled;
       set((state) => {
         const savingIds = clearSaving(state.savingIds, id);
         if (!state.overview || !prevOverview) return { savingIds, error: toFailure(failure) };
@@ -239,6 +246,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
           ),
         };
       });
+      if (id === SNAP_SHOT_ID) snapshotPrefSync.onToggleSettled(get().overview, rollbackEnabled);
       return null;
     }
   },
@@ -534,6 +542,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     permissionsSeq += 1;
     toggleSeqById.clear();
     overviewInflight = null;
+    snapshotPrefSync.reset();
     clearPollSubscription();
     resetPermissionsBridge();
     syncHelperSafety(null);
@@ -554,6 +563,8 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     });
   },
 }));
+
+const snapshotPrefSync = createSnapshotPrefSync(() => usePluginsStore.getState());
 
 /** Resets all plugins store state and inflight requests (intended for tests). */
 export function resetPluginsStore(): void {

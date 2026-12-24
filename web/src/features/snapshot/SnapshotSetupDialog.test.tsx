@@ -24,6 +24,7 @@ const view = () => render(<><SnapshotRuntime /><SnapshotSettingsSection /></>);
 
 beforeEach(() => {
   useUi.setState(useUi.getInitialState(), true);
+  useUi.getState().setPrefs({ snapshotEnabled: false });
   mock = createSnapshotMock({ manual: true });
   installSnapshotTransport(mock);
 });

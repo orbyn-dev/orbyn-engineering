@@ -10,6 +10,7 @@ import type {
 } from "../../../api/types";
 
 export const COMPUTER_USE_ID = "computer_use";
+export const SNAP_SHOT_ID = "snap_shot";
 export const STREAMING_VOICE_ID = "streaming_voice";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
