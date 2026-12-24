@@ -1,6 +1,5 @@
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::Stdio;
 
 use orbyn_contracts::{
     FileContent, FileEntry, FileMetadata, OpenInEditor, ResolveThreadPath, ResolvedThreadPath,
@@ -8,7 +7,7 @@ use orbyn_contracts::{
 };
 use serde_json::json;
 
-use super::editors::{EDITORS, FILE_MANAGER, launch_args, program_of, reveal_command};
+use super::editors::{resolve_editor_launch, spawn_external};
 use super::scope_guard::{
     describe, inside, names_git, navigation_file, open_inside, repeated_workspace_path,
     revision_of, scope_of, task_folder_repository,
@@ -17,7 +16,6 @@ use super::{MAX_FULL_READ_BYTES, MAX_HITS, MAX_READ_BYTES};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::WriteScope;
-use crate::host::process::resolve;
 use crate::source_control::git::{git, git_raw};
 use crate::store::AuditRecord;
 use crate::util::new_id;
@@ -245,13 +243,18 @@ impl Core {
                 format!("{}/{name}", path.trim_end_matches('/'))
             };
             // A symlink is listed as itself and never followed.
-            let meta = entry.metadata()?;
+            let kind = entry.file_type()?;
+            let size = if kind.is_file() {
+                entry.metadata().ok().map_or(0, |meta| meta.len())
+            } else {
+                0
+            };
             names.push(relative.clone());
             entries.push(FileEntry {
                 name,
                 path: relative,
-                is_dir: meta.is_dir(),
-                size: meta.len(),
+                is_dir: kind.is_dir(),
+                size,
                 ignored: false,
             });
         }
@@ -346,8 +349,10 @@ impl Core {
         }
         let revision = revision_of(&bytes);
         let size = bytes.len() as u64;
-        let text = String::from_utf8(bytes);
-        let binary = text.is_err();
+        let text = (!bytes.contains(&0))
+            .then(|| String::from_utf8(bytes).ok())
+            .flatten();
+        let binary = text.is_none();
         Ok(FileContent {
             path: path.to_owned(),
             content: text.unwrap_or_default(),
@@ -388,10 +393,40 @@ impl Core {
         request: &WriteFile,
         actor: &str,
     ) -> Result<FileContent> {
+        let size = request.content.len() as u64;
+        if size > MAX_FULL_READ_BYTES {
+            return Err(CoreError::FileTooLarge {
+                size,
+                limit: MAX_FULL_READ_BYTES,
+            });
+        }
+        if request.content.contains('\0') {
+            return Err(CoreError::Invalid("Choose a text file to save.".into()));
+        }
         let (thread, scope) = self.file_scope(thread_id)?;
         let full = inside(&scope, &request.path)?;
-        let current = match std::fs::read(&full) {
-            Ok(bytes) => Some(revision_of(&bytes)),
+        let current = match std::fs::File::open(&full) {
+            Ok(file) => {
+                let meta = file.metadata()?;
+                if !meta.is_file() {
+                    return Err(CoreError::Invalid("That path is not a file.".into()));
+                }
+                if meta.len() > MAX_FULL_READ_BYTES {
+                    return Err(CoreError::FileTooLarge {
+                        size: meta.len(),
+                        limit: MAX_FULL_READ_BYTES,
+                    });
+                }
+                let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+                file.take(MAX_FULL_READ_BYTES + 1).read_to_end(&mut bytes)?;
+                if bytes.len() as u64 > MAX_FULL_READ_BYTES {
+                    return Err(CoreError::FileTooLarge {
+                        size: bytes.len() as u64,
+                        limit: MAX_FULL_READ_BYTES,
+                    });
+                }
+                Some(revision_of(&bytes))
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.into()),
         };
@@ -488,21 +523,8 @@ impl Core {
                 "Lines and columns start at 1, and a column needs a line.".into(),
             ));
         }
-        let (command, args) = if request.editor == FILE_MANAGER {
-            let (program, args) = reveal_command(&full);
-            let command = resolve(program)
-                .ok_or_else(|| CoreError::Invalid("No file manager was found.".into()))?;
-            (command, args)
-        } else {
-            let editor = EDITORS
-                .iter()
-                .find(|editor| editor.id == request.editor)
-                .ok_or_else(|| CoreError::Invalid("Choose a known editor.".into()))?;
-            let command = program_of(editor)
-                .ok_or_else(|| CoreError::Invalid("That editor is not installed.".into()))?;
-            let args = launch_args(editor, &full, request.line, request.column);
-            (command, args)
-        };
+        let (command, args) =
+            resolve_editor_launch(&request.editor, &full, request.line, request.column)?;
         self.store.append_audit(&AuditRecord {
             actor: actor.to_owned(),
             action: "file.open".into(),
@@ -513,17 +535,7 @@ impl Core {
             run_id: None,
             detail: json!({ "editor": request.editor, "line": request.line }),
         })?;
-        let mut editor = tokio::process::Command::new(&command.program);
-        editor
-            .args(&command.prefix)
-            .args(&args)
-            .current_dir(&scope.checkout)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        crate::host::child_env::for_tool(editor.as_std_mut());
-        editor.spawn()?;
-        Ok(())
+        spawn_external(&command, &args, &scope.checkout).await
     }
 }
 

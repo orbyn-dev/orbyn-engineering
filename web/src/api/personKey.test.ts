@@ -494,6 +494,28 @@ describe("Inspect artifact and private security review routes", () => {
   });
 });
 
+describe("IDE writes and checkout open-outside routes", () => {
+  it("send the key on mutating IDE routes and checkout open-outside, and never on GET status", () => {
+    for (const [method, path] of [
+      ["POST", "/api/ide/mode"],
+      ["POST", "/api/ide/open"],
+      ["POST", "/api/ide/handoff"],
+      ["POST", "/api/projects/p1/worktrees/w1/files/open-outside"],
+    ] as const) {
+      expect(sendsPersonKey(method, path), `${method} ${path}`).toBe(true);
+    }
+    for (const [method, path] of [
+      ["GET", "/api/ide/status"],
+      ["GET", "/api/ide/mode"],
+      ["GET", "/api/ide/open"],
+      ["GET", "/api/ide/handoff"],
+      ["GET", "/api/projects/p1/worktrees/w1/files/open-outside"],
+    ] as const) {
+      expect(sendsPersonKey(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+});
+
 describe("which pages may send the key", () => {
   it("is true in the desktop app, whose shell has the bridge to ask", () => {
     shell(vi.fn(async () => "shell-key"));

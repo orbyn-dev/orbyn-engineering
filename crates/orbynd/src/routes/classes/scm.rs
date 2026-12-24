@@ -133,6 +133,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/projects/{id}/worktrees/{worktree}/files/open-outside",
+        "opens or reveals a checkout file in an external editor or the system file manager",
+    ),
+    (
+        "POST",
         "/api/projects/{id}/worktrees/{worktree}/stage",
         "changes the selected Git index",
     ),

@@ -187,6 +187,98 @@ pub(super) fn move_entry(_: &Location, _: &Location) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
+/// Whether `a` and `b` refer to the exact same existing filesystem entry.
+pub(super) fn same_entry(a: &std::path::Path, b: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) {
+            (Ok(ma), Ok(mb)) => (ma.dev(), ma.ino()) == (mb.dev(), mb.ino()),
+            _ => false,
+        }
+    }
+    #[cfg(windows)]
+    {
+        if std::fs::symlink_metadata(a).is_err() || std::fs::symlink_metadata(b).is_err() {
+            return false;
+        }
+        match (crate::util::canonicalize(a), crate::util::canonicalize(b)) {
+            (Ok(ca), Ok(cb)) => ca == cb,
+            _ => false,
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (a, b);
+        false
+    }
+}
+
+/// Detects a same-parent rename where the leaf differs only in letter case and both
+/// spellings point to the same existing filesystem entry (e.g. `Foo.ts` -> `foo.ts`
+/// on case-insensitive APFS or NTFS).
+pub(super) fn is_case_only_rename(source: &Location, dest: &Location) -> bool {
+    let (Some(parent), Some(dest_parent)) = (source.path.parent(), dest.path.parent()) else {
+        return false;
+    };
+    if parent != dest_parent && !same_entry(parent, dest_parent) {
+        return false;
+    }
+    let (Some(src_name), Some(dest_name)) = (source.path.file_name(), dest.path.file_name()) else {
+        return false;
+    };
+    if src_name == dest_name
+        || src_name.to_string_lossy().to_lowercase() != dest_name.to_string_lossy().to_lowercase()
+    {
+        return false;
+    }
+    if !same_entry(&source.path, &dest.path) {
+        return false;
+    }
+    // On case-sensitive filesystems, two distinct hardlinks share `(dev, ino)` while both exact
+    // directory entries exist in `parent`. Refuse via normal exclusive rename instead of moving
+    // `source` away first.
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return false;
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        if entry.file_name() == dest_name {
+            return false;
+        }
+    }
+    true
+}
+
+/// Two-step exclusive rename via a unique sibling temporary name, rolling back if step 2 fails.
+pub(super) fn move_via_temp(from: &Location, temp: &Location, to: &Location) -> io::Result<()> {
+    move_entry(from, temp)?;
+    if let Err(error) = move_entry(temp, to) {
+        if let Err(rollback) = move_entry(temp, from) {
+            let temp_name = temp
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy())
+                .unwrap_or_default();
+            tracing::warn!(
+                from = %from.path.display(),
+                to = %to.path.display(),
+                temp = %temp.path.display(),
+                %error,
+                %rollback,
+                "case-only rename failed and rollback could not restore original path"
+            );
+            return Err(io::Error::other(format!(
+                "{error}; rollback failed ({rollback}); entry remains at '{temp_name}'"
+            )));
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
 #[cfg(all(unix, test))]
 #[test]
 fn save_handle_is_private_before_its_first_write() {
@@ -201,4 +293,68 @@ fn save_handle_is_private_before_its_first_write() {
     let metadata = handle.metadata().unwrap();
     assert_eq!(metadata.len(), 0);
     assert_eq!(metadata.permissions().mode() & 0o077, 0);
+}
+
+#[test]
+fn move_via_temp_rolls_back_when_second_step_fails() {
+    let dir = crate::testing::TempDir::new();
+    let root = crate::util::canonicalize(dir.path()).unwrap();
+    let guard = super::Guard::new(&root, &root.join("data"), None).unwrap();
+    let src_path = root.join("src.txt");
+    let dst_path = root.join("occupied.txt");
+    let tmp_path = root.join(".orbyn-rename-test");
+    std::fs::write(&src_path, "source-data").unwrap();
+    std::fs::write(&dst_path, "existing-data").unwrap();
+
+    let loc = |path: std::path::PathBuf| Location {
+        path,
+        parents: vec![(root.clone(), guard.write_dir(&root).unwrap())],
+    };
+    let err = move_via_temp(
+        &loc(src_path.clone()),
+        &loc(tmp_path.clone()),
+        &loc(dst_path.clone()),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read_to_string(&src_path).unwrap(), "source-data");
+    assert_eq!(std::fs::read_to_string(&dst_path).unwrap(), "existing-data");
+    assert!(!tmp_path.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn distinct_hardlinks_differing_only_in_case_are_not_treated_as_case_only_rename() {
+    let dir = crate::testing::TempDir::new();
+    let root = crate::util::canonicalize(dir.path()).unwrap();
+    let upper = root.join("Foo.ts");
+    let lower = root.join("foo.ts");
+    std::fs::write(&upper, "shared\n").unwrap();
+    if std::fs::hard_link(&upper, &lower).is_err() {
+        // Case-insensitive volume (e.g. default APFS): distinct case-variant hardlinks cannot
+        // coexist in the same directory; verify a single entry IS detected as case-only.
+        let guard = super::Guard::new(&root, &root.join("data"), None).unwrap();
+        let src = Location::new(&guard, "Foo.ts").unwrap();
+        let dst = Location::new(&guard, "foo.ts").unwrap();
+        assert!(is_case_only_rename(&src, &dst));
+        return;
+    }
+    let guard = super::Guard::new(&root, &root.join("data"), None).unwrap();
+    let src = Location::new(&guard, "Foo.ts").unwrap();
+    let dst = Location::new(&guard, "foo.ts").unwrap();
+    assert!(
+        !is_case_only_rename(&src, &dst),
+        "distinct hardlinks must fail atomically instead of taking the temp-move path"
+    );
+    let err = super::apply(
+        &guard,
+        &orbyn_contracts::ExplorerFileAction::Move {
+            path: "Foo.ts".into(),
+            destination: "foo.ts".into(),
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(err, crate::error::CoreError::Invalid(_)));
+    assert_eq!(std::fs::read_to_string(&upper).unwrap(), "shared\n");
+    assert_eq!(std::fs::read_to_string(&lower).unwrap(), "shared\n");
 }

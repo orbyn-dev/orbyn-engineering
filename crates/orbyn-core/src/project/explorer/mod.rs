@@ -46,8 +46,8 @@ use self::status::Snapshot;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::source_control::git::{WorktreeRecord, worktree_records_hardened};
+use crate::util::sha256_hex;
 use crate::util::swr::{Notify, Swr, key};
-use crate::util::{sha256_hex, strip_verbatim};
 
 /// The worktree list is served as it was for this long before a refresh starts...
 pub const LIST_FRESH: Duration = Duration::from_secs(10);
@@ -247,37 +247,11 @@ impl Target {
 }
 
 mod identity;
-use identity::worktree_id;
+use identity::{plain, well_formed, worktree_id};
 
 /// The explorer worktree id of `path` after canonicalising it the same way `Target::new` does.
 pub(crate) fn worktree_id_of(path: &std::path::Path) -> String {
     worktree_id(&plain(path))
-}
-
-fn well_formed(id: &str) -> bool {
-    id.strip_prefix("wt-")
-        .is_some_and(|hex| hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-}
-
-/// The path as the product stores it. A folder that is gone keeps the same spelling as
-/// before it went: the nearest folder that still exists is resolved (Windows short
-/// names, links, drive-letter case) and the missing rest is appended as written, so
-/// a worktree's id does not change when its folder is deleted.
-fn plain(path: &std::path::Path) -> PathBuf {
-    if let Ok(found) = crate::util::canonicalize(path) {
-        return found;
-    }
-    let mut rest = Vec::new();
-    let mut head = path;
-    while let (Some(parent), Some(name)) = (head.parent(), head.file_name()) {
-        rest.push(name);
-        if let Ok(mut found) = crate::util::canonicalize(parent) {
-            found.extend(rest.iter().rev());
-            return found;
-        }
-        head = parent;
-    }
-    strip_verbatim(&path.to_string_lossy()).into()
 }
 
 impl Core {
@@ -469,7 +443,11 @@ impl Core {
         refresh: bool,
     ) -> Result<ExplorerWorktrees> {
         let project = self.explorer_project(project_id)?;
-        let threads = self.store.list_threads(Some(&project.id), false)?;
+        let all_threads = self.store.list_threads(None, false)?;
+        let threads: Vec<_> = all_threads
+            .iter()
+            .filter(|thread| thread.project_id == project.id)
+            .collect();
         if let Some(asking) = for_thread
             && !threads.iter().any(|thread| thread.id == asking)
         {
@@ -496,19 +474,26 @@ impl Core {
             let owner = checkout::listed_owner(self, &target);
             let here: Vec<_> = threads
                 .iter()
+                .copied()
                 .zip(&homes)
                 .filter(|(thread, home)| {
                     **home == Some(index) || owner.as_deref() == Some(thread.id.as_str())
                 })
                 .map(|(thread, _)| thread)
                 .collect();
-            let reason = target.reason().or_else(|| {
-                here.iter()
-                    .any(|thread| {
-                        thread.active_run.is_some() && for_thread.is_some_and(|id| id != thread.id)
-                    })
-                    .then_some(ExplorerReadOnlyReason::OtherSession)
-            });
+            // Use the same active-session rules (active run or live engine console) that
+            // `refuse_active_sessions` enforces so UI lock state stays aligned with writes.
+            let (blocker, session_reason) = write::worktree_lock(
+                &self.store,
+                &self.terminals,
+                &here,
+                &all_threads,
+                &project.id,
+                std::slice::from_ref(&target.path),
+                owner.as_deref(),
+                for_thread,
+            )?;
+            let reason = target.reason().or(session_reason);
             let dirty = if index < WARM_LIMIT {
                 self.explorer_status(&target, refresh, Duration::ZERO)
                     .await
@@ -517,8 +502,21 @@ impl Core {
             } else {
                 None
             };
+            let checkout_revision = (!target.missing)
+                .then(|| {
+                    checkout::revision(&target.path)
+                        .inspect_err(|error| {
+                            tracing::warn!(
+                                worktree = %target.path.display(),
+                                %error,
+                                "could not compute checkout revision"
+                            );
+                        })
+                        .ok()
+                })
+                .flatten();
             worktrees.push(ExplorerWorktree {
-                checkout_revision: checkout::revision(&target.path).ok(),
+                checkout_revision,
                 name: target
                     .path
                     .file_name()
@@ -536,10 +534,12 @@ impl Core {
                     .map(|thread| ExplorerThread {
                         id: thread.id.clone(),
                         title: thread.title.clone(),
-                        running: thread.active_run.is_some(),
+                        running: write::is_session_active(&self.terminals, thread),
                     })
                     .collect(),
                 dirty,
+                blocking_thread_id: blocker.map(|thread| thread.id.clone()),
+                blocking_thread_title: blocker.map(|thread| thread.title.clone()),
                 id: target.id,
             });
         }
