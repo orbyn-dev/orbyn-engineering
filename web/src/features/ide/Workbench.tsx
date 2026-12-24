@@ -13,7 +13,15 @@ import { FilePicker, type Command } from "./tools/FilePicker";
 import { dirty, nameOf, type CodeSession, type Document, type Point, type Tool } from "./session/codeSession";
 import { useExplorerOpen } from "./tools/useExplorerOpen";
 import { useFileHandoff } from "./tools/useFileHandoff";
-import { TerminalResizer, TERMINAL_MIN_HEIGHT, TERMINAL_DEFAULT_HEIGHT, readStoredTerminalHeight, writeStoredTerminalHeight } from "./terminal/TerminalResizer";
+import {
+  clampTerminalHeight,
+  maxTerminalHeight,
+  readStoredTerminalHeight,
+  TERMINAL_DEFAULT_HEIGHT,
+  TERMINAL_MIN_HEIGHT,
+  TerminalResizer,
+  writeStoredTerminalHeight,
+} from "./terminal/TerminalResizer";
 
 const CodeEditor = lazy(() => import("./CodeEditor").then(module => ({ default: module.CodeEditor })));
 const Terminal = lazy(() => import("./terminal/CodeTerminal").then(module => ({ default: module.CodeTerminal })));
@@ -37,7 +45,21 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   const set = session.store.setState;
   const layout = useLayoutWidth();
   const narrow = layout === "phone" || layout === "small";
-  const [height, resize] = useState(readStoredTerminalHeight);
+  const [height, resize] = useState(() => readStoredTerminalHeight());
+  const [areaHeight, setAreaHeight] = useState(0);
+  const areaRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const measure = () => setAreaHeight(el.clientHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const terminalMax = maxTerminalHeight(areaHeight);
+  const terminalHeight = clampTerminalHeight(height, areaHeight);
   const [focused, setFocused] = useState<string | null>(null);
   const [point, setPoint] = useState(start);
   const [closing, setClosing] = useState<string>();
@@ -125,7 +147,12 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
       const mod = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
       if (event.ctrlKey && key === "`") toggleTerminal();
-      else if (narrow && key === "escape" && blocked) set({ tool: null, terminal: false });
+      else if (narrow && key === "escape" && blocked) {
+        const inLocal = (node: EventTarget | null) =>
+          node instanceof Element && Boolean(node.closest(".term-search, .code-pty-rename-input"));
+        if (inLocal(target) || inLocal(document.activeElement)) return;
+        set({ tool: null, terminal: false });
+      }
       else if (term || !mod) return;
       else if (key === "p") setPicker(event.shiftKey ? "command" : "file");
       else if (key === "b") { if (toolVisible) set({ tool: null }); else pickTool("Explorer"); }
@@ -181,7 +208,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
       </aside>
       {!narrow && <PaneSplitter orientation="vertical" label="Resize side pane" onDelta={delta => set(s => ({ width: Math.max(220, Math.min(320, s.width + delta)) }))} />}
     </>}
-    <div className="code-area" inert={narrow && toolVisible}>
+    <div className="code-area" ref={areaRef} inert={narrow && toolVisible}>
       <div className="code-tabs" inert={blocked}>
         <div className="code-tablist" role="tablist" aria-label="Open files">
           {docs.map((doc, index) => <div className="code-tab" key={doc.file.path} data-current={!diff && current === doc}>
@@ -245,10 +272,12 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
         <Files size={32} strokeWidth={1.3} /><Button small onClick={() => setPicker("file")}>Quick open</Button>
       </div>}
       {terminal && <>
-        {!narrow && <TerminalResizer height={height} min={TERMINAL_MIN_HEIGHT} max={560} onResize={resize}
-          onCommit={writeStoredTerminalHeight} onReset={() => { resize(TERMINAL_DEFAULT_HEIGHT); writeStoredTerminalHeight(TERMINAL_DEFAULT_HEIGHT); }} />}
-        <div className="code-terminal" style={{ height }}><Suspense fallback={<p>Opening terminal…</p>}>
-          <Terminal root={session.root} readOnly={locked} onClose={() => set({ terminal: false })} />
+        {!narrow && <TerminalResizer height={terminalHeight} min={TERMINAL_MIN_HEIGHT} max={terminalMax} containerHeight={areaHeight} onResize={resize}
+          onCommit={next => writeStoredTerminalHeight(next, areaHeight)} onReset={() => { resize(TERMINAL_DEFAULT_HEIGHT); writeStoredTerminalHeight(TERMINAL_DEFAULT_HEIGHT, areaHeight); }} />}
+        <div className="code-terminal" style={{ height: terminalHeight }}><Suspense fallback={<p>Opening terminal…</p>}>
+          <Terminal root={session.root} readOnly={locked} cwd={row.path}
+            onOpenFileLink={(path, line, column) => { void session.open(path, true, { line, column, revealEditor: () => narrow }); }}
+            onClose={() => set({ terminal: false })} />
         </Suspense></div>
       </>}
       <div className="code-status" inert={blocked}>
