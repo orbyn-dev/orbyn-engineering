@@ -4,7 +4,7 @@ import { ExplorerTool } from "./CodeTools";
 import { remember } from "../session/codeRecovery";
 import { rootKey, sessionFor } from "../session/codeSession";
 
-const api = vi.hoisted(() => ({ tree: vi.fn(), read: vi.fn(), fileAction: vi.fn() }));
+const api = vi.hoisted(() => ({ tree: vi.fn(), read: vi.fn(), fileAction: vi.fn(), openOutside: vi.fn() }));
 vi.mock("../api", () => ({ checkoutApi: () => api }));
 let id = 0;
 
@@ -19,6 +19,7 @@ beforeEach(() => {
   }));
   api.read.mockImplementation(async (path: string) => ({ path, content: "saved", revision: "base" }));
   api.fileAction.mockResolvedValue({});
+  api.openOutside.mockResolvedValue(undefined);
 });
 
 async function openExplorer(locked = false) {
@@ -29,44 +30,57 @@ async function openExplorer(locked = false) {
 }
 
 const choose = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
-async function request(name: string, path?: string) {
-  choose(name);
+
+async function submitInline(toolbarButton: "New file" | "New folder" | "Rename or move", inputValue: string) {
+  choose(toolbarButton);
+  const label = toolbarButton === "New file"
+    ? /^New file name$/
+    : toolbarButton === "New folder"
+      ? /^New folder name$/
+      : /^Rename /;
+  const input = await screen.findByRole("textbox", { name: label });
+  fireEvent.change(input, { target: { value: inputValue } });
+  await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
+  return input;
+}
+
+async function requestDelete() {
+  choose("Delete");
   const dialog = within(await screen.findByRole("dialog"));
-  if (path) fireEvent.change(dialog.getByLabelText("Path from checkout root"), { target: { value: path } });
-  await act(async () => { fireEvent.click(dialog.getByRole("button", { name })); });
+  await act(async () => { fireEvent.click(dialog.getByRole("button", { name: "Delete" })); });
   return dialog;
 }
 
-it("loads only expanded folders and pins a newly created file in the selected checkout", async () => {
+it("loads only expanded folders and pins a newly created file in the selected checkout via inline input", async () => {
   const session = await openExplorer();
   expect(screen.queryByText("b.ts")).toBeNull();
   expect(screen.getByRole("button", { name: "link" })).toBeDisabled();
   choose("src");
   await screen.findByText("b.ts");
-  await request("New file", "src/c.ts");
+  await submitInline("New file", "c.ts");
   expect(api.fileAction).toHaveBeenCalledWith({ action: "create_file", path: "src/c.ts" });
   await waitFor(() => expect(session.find("src/c.ts")?.pinned).toBe(true));
 });
 
-it("moves the selected file and opens its destination", async () => {
+it("moves the selected file via inline rename and updates its open tab to the destination", async () => {
   const session = await openExplorer();
   choose("a.ts");
   await waitFor(() => expect(session.find("a.ts")).toBeDefined());
-  await request("Rename or move", "src/new.ts");
+  await submitInline("Rename or move", "src/new.ts");
   expect(api.fileAction).toHaveBeenCalledWith({ action: "move", path: "a.ts", destination: "src/new.ts" });
   await waitFor(() => expect(session.store.getState().active).toBe("src/new.ts"));
   expect(session.find("a.ts")).toBeUndefined();
 });
 
-it("preserves the requested folder path on failure for retry", async () => {
+it("preserves the requested folder name inline on failure for retry", async () => {
   await openExplorer();
   api.fileAction.mockRejectedValueOnce(new Error("Folder exists"));
-  const dialog = await request("New folder", "src");
-  expect(await dialog.findByRole("alert")).toHaveTextContent("Folder exists");
-  expect(dialog.getByLabelText("Path from checkout root")).toHaveValue("src");
-  fireEvent.change(dialog.getByLabelText("Path from checkout root"), { target: { value: "lib" } });
-  await act(async () => { fireEvent.click(dialog.getByRole("button", { name: "New folder" })); });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const input = await submitInline("New folder", "src");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Folder exists");
+  expect(input).toHaveValue("src");
+  fireEvent.change(input, { target: { value: "lib" } });
+  await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
+  await waitFor(() => expect(screen.queryByLabelText("New folder name")).toBeNull());
   expect(api.fileAction).toHaveBeenLastCalledWith({ action: "create_directory", path: "lib" });
 });
 
@@ -74,13 +88,13 @@ it("preserves dirty children when their folder is selected for deletion", async 
   const session = await openExplorer();
   await act(async () => { await session.open("src/b.ts"); session.update("src/b.ts", { text: "unsaved" }); });
   choose("src");
-  const dialog = await request("Delete");
+  const dialog = await requestDelete();
   expect(await dialog.findByRole("alert")).toHaveTextContent("Save or close the edited files first");
   expect(api.fileAction).not.toHaveBeenCalled();
   expect(session.find("src/b.ts")?.text).toBe("unsaved");
 });
 
-it.each(["Rename or move", "Delete"])("blocks %s while a child draft restores, without blocking unrelated moves", async action => {
+it.each(["Rename or move", "Delete"] as const)("blocks %s while a child draft restores, without blocking unrelated moves", async action => {
   const session = await openExplorer();
   const path = "src/b.ts";
   remember(rootKey(session.root), { active: path, tabs: [{ path, text: "unsaved", base: "base" }] });
@@ -95,12 +109,19 @@ it.each(["Rename or move", "Delete"])("blocks %s while a child draft restores, w
     expect(api.read).toHaveBeenCalledWith(path, undefined, true);
     expect(session.find(path)).toBeUndefined();
     choose("src");
-    const dialog = await request(action, action === "Delete" ? undefined : "lib");
-    expect(api.fileAction).not.toHaveBeenCalled();
-    expect(dialog.getByRole("alert")).toHaveTextContent("Save or close the edited files first");
-    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    if (action === "Delete") {
+      const dialog = await requestDelete();
+      expect(api.fileAction).not.toHaveBeenCalled();
+      expect(dialog.getByRole("alert")).toHaveTextContent("Save or close the edited files first");
+      fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    } else {
+      const input = await submitInline("Rename or move", "lib");
+      expect(api.fileAction).not.toHaveBeenCalled();
+      expect(screen.getByRole("alert")).toHaveTextContent("Save or close the edited files first");
+      fireEvent.keyDown(input, { key: "Escape" });
+    }
     choose("a.ts");
-    await request("Rename or move", "a2.ts");
+    await submitInline("Rename or move", "a2.ts");
     expect(api.fileAction).toHaveBeenCalledWith({ action: "move", path: "a.ts", destination: "a2.ts" });
   } finally {
     await act(async () => { release(); await recovery; });

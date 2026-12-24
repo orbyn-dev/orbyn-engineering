@@ -1,0 +1,148 @@
+/* Native Explorer tree: indent guides, rotating chevrons, --sem-* VCS tones, inline input, drop hairline. */
+.code-tree-filter {
+  padding: 2px 10px 6px;
+}
+
+.code-tree-subfilter {
+  margin: 4px 10px;
+  width: calc(100% - 20px);
+}
+
+.code-tree-root {
+  min-width: 0;
+}
+
+.code-tree-item {
+  position: relative;
+  min-width: 0;
+}
+
+.code-tree-item > .code-row,
+.code-inline-row {
+  position: relative;
+}
+
+.code-tree-guides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.code-tree-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--color-border);
+}
+
+.code-tree-chev {
+  flex: none;
+  color: var(--color-muted);
+  transition: transform var(--m-fast) var(--m-out);
+}
+
+.code-tree-chev[data-open="true"] {
+  transform: rotate(90deg);
+}
+
+.code-tree-chev-spacer {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.code-tree-icon {
+  flex: none;
+  color: var(--color-muted);
+}
+
+/* Semantic VCS status colors from tokens.css (--sem-*). */
+.code-row[data-change="added"] .nm,
+.code-row[data-change="untracked"] .nm,
+.code-row .xm.a,
+.code-row .xm.u {
+  color: var(--sem-add);
+}
+
+.code-row[data-change="modified"] .nm,
+.code-row .xm.m {
+  color: var(--sem-mod);
+}
+
+.code-row[data-change="renamed"] .nm,
+.code-row .xm.r {
+  color: var(--sem-ren);
+}
+
+.code-row[data-change="deleted"] .nm,
+.code-row .xm.d {
+  color: var(--sem-del);
+}
+
+.code-row[data-change="conflicted"] .nm,
+.code-row .xm.xg-bang {
+  color: var(--color-warn);
+  font-weight: 600;
+}
+
+.code-row .xm {
+  font-size: var(--text-label);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding-inline: 2px;
+}
+
+/* Crisp 2px accent drop/insertion hairline on hovered target folder. */
+.code-row[data-drop-target="true"] {
+  background: color-mix(in srgb, var(--color-blueSolid) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-blueSolid) 50%, transparent), inset 2px 0 0 var(--color-blueSolid);
+}
+
+/* Inline rename / new-file / new-folder input row. */
+.code-inline-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.code-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 2px 10px;
+  min-height: 28px;
+}
+
+input.code-input.code-inline-input:not([type="checkbox"], [type="radio"]) {
+  flex: 1 1 auto;
+  min-height: 24px;
+  height: 24px;
+  padding: 2px 6px;
+  font-size: var(--text-small);
+}
+
+.code-inline-error {
+  margin: 2px 10px 4px;
+  color: var(--color-danger);
+  font-size: var(--text-label);
+}
+
+.code-tree-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 12px;
+  color: var(--color-danger);
+  font-size: var(--text-meta);
+}
+
+.code-tree-error p {
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .code-tree-chev {
+    transition: none;
+  }
+}
