@@ -478,7 +478,7 @@ it("uses the published teammate-first sidebar and narrow drawer values", () => {
   expect(css).not.toMatch(/\.sidebar \.thread-row-title\s*\{/);
   expect(css).toMatch(/\.sidebar-slim \.sidebar-new-chat\s*\{\s*order:\s*1;\s*\}/s);
   expect(css).toMatch(/\.sidebar-slim \.sidebar-search-trigger\s*\{\s*order:\s*2;\s*\}/s);
-  expect(css).toMatch(/\.shell\[data-nav-mode="drawer"\] \.sidebar\s*\{[^}]*max-width:\s*82%;[^}]*box-shadow:\s*16px 0 48px #0002;/s);
+  expect(css).toMatch(/\.shell\[data-nav-mode="drawer"\] \.sidebar\s*\{[^}]*max-width:\s*82%;[^}]*box-shadow:\s*16px 0 48px var\(--color-panelShadow\);/s);
 });
 it("centers narrow trailing indicators, aligns 2-line row-rest, and tightens nested teammate indent (#4535)", () => {
   const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");

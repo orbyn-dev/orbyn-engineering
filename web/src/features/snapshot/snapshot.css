@@ -47,7 +47,7 @@
   position: fixed;
   inset: 0;
   z-index: 90;
-  background: #fff;
+  background: var(--color-flash);
   opacity: 0.35;
   pointer-events: none;
   animation: snapshot-flash var(--m-fast) var(--m-out) both;

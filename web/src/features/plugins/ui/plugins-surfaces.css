@@ -193,6 +193,16 @@
   font-family: var(--font-mono);
   font-size: var(--text-micro);
 }
+.plugins-page .sem-status-verify {
+  min-height: 24px;
+  padding: 0 9px;
+  font-size: var(--text-caption);
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .plugins-page .sem-status-verify {
+    min-height: var(--button-h-sm);
+  }
+}
 .plugins-page .sem-status-sub { margin: 0; color: var(--color-textSoft); font-size: var(--text-caption); line-height: 1.45; }
 .plugins-page .sem-status-meta {
   display: flex;

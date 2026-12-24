@@ -449,6 +449,12 @@
   gap: 8px;
 }
 
+.lcb-worker-strip-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .lcb-strip-toggle {
   display: inline-flex;
   align-items: center;

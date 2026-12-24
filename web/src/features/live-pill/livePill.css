@@ -35,7 +35,7 @@ body:has(.lp-viewport) {
   -webkit-backdrop-filter: blur(22px) saturate(165%);
   box-shadow:
     0 10px 30px color-mix(in srgb, var(--color-shadow) 88%, transparent),
-    inset 0 1px 0 color-mix(in srgb, #ffffff 34%, transparent);
+    inset 0 1px 0 var(--live-pill-highlight);
   transition:
     background-color var(--m-fast) var(--m-out),
     border-color var(--m-fast) var(--m-out),
@@ -65,14 +65,14 @@ body:has(.lp-viewport) {
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-faint);
+  color: var(--color-muted);
   cursor: grab;
   padding: 0;
   transition: color var(--m-fast) var(--m-out), background-color var(--m-fast) var(--m-out);
 }
 
 .lp-drag-handle:hover {
-  color: var(--color-muted);
+  color: var(--color-text);
   background: var(--color-hover);
 }
 
@@ -192,17 +192,23 @@ body:has(.lp-viewport) {
   border-radius: var(--radius-pill);
   background: radial-gradient(
     circle at 32% 30%,
-    #60a5fa 0%,
-    #2563eb 48%,
-    #111827 100%
+    var(--live-orb-light) 0%,
+    var(--live-orb-mid) 48%,
+    var(--live-orb-deep) 100%
   );
   box-shadow:
-    0 0 0 2px color-mix(in srgb, #2563eb 18%, transparent),
-    inset 0 2px 4px rgb(255 255 255 / 42%);
+    0 0 0 2px color-mix(in srgb, var(--live-orb-mid) 18%, transparent),
+    inset 0 2px 4px var(--live-orb-glint);
+  transition:
+    transform var(--m-base) var(--m-out),
+    box-shadow var(--m-base) var(--m-out);
 }
 
 .lp-orb[data-active="true"] {
-  animation: lp-orb-pulse 1.8s ease-in-out infinite;
+  transform: scale(1.04);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--live-orb-mid) 24%, transparent),
+    inset 0 2px 5px var(--live-orb-glint-active);
 }
 
 .lp-orb[data-muted="true"] {
@@ -212,22 +218,7 @@ body:has(.lp-viewport) {
     var(--color-primary) 100%
   );
   box-shadow: none;
-  animation: none;
-}
-
-@keyframes lp-orb-pulse {
-  0%, 100% {
-    transform: scale(1);
-    box-shadow:
-      0 0 0 2px color-mix(in srgb, #2563eb 24%, transparent),
-      inset 0 2px 4px rgb(255 255 255 / 42%);
-  }
-  50% {
-    transform: scale(1.07);
-    box-shadow:
-      0 0 0 6px color-mix(in srgb, #2563eb 14%, transparent),
-      inset 0 2px 6px rgb(255 255 255 / 54%);
-  }
+  transform: none;
 }
 
 .lp-voice-meta {
@@ -451,12 +442,13 @@ body:has(.lp-viewport) {
   .lp-ready-cta,
   .lp-icon-btn,
   .lp-dismiss,
+  .lp-orb,
   .lp-end-btn,
   .lp-action-btn {
     transition: none;
   }
 
   .lp-orb[data-active="true"] {
-    animation: none;
+    transform: none;
   }
 }
