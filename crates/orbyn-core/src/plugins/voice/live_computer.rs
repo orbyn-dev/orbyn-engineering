@@ -221,7 +221,7 @@ fn build_structured_computer_action(
     let mut payload = arguments.as_object().cloned().unwrap_or_default();
 
     let canonical = match raw_action.as_str() {
-        "click" | "double_click" | "right_click" | "scroll" | "move" => {
+        "click" | "double_click" | "right_click" | "hover" | "drag" | "scroll" | "move" => {
             payload
                 .entry("kind".to_owned())
                 .or_insert_with(|| Value::String(raw_action.clone()));

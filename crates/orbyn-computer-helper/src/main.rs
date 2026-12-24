@@ -149,6 +149,12 @@ async fn run_until_exit_or_signal(handle: orbyn_computer_helper::HelperServerHan
 
 #[cfg(unix)]
 fn run_headless(args: CliArgs) -> ExitCode {
+    #[cfg(target_os = "macos")]
+    {
+        // Populate the keyboard layout cache on the main thread before Tokio workers start.
+        let _ = orbyn_computer::macos::keymap::refresh_keyboard_layout_cache();
+    }
+
     let server = match build_server(&args) {
         Ok(server) => server,
         Err(err) => {
@@ -278,6 +284,9 @@ mod macos_app {
 
         let app = NSApplication::sharedApplication(mtm);
         app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        // Populate the Carbon keyboard layout cache on the main thread and keep it synced on the
+        // main run loop so Tokio worker threads never invoke HIToolbox `TISCopyCurrent*` APIs.
+        let _ = orbyn_computer::macos::keymap::install_keyboard_layout_observer();
 
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
         let worker = std::thread::spawn(move || {

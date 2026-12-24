@@ -7,6 +7,7 @@ mod ax;
 mod capture;
 mod cf;
 mod input;
+pub mod keymap;
 mod ocr;
 mod paste;
 pub mod stream;

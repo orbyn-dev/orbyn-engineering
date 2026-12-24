@@ -1,13 +1,14 @@
 //! macOS pointer, keyboard, and window activation via CoreGraphics (`CGEvent`) and AppKit.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::{ClassType, msg_send};
-use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
 
 use super::ax::raise_window_ax;
 use super::cf::{CFTypeRef, CGPoint, Cf};
+pub use super::keymap::{chunk_utf16_surrogate_safe, key_name_to_keycode};
 use crate::normalize::denormalize_point;
 use crate::types::{
     ComputerError, KeyAction, KeyModifier, NativeWindow, PointerAction, PointerButton,
@@ -21,6 +22,8 @@ const K_CG_SCROLL_EVENT_UNIT_PIXEL: u32 = 0;
 pub use orbyn_contracts::ORBYN_SYNTHETIC_EVENT_TAG;
 
 const POINTER_STEP_DELAY: Duration = Duration::from_millis(20);
+const FOCUS_SETTLE_TIMEOUT: Duration = Duration::from_millis(150);
+const FOCUS_SETTLE_POLL_INTERVAL: Duration = Duration::from_millis(15);
 
 const K_CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
 const K_CG_EVENT_LEFT_MOUSE_UP: u32 = 2;
@@ -288,86 +291,6 @@ pub fn modifiers_to_flags(modifiers: &[KeyModifier]) -> u64 {
     flags
 }
 
-/// Maps a key name (case-insensitive) to a macOS ANSI virtual keycode.
-pub fn key_name_to_keycode(key: &str) -> Option<u16> {
-    match key.to_ascii_lowercase().as_str() {
-        "a" => Some(0),
-        "s" => Some(1),
-        "d" => Some(2),
-        "f" => Some(3),
-        "h" => Some(4),
-        "g" => Some(5),
-        "z" => Some(6),
-        "x" => Some(7),
-        "c" => Some(8),
-        "v" => Some(9),
-        "b" => Some(11),
-        "q" => Some(12),
-        "w" => Some(13),
-        "e" => Some(14),
-        "r" => Some(15),
-        "y" => Some(16),
-        "t" => Some(17),
-        "1" => Some(18),
-        "2" => Some(19),
-        "3" => Some(20),
-        "4" => Some(21),
-        "6" => Some(22),
-        "5" => Some(23),
-        "=" | "equal" => Some(24),
-        "9" => Some(25),
-        "7" => Some(26),
-        "-" | "minus" => Some(27),
-        "8" => Some(28),
-        "0" => Some(29),
-        "]" | "bracketright" => Some(30),
-        "o" => Some(31),
-        "u" => Some(32),
-        "[" | "bracketleft" => Some(33),
-        "i" => Some(34),
-        "p" => Some(35),
-        "return" | "enter" => Some(36),
-        "l" => Some(37),
-        "j" => Some(38),
-        "'" | "quote" => Some(39),
-        "k" => Some(40),
-        ";" | "semicolon" => Some(41),
-        "\\" | "backslash" => Some(42),
-        "," | "comma" => Some(43),
-        "/" | "slash" => Some(44),
-        "n" => Some(45),
-        "m" => Some(46),
-        "." | "period" => Some(47),
-        "tab" => Some(48),
-        " " | "space" => Some(49),
-        "`" | "backquote" | "grave" => Some(50),
-        "backspace" | "delete" => Some(51),
-        "escape" | "esc" => Some(53),
-        "f1" => Some(122),
-        "f2" => Some(120),
-        "f3" => Some(99),
-        "f4" => Some(118),
-        "f5" => Some(96),
-        "f6" => Some(97),
-        "f7" => Some(98),
-        "f8" => Some(100),
-        "f9" => Some(101),
-        "f10" => Some(109),
-        "f11" => Some(103),
-        "f12" => Some(111),
-        "home" => Some(115),
-        "pageup" => Some(116),
-        "forwarddelete" => Some(117),
-        "end" => Some(119),
-        "pagedown" => Some(121),
-        "left" | "arrowleft" => Some(123),
-        "right" | "arrowright" => Some(124),
-        "down" | "arrowdown" => Some(125),
-        "up" | "arrowup" => Some(126),
-        _ => None,
-    }
-}
-
 pub(super) fn post_key_event(
     keycode: u16,
     key_down: bool,
@@ -415,8 +338,7 @@ pub fn perform_key(action: &KeyAction) -> Result<(), ComputerError> {
             post_key_event(code, false, modifiers_to_flags(modifiers))
         }
         KeyAction::TypeText { text } => {
-            let utf16: Vec<u16> = text.encode_utf16().collect();
-            for chunk in utf16.chunks(MAX_UNICODE_CHUNK_UTF16) {
+            for chunk in chunk_utf16_surrogate_safe(text, MAX_UNICODE_CHUNK_UTF16) {
                 for key_down in [true, false] {
                     // SAFETY: `CGEventCreateKeyboardEvent` returns a new +1 `CGEventRef` or null.
                     let event = Cf::owned(unsafe {
@@ -445,7 +367,38 @@ pub fn perform_key(action: &KeyAction) -> Result<(), ComputerError> {
     }
 }
 
-/// Brings `window`'s owning application to the foreground and raises `window` via AX if permitted.
+fn frontmost_app_pid() -> Option<i32> {
+    autoreleasepool(|_| {
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .map(|app| {
+                // SAFETY: `NSRunningApplication` responds to `-processIdentifier` returning `pid_t`.
+                unsafe { msg_send![&*app, processIdentifier] }
+            })
+    })
+}
+
+fn wait_for_frontmost_pid(
+    target_pid: i32,
+    mut current_pid: impl FnMut() -> Option<i32>,
+    timeout: Duration,
+    poll_interval: Duration,
+) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if current_pid() == Some(target_pid) {
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        std::thread::sleep((deadline - now).min(poll_interval));
+    }
+}
+
+/// Brings `window`'s owning application to the foreground, raises `window` via AX if permitted,
+/// and waits boundedly for `frontmostApplication` to settle on `window.pid` before returning.
 pub fn activate_window(window: &NativeWindow) -> Result<(), ComputerError> {
     autoreleasepool(|_| {
         let pid = i32::try_from(window.pid)
@@ -464,6 +417,12 @@ pub fn activate_window(window: &NativeWindow) -> Result<(), ComputerError> {
             )));
         }
         let _ = raise_window_ax(window.pid, window.id);
+        let _ = wait_for_frontmost_pid(
+            pid,
+            frontmost_app_pid,
+            FOCUS_SETTLE_TIMEOUT,
+            FOCUS_SETTLE_POLL_INTERVAL,
+        );
         Ok(())
     })
 }
@@ -524,5 +483,38 @@ mod tests {
             }
             other => panic!("expected PermissionDenied, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn focus_settle_wait_polls_until_target_pid_becomes_frontmost_or_times_out() {
+        let mut polls = 0;
+        let step = Duration::from_millis(5);
+        assert!(wait_for_frontmost_pid(
+            4242,
+            || {
+                polls += 1;
+                Some(if polls < 3 { 1000 } else { 4242 })
+            },
+            Duration::from_millis(150),
+            step
+        ));
+        assert_eq!(polls, 3);
+        let mut fast = 0;
+        assert!(wait_for_frontmost_pid(
+            4242,
+            || {
+                fast += 1;
+                Some(4242)
+            },
+            Duration::from_millis(150),
+            step
+        ));
+        assert_eq!(fast, 1);
+        assert!(!wait_for_frontmost_pid(
+            4242,
+            || Some(9999),
+            Duration::from_millis(20),
+            step
+        ));
     }
 }
