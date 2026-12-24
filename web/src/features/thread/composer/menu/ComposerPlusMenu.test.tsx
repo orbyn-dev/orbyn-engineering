@@ -103,28 +103,41 @@ describe("composer + menu", () => {
     await waitFor(() => expect(plus).toHaveFocus());
   });
 
-  it.each(["pointer", "keyboard"])("opens effort and permissions from the correct row with %s", async (input) => {
+  it.each(["pointer", "keyboard"])("dismisses the + menu when opening model, effort or permissions and returns focus to + with %s", async (input) => {
     const user = userEvent.setup();
     render(<Composer thread={makeThread()} engine={makeEngine()} showContext />);
-    await user.click(screen.getByRole("button", { name: "Composer actions" }));
+    const plus = screen.getByRole("button", { name: "Composer actions" });
+
+    await user.click(plus);
     await user.click(screen.getByRole("menuitem", { name: /^Model/ }));
     expect(await screen.findByRole("dialog", { name: "Choose a model" })).toBeVisible();
-    expect(screen.getByRole("menu", { name: "Composer actions" })).toBeVisible();
+    expect(plus).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("menu", { name: "Composer actions" })).toBeNull();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose a model" })).toBeNull());
-    expect(screen.getByRole("menuitem", { name: /^Model/ })).toHaveFocus();
+    expect(plus).toHaveFocus();
 
+    await user.click(plus);
     if (input === "pointer") await user.click(screen.getByRole("menuitem", { name: "Effort: Medium" }));
-    else await user.keyboard("{ArrowDown}{Enter}");
+    else {
+      screen.getByRole("menuitem", { name: "Effort: Medium" }).focus();
+      await user.keyboard("{Enter}");
+    }
     expect(await screen.findByRole("menu", { name: "Composer options" })).toBeVisible();
+    expect(plus).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("menuitemradio", { name: /Medium/ })).toHaveFocus();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu", { name: "Composer options" })).toBeNull());
-    expect(screen.getByRole("menuitem", { name: "Effort: Medium" })).toHaveFocus();
+    expect(plus).toHaveFocus();
 
+    await user.click(plus);
     if (input === "pointer") await user.click(screen.getByRole("menuitem", { name: "Permissions: Supervised" }));
-    else await user.keyboard("{ArrowDown}{Enter}");
+    else {
+      screen.getByRole("menuitem", { name: "Permissions: Supervised" }).focus();
+      await user.keyboard("{Enter}");
+    }
     expect(await screen.findByRole("menu", { name: "Composer options" })).toBeVisible();
+    expect(plus).toHaveAttribute("aria-expanded", "false");
     const supervised = screen.getByRole("menuitemradio", { name: "Supervised" });
     expect(supervised).toHaveAttribute("aria-checked", "true");
     expect(supervised).toHaveFocus();
@@ -132,7 +145,31 @@ describe("composer + menu", () => {
     expect(screen.getByRole("menuitemradio", { name: "Auto-accept edits" })).toHaveFocus();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu", { name: "Composer options" })).toBeNull());
-    expect(screen.getByRole("menuitem", { name: "Permissions: Supervised" })).toHaveFocus();
+    expect(plus).toHaveFocus();
+  });
+
+  it("closes an open Model or Permissions sub-picker when clicking + instead of opening + on top", async () => {
+    const user = userEvent.setup();
+    render(<Composer thread={makeThread()} engine={makeEngine()} showContext />);
+    const plus = screen.getByRole("button", { name: "Composer actions" });
+
+    await user.click(plus);
+    await user.click(screen.getByRole("menuitem", { name: /^Model/ }));
+    expect(await screen.findByRole("dialog", { name: "Choose a model" })).toBeVisible();
+
+    await user.click(plus);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose a model" })).toBeNull());
+    expect(plus).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("menu", { name: "Composer actions" })).toBeNull();
+
+    await user.click(plus);
+    await user.click(screen.getByRole("menuitem", { name: "Permissions: Supervised" }));
+    expect(await screen.findByRole("menu", { name: "Composer options" })).toBeVisible();
+
+    await user.click(plus);
+    await waitFor(() => expect(screen.queryByRole("menu", { name: "Composer options" })).toBeNull());
+    expect(plus).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("menu", { name: "Composer actions" })).toBeNull();
   });
 
   it.each(["locked", "missing lifecycle", "busy", "no effort", "empty effort"])("matches shortcut availability to the menu when %s", async (condition) => {

@@ -74,7 +74,7 @@ export function ComposerBar({
   serviceDown: boolean;
   effortShown: boolean;
   effortLevel: { label: string } | null;
-  traits: Pick<ReturnType<typeof useTraitsMenu>, "openAt">;
+  traits: Pick<ReturnType<typeof useTraitsMenu>, "openAt" | "close" | "isOpen">;
   plus: RefObject<HTMLButtonElement | null>;
   upload(files: FileList | File[] | null): void;
   setStashOpen(open: boolean): void;
@@ -119,12 +119,14 @@ export function ComposerBar({
     const anchor = plus.current;
     if (!anchor || busy || !engine || anchor.closest("[data-side-chat]")) return false;
     setMenuOpen(false);
+    traits.close();
     setModelPicker((current) => current ? null : { anchor: anchor.getBoundingClientRect(), trigger: anchor });
   });
 
   const openModel = (trigger: HTMLElement) => {
     const target = trigger.closest("[hidden]") ? plus.current : trigger;
     if (!target) return;
+    traits.close();
     setModelPicker((current) => current?.trigger === target ? null : { anchor: target.getBoundingClientRect(), trigger: target });
   };
 
@@ -151,7 +153,15 @@ export function ComposerBar({
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-controls={menuId}
-          onClick={() => setMenuOpen((open) => !open)}
+          onClick={() => {
+            if (modelPicker || traits.isOpen) {
+              setModelPicker(null);
+              traits.close();
+              setMenuOpen(false);
+              return;
+            }
+            setMenuOpen((open) => !open);
+          }}
         >
           <Plus size={16} aria-hidden />
         </button>
@@ -239,14 +249,20 @@ export function ComposerBar({
         onOpenModel={openModel}
         effortLabel={effortShown ? effortLevel?.label ?? "Default" : null}
         effortDisabled={busy}
-        onOpenEffort={(trigger) => traits.openAt(trigger, false)}
+        onOpenEffort={(trigger) => {
+          setModelPicker(null);
+          traits.openAt(trigger, false);
+        }}
         access={unmanaged ? null : {
           label: accessView.label,
           disabled: busy || !thread.lifecycle || !!accessView.locked,
           locked: accessView.locked,
           dimmed: accessView.dimmed,
         }}
-        onOpenAccess={(trigger) => traits.openAt(trigger, true)}
+        onOpenAccess={(trigger) => {
+          setModelPicker(null);
+          traits.openAt(trigger, true);
+        }}
         stashCount={stashes.length}
         onOpenStash={() => setStashOpen(!stashOpen)}
       >

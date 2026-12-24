@@ -140,6 +140,7 @@ function TraitsMenu({
                     }}
                   >
                     <Icon size={14} aria-hidden />
+                    <span className="access-segment-label">{ACCESS[mode].shortLabel}</span>
                   </button>
                 );
               })}
@@ -185,7 +186,7 @@ export function useTraitsMenu(input: {
       ) : null}
     </Presence>
   );
-  return { openAt, menu };
+  return { openAt, close, isOpen: open !== null, menu };
 }
 
 export function EffortTrigger({

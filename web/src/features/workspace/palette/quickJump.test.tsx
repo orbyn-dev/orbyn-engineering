@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -142,4 +144,32 @@ it("distinguishes equal chat titles even in projects with the same name", async 
     const path = duplicated.find((project) => project.id === item.project_id)!.path;
     expect(rows.some((row) => row.textContent?.includes(path))).toBe(true);
   }
+});
+
+it("disambiguates repeated chat titles with human timestamps instead of raw thread id tails and keeps palette height & search input accessible", async () => {
+  const repeatedA = { ...source, id: "t-bg-stopped", title: "Fix login redirect", worktree: null, updated_at: "2026-11-02T10:12:00Z" };
+  const repeatedB = { ...source, id: "t-run-session-lost", title: "Fix login redirect", worktree: null, updated_at: "2026-11-02T10:05:00Z" };
+  const repeatedBad = { ...source, id: "t-invalid-date", title: "Fix login redirect", worktree: null, updated_at: "not-a-timestamp" };
+  useWorkspace.setState({
+    projects: ready(projects),
+    threads: { [repeatedA.id]: repeatedA, [repeatedB.id]: repeatedB, [repeatedBad.id]: repeatedBad },
+    threadIds: { "p-app": ready([repeatedA.id, repeatedB.id, repeatedBad.id]) },
+  });
+  await search("Fix login redirect");
+  const rows = screen.getAllByRole("button", { name: /^Fix login redirect/ });
+  expect(rows).toHaveLength(3);
+  const subtitles = rows.map((row) => row.querySelector("small")?.textContent ?? "");
+  for (const sub of subtitles) {
+    expect(sub).not.toContain("-stopped");
+    expect(sub).not.toContain("ion-lost");
+    expect(sub).not.toContain("not-a-timestamp");
+    expect(sub).not.toContain("lid-date");
+  }
+  expect(subtitles.filter((sub) => /orbyn-engineering-app · .+\d{2}:\d{2}/.test(sub))).toHaveLength(2);
+  expect(subtitles).toContain("orbyn-engineering-app");
+
+  const css = readFileSync(join(process.cwd(), "src/features/workspace/palette/styles/palette.css"), "utf8");
+  expect(css).toMatch(/\.palette\s*\{[^}]*max-height:\s*min\(420px,\s*calc\(100dvh - 120px\)\);/s);
+  expect(css).not.toMatch(/\.palette\s*\{[^}]*(?:^|;)\s*height:\s*min\(420px/s);
+  expect(css).toMatch(/\.palette-search input[^{]*\{[^}]*min-height:\s*28px;/s);
 });
