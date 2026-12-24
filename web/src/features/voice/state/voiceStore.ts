@@ -173,6 +173,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
               floatingPillEnabled: snapshot.floatingPillEnabled,
               hotkey: snapshot.hotkey,
               voiceMode: snapshot.voiceMode,
+              voiceEngine: snapshot.voiceEngine,
+              voiceLocale: snapshot.voiceLocale,
+              turnEndSilenceMs: snapshot.turnEndSilenceMs,
               ttsReplies: snapshot.ttsReplies,
             }
           : {}),
@@ -240,7 +243,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         activeThreadId: targetThreadId,
       });
 
-      const request = buildVoiceStartRequest(current, targetThreadId);
+      const request = buildVoiceStartRequest(current, targetThreadId, opts);
 
       const prevStart = inFlightStartPromise;
       const prevStop = inFlightStopPromise;

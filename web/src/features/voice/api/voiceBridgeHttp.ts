@@ -1,7 +1,7 @@
 import { ApiFailure, api } from "../../../api/client";
 import { followTopic } from "../../../api/streamHub";
 import type {
-  ComputerUseConfig, VoiceConfig, VoiceInputMode,
+  ComputerUseConfig, VoiceConfig, VoiceEngineKind, VoiceInputMode,
   VoiceStartRequest, VoiceStartResponse, VoiceStatus, VoiceStopResponse, VoiceTranscriptEvent,
 } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
@@ -25,6 +25,9 @@ export interface VoiceBootstrapSnapshot {
   floatingPillEnabled: boolean;
   hotkey: string;
   voiceMode: VoiceInputMode;
+  voiceEngine: VoiceEngineKind | null;
+  voiceLocale: string | null;
+  turnEndSilenceMs: number | null;
   ttsReplies: boolean;
   computerUseEnabled: boolean;
   includeActiveWindowDefault: boolean;
@@ -65,10 +68,12 @@ export function toVoiceErrorMessage(error: unknown): string {
 /** Builds a clean `VoiceStartRequest` payload forwarding only defined fields, including `manual_stop`. */
 export function buildVoiceStartPayload(req: VoiceStartRequest = {}): VoiceStartRequest {
   return {
+    ...(req.engine !== undefined ? { engine: req.engine } : {}),
     ...(req.locale !== undefined ? { locale: req.locale } : {}),
     ...(req.thread_id !== undefined ? { thread_id: req.thread_id } : {}),
     ...(req.continuous !== undefined ? { continuous: req.continuous } : {}),
     ...(req.manual_stop !== undefined ? { manual_stop: req.manual_stop } : {}),
+    ...(req.turn_end_silence_ms !== undefined ? { turn_end_silence_ms: req.turn_end_silence_ms } : {}),
     ...(req.include_active_window !== undefined ? { include_active_window: req.include_active_window } : {}),
     ...(req.active_app_id !== undefined ? { active_app_id: req.active_app_id } : {}),
     ...(req.active_window_id !== undefined ? { active_window_id: req.active_window_id } : {}),
@@ -175,6 +180,9 @@ export async function loadVoiceBootstrapSnapshotWithStatus(
     floatingPillEnabled: voiceConfig ? voiceConfig.floating_pill : false,
     hotkey: voiceConfig?.hotkey?.trim() || DEFAULT_VOICE_HOTKEY,
     voiceMode,
+    voiceEngine: voiceConfig?.engine ?? null,
+    voiceLocale: voiceConfig?.locale?.trim() || null,
+    turnEndSilenceMs: typeof voiceConfig?.turn_end_silence_ms === "number" ? voiceConfig.turn_end_silence_ms : null,
     ttsReplies: voiceConfig ? voiceConfig.tts_replies : false,
     computerUseEnabled: computerConfig ? computerConfig.enabled : false,
     includeActiveWindowDefault: voiceConfig?.include_active_window_default ?? false,

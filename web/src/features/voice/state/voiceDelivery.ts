@@ -14,11 +14,20 @@ import type { VoiceState } from "./voiceReducers";
 export function buildVoiceStartRequest(
   current: VoiceState,
   targetThreadId: string | null,
+  opts?: { manualStop?: boolean },
 ): VoiceStartRequest {
   const allowWindow = current.includeActiveWindow;
+  const manualStop = opts?.manualStop === true;
+  const locale = current.voiceLocale?.trim();
   return {
     ...(targetThreadId ? { thread_id: targetThreadId } : {}),
-    ...(current.voiceMode === "continuous" ? { continuous: true } : {}),
+    ...(current.voiceEngine ? { engine: current.voiceEngine } : {}),
+    ...(locale && locale.toLowerCase() !== "auto" ? { locale } : {}),
+    ...(typeof current.turnEndSilenceMs === "number"
+      ? { turn_end_silence_ms: current.turnEndSilenceMs }
+      : {}),
+    ...(current.voiceMode === "continuous" && !manualStop ? { continuous: true } : {}),
+    ...(manualStop ? { manual_stop: true } : {}),
     ...(allowWindow && (!current.activeWindow || isNativeVoiceBridgeAvailable())
       ? { include_active_window: true }
       : {}),

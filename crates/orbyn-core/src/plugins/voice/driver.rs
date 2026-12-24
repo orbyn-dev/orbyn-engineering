@@ -445,6 +445,7 @@ pub(super) fn to_pipeline_config(
     config: &orbyn_contracts::VoiceConfig,
     locale: Option<&str>,
     continuous_override: Option<bool>,
+    manual_stop: bool,
     models_dir: &std::path::Path,
 ) -> orbyn_voice::VoiceConfig {
     let mut pipeline = orbyn_voice::VoiceConfig {
@@ -455,6 +456,7 @@ pub(super) fn to_pipeline_config(
         tts_replies: config.tts_replies,
         continuous: continuous_override
             .unwrap_or(config.mode == orbyn_contracts::VoiceInputMode::Continuous),
+        manual_stop,
         silence_hangover_ms: config.effective_turn_end_silence_ms(),
         model_dir: Some(models_dir.to_path_buf()),
         ..orbyn_voice::VoiceConfig::default()

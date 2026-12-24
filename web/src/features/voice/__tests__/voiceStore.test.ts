@@ -301,10 +301,11 @@ describe("useVoiceStore", () => {
     });
 
     expect(useVoiceStore.getState().routedByServerSessionId).toBe("vs-routed");
+    expect(useVoiceStore.getState().activeSessionId).toBeNull();
 
     const ok = await useVoiceStore.getState().stopListening({ send: true });
     expect(ok).toBe(true);
-    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(stopSpy).not.toHaveBeenCalled();
     expect(startRunSpy).not.toHaveBeenCalled();
     expect(useVoiceStore.getState().phase).toBe("idle");
   });
@@ -546,6 +547,28 @@ describe("useVoiceStore", () => {
     await startVoiceSession({ thread_id: "t-manual", manual_stop: true });
     expect(invoke).toHaveBeenCalledWith("voice_start", {
       options: { thread_id: "t-manual", manual_stop: true },
+    });
+  });
+
+  it("preserves partialText across 160ms empty VAD heartbeats and clears activeSessionId on non-continuous final", () => {
+    useVoiceStore.setState({ phase: "listening", activeSessionId: "vs-vad-1", voiceMode: "dictation" });
+    useVoiceStore.getState().handleTranscriptEvent({
+      session_id: "vs-vad-1", text: "Keep talking", is_final: false, vad_active: true,
+    });
+    // 160ms VAD heartbeat frames carry text: "" and must update vadActive without wiping partialText.
+    useVoiceStore.getState().handleTranscriptEvent({
+      session_id: "vs-vad-1", text: "", is_final: false, vad_active: false,
+    });
+    expect(useVoiceStore.getState()).toMatchObject({ partialText: "Keep talking", vadActive: false });
+
+    useVoiceStore.getState().handleTranscriptEvent({
+      session_id: "vs-vad-1", text: "Keep talking done", is_final: true, vad_active: false,
+    });
+    expect(useVoiceStore.getState()).toMatchObject({
+      phase: "idle",
+      finalText: "Keep talking done",
+      partialText: "",
+      activeSessionId: null,
     });
   });
 });

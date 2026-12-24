@@ -13,7 +13,20 @@ enum {
     ORBYN_SPEECH_EVENT_PARTIAL = 0,
     ORBYN_SPEECH_EVENT_FINAL = 1,
     ORBYN_SPEECH_EVENT_ERROR = 2,
+    ORBYN_SPEECH_EVENT_NO_SPEECH = 3,
 };
+
+static bool orbyn_is_no_speech_error(NSError *error) {
+    if (error == nil) {
+        return false;
+    }
+    if ([error.domain isEqualToString:@"kAFAssistantErrorDomain"] &&
+        (error.code == 1110 || error.code == 203)) {
+        return true;
+    }
+    NSString *desc = error.localizedDescription ?: @"";
+    return [desc rangeOfString:@"no speech" options:NSCaseInsensitiveSearch].location != NSNotFound;
+}
 
 static void orbyn_write_err(char *err_buf, size_t err_len, NSString *message) {
     if (err_buf == NULL || err_len == 0) {
@@ -75,11 +88,11 @@ static NSLocale *orbyn_resolve_locale(const char *locale_utf8) {
 - (void)emitKind:(int32_t)kind text:(NSString *)text {
     [self.lock lock];
     if (!self.detached && self.callback != NULL) {
-        if (kind == ORBYN_SPEECH_EVENT_ERROR && self.finished) {
+        if ((kind == ORBYN_SPEECH_EVENT_ERROR || kind == ORBYN_SPEECH_EVENT_NO_SPEECH) && self.finished) {
             [self.lock unlock];
             return;
         }
-        if (kind == ORBYN_SPEECH_EVENT_FINAL || kind == ORBYN_SPEECH_EVENT_ERROR) {
+        if (kind == ORBYN_SPEECH_EVENT_FINAL || kind == ORBYN_SPEECH_EVENT_ERROR || kind == ORBYN_SPEECH_EVENT_NO_SPEECH) {
             self.finished = YES;
         }
         const char *utf8 = text ? [text UTF8String] : "";
@@ -256,6 +269,7 @@ void *orbyn_macos_speech_start(
         SFSpeechAudioBufferRecognitionRequest *request =
             [[SFSpeechAudioBufferRecognitionRequest alloc] init];
         request.shouldReportPartialResults = YES;
+        request.taskHint = SFSpeechRecognitionTaskHintDictation;
         if (@available(macOS 10.15, *)) {
             request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition;
         }
@@ -279,8 +293,12 @@ void *orbyn_macos_speech_start(
                                      }
                                  }
                                  if (error != nil) {
-                                     NSString *msg = error.localizedDescription ?: @"Speech recognition failed.";
-                                     [session emitKind:ORBYN_SPEECH_EVENT_ERROR text:msg];
+                                     if (orbyn_is_no_speech_error(error)) {
+                                         [session emitKind:ORBYN_SPEECH_EVENT_NO_SPEECH text:@""];
+                                     } else {
+                                         NSString *msg = error.localizedDescription ?: @"Speech recognition failed.";
+                                         [session emitKind:ORBYN_SPEECH_EVENT_ERROR text:msg];
+                                     }
                                  }
                              }
                          }];
@@ -302,7 +320,10 @@ bool orbyn_macos_speech_push_pcm16(void *handle, const int16_t *samples, size_t 
     }
     @autoreleasepool {
         OrbynMacosSpeechSession *session = (__bridge OrbynMacosSpeechSession *)handle;
-        if (session.request == nil || session.audioFormat == nil) {
+        [session.lock lock];
+        BOOL inactive = session.detached || session.finished;
+        [session.lock unlock];
+        if (inactive || session.request == nil || session.audioFormat == nil) {
             return false;
         }
         AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc]

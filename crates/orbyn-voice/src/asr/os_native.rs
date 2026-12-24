@@ -30,6 +30,76 @@ pub enum OsNativeBridgeEvent {
     Partial { text: String },
     Final { text: String },
     Error { message: String },
+    NoSpeech,
+}
+
+/// Joins two transcript segments with a single space, trimming outer whitespace.
+pub fn join_transcript_segments(prefix: &str, suffix: &str) -> String {
+    match (prefix.trim(), suffix.trim()) {
+        ("", right) => right.to_owned(),
+        (left, "") => left.to_owned(),
+        (left, right) => format!("{left} {right}"),
+    }
+}
+
+/// Returns whether an OS ASR error message represents a benign no-speech timeout.
+pub fn is_recoverable_no_speech_error(message: &str) -> bool {
+    message.to_ascii_lowercase().contains("no speech")
+}
+
+/// Accumulates recognized speech across recognizer task restarts without wiping earlier sentences.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TranscriptAccumulator {
+    committed_prefix: String,
+    current_partial: String,
+    last_emitted: String,
+}
+
+impl TranscriptAccumulator {
+    pub fn on_partial(&mut self, text: &str) -> Option<String> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        self.current_partial = trimmed.to_owned();
+        self.take_if_changed()
+    }
+    pub fn on_segment_final(&mut self, text: &str) -> Option<String> {
+        let seg = match text.trim() {
+            "" => std::mem::take(&mut self.current_partial),
+            v => {
+                self.current_partial.clear();
+                v.to_owned()
+            }
+        };
+        if !seg.is_empty() {
+            self.committed_prefix = join_transcript_segments(&self.committed_prefix, &seg);
+        }
+        self.take_if_changed()
+    }
+    pub fn on_recoverable_no_speech(&mut self) {
+        let seg = std::mem::take(&mut self.current_partial);
+        if !seg.trim().is_empty() {
+            self.committed_prefix = join_transcript_segments(&self.committed_prefix, &seg);
+        }
+    }
+    pub fn finish(&mut self, trailing_final: Option<&str>) -> String {
+        if let Some(text) = trailing_final {
+            let _ = self.on_segment_final(text);
+        }
+        self.combined()
+    }
+    pub fn combined(&self) -> String {
+        join_transcript_segments(&self.committed_prefix, &self.current_partial)
+    }
+    fn take_if_changed(&mut self) -> Option<String> {
+        let combined = self.combined();
+        if combined.is_empty() || combined == self.last_emitted {
+            return None;
+        }
+        self.last_emitted = combined.clone();
+        Some(combined)
+    }
 }
 
 /// Parses a single JSON line from the OS-native speech bridge protocol.
@@ -330,5 +400,31 @@ mod tests {
             .err()
             .expect("unsupported platform must fail");
         assert!(matches!(err, VoiceError::RuntimeUnavailable { .. }));
+    }
+
+    #[test]
+    fn transcript_accumulator_preserves_segments_across_restarts_and_no_speech() {
+        let mut acc = TranscriptAccumulator::default();
+        assert_eq!(acc.on_partial("Hello"), Some("Hello".into()));
+        assert_eq!(acc.on_partial(""), None);
+        assert_eq!(
+            acc.on_segment_final("Hello world."),
+            Some("Hello world.".into())
+        );
+        assert_eq!(
+            acc.on_partial("thinking"),
+            Some("Hello world. thinking".into())
+        );
+        acc.on_recoverable_no_speech();
+        assert_eq!(
+            acc.on_partial("done"),
+            Some("Hello world. thinking done".into())
+        );
+        assert_eq!(
+            acc.finish(Some("done now.")),
+            "Hello world. thinking done now."
+        );
+        assert!(is_recoverable_no_speech_error("No speech detected"));
+        assert!(!is_recoverable_no_speech_error("permission denied"));
     }
 }

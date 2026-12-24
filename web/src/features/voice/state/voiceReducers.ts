@@ -1,4 +1,4 @@
-import type { VoiceInputMode, VoiceStatus, VoiceTranscriptEvent } from "../../../api/types";
+import type { VoiceEngineKind, VoiceInputMode, VoiceStatus, VoiceTranscriptEvent } from "../../../api/types";
 import type { BotState } from "../../crew";
 import { DEFAULT_VOICE_HOTKEY, type VoiceActiveWindow } from "../api/voiceBridge";
 
@@ -11,6 +11,9 @@ export interface VoiceState {
   floatingPillEnabled: boolean;
   hotkey: string;
   voiceMode: VoiceInputMode;
+  voiceEngine: VoiceEngineKind | null;
+  voiceLocale: string | null;
+  turnEndSilenceMs: number | null;
   ttsReplies: boolean;
   computerUseEnabled: boolean;
   pillOpen: boolean;
@@ -31,7 +34,10 @@ export interface VoiceState {
 
   bootstrap(threadId?: string): Promise<void>;
   subscribeStream(): () => void;
-  startListening(threadId?: string | null, opts?: { autoDeliver?: boolean }): Promise<boolean>;
+  startListening(
+    threadId?: string | null,
+    opts?: { autoDeliver?: boolean; manualStop?: boolean },
+  ): Promise<boolean>;
   stopListening(opts?: {
     send?: boolean;
     cancel?: boolean;
@@ -59,6 +65,9 @@ export const INITIAL_VOICE_DATA = {
   floatingPillEnabled: true,
   hotkey: DEFAULT_VOICE_HOTKEY,
   voiceMode: "dictation" as VoiceInputMode,
+  voiceEngine: null as VoiceEngineKind | null,
+  voiceLocale: null as string | null,
+  turnEndSilenceMs: null as number | null,
   ttsReplies: false,
   computerUseEnabled: false,
   pillOpen: false,
@@ -143,7 +152,7 @@ export function reduceTranscriptEvent(
       };
     }
     return {
-      partialText: event.text,
+      partialText: event.text === "" ? state.partialText : event.text,
       vadActive: event.vad_active,
     };
   }
@@ -156,6 +165,7 @@ export function reduceTranscriptEvent(
     partialText: "",
     vadActive: false,
     phase: keepListening ? "listening" : state.phase === "listening" ? "idle" : state.phase,
+    ...(!keepListening ? { activeSessionId: null } : {}),
     ...(isServerRouted
       ? { routedByServerSessionId: effectiveSessionId ?? "__active__" }
       : {}),
