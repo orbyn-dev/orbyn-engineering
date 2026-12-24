@@ -8,6 +8,7 @@ import type { ExplorerTree } from "../../generated/ExplorerTree";
 import type { ExplorerWorktrees } from "../../generated/ExplorerWorktrees";
 import type { FileContent } from "../../api/types";
 import type { FileDiff } from "../../generated/FileDiff";
+import type { OpenCheckoutFileOutside } from "../../generated/OpenCheckoutFileOutside";
 import type { OpenTerminal } from "../../generated/OpenTerminal";
 import type { RenameTerminal } from "../../generated/RenameTerminal";
 import type { CheckoutSearchResults } from "../../generated/CheckoutSearchResults";
@@ -53,9 +54,15 @@ export function checkoutApi({ projectId, repoId, worktreeId, revision }: CodeRoo
   };
   const terminal = (id: string) => `terminals/${encode(id)}`;
   return {
-    tree: (folder: string, signal?: AbortSignal, filter = "") =>
-      request<ExplorerTree>("GET", path("tree", { path: folder, filter, refresh: "1" }), undefined, signal),
+    tree: (folder: string, signal?: AbortSignal, filter = "", refresh = false) =>
+      request<ExplorerTree>(
+        "GET",
+        path("tree", refresh ? { path: folder, filter, refresh: "1" } : { path: folder, filter }),
+        undefined,
+        signal,
+      ),
     fileAction: (action: ExplorerFileAction) => request<void>("POST", path("file-actions"), action),
+    openOutside: (body: OpenCheckoutFileOutside) => request<void>("POST", path("files/open-outside"), body),
     read: (file: string, signal?: AbortSignal, full = false) =>
       request<FileContent>("GET", path("files/content", { path: file, full: String(full) }), undefined, signal),
     save: (body: Omit<WriteFile, "repo_id">) => request<FileContent>("PUT", path("files/content"), body),
