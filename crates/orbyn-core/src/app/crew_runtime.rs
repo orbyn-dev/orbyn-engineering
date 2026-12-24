@@ -52,6 +52,9 @@ pub(crate) struct CrewRuntime {
     pub(crate) wake_persist_lock: Arc<Mutex<()>>,
     /// Order 4 Slice A: in-memory observation-only Chief wake counters/baselines. Not persisted.
     pub(crate) wake_observation: crate::crew::channel_runner::wake_observation::WakeObservation,
+    /// Active `ToolOnly` Chief-of-Staff per-run communication state (`#4668` / `#4671`).
+    /// In memory only; cleared on run close.
+    pub(crate) chief_comms: crate::crew::channel_runner::chief_comms::ChiefCommsRegistry,
     /// Counterexamples: the approved runner, cached capabilities and per-run cancellation.
     pub(crate) counterexamples: crate::crew::counterexamples::CounterexamplesRuntime,
     /// Monotonic per-thread `(canonical_fingerprint, revision)` cache for `ThreadSessionView`.
@@ -170,6 +173,7 @@ impl CrewRuntime {
             channel_runs,
             wake_persist_lock,
             wake_observation: Default::default(),
+            chief_comms: Default::default(),
             counterexamples: Default::default(),
             session_view_revisions: Mutex::new(HashMap::new()),
             window_capacity: Mutex::new(HashMap::new()),

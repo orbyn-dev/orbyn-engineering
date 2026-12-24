@@ -82,6 +82,7 @@ async fn computer_use_toggle_and_config_update_invalidate_warm_engines() {
         let entry = WarmEntry::new(
             "claude".into(),
             "run-1".into(),
+            orbyn_contracts::ChiefCommsMode::Standard,
             ("tok".into(), "http://127.0.0.1:1/mcp".into()),
             stand_in_warm("test").unwrap(),
             Box::new(move || {

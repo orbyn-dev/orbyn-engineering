@@ -249,6 +249,7 @@ impl RunManager {
             saved,
         );
         let driver_mode = self.coordinator_driver_mode(&thread, driver.as_ref(), mode);
+        let chief_comms_mode = self.resolved_chief_comms_mode(&thread);
         let scope = RunScope {
             run_id: format!("warm-{}", new_id()),
             thread_id: thread.id.clone(),
@@ -343,13 +344,18 @@ impl RunManager {
         let entry = crate::agents::engines::warm::WarmEntry::new(
             thread.engine.clone(),
             after_run,
+            chief_comms_mode,
             (token, url),
             process,
             Box::new(move || mcp.revoke(&revoked)),
         );
         let id = entry.id.clone();
-        // A run may have been admitted meanwhile; it would not have seen this one.
-        if self.store.thread(thread_id)?.active_run.is_some() {
+        // A run may have been admitted meanwhile, or the thread's Chief communication mode
+        // may have changed while the warm process was starting.
+        let latest = self.store.thread(thread_id)?;
+        if latest.active_run.is_some()
+            || self.resolved_chief_comms_mode(&latest) != chief_comms_mode
+        {
             return Ok(());
         }
         if self.engines.park_warm(thread_id, entry) {
@@ -405,6 +411,56 @@ impl RunManager {
         } else {
             PermissionMode::Supervised
         }
+    }
+
+    pub(super) fn resolved_chief_comms_mode(
+        &self,
+        thread: &Thread,
+    ) -> orbyn_contracts::ChiefCommsMode {
+        self.crew
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .map_or(orbyn_contracts::ChiefCommsMode::Standard, |core| {
+                core.resolve_chief_comms_mode(thread).effective
+            })
+    }
+
+    pub(crate) fn expected_warm_chief_comms_mode(
+        &self,
+        scope: &RunScope,
+        kind: &RunKind,
+    ) -> Result<orbyn_contracts::ChiefCommsMode> {
+        if *kind == RunKind::Compact {
+            return Ok(orbyn_contracts::ChiefCommsMode::Standard);
+        }
+        Ok(self
+            .store
+            .run_chief_comms_mode(&scope.run_id)?
+            .unwrap_or(orbyn_contracts::ChiefCommsMode::Standard))
+    }
+
+    pub(crate) fn take_matching_warm(
+        &self,
+        thread: &Thread,
+        previous: Option<&str>,
+        expected: orbyn_contracts::ChiefCommsMode,
+    ) -> Option<crate::agents::engines::warm::WarmEntry> {
+        self.engines.take_warm(&thread.id).filter(|entry| {
+            entry.engine == thread.engine
+                && previous == Some(entry.after_run.as_str())
+                && entry.chief_comms_mode == expected
+        })
+    }
+
+    pub(super) fn clear_chief_comms_state(&self, run_id: &str) {
+        if let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade) {
+            core.clear_chief_comms_run_state(run_id);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn close_run_for_test(&self, run_id: &str, state: RunState) -> Option<Run> {
+        self.close_run(run_id, state, None, None)
     }
 
     /// A limit the engine signalled, or one its failure text names.

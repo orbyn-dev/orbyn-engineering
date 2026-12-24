@@ -21,6 +21,7 @@ pub const STOP_TOOL: &str = "crew_stop";
 pub const RESTORE_PLAN_TOOL: &str = "crew_restore_plan";
 pub const RESTORE_CONTEXT_TOOL: &str = "crew_restore_context";
 pub const CONTEXT_CANDIDATES_TOOL: &str = "crew_context_candidates";
+pub const TELL_USER_TOOL: &str = "crew_tell_user";
 
 /// Whether `name` is a Crew tool.
 pub fn is_tool(name: &str) -> bool {
@@ -35,6 +36,7 @@ pub fn is_tool(name: &str) -> bool {
         RESTORE_PLAN_TOOL,
         RESTORE_CONTEXT_TOOL,
         CONTEXT_CANDIDATES_TOOL,
+        TELL_USER_TOOL,
     ]
     .contains(&name)
         || crate::crew::LEASE_TOOLS.contains(&name)
@@ -304,6 +306,7 @@ impl Core {
             RESTORE_PLAN_TOOL => self.crew_restore_plan_tool(binding, args).await,
             RESTORE_CONTEXT_TOOL => self.crew_restore_context_tool(binding, args).await,
             CONTEXT_CANDIDATES_TOOL => self.crew_context_candidates_tool(binding, args).await,
+            TELL_USER_TOOL => self.crew_tell_user_tool(binding, args),
             merge if crate::crew::MERGE_TOOLS.contains(&merge) => {
                 self.crew_merge_tool(binding, merge, args).await
             }

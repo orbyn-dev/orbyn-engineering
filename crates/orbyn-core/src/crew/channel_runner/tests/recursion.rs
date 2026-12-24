@@ -272,8 +272,31 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
     }
 
     // 1. tools/list hides legacy crew_* tools from channel bots and hides crew_delegate at depth=1.
+    let scope0 = RunScope {
+        run_id: builder_run_id.clone(),
+        thread_id: builder_child.id.clone(),
+        project_id: project.id.clone(),
+        engine: "claude".into(),
+        family: "claude".into(),
+        write_scope: None,
+        mode: PermissionMode::FullAccess,
+    };
+    let depth0_binding = McpBinding {
+        scope: scope0.clone(),
+        permission_prompt: false,
+        skills: Vec::new(),
+    };
+    let depth1_binding = McpBinding {
+        scope: RunScope {
+            run_id: "run-helper-1".into(),
+            thread_id: helper_child_fake.id.clone(),
+            ..scope0
+        },
+        permission_prompt: false,
+        skills: Vec::new(),
+    };
     let depth0_tools: Vec<String> = core
-        .crew_tool_specs_for_thread(&builder_child.id)
+        .crew_tool_specs_for_thread(&builder_child.id, &depth0_binding)
         .into_iter()
         .filter_map(|v| v.get("name").and_then(Value::as_str).map(str::to_owned))
         .collect();
@@ -286,7 +309,7 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
             "crew_restore_context".to_owned()
         ]
     );
-    let depth1_tools = core.crew_tool_specs_for_thread(&helper_child_fake.id);
+    let depth1_tools = core.crew_tool_specs_for_thread(&helper_child_fake.id, &depth1_binding);
     let depth1_names: Vec<String> = depth1_tools
         .into_iter()
         .filter_map(|v| v.get("name").and_then(Value::as_str).map(str::to_owned))
@@ -303,19 +326,6 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
 
     // 2. Direct calls to legacy crew_start / crew_route / crew_review / crew_queue_merge are refused
     //    on both depth=0 and depth=1 channel bots (Caller::ChannelBot, never Caller::Lead).
-    let depth1_binding = McpBinding {
-        scope: RunScope {
-            run_id: "run-helper-1".into(),
-            thread_id: helper_child_fake.id.clone(),
-            project_id: project.id.clone(),
-            engine: "alpha".into(),
-            family: "alpha".into(),
-            write_scope: None,
-            mode: PermissionMode::FullAccess,
-        },
-        permission_prompt: false,
-        skills: Vec::new(),
-    };
     let start_err = core
         .crew_start_tool(&depth1_binding, &json!({ "brief": {}, "answer_key": {} }))
         .await
