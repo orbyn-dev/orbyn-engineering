@@ -27,9 +27,10 @@ use tauri::AppHandle;
 #[cfg(test)]
 use super::drag_companion::{COMPANION_HEIGHT, COMPANION_WIDTH};
 use super::drag_companion::{
-    Rect2D, SettingsPresence, TccStep, dock_below_system_settings, fallback_centered_frame,
-    is_system_settings_owner,
+    Rect2D, SettingsPresence, TccStep, bundle_pill_label, dock_below_system_settings,
+    fallback_centered_frame, is_system_settings_owner,
 };
+use super::permissions_guide::PermissionPane;
 
 pub const SUPPORTED: bool = true;
 const WINDOW_LEVEL: isize = crate::desktop_coord::window_levels::TCC_COMPANION;
@@ -92,6 +93,20 @@ fn fill_dot(x: f64, y: f64, d: f64, col: &NSColor) {
 pub fn default_bundle_path() -> Option<String> {
     let p = NSBundle::mainBundle().bundlePath().to_string();
     (!p.trim().is_empty()).then(|| p.trim().to_owned())
+}
+
+pub fn open_settings_url_only(pane: PermissionPane) -> Result<(), String> {
+    let mut cmd = std::process::Command::new("/usr/bin/open");
+    crate::child_env::for_tool(&mut cmd);
+    let st = cmd
+        .arg(pane.settings_url())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|e| format!("Failed to open System Settings: {e}"))?;
+    st.success()
+        .then_some(())
+        .ok_or_else(|| format!("open exited with {st}"))
 }
 
 pub fn find_system_settings_window_rect() -> Option<Rect2D> {
@@ -415,7 +430,13 @@ impl OrbynTccCardView {
             w1,
         );
         draw_text(copy, [89.0, 17.5], 11.5, false, g1);
-        draw_text("Orbyn Computer Use", [px + 36.0, py + 12.0], 12.5, true, dk);
+        draw_text(
+            &bundle_pill_label(&self.ivars().path),
+            [px + 36.0, py + 12.0],
+            12.5,
+            true,
+            dk,
+        );
         draw_text(
             "×",
             [c.origin.x + 7.5, c.origin.y + 3.0],

@@ -544,6 +544,10 @@ describe("ComputerUsePage running-app picker", () => {
     // Tauri shell status was never used to overwrite helper status.
     expect(invoke).not.toHaveBeenCalledWith("computer_permissions_status");
 
+    // Helper mode must not render an ungrantable Microphone System Settings loop.
+    expect(screen.queryByRole("button", { name: "Open System Settings for Microphone" })).toBeNull();
+    expect(screen.getByText("Managed in Voice")).toBeVisible();
+
     // Clicking Open System Settings routes to POST /api/computer/permissions/open, not Tauri.
     await user.click(screen.getByRole("button", { name: "Open System Settings for Accessibility" }));
     expect(openPaneSpy).toHaveBeenCalledExactlyOnceWith("accessibility");

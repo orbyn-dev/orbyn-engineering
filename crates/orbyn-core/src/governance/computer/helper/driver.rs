@@ -49,6 +49,24 @@ struct HelperState {
     last_error: Option<String>,
     last_launch_failure: Option<(Instant, String)>,
     desired_safety: Option<(bool, bool)>,
+    safety_epoch: u64,
+}
+
+impl HelperState {
+    fn clear_desired_safety(&mut self) {
+        self.desired_safety = None;
+        self.safety_epoch = self.safety_epoch.wrapping_add(1);
+    }
+}
+
+fn inactive_safety_status(pointer_pause: bool, double_esc_abort: bool) -> HelperSafetyStatus {
+    HelperSafetyStatus {
+        active: false,
+        paused_by_human: false,
+        aborted_by_esc: false,
+        pointer_pause,
+        double_esc_abort,
+    }
 }
 
 /// [`DesktopDriver`] delegating automation, TCC checks, and safety monitoring to `orbyn-computer-use`.
@@ -92,7 +110,7 @@ impl HelperDesktopDriver {
     }
 
     async fn ensure_connected_locked(&self, bypass_backoff: bool) -> DrvRes<Arc<HelperClient>> {
-        let desired_safety = {
+        {
             let mut g = self.state.lock().await;
             if let Some(a) = g.active.as_ref()
                 && a.client.is_connected()
@@ -106,8 +124,7 @@ impl HelperDesktopDriver {
             {
                 return Err(ComputerError::PlatformError(msg.clone()));
             }
-            g.desired_safety
-        };
+        }
 
         let launched = match self.launcher.connect_or_launch().await {
             Ok(launched) => launched,
@@ -128,10 +145,17 @@ impl HelperDesktopDriver {
         let client = Arc::new(client);
         let mut src = client.subscribe_events();
         let dst = self.events_tx.clone();
+        let relay_state = Arc::clone(&self.state);
         let relay = tokio::spawn(async move {
             loop {
                 match src.recv().await {
                     Ok(ev) => {
+                        if matches!(
+                            ev,
+                            HelperEvent::PausedByHuman { .. } | HelperEvent::AbortedByEsc
+                        ) {
+                            relay_state.lock().await.clear_desired_safety();
+                        }
                         let _ = dst.send(ev);
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
@@ -139,7 +163,7 @@ impl HelperDesktopDriver {
                 }
             }
         });
-        {
+        let (desired_safety, epoch) = {
             let mut g = self.state.lock().await;
             g.active = Some(ActiveConn {
                 client: Arc::clone(&client),
@@ -149,18 +173,26 @@ impl HelperDesktopDriver {
             });
             g.last_error = None;
             g.last_launch_failure = None;
-        }
+            (g.desired_safety, g.safety_epoch)
+        };
 
-        if let Some((pointer_pause, double_esc_abort)) = desired_safety
-            && let Err(err) = client
+        if let Some((pointer_pause, double_esc_abort)) = desired_safety {
+            match client
                 .request(Hr::SafetyStart {
                     pointer_pause,
                     double_esc_abort,
                     initial_anchor: None,
                 })
                 .await
-        {
-            tracing::warn!(%err, "failed to restore helper safety monitor after connect");
+            {
+                Ok(_) if self.state.lock().await.safety_epoch != epoch => {
+                    let _ = client.request(Hr::SafetyStop).await;
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::warn!(%err, "failed to restore helper safety monitor after connect");
+                }
+            }
         }
         Ok(client)
     }
@@ -230,13 +262,19 @@ impl HelperDesktopDriver {
         double_esc_abort: bool,
         initial_anchor: Option<(f64, f64)>,
     ) -> DrvRes<HelperSafetyStatus> {
-        let req = Hr::SafetyStart {
-            pointer_pause,
-            double_esc_abort,
-            initial_anchor,
-        };
-        let status = expect!(self, req, Hp::SafetyStatus(s) => s)?;
-        self.state.lock().await.desired_safety = status
+        let epoch = self.state.lock().await.safety_epoch;
+        let status = expect!(self, Hr::SafetyStart { pointer_pause, double_esc_abort, initial_anchor }, Hp::SafetyStatus(s) => s)?;
+        let mut g = self.state.lock().await;
+        if g.safety_epoch != epoch {
+            g.desired_safety = None;
+            drop(g);
+            self.safety_stop_if_running().await;
+            return Ok(inactive_safety_status(
+                status.pointer_pause,
+                status.double_esc_abort,
+            ));
+        }
+        g.desired_safety = status
             .active
             .then_some((status.pointer_pause, status.double_esc_abort));
         Ok(status)
@@ -247,25 +285,40 @@ impl HelperDesktopDriver {
         pointer_pause: Option<bool>,
         double_esc_abort: Option<bool>,
     ) -> DrvRes<HelperSafetyStatus> {
+        let epoch = self.state.lock().await.safety_epoch;
         let req = Hr::SafetyConfigure {
             pointer_pause,
             double_esc_abort,
         };
         let status = expect!(self, req, Hp::SafetyStatus(s) => s)?;
-        self.state.lock().await.desired_safety = status
-            .active
-            .then_some((status.pointer_pause, status.double_esc_abort));
+        let mut g = self.state.lock().await;
+        if g.safety_epoch == epoch {
+            g.desired_safety = status
+                .active
+                .then_some((status.pointer_pause, status.double_esc_abort));
+        }
         Ok(status)
     }
 
     pub async fn safety_stop(&self) -> DrvRes<HelperSafetyStatus> {
-        self.state.lock().await.desired_safety = None;
+        self.state.lock().await.clear_desired_safety();
         expect!(self, Hr::SafetyStop, Hp::SafetyStatus(s) => s)
     }
 
     pub async fn safety_panic_stop(&self) -> DrvRes<HelperSafetyStatus> {
-        self.state.lock().await.desired_safety = None;
-        expect!(self, Hr::SafetyPanicStop, Hp::SafetyStatus(s) => s)
+        self.state.lock().await.clear_desired_safety();
+        let Some(c) = self.running_client().await else {
+            return Ok(inactive_safety_status(false, false));
+        };
+        let res = c.request(Hr::SafetyPanicStop).await;
+        self.invalidate_if_disconnected(&c, res.as_ref().err())
+            .await;
+        match res? {
+            Hp::SafetyStatus(s) => Ok(s),
+            o => Err(ComputerError::PlatformError(format!(
+                "bad safety_panic_stop: {o:?}"
+            ))),
+        }
     }
 
     pub async fn safety_status(&self) -> DrvRes<HelperSafetyStatus> {
@@ -273,7 +326,7 @@ impl HelperDesktopDriver {
     }
 
     pub async fn safety_stop_if_running(&self) {
-        self.state.lock().await.desired_safety = None;
+        self.state.lock().await.clear_desired_safety();
         if let Some(c) = self.running_client().await {
             let res = c.request(Hr::SafetyStop).await;
             self.invalidate_if_disconnected(&c, res.as_ref().err())
@@ -493,12 +546,47 @@ async fn wait_for_pid_exit(pid: u32) {
     }
 }
 
-fn pid_alive(pid: u32) -> bool {
-    // SAFETY: signal 0 only checks process existence without delivering a signal.
-    let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    if rc == 0 {
-        return true;
+pub(super) fn pid_alive_from_kill(rc: libc::c_int, errno: Option<i32>) -> bool {
+    rc == 0 || errno == Some(libc::EPERM)
+}
+
+pub(super) fn pid_alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    if pid <= 0 {
+        return false;
     }
-    let errno = std::io::Error::last_os_error().raw_os_error();
-    errno != Some(libc::ESRCH) && errno != Some(libc::EPERM)
+    // SAFETY: signal 0 only checks process existence without delivering a signal.
+    let rc = unsafe { libc::kill(pid, 0) };
+    let errno = (rc != 0)
+        .then(|| std::io::Error::last_os_error().raw_os_error())
+        .flatten();
+    pid_alive_from_kill(rc, errno)
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) async fn terminate_pids_gracefully(pids: &[u32], grace: Duration) {
+    let targets: Vec<libc::pid_t> = pids
+        .iter()
+        .filter_map(|&p| libc::pid_t::try_from(p).ok().filter(|&v| v > 0))
+        .filter(|&p| p as u32 != std::process::id())
+        .collect();
+    if targets.is_empty() {
+        return;
+    }
+    for &pid in &targets {
+        // SAFETY: validated positive PID distinct from our own process.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+    let deadline = Instant::now() + grace;
+    while !targets.iter().all(|&pid| !pid_alive(pid as u32)) && Instant::now() < deadline {
+        tokio::time::sleep(RESTART_POLL_INTERVAL).await;
+    }
+    for &pid in &targets {
+        if pid_alive(pid as u32) {
+            // SAFETY: validated positive PID distinct from our own process.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
 }

@@ -7,17 +7,21 @@ pub mod driver;
 pub mod launcher;
 
 #[cfg(all(test, unix))]
+mod review_tests;
+#[cfg(all(test, unix))]
 mod tests;
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use orbyn_computer::{HelperEvent, HelperPermissionsStatus};
-use orbyn_contracts::{ComputerMode, ComputerUseConfig, SystemPermissionStatus};
+use orbyn_contracts::{ActionKind, ComputerMode, ComputerUseConfig, SystemPermissionStatus};
 use serde::{Deserialize, Serialize};
-use tokio::sync::{broadcast, watch};
+use serde_json::json;
+use tokio::sync::{Notify, broadcast, watch};
 
-use super::ComputerBackend;
 use super::native_parse::plain_permission_status;
+use super::{ComputerBackend, ComputerCommand, ResolvedAction};
 use crate::store::Store;
 
 #[cfg(unix)]
@@ -66,6 +70,7 @@ pub(super) struct HelperEventBridge {
     tx: watch::Sender<Option<HelperInterrupt>>,
     pending: Mutex<Option<broadcast::Receiver<HelperEvent>>>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    cleanup_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl HelperEventBridge {
@@ -79,6 +84,7 @@ impl HelperEventBridge {
             tx,
             pending: Mutex::new(rx),
             task: Mutex::new(None),
+            cleanup_task: Mutex::new(None),
         };
         bridge.ensure_started(&store, &backend);
         bridge
@@ -96,7 +102,55 @@ impl HelperEventBridge {
         else {
             return;
         };
-        let (store, backend, tx) = (Arc::clone(store), Arc::clone(backend), self.tx.clone());
+        let cleanup_notify = Arc::new(Notify::new());
+        let (cleanup_store, cleanup_backend, worker_notify) = (
+            Arc::clone(store),
+            Arc::clone(backend),
+            Arc::clone(&cleanup_notify),
+        );
+        let cleanup_task = h.spawn(async move {
+            loop {
+                worker_notify.notified().await;
+                let latest = cleanup_store.computer_use_config().unwrap_or_default();
+                if !latest.enabled || latest.mode == ComputerMode::Off {
+                    let _ =
+                        tokio::time::timeout(Duration::from_secs(2), cleanup_backend.stop_stream())
+                            .await;
+                    let latest = cleanup_store.computer_use_config().unwrap_or_default();
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(2),
+                        cleanup_backend.sync_safety_monitor(&latest),
+                    )
+                    .await;
+                    if !latest.enabled || latest.mode == ComputerMode::Off {
+                        let overlay_backend = Arc::clone(&cleanup_backend);
+                        tokio::spawn(async move {
+                            let clear = ResolvedAction {
+                                kind: ActionKind::Computer,
+                                target: "overlay.clear".to_owned(),
+                                summary: "Clear desktop overlay after human interrupt".to_owned(),
+                                command: ComputerCommand::DesktopOverlay {
+                                    command: "overlay.clear".to_owned(),
+                                    payload: json!({}),
+                                },
+                            };
+                            let _ = tokio::time::timeout(
+                                Duration::from_secs(2),
+                                overlay_backend.perform(&clear),
+                            )
+                            .await;
+                        });
+                    }
+                } else {
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(2),
+                        cleanup_backend.sync_safety_monitor(&latest),
+                    )
+                    .await;
+                }
+            }
+        });
+        let (store, tx) = (Arc::clone(store), self.tx.clone());
         let task = h.spawn(async move {
             loop {
                 let interrupt = match rx.recv().await {
@@ -107,7 +161,6 @@ impl HelperEventBridge {
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => break,
                 };
-                backend.stop_stream_sync();
                 let mut next = match store.computer_use_config() {
                     Ok(cfg) => cfg,
                     Err(err) => {
@@ -126,10 +179,12 @@ impl HelperEventBridge {
                         "failed to persist disabled Computer Use config on helper interrupt"
                     );
                 }
+                // Broadcast immediately so UI/orchestrator reacts with zero RPC latency.
                 let _ = tx.send(Some(interrupt));
-                backend.stop_stream().await;
+                cleanup_notify.notify_one();
             }
         });
+        *self.cleanup_task.lock().unwrap_or_else(|e| e.into_inner()) = Some(cleanup_task);
         *self.task.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
     }
 
@@ -144,6 +199,14 @@ impl HelperEventBridge {
     }
     pub(super) fn abort(&self) {
         if let Some(h) = self.task.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            h.abort();
+        }
+        if let Some(h) = self
+            .cleanup_task
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
             h.abort();
         }
     }
@@ -183,7 +246,7 @@ pub fn helper_unavailable_permissions(
     out.helper_running = Some(false);
     out.helper_bundle_id = s.and_then(|x| x.bundle_id.clone());
     out.helper_bundle_path = s.and_then(|x| x.bundle_path.clone());
-    out.helper_installed = Some(s.is_none_or(|x| x.installed));
+    out.helper_installed = Some(s.is_some_and(|x| x.installed));
     out.ad_hoc_signed = s.and_then(|x| x.ad_hoc_signed);
     out
 }

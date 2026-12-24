@@ -21,12 +21,14 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::client::HelperClient;
+use super::driver::{pid_alive, pid_alive_from_kill, terminate_pids_gracefully};
 use super::launcher::*;
-use super::{HelperDesktopDriver, HelperInterrupt};
+use super::{HelperDesktopDriver, HelperInterrupt, HelperStatus, helper_unavailable_permissions};
 use crate::CoreConfig;
 use crate::app::Core;
 use crate::error::CoreError;
 use crate::governance::computer::{Caller, ComputerConfig, LocalBackend};
+use crate::host::shell::ShellBridge;
 use crate::testing::TempDir;
 
 struct StubPermissions {
@@ -318,10 +320,13 @@ async fn helper_driver_end_to_end_rpc_and_error_mapping() {
 #[tokio::test]
 async fn gateway_interrupts_and_core_permissions_use_helper_as_single_owner() {
     let h = spawn_helper();
-    let backend = Arc::new(LocalBackend::with_helper_driver(
-        ComputerConfig::default(),
-        h.driver.clone(),
-    ));
+    let shell = Arc::new(ShellBridge::default());
+    let (shell_tx, mut shell_rx) = tokio::sync::mpsc::unbounded_channel();
+    shell.attach(shell_tx);
+    let backend = Arc::new(
+        LocalBackend::with_helper_driver(ComputerConfig::default(), h.driver.clone())
+            .with_shell(shell),
+    );
     let mut cfg = CoreConfig::new(h._dir.path().join("core-data"), "http://127.0.0.1:1".into());
     cfg.engines.lookup_latest = false;
     let core = Core::open_with(cfg, backend).unwrap();
@@ -391,6 +396,16 @@ async fn gateway_interrupts_and_core_permissions_use_helper_as_single_owner() {
         core.computer.act(caller, act.clone()).await,
         Err(CoreError::PolicyDenied(_))
     ));
+    let shell_msg = tokio::time::timeout(Duration::from_secs(2), shell_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(shell_msg["type"], "computer_overlay_dispatch");
+    assert_eq!(shell_msg["command"]["kind"], "clear");
+    assert!(
+        !h.safety.status().active && !h.safety.status().paused_by_human,
+        "HelperEventBridge must stop helper safety on PausedByHuman"
+    );
 
     core.set_computer_use_config(enabled.clone()).unwrap();
     core.computer.sync_safety_monitor(&enabled).await;
@@ -407,6 +422,16 @@ async fn gateway_interrupts_and_core_permissions_use_helper_as_single_owner() {
         core.computer.act(caller, act).await,
         Err(CoreError::PolicyDenied(_))
     ));
+    let shell_msg2 = tokio::time::timeout(Duration::from_secs(2), shell_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(shell_msg2["type"], "computer_overlay_dispatch");
+    assert_eq!(shell_msg2["command"]["kind"], "clear");
+    assert!(
+        !h.safety.status().active && !h.safety.status().aborted_by_esc,
+        "HelperEventBridge must stop helper safety on AbortedByEsc"
+    );
 
     core.computer.shutdown().await;
     h.server.shutdown().await;
@@ -467,4 +492,60 @@ async fn driver_restores_safety_on_reconnect_and_client_cleans_cancelled_pending
     client.shutdown().await.unwrap();
     driver.shutdown_helper().await.unwrap();
     server2.shutdown().await;
+}
+
+#[tokio::test]
+async fn unavailable_permissions_eperm_liveness_and_orphan_termination() {
+    // 1. helper_unavailable_permissions must never claim helper_installed=true when status is None.
+    let none_perms = helper_unavailable_permissions(None, "helper missing");
+    assert_eq!(none_perms.helper_installed, Some(false));
+    assert_eq!(none_perms.helper_running, Some(false));
+    let mk_status = |installed| HelperStatus {
+        installed,
+        staged: installed,
+        running: false,
+        bundle_id: None,
+        bundle_path: None,
+        pid: None,
+        ad_hoc_signed: None,
+        error: None,
+    };
+    assert_eq!(
+        helper_unavailable_permissions(Some(&mk_status(false)), "err").helper_installed,
+        Some(false)
+    );
+    assert_eq!(
+        helper_unavailable_permissions(Some(&mk_status(true)), "err").helper_installed,
+        Some(true)
+    );
+
+    // 2. EPERM from kill(pid, 0) means the process exists and is alive (aligned with unix_socket.rs).
+    assert!(pid_alive_from_kill(0, None));
+    assert!(pid_alive_from_kill(-1, Some(libc::EPERM)));
+    assert!(!pid_alive_from_kill(-1, Some(libc::ESRCH)));
+    assert!(!pid_alive_from_kill(-1, Some(libc::EINVAL)));
+    assert!(!pid_alive(0) && !pid_alive(u32::MAX) && pid_alive(std::process::id()));
+
+    // 3. Orphan helper PID discovery matches only exact --socket arg on orbyn-computer-use.
+    let target = Path::new("/tmp/orbyn-cu-99-abcdef/h.sock");
+    let ps = "\
+  101 /Applications/Orbyn Computer Use.app/Contents/MacOS/orbyn-computer-use --socket /tmp/orbyn-cu-99-abcdef/h.sock --token-file /tmp/t\n\
+  102 /Applications/Orbyn Computer Use.app/Contents/MacOS/orbyn-computer-use --socket /tmp/orbyn-cu-99-abcdef/h.sock2\n\
+  103 /usr/bin/sleep --socket /tmp/orbyn-cu-99-abcdef/h.sock\n\
+  104 /Applications/Orbyn Computer Use.app/Contents/MacOS/orbyn-computer-use --socket /tmp/orbyn-cu-99-abcdef/h.sock\n";
+    assert_eq!(find_pids_matching_socket(ps, target, 104), vec![101]);
+
+    // 4. terminate_pids_gracefully terminates a real spawned child process cleanly.
+    let mut child = tokio::process::Command::new("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .expect("spawn sleep");
+    let pid = child.id().expect("child pid");
+    assert!(pid_alive(pid));
+    terminate_pids_gracefully(&[pid], Duration::from_millis(300)).await;
+    let status = tokio::time::timeout(Duration::from_secs(2), child.wait())
+        .await
+        .expect("child must exit after terminate_pids_gracefully")
+        .expect("wait child");
+    assert!(!status.success());
 }

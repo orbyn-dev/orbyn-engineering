@@ -28,6 +28,7 @@ const DEFAULT_PARENT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const EVENT_BROADCAST_CAPACITY: usize = 256;
 const CLIENT_OUTBOUND_QUEUE: usize = 128;
 const MAX_CONCURRENT_CONNECTIONS: usize = 32;
+const MAX_IN_FLIGHT_RPCS_PER_CONN: usize = 32;
 const PRE_AUTH_MAX_FRAME_BYTES: usize = 8 * 1024;
 const AUTH_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_FAILED_AUTH_ATTEMPTS: usize = 3;
@@ -322,11 +323,13 @@ async fn handle_connection(
     }
 
     let (read_half, mut write_half) = stream.into_split();
+    let (urgent_tx, mut urgent_rx) = mpsc::channel::<HelperResponseEnvelope>(32);
     let (out_tx, mut out_rx) = mpsc::channel::<HelperResponseEnvelope>(CLIENT_OUTBOUND_QUEUE);
     let max_frame_bytes = shared.max_frame_bytes;
     let mut writer_shutdown_rx = shared.shutdown_tx.subscribe();
 
     let writer_task = tokio::spawn(async move {
+        let mut out_closed = false;
         loop {
             let next = tokio::select! {
                 biased;
@@ -336,7 +339,17 @@ async fn handle_connection(
                     }
                     continue;
                 }
-                msg = out_rx.recv() => msg,
+                msg = urgent_rx.recv() => match msg {
+                    Some(env) => Some(env),
+                    None => out_rx.try_recv().ok(),
+                },
+                msg = out_rx.recv(), if !out_closed => match msg {
+                    Some(env) => Some(env),
+                    None => {
+                        out_closed = true;
+                        continue;
+                    }
+                },
             };
             let Some(envelope) = next else {
                 break;
@@ -365,7 +378,10 @@ async fn handle_connection(
     let mut failed_auth_attempts = 0usize;
     let auth_deadline = tokio::time::Instant::now() + AUTH_HANDSHAKE_TIMEOUT;
     let mut event_forwarder: Option<JoinHandle<()>> = None;
+    let mut rpc_tasks: Vec<JoinHandle<()>> = Vec::new();
+    let rpc_semaphore = Arc::new(Semaphore::new(MAX_IN_FLIGHT_RPCS_PER_CONN));
     let mut shutdown_rx = shared.shutdown_tx.subscribe();
+    let mut shutdown_requested = false;
 
     loop {
         let frame_limit = if authenticated {
@@ -478,44 +494,74 @@ async fn handle_connection(
             continue;
         }
 
+        rpc_tasks.retain(|h| !h.is_finished());
         let is_shutdown = matches!(envelope.request, HelperRequest::Shutdown);
-        let result = dispatch_authenticated(&envelope, &shared).await;
-        if !send_bounded(
-            &out_tx,
-            HelperResponseEnvelope::Response {
-                id: envelope.id,
-                result,
-            },
-        )
-        .await
-        {
-            break;
-        }
-
-        if is_shutdown {
-            if let Some(handle) = event_forwarder.take() {
-                handle.abort();
+        let urgent = matches!(
+            envelope.request,
+            HelperRequest::Shutdown
+                | HelperRequest::SafetyPanicStop
+                | HelperRequest::SafetyStop
+                | HelperRequest::SafetyStatus
+                | HelperRequest::StreamStop
+                | HelperRequest::Health
+                | HelperRequest::Hello { .. }
+        );
+        if urgent {
+            let result = dispatch_authenticated(&envelope, &shared).await;
+            if is_shutdown {
+                rpc_tasks.drain(..).for_each(|t| t.abort());
+                if let Some(handle) = event_forwarder.take() {
+                    handle.abort();
+                }
             }
-            drop(out_tx);
-            let _ = tokio::time::timeout(SHUTDOWN_DRAIN_TIMEOUT, writer_task).await;
-            let _ = shared.shutdown_tx.send(true);
-            shared
-                .authenticated_connections
-                .fetch_sub(1, Ordering::AcqRel);
-            return;
+            if !send_reply(&urgent_tx, envelope.id, result).await {
+                break;
+            }
+            if is_shutdown {
+                shutdown_requested = true;
+                break;
+            }
+            continue;
         }
+        let Ok(rpc_permit) = Arc::clone(&rpc_semaphore).try_acquire_owned() else {
+            let err =
+                HelperResult::err(HelperErrorKind::Internal, "too many concurrent helper RPCs");
+            if !send_reply(&urgent_tx, envelope.id, err).await {
+                break;
+            }
+            continue;
+        };
+        let (task_shared, task_tx) = (Arc::clone(&shared), out_tx.clone());
+        rpc_tasks.push(tokio::spawn(async move {
+            let _rpc_permit = rpc_permit;
+            let result = dispatch_authenticated(&envelope, &task_shared).await;
+            let _ = send_reply(&task_tx, envelope.id, result).await;
+        }));
     }
 
+    rpc_tasks.drain(..).for_each(|t| t.abort());
     if let Some(handle) = event_forwarder {
         handle.abort();
     }
+    drop(urgent_tx);
     drop(out_tx);
     let _ = tokio::time::timeout(SHUTDOWN_DRAIN_TIMEOUT, writer_task).await;
+    if shutdown_requested {
+        let _ = shared.shutdown_tx.send(true);
+    }
     if authenticated {
         shared
             .authenticated_connections
             .fetch_sub(1, Ordering::AcqRel);
     }
+}
+
+async fn send_reply(
+    tx: &mpsc::Sender<HelperResponseEnvelope>,
+    id: u64,
+    result: HelperResult,
+) -> bool {
+    send_bounded(tx, HelperResponseEnvelope::Response { id, result }).await
 }
 
 async fn send_bounded(
