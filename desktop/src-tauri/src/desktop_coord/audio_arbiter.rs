@@ -64,6 +64,14 @@ impl AudioArbiter {
         self.lock().clone()
     }
 
+    /// Returns `true` iff `expected` is still the active non-idle lease (same owner & generation).
+    pub fn is_current(&self, expected: &AudioLease) -> bool {
+        let cur = self.lock();
+        !expected.owner.is_idle()
+            && cur.owner == expected.owner
+            && cur.generation == expected.generation
+    }
+
     /// Claims ownership, returning any previous non-idle owner that must be preempted.
     /// Re-acquiring with the same active owner is idempotent and returns `None`.
     pub fn acquire(&self, owner: AudioOwner) -> Option<AudioOwner> {
@@ -166,6 +174,7 @@ mod tests {
         assert!(!arbiter.release_lease(&p1.lease));
         assert_eq!(arbiter.current(), preview("chime"));
         assert!(arbiter.release_lease(&p2.lease));
+        assert!(!arbiter.is_current(&p2.lease));
         assert_eq!(arbiter.current(), AudioOwner::Idle);
     }
 

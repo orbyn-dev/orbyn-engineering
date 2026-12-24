@@ -6,6 +6,10 @@
 
 mod active_window;
 mod hotkey;
+mod live_capture;
+#[cfg(test)]
+mod live_capture_tests;
+mod live_transport;
 mod types;
 mod worker;
 
@@ -20,8 +24,9 @@ use tauri_plugin_global_shortcut::Shortcut;
 
 pub use self::hotkey::DesktopVoiceHotkeyResult;
 pub use self::types::{
-    DesktopVoiceModelPack, DesktopVoiceStartOptions, DesktopVoiceStartResult, DesktopVoiceStatus,
-    DesktopVoiceStopResult, DesktopVoiceTranscriptEvent,
+    DesktopLiveCaptureOptions, DesktopLiveCaptureStartResult, DesktopVoiceModelPack,
+    DesktopVoiceStartOptions, DesktopVoiceStartResult, DesktopVoiceStatus, DesktopVoiceStopResult,
+    DesktopVoiceTranscriptEvent,
 };
 use self::worker::{WorkerParams, run_voice_worker};
 use crate::desktop_coord::{AudioArbiter, AudioLease, AudioOwner};
@@ -88,6 +93,7 @@ pub struct DesktopVoiceState {
     next_session_seq: AtomicU64,
     inner: Arc<Mutex<VoiceRuntimeState>>,
     hotkey_apply_lock: Mutex<()>,
+    live_capture: live_capture::LiveCaptureRuntime,
 }
 
 impl Default for DesktopVoiceState {
@@ -96,6 +102,7 @@ impl Default for DesktopVoiceState {
             next_session_seq: AtomicU64::new(1),
             inner: Arc::new(Mutex::new(VoiceRuntimeState::default())),
             hotkey_apply_lock: Mutex::new(()),
+            live_capture: live_capture::LiveCaptureRuntime::default(),
         }
     }
 }
@@ -346,6 +353,7 @@ impl DesktopVoiceState {
 /// Stops any active voice session and unregisters the voice hotkey cleanly on `RunEvent::Exit`.
 pub fn shutdown(app: &AppHandle) {
     if let Some(voice) = app.try_state::<DesktopVoiceState>() {
+        let _ = voice.live_capture.stop(true);
         let _ = voice.cancel_session(app.try_state::<AudioArbiter>().as_deref());
         voice.unregister_hotkey(app);
     }
@@ -390,7 +398,7 @@ pub(super) fn build_resolver(
     resolver
 }
 
-fn require_caller(window: &WebviewWindow) -> Result<(), String> {
+pub(super) fn require_caller(window: &WebviewWindow) -> Result<(), String> {
     crate::presence::require_caller(window).map_err(|_| FORBIDDEN.to_owned())
 }
 
@@ -452,6 +460,7 @@ pub fn voice_start(
     let worker_app = app.clone();
     let arbiter = app.try_state::<AudioArbiter>();
     let arb = arbiter.as_deref();
+    let _ = state.live_capture.stop(true);
     let (session_id, finish_flag, cancel_flag) =
         state.begin_session(requested_engine, engine, arb)?;
     let inner = Arc::clone(&state.inner);
@@ -528,6 +537,53 @@ pub fn voice_list_models(
     require_caller(&window)?;
     let resource_dir = app.path().resource_dir().ok();
     list_model_packs(resource_dir.as_deref())
+}
+
+#[tauri::command]
+pub async fn voice_live_capture_start(
+    window: WebviewWindow,
+    app: AppHandle,
+    options: DesktopLiveCaptureOptions,
+) -> Result<DesktopLiveCaptureStartResult, String> {
+    require_caller(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        live_capture::start_live_capture_blocking(app, options)
+    })
+    .await
+    .map_err(|err| format!("Live voice capture failed to start: {err}"))?
+}
+
+#[tauri::command]
+pub fn voice_live_capture_set_muted(
+    window: WebviewWindow,
+    state: State<'_, DesktopVoiceState>,
+    muted: bool,
+) -> Result<bool, String> {
+    require_caller(&window)?;
+    Ok(state.live_capture.set_muted(muted))
+}
+
+#[tauri::command]
+pub fn voice_live_capture_set_speaking(
+    window: WebviewWindow,
+    state: State<'_, DesktopVoiceState>,
+    speaking: bool,
+) -> Result<bool, String> {
+    require_caller(&window)?;
+    Ok(state.live_capture.set_speaking(speaking))
+}
+
+#[tauri::command]
+pub async fn voice_live_capture_stop(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<bool, String> {
+    require_caller(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<DesktopVoiceState>().live_capture.stop(true)
+    })
+    .await
+    .map_err(|err| err.to_string())
 }
 
 #[cfg(test)]

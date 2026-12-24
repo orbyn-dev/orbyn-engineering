@@ -79,3 +79,26 @@ pub struct DesktopVoiceTranscriptEvent {
     pub utterance_seq: Option<u64>,
     pub error: Option<String>,
 }
+
+/// Parameters accepted by `voice_live_capture_start`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DesktopLiveCaptureOptions {
+    #[serde(alias = "sessionId")]
+    pub session_id: String,
+    #[serde(default)]
+    pub provider: orbyn_contracts::LiveTalkerProvider,
+    #[serde(default)]
+    pub engine: Option<VoiceEngineKind>,
+    #[serde(default)]
+    pub locale: Option<String>,
+    #[serde(default, alias = "turnEndSilenceMs")]
+    pub turn_end_silence_ms: Option<u32>,
+}
+
+/// Result returned by `voice_live_capture_start`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DesktopLiveCaptureStartResult {
+    pub active: bool,
+    pub session_id: String,
+    pub hardware_aec: bool,
+}

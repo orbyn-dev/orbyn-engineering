@@ -1,8 +1,9 @@
 import { create } from "zustand";
 import { ApiFailure, api } from "../../../api/client";
-import type { LiveTalkerProvider, LiveTalkerStatus, LiveTalkerStreamEvent, VoiceCatalogPreset } from "../../../api/types";
+import type { LiveTalkerProvider, LiveTalkerStatus, LiveTalkerStreamEvent, VoiceCatalogPreset, VoiceEngineKind } from "../../../api/types";
 import { CURATED_VOICE_PRESETS } from "../../../product/voice/voiceCatalog";
 import type { BotState } from "../../crew";
+import { isDesktopLiveCaptureAvailable, setDesktopLiveCaptureMuted, setDesktopLiveCaptureSpeaking, startDesktopLiveCapture, stopDesktopLiveCapture } from "../api/voiceBridgeDesktop";
 import { useLiveVoiceUiStore } from "./liveVoiceUiStore";
 import { useVoiceStore } from "./voiceStore";
 
@@ -21,14 +22,10 @@ export const VOICE_SPEED_MAX = 1.5;
 export const VOICE_SPEED_STEP = 0.05;
 
 export const VOICE_LANGUAGE_OPTIONS: readonly VoiceLanguageOption[] = [
-  { value: "auto", label: "Auto-detect" },
-  { value: "en", label: "English", locale: "en-US" },
-  { value: "vi", label: "Vietnamese", locale: "vi-VN" },
-  { value: "ja", label: "Japanese", locale: "ja-JP" },
-  { value: "es", label: "Spanish", locale: "es-ES" },
-  { value: "fr", label: "French", locale: "fr-FR" },
-  { value: "de", label: "German", locale: "de-DE" },
-  { value: "ko", label: "Korean", locale: "ko-KR" },
+  { value: "auto", label: "Auto-detect" }, { value: "en", label: "English", locale: "en-US" },
+  { value: "vi", label: "Vietnamese", locale: "vi-VN" }, { value: "ja", label: "Japanese", locale: "ja-JP" },
+  { value: "es", label: "Spanish", locale: "es-ES" }, { value: "fr", label: "French", locale: "fr-FR" },
+  { value: "de", label: "German", locale: "de-DE" }, { value: "ko", label: "Korean", locale: "ko-KR" },
   { value: "zh", label: "Chinese", locale: "zh-CN" },
 ];
 
@@ -82,6 +79,7 @@ function writePrefs(prefs: StoredPrefs): void {
 function errorText(failure: unknown): string {
   if (failure instanceof ApiFailure && failure.message.trim()) return failure.message.trim();
   if (failure instanceof Error && failure.message.trim()) return failure.message.trim();
+  if (typeof failure === "string" && failure.trim()) return failure.trim();
   return "Live voice session could not be started.";
 }
 
@@ -95,6 +93,32 @@ let mountedOverlays = 0;
 let liveStreamAbort: AbortController | null = null;
 let stopLiveStreamFn: (() => void) | null = null;
 let assistantCaptionFinal = true;
+let desktopCaptureActive = false;
+let lastDesktopSpeaking = false;
+
+function syncDesktopSpeaking(speaking: boolean): void {
+  const next = desktopCaptureActive && speaking;
+  if (next === lastDesktopSpeaking) return;
+  lastDesktopSpeaking = next;
+  if (isDesktopLiveCaptureAvailable()) void setDesktopLiveCaptureSpeaking(next).catch(() => undefined);
+}
+function stopDesktopCaptureSafe(): Promise<void> {
+  desktopCaptureActive = false;
+  lastDesktopSpeaking = false;
+  return isDesktopLiveCaptureAvailable() ? stopDesktopLiveCapture().then(() => undefined).catch(() => undefined) : Promise.resolve();
+}
+async function resolvePersistedCapturePrefs(): Promise<{ engine: VoiceEngineKind | null; locale: string | null; turnEndSilenceMs: number | null }> {
+  let { voiceEngine: engine, voiceLocale: locale, turnEndSilenceMs } = useVoiceStore.getState();
+  if ((engine === null || turnEndSilenceMs === null) && typeof api.voiceConfig === "function") {
+    try {
+      const cfg = await api.voiceConfig();
+      engine ??= cfg.engine ?? null;
+      locale ??= cfg.locale ?? null;
+      turnEndSilenceMs ??= cfg.turn_end_silence_ms ?? null;
+    } catch { /* fallback to hydrated values */ }
+  }
+  return { engine, locale, turnEndSilenceMs };
+}
 
 function teardownLiveStream(): void {
   if (stopLiveStreamFn) { const stop = stopLiveStreamFn; stopLiveStreamFn = null; stop(); }
@@ -192,6 +216,7 @@ function resetEndedCall(
   extra?: Partial<LiveVoiceCallState>,
 ): void {
   teardownLiveStream();
+  void stopDesktopCaptureSafe();
   useLiveVoiceUiStore.getState().clearSession();
   clearLegacyVoiceArtifacts();
   set({ active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", pickerOpen: false, previewingVoiceId: null, ...extra });
@@ -236,7 +261,7 @@ function applyLiveStreamEvent(
   } else if (event.type === "error") {
     set((s) => (s.active ? { status: "error", error: event.message.trim() || "Live voice session error." } : s));
   } else if (event.type === "closed") {
-    if (get().status === "error") { teardownLiveStream(); set({ sessionId: null }); }
+    if (get().status === "error") { teardownLiveStream(); void stopDesktopCaptureSafe(); set({ sessionId: null }); }
     else resetEndedCall(set);
   }
 }
@@ -352,17 +377,42 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
       return false;
     }
     try {
-      const res = await api.voiceLiveStart({ ...(explicitProvider ? { provider: explicitProvider } : {}), ...(threadId ? { thread_id: threadId } : {}), ...(locale ? { locale } : {}), voice_name: s.voiceId, tts_rate: s.speed });
+      const desktopCapture = isDesktopLiveCaptureAvailable();
+      const persisted = desktopCapture ? await resolvePersistedCapturePrefs() : null;
+      if (seq !== callSeq) return false;
+      const res = await api.voiceLiveStart({ ...(explicitProvider ? { provider: explicitProvider } : {}), ...(threadId ? { thread_id: threadId } : {}), ...(locale ? { locale } : {}), voice_name: s.voiceId, tts_rate: s.speed, ...(desktopCapture ? { external_audio: true } : {}) });
       if (seq !== callSeq) {
         if (res.active && typeof api.voiceLiveStop === "function") void api.voiceLiveStop().catch(() => undefined);
+        void stopDesktopCaptureSafe();
         return false;
       }
       if (!res.active || res.error) {
+        void stopDesktopCaptureSafe();
         set({ active: true, status: "error", sessionId: null, provider: res.provider, keyConfigured: res.key_configured, micMuted: false, error: res.error ?? "Live voice session could not be started." });
         return false;
       }
+      const sessionId = res.session_id ?? "live-session";
+      if (desktopCapture) {
+        try {
+          desktopCaptureActive = true;
+          lastDesktopSpeaking = false;
+          await startDesktopLiveCapture({ sessionId, provider: res.provider, engine: persisted?.engine ?? null, locale: locale ?? res.locale ?? persisted?.locale ?? null, turnEndSilenceMs: persisted?.turnEndSilenceMs ?? null });
+        } catch (captureErr: unknown) {
+          desktopCaptureActive = false;
+          if (typeof api.voiceLiveStop === "function") void api.voiceLiveStop().catch(() => undefined);
+          void stopDesktopCaptureSafe();
+          if (seq !== callSeq) return false;
+          set({ active: true, status: "error", sessionId: null, provider: res.provider, keyConfigured: res.key_configured, micMuted: false, error: errorText(captureErr) });
+          return false;
+        }
+        if (seq !== callSeq) {
+          if (typeof api.voiceLiveStop === "function") void api.voiceLiveStop().catch(() => undefined);
+          void stopDesktopCaptureSafe();
+          return false;
+        }
+      }
       set({
-        active: true, status: "listening", sessionId: res.session_id ?? "live-session",
+        active: true, status: "listening", sessionId,
         provider: res.provider, keyConfigured: res.key_configured, liveStatusLoaded: true, liveStatusError: null,
         micMuted: Boolean(res.muted), assistantCaption: res.last_announcement ?? "",
         error: null, startedAt: get().startedAt ?? Date.now(),
@@ -372,6 +422,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     } catch (failure: unknown) {
       if (seq !== callSeq) return false;
       teardownLiveStream();
+      void stopDesktopCaptureSafe();
       set({ active: true, status: "error", sessionId: null, error: errorText(failure) });
       return false;
     }
@@ -386,7 +437,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     const closeLegacy = useVoiceStore.getState().closePill().catch(() => undefined);
     clearLegacyVoiceArtifacts();
     set({ active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", error: null, pickerOpen: false, previewingVoiceId: null });
-    await Promise.all([closeLegacy, typeof api.voiceLiveStop === "function" ? api.voiceLiveStop().catch(() => undefined) : Promise.resolve()]);
+    await Promise.all([closeLegacy, stopDesktopCaptureSafe(), typeof api.voiceLiveStop === "function" ? api.voiceLiveStop().catch(() => undefined) : Promise.resolve()]);
   },
 
   async toggleMute() {
@@ -401,13 +452,17 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
       set({ micMuted: prevMuted, error: "Live mute endpoint is unavailable." });
       return false;
     }
+    const desktopCapture = isDesktopLiveCaptureAvailable();
+    if (desktopCapture) void setDesktopLiveCaptureMuted(nextMuted).catch(() => undefined);
     try {
       const res = await api.voiceLiveMute({ muted: nextMuted });
       if (seq !== callSeq || mSeq !== muteSeq) return false;
+      if (desktopCapture && res.muted !== nextMuted) void setDesktopLiveCaptureMuted(res.muted).catch(() => undefined);
       set((cur) => ({ micMuted: res.muted, status: !res.muted && cur.active && cur.status !== "error" ? "listening" : cur.status }));
       return true;
     } catch (failure: unknown) {
       if (seq !== callSeq || mSeq !== muteSeq) return false;
+      if (desktopCapture) void setDesktopLiveCaptureMuted(prevMuted).catch(() => undefined);
       set({ micMuted: prevMuted, error: errorText(failure) });
       return false;
     }
@@ -532,10 +587,11 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
   },
 
   stopPreview() { stopPreviewPlayback(); set({ previewingVoiceId: null }); },
-  reset() { callSeq += 1; liveStatusSeq += 1; muteSeq += 1; mountedOverlays = 0; teardownLiveStream(); stopPreviewPlayback(); set(baseState({})); },
+  reset() { callSeq += 1; liveStatusSeq += 1; muteSeq += 1; mountedOverlays = 0; teardownLiveStream(); if (desktopCaptureActive) void stopDesktopCaptureSafe(); stopPreviewPlayback(); set(baseState({})); },
 }));
 
 if (typeof window !== "undefined") {
+  useLiveVoiceCallStore.subscribe((s) => syncDesktopSpeaking(s.active && !s.micMuted && s.status === "speaking"));
   window.addEventListener("orbyn:live-voice-prefs", (e: Event) => {
     const d = (e as CustomEvent<StoredPrefs>).detail;
     if (d && typeof d === "object") useLiveVoiceCallStore.setState((s) => ({ voiceId: typeof d.voiceId === "string" && d.voiceId.trim() ? d.voiceId.trim() : s.voiceId, speed: typeof d.speed === "number" ? clampVoiceSpeed(d.speed) : s.speed, language: typeof d.language === "string" && VOICE_LANGUAGE_OPTIONS.some((o) => o.value === d.language) ? d.language : s.language }));
