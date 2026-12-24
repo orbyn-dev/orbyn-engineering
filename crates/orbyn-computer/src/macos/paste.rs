@@ -8,12 +8,12 @@ use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
 use objc2_foundation::NSString;
 
 use super::ax::read_focused_element_value;
-use super::input::{K_CG_EVENT_FLAG_MASK_COMMAND, post_key_event};
+use super::input::{K_CG_EVENT_FLAG_MASK_COMMAND, key_name_to_keycode, post_key_event};
 use crate::types::{
     ComputerError, NativeWindow, PASTE_RESTORE_REFUSED_MESSAGE, PasteOptions, PasteResult,
 };
 
-const KEYCODE_V: u16 = 9;
+const ANSI_FALLBACK_KEYCODE_V: u16 = 9;
 const PASTE_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 /// Plain-text pasteboard types whose text can be written back as UTF-8 without losing content.
@@ -106,8 +106,9 @@ pub fn safe_paste(
 
         let before_value = read_focused_element_value(window.pid);
 
-        let dispatch = post_key_event(KEYCODE_V, true, K_CG_EVENT_FLAG_MASK_COMMAND)
-            .and_then(|()| post_key_event(KEYCODE_V, false, K_CG_EVENT_FLAG_MASK_COMMAND));
+        let keycode_v = key_name_to_keycode("v").unwrap_or(ANSI_FALLBACK_KEYCODE_V);
+        let dispatch = post_key_event(keycode_v, true, K_CG_EVENT_FLAG_MASK_COMMAND)
+            .and_then(|()| post_key_event(keycode_v, false, K_CG_EVENT_FLAG_MASK_COMMAND));
         if let Err(error) = dispatch {
             if options.restore_clipboard && pasteboard.changeCount() == written_count {
                 restore();

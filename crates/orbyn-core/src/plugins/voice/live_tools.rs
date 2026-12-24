@@ -4,18 +4,69 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    ApprovalState, LiveTalkerProvider as ContractLiveProvider, Run, VoiceConfig,
+    ApprovalState, ComputerMode, ComputerUseConfig, LiveTalkerProvider as ContractLiveProvider,
+    Run, VoiceConfig,
 };
 use orbyn_voice::live::{LiveTalkerConfig, LiveTalkerProvider as VoiceLiveProvider, LiveToolSpec};
 use orbyn_voice::{FinalTranscript, VoiceEngineKind as PipelineEngineKind};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::app::Core;
+use crate::tools::mcp::computer::computer_tool_specs;
 use crate::util::new_id;
 
 use super::catalog::{normalize_language_to_locale, resolve_provider_voice};
 use super::live_computer::{execute_computer_act, execute_computer_draw};
 use super::types::LiveTalkerStartRequest;
+
+/// Canonical MCP Computer Use action tools whose parameters are unified into Voice `computer_act`.
+const MCP_COMPUTER_ACT_SOURCE_TOOLS: &[&str] = &[
+    "computer_pointer",
+    "computer_key",
+    "computer_type",
+    "computer_paste",
+    "computer_ax_action",
+    "computer_launch",
+    "computer_desktop",
+    "computer_browser_navigate",
+    "computer_browser_click",
+];
+
+fn controlled_mcp_computer_specs() -> Vec<Value> {
+    computer_tool_specs(&ComputerUseConfig {
+        enabled: true,
+        mode: ComputerMode::Controlled,
+        pointer_pause: true,
+        double_esc_abort: true,
+    })
+}
+
+fn computer_draw_parameters_from_mcp(mcp_specs: &[Value]) -> Value {
+    mcp_specs
+        .iter()
+        .find(|s| s["name"] == "computer_draw")
+        .and_then(|s| s.get("inputSchema").cloned())
+        .unwrap_or_else(|| json!({ "type": "object", "properties": {}, "required": ["kind"] }))
+}
+
+fn computer_act_parameters_from_mcp(mcp_specs: &[Value]) -> Value {
+    let mut properties = Map::new();
+    for tool_name in MCP_COMPUTER_ACT_SOURCE_TOOLS {
+        let props = mcp_specs
+            .iter()
+            .find(|s| s.get("name").and_then(Value::as_str) == Some(*tool_name))
+            .and_then(|s| s["inputSchema"]["properties"].as_object());
+        for (k, v) in props.into_iter().flatten() {
+            properties.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+    }
+    properties.insert("command".into(), json!({ "type": "string", "description": "Instant local command line (e.g. 'scroll down', 'click @\"Submit\"')." }));
+    properties.insert("commands".into(), json!({ "type": "array", "items": { "type": "string" }, "description": "Ordered instant local command lines to execute sequentially." }));
+    // Keep `action` and `kind` open to all structured verbs beyond a single sub-tool enum.
+    properties.insert("action".into(), json!({ "type": "string", "description": "Structured action verb ('click', 'double_click', 'right_click', 'hover', 'drag', 'scroll', 'move', 'type_text', 'press_key', 'paste', 'launch', 'ax_action', or 'desktop.*'/'overlay.*'/'browser.*')." }));
+    properties.insert("kind".into(), json!({ "type": "string", "description": "Optional action kind for pointer or keyboard sub-actions." }));
+    json!({ "type": "object", "properties": Value::Object(properties) })
+}
 
 /// Builds the Talker tool catalog.
 ///
@@ -62,40 +113,19 @@ pub fn build_talker_tools(computer_use_enabled: bool) -> Vec<LiveToolSpec> {
     ];
 
     if computer_use_enabled {
+        let mcp_specs = controlled_mcp_computer_specs();
         tools.push(LiveToolSpec {
             name: "computer_act".to_owned(),
             description: "Perform a policy-gated Computer Use desktop action (opt-in only)."
                 .to_owned(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "command": { "type": "string", "description": "Instant local command line (e.g. 'scroll down', 'click @\"Submit\"')." },
-                    "commands": { "type": "array", "items": { "type": "string" } },
-                    "app_id": { "type": "string" },
-                    "window_id": { "type": "number" },
-                    "action": { "type": "string" },
-                    "target": { "type": "string" },
-                    "text": { "type": "string" }
-                }
-            }),
+            parameters: computer_act_parameters_from_mcp(&mcp_specs),
         });
         tools.push(LiveToolSpec {
             name: "computer_draw".to_owned(),
             description:
                 "Render a non-intrusive guidance annotation on the Computer Use overlay (opt-in only)."
                     .to_owned(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "app_id": { "type": "string" },
-                    "window_id": { "type": "number" },
-                    "kind": { "type": "string" },
-                    "label": { "type": "string" },
-                    "target": { "type": "string" },
-                    "x": { "type": "number" },
-                    "y": { "type": "number" }
-                }
-            }),
+            parameters: computer_draw_parameters_from_mcp(&mcp_specs),
         });
     }
 
@@ -354,4 +384,59 @@ pub(super) fn truncate_chars(text: &str, max_chars: usize) -> String {
     let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
     out.push('…');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voice_computer_tools_sync_with_canonical_mcp_schemas_and_stay_omitted_when_off() {
+        assert!(
+            build_talker_tools(false)
+                .iter()
+                .all(|t| t.name != "computer_act" && t.name != "computer_draw")
+        );
+
+        let on_tools = build_talker_tools(true);
+        let mcp_specs = controlled_mcp_computer_specs();
+        let find_voice = |name: &str| on_tools.iter().find(|t| t.name == name).unwrap();
+        let find_mcp = |name: &str| mcp_specs.iter().find(|s| s["name"] == name).unwrap();
+
+        assert_eq!(
+            find_voice("computer_draw").parameters,
+            find_mcp("computer_draw")["inputSchema"]
+        );
+
+        let voice_props = find_voice("computer_act").parameters["properties"]
+            .as_object()
+            .unwrap();
+        for key in ["command", "commands", "action"] {
+            assert!(voice_props.contains_key(key), "missing `{key}`");
+        }
+        assert_eq!(voice_props["window_id"]["type"], "integer");
+        assert!(voice_props["action"].get("enum").is_none());
+
+        for tool_name in MCP_COMPUTER_ACT_SOURCE_TOOLS {
+            let mcp_props = find_mcp(tool_name)["inputSchema"]["properties"]
+                .as_object()
+                .unwrap();
+            for (field, mcp_schema) in mcp_props {
+                let voice_schema = voice_props
+                    .get(field)
+                    .unwrap_or_else(|| panic!("missing `{field}` from `{tool_name}`"));
+                assert_eq!(
+                    voice_schema["type"], mcp_schema["type"],
+                    "type mismatch for `{field}`"
+                );
+                if let Some(items) = mcp_schema.get("items") {
+                    assert_eq!(
+                        voice_schema.get("items"),
+                        Some(items),
+                        "items mismatch for `{field}`"
+                    );
+                }
+            }
+        }
+    }
 }
