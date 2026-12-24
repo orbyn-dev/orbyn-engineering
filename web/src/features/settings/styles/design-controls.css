@@ -249,20 +249,6 @@
     justify-content: flex-start;
   }
 }
-.setting-toggle-bare {
-  gap: 0;
-}
-.setting-toggle-bare .native-toggle-copy {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
 .native-toggle-track[data-checked="mixed"] {
   background: var(--color-sendIdle);
 }

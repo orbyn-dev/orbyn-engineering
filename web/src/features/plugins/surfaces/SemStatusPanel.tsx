@@ -54,7 +54,7 @@ export interface SemStatusPanelProps {
  * Settings (`#/settings/maintenance`).
  */
 export function SemStatusPanel({
-  title = "Semantic VCS (sem)",
+  title = "Semantic Code (sem)",
   id,
   descriptor: _descriptor,
   readStatus = semStatus,
@@ -99,7 +99,7 @@ export function SemStatusPanel({
       id={id}
       tabIndex={-1}
       role="region"
-      aria-label="Semantic VCS (sem) local status"
+      aria-label={`${title} local status`}
     >
       <div className="sem-status-head">
         <div className="sem-status-title">

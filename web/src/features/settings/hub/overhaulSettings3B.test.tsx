@@ -157,7 +157,18 @@ describe("Phase 3B (#4638) 7-Tab Settings consolidation & legacy redirects", () 
     hG.mockRestore(); hP.mockRestore(); saveSpy.mockRestore(); safetyProj.unmount();
     window.location.hash = "";
 
-    for (const [id, h] of [["labs", "Labs"], ["sem", "Semantic Code (sem)"], ["code_mode", "Code Mode (PTC)"], ["devices", "Devices & Simulators"]] as const) { const p = render(<PluginsPage plugin={id} />); expect(await screen.findByRole("heading", { name: h })).toBeVisible(); expect(screen.queryByRole("switch", { name: `Enable ${h}` })).toBeNull(); p.unmount(); }
+    {
+      const p = render(<PluginsPage plugin="labs" />);
+      expect(await screen.findByRole("heading", { name: "Labs" })).toBeVisible();
+      expect(screen.queryByRole("switch", { name: "Enable Labs" })).toBeNull();
+      p.unmount();
+    }
+    for (const [id, h] of [["sem", "Semantic Code (sem)"], ["code_mode", "Code Mode (PTC)"], ["devices", "Devices & Simulators"]] as const) {
+      const p = render(<PluginsPage plugin={id} />);
+      expect(await screen.findByRole("heading", { name: h })).toBeVisible();
+      expect(screen.getByRole("switch", { name: `Enable ${h}` })).toBeVisible();
+      p.unmount();
+    }
 
     window.location.hash = "#/settings/maintenance?project=mock%3Ap-app&checkout=p-app";
     const sys = render(<SettingsPage section="maintenance" onClose={() => undefined} />);

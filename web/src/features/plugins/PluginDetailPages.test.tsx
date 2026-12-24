@@ -558,7 +558,7 @@ describe("Plugin detail pages", () => {
     await waitForOverviewSettled();
     expect(await screen.findByText("v0.30.1 · Bundled helper")).toBeVisible();
     const baselineHtml = screen.getByRole("region", {
-      name: "Semantic VCS (sem) local status",
+      name: "Semantic Code (sem) local status",
     }).outerHTML;
     baseline.unmount();
 
@@ -582,7 +582,7 @@ describe("Plugin detail pages", () => {
     expect(await screen.findByRole("heading", { name: "Semantic Code (sem)" })).toBeVisible();
     expect(await screen.findByText("v0.30.1 · Bundled helper")).toBeVisible();
     const withAvailabilityHtml = screen.getByRole("region", {
-      name: "Semantic VCS (sem) local status",
+      name: "Semantic Code (sem) local status",
     }).outerHTML;
     expect(withAvailabilityHtml).toBe(baselineHtml);
 

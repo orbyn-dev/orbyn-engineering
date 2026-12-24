@@ -577,4 +577,17 @@ describe("ComputerUsePage running-app picker", () => {
     );
     expect(invoke).not.toHaveBeenCalledWith("computer_safety_configure", expect.anything());
   });
+
+  it("pluralizes per-app consent rule counts naturally (0 rules, 1 rule)", async () => {
+    render(<PluginsPage plugin="computer_use" />);
+    const consent = await screen.findByRole("region", { name: "Per-app consent" });
+    expect(within(consent).getByText("0 rules")).toBeVisible();
+    expect(within(consent).queryByText(/rule\(s\)/)).toBeNull();
+    usePluginsStore.setState({
+      grants: [
+        { app_id: "safari", bundle_or_aumid: "com.apple.Safari", display_name: "Safari", decision: "always_allow", updated_at: "2026-12-24T00:00:00Z" },
+      ],
+    });
+    expect(await within(consent).findByText("1 rule")).toBeVisible();
+  });
 });

@@ -86,11 +86,11 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
       Object.defineProperty(window.navigator, "platform", { configurable: true, value });
     try {
       const cases = [
-        ["MacIntel", "Local Speech + Apple Speech", /Apple AVSpeechSynthesizer/i],
-        ["Win32", "Local Speech + Windows Speech", /Windows Speech \(SAPI\)/i],
-        ["Linux x86_64", "Local Speech + System Speech", /operating system speech synthesizer/i],
+        ["MacIntel", "Local Speech + Apple Speech", /Apple AVSpeechSynthesizer/i, "Option+Shift+Space", /Option\+Shift\+Space or Command\+Shift\+V/, /Keychain, Passwords/],
+        ["Win32", "Local Speech + Windows Speech", /Windows Speech \(SAPI\)/i, "Alt+Shift+Space", /Alt\+Shift\+Space or Ctrl\+Shift\+V/, /Credential Manager/],
+        ["Linux x86_64", "Local Speech + System Speech", /operating system speech synthesizer/i, "Alt+Shift+Space", /Alt\+Shift\+Space or Ctrl\+Shift\+V/, /system keyrings/],
       ] as const;
-      for (const [platform, optionLabel, ttsPattern] of cases) {
+      for (const [platform, optionLabel, ttsPattern, placeholder, hintPattern, excludedPattern] of cases) {
         cleanup();
         resetPluginsStore();
         useLiveVoiceCallStore.getState().reset();
@@ -99,6 +99,12 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
         expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
         expect(screen.getByRole("button", { name: "Live provider" })).toHaveTextContent(optionLabel);
         expect(screen.getByText(ttsPattern)).toBeVisible();
+        expect(screen.getByLabelText("Global & in-app shortcut")).toHaveAttribute("placeholder", placeholder);
+        expect(screen.getByText(hintPattern)).toBeVisible();
+        expect(screen.getByText(excludedPattern)).toBeVisible();
+        if (platform !== "MacIntel") {
+          expect(screen.queryByText(/Command\+Shift\+V/i)).toBeNull();
+        }
       }
     } finally {
       if (origPlatform) Object.defineProperty(window.navigator, "platform", origPlatform);

@@ -39,7 +39,8 @@ describe("PluginsPage Hub", () => {
     const beta = screen.getByRole("region", { name: "Beta" });
     expect(within(beta).getByRole("heading", { name: "Beta" })).toBeVisible();
     expect(within(beta).getByRole("heading", { name: "Computer Use" })).toBeVisible();
-    expect(within(beta).getByRole("heading", { name: "Labs" })).toBeVisible();
+    // Retired Labs placeholder is hidden from the Plugins Hub (still reachable directly by URL).
+    expect(within(beta).queryByRole("heading", { name: "Labs" })).toBeNull();
     expect(within(beta).getAllByText("Beta")).toHaveLength(1);
     expect(within(beta).getByRole("switch", { name: "Enable Computer Use" })).not.toBeChecked();
 
@@ -143,7 +144,9 @@ describe("PluginsPage Hub", () => {
     expect(screen.getByRole("switch", { name: "Spoken replies (OS TTS)" })).toBeVisible();
     expect(screen.getByRole("switch", { name: "Include active window by default" })).toBeVisible();
     expect(screen.getByText(/AVSpeechSynthesizer|Windows Speech \(SAPI\)|speech synthesizer/i)).toBeVisible();
-    expect(screen.getByText(/password managers, Keychain, Passwords/i)).toBeVisible();
+    expect(
+      screen.getByText(/password managers, (Keychain, Passwords|Credential Manager|system keyrings)/i),
+    ).toBeVisible();
     const shortcut = screen.getByLabelText("Global & in-app shortcut");
     await user.clear(shortcut);
     await user.type(shortcut, "Space");
@@ -198,13 +201,13 @@ describe("PluginsPage Hub", () => {
     expect(screen.getByRole("heading", { name: "Snap Shot" })).toBeVisible();
   });
 
-  it("opens Add plugin dialog and shows calm not-found state for unknown IDs", async () => {
+  it("opens Manage sources dialog and shows PageBar-aligned not-found state for unknown IDs", async () => {
     const user = userEvent.setup();
     const view = render(<PluginsPage />);
     await screen.findByRole("region", { name: "Built-in" });
 
-    await user.click(screen.getByRole("button", { name: /Add plugin/i }));
-    const dialog = await screen.findByRole("dialog", { name: "Add a plugin or server" });
+    await user.click(screen.getByRole("button", { name: /Manage sources/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Plugin sources" });
     expect(within(dialog).getByRole("link", { name: "Open MCP Servers" })).toHaveAttribute(
       "href",
       "#/plugins/mcp",
@@ -212,6 +215,10 @@ describe("PluginsPage Hub", () => {
     expect(within(dialog).getByRole("link", { name: "Open Connectors" })).toHaveAttribute(
       "href",
       "#/plugins/connectors",
+    );
+    expect(within(dialog).getByRole("link", { name: "Open Provider Plugins" })).toHaveAttribute(
+      "href",
+      "#/plugins/provider_plugins",
     );
     expect(within(dialog).getByRole("link", { name: "Provider Settings" })).toHaveAttribute(
       "href",
@@ -221,13 +228,40 @@ describe("PluginsPage Hub", () => {
 
     view.unmount();
     render(<PluginsPage plugin="unknown_plugin_xyz" />);
-    const notFound = await screen.findByRole("heading", { name: "Plugin not found" });
+    const notFound = await screen.findByRole("heading", { level: 1, name: "Plugin not found" });
     expect(notFound).toBeVisible();
+    expect(notFound).toHaveAttribute("data-page-title");
+    expect(notFound).toHaveAttribute("tabindex", "-1");
+    expect(notFound.closest("header.plugins-detail-head")).not.toBeNull();
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent(/Plugins.*Not found/);
     await waitFor(() => expect(usePluginsStore.getState().loading).toBe(false));
     expect(screen.getByRole("link", { name: "Back to Plugins" })).toHaveAttribute(
       "href",
       "#/plugins",
     );
+  });
+
+  it("exposes synced Enable toggles on Semantic Code, Code Mode, and Devices detail pages", async () => {
+    const user = userEvent.setup();
+    const cases = [
+      ["sem", "Enable Semantic Code (sem)", true],
+      ["code_mode", "Enable Code Mode (PTC)", false],
+      ["devices", "Enable Devices & Simulators", true],
+    ] as const;
+
+    for (const [id, switchName, initial] of cases) {
+      const view = render(<PluginsPage plugin={id} />);
+      const toggle = await screen.findByRole("switch", { name: switchName });
+      await waitFor(() => expect(toggle).not.toBeDisabled());
+      if (initial) expect(toggle).toBeChecked();
+      else expect(toggle).not.toBeChecked();
+      await user.click(toggle);
+      await waitFor(() => {
+        if (initial) expect(toggle).not.toBeChecked();
+        else expect(toggle).toBeChecked();
+      });
+      view.unmount();
+    }
   });
 
   it("keeps Snap Shot out of Settings General while Settings search still opens Plugins", async () => {
