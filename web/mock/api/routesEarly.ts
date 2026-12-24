@@ -1,6 +1,7 @@
 import { ApiFailure } from "../../src/api/client.ts";
 import type { Thread } from "../../src/api/types.ts";
 import * as fixtures from "../fixtures.ts";
+import { ideMockFor } from "../ide/index.ts";
 import { draftOf, issueFixtures, trackerFixtures } from "../issues.ts";
 import { handleInspectArtifact } from "./qa/tools.ts";
 import type { MockContext } from "./state.ts";
@@ -21,6 +22,11 @@ export function handleEarlyRoutes(
 
     const watch = ctx.stepWatches.handle(method, path, query, data);
     if (watch) return watch;
+
+    if (seg[0] === "api" && seg[1] === "ide") {
+      const ide = ideMockFor(ctx).handle(method, path, data);
+      if (ide) return ide;
+    }
 
     if (ctx.scenario === "issue-triage" && method === "GET" && seg[1] === "issues") {
       const issues = issueFixtures();

@@ -1,4 +1,5 @@
 import * as fixtures from "../fixtures.ts";
+import { resetIdeMock } from "../ide/index.ts";
 import { customModels, instanceEngines, providerInstances } from "../instances.ts";
 import { resetMapMock } from "../map.ts";
 import { WORKSPACE_BINDING_SECRETS, workspaceCustomModels, workspaceEngines, workspaceModelLists, workspaceProviderInstances } from "../providers/providerWorkspace.ts";
@@ -97,6 +98,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     ctx.secretsMock.reset();
     ctx.vaultMock.reset();
     ctx.terminalsMock.reset();
+    resetIdeMock(ctx);
     ctx.questionsMock.reset();
     ctx.foldersMock.reset();
     ctx.keybindingsMock.resetView(
