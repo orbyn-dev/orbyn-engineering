@@ -210,7 +210,7 @@ it("editor-binary: says a binary file has no text to show, with its size, and le
   render(<Viewer threadId="t" tabId="tab" path="assets/image.bin" line={null} onBack={() => undefined} />);
   expect(await screen.findByText("Can’t show this file")).toBeInTheDocument();
   expect(screen.getByText(/image\.bin is a binary file \(64 B\)/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Open in editor" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open in External Editor" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Save file" })).toHaveAttribute("href", expect.stringContaining("/files/raw?"));
   expect(screen.getByRole("button", { name: "Find ⌘F" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Go to line ⌘G" })).toBeDisabled();

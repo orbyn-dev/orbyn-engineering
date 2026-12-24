@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { PullThread } from "../../../api/types";
-import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
+import { openThreadFileInCode } from "../files/openInEditor";
 import { forgeGroups, type ForgeRead } from "./useForgeComments";
 
 /** How much of a comment body the tab shows before the rest moves behind Show more. */
@@ -21,7 +21,7 @@ function ThreadItem({ thread, threadId, cwd }: { thread: PullThread; threadId: s
     <div className="review-item-head">
       {location === null ? null : jump
         ? <button type="button" className="review-path" title={location} aria-label={`Open ${location}`}
-          onClick={() => useUi.getState().revealFile(path, line, { threadId, cwd })}>
+          onClick={() => void openThreadFileInCode(threadId, path, { line, cwd, basis: "repository" })}>
           <bdi>{location}</bdi>
         </button>
         : <span className="review-path">{location}</span>}

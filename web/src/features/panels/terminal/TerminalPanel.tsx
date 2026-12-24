@@ -3,12 +3,13 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { isTerminalShortcut } from "../../../product/shell/shortcuts";
 import { readingKey } from "./terminalKeys";
-import { api, forgetPersonKey, personKeyProtocols } from "../api";
-import { toFailure } from "../../../lib/useAsync";
+import { forgetPersonKey, personKeyProtocols } from "../api";
 import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { charactersOver, chipId, promptWithChips, terminalSelection } from "../../../product/composer/composerContext";
 import { Button } from "../../../ui/controls";
+import { openThreadFileInCode } from "../files/openInEditor";
 import { terminalBrowser } from "./browser/terminalBrowser";
 import { detectLoopbackServerUrls } from "./browser/localhostDetector";
 import { LocalhostPreviewPill } from "./browser/LocalhostPreviewPill";
@@ -17,7 +18,7 @@ import { registerTerminal, terminalKey } from "./terminalControls";
 import { captureFocusReturn } from "../../../ui/focusReturn";
 import { linkProvider } from "./terminalLinks";
 import { ShellMarks, type Position, type ShellCommand } from "./shellMarks";
-import { hearShellFolder } from "./shellFolder";
+import { folderInRoot, hearShellFolder, shellFolderOf } from "./shellFolder";
 import { clearReportedCommands, publishFinished } from "./shellOutcomes";
 import { TerminalInput } from "./input/TerminalInput";
 import type { ITheme, Terminal as XTerm } from "@xterm/xterm";
@@ -320,11 +321,19 @@ export function TerminalPanel({
             else window.open(link.url, "_blank", "noopener,noreferrer");
             return;
           }
-          // A workspace file always opens in the in-app preview, wherever addresses go.
-          api.openPreviewFile(threadId, link.path).then(
-            () => useUi.getState().showInBrowser(""),
-            (failure: unknown) => useUi.getState().pushToast(`Couldn't open it. ${toFailure(failure).message}`),
-          );
+          // Route clickable workspace file links (`path:line:col`) directly into Code mode, preserving exact position.
+          let targetPath = link.path;
+          const reportedFolder = shellFolderOf(key);
+          const threadCwd = useWorkspace.getState().threads[threadId]?.cwd;
+          if (reportedFolder && threadCwd && /^\.\.?\//.test(link.path)) {
+            const sub = folderInRoot(threadCwd, reportedFolder);
+            if (sub) targetPath = `${sub}${link.path.replace(/^\.\//, "")}`;
+          }
+          void openThreadFileInCode(threadId, targetPath, {
+            line: link.line,
+            endLine: link.endLine ?? null,
+            column: link.column,
+          });
         }),
       );
 

@@ -38,7 +38,7 @@ export function BinaryFile({ threadId, path, size, repoId }: { threadId: string;
             </Button>
           ) : null}
           <Button tone="quiet" onClick={() => void openInEditor(threadId, path, null, repoId)}>
-            Open in editor
+            Open in External Editor
           </Button>
           <a className="btn btn-quiet" href={rawUrl(threadId, path, true, repoId)} download>
             Save file

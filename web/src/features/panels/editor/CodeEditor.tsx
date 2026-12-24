@@ -1,13 +1,116 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { highlight, type Token } from "../../content";
 import { CommentPeek, type PeekComment } from "./CommentPeek";
-import { lineCount, piecesOf, positionOf } from "./editorModel";
+import { indentOf, lineCount, piecesOf, positionOf } from "./editorModel";
 import { rememberTabScroll, tabScrollOf } from "../../../product/state/fileTabMoves";
 
 /** Past this many lines the colour is off, so typing stays quick. */
 const COLOUR_LINES = 20_000;
-const LINE = 19;
-const TOP = 4;
+const DEFAULT_LINE = 19;
+const DEFAULT_TOP = 4;
+const DEFAULT_CHAR = 7.8;
+
+interface EditorMetrics {
+  lineHeight: number;
+  paddingTop: number;
+  charWidth: number;
+}
+
+function measureMetrics(element: HTMLTextAreaElement): EditorMetrics {
+  const style = getComputedStyle(element);
+  const parsedLine = parseFloat(style.lineHeight);
+  const hasComputedLine = Number.isFinite(parsedLine) && parsedLine > 0;
+  const lineHeight = hasComputedLine ? parsedLine : DEFAULT_LINE;
+  const parsedTop = parseFloat(style.paddingTop);
+  const paddingTop =
+    Number.isFinite(parsedTop) && parsedTop > 0
+      ? parsedTop
+      : hasComputedLine && style.paddingTop === "0px"
+        ? 0
+        : DEFAULT_TOP;
+  const parsedFont = parseFloat(style.fontSize);
+  let charWidth =
+    hasComputedLine && Number.isFinite(parsedFont) && parsedFont > 0 ? parsedFont * 0.6 : DEFAULT_CHAR;
+  if (typeof document !== "undefined" && hasComputedLine) {
+    try {
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        const fontSize = style.fontSize || "11.5px";
+        const fontFamily = style.fontFamily || "monospace";
+        ctx.font = `${fontSize} ${fontFamily}`;
+        const measured = ctx.measureText("0").width;
+        if (Number.isFinite(measured) && measured > 0) charWidth = measured;
+      }
+    } catch {
+      // Headless environments without 2D canvas fall back to proportional char width.
+    }
+  }
+  return { lineHeight, paddingTop, charWidth };
+}
+
+function indentUnit(text: string): string {
+  const kind = indentOf(text);
+  if (kind === "Tabs") return "\t";
+  if (kind === "4 spaces") return "    ";
+  return "  ";
+}
+
+function applyTabIndent(
+  value: string,
+  start: number,
+  end: number,
+  shift: boolean,
+): { next: string; start: number; end: number } | null {
+  const unit = indentUnit(value);
+  if (!shift) {
+    if (start === end) {
+      return {
+        next: value.slice(0, start) + unit + value.slice(end),
+        start: start + unit.length,
+        end: start + unit.length,
+      };
+    }
+    const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    const blockEnd = end > start && value[end - 1] === "\n" ? end - 1 : end;
+    const segment = value.slice(lineStart, blockEnd);
+    const lines = segment.split("\n");
+    const indented = lines.map((line) => unit + line).join("\n");
+    return {
+      next: value.slice(0, lineStart) + indented + value.slice(blockEnd),
+      start: start + unit.length,
+      end: end + unit.length * lines.length,
+    };
+  }
+  // Outdent selected line(s) only if leading indentation actually exists; otherwise allow Shift+Tab focus traversal.
+  const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+  const blockEnd = end > start && value[end - 1] === "\n" ? end - 1 : end;
+  const lineEndIndex = value.indexOf("\n", blockEnd);
+  const sliceEnd = lineEndIndex < 0 ? value.length : lineEndIndex;
+  const lines = value.slice(lineStart, sliceEnd).split("\n");
+  let removedTotal = 0;
+  let removedFirst = 0;
+  const outdented = lines.map((line, index) => {
+    let removed: number;
+    if (line.startsWith(unit)) removed = unit.length;
+    else if (line.startsWith("\t")) removed = 1;
+    else {
+      const spaces = /^ +/.exec(line)?.[0].length ?? 0;
+      removed = Math.min(spaces, unit === "\t" ? 2 : unit.length);
+    }
+    if (index === 0) removedFirst = removed;
+    removedTotal += removed;
+    return line.slice(removed);
+  });
+  if (removedTotal === 0) return null;
+  const nextStart = Math.max(lineStart, start - removedFirst);
+  const nextEnd = Math.max(nextStart, end - removedTotal);
+  return {
+    next: value.slice(0, lineStart) + outdented.join("\n") + value.slice(sliceEnd),
+    start: nextStart,
+    end: nextEnd,
+  };
+}
 
 export interface CodeEditorHandle {
   /** Selects a range and scrolls its line into view, without taking focus. */
@@ -52,6 +155,43 @@ export const CodeEditor = forwardRef<
 >(function CodeEditor({ viewKey, text, label, grammar, readOnly, matches = [], current = -1, onComment, commentBlocked, selected = null, commented = [], comments, onRemoveComment, onChange, onCursor }, ref) {
   const area = useRef<HTMLTextAreaElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const [metrics, setMetrics] = useState<EditorMetrics>({
+    lineHeight: DEFAULT_LINE,
+    paddingTop: DEFAULT_TOP,
+    charWidth: DEFAULT_CHAR,
+  });
+  const metricsRef = useRef(metrics);
+  metricsRef.current = metrics;
+  useLayoutEffect(() => {
+    const element = area.current;
+    if (!element) return;
+    const sync = () => {
+      const next = measureMetrics(element);
+      setMetrics((current) =>
+        current.lineHeight === next.lineHeight &&
+        current.paddingTop === next.paddingTop &&
+        current.charWidth === next.charWidth
+          ? current
+          : next,
+      );
+    };
+    sync();
+    const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(sync);
+    resizeObserver?.observe(element);
+    const styleObserver =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver(sync);
+    styleObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "data-theme"] });
+    window.addEventListener("resize", sync);
+    return () => {
+      window.removeEventListener("resize", sync);
+      resizeObserver?.disconnect();
+      styleObserver?.disconnect();
+    };
+  }, []);
+  const lineHeight = metrics.lineHeight;
+  const topOffset = metrics.paddingTop;
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
   const latestScroll = useRef(scroll);
   latestScroll.current = scroll;
@@ -138,9 +278,24 @@ export const CodeEditor = forwardRef<
         const element = area.current;
         if (!element) return;
         element.setSelectionRange(start, end);
-        const row = positionOf(element.value, start).line - 1;
-        const top = row * LINE;
-        if (top < element.scrollTop || top + LINE * 2 > element.scrollTop + element.clientHeight) element.scrollTop = Math.max(0, top - element.clientHeight / 2);
+        const { lineHeight: lh, charWidth: cw } = metricsRef.current;
+        const startPos = positionOf(element.value, start);
+        const endPos = positionOf(element.value, end);
+        const row = startPos.line - 1;
+        const top = row * lh;
+        if (top < element.scrollTop || top + lh * 2 > element.scrollTop + element.clientHeight) {
+          element.scrollTop = Math.max(0, top - element.clientHeight / 2);
+        }
+        if (element.clientWidth > 0) {
+          const matchStartX = (startPos.col - 1) * cw;
+          const matchEndX = Math.max(
+            matchStartX + cw,
+            (endPos.line === startPos.line ? endPos.col - 1 : startPos.col) * cw,
+          );
+          if (matchStartX < element.scrollLeft || matchEndX > element.scrollLeft + element.clientWidth) {
+            element.scrollLeft = Math.max(0, Math.floor(matchStartX - element.clientWidth / 3));
+          }
+        }
         setScroll({ top: element.scrollTop, left: element.scrollLeft });
         if (viewKey) rememberTabScroll(viewKey, { top: element.scrollTop, left: element.scrollLeft });
         report(element);
@@ -192,7 +347,7 @@ export const CodeEditor = forwardRef<
           // Over the + or a dot the line stays the one it marks.
           if (!onComment || (event.target as HTMLElement).closest(".ed-plus, .ed-dot")) return;
           const box = event.currentTarget.getBoundingClientRect();
-          setHover(Math.min(Math.max(1, Math.floor((event.clientY - box.top - TOP + scroll.top) / LINE) + 1), total));
+          setHover(Math.min(Math.max(1, Math.floor((event.clientY - box.top - topOffset + scroll.top) / lineHeight) + 1), total));
         }}
         onMouseLeave={() => setHover(null)}
       >
@@ -208,7 +363,7 @@ export const CodeEditor = forwardRef<
             aria-label={`Comment on line ${line}`}
             aria-haspopup="dialog"
             aria-expanded={open === line}
-            style={{ transform: `translateY(${TOP + (line - 1) * LINE - scroll.top}px)` }}
+            style={{ transform: `translateY(${topOffset + (line - 1) * lineHeight - scroll.top}px)` }}
             onClick={() => setOpen(line)}
             onKeyDown={(event) => {
               if (event.key !== "Enter" && event.key !== " ") return;
@@ -224,7 +379,7 @@ export const CodeEditor = forwardRef<
             aria-label={`Comment on line ${hover ?? row}`}
             disabled={commentBlocked !== undefined}
             title={commentBlocked}
-            style={{ transform: `translateY(${TOP + ((hover ?? row) - 1) * LINE - scroll.top}px)` }}
+            style={{ transform: `translateY(${topOffset + ((hover ?? row) - 1) * lineHeight - scroll.top}px)` }}
             onClick={(event) => onComment(hover ?? row, event.shiftKey)}
           >
             +
@@ -233,9 +388,9 @@ export const CodeEditor = forwardRef<
       </div>
       <div className="ed-main">
         {selected ? (
-          <div className="ed-sel" aria-hidden style={{ transform: `translateY(${TOP + (selected.from - 1) * LINE - scroll.top}px)`, height: (selected.to - selected.from + 1) * LINE }} />
+          <div className="ed-sel" aria-hidden style={{ transform: `translateY(${topOffset + (selected.from - 1) * lineHeight - scroll.top}px)`, height: (selected.to - selected.from + 1) * lineHeight }} />
         ) : null}
-        <div className="ed-cur" aria-hidden style={{ transform: `translateY(${TOP + (row - 1) * LINE - scroll.top}px)` }} />
+        <div className="ed-cur" aria-hidden style={{ transform: `translateY(${topOffset + (row - 1) * lineHeight - scroll.top}px)` }} />
         <pre className="ed-hl" aria-hidden>
           <span style={{ transform: `translate(${-scroll.left}px, ${-scroll.top}px)` }}>
             {lines.map((line, at) => {
@@ -277,6 +432,20 @@ export const CodeEditor = forwardRef<
             onChange(event.target.value);
             report(event.target);
           }}
+          onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
+            if (readOnly || event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+            const element = event.currentTarget;
+            const edit = applyTabIndent(element.value, element.selectionStart, element.selectionEnd, event.shiftKey);
+            if (!edit) return;
+            event.preventDefault();
+            onChange(edit.next);
+            requestAnimationFrame(() => {
+              if (area.current === element && element.isConnected) {
+                element.setSelectionRange(edit.start, edit.end);
+                report(element);
+              }
+            });
+          }}
           onScroll={(event) => {
             const next = { top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft };
             setScroll(next);
@@ -291,8 +460,8 @@ export const CodeEditor = forwardRef<
         <CommentPeek
           key={open}
           line={open}
-          lineTop={TOP + (open - 1) * LINE - scroll.top}
-          lineHeight={LINE}
+          lineTop={topOffset + (open - 1) * lineHeight - scroll.top}
+          lineHeight={lineHeight}
           body={body}
           comments={commentsByLine.get(open) ?? []}
           onClose={closePeek}

@@ -8,6 +8,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { NativeSelect } from "../../../ui/native";
 import { Empty } from "../../../product/ui/states";
+import { openThreadFileInCode } from "../files/openInEditor";
 import { ForgeComments } from "./ForgeComments";
 import { SendAllDialog } from "./SendAllDialog";
 import { forgeGroups, useForgeComments } from "./useForgeComments";
@@ -35,7 +36,12 @@ function Item({ threadId, chip, sent, waiting }: { threadId: string; chip: Revie
   return <li className="review-item" data-state={sent ? "open" : "draft"}>
     <div className="review-item-head">
       <button type="button" className="review-path" title={chip.path} aria-label={`Open ${chipLabel(chip)}`}
-        onClick={() => useUi.getState().revealFile(chip.path, chip.line, { threadId, cwd: chip.sourceCwd ?? cwd ?? "" }, chip.repoId)}>
+        onClick={() => void openThreadFileInCode(threadId, chip.path, {
+          line: chip.line,
+          endLine: chip.endLine ?? null,
+          cwd: chip.sourceCwd ?? cwd ?? "",
+          repoId: chip.repoId,
+        })}>
         <bdi>{chipLabel(chip)}</bdi>
       </button>
       {sent ? <span className="review-badge">{waiting ? "Waiting for the agent" : "Sent"}</span>

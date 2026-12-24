@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { FileContent, FileDiff } from "../../../api/types";
 import type { JjStatus } from "../../../generated/JjStatus";
 import { useComposerChips } from "../../../product/state/composerChipStore";
+import * as codeNavigation from "../../../product/state/navigation/codeNavigation";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import type { DiffBookmark } from "./diffBookmark";
@@ -355,7 +356,7 @@ it("changes-conflict: a conflict is listed first with a !, counted in the header
   expect(rows[0]).toHaveTextContent("!auth/session.tsconflict");
   expect(within(rows[0]!).getByLabelText("Conflicted")).toHaveClass("xg-bang");
   expect(screen.getByText(/Merge conflict in 1 file\. Resolve them in the editor, then refresh\./)).toBeInTheDocument();
-  await user.click(screen.getAllByRole("button", { name: "Open in editor" })[0]!);
+  await user.click(screen.getAllByRole("button", { name: "Open in External Editor" })[0]!);
   await waitFor(() => expect(server.openEditorCalls).toContainEqual(expect.objectContaining({ threadId: "t", path: "." })));
 });
 
@@ -631,13 +632,13 @@ it("changes-file-menu: the ⋯ on a file's header offers an internal tab, extern
   setup();
   await open();
   const header = document.querySelector<HTMLElement>(".fh2")!;
-  expect(within(header).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Open in editor", "Actions for auth/redirect.ts"]);
+  expect(within(header).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Open in External Editor", "Actions for auth/redirect.ts"]);
   expect(within(screen.getByRole("group", { name: "Changed files" })).queryByRole("button", { name: /^Actions for/ })).toBeNull();
   const more = screen.getByRole("button", { name: "Actions for auth/redirect.ts" });
   await user.click(more);
   const menu = await screen.findByRole("menu", { name: "Actions for auth/redirect.ts" });
   expect(more).toHaveAttribute("aria-expanded", "true");
-  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open in tab", "Open in editor", "Copy path"]);
+  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open in Code", "Open in tab", "Open in External Editor", "Copy path"]);
   expect(menu.querySelector(".menu-shortcut")).toBeNull();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("menu", { name: "Actions for auth/redirect.ts" })).toBeNull());
@@ -653,7 +654,7 @@ it("a file's ⋯ menu copies the path and opens the file in the editor", async (
   await user.click(await screen.findByRole("menuitem", { name: "Copy path" }));
   expect(copied).toEqual(["auth/redirect.ts"]);
   await user.click(screen.getByRole("button", { name: "Actions for auth/redirect.ts" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Open in editor" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Open in External Editor" }));
   await waitFor(() => expect(server.openEditorCalls).toContainEqual(expect.objectContaining({ threadId: "t", path: "auth/redirect.ts" })));
 });
 
@@ -1029,11 +1030,10 @@ it("switches between Line and Semantic diff modes, handles Line diff fallback, a
   await user.click(screen.getByRole("button", { name: "Semantic" }));
   expect(await screen.findByText("after")).toBeInTheDocument();
 
-  // Jumping with a line number opens the file in the editor at that line.
+  // Jumping with a line number opens the file in Code mode at that line.
+  const openCode = vi.spyOn(codeNavigation, "openCodeLocation").mockResolvedValue(undefined);
   await user.click(screen.getByRole("button", { name: /Jump to after at L14/ }));
-  await waitFor(() =>
-    expect(server.openEditorCalls).toContainEqual(expect.objectContaining({ threadId: "t", path: "auth/redirect.ts", line: 14 })),
-  );
+  await waitFor(() => expect(openCode).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p1", path: "auth/redirect.ts", line: 14, switch_to_ide: true })));
 
   // Jumping to a caller with line == null switches back to Line mode and selects that file.
   await user.click(screen.getByRole("button", { name: "Callers" }));

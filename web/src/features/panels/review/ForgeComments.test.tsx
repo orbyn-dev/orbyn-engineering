@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
 import type { PullComment, PullRequest, PullThread } from "../../../api/types";
-import { useUi } from "../../../product/state/ui";
+import * as openInEditor from "../files/openInEditor";
 import { ForgeComments } from "./ForgeComments";
 import type { ForgeRead } from "./useForgeComments";
 
@@ -76,10 +76,14 @@ describe("Forge comments", () => {
   });
 
   it("jumps to the file and line of a forge comment", () => {
-    const reveal = vi.spyOn(useUi.getState(), "revealFile");
+    const openSpy = vi.spyOn(openInEditor, "openThreadFileInCode").mockResolvedValue(undefined);
     show(ready([thread("open")]));
     fireEvent.click(screen.getByRole("button", { name: "Open auth/redirect.ts:15" }));
-    expect(reveal).toHaveBeenCalledWith("auth/redirect.ts", 15, { threadId: "t1", cwd: "/r" });
+    expect(openSpy).toHaveBeenCalledWith("t1", "auth/redirect.ts", {
+      line: 15,
+      cwd: "/r",
+      basis: "repository",
+    });
   });
 
   it("shows a comment body as text, never as markup", () => {
