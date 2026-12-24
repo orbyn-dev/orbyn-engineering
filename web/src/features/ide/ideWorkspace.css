@@ -166,6 +166,8 @@ input.code-input:not([type="checkbox"], [type="radio"]):focus-visible {
 .code-crumb, .code-banner { min-height: 30px; padding: 4px 14px; gap: 10px; font-size: var(--text-meta); color: var(--color-muted); }
 .code-crumb { overflow-x: auto; flex: none; }
 .code-banner {
+  position: relative;
+  z-index: 4;
   justify-content: space-between;
   background: var(--color-warnSoft);
   border-bottom: 1px solid var(--color-warnBorder);
@@ -356,10 +358,13 @@ input.code-input:not([type="checkbox"], [type="radio"]):focus-visible {
   color: var(--color-text);
 }
 .code-status {
+  position: relative;
+  z-index: 4;
   flex: none;
   gap: 12px;
   min-height: 30px;
   padding-inline: 8px 14px;
+  background: var(--color-background);
   border-top: 1px solid var(--color-border);
   color: var(--color-textSoft);
   font-size: var(--text-meta);
@@ -368,6 +373,20 @@ input.code-input:not([type="checkbox"], [type="radio"]):focus-visible {
 }
 .code-status .btn { flex: none; font-size: inherit; }
 .code-terminal { min-height: 0; max-height: 72%; flex: none; }
+.code-grid:not([data-narrow]) .code-area:has(.code-pty[data-expanded]) > :is(.code-tabs, .code-split, .code-column, .code-center, .term-resizer-host) {
+  display: none;
+}
+.code-grid:not([data-narrow]) .code-area:has(.code-pty[data-expanded]) > .code-terminal {
+  flex: 1 1 0;
+  height: auto !important;
+  max-height: none;
+}
+.code-grid:not([data-narrow]) .code-area:has(.code-pty[data-expanded]) .code-pty[data-expanded] {
+  position: relative;
+  inset: auto;
+  z-index: 1;
+  border-top: 0;
+}
 .term-resizer-host { display: contents; }
 .term-resizer { z-index: 2; margin-block: -2px -3px; }
 .code-center { flex: 1; align-items: center; justify-content: center; text-align: center; padding: 20px; gap: 12px; overflow: auto; }
@@ -470,6 +489,7 @@ dialog.code-compare { width: min(90vw, 1080px); }
 .code-comparison pre { max-height: 58vh; }
 .code-grid[data-narrow] .code-tools { position: absolute; inset: 0 0 0 44px; z-index: 5; width: auto !important; }
 .code-grid[data-narrow] .code-terminal { position: absolute; inset: 0; z-index: 4; height: auto !important; max-height: none; }
+.code-grid[data-narrow] .code-pty-maximize { display: none; }
 .code-grid[data-narrow] .code-wide { display: none; }
 @media (max-width: 599px) {
   .code-title { min-height: 42px; }

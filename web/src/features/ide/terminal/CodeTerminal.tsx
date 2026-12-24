@@ -1,217 +1,510 @@
-import { Maximize2, Minimize2, Pencil, Plus, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  Check,
+  Eraser,
+  Maximize2,
+  Minimize2,
+  Pencil,
+  Plus,
+  Search,
+  SquareTerminal,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { TerminalInfo } from "../../../generated/TerminalInfo";
+import { isMacClient } from "../../../lib/platform";
 import { toFailure } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
-import { forgetPersonKey, personKeyProtocols, type CheckoutApi, type CodeRoot } from "../api";
+import { Button, IconButton } from "../../../ui/controls";
+import {
+  formatTerminalCwd,
+  LocalhostPreviewPill,
+  TerminalSearch,
+  type TerminalSearchControls,
+} from "../../panels";
+import { codeRoots, type CodeRoot } from "../api";
 import { rootKey, sessionFor, type CodeSession } from "../session/codeSession";
+import {
+  estimateTerminalSize,
+  formatExitLabel,
+  readStoredTerminalId,
+  writeStoredTerminalId,
+} from "./codeTerminalProtocol";
+import { CodeTerminalView, type CodeTerminalHandle } from "./CodeTerminalView";
 import "./CodeTerminal.css";
 
-interface Props {
+export interface CodeTerminalProps {
   root: CodeRoot;
   onClose(): void;
   readOnly?: boolean;
+  cwd?: string;
+  onOpenFileLink?(path: string, line: number, column: number): void;
 }
 
-export function CodeTerminal({ root, ...props }: Props) {
-  return <Sessions key={rootKey(root)} session={sessionFor(root)} {...props} />;
+export function CodeTerminal({ root, ...props }: CodeTerminalProps) {
+  const key = rootKey(root);
+  return <Sessions key={key} checkoutKey={key} session={sessionFor(root)} {...props} />;
 }
 
-function Sessions({ session, onClose, readOnly }: Omit<Props, "root"> & { session: CodeSession }) {
+interface SessionsProps extends Omit<CodeTerminalProps, "root"> {
+  checkoutKey: string;
+  session: CodeSession;
+}
+
+function Sessions({ checkoutKey, session, onClose, readOnly, cwd, onOpenFileLink }: SessionsProps) {
   const { api, store } = session;
+  const fontSize = useUi((state) => state.typography.terminalSize);
   const [rows, setRows] = useState<TerminalInfo[]>([]);
-  const [id, select] = useState(() => store.getState().terminalId);
-  const [mode, setMode] = useState<"normal" | "rename" | "stop">("normal");
+  const [id, select] = useState<string | undefined>(
+    () => store.getState().terminalId ?? readStoredTerminalId(checkoutKey),
+  );
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
-  const [expanded, expand] = useState(false);
-  const [reload, refresh] = useState(0);
-  const current = rows.find((item) => item.id === id) ?? rows[0];
+  const [expanded, setExpanded] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [searchFocus, setSearchFocus] = useState(0);
+  const [searchControls, setSearchControls] = useState<TerminalSearchControls | null>(null);
+  const [loopbackUrls, setLoopbackUrls] = useState<string[]>([]);
+  const [forcedObserve, setForcedObserve] = useState(false);
+  const [reload, setReload] = useState(0);
 
-  // Remember only a selection confirmed by this checkout's list. A late response
-  // after unmount must not change a newer selection in the same checkout.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const headRef = useRef<HTMLDivElement>(null);
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  const renameHandledRef = useRef(false);
+  const mutatingRef = useRef(false);
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const handleRef = useRef<CodeTerminalHandle | null>(null);
+
+  const current = rows.find((item) => item.id === id) ?? rows[0];
   const activeId = current?.id;
+
+  // Remember only a selection confirmed by this checkout's list, and forget stale/missing IDs.
   useEffect(() => {
     if (!activeId && (busy || error)) return;
     if (store.getState().terminalId !== activeId) store.setState({ terminalId: activeId });
-  }, [store, activeId, busy, error]);
+    writeStoredTerminalId(checkoutKey, activeId);
+  }, [store, checkoutKey, activeId, busy, error]);
 
   useEffect(() => {
     const controller = new AbortController();
-    api.terminals(controller.signal).then((list) => {
-      if (!controller.signal.aborted) {
-        setRows(list);
-        setError("");
-      }
-    }, (failure: unknown) => {
-      if (!controller.signal.aborted) setError(toFailure(failure).message);
-    }).finally(() => {
-      if (!controller.signal.aborted) setBusy(false);
-    });
+    api
+      .terminals(controller.signal)
+      .then(
+        (list) => {
+          if (!controller.signal.aborted) {
+            setRows(list);
+            setError("");
+          }
+        },
+        (failure: unknown) => {
+          if (!controller.signal.aborted) setError(toFailure(failure).message);
+        },
+      )
+      .finally(() => {
+        if (!controller.signal.aborted) setBusy(false);
+      });
     return () => controller.abort();
   }, [api, reload]);
 
-  async function change(action: () => Promise<void>) {
-    if (busy || readOnly) return;
+  // Focus & select inline rename input when entering rename mode.
+  useEffect(() => {
+    if (!renamingId) return;
+    renameHandledRef.current = false;
+    renameInputRef.current?.focus();
+    renameInputRef.current?.select();
+  }, [renamingId]);
+
+  // Reset search bar and observe override when switching active terminal tabs.
+  useEffect(() => {
+    setSearching(false);
+    setLoopbackUrls([]);
+    setForcedObserve(false);
+  }, [activeId]);
+
+  async function runMutation(action: () => Promise<void>): Promise<boolean> {
+    if (mutatingRef.current || busy || readOnly) return false;
+    mutatingRef.current = true;
     setBusy(true);
     setError("");
     try {
       await action();
-      setMode("normal");
+      return true;
     } catch (failure) {
       setError(toFailure(failure).message);
+      return false;
     } finally {
+      mutatingRef.current = false;
       setBusy(false);
     }
   }
-  const create = () => void change(async () => {
-    const session = await api.openTerminal({});
-    setRows((list) => [...list, session]);
-    select(session.id);
-  });
-  return <section className="code-pty" aria-label="Terminal" data-expanded={expanded || undefined}>
-    <div className="code-pty-tools">
-      <strong>Terminal</strong>
-      {current && mode === "rename" ? (
-        <form onSubmit={(event) => {
-          event.preventDefault();
-          const title = String(new FormData(event.currentTarget).get("title") ?? "").trim();
-          if (title) void change(async () => {
-            const next = await api.renameTerminal(current.id, { title });
-            setRows((list) => list.map((item) => item.id === current.id ? next : item));
-          });
-        }}>
-          <input autoFocus name="title" aria-label="Terminal name" defaultValue={current.title} required maxLength={80}
-            onKeyDown={(event) => { if (event.key === "Escape") setMode("normal"); }} />
-          <button disabled={busy}>Save</button>
-          <button type="button" onClick={() => setMode("normal")}>Cancel</button>
-        </form>
-      ) : current && mode === "stop" ? (
-        <>
-          <span>End {current.title}?</span>
-          <button disabled={busy} onClick={() => void change(async () => {
-            await api.closeTerminal(current.id);
-            setRows((list) => list.filter((item) => item.id !== current.id));
-          })}>End session</button>
-          <button onClick={() => setMode("normal")}>Cancel</button>
-        </>
-      ) : (
-        <>
-          {current && <select aria-label="Active terminal" value={current.id} onChange={(event) => select(event.target.value)}>
-            {rows.map((item) => <option key={item.id} value={item.id}>{item.title}{item.alive ? "" : " · Exited"}</option>)}
-          </select>}
-          {readOnly ? <span>Read only</span> : <>
-            <button aria-label="New terminal" title="New terminal" disabled={busy} onClick={create}><Plus /></button>
-            {current && <>
-              <button aria-label="Rename terminal" title="Rename terminal" disabled={busy} onClick={() => setMode("rename")}><Pencil /></button>
-              <button aria-label="End terminal" title="End terminal" disabled={busy} onClick={() => setMode("stop")}><Trash2 /></button>
-            </>}
-          </>}
-        </>
-      )}
-      <button aria-label={expanded ? "Restore terminal" : "Maximize terminal"} onClick={() => expand(!expanded)}>
-        {expanded ? <Minimize2 /> : <Maximize2 />}
-      </button>
-      <button aria-label="Hide terminal" title="Hide terminal" onClick={onClose}><X /></button>
-    </div>
-    {error && <div role="alert">{error} <button disabled={busy} onClick={() => {
-      setBusy(true);
-      setMode("normal");
-      refresh((value) => value + 1);
-    }}>Refresh sessions</button></div>}
-    {current ? <ConsoleView key={current.id} api={api} session={current} observe={Boolean(readOnly)} /> :
-      !error && <div className="code-pty-empty">{busy ? "Loading terminals…" : readOnly ? "No terminals to observe" :
-        <button onClick={create}>Start terminal</button>}</div>}
-  </section>;
-}
 
-function ConsoleView({ api, session, observe }: { api: CheckoutApi; session: TerminalInfo; observe: boolean }) {
-  const mount = useRef<HTMLDivElement>(null);
-  const [attempt, retry] = useState(0);
-  const [status, report] = useState("");
-  const fontSize = useUi((state) => state.typography.terminalSize);
-  const fontFamily = useUi((state) => state.typography.codeFont);
-  const { id, alive } = session;
-  useEffect(() => {
-    const host = mount.current;
-    if (!host) return;
-    let disposed = false;
-    let release = () => {};
-    async function connect(element: HTMLDivElement) {
-      const [{ Terminal }, { FitAddon }, protocols] = await Promise.all([
-        import("@xterm/xterm"), import("@xterm/addon-fit"), personKeyProtocols(), import("@xterm/xterm/css/xterm.css"),
-      ]);
-      if (disposed) return;
-      const palette = () => {
-        const style = getComputedStyle(element);
-        return { background: style.backgroundColor, foreground: style.color, cursor: style.color };
-      };
-      const terminal = new Terminal({
-        fontSize, fontFamily: fontFamily || '"JetBrains Mono", monospace', disableStdin: observe || !alive,
-        cursorBlink: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-        theme: palette(),
-      });
-      const themes = new MutationObserver(() => { terminal.options.theme = palette(); });
-      themes.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "data-theme", "data-preset"] });
-      const dispose = () => {
-        themes.disconnect();
-        terminal.dispose();
-      };
-      release = dispose;
-      const fit = new FitAddon();
-      terminal.loadAddon(fit);
-      terminal.open(element);
-      fit.fit();
-      if (!alive) {
-        const history = await api.scrollback(id);
-        if (!disposed) terminal.write(history.text);
-        return;
-      }
-      const socket = new WebSocket(api.socketUrl(id, observe), protocols);
-      socket.binaryType = "arraybuffer";
-      let opened = false;
-      let size = "";
-      const resize = () => {
-        if (disposed || !element.clientWidth || !element.clientHeight) return;
-        fit.fit();
-        const next = JSON.stringify({ cols: terminal.cols, rows: terminal.rows });
-        if (!observe && next !== size && socket.readyState === WebSocket.OPEN) {
-          socket.send(next);
-          size = next;
+  const create = useCallback(() => {
+    const size = estimateTerminalSize(
+      bodyRef.current?.clientWidth ?? 0,
+      bodyRef.current?.clientHeight ?? 0,
+      fontSize,
+    );
+    void runMutation(async () => {
+      const created = await api.openTerminal(size);
+      setRows((list) => [...list, created]);
+      select(created.id);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runMutation reads current busy/readOnly state.
+  }, [api, fontSize, busy, readOnly]);
+
+  const closeTab = useCallback(
+    (target: TerminalInfo): Promise<boolean> =>
+      runMutation(async () => {
+        await api.closeTerminal(target.id);
+        const list = rowsRef.current;
+        const index = list.findIndex((item) => item.id === target.id);
+        const next = list.filter((item) => item.id !== target.id);
+        setRows(next);
+        if (target.id === activeId) {
+          const fallback = next[Math.min(Math.max(0, index), next.length - 1)]?.id;
+          select(fallback);
         }
-      };
-      const observer = new ResizeObserver(resize);
-      observer.observe(element);
-      const encoder = new TextEncoder();
-      terminal.onData((data) => {
-        if (!observe && socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
-      });
-      socket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
-        if (!disposed) terminal.write(typeof data === "string" ? data : new Uint8Array(data));
-      };
-      socket.onopen = () => {
-        if (disposed) return;
-        opened = true;
-        report("");
-        resize();
-        if (!observe && document.activeElement === document.body) terminal.focus();
-      };
-      socket.onclose = () => {
-        if (disposed) return;
-        if (!opened) forgetPersonKey();
-        report("Terminal disconnected");
-      };
-      release = () => {
-        observer.disconnect();
-        socket.close();
-        dispose();
-      };
+        if (renamingId === target.id) setRenamingId(null);
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runMutation reads current busy/readOnly state.
+    [api, activeId, renamingId, busy, readOnly],
+  );
+
+  const startRename = (target: TerminalInfo) => {
+    if (mutatingRef.current || busy || readOnly) return;
+    renameHandledRef.current = false;
+    setRenamingId(target.id);
+    setRenameDraft(target.title);
+  };
+
+  const commitRename = (target: TerminalInfo) => {
+    if (renameHandledRef.current) return;
+    renameHandledRef.current = true;
+    const nextTitle = renameDraft.trim();
+    setRenamingId(null);
+    if (!nextTitle || nextTitle === target.title) return;
+    void runMutation(async () => {
+      const updated = await api.renameTerminal(target.id, { title: nextTitle });
+      setRows((list) => list.map((item) => (item.id === target.id ? updated : item)));
+    });
+  };
+
+  const cancelRename = () => {
+    renameHandledRef.current = true;
+    setRenamingId(null);
+  };
+
+  const checkCheckoutLocked = useCallback(
+    async (signal?: AbortSignal): Promise<boolean> => {
+      if (typeof codeRoots !== "function") return false;
+      const response = await codeRoots(session.root.projectId, session.root.repoId, signal);
+      const worktree = response?.worktrees?.find((item) => item.id === session.root.worktreeId);
+      if (!worktree) return false;
+      return (
+        worktree.read_only ||
+        worktree.threads.some((thread) => thread.running) ||
+        (Boolean(worktree.checkout_revision) && worktree.checkout_revision !== session.root.revision)
+      );
+    },
+    [session.root],
+  );
+
+  const openSearch = useCallback(() => {
+    if (!current) return;
+    setSearching(true);
+    setSearchFocus((value) => value + 1);
+  }, [current]);
+
+  const closeSearch = useCallback(() => {
+    setSearching(false);
+    handleRef.current?.focus();
+  }, []);
+
+  const handleExit = useCallback((exitedId: string, exitCode: number | null) => {
+    setRows((list) =>
+      list.map((item) =>
+        item.id === exitedId ? { ...item, alive: false, exit_code: exitCode } : item,
+      ),
+    );
+  }, []);
+
+  const handleContainerKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.altKey || event.shiftKey) return;
+    const mac = isMacClient();
+    const primaryMod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (primaryMod && event.key.toLowerCase() === "f" && current) {
+      event.preventDefault();
+      openSearch();
     }
-    void connect(host).catch((failure: unknown) => { if (!disposed) report(toFailure(failure).message); });
-    return () => { disposed = true; release(); };
-  }, [api, id, alive, observe, attempt, fontSize, fontFamily]);
-  return <>
-    {status && <div role="status">{status} <button onClick={() => { report(""); retry(attempt + 1); }}>Reconnect</button></div>}
-    <div className="code-pty-screen" ref={mount} />
-  </>;
+  };
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, item: TerminalInfo, index: number) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
+    if (event.key === "F2" && !readOnly && !busy) {
+      event.preventDefault();
+      startRename(item);
+      return;
+    }
+    if (event.key === "Delete" && !readOnly && !busy) {
+      event.preventDefault();
+      void closeTab(item).then((closed) => {
+        if (!closed) return;
+        requestAnimationFrame(() => {
+          const tabs = tabListRef.current?.querySelectorAll<HTMLElement>('[role="tab"]');
+          if (tabs && tabs.length > 0) {
+            tabs[Math.min(index, tabs.length - 1)]?.focus();
+          } else {
+            headRef.current?.querySelector<HTMLElement>('[aria-label="New terminal"]')?.focus();
+          }
+        });
+      });
+      return;
+    }
+    const nextIndex =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? rows.length - 1
+          : event.key === "ArrowLeft"
+            ? (index + rows.length - 1) % rows.length
+            : event.key === "ArrowRight"
+              ? (index + 1) % rows.length
+              : -1;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const target = rows[nextIndex];
+    if (target) {
+      select(target.id);
+      tabListRef.current?.querySelectorAll<HTMLElement>('[role="tab"]')[nextIndex]?.focus();
+    }
+  };
+
+  const fullCwd = current?.cwd ?? cwd;
+  const cwdLabel = formatTerminalCwd(fullCwd);
+
+  return (
+    <section
+      className="code-pty"
+      aria-label="Terminal"
+      data-expanded={expanded || undefined}
+      onKeyDown={handleContainerKeyDown}
+    >
+      <div className="code-pty-head" ref={headRef}>
+        {rows.length > 0 ? (
+          <div className="code-pty-tabs" role="tablist" aria-label="Open terminals" ref={tabListRef}>
+            {rows.map((item, index) => {
+              const selected = item.id === current?.id;
+              const isRenaming = renamingId === item.id;
+              const exitedText = item.alive ? "" : formatExitLabel(item.exit_code);
+              const tabAriaLabel = exitedText ? `${item.title} · ${exitedText}` : item.title;
+              return (
+                <div
+                  key={item.id}
+                  className="code-pty-tab"
+                  data-selected={selected || undefined}
+                  data-exited={!item.alive || undefined}
+                >
+                  {isRenaming ? (
+                    <form
+                      className="code-pty-rename-form"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        commitRename(item);
+                      }}
+                    >
+                      <input
+                        ref={renameInputRef}
+                        className="code-pty-rename-input"
+                        aria-label="Terminal name"
+                        value={renameDraft}
+                        maxLength={80}
+                        onChange={(event) => setRenameDraft(event.target.value)}
+                        onBlur={() => commitRename(item)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            cancelRename();
+                          }
+                        }}
+                      />
+                    </form>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        aria-label={tabAriaLabel}
+                        title={tabAriaLabel}
+                        tabIndex={selected ? 0 : -1}
+                        onClick={() => select(item.id)}
+                        onDoubleClick={() => startRename(item)}
+                        onKeyDown={(event) => handleTabKeyDown(event, item, index)}
+                      >
+                        <span className="code-pty-tab-icon" aria-hidden>
+                          {item.alive ? (
+                            <SquareTerminal size={13} />
+                          ) : item.exit_code === 0 ? (
+                            <Check size={12} />
+                          ) : (
+                            <X size={12} className="code-pty-failed" />
+                          )}
+                        </span>
+                        <span className="code-pty-tab-title">{item.title}</span>
+                        {!item.alive ? (
+                          <span className="code-pty-exited-badge">Exited</span>
+                        ) : null}
+                      </button>
+                      {!readOnly ? (
+                        <button
+                          type="button"
+                          className="code-pty-tab-close"
+                          tabIndex={-1}
+                          aria-label={`Close ${item.title}`}
+                          title={`Close ${item.title}`}
+                          disabled={busy}
+                          onClick={() => closeTab(item)}
+                        >
+                          <X size={11} aria-hidden />
+                        </button>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <span className="code-pty-label">Terminal</span>
+        )}
+        {!readOnly ? (
+          <IconButton
+            className="code-pty-add"
+            label="New terminal"
+            disabled={busy}
+            onClick={create}
+          >
+            <Plus size={14} aria-hidden />
+          </IconButton>
+        ) : null}
+        <div className="code-pty-spacer" />
+        <div className="code-pty-meta">
+          {!readOnly && !forcedObserve && loopbackUrls.length > 0 ? (
+            <LocalhostPreviewPill urls={loopbackUrls} />
+          ) : null}
+          {cwdLabel ? (
+            <span className="code-pty-cwd" title={fullCwd}>
+              {cwdLabel}
+            </span>
+          ) : null}
+          {readOnly || forcedObserve ? <span className="code-pty-readonly">Read only</span> : null}
+        </div>
+        <div className="code-pty-actions">
+          {current && !readOnly ? (
+            <IconButton
+              label="Rename terminal"
+              disabled={busy || renamingId !== null}
+              onClick={() => startRename(current)}
+            >
+              <Pencil size={13} aria-hidden />
+            </IconButton>
+          ) : null}
+          {current ? (
+            <>
+              <IconButton
+                label="Search terminal"
+                pressed={searching}
+                onClick={() => (searching ? closeSearch() : openSearch())}
+              >
+                <Search size={13} aria-hidden />
+              </IconButton>
+              <IconButton
+                label="Clear terminal"
+                onClick={() => handleRef.current?.clear()}
+              >
+                <Eraser size={13} aria-hidden />
+              </IconButton>
+            </>
+          ) : null}
+          <IconButton
+            className="code-pty-maximize"
+            label={expanded ? "Restore terminal" : "Maximize terminal"}
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? <Minimize2 size={13} aria-hidden /> : <Maximize2 size={13} aria-hidden />}
+          </IconButton>
+          <IconButton label="Hide terminal" onClick={onClose}>
+            <X size={14} aria-hidden />
+          </IconButton>
+        </div>
+      </div>
+
+      {error ? (
+        <div className="code-pty-banner code-pty-banner-error" role="alert">
+          <span className="code-pty-banner-text">{error}</span>
+          <span className="code-pty-banner-actions">
+            <Button
+              small
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                setRenamingId(null);
+                setReload((value) => value + 1);
+              }}
+            >
+              Refresh sessions
+            </Button>
+          </span>
+        </div>
+      ) : null}
+
+      {searching && current ? (
+        <TerminalSearch
+          controls={searchControls}
+          focusSignal={searchFocus}
+          onClose={closeSearch}
+        />
+      ) : null}
+
+      <div className="code-pty-body" ref={bodyRef}>
+        {current ? (
+          <CodeTerminalView
+            key={current.id}
+            api={api}
+            session={current}
+            observe={Boolean(readOnly)}
+            cwd={cwd}
+            readOnly={readOnly}
+            onExit={handleExit}
+            onRunAgain={create}
+            onCloseTab={() => closeTab(current)}
+            onOpenSearch={openSearch}
+            onOpenFileLink={onOpenFileLink}
+            onCheckCheckoutLocked={checkCheckoutLocked}
+            onForcedObserveChange={setForcedObserve}
+            onLoopbackUrlsChange={setLoopbackUrls}
+            onControlsReady={setSearchControls}
+            handleRef={handleRef}
+          />
+        ) : !error ? (
+          <div className="code-pty-empty">
+            {busy ? (
+              "Loading terminals…"
+            ) : readOnly ? (
+              "No terminals to observe"
+            ) : (
+              <Button small onClick={create}>
+                Start terminal
+              </Button>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
 }

@@ -339,6 +339,3 @@ input.code-pty-rename-input:not([type="checkbox"], [type="radio"]) {
     height: 28px;
   }
 }
-
-/* Retained for existing CodeTerminal.tsx until Part B switches to tabbed header */
-.code-pty-tools { display: flex; align-items: center; gap: 4px; }
