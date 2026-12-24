@@ -4,7 +4,7 @@ import { allows, canRequestChanges, hostName, matchedReviewHead, PullHost, revie
 import { ProviderNotice } from "./ProviderNotice";
 import { Check, CornerDownRight, Pencil, SmilePlus } from "lucide-react";
 import { useContext, useLayoutEffect, useMemo, useState } from "react";
-import type { PullComment, PullThread } from "../../../api/types";
+import type { PullComment, PullConversation as PullConversationData, PullThread } from "../../../api/types";
 import { relativeTime } from "../../../lib/format";
 import { pullChanged } from "../model/pullTopics";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -222,14 +222,37 @@ function Thread({
   );
 }
 
+/** Reads the pull request's issue comments and line review threads; shared by the detail page and Conversation tab. */
+export function usePullConversation(projectId: string, number: number, enabled = true, head?: string) {
+  const repoId = usePullRepo(), api = pullsIn(repoId, head);
+  return useAsync<PullConversationData>(
+    `pull-comments:${projectId}${repoPart(repoId)}:${number}`,
+    (signal) => api.conversation(projectId, number, signal),
+    { enabled, keep: true, refreshOn: pullChanged(projectId, number) },
+  );
+}
+
+export type PullConversationRead = ReturnType<typeof usePullConversation>;
+
 /** Comments and line threads, with the review form at the end. */
-export function PullConversation({ projectId, number, review }: { projectId: string; number: number; review?: ReviewRevision }) {
+export function PullConversation({
+  projectId,
+  number,
+  review,
+  shared,
+}: {
+  projectId: string;
+  number: number;
+  review?: ReviewRevision;
+  shared?: PullConversationRead;
+}) {
   const detail = useContext(PullHost);
   const repoId = usePullRepo(), api = pullsIn(repoId, reviewHead(detail));
-  const conversation = useAsync(`pull-comments:${projectId}${repoPart(repoId)}:${number}`, (signal) =>
+  const own = useAsync(`pull-comments:${projectId}${repoPart(repoId)}:${number}`, (signal) =>
     api.conversation(projectId, number, signal),
-    { refreshOn: pullChanged(projectId, number) },
+    { enabled: !shared, refreshOn: pullChanged(projectId, number) },
   );
+  const conversation = shared ?? own;
   const [localReplies] = useState(replyDrafts);
   const replies = review?.drafts?.replies ?? localReplies;
   const scope = JSON.stringify([projectId, repoId, number]);

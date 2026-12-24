@@ -30,6 +30,7 @@ import { fixCheckInThread } from "./fixCheckThread";
 import { OfflineLine, PullStateBanner } from "./PullDetailBlocks";
 import { approvalWords, baseChangeAllowed, bodyOpensWith, mergeGate, ownPull, pageState, requestedByMeHint, reviewAskedOf } from "../model/pullModel";
 import { Description, PullPeople } from "./PullSummaryCards";
+import { usePullConversation } from "./PullConversation";
 import { Timeline, type TimelineRead, useTimelineEvents } from "./PullTimeline";
 import { Stack } from "./PullStack";
 import { BaseBranch, pullDetailError, pullDetailLoading, PullPageHead, TAB_LABELS, TitleForm, pullMenuItems, type Tab } from "./PullDetailParts";
@@ -153,10 +154,18 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     if (tab === "timeline") setActivityWanted(true);
   }, [tab]);
   const activity = useTimelineEvents(projectId, number, activityWanted);
+  const conversation = usePullConversation(projectId, number, page && activityWanted, reviewHead(detail.data));
   const { review, reviewNotice, reviewing, setReviewing, requested, card } = usePullReview(
     detail.data, detail.reloadNow, page ? [checkList.reloadNow, fileList.reloadNow] : [],
     () => { void detail.reload(); void extras.reloadNow(); },
-    () => activityWanted ? void activity.reloadNow() : setActivityWanted(true),
+    () => {
+      if (activityWanted) {
+        void activity.reloadNow();
+        if (page) void conversation.reloadNow();
+      } else {
+        setActivityWanted(true);
+      }
+    },
     JSON.stringify([projectId, repoId, number]),
   );
   const setPageLabel = usePageLabel((state) => state.set);
@@ -200,9 +209,29 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const own = ownPull(pull, viewers);
   const state = pageState(pull, mergeable, reviewAsked);
   const pageOrder = (runTask === null && !runPending ? ["summary", "guide", "timeline", "code", "checks"] : ["summary", "guide", "timeline", "code", "checks", "run"]) as readonly Tab[];
+  const fallbackTimelineCount = extras.status === "loading" ? hint?.comments : mine?.comment_count;
+  const timelineCount = (() => {
+    if (!activityWanted || (!activity.data && !conversation.data)) return fallbackTimelineCount;
+    const timelineLoading = activity.status === "loading" || (activity.status === "ready" && activity.data === null);
+    const conversationLoading = page && conversation.status === "loading";
+    // Hold the prior count while either parallel read is still in flight so the badge never dips prematurely.
+    if ((timelineLoading || conversationLoading) && fallbackTimelineCount !== undefined) return fallbackTimelineCount;
+    const events = activity.data ?? [];
+    if (page && conversation.status === "error" && events.length === 0 && fallbackTimelineCount !== undefined) return fallbackTimelineCount;
+    const eventIds = new Set(events.map((event) => event.id).filter(Boolean));
+    const hasEventId = (id: string) =>
+      Boolean(id) && (eventIds.has(id) || (id.startsWith("review:") && eventIds.has(id.slice("review:".length))));
+    const extraComments = (conversation.data?.comments ?? []).filter((comment) => !hasEventId(comment.id)).length;
+    const threadComments = (conversation.data?.threads ?? []).reduce(
+      (sum, thread) =>
+        sum + (thread.comments.length === 0 ? 1 : thread.comments.filter((comment) => !hasEventId(comment.id)).length),
+      0,
+    );
+    return events.length + extraComments + threadComments;
+  })();
   const counts: Partial<Record<Tab, number | null | undefined>> = {
-    // What the tab lists: comments, reviews and commits alike. Until it has loaded, the comments alone.
-    timeline: activity.data ? activity.data.length : extras.status === "loading" ? hint?.comments : mine?.comment_count,
+    // What the tab lists: timeline events, issue comments and review threads alike. Until loaded, comment_count.
+    timeline: timelineCount,
     code: files === null ? undefined : Number(files),
     checks: scoped ? checkList.data?.length : pull.checks?.total,
   };
@@ -447,7 +476,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
           projectId={projectId} number={number} repoId={repoId} page={page} tab={tab} setTab={setTab}
           tabsId={tabsId} pageOrder={pageOrder} counts={counts} current={current} pull={pull} head={head} files={files}
           additions={additions} deletions={deletions} scoped={scoped} fileList={fileList}
-          checkList={checkList} review={review} requested={requested} activity={activity as TimelineRead}
+          checkList={checkList} review={review} requested={requested} activity={activity as TimelineRead} conversation={conversation}
           runTask={runTask} runPending={runPending} runResolved={runResolved} description={description}
           side={side} reloadDetail={detail.reload} reloadDetailNow={detail.reloadNow}
         />

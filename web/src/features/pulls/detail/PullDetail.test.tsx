@@ -972,14 +972,14 @@ describe("one pull request of the project's second repository", () => {
       { id: "p", name: "orbyn-engineering", path: "/w/p", primary: true, trusted: true, is_git: true, has_remote: true, branch: "main", branches: ["main"], clone: null },
       { id: "r2", name: "orbyn-planner", path: "/w/r2", primary: false, trusted: true, is_git: true, has_remote: true, branch: "main", branches: ["main"], clone: null },
     ];
+    server.linkedThreads = [{ id: "t1", project_id: "p", title: "Thread", engine: "claude", worktree: null, active_run: null, last_run_state: "completed", updated_at: new Date().toISOString() } as never];
     await open();
     expect(document.querySelector(".pull-sub")).toHaveTextContent("#142 · orbyn-planner");
-    const status = document.querySelector(".pull-status")!;
-    expect(within(status as HTMLElement).getByText("Repository")).toBeInTheDocument();
-    expect(within(status as HTMLElement).getByText("orbyn-planner")).toBeInTheDocument();
+    const status = document.querySelector(".pull-status") as HTMLElement;
+    expect(within(status).getByText("Repository")).toBeInTheDocument();
+    expect(within(status).getByText("orbyn-planner")).toBeInTheDocument();
     expect(document.querySelector(".pull-merge-hint")).toHaveTextContent(
-      "Merge and Review act on orbyn-planner only; the other repositories’ pull requests in this thread are not touched.",
-    );
+      "No conflicts. Merge and Review act on orbyn-planner only; the other repositories’ pull requests in this thread are not touched.");
   });
 
   it("marks viewed files with that repository's repo_id", async () => {
