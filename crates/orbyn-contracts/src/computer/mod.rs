@@ -2,7 +2,7 @@
 
 pub mod protected_apps;
 
-pub use protected_apps::is_protected_app;
+pub use protected_apps::{is_protected_app, is_protected_credential_app};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

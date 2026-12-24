@@ -16,29 +16,17 @@ mod tests {
     #[test]
     fn every_built_in_stays_on_the_list() {
         let settings = Settings::default();
-        for id in [
-            "com.1password.1password",
-            "com.agilebits.onepassword7",
-            "com.agilebits.onepassword-osx",
-            "com.bitwarden.desktop",
-            "com.dashlane.dashlane",
-            "com.lastpass.lastpass",
-            "org.keepassxc.keepassxc",
-            "com.apple.keychainaccess",
-            "com.apple.Passwords",
-        ] {
+        let ids = concat!(
+            "com.1password.1password|com.agilebits.onepassword7|com.agilebits.onepassword-osx|",
+            "com.bitwarden.desktop|com.dashlane.dashlane|com.lastpass.lastpass|",
+            "org.keepassxc.keepassxc|com.apple.keychainaccess|com.apple.Passwords"
+        );
+        for id in ids.split('|') {
             assert!(is_excluded(id, "", "own", &settings), "{id}");
         }
-        for name in [
-            "1Password",
-            "Bitwarden",
-            "Dashlane",
-            "LastPass",
-            "KeePass",
-            "KeePassXC",
-            "Keychain Access",
-            "Passwords",
-        ] {
+        let names =
+            "1Password|Bitwarden|Dashlane|LastPass|KeePass|KeePassXC|Keychain Access|Passwords";
+        for name in names.split('|') {
             assert!(is_excluded("unknown", name, "own", &settings), "{name}");
         }
     }

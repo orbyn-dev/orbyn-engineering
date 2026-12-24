@@ -505,6 +505,17 @@ fn apply_voice_toggle(mut next: VoiceConfig, req: PluginToggleRequest) -> Result
             .map_err(|err| CoreError::Invalid(format!("Invalid voice config: {err}")))?;
     } else {
         next.enabled = req.enabled;
+        if !req.enabled {
+            let ok = |set: fn(&mut VoiceConfig, String), s: &String| {
+                let mut c = VoiceConfig::default();
+                set(&mut c, s.clone());
+                voice::sanitize_voice_config(c).is_ok()
+            };
+            next.locale = next.locale.filter(|s| ok(|c, v| c.locale = Some(v), s));
+            next.voice_name = next
+                .voice_name
+                .filter(|s| ok(|c, v| c.voice_name = Some(v), s));
+        }
     }
     if !hotkey_changed && voice::validate_voice_hotkey(next.hotkey.trim()).is_err() {
         next.hotkey = VoiceConfig::default().hotkey;
@@ -562,38 +573,28 @@ pub(crate) fn redact_history_target(target: &str, display_redactor: &Redactor) -
 #[cfg(test)]
 mod voice_toggle_tests {
     use super::{PluginToggleRequest, VoiceConfig, apply_voice_toggle};
-    use orbyn_contracts::{LiveTalkerProvider, VoiceEngineKind, VoiceInputMode};
-    use serde_json::json;
+    use serde_json::from_str;
 
     #[test]
-    fn apply_voice_toggle_preserves_and_updates_all_voice_config_fields() {
-        let mut want = VoiceConfig {
-            enabled: true,
-            engine: VoiceEngineKind::OsNative,
-            hotkey: "Control+Space".into(),
-            floating_pill: false,
-            tts_replies: true,
-            include_active_window_default: true,
-            mode: VoiceInputMode::Continuous,
-            live_provider: LiveTalkerProvider::GeminiLive,
-            tts_rate: Some(1.25),
-            locale: Some("en-GB".into()),
-            voice_name: Some("Puck".into()),
-            turn_end_silence_ms: Some(500),
+    fn apply_voice_toggle_preserves_updates_and_allows_disabling_corrupt_legacy_fields() {
+        let base_json = r#"{"enabled":true,"engine":"os_native","hotkey":"Control+Space","floating_pill":false,"tts_replies":true,"include_active_window_default":true,"mode":"continuous","live_provider":"gemini_live","tts_rate":1.25,"locale":"en-GB","voice_name":"Puck","turn_end_silence_ms":500}"#;
+        let mut want: VoiceConfig = from_str(base_json).unwrap();
+        let req = |enabled, raw: Option<&str>| PluginToggleRequest {
+            enabled,
+            config: raw.map(|s| from_str(s).unwrap()),
         };
-        let req = |enabled, config| PluginToggleRequest { enabled, config };
         let off = apply_voice_toggle(want.clone(), req(false, None)).unwrap();
         want.enabled = false;
         assert_eq!(off, want);
-        let patch = json!({
-            "tts_rate": 2.5, "locale": "ja-JP", "voice_name": "sage", "turn_end_silence_ms": 100
-        });
+        let patch =
+            r#"{"tts_rate":2.5,"locale":"ja-JP","voice_name":"sage","turn_end_silence_ms":100}"#;
         let updated = apply_voice_toggle(off, req(true, Some(patch))).unwrap();
-        want.enabled = true;
-        want.tts_rate = Some(1.5);
-        want.locale = Some("ja-JP".into());
-        want.voice_name = Some("sage".into());
-        want.turn_end_silence_ms = Some(400);
-        assert_eq!(updated, want);
+        let exp = r#"{"enabled":true,"engine":"os_native","hotkey":"Control+Space","floating_pill":false,"tts_replies":true,"include_active_window_default":true,"mode":"continuous","live_provider":"gemini_live","tts_rate":1.5,"locale":"ja-JP","voice_name":"sage","turn_end_silence_ms":400}"#;
+        assert_eq!(updated, from_str::<VoiceConfig>(exp).unwrap());
+        want.locale = Some("bad locale!".into());
+        want.voice_name = Some("bad\x07".into());
+        let off = apply_voice_toggle(want, req(false, None)).unwrap();
+        assert!(!off.enabled && off.locale.is_none() && off.voice_name.is_none());
+        assert!(apply_voice_toggle(off, req(false, Some(r#"{"locale":"bad locale!"}"#))).is_err());
     }
 }

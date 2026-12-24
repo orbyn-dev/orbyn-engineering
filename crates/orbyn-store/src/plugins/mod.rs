@@ -31,7 +31,7 @@ const PROTECTED_TARGET_MARKERS: &[&str] = &[
 
 /// Returns `true` when `value` names a protected password manager, keychain, or OS auth dialog app.
 pub fn is_protected_computer_app(value: &str) -> bool {
-    orbyn_contracts::is_protected_app(value, "", &[])
+    orbyn_contracts::is_protected_credential_app(value, "", &[])
 }
 
 /// Returns `true` when `value` matches a protected app or a password/secure-text-field/auth target.
