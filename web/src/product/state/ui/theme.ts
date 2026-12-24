@@ -1,6 +1,6 @@
 import { APPLIED_TOKENS, presetById } from "../../../styles/themes";
 import { LAYOUT_CHOICES, type ThemeChoice } from "./types";
-import { syncReduceMotionAttr, useUi } from "./store";
+import { useUi } from "./store";
 
 export function resolveTheme(choice: ThemeChoice): "light" | "dark" {
   if (choice !== "system") return choice;
@@ -11,8 +11,7 @@ export function applyTheme(choice: ThemeChoice): void {
   const scheme = resolveTheme(choice);
   const root = document.documentElement;
   root.dataset.theme = scheme;
-  const { lightPreset, darkPreset, customColors, typography, contrast, fontSmoothing, workspaceLayout, panelAnimationMs } = useUi.getState();
-  syncReduceMotionAttr(panelAnimationMs);
+  const { lightPreset, darkPreset, customColors, typography, contrast, fontSmoothing, workspaceLayout } = useUi.getState();
   root.dataset.workspace = LAYOUT_CHOICES.includes(workspaceLayout) ? workspaceLayout : "console";
   const preset = presetById(scheme === "dark" ? darkPreset : lightPreset);
   if (preset) root.dataset.preset = preset.id;

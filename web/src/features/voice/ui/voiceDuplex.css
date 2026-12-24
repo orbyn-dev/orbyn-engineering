@@ -199,7 +199,6 @@
   border: 1px solid color-mix(in srgb, var(--color-blue) 32%, transparent); border-radius: var(--radius-pill);
   background: var(--color-blueSoft); color: var(--color-blue); font-size: var(--text-micro); font-weight: 600; line-height: 1.4;
 }
-.vp-selected-label { font-size: var(--text-caption); font-weight: 600; color: var(--color-text); }
 .vp-avail-label { font-size: var(--text-caption); color: var(--color-muted); }
 
 .voice-provider-status-row {

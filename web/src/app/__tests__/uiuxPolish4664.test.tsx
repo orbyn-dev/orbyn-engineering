@@ -36,11 +36,15 @@ describe("W6-B UI/UX polish regressions (#4664)", () => {
     expect(searchSettings("keyboard shortcuts", false).map((s) => s.id)).toContain("maintenance-shortcuts");
   });
 
-  it("SidebarCrewLink marks only child Team (not both Crew and Team) with aria-current='page'", () => {
+  it("SidebarCrewLink highlights parent Crew via data-active without duplicating aria-current, and marks setup cleanly", () => {
     useConnection.setState({ crewPreview: true });
-    render(<SidebarCrewLink route={{ name: "crew", tab: "team" }} />);
+    const { rerender } = render(<SidebarCrewLink route={{ name: "crew", tab: "team" }} />);
+    expect(screen.getByRole("link", { name: "Crew" })).toHaveAttribute("data-active", "true");
     expect(screen.getByRole("link", { name: "Crew" })).not.toHaveAttribute("aria-current");
     expect(screen.getByRole("link", { name: "Team" })).toHaveAttribute("aria-current", "page");
+    rerender(<SidebarCrewLink route={{ name: "crew", tab: "setup" }} />);
+    expect(screen.getByRole("link", { name: "Crew" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Team" })).not.toHaveAttribute("aria-current");
   });
 
   it("DraftView avoids full_access flash, inserts dictation at cursor, restores checkout focus, and stabilizes file keys", async () => {
@@ -56,11 +60,7 @@ describe("W6-B UI/UX polish regressions (#4664)", () => {
       return baseFetch(input, init);
     });
     const codex = { id: "codex", name: "Codex", installed: true, auth: "logged_in", capabilities: { managed: true, permission_modes: ["supervised", "full_access"] } } as unknown as EngineStatus;
-    useWorkspace.setState({
-      projects: { data: [{ id: "p-app", name: "App", trusted: true, is_git: true, path: "/app" } as Project], loading: false, error: null },
-      engines: { data: [codex], loading: false, error: null },
-      threads: {},
-    });
+    useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "App", trusted: true, is_git: true, path: "/app" } as Project], loading: false, error: null }, engines: { data: [codex], loading: false, error: null }, threads: {} });
     useUi.getState().setDraft(DRAFT_KEY, "Hello world");
     render(<DraftView projectId="p-app" />);
     await waitFor(() => expect(releasePrefs).not.toBeNull());
@@ -68,24 +68,19 @@ describe("W6-B UI/UX polish regressions (#4664)", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     await act(async () => { releasePrefs!(); await Promise.resolve(); });
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
-
     const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
     box.focus(); box.setSelectionRange(5, 5);
     act(() => { useDictationStore.getState().startDictation(DRAFT_KEY, "toggle"); useDictationStore.getState().setInterimText("kind"); });
     await user.click(screen.getByRole("button", { name: "Insert dictation" }));
     expect(box).toHaveValue("Hello kind world");
-
     const checkoutBtn = screen.getByRole("button", { name: "Current checkout" });
-    await user.click(checkoutBtn);
-    expect(screen.getByRole("menu", { name: "checkout" })).toBeVisible();
-    await user.keyboard("{Escape}");
-    expect(checkoutBtn).toHaveFocus();
-
+    await user.click(checkoutBtn); expect(screen.getByRole("menu", { name: "checkout" })).toBeVisible();
+    await user.keyboard("{Escape}"); expect(checkoutBtn).toHaveFocus();
     const dup = new File(["x"], "a.txt", { lastModified: 100 });
-    expect(keyedFiles([dup, dup]).map((entry) => entry.key)).toEqual(["a.txt:1:100", "a.txt:1:100#1"]);
+    expect(keyedFiles([dup, dup]).map((e) => e.key)).toEqual(["a.txt:1:100", "a.txt:1:100#1"]);
   });
 
-  it("PluginsHubView renders loading status before overview resolves; Appearance Enter commits FontRow and Reduce motion stops BotFace", async () => {
+  it("PluginsHubView shows loading status; Appearance Enter commits FontRow and Reduce motion stops BotFace", async () => {
     const user = userEvent.setup();
     render(<><PluginsHubView /><AppearanceSection /><BotFace role="chief_of_staff" state="thinking" label="Chief" /></>);
     expect(screen.getByRole("status")).toHaveTextContent("Loading plugins…");
@@ -95,7 +90,8 @@ describe("W6-B UI/UX polish regressions (#4664)", () => {
     const face = screen.getByRole("img", { name: "Chief" });
     expect(face).toHaveAttribute("data-animated", "true");
     await user.click(screen.getByRole("switch", { name: "Reduce motion" }));
-    expect(document.documentElement.dataset.reduceMotion).toBe("true");
-    expect(face).toHaveAttribute("data-animated", "false");
+    expect(document.documentElement.dataset.reduceMotion).toBe("true"); expect(face).toHaveAttribute("data-animated", "false");
+    await user.click(screen.getByRole("switch", { name: "Reduce motion" }));
+    expect(document.documentElement.dataset.reduceMotion).toBeUndefined(); expect(face).toHaveAttribute("data-animated", "true");
   });
 });

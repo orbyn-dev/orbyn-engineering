@@ -26,7 +26,7 @@ it("toasts: leads each kind with its icon and marks failures as assertive alerts
   expect(done!.querySelector(".toast-failed, .toast-dot")).toBeNull();
   expect(failed!.querySelector(".toast-failed")).not.toBeNull();
   expect(failed).toHaveAttribute("role", "alert");
-  expect(failed).toHaveAttribute("aria-live", "assertive");
+  expect(failed).not.toHaveAttribute("aria-live");
   expect(done).not.toHaveAttribute("role", "alert");
 
   act(() => {
@@ -76,8 +76,12 @@ it("toasts: caps at 3 (preserving busy), deduplicates active messages, supports 
   act(() => { useUi.getState().pushToast("Third", "done"); });
   expect(useUi.getState().toasts.map((t) => t.text)).toEqual(["Busy export", "Second", "Third"]);
   const thirdEl = screen.getByText("Third").parentElement!;
-  fireEvent.pointerEnter(thirdEl); act(() => vi.advanceTimersByTime(5000)); expect(screen.getByText("Third")).toBeVisible();
-  fireEvent.pointerLeave(thirdEl); act(() => vi.advanceTimersByTime(4500)); expect(screen.queryByText("Third")).toBeNull();
+  fireEvent.pointerEnter(thirdEl); act(() => vi.advanceTimersByTime(3000));
+  act(() => { useUi.getState().pushToast("Third", "done"); });
+  act(() => vi.advanceTimersByTime(5000)); expect(screen.getByText("Third")).toBeVisible();
+  fireEvent.pointerLeave(thirdEl);
+  act(() => vi.advanceTimersByTime(3500)); expect(screen.getByText("Third")).toBeVisible();
+  act(() => vi.advanceTimersByTime(600)); expect(screen.queryByText("Third")).toBeNull();
   act(() => { useUi.getState().pushToast("Closable", "done"); });
   const closeBtn = screen.getByRole("button", { name: "Dismiss Closable" });
   fireEvent.focus(closeBtn); act(() => vi.advanceTimersByTime(5000)); expect(screen.getByText("Closable")).toBeVisible();

@@ -172,7 +172,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     if (!held || held === document.body || held.tagName === "MAIN" || held.closest(".draft-layout")) field.current?.focus();
   }, [pending]);
   useLayoutEffect(() => {
-    if (!field.current) return;
+    if (!field.current) { pendingCaret.current = null; return; }
     sizeComposerField(field.current, Boolean(prompt));
     if (pendingCaret.current !== null) {
       const caret = pendingCaret.current;

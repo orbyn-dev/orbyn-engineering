@@ -1,4 +1,4 @@
-import { memo, type CSSProperties } from "react";
+import { memo, useSyncExternalStore, type CSSProperties } from "react";
 import { useUi } from "../../../product/state/ui";
 import "./botFaces.css";
 import "./styles/babyFounder.css";
@@ -16,6 +16,10 @@ import {
   type BotAnimMode,
   type BotFaceProps,
 } from "./types";
+
+const REDUCED_MQ = "(prefers-reduced-motion: reduce)";
+const subscribeReducedMotion = (cb: () => void) => { const q = typeof window !== "undefined" ? window.matchMedia?.(REDUCED_MQ) : undefined; q?.addEventListener?.("change", cb); return () => q?.removeEventListener?.("change", cb); };
+const readReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.(REDUCED_MQ)?.matches === true;
 
 /** Pure-code Baby-Founder Orbyn Bot Face avatar with soft pastel halo and GPU micro-animations. */
 export const BotFace = memo(function BotFace({
@@ -37,13 +41,14 @@ export const BotFace = memo(function BotFace({
 }: BotFaceProps) {
   const botAnimations = useUi((ui) => ui.botAnimations);
   const botAnimMode = useUi((ui) => ui.botAnimMode);
-  const reduceMotion = useUi((ui) => ui.panelAnimationMs === 0);
+  const osReduced = useSyncExternalStore(subscribeReducedMotion, readReducedMotion, () => false);
+  const reduceMotion = useUi((ui) => ui.panelAnimationMs === 0) || osReduced;
   const defaultBotFaceStyle = useUi((ui) => ui.botFaceStyle);
 
   const resolvedStyle = faceStyle ?? defaultBotFaceStyle ?? DEFAULT_BOT_FACE_STYLE;
   const compact = size <= 24;
   const showHalo = halo ?? size >= 24;
-  const isAnimated = animated ?? (botAnimations && botAnimMode !== "off" && !reduceMotion);
+  const isAnimated = !reduceMotion && (animated ?? (botAnimations && botAnimMode !== "off"));
   const resolvedAnimMode: BotAnimMode = !isAnimated
     ? "off"
     : animMode ?? (botAnimMode === "expressive" ? "expressive" : "subtle");

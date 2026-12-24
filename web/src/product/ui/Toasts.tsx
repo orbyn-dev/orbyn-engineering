@@ -32,7 +32,7 @@ export function Toasts({ lead }: { lead?: ReactNode }) {
         const failed = toast.kind === "failed";
         const onLeave = (el: HTMLElement) => { if (!el.contains(document.activeElement)) resumeToast(toast.id); };
         return (
-          <div key={toast.id} className="toast" role={failed ? "alert" : undefined} aria-live={failed ? "assertive" : undefined}
+          <div key={toast.id} className="toast" role={failed ? "alert" : undefined}
             onPointerEnter={() => pauseToast(toast.id)} onMouseEnter={() => pauseToast(toast.id)}
             onPointerLeave={(e) => onLeave(e.currentTarget)} onMouseLeave={(e) => onLeave(e.currentTarget)}
             onFocus={() => pauseToast(toast.id)}

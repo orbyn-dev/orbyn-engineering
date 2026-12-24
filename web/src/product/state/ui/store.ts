@@ -23,16 +23,11 @@ import { fileTabId, type FileTarget } from "./fileTab";
 import { PREFS_KEY, currentLayout, defaults, layoutDefaults, withLayout } from "./defaults";
 import { foldersMigrated, prefsOf, savedPrefs } from "./savedPrefs";
 
-const TOAST_MS = 4000;
-const MAX_TOASTS = 3;
+const TOAST_MS = 4000, MAX_TOASTS = 3;
 let toastCounter = 0;
 type ToastTimer = { handle: ReturnType<typeof setTimeout> | null; remainingMs: number; startedAt: number | null; paused: boolean };
 const toastTimers = new Map<number, ToastTimer>();
-const clearToastTimer = (id: number) => {
-  const entry = toastTimers.get(id);
-  if (entry?.handle !== null && entry?.handle !== undefined) clearTimeout(entry.handle);
-  toastTimers.delete(id);
-};
+const clearToastTimer = (id: number) => { const e = toastTimers.get(id); if (e?.handle != null) clearTimeout(e.handle); toastTimers.delete(id); };
 export function syncReduceMotionAttr(panelAnimationMs: number): void {
   if (typeof document === "undefined") return;
   const osReduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
@@ -70,6 +65,7 @@ interface UiState extends Prefs {
   dismissToast(id: number): void;
   pauseToast(id: number): void;
   resumeToast(id: number): void;
+  syncReduceMotion(): void;
   /** The open welcome step, or null; not saved, so it lasts while the app runs. */
   welcomeStep: number | null;
   setWelcomeStep(step: number | null): void;
@@ -195,7 +191,9 @@ export const useUi = create<UiState>((set, get) => {
       if (existing) {
         const updated = { id: existing.id, text, kind, ...(action ? { action } : {}), ...(busy ? { busy } : {}) };
         set({ toasts: current.map((toast) => (toast.id === existing.id ? updated : toast)) });
-        if (busy) clearToastTimer(existing.id); else schedule(existing.id, durationMs);
+        if (busy) clearToastTimer(existing.id);
+        else if (toastTimers.get(existing.id)?.paused) toastTimers.set(existing.id, { handle: null, remainingMs: durationMs, startedAt: null, paused: true });
+        else schedule(existing.id, durationMs);
         return existing.id;
       }
       const id = ++toastCounter, next = [...current, { id, text, kind, ...(action ? { action } : {}), ...(busy ? { busy } : {}) }];
@@ -382,6 +380,7 @@ export const useUi = create<UiState>((set, get) => {
       set({ panelOpen: true });
       savePrefs();
     },
+    syncReduceMotion() { syncReduceMotionAttr(get().panelAnimationMs); },
     setPanelAnimationMs(ms) {
       const clamped = Math.min(Math.max(ms, 0), 400);
       set({ panelAnimationMs: clamped });
@@ -464,6 +463,7 @@ export const useUi = create<UiState>((set, get) => {
   };
 });
 
+if (typeof document !== "undefined") syncReduceMotionAttr(useUi.getState().panelAnimationMs);
 // Navigation cancellation must outlive a closed/unmounted surface. These intents
 // are transient and are never written by savePrefs.
 const cancelPathNavigation = () => useUi.setState({ fileReveal: null, diffReveal: null });

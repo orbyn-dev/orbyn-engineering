@@ -266,10 +266,7 @@ export function AppearanceSection() {
     if (panelMs > 0) previousAnimatedMs.current = panelMs;
   }, [panelMs]);
   const motionReduced = panelMs === 0 || osReduced;
-  useEffect(() => {
-    if (motionReduced) document.documentElement.dataset.reduceMotion = "true";
-    else delete document.documentElement.dataset.reduceMotion;
-  }, [motionReduced]);
+  useEffect(() => { useUi.getState().syncReduceMotion(); }, [motionReduced]);
   const wrapTitle = settingsLabel("appearance-wrap-titles");
   const motionTitle = settingsLabel("appearance-panel-animations");
   return (
