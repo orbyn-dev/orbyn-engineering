@@ -26,8 +26,10 @@ export {
 };
 
 /** Active pages inside a Settings page, keyed by parent section. Retired `#/settings/appearance/theme-editor` redirects to General. */
-const SETTINGS_SUBPAGES = new Map<AnySettingsSection, readonly string[]>();
+export const SETTINGS_SUBPAGES = new Map<AnySettingsSection, readonly string[]>();
 export type SettingsSubPage = "theme-editor";
+export const PROVIDER_SUBVIEWS = ["add-provider", "registry"] as const;
+export type ProviderSubView = (typeof PROVIDER_SUBVIEWS)[number];
 
 /** The Crew home tabs shown in the simplified 3-tab Crew view. */
 export const CREW_HOME_TABS = ["team", "activity", "inbox"] as const;
@@ -69,8 +71,12 @@ export type Route =
   | {
       name: "settings";
       section: AnySettingsSection | null;
-      /** Inner tab on Git & Pull Requests (`#/settings/source-control?tab=worktrees`). */
+      /** Inner tab on Git & Pull Requests (`#/settings/providers?tab=worktrees`). */
       tab?: SourceControlTab;
+      /** Provider sub-view (`#/settings/providers?view=add-provider` or `registry`). */
+      providerView?: ProviderSubView;
+      /** Selected provider detail view (`#/settings/providers?provider=claude`). */
+      provider?: string;
       /** A page inside the section (the Theme editor in Appearance). */
       sub?: SettingsSubPage;
       /** A row on the page the address names (`#/settings/chat/search-engine`): the page's own row key, never a row id. Settings looks it up in its row list and ignores one it does not have. */
@@ -264,7 +270,10 @@ export function routeHref(route: Route): string {
         : route.section && route.sub && SETTINGS_SUBPAGES.get(route.section)?.includes(route.sub) ? `${base}/${route.sub}`
         : route.section && route.section !== "crew" && route.row && ROW_KEY.test(route.row) ? `${base}/${route.row}` : base;
       const params = new URLSearchParams();
-      if ((route.section === "providers" || route.section === "source-control") && route.tab && route.tab !== "git-prs") params.set("tab", route.tab);
+      if (route.section === "providers" && route.tab) params.set("tab", route.tab);
+      else if (route.section === "source-control" && route.tab && route.tab !== "git-prs") params.set("tab", route.tab);
+      if (route.section === "providers" && route.providerView) params.set("view", route.providerView);
+      if (route.section === "providers" && !route.providerView && route.provider) params.set("provider", route.provider);
       if (route.machine !== undefined) params.set("machine", route.machine);
       if (route.selection?.kind === "project_group" || route.selection?.kind === "checkout") params.set("project", route.selection.group_key);
       if (route.selection?.kind === "checkout") params.set("checkout", route.selection.project_id);
@@ -430,12 +439,17 @@ export function parseRoute(hash: string): Route {
       if (legacyMatch) return legacyMatch;
       const section = SETTINGS_SECTIONS.find((entry) => entry === first) ?? null;
       const tab = section === "providers" ? SOURCE_CONTROL_TABS.find((entry) => entry === params.get("tab")) : undefined;
+      const providerView = section === "providers" ? PROVIDER_SUBVIEWS.find((entry) => entry === params.get("view")) : undefined;
+      const rawProvider = section === "providers" ? params.get("provider")?.trim() : undefined;
+      const provider = !providerView && rawProvider ? rawProvider : undefined;
       const sub = section && second ? SETTINGS_SUBPAGES.get(section)?.find((entry) => entry === second) : undefined;
       const row = section && section !== "crew" && !sub && second && ROW_KEY.test(second) ? second : undefined;
       return {
         name: "settings",
         section,
-        ...(tab && tab !== "git-prs" ? { tab } : {}),
+        ...(tab ? { tab } : {}),
+        ...(providerView ? { providerView } : {}),
+        ...(provider ? { provider } : {}),
         ...(sub ? { sub: sub as SettingsSubPage } : {}),
         ...(row ? { row } : {}),
         ...(first && !section ? { unknown: first } : {}),

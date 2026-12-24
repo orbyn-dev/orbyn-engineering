@@ -8,22 +8,33 @@ export function AdvancedGroup({
   label = "Advanced",
   summary,
   defaultOpen = false,
+  openSignal,
   children,
 }: {
   id?: string;
   label?: string;
   summary?: string;
   defaultOpen?: boolean;
+  /** Changing this value while `defaultOpen` is true re-expands the disclosure (e.g. deep-linking to another tab). */
+  openSignal?: string | number | null;
   children: ReactNode;
 }) {
   const bodyId = useId();
   const summaryId = useId();
   const [open, setOpen] = useState(defaultOpen);
   const rootRef = useRef<HTMLElement | null>(null);
+  const lastSignal = useRef(openSignal);
 
   useEffect(() => {
     if (defaultOpen) setOpen(true);
   }, [defaultOpen]);
+
+  useEffect(() => {
+    if (openSignal !== lastSignal.current) {
+      lastSignal.current = openSignal;
+      if (defaultOpen) setOpen(true);
+    }
+  }, [openSignal, defaultOpen]);
 
   useEffect(() => {
     const node = rootRef.current;
