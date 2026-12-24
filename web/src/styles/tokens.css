@@ -75,11 +75,11 @@
   --code-text: #262626;
   /* Measured against the code card's own surface, not a solid swatch: WCAG 2.2 SC 1.4.3 needs 4.5:1 for the 13px comments. */
   --code-comment: #6d6d6d;
-  --code-string: #9a5b00;
+  --code-string: #046c4e;
   --code-number: #9a5b00;
-  --code-keyword: #000000;
-  --code-function: #262626;
-  --code-type: #4a4a4a;
+  --code-keyword: #6d28d9;
+  --code-function: #1d4ed8;
+  --code-type: #0e7490;
   --code-variable: #262626;
   --tint-0: #db2777;
   --tint-1: #2563eb;
@@ -334,11 +334,11 @@
   --color-diffDelText: #f87171;
   --code-text: #ededed;
   --code-comment: #878787;
-  --code-string: #e3b34a;
+  --code-string: #6ee7b7;
   --code-number: #e3b34a;
-  --code-keyword: #ffffff;
-  --code-function: #ededed;
-  --code-type: #cfcfcf;
+  --code-keyword: #c4b5fd;
+  --code-function: #60a5fa;
+  --code-type: #67e8f9;
   --code-variable: #ededed;
   --tint-0: #f472b6;
   --tint-1: #60a5fa;
@@ -458,6 +458,12 @@
   --color-diffDelText: hsl(4 82% 70%);
   /* Dim's card sits a touch lighter than Dark's, so its comment takes one more step to hold 4.5:1. */
   --code-comment: #939393;
+  --code-string: #6ee7b7;
+  --code-number: #ecc266;
+  --code-keyword: #d8b4fe;
+  --code-function: #93c5fd;
+  --code-type: #67e8f9;
+  --code-variable: #ededed;
   --color-warnText: hsl(40 78% 63%);
   --color-green: #6ee7b7;
   --color-greenSoft: rgb(16 185 129 / 12%);
