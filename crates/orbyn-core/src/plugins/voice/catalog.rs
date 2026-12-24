@@ -200,6 +200,7 @@ pub(super) fn preview_voice_with_tts(
     tts: &Arc<dyn TtsEngine>,
     config: &VoiceConfig,
     req: VoicePreviewRequest,
+    muted: bool,
 ) -> VoicePreviewResponse {
     let catalog = curated_voice_catalog();
     let voice_id = req
@@ -236,7 +237,12 @@ pub(super) fn preview_voice_with_tts(
         .unwrap_or_else(|| DEFAULT_PREVIEW_SAMPLE.to_owned());
 
     let _ = tts.stop();
-    if !tts.is_available() {
+    if muted || !tts.is_available() {
+        let msg = if muted {
+            "Voice playback is muted."
+        } else {
+            "OS-native TTS is unavailable on this platform."
+        };
         return VoicePreviewResponse {
             ok: false,
             spoken: false,
@@ -246,7 +252,7 @@ pub(super) fn preview_voice_with_tts(
             locale,
             tts_rate,
             sample_text,
-            error: Some("OS-native TTS is unavailable on this platform.".to_owned()),
+            error: Some(msg.to_owned()),
         };
     }
 
@@ -332,7 +338,7 @@ impl VoiceService {
         config: &VoiceConfig,
         req: VoicePreviewRequest,
     ) -> VoicePreviewResponse {
-        preview_voice_with_tts(&self.inner.tts, config, req)
+        preview_voice_with_tts(&self.inner.tts, config, req, self.is_tts_muted())
     }
 
     pub fn stop_tts(&self) {

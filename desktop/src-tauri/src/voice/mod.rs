@@ -6,6 +6,7 @@
 
 mod active_window;
 mod hotkey;
+mod types;
 mod worker;
 
 use std::path::{Path, PathBuf};
@@ -14,12 +15,16 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use orbyn_voice::{ModelDirResolver, VoiceEngineKind, VoiceModelManifest, resolve_voice_engine};
-use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_global_shortcut::Shortcut;
 
 pub use self::hotkey::DesktopVoiceHotkeyResult;
+pub use self::types::{
+    DesktopVoiceModelPack, DesktopVoiceStartOptions, DesktopVoiceStartResult, DesktopVoiceStatus,
+    DesktopVoiceStopResult, DesktopVoiceTranscriptEvent,
+};
 use self::worker::{WorkerParams, run_voice_worker};
+use crate::desktop_coord::{AudioArbiter, AudioLease, AudioOwner};
 
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_millis(3500);
 
@@ -31,82 +36,6 @@ pub const EVENT_VOICE_HOTKEY: &str = "orbyn://voice-hotkey";
 
 const FORBIDDEN: &str = "forbidden";
 const UNAVAILABLE: &str = "unavailable";
-
-/// Snapshot returned by `voice_status`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct DesktopVoiceStatus {
-    pub ready: bool,
-    pub listening: bool,
-    pub model_installed: bool,
-    pub model_dir_checked: Vec<String>,
-    pub engine: VoiceEngineKind,
-    pub error: Option<String>,
-}
-
-/// Optional parameters accepted by `voice_start`.
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct DesktopVoiceStartOptions {
-    pub engine: Option<VoiceEngineKind>,
-    pub locale: Option<String>,
-    pub model_dir: Option<String>,
-    pub continuous: Option<bool>,
-    pub include_active_window: Option<bool>,
-    pub active_app_id: Option<String>,
-    pub active_window_id: Option<String>,
-    pub app_name: Option<String>,
-    pub window_title: Option<String>,
-    #[allow(dead_code)] // Contract seam wired by W2 manual-stop session control.
-    #[serde(default)]
-    pub manual_stop: bool,
-}
-
-/// Result returned by `voice_start`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct DesktopVoiceStartResult {
-    pub session_id: String,
-    pub listening: bool,
-    pub engine: VoiceEngineKind,
-}
-
-/// Result returned by `voice_stop` and `voice_cancel`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct DesktopVoiceStopResult {
-    pub stopped: bool,
-    pub session_id: Option<String>,
-    pub last_transcript: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub routed_prompt: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub utterance_seq: Option<u64>,
-}
-
-/// Model pack descriptor returned by `voice_list_models`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct DesktopVoiceModelPack {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-    pub required: bool,
-    pub installed: bool,
-    pub approx_bytes: u64,
-}
-
-/// Payload emitted on [`EVENT_VOICE_TRANSCRIPT`].
-#[derive(Debug, Clone, Serialize)]
-pub struct DesktopVoiceTranscriptEvent {
-    pub session_id: String,
-    pub text: String,
-    pub is_final: bool,
-    pub vad_active: bool,
-    pub audio_level: f32,
-    pub active_app_id: Option<String>,
-    pub active_window_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub routed_prompt: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub utterance_seq: Option<u64>,
-    pub error: Option<String>,
-}
 
 pub(super) struct VoiceRuntimeState {
     session_id: Option<String>,
@@ -120,6 +49,7 @@ pub(super) struct VoiceRuntimeState {
     finish_flag: Option<Arc<AtomicBool>>,
     cancel_flag: Option<Arc<AtomicBool>>,
     done_signal: Option<Arc<(Mutex<bool>, Condvar)>>,
+    audio_lease: Option<AudioLease>,
     hotkey_shortcut: Option<Shortcut>,
     hotkey_push_to_talk: bool,
 }
@@ -138,6 +68,7 @@ impl Default for VoiceRuntimeState {
             finish_flag: None,
             cancel_flag: None,
             done_signal: None,
+            audio_lease: None,
             hotkey_shortcut: None,
             hotkey_push_to_talk: false,
         }
@@ -176,13 +107,13 @@ impl DesktopVoiceState {
         &self,
         configured_engine: VoiceEngineKind,
         active_engine: VoiceEngineKind,
+        arb: Option<&AudioArbiter>,
     ) -> Result<(String, Arc<AtomicBool>, Arc<AtomicBool>), String> {
         let seq = self.next_session_seq.fetch_add(1, Ordering::SeqCst);
         let session_id = format!("voice-desktop-{seq}");
         let finish_flag = Arc::new(AtomicBool::new(false));
         let cancel_flag = Arc::new(AtomicBool::new(false));
         let done_signal = Arc::new((Mutex::new(false), Condvar::new()));
-
         let mut guard = self.inner.lock().map_err(|_| UNAVAILABLE.to_owned())?;
         if let Some(previous_cancel) = guard.cancel_flag.take() {
             previous_cancel.store(true, Ordering::SeqCst);
@@ -190,6 +121,10 @@ impl DesktopVoiceState {
         if let Some(previous_done) = guard.done_signal.take() {
             wake_done_signal(&previous_done);
         }
+        let owner = AudioOwner::Dictation {
+            session_id: session_id.clone(),
+        };
+        guard.audio_lease = arb.map(|a| a.acquire_lease(owner).lease);
         guard.finish_flag = Some(Arc::clone(&finish_flag));
         guard.cancel_flag = Some(Arc::clone(&cancel_flag));
         guard.done_signal = Some(done_signal);
@@ -201,7 +136,6 @@ impl DesktopVoiceState {
         guard.last_routed_prompt = None;
         guard.last_utterance_seq = None;
         guard.last_error = None;
-
         Ok((session_id, finish_flag, cancel_flag))
     }
 
@@ -273,7 +207,10 @@ impl DesktopVoiceState {
     }
 
     /// Aborts any active session without emitting a final transcript.
-    pub fn cancel_session(&self) -> Result<DesktopVoiceStopResult, String> {
+    pub fn cancel_session(
+        &self,
+        a: Option<&AudioArbiter>,
+    ) -> Result<DesktopVoiceStopResult, String> {
         let mut guard = self.inner.lock().map_err(|_| UNAVAILABLE.to_owned())?;
         let was_listening = guard.listening;
         let session_id = guard.session_id.clone();
@@ -283,6 +220,9 @@ impl DesktopVoiceState {
         }
         if let Some(done) = guard.done_signal.take() {
             wake_done_signal(&done);
+        }
+        if let (Some(arb), Some(lease)) = (a, guard.audio_lease.take()) {
+            arb.release_lease(&lease);
         }
         guard.listening = false;
         Ok(DesktopVoiceStopResult {
@@ -314,6 +254,7 @@ impl DesktopVoiceState {
     /// Marks the given session as finished if it is still the active session.
     pub(super) fn finish_session(
         inner: &Mutex<VoiceRuntimeState>,
+        arb: Option<&AudioArbiter>,
         session_id: &str,
         final_transcript: Option<String>,
         error: Option<String>,
@@ -324,6 +265,9 @@ impl DesktopVoiceState {
             guard.listening = false;
             guard.finish_flag = None;
             guard.cancel_flag = None;
+            if let (Some(a), Some(lease)) = (arb, guard.audio_lease.take()) {
+                a.release_lease(&lease);
+            }
             if final_transcript.is_some() {
                 guard.last_transcript = final_transcript;
             }
@@ -402,7 +346,7 @@ impl DesktopVoiceState {
 /// Stops any active voice session and unregisters the voice hotkey cleanly on `RunEvent::Exit`.
 pub fn shutdown(app: &AppHandle) {
     if let Some(voice) = app.try_state::<DesktopVoiceState>() {
-        let _ = voice.cancel_session();
+        let _ = voice.cancel_session(app.try_state::<AudioArbiter>().as_deref());
         voice.unregister_hotkey(app);
     }
 }
@@ -476,19 +420,20 @@ pub fn voice_start(
     options: Option<DesktopVoiceStartOptions>,
 ) -> Result<DesktopVoiceStartResult, String> {
     require_caller(&window)?;
-    let options = options.unwrap_or_default();
+    let mut options = options.unwrap_or_default();
     let requested_engine = options.engine.unwrap_or(VoiceEngineKind::BuiltinSherpa);
     let locale = options
         .locale
+        .take()
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "en-US".to_owned());
     let explicit_model_dir = options
         .model_dir
+        .take()
         .filter(|value| !value.trim().is_empty())
         .map(PathBuf::from);
     let resource_dir = app.path().resource_dir().ok();
     let resolver = build_resolver(explicit_model_dir.clone(), resource_dir.as_deref());
-
     let resolution = resolve_voice_engine(
         requested_engine,
         &locale,
@@ -503,17 +448,19 @@ pub fn voice_start(
             .error
             .unwrap_or_else(|| "No speech recognition engine is ready.".to_owned()));
     }
-
     let engine = resolution.engine;
-    let (session_id, finish_flag, cancel_flag) = state.begin_session(requested_engine, engine)?;
+    let worker_app = app.clone();
+    let arbiter = app.try_state::<AudioArbiter>();
+    let arb = arbiter.as_deref();
+    let (session_id, finish_flag, cancel_flag) =
+        state.begin_session(requested_engine, engine, arb)?;
     let inner = Arc::clone(&state.inner);
     let worker_session_id = session_id.clone();
-
     if let Err(err) = std::thread::Builder::new()
         .name("orbyn-voice-session".to_owned())
         .spawn(move || {
             run_voice_worker(WorkerParams {
-                app,
+                app: worker_app,
                 inner,
                 session_id: worker_session_id,
                 finish_flag,
@@ -522,19 +469,14 @@ pub fn voice_start(
                 locale,
                 explicit_model_dir,
                 resource_dir,
-                continuous: options.continuous.unwrap_or(false),
-                include_active_window: options.include_active_window.unwrap_or(false),
-                active_app_id: options.active_app_id,
-                active_window_id: options.active_window_id,
-                app_name: options.app_name,
-                window_title: options.window_title,
+                options,
             });
         })
     {
-        DesktopVoiceState::finish_session(&state.inner, &session_id, None, Some(err.to_string()));
+        let msg = Some(err.to_string());
+        DesktopVoiceState::finish_session(&state.inner, arb, &session_id, None, msg);
         return Err(format!("Failed to start voice session thread: {err}"));
     }
-
     Ok(DesktopVoiceStartResult {
         session_id,
         listening: true,
@@ -559,10 +501,11 @@ pub async fn voice_stop(
 #[tauri::command]
 pub fn voice_cancel(
     window: WebviewWindow,
+    app: AppHandle,
     state: State<'_, DesktopVoiceState>,
 ) -> Result<DesktopVoiceStopResult, String> {
     require_caller(&window)?;
-    state.cancel_session()
+    state.cancel_session(app.try_state::<AudioArbiter>().as_deref())
 }
 
 #[tauri::command]

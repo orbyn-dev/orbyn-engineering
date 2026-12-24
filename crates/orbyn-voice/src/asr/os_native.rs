@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde::Deserialize;
 
 #[cfg(target_os = "macos")]
@@ -30,6 +32,125 @@ pub enum OsNativeBridgeEvent {
     Partial { text: String },
     Final { text: String },
     Error { message: String },
+    NoSpeech,
+    Retry { message: String },
+}
+
+/// Joins two transcript segments with a single space, trimming outer whitespace.
+pub fn join_transcript_segments(prefix: &str, suffix: &str) -> String {
+    match (prefix.trim(), suffix.trim()) {
+        ("", right) => right.to_owned(),
+        (left, "") => left.to_owned(),
+        (left, right) => format!("{left} {right}"),
+    }
+}
+
+/// Returns whether an OS ASR error message matches Apple's exact benign "No speech detected" timeout.
+pub fn is_recoverable_no_speech_error(message: &str) -> bool {
+    let normalized = message.trim().trim_end_matches('.').to_ascii_lowercase();
+    normalized == "no speech detected"
+}
+
+/// Bounded backoff & retry-cap policy for OS speech task restarts.
+///
+/// Benign user silence (`NoSpeech`, code 1110) backs off up to `MAX_SILENCE_COOLDOWN_MS` without
+/// terminating long pauses, while repeated transient errors (code 203 / empty `Final`) without
+/// transcript progress fail terminally once `MAX_TRANSIENT_RETRIES` is reached.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TaskRestartPolicy {
+    consecutive_transient: u32,
+    consecutive_silence: u32,
+}
+
+impl TaskRestartPolicy {
+    pub const MAX_TRANSIENT_RETRIES: u32 = 5;
+    pub const BASE_COOLDOWN_MS: u64 = 250;
+    pub const MAX_RETRY_COOLDOWN_MS: u64 = 4_000;
+    pub const MAX_SILENCE_COOLDOWN_MS: u64 = 2_000;
+
+    pub fn on_progress(&mut self) {
+        self.consecutive_transient = 0;
+        self.consecutive_silence = 0;
+    }
+
+    pub fn on_no_speech(&mut self) -> Duration {
+        self.consecutive_silence = self.consecutive_silence.saturating_add(1);
+        let shift = self.consecutive_silence.saturating_sub(1).min(4);
+        Duration::from_millis((Self::BASE_COOLDOWN_MS << shift).min(Self::MAX_SILENCE_COOLDOWN_MS))
+    }
+
+    pub fn on_transient_failure(&mut self, detail: &str) -> Result<Duration, String> {
+        self.consecutive_transient = self.consecutive_transient.saturating_add(1);
+        if self.consecutive_transient >= Self::MAX_TRANSIENT_RETRIES {
+            let msg = detail.trim();
+            return Err(if msg.is_empty() {
+                "Speech recognition restarted repeatedly without progress.".to_owned()
+            } else {
+                format!("Speech recognition failed repeatedly: {msg}")
+            });
+        }
+        let shift = self.consecutive_transient.saturating_sub(1).min(4);
+        let ms = (Self::BASE_COOLDOWN_MS << shift).min(Self::MAX_RETRY_COOLDOWN_MS);
+        Ok(Duration::from_millis(ms))
+    }
+}
+
+/// Accumulates recognized speech across recognizer task restarts without wiping earlier sentences.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TranscriptAccumulator {
+    committed_prefix: String,
+    current_partial: String,
+    last_emitted: String,
+}
+
+impl TranscriptAccumulator {
+    pub fn on_partial(&mut self, text: &str) -> Option<String> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        self.current_partial = trimmed.to_owned();
+        self.take_if_changed()
+    }
+    pub fn on_segment_final(&mut self, text: &str) -> Option<String> {
+        let seg = match text.trim() {
+            "" => std::mem::take(&mut self.current_partial),
+            v => {
+                self.current_partial.clear();
+                v.to_owned()
+            }
+        };
+        if !seg.is_empty() {
+            self.committed_prefix = join_transcript_segments(&self.committed_prefix, &seg);
+        }
+        self.take_if_changed()
+    }
+    pub fn on_recoverable_no_speech(&mut self) {
+        let seg = std::mem::take(&mut self.current_partial);
+        if !seg.trim().is_empty() {
+            self.committed_prefix = join_transcript_segments(&self.committed_prefix, &seg);
+        }
+    }
+    pub fn finish(&mut self, trailing_final: Option<&str>) -> String {
+        if let Some(text) = trailing_final {
+            let _ = self.on_segment_final(text);
+        }
+        self.combined()
+    }
+    pub fn has_pending_partial(&self) -> bool {
+        !self.current_partial.trim().is_empty()
+    }
+    pub fn combined(&self) -> String {
+        join_transcript_segments(&self.committed_prefix, &self.current_partial)
+    }
+    fn take_if_changed(&mut self) -> Option<String> {
+        let combined = self.combined();
+        if combined.is_empty() || combined == self.last_emitted {
+            return None;
+        }
+        self.last_emitted = combined.clone();
+        Some(combined)
+    }
 }
 
 /// Parses a single JSON line from the OS-native speech bridge protocol.
@@ -330,5 +451,67 @@ mod tests {
             .err()
             .expect("unsupported platform must fail");
         assert!(matches!(err, VoiceError::RuntimeUnavailable { .. }));
+    }
+
+    #[test]
+    fn transcript_accumulator_preserves_segments_across_restarts_and_no_speech() {
+        let mut acc = TranscriptAccumulator::default();
+        assert_eq!(acc.on_partial("Hello"), Some("Hello".into()));
+        assert_eq!(acc.on_partial(""), None);
+        assert_eq!(
+            acc.on_segment_final("Hello world."),
+            Some("Hello world.".into())
+        );
+        assert_eq!(
+            acc.on_partial("thinking"),
+            Some("Hello world. thinking".into())
+        );
+        acc.on_recoverable_no_speech();
+        assert_eq!(
+            acc.on_partial("done"),
+            Some("Hello world. thinking done".into())
+        );
+        assert_eq!(
+            acc.finish(Some("done now.")),
+            "Hello world. thinking done now."
+        );
+        assert!(is_recoverable_no_speech_error("No speech detected"));
+        assert!(is_recoverable_no_speech_error("No speech detected."));
+        assert!(!is_recoverable_no_speech_error("No speech model installed"));
+        assert!(!is_recoverable_no_speech_error("permission denied"));
+    }
+
+    #[test]
+    fn task_restart_policy_backs_off_caps_transient_retries_and_resets_on_progress() {
+        let mut policy = TaskRestartPolicy::default();
+        // Benign silence backs off up to MAX_SILENCE_COOLDOWN_MS without terminating.
+        assert_eq!(policy.on_no_speech(), Duration::from_millis(250));
+        assert_eq!(policy.on_no_speech(), Duration::from_millis(500));
+        assert_eq!(policy.on_no_speech(), Duration::from_millis(1_000));
+        assert_eq!(policy.on_no_speech(), Duration::from_millis(2_000));
+        assert_eq!(policy.on_no_speech(), Duration::from_millis(2_000));
+
+        // Transient retries (code 203 / empty Final) back off and hit terminal cap.
+        assert_eq!(
+            policy.on_transient_failure("Retry"),
+            Ok(Duration::from_millis(250))
+        );
+        assert_eq!(
+            policy.on_transient_failure("Retry"),
+            Ok(Duration::from_millis(500))
+        );
+        // Any real transcript progress resets both counters.
+        policy.on_progress();
+        assert_eq!(policy.on_no_speech(), Duration::from_millis(250));
+        for expected_ms in [250, 500, 1_000, 2_000] {
+            assert_eq!(
+                policy.on_transient_failure("Retry"),
+                Ok(Duration::from_millis(expected_ms))
+            );
+        }
+        let err = policy
+            .on_transient_failure("Retry")
+            .expect_err("5th consecutive transient failure must fail terminally");
+        assert!(err.contains("Retry"));
     }
 }

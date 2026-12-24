@@ -1,4 +1,4 @@
-import type { VoiceInputMode, VoiceStatus, VoiceTranscriptEvent } from "../../../api/types";
+import type { VoiceEngineKind, VoiceInputMode, VoiceStatus, VoiceTranscriptEvent } from "../../../api/types";
 import type { BotState } from "../../crew";
 import { DEFAULT_VOICE_HOTKEY, type VoiceActiveWindow } from "../api/voiceBridge";
 
@@ -11,6 +11,10 @@ export interface VoiceState {
   floatingPillEnabled: boolean;
   hotkey: string;
   voiceMode: VoiceInputMode;
+  sessionContinuous: boolean;
+  voiceEngine: VoiceEngineKind | null;
+  voiceLocale: string | null;
+  turnEndSilenceMs: number | null;
   ttsReplies: boolean;
   computerUseEnabled: boolean;
   pillOpen: boolean;
@@ -31,7 +35,10 @@ export interface VoiceState {
 
   bootstrap(threadId?: string): Promise<void>;
   subscribeStream(): () => void;
-  startListening(threadId?: string | null, opts?: { autoDeliver?: boolean }): Promise<boolean>;
+  startListening(
+    threadId?: string | null,
+    opts?: { autoDeliver?: boolean; manualStop?: boolean },
+  ): Promise<boolean>;
   stopListening(opts?: {
     send?: boolean;
     cancel?: boolean;
@@ -59,6 +66,10 @@ export const INITIAL_VOICE_DATA = {
   floatingPillEnabled: true,
   hotkey: DEFAULT_VOICE_HOTKEY,
   voiceMode: "dictation" as VoiceInputMode,
+  sessionContinuous: false,
+  voiceEngine: null as VoiceEngineKind | null,
+  voiceLocale: null as string | null,
+  turnEndSilenceMs: null as number | null,
   ttsReplies: false,
   computerUseEnabled: false,
   pillOpen: false,
@@ -87,6 +98,7 @@ export const DISABLED_VOICE_RESET = {
   finalText: "",
   activeSessionId: null as string | null,
   routedByServerSessionId: null as string | null,
+  sessionContinuous: false,
   autoDeliver: true,
 };
 
@@ -140,22 +152,24 @@ export function reduceTranscriptEvent(
         error: runtimeError,
         phase: state.phase === "listening" ? "idle" : state.phase,
         activeSessionId: state.phase === "listening" ? null : state.activeSessionId,
+        ...(state.phase === "listening" ? { sessionContinuous: false } : {}),
       };
     }
     return {
-      partialText: event.text,
+      partialText: event.text === "" ? state.partialText : event.text,
       vadActive: event.vad_active,
     };
   }
 
   const keepListening =
-    state.voiceMode === "continuous" && !runtimeError && state.phase === "listening";
+    state.sessionContinuous && !runtimeError && state.phase === "listening";
 
   return {
     finalText: runtimeError && !event.text ? state.finalText : event.text,
     partialText: "",
     vadActive: false,
     phase: keepListening ? "listening" : state.phase === "listening" ? "idle" : state.phase,
+    ...(!keepListening ? { activeSessionId: null, sessionContinuous: false } : {}),
     ...(isServerRouted
       ? { routedByServerSessionId: effectiveSessionId ?? "__active__" }
       : {}),
@@ -178,5 +192,6 @@ export function reduceStatusEvent(
     error: status.error ?? null,
     phase: nextPhase,
     vadActive: nextPhase === "listening" ? state.vadActive : false,
+    ...(nextPhase !== "listening" ? { sessionContinuous: false } : {}),
   };
 }

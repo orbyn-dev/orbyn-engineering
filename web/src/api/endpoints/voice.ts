@@ -18,10 +18,12 @@ export type VoiceTranscriptEvent = VoiceTranscriptEventWire & {
 
 /** Optional request payload for `POST /api/voice/start`. */
 export interface VoiceStartRequest {
+  engine?: VoiceEngineKind;
   locale?: string;
   thread_id?: string;
   continuous?: boolean;
   manual_stop?: boolean;
+  turn_end_silence_ms?: number;
   include_active_window?: boolean;
   active_app_id?: string;
   active_window_id?: string;

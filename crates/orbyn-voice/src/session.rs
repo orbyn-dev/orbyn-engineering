@@ -201,7 +201,7 @@ impl VoiceSession {
             }
         }
 
-        if decision.speech_ended && self.speech_seen {
+        if !self.config.manual_stop && decision.speech_ended && self.speech_seen {
             Ok(StepOutcome::SpeechEnded)
         } else {
             Ok(StepOutcome::Continue)
@@ -510,6 +510,44 @@ mod tests {
         assert!(
             listening_count >= 3,
             "expected Listening entered initially + after each utterance, got {listening_count}"
+        );
+    }
+
+    #[test]
+    fn manual_stop_never_triggers_speech_ended_across_extended_silence() {
+        let cfg = VoiceConfig {
+            manual_stop: true,
+            silence_hangover_ms: 320,
+            vad_threshold: 0.05,
+            ..VoiceConfig::default()
+        };
+        let mut session = VoiceSession::new("sess-manual", cfg.clone());
+        let mut rx = session.subscribe();
+        let engine = FakeAsrBackend::with_transcript("first pause second");
+        let mut audio = FakeAudioSource::speech_with_silence(0, 320, 5_600);
+        let mut vad = EnergyVad::from_config(&cfg);
+        session.start(&engine).unwrap();
+        let mut chunks = 0usize;
+        while let StepOutcome::Continue = session.step_chunk(&mut audio, &mut vad).unwrap() {
+            chunks += 1;
+        }
+        assert!(
+            chunks >= 35,
+            "must keep listening across >5s silence, got {chunks}"
+        );
+        assert_eq!(
+            session.stop(&mut audio).unwrap().unwrap().text,
+            "first pause second"
+        );
+        let vads: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|e| match e {
+                VoiceEvent::Vad { state, .. } => Some(state),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            vads.contains(&crate::types::VadState::Speech)
+                && vads.contains(&crate::types::VadState::Silence)
         );
     }
 }

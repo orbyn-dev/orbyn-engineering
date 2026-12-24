@@ -384,6 +384,7 @@ impl VoiceService {
             config,
             req.locale.as_deref(),
             req.continuous,
+            req.manual_stop,
             &self.inner.models_dir,
         );
         let session = VoiceSession::new(session_id.clone(), pipeline_cfg.clone());

@@ -16,7 +16,11 @@ fn desktop_voice_state_separates_graceful_stop_and_cancel() {
 
     // Starting a session sets listening = true and creates finish + cancel flags.
     let (session_1, finish_1, cancel_1) = state
-        .begin_session(VoiceEngineKind::BuiltinSherpa, VoiceEngineKind::OsNative)
+        .begin_session(
+            VoiceEngineKind::BuiltinSherpa,
+            VoiceEngineKind::OsNative,
+            None,
+        )
         .expect("begin session 1");
     assert!(!finish_1.load(Ordering::SeqCst));
     assert!(!cancel_1.load(Ordering::SeqCst));
@@ -25,7 +29,7 @@ fn desktop_voice_state_separates_graceful_stop_and_cancel() {
 
     // Starting a second session cancels the first session cleanly.
     let (session_2, finish_2, cancel_2) = state
-        .begin_session(VoiceEngineKind::OsNative, VoiceEngineKind::OsNative)
+        .begin_session(VoiceEngineKind::OsNative, VoiceEngineKind::OsNative, None)
         .expect("begin session 2");
     assert_ne!(session_1, session_2);
     assert!(cancel_1.load(Ordering::SeqCst));
@@ -41,16 +45,16 @@ fn desktop_voice_state_separates_graceful_stop_and_cancel() {
 
     // Explicit cancel sets cancel_flag.
     let (session_3, finish_3, cancel_3) = state
-        .begin_session(VoiceEngineKind::OsNative, VoiceEngineKind::OsNative)
+        .begin_session(VoiceEngineKind::OsNative, VoiceEngineKind::OsNative, None)
         .expect("begin session 3");
-    let cancel_res = state.cancel_session().expect("cancel active session");
+    let cancel_res = state.cancel_session(None).expect("cancel active session");
     assert!(cancel_res.stopped);
     assert_eq!(cancel_res.session_id.as_deref(), Some(session_3.as_str()));
     assert!(!finish_3.load(Ordering::SeqCst));
     assert!(cancel_3.load(Ordering::SeqCst));
 
     // A second cancel is idempotent and reports stopped = false.
-    let cancel_2nd = state.cancel_session().expect("second cancel");
+    let cancel_2nd = state.cancel_session(None).expect("second cancel");
     assert!(!cancel_2nd.stopped);
     assert_eq!(cancel_2nd.session_id.as_deref(), Some(session_3.as_str()));
 
@@ -84,4 +88,47 @@ fn embedded_manifest_lists_expected_model_packs() {
         .expect("sherpa-zipformer-bilingual-zh-en-int8 pack");
     assert!(!bilingual.required);
     assert!(bilingual.approx_bytes > 0);
+}
+
+#[test]
+fn desktop_voice_state_acquires_and_releases_audio_arbiter_leases() {
+    let (arb, state) = (AudioArbiter::new(), DesktopVoiceState::default());
+    let (s1, _, _) = state
+        .begin_session(
+            VoiceEngineKind::OsNative,
+            VoiceEngineKind::OsNative,
+            Some(&arb),
+        )
+        .unwrap();
+    assert_eq!(
+        arb.current(),
+        AudioOwner::Dictation {
+            session_id: s1.clone()
+        }
+    );
+    let (s2, _, _) = state
+        .begin_session(
+            VoiceEngineKind::OsNative,
+            VoiceEngineKind::OsNative,
+            Some(&arb),
+        )
+        .unwrap();
+    DesktopVoiceState::finish_session(&state.inner, Some(&arb), &s1, None, None);
+    assert_eq!(
+        arb.current(),
+        AudioOwner::Dictation {
+            session_id: s2.clone()
+        }
+    );
+    DesktopVoiceState::finish_session(&state.inner, Some(&arb), &s2, None, None);
+    assert_eq!(arb.current(), AudioOwner::Idle);
+    let _ = state
+        .begin_session(
+            VoiceEngineKind::OsNative,
+            VoiceEngineKind::OsNative,
+            Some(&arb),
+        )
+        .unwrap();
+    state.cancel_session(Some(&arb)).unwrap();
+    assert_eq!(arb.current(), AudioOwner::Idle);
 }

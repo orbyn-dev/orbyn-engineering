@@ -301,10 +301,11 @@ describe("useVoiceStore", () => {
     });
 
     expect(useVoiceStore.getState().routedByServerSessionId).toBe("vs-routed");
+    expect(useVoiceStore.getState().activeSessionId).toBeNull();
 
     const ok = await useVoiceStore.getState().stopListening({ send: true });
     expect(ok).toBe(true);
-    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(stopSpy).not.toHaveBeenCalled();
     expect(startRunSpy).not.toHaveBeenCalled();
     expect(useVoiceStore.getState().phase).toBe("idle");
   });
@@ -547,5 +548,42 @@ describe("useVoiceStore", () => {
     expect(invoke).toHaveBeenCalledWith("voice_start", {
       options: { thread_id: "t-manual", manual_stop: true },
     });
+  });
+
+  it("preserves partialText across 160ms empty VAD heartbeats and clears activeSessionId on non-continuous final", () => {
+    useVoiceStore.setState({ phase: "listening", activeSessionId: "vs-vad-1", voiceMode: "dictation" });
+    useVoiceStore.getState().handleTranscriptEvent({
+      session_id: "vs-vad-1", text: "Keep talking", is_final: false, vad_active: true,
+    });
+    // 160ms VAD heartbeat frames carry text: "" and must update vadActive without wiping partialText.
+    useVoiceStore.getState().handleTranscriptEvent({
+      session_id: "vs-vad-1", text: "", is_final: false, vad_active: false,
+    });
+    expect(useVoiceStore.getState()).toMatchObject({ partialText: "Keep talking", vadActive: false });
+
+    useVoiceStore.getState().handleTranscriptEvent({
+      session_id: "vs-vad-1", text: "Keep talking done", is_final: true, vad_active: false,
+    });
+    expect(useVoiceStore.getState()).toMatchObject({
+      phase: "idle",
+      finalText: "Keep talking done",
+      partialText: "",
+      activeSessionId: null,
+    });
+  });
+
+  it("gates keepListening on per-session sessionContinuous rather than global voiceMode when manualStop is true", async () => {
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-ms-1", listening: true, engine: "os_native", ready: true, error: null,
+    });
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true, voiceMode: "continuous" });
+    await useVoiceStore.getState().startListening("t-1", { autoDeliver: false, manualStop: true });
+    expect(useVoiceStore.getState().sessionContinuous).toBe(false);
+
+    useVoiceStore.getState().handleTranscriptEvent({
+      session_id: "vs-ms-1", text: "Ended unexpectedly", is_final: true, vad_active: false,
+    });
+    expect(useVoiceStore.getState()).toMatchObject({ phase: "idle", activeSessionId: null, sessionContinuous: false });
   });
 });

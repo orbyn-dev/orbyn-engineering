@@ -10,16 +10,17 @@ use orbyn_voice::asr::os_native::OsNativeBackend;
 use orbyn_voice::asr::sherpa::BuiltinSherpaBackend;
 use orbyn_voice::{
     ActiveWindowContext, AudioSource, CpalAudioSource, ModelDirResolver, SileroVad, StepOutcome,
-    VadState, VoiceConfig, VoiceEngine, VoiceEngineKind, VoiceEvent, VoiceSession,
-    VoiceSessionState, VoiceTranscriptRouter,
+    TURN_END_SILENCE_DEFAULT_MS, VadState, VoiceConfig, VoiceEngine, VoiceEngineKind, VoiceEvent,
+    VoiceSession, VoiceSessionState, VoiceTranscriptRouter, clamp_turn_end_silence_ms,
 };
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use super::active_window::{capture_frontmost_window, sanitize_window_context};
 use super::{
-    DesktopVoiceState, DesktopVoiceTranscriptEvent, EVENT_VOICE_TRANSCRIPT, VoiceRuntimeState,
-    build_resolver,
+    DesktopVoiceStartOptions, DesktopVoiceState, DesktopVoiceTranscriptEvent,
+    EVENT_VOICE_TRANSCRIPT, VoiceRuntimeState, build_resolver,
 };
+use crate::desktop_coord::AudioArbiter;
 
 pub(super) struct WorkerParams {
     pub app: AppHandle,
@@ -31,12 +32,7 @@ pub(super) struct WorkerParams {
     pub locale: String,
     pub explicit_model_dir: Option<PathBuf>,
     pub resource_dir: Option<PathBuf>,
-    pub continuous: bool,
-    pub include_active_window: bool,
-    pub active_app_id: Option<String>,
-    pub active_window_id: Option<String>,
-    pub app_name: Option<String>,
-    pub window_title: Option<String>,
+    pub options: DesktopVoiceStartOptions,
 }
 
 fn build_engine(
@@ -109,6 +105,51 @@ fn resolve_active_window(
     resolve_active_window_with(include_active_window, policy, capture_frontmost_window)
 }
 
+pub(super) fn build_worker_voice_config(
+    engine: VoiceEngineKind,
+    locale: String,
+    continuous: bool,
+    manual_stop: bool,
+    turn_end_silence_ms: Option<u32>,
+    model_dir: Option<PathBuf>,
+) -> VoiceConfig {
+    VoiceConfig {
+        enabled: true,
+        engine,
+        locale,
+        continuous,
+        manual_stop,
+        silence_hangover_ms: turn_end_silence_ms
+            .map(clamp_turn_end_silence_ms)
+            .unwrap_or(TURN_END_SILENCE_DEFAULT_MS),
+        model_dir,
+        ..VoiceConfig::default()
+    }
+}
+
+struct SessionFinishGuard<F: FnOnce()> {
+    on_drop: Option<F>,
+}
+
+impl<F: FnOnce()> SessionFinishGuard<F> {
+    fn new(on_drop: F) -> Self {
+        Self {
+            on_drop: Some(on_drop),
+        }
+    }
+    fn disarm(&mut self) {
+        self.on_drop = None;
+    }
+}
+
+impl<F: FnOnce()> Drop for SessionFinishGuard<F> {
+    fn drop(&mut self) {
+        if let Some(f) = self.on_drop.take() {
+            f();
+        }
+    }
+}
+
 pub(super) fn run_voice_worker(params: WorkerParams) {
     let WorkerParams {
         app,
@@ -120,19 +161,29 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
         locale,
         explicit_model_dir,
         resource_dir,
-        continuous,
-        include_active_window,
-        active_app_id,
-        active_window_id,
-        app_name,
-        window_title,
+        options,
     } = params;
+    let guard_app = app.clone();
+    let guard_inner = Arc::clone(&inner);
+    let guard_session_id = session_id.clone();
+    let mut finish_guard = SessionFinishGuard::new(move || {
+        let arb = guard_app.try_state::<AudioArbiter>();
+        DesktopVoiceState::finish_session(
+            &guard_inner,
+            arb.as_deref(),
+            &guard_session_id,
+            None,
+            Some("Voice capture worker exited unexpectedly.".to_owned()),
+        );
+    });
+    let continuous = options.continuous.unwrap_or(false);
+    let include_active_window = options.include_active_window.unwrap_or(false);
 
     let caller_window_policy = classify_caller_window(
-        active_app_id.as_deref(),
-        active_window_id.as_deref(),
-        app_name.as_deref(),
-        window_title.as_deref(),
+        options.active_app_id.as_deref(),
+        options.active_window_id.as_deref(),
+        options.app_name.as_deref(),
+        options.window_title.as_deref(),
     );
 
     let initial_window = resolve_active_window(include_active_window, &caller_window_policy);
@@ -141,16 +192,17 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
         .as_ref()
         .and_then(|ctx| ctx.active_window_id.clone());
 
-    let config = VoiceConfig {
-        engine: engine_kind,
+    let config = build_worker_voice_config(
+        engine_kind,
         locale,
         continuous,
-        model_dir: explicit_model_dir,
-        ..VoiceConfig::default()
-    };
+        options.manual_stop,
+        options.turn_end_silence_ms,
+        explicit_model_dir,
+    );
     let resolver = build_resolver(config.model_dir.clone(), resource_dir.as_deref());
 
-    let fail_and_finish = |message: String| {
+    let mut fail_and_finish = |message: String| {
         emit_transcript(
             &app,
             DesktopVoiceTranscriptEvent {
@@ -166,7 +218,9 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
                 error: Some(message.clone()),
             },
         );
-        DesktopVoiceState::finish_session(&inner, &session_id, None, Some(message));
+        let arb = app.try_state::<AudioArbiter>();
+        DesktopVoiceState::finish_session(&inner, arb.as_deref(), &session_id, None, Some(message));
+        finish_guard.disarm();
     };
 
     let engine = match build_engine(engine_kind, resolver.clone(), resource_dir) {
@@ -436,7 +490,15 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
         }
     }
 
-    DesktopVoiceState::finish_session(&inner, &session_id, final_transcript, final_error);
+    let arb = app.try_state::<AudioArbiter>();
+    DesktopVoiceState::finish_session(
+        &inner,
+        arb.as_deref(),
+        &session_id,
+        final_transcript,
+        final_error,
+    );
+    finish_guard.disarm();
 }
 
 #[cfg(test)]
@@ -465,5 +527,72 @@ mod tests {
         });
         assert!(!fallback_called);
         assert!(resolved.is_none());
+    }
+
+    #[test]
+    fn build_worker_voice_config_passes_manual_stop_locale_engine_and_clamped_silence() {
+        let cfg = build_worker_voice_config(
+            VoiceEngineKind::OsNative,
+            "vi-VN".into(),
+            false,
+            true,
+            Some(1_500),
+            None,
+        );
+        assert!(
+            cfg.enabled
+                && cfg.manual_stop
+                && !cfg.continuous
+                && cfg.engine == VoiceEngineKind::OsNative
+        );
+        assert_eq!(
+            (cfg.locale.as_str(), cfg.silence_hangover_ms),
+            ("vi-VN", 900)
+        );
+        let def = build_worker_voice_config(
+            VoiceEngineKind::BuiltinSherpa,
+            "en-US".into(),
+            true,
+            false,
+            None,
+            None,
+        );
+        assert!(
+            !def.manual_stop
+                && def.continuous
+                && def.silence_hangover_ms == TURN_END_SILENCE_DEFAULT_MS
+        );
+    }
+
+    #[test]
+    fn session_finish_guard_releases_arbiter_and_listening_on_panic() {
+        use crate::desktop_coord::AudioOwner;
+        let arbiter = Arc::new(AudioArbiter::new());
+        let state = DesktopVoiceState::default();
+        let (sid, _, _) = state
+            .begin_session(
+                VoiceEngineKind::OsNative,
+                VoiceEngineKind::OsNative,
+                Some(&arbiter),
+            )
+            .unwrap();
+        let inner = Arc::clone(&state.inner);
+        let arb_clone = Arc::clone(&arbiter);
+        let sid_clone = sid.clone();
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _guard = SessionFinishGuard::new(move || {
+                DesktopVoiceState::finish_session(
+                    &inner,
+                    Some(&arb_clone),
+                    &sid_clone,
+                    None,
+                    Some("panic".into()),
+                );
+            });
+            panic!("simulated worker panic");
+        }));
+        assert!(res.is_err());
+        assert_eq!(arbiter.current(), AudioOwner::Idle);
+        assert!(!state.status(None).unwrap().listening);
     }
 }

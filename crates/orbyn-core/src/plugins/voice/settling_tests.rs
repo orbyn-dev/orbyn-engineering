@@ -319,3 +319,21 @@ async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
     );
     let _ = live.stop(&service.inner.tts).await;
 }
+
+#[test]
+fn preview_voice_honors_mute_and_manual_stop_propagates() {
+    let dir = TempDir::new();
+    let fake_tts = Arc::new(orbyn_voice::tts::FakeTtsEngine::new());
+    let service = super::VoiceService::new_with_tts(&dir.path().join("data"), fake_tts.clone());
+    let cfg = VoiceConfig {
+        enabled: true,
+        ..VoiceConfig::default()
+    };
+    service.set_tts_muted(true);
+    let m = service.preview_voice(&cfg, orbyn_contracts::VoicePreviewRequest::default());
+    assert!(!m.ok && !m.spoken && !m.played && fake_tts.spoken_texts().is_empty());
+    service.set_tts_muted(false);
+    let ok = service.preview_voice(&cfg, orbyn_contracts::VoicePreviewRequest::default());
+    assert!(ok.ok && ok.spoken && ok.played && fake_tts.spoken_texts().len() == 1);
+    assert!(super::driver::to_pipeline_config(&cfg, None, None, true, dir.path()).manual_stop);
+}
