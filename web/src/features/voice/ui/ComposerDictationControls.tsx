@@ -14,6 +14,10 @@ const LEVEL_BARS = [0, 1, 2, 3, 4] as const;
 
 const isEditable = (el: Element | null) => el instanceof HTMLElement && (el.matches("input, textarea, select") || el.isContentEditable || (el.hasAttribute("contenteditable") && el.getAttribute("contenteditable") !== "false"));
 
+function hasPreservedDictationError(store: ReturnType<typeof useDictationStore.getState>, threadId: string): boolean {
+  return !store.active && store.threadId === threadId && Boolean(store.error) && Boolean(store.interimText.trim() || store.committedPrefix.trim());
+}
+
 export function dictateShortcutInfo(rules?: readonly KeybindingRule[] | null): { label: string; keys: readonly string[] } | null {
   const mac = isMacClient(), label = commandShortcutLabel("composer.dictate", rules === undefined ? getActiveKeybindingRules() : rules, mac);
   if (!label) return null;
@@ -39,6 +43,7 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
   const active = useDictationStore((s) => s.active && s.threadId === threadId);
   const paused = useDictationStore((s) => s.paused);
   const mode = useDictationStore((s) => s.mode);
+  const hasSalvageable = useDictationStore((s) => hasPreservedDictationError(s, threadId));
   const liveCallActive = useLiveVoiceCallStore((s) => s.active);
   const startDictation = useDictationStore((s) => s.startDictation);
   const promoteToHold = useDictationStore((s) => s.promoteToHold);
@@ -97,13 +102,14 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
       if (document.querySelector('dialog[open], [aria-modal="true"]') || activeEl?.closest(".terminal-drawer-body") != null) return;
       const store = useDictationStore.getState();
       const dictationActiveHere = store.active && store.threadId === threadId;
+      const salvageableHere = hasPreservedDictationError(store, threadId);
       const composerEl = btn.closest(".composer"), inThisComposer = composerEl != null && activeEl != null && composerEl.contains(activeEl);
-      if (!dictationActiveHere && !inThisComposer && isEditable(activeEl)) return;
+      if (!dictationActiveHere && !salvageableHere && !inThisComposer && isEditable(activeEl)) return;
 
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.repeat || kDownAt.current !== null || kIgnoreUp.current) return;
-      if (dictationActiveHere) {
+      if (dictationActiveHere || salvageableHere) {
         kIgnoreUp.current = true;
         store.stopDictation(onInsertRef.current);
         return;
@@ -153,12 +159,12 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
 
   const shortcut = dictateShortcutInfo(rules);
   const tooltipText = shortcut ? `Click or hold ${shortcut.label} to dictate` : "Click or hold to dictate";
-  const ariaLabel = active ? (mode === "hold" && !paused ? "Release to finish dictation" : "Stop dictation") : tooltipText;
+  const ariaLabel = active ? (mode === "hold" && !paused ? "Release to finish dictation" : "Stop dictation") : hasSalvageable ? "Finish dictation" : tooltipText;
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (effectiveDisabled || event.button !== 0) return;
     skipClick.current = true;
-    if (active) { pStopOnUp.current = true; pDownAt.current = null; return; }
+    if (active || hasSalvageable) { pStopOnUp.current = true; pDownAt.current = null; return; }
     pStopOnUp.current = false;
     pDownAt.current = Date.now();
     startDictation(threadId, "toggle");
@@ -169,7 +175,7 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
   const handleClick = () => {
     if (skipClick.current) { skipClick.current = false; return; }
     if (effectiveDisabled) return;
-    if (active) stopDictation(onInsertRef.current);
+    if (active || hasSalvageable) stopDictation(onInsertRef.current);
     else startDictation(threadId, "toggle");
   };
 
@@ -230,7 +236,7 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
     ? "error"
     : !active || isPaused
       ? "paused"
-      : vadActive || Boolean(transcript)
+      : (usedVoiceStore && vadActive) || Boolean(transcript)
         ? "true"
         : "listening";
   const hint = isPaused
@@ -238,13 +244,13 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
     : mode === "hold"
       ? (shortcut ? `Release ${shortcut.label} to insert…` : "Release to insert…")
       : (shortcut ? `Listening… tap mic or ${shortcut.label} to insert` : "Listening… tap mic to insert");
+  const barLabel = displayError ? "Dictation error" : isPaused ? "Dictation paused" : "Dictation active";
 
   return (
     <div
       className="dictate-inline-bar orbyn-dictation-bar"
-      role="status"
-      aria-live="polite"
-      aria-label={isPaused ? "Dictation paused" : displayError && !active ? "Dictation error" : "Dictation active"}
+      role="region"
+      aria-label={barLabel}
       data-testid="composer-dictation-bar"
       data-dictate-mode={mode}
       data-dictate-paused={isPaused ? "true" : "false"}
@@ -261,6 +267,8 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
         {transcript || (!displayError && active) ? (
           <span
             className={transcript ? "dictate-inline-text orbyn-dictation-transcript" : "dictate-inline-text"}
+            role={displayError ? undefined : "status"}
+            aria-live={displayError ? undefined : "polite"}
             data-testid="dictation-transcript"
           >
             {transcript || hint}
@@ -273,7 +281,7 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
         ) : null}
       </span>
       <span className="dictate-inline-actions">
-        {active ? (
+        {active && !displayError ? (
           <button
             type="button"
             className={isPaused ? "dictate-inline-action orbyn-dictation-resume" : "dictate-inline-action orbyn-dictation-pause"}
@@ -287,7 +295,7 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
             <span>{isPaused ? "Resume" : "Pause"}</span>
           </button>
         ) : null}
-        {active || transcript ? (
+        {(active && !displayError) || transcript ? (
           <button
             type="button"
             className="dictate-inline-action dictate-inline-done"

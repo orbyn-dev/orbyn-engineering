@@ -82,7 +82,7 @@
 .dictate-inline-done:hover { background: var(--color-primaryHover); color: var(--color-onAccent); }
 .orbyn-dictation-bar { flex-wrap: nowrap; }
 .orbyn-dictation-bar .dictate-inline-action {
-  min-height: 24px;
+  height: auto; min-height: 24px;
   transition: background-color var(--m-fast) var(--m-out), border-color var(--m-fast) var(--m-out), color var(--m-fast) var(--m-out);
 }
 .orbyn-dictation-bar .dictate-inline-action:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
@@ -100,8 +100,9 @@
   font-size: var(--text-caption); font-weight: 600; line-height: 1.4;
 }
 .orbyn-dictation-content { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.orbyn-dictation-content > .dictate-inline-text { flex: none; }
 .orbyn-dictation-transcript { color: var(--color-text); }
-.orbyn-dictation-error { white-space: normal; line-height: 1.35; font-size: var(--text-caption); }
+.orbyn-dictation-error { overflow: visible; text-overflow: clip; white-space: normal; line-height: 1.35; font-size: var(--text-caption); }
 .orbyn-dictation-pause { color: var(--color-text); }
 .orbyn-dictation-resume { border-color: var(--color-borderHover); background: var(--color-surface); color: var(--color-text); font-weight: 600; }
 .orbyn-dictation-resume:hover { border-color: var(--color-borderHover); background: var(--color-selected); color: var(--color-text); }

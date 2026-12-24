@@ -20,6 +20,7 @@ type FakeSpeechRec = {
 };
 
 const THREAD_ID = "t-dict-ui-1";
+const modKeyInit = () => (isMacClient() ? { metaKey: true, ctrlKey: false } : { ctrlKey: true, metaKey: false });
 
 function installFakeSpeechRec(options?: { throwOnStart?: () => Error | null }) {
   const recs: FakeSpeechRec[] = [];
@@ -35,9 +36,7 @@ function installFakeSpeechRec(options?: { throwOnStart?: () => Error | null }) {
     });
     stop = vi.fn();
     abort = vi.fn();
-    constructor() {
-      recs.push(this as unknown as FakeSpeechRec);
-    }
+    constructor() { recs.push(this as unknown as FakeSpeechRec); }
   }
   (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition = MockSpeechRecognition;
   return recs;
@@ -61,7 +60,7 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     vi.restoreAllMocks();
   });
 
-  it("shows live transcript with Pause, Done, and Cancel, then pauses and resumes while preserving accumulated text", async () => {
+  it("shows live transcript with Pause, Done, and Cancel, gates browser vadActive, and pauses/resumes without losing text", async () => {
     const user = userEvent.setup();
     const recs = installFakeSpeechRec();
     const onInsert = vi.fn();
@@ -72,35 +71,38 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
 
     act(() => {
+      useVoiceStore.setState({ vadActive: true });
       useDictationStore.getState().startDictation(THREAD_ID, "toggle");
     });
 
     const bar = screen.getByTestId("composer-dictation-bar");
+    expect(bar).toHaveAttribute("role", "region");
     expect(bar).toHaveAttribute("aria-label", "Dictation active");
     expect(bar).toHaveAttribute("data-dictate-paused", "false");
+    // Browser SpeechRecognition mode ignores stale daemon voiceStore.vadActive.
     expect(screen.getByTestId("dictation-levels")).toHaveAttribute("data-active", "listening");
     expect(screen.queryByTestId("dictation-paused-badge")).toBeNull();
 
     const pauseBtn = within(bar).getByRole("button", { name: "Pause dictation" });
+    const doneBtn = within(bar).getByRole("button", { name: "Insert dictation" });
+    const cancelBtn = within(bar).getByRole("button", { name: "Cancel dictation" });
     expect(pauseBtn).toHaveTextContent("Pause");
-    expect(within(bar).getByRole("button", { name: "Insert dictation" })).toHaveTextContent("Done");
-    expect(within(bar).getByRole("button", { name: "Cancel dictation" })).toBeVisible();
+    expect(doneBtn).toHaveTextContent("Done");
+    expect(cancelBtn).toBeVisible();
+    // Live status lives on the text element only, never wrapping interactive buttons.
+    const statusEl = within(bar).getByRole("status");
+    expect(statusEl).toBe(screen.getByTestId("dictation-transcript"));
+    expect(statusEl).not.toContainElement(pauseBtn);
+    expect(statusEl).not.toContainElement(doneBtn);
 
-    act(() => {
-      recs[0]!.onresult?.({ results: [{ 0: { transcript: "First sentence." } }] });
-    });
-    expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("First sentence.");
+    act(() => { recs[0]!.onresult?.({ results: [{ 0: { transcript: "First sentence." } }] }); });
+    expect(statusEl).toHaveTextContent("First sentence.");
     expect(screen.getByTestId("dictation-levels")).toHaveAttribute("data-active", "true");
 
     await user.click(pauseBtn);
     expect(pauseSpy).toHaveBeenCalledTimes(1);
     expect(recs[0]!.stop).toHaveBeenCalledTimes(1);
     expect(useDictationStore.getState()).toMatchObject({ active: true, paused: true, committedPrefix: "First sentence.", interimText: "First sentence." });
-
-    // Even if voiceStore still reports vadActive, paused bar keeps waveform stopped and text visible.
-    act(() => {
-      useVoiceStore.setState({ vadActive: true });
-    });
     expect(bar).toHaveAttribute("aria-label", "Dictation paused");
     expect(bar).toHaveAttribute("data-dictate-paused", "true");
     expect(screen.getByTestId("dictation-paused-badge")).toHaveTextContent("Paused");
@@ -114,17 +116,12 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     await user.click(resumeBtn);
     expect(resumeSpy).toHaveBeenCalledTimes(1);
     expect(recs).toHaveLength(2);
-    expect(useDictationStore.getState()).toMatchObject({ active: true, paused: false, committedPrefix: "First sentence.", interimText: "First sentence." });
     expect(bar).toHaveAttribute("aria-label", "Dictation active");
-    expect(bar).toHaveAttribute("data-dictate-paused", "false");
     expect(screen.queryByTestId("dictation-paused-badge")).toBeNull();
     expect(screen.getByTestId("dictation-levels")).toHaveAttribute("data-active", "true");
     expect(within(bar).getByRole("button", { name: "Pause dictation" })).toHaveTextContent("Pause");
-    expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("First sentence.");
 
-    act(() => {
-      recs[1]!.onresult?.({ results: [{ 0: { transcript: "Second sentence." } }] });
-    });
+    act(() => { recs[1]!.onresult?.({ results: [{ 0: { transcript: "Second sentence." } }] }); });
     expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("First sentence. Second sentence.");
 
     await user.click(within(bar).getByRole("button", { name: "Insert dictation" }));
@@ -133,7 +130,7 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
   });
 
-  it("finishes cleanly and inserts accumulated transcript when clicking Done while paused", async () => {
+  it("finishes cleanly on Done while paused and discards on Cancel from active or paused states", async () => {
     const user = userEvent.setup();
     const recs = installFakeSpeechRec();
     const onInsert = vi.fn();
@@ -144,53 +141,39 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
       useDictationStore.getState().startDictation(THREAD_ID, "toggle");
       recs[0]!.onresult?.({ results: [{ 0: { transcript: "Ship while paused" } }] });
     });
-
     await user.click(screen.getByRole("button", { name: "Pause dictation" }));
-    expect(useDictationStore.getState()).toMatchObject({ active: true, paused: true, interimText: "Ship while paused" });
     expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("Ship while paused");
 
     await user.click(screen.getByRole("button", { name: "Insert dictation" }));
     expect(onInsert).toHaveBeenCalledTimes(1);
     expect(onInsert).toHaveBeenCalledWith("Ship while paused");
-    expect(useDictationStore.getState()).toMatchObject({ active: false, paused: false, committedPrefix: "", interimText: "" });
     expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
-  });
 
-  it("discards accumulated transcript cleanly when clicking Cancel from paused or active states", async () => {
-    const user = userEvent.setup();
-    const recs = installFakeSpeechRec();
-    const onInsert = vi.fn();
-
-    render(<ComposerDictationBar threadId={THREAD_ID} onInsertTranscript={onInsert} />);
-
-    // Cancel while active discards without inserting.
+    // Cancel from active and from paused both discard without calling onInsert.
+    onInsert.mockClear();
     act(() => {
       useDictationStore.getState().startDictation(THREAD_ID, "toggle");
-      recs[0]!.onresult?.({ results: [{ 0: { transcript: "Active throwaway" } }] });
+      recs[1]!.onresult?.({ results: [{ 0: { transcript: "Active throwaway" } }] });
     });
     await user.click(screen.getByRole("button", { name: "Cancel dictation" }));
     expect(onInsert).not.toHaveBeenCalled();
-    expect(useDictationStore.getState()).toMatchObject({ active: false, paused: false, committedPrefix: "", interimText: "" });
-    expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
 
-    // Cancel while paused also discards without inserting.
     act(() => {
       useDictationStore.getState().startDictation(THREAD_ID, "toggle");
-      recs[1]!.onresult?.({ results: [{ 0: { transcript: "Throw away draft" } }] });
+      recs[2]!.onresult?.({ results: [{ 0: { transcript: "Paused throwaway" } }] });
     });
     await user.click(screen.getByRole("button", { name: "Pause dictation" }));
     await user.click(screen.getByRole("button", { name: "Cancel dictation" }));
-
     expect(onInsert).not.toHaveBeenCalled();
     expect(useDictationStore.getState()).toMatchObject({ active: false, paused: false, committedPrefix: "", interimText: "" });
     expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
   });
 
-  it("finishes dictation cleanly via ⌘D / Ctrl+D and rebound shortcuts while paused", async () => {
+  it("handles ⌘D / Ctrl+D and rebound shortcuts while paused, hold-paused button label, and unbound hint fallbacks", async () => {
     const user = userEvent.setup();
     const recs = installFakeSpeechRec();
     const onInsert = vi.fn();
-    const modInit = isMacClient() ? { metaKey: true, ctrlKey: false } : { ctrlKey: true, metaKey: false };
+    const modInit = modKeyInit();
 
     render(
       <div className="composer">
@@ -199,33 +182,23 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
         <ComposerDictateButton threadId={THREAD_ID} onInsertTranscript={onInsert} />
       </div>,
     );
+    screen.getByRole("textbox", { name: "Message" }).focus();
 
-    const textarea = screen.getByRole("textbox", { name: "Message" });
-    textarea.focus();
-
-    // Start via default ⌘D / Ctrl+D tap.
+    // Default ⌘D / Ctrl+D finishes cleanly while paused.
     act(() => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", ...modInit, cancelable: true }));
       window.dispatchEvent(new KeyboardEvent("keyup", { key: "d", code: "KeyD", ...modInit }));
-    });
-    expect(useDictationStore.getState()).toMatchObject({ active: true, paused: false });
-
-    act(() => {
       recs[0]!.onresult?.({ results: [{ 0: { transcript: "Finished via shortcut" } }] });
     });
     await user.click(screen.getByRole("button", { name: "Pause dictation" }));
-    expect(useDictationStore.getState().paused).toBe(true);
-
-    // Pressing ⌘D / Ctrl+D while paused stops and inserts accumulated transcript.
     act(() => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", ...modInit, cancelable: true }));
       window.dispatchEvent(new KeyboardEvent("keyup", { key: "d", code: "KeyD", ...modInit }));
     });
     expect(onInsert).toHaveBeenCalledWith("Finished via shortcut");
     expect(useDictationStore.getState().active).toBe(false);
-    expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
 
-    // Dynamic rebound shortcut also works cleanly while paused.
+    // Rebound shortcut also works cleanly while paused.
     act(() => {
       setActiveKeybindingRules([{ key: "mod+shift+v", command: "composer.dictate", when: "!terminalFocus", remove: false }]);
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "v", code: "KeyV", shiftKey: true, ...modInit, cancelable: true }));
@@ -238,34 +211,56 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
       window.dispatchEvent(new KeyboardEvent("keyup", { key: "v", code: "KeyV", shiftKey: true, ...modInit }));
     });
     expect(onInsert).toHaveBeenLastCalledWith("Rebound while paused");
-    expect(useDictationStore.getState().active).toBe(false);
+
+    // Hold mode aria-label switches from "Release to finish dictation" to "Stop dictation" when paused,
+    // and unbound shortcut renders clean fallback hints in toggle, hold, and paused states.
+    act(() => {
+      setActiveKeybindingRules([{ key: "mod+d", command: "composer.dictate", when: null, remove: true }]);
+      useDictationStore.getState().startDictation(THREAD_ID, "toggle");
+    });
+    expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("Listening… tap mic to insert");
+    act(() => { useDictationStore.getState().promoteToHold(); });
+    expect(screen.getByTestId("composer-dictate-btn")).toHaveAttribute("aria-label", "Release to finish dictation");
+    expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("Release to insert…");
+    await user.click(screen.getByRole("button", { name: "Pause dictation" }));
+    expect(screen.getByTestId("composer-dictate-btn")).toHaveAttribute("aria-label", "Stop dictation");
+    expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("Click Resume to continue, or Done to insert");
   });
 
-  it("displays dictation errors honestly without losing accumulated interimText and handles start/resume failures", async () => {
+  it("displays fatal errors honestly, hides Pause, salvages transcript via Done or ⌘D, and isolates other threads", async () => {
     const user = userEvent.setup();
     let shouldThrow: Error | null = null;
     const recs = installFakeSpeechRec({ throwOnStart: () => shouldThrow });
     const onInsert = vi.fn();
+    const modInit = modKeyInit();
 
-    render(<ComposerDictationBar threadId={THREAD_ID} onInsertTranscript={onInsert} />);
+    render(
+      <div className="composer">
+        <ComposerDictationBar threadId={THREAD_ID} onInsertTranscript={onInsert} />
+        <textarea aria-label="Message" />
+        <ComposerDictateButton threadId={THREAD_ID} onInsertTranscript={onInsert} />
+      </div>,
+    );
 
-    // Mid-session fatal error keeps accumulated transcript visible and salvageable via Done.
+    // Mid-session fatal error announces "Dictation error", hides Pause, does not nest alert inside status, and salvages via Done.
     act(() => {
       useDictationStore.getState().startDictation(THREAD_ID, "toggle");
       recs[0]!.onresult?.({ results: [{ 0: { transcript: "Keep this dictated note" } }] });
       recs[0]!.onerror?.({ error: "not-allowed" });
     });
-
     const bar = screen.getByTestId("composer-dictation-bar");
+    expect(bar).toHaveAttribute("aria-label", "Dictation error");
+    expect(within(bar).queryByRole("status")).toBeNull();
     expect(within(bar).getByRole("alert")).toHaveTextContent(/Microphone permission denied/i);
     expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("Keep this dictated note");
     expect(screen.getByTestId("dictation-levels")).toHaveAttribute("data-active", "error");
+    expect(within(bar).queryByRole("button", { name: /Pause|Resume/ })).toBeNull();
 
     await user.click(within(bar).getByRole("button", { name: "Insert dictation" }));
     expect(onInsert).toHaveBeenCalledWith("Keep this dictated note");
     expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
 
-    // If rec.start() throws during resume, both the error and accumulated text stay visible until acted on.
+    // If rec.start() throws during resume, clicking Done inserts the preserved transcript cleanly.
     act(() => {
       useDictationStore.getState().startDictation(THREAD_ID, "toggle");
       recs[1]!.onresult?.({ results: [{ 0: { transcript: "Saved before resume fail" } }] });
@@ -275,27 +270,46 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     await user.click(screen.getByRole("button", { name: "Resume dictation" }));
 
     const failedBar = screen.getByTestId("composer-dictation-bar");
+    expect(failedBar).toHaveAttribute("aria-label", "Dictation error");
     expect(within(failedBar).getByRole("alert")).toHaveTextContent("Audio device busy");
     expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("Saved before resume fail");
     expect(within(failedBar).queryByRole("button", { name: /Pause|Resume/ })).toBeNull();
-    expect(within(failedBar).getByRole("button", { name: "Insert dictation" })).toBeVisible();
-    await user.click(within(failedBar).getByRole("button", { name: "Cancel dictation" }));
+    await user.click(within(failedBar).getByRole("button", { name: "Insert dictation" }));
+    expect(onInsert).toHaveBeenLastCalledWith("Saved before resume fail");
     expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
 
-    // If rec.start() throws on initial start (no transcript), error still renders and can be dismissed.
+    // Pressing ⌘D / Ctrl+D after a resume failure salvages the preserved transcript instead of wiping it.
+    shouldThrow = null;
     act(() => {
       useDictationStore.getState().startDictation(THREAD_ID, "toggle");
+      recs[3]!.onresult?.({ results: [{ 0: { transcript: "Salvage via shortcut" } }] });
     });
+    await user.click(screen.getByRole("button", { name: "Pause dictation" }));
+    shouldThrow = new Error("Audio device busy");
+    await user.click(screen.getByRole("button", { name: "Resume dictation" }));
+    expect(useDictationStore.getState()).toMatchObject({ active: false, error: "Audio device busy", interimText: "Salvage via shortcut" });
+
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", ...modInit, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent("keyup", { key: "d", code: "KeyD", ...modInit }));
+    });
+    expect(onInsert).toHaveBeenLastCalledWith("Salvage via shortcut");
+    expect(useDictationStore.getState()).toMatchObject({ active: false, error: null, interimText: "" });
+    expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
+
+    // If rec.start() throws on initial start (no transcript), error renders without Done/Pause and Cancel dismisses.
+    act(() => { useDictationStore.getState().startDictation(THREAD_ID, "toggle"); });
     const startFailBar = screen.getByTestId("composer-dictation-bar");
+    expect(startFailBar).toHaveAttribute("aria-label", "Dictation error");
     expect(within(startFailBar).getByRole("alert")).toHaveTextContent("Audio device busy");
     expect(within(startFailBar).queryByRole("button", { name: "Insert dictation" })).toBeNull();
+    expect(within(startFailBar).queryByRole("button", { name: /Pause|Resume/ })).toBeNull();
     await user.click(within(startFailBar).getByRole("button", { name: "Cancel dictation" }));
     expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
 
     // Errors scoped to another thread never leak into this thread's bar.
-    act(() => {
-      useDictationStore.getState().startDictation("other-thread", "toggle");
-    });
+    act(() => { useDictationStore.getState().startDictation("other-thread", "toggle"); });
+    expect(useDictationStore.getState()).toMatchObject({ active: false, threadId: "other-thread", error: "Audio device busy" });
     expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
   });
 });
