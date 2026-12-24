@@ -364,8 +364,8 @@ describe("the phone's panel button", () => {
 
     expect(/\.ctx-tab-btn\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "").toMatch(/gap:\s*4px;/);
     const ctxClose = /\.ctx-tab-close\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
-    expect(ctxClose).toMatch(/width:\s*20px;/);
-    expect(ctxClose).toMatch(/height:\s*20px;/);
+    expect(ctxClose).toMatch(/width:\s*24px;/);
+    expect(ctxClose).toMatch(/height:\s*24px;/);
 
     expect(stripCss).toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\]\)\s*\{\s*margin-top: var\(--titlebar-h\);/);
     const stripClearance = /> \.ctx-strip\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
@@ -392,8 +392,9 @@ describe("the phone's panel button", () => {
 
     const threadMobile = [...threadCss.matchAll(/@media \(max-width: 599px\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1] ?? "").join("\n");
     expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\)\s*\{[^}]*height:\s*auto;[^}]*flex-wrap:\s*wrap;/s);
-    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs\s*\{[^}]*flex-wrap:\s*wrap;/s);
-    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs \.page-sub\s*\{[^}]*flex:\s*1\s+0\s+100%;[^}]*flex-wrap:\s*wrap;/s);
+    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs\s*\{[^}]*order:\s*2;[^}]*flex-wrap:\s*nowrap;/s);
+    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.topbar-branch-group\s*\{[^}]*order:\s*4;[^}]*flex:\s*1\s+0\s+100%;/s);
+    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line\) \.crumbs \.page-sub\s*\{[^}]*flex:\s*1\s+0\s+100%;[^}]*flex-wrap:\s*wrap;/s);
     expect(threadMobile).toMatch(/\.thread-main > \.topbar \.fam-line\s*\{[^}]*max-width:\s*100%;/s);
     const chipNorm = /\.thread-main > \.topbar \.crumbs :is\(\.fam-chip,\s*\.pr-chip,\s*\.repos-chip,\s*\.iss-chip-btn\)\s*\{([^}]*)\}/.exec(threadCss)?.[1] ?? "";
     expect(chipNorm).toMatch(/min-height:\s*24px;/);
@@ -409,7 +410,7 @@ describe("the phone's panel button", () => {
 
     expect(paletteCss).toMatch(/\.palette::backdrop\s*\{[^}]*background:\s*var\(--color-backdrop\);/s);
     expect(paletteCss).toMatch(/\.palette-search:has\(input:focus-visible\)\s*\{[^}]*border-color:\s*var\(--color-focus\);/s);
-    expect(paletteCss).toMatch(/\.palette-search input\s*\{[^}]*min-width:\s*0;[^}]*text-overflow:\s*ellipsis;/s);
+    expect(paletteCss).toMatch(/\.palette-search input[^{]*\{[^}]*min-width:\s*0;[^}]*text-overflow:\s*ellipsis;/s);
   });
 
   it("phone-panel-sheet: tapping it opens the sheet over the thread with Close in the strip and no Maximise or tab menu", async () => {

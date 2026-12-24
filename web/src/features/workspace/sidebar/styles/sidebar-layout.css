@@ -8,6 +8,7 @@
   flex-direction: column;
   min-height: 0;
   min-width: 0;
+  overflow-x: hidden;
   padding: 46px 10px 10px;
   background: var(--color-sidebar);
   contain: layout style;
@@ -192,7 +193,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-padding-block: 4px;
-  padding: 0 0 4px;
+  padding: 0 0 18px;
 }
 .sidebar-scroll[data-dragging] {
   user-select: none;

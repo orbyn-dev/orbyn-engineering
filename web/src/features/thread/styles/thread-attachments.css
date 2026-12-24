@@ -202,7 +202,7 @@
 }
 @media (max-width: 640px) {
   .topbar-branch {
-    max-width: 11ch;
+    max-width: min(18ch, 42vw);
   }
 }
 @media (max-width: 599px) {
@@ -236,12 +236,34 @@
     min-height: var(--topbar-h);
     padding: 6px 8px;
     flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+  .thread-main > .topbar:has(.fam-line, .fam-chip, .pr-chip, .iss-chip, .repos-chip) > .icon-btn {
+    order: 1;
   }
   .thread-main > .topbar:has(.fam-line, .fam-chip, .pr-chip, .iss-chip, .repos-chip) .crumbs {
+    order: 2;
+    flex: 1 1 0;
+    min-width: 0;
+    flex-wrap: nowrap;
+  }
+  .thread-main > .topbar:has(.fam-line, .fam-chip, .pr-chip, .iss-chip, .repos-chip) .layout-toggles {
+    order: 3;
+    margin-left: 0;
+  }
+  .thread-main > .topbar:has(.fam-line, .fam-chip, .pr-chip, .iss-chip, .repos-chip) .topbar-branch-group {
+    order: 4;
+    flex: 1 0 100%;
+    padding-left: 34px;
+  }
+  .thread-main > .topbar:has(.fam-line, .fam-chip, .pr-chip, .iss-chip, .repos-chip) .topbar-branch {
+    max-width: 100%;
+  }
+  .thread-main > .topbar:has(.fam-line) .crumbs {
     flex-wrap: wrap;
     row-gap: 4px;
   }
-  .thread-main > .topbar:has(.fam-line, .fam-chip, .pr-chip, .iss-chip, .repos-chip) .crumbs .page-sub {
+  .thread-main > .topbar:has(.fam-line) .crumbs .page-sub {
     flex: 1 0 100%;
     flex-wrap: wrap;
     gap: 4px 10px;
