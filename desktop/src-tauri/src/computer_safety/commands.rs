@@ -1,18 +1,48 @@
 //! Tauri IPC commands for the macOS Drag-to-Grant TCC Companion and Awake/Asleep preview emitter.
 
-use super::drag_companion::{OpenCompanionArgs, TccCompanionStatus, is_helper_bundle_str};
+use super::drag_companion::{
+    HELPER_APP_NAME, OpenCompanionArgs, TccCompanionStatus, is_helper_bundle_str,
+};
 use super::permissions_guide::{PermissionChecker, PermissionPane};
 use super::preview_emitter::PreviewEmitterStatus;
 use super::{ComputerSafety, parse_optional_body, require_caller};
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State, WebviewWindow, ipc::Request};
 
 type Safety<'a> = State<'a, ComputerSafety>;
 type TccRes = Result<TccCompanionStatus, &'static str>;
 type PrevRes = Result<PreviewEmitterStatus, &'static str>;
+
+pub(super) fn helper_bundle_candidates(
+    home: Option<&Path>,
+    exe: Option<&Path>,
+) -> Vec<(PathBuf, bool)> {
+    let mut cands = Vec::new();
+    if let Some(h) = home.filter(|h| h.is_absolute()) {
+        for dir in [
+            "Library/Application Support/Orbyn Engineering/Computer Use",
+            "Library/Application Support/Orbyn",
+        ] {
+            cands.push((h.join(dir).join(HELPER_APP_NAME), true));
+        }
+    }
+    if let Some(exe) = exe.filter(|e| e.is_absolute()) {
+        if let Some(c) = exe.parent().and_then(Path::parent) {
+            cands.push((c.join("Helpers").join(HELPER_APP_NAME), true));
+            cands.push((c.join("Resources/helpers").join(HELPER_APP_NAME), true));
+        }
+        if let Some(a) = exe
+            .ancestors()
+            .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")))
+        {
+            cands.push((a.to_path_buf(), false));
+        }
+    }
+    cands
+}
 
 pub fn bundle_pill_label(path: &str) -> String {
     Path::new(path.trim())
@@ -22,6 +52,14 @@ pub fn bundle_pill_label(path: &str) -> String {
         .filter(|s| !s.is_empty())
         .unwrap_or("Orbyn Engineering")
         .to_owned()
+}
+
+pub(super) fn apply_helper_probe_result(
+    last_grants: &mut (bool, bool),
+    probe: Option<(bool, bool)>,
+) -> Option<(bool, bool)> {
+    *last_grants = probe.unwrap_or((false, false));
+    probe
 }
 
 pub(super) fn resolve_tcc_grants<F: FnOnce(&str) -> Option<(bool, bool)>>(
@@ -88,7 +126,11 @@ pub(super) fn fetch_daemon_helper_permissions(core_url: &url::Url) -> Option<(bo
     let sep = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
     let head = std::str::from_utf8(&buf[..sep]).ok()?;
     let first = head.lines().next()?;
-    if !(first.starts_with("HTTP/1.1 200") || first.starts_with("HTTP/1.0 200")) {
+    if !(first == "HTTP/1.1 200"
+        || first.starts_with("HTTP/1.1 200 ")
+        || first == "HTTP/1.0 200"
+        || first.starts_with("HTTP/1.0 200 "))
+    {
         return None;
     }
     let chunked = head.lines().skip(1).any(|l| {
@@ -103,6 +145,13 @@ pub(super) fn fetch_daemon_helper_permissions(core_url: &url::Url) -> Option<(bo
         buf[sep + 4..].to_vec()
     };
     let v: serde_json::Value = serde_json::from_slice(&body).ok()?;
+    if v.get("helper_installed")
+        .and_then(serde_json::Value::as_bool)
+        != Some(true)
+        || v.get("helper_running").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return None;
+    }
     Some((
         v.get("accessibility")?.as_bool()?,
         v.get("screen_recording")?.as_bool()?,

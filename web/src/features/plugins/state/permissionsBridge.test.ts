@@ -448,4 +448,43 @@ describe("permissionsBridge single-owner helper mode", () => {
     const missingScreen = await readPermissionsGuideStatus();
     expect(missingScreen.all_granted).toBe(false);
   });
+
+  it("does not spin forever on helper microphone polling", async () => {
+    vi.useFakeTimers();
+    mock.plugins.setPermissions({
+      platform: "macos",
+      accessibility: false,
+      screen_recording: false,
+      microphone: false,
+      helper_installed: true,
+      helper_running: true,
+      helper_bundle_id: "com.orbyn.computer-use",
+    });
+    await readPermissionsGuideStatus();
+
+    const permSpy = vi.spyOn(api, "computerPermissions");
+    const micOnly = await startPermissionsPoll(["microphone"]);
+    expect(micOnly.polling).toBe(false);
+    const callsAfterMicOnly = permSpy.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(permSpy.mock.calls.length).toBe(callsAfterMicOnly);
+
+    // Mixed panes stop polling as soon as accessibility + screen_recording are granted even if microphone stays false.
+    const updates: PermissionsGuideStatus[] = [];
+    const unlisten = subscribePermissionsUpdates((next) => updates.push(next));
+    const mixed = await startPermissionsPoll(["accessibility", "microphone"]);
+    expect(mixed.polling).toBe(true);
+    mock.plugins.setPermissions({ accessibility: true, screen_recording: true, microphone: false });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(updates.at(-1)).toMatchObject({
+      accessibility: true,
+      screen_recording: true,
+      microphone: false,
+      polling: false,
+    });
+    const callsAfterMixed = permSpy.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(permSpy.mock.calls.length).toBe(callsAfterMixed);
+    unlisten();
+  });
 });

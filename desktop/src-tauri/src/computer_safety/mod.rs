@@ -415,7 +415,7 @@ pub fn on_focus(app: &AppHandle) {
             permissions_guide::EVENT_PERMISSIONS_UPDATED,
             &status,
         );
-        let tcc_status = safety.drag_companion().status();
+        let tcc_status = safety.drag_companion().status_for_app(app);
         let _ = app.emit_to("main", drag_companion::EVENT_TCC_UPDATED, &tcc_status);
     }
 }

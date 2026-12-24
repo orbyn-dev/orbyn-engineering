@@ -41,6 +41,8 @@ pub struct LocalBackend {
     driver: Arc<dyn DesktopDriver>,
     #[cfg(unix)]
     helper_driver: Option<Arc<super::helper::HelperDesktopDriver>>,
+    #[cfg(unix)]
+    safety_sync_lock: Mutex<()>,
     native_available: bool,
     browser: Mutex<Option<BrowserSession>>,
     shell: Option<Arc<ShellBridge>>,
@@ -60,6 +62,8 @@ impl LocalBackend {
             driver,
             #[cfg(unix)]
             helper_driver,
+            #[cfg(unix)]
+            safety_sync_lock: Mutex::new(()),
             native_available,
             browser: Mutex::new(None),
             shell: None,
@@ -111,6 +115,17 @@ impl LocalBackend {
     pub fn with_shell(mut self, shell: Arc<ShellBridge>) -> Self {
         self.shell = Some(shell);
         self
+    }
+
+    /// Immediately halts any active capture stream and panic-stops a running helper safety monitor
+    /// without launching a disconnected helper.
+    pub async fn panic_stop(&self) {
+        let _ = self.driver.stream_stop().await;
+        #[cfg(unix)]
+        if let Some(h) = self.helper_driver.as_ref() {
+            let _sync = self.safety_sync_lock.lock().await;
+            let _ = h.safety_panic_stop().await;
+        }
     }
 
     fn browser_path(&self) -> Option<PathBuf> {
@@ -319,10 +334,11 @@ impl ComputerBackend for LocalBackend {
                     )
                     .await;
                 }
-                let stopped = command == "overlay.stop"
-                    || (command == "overlay.clear"
-                        && payload.get("stopped").and_then(Value::as_bool) == Some(true));
-                if stopped {
+                if command == "overlay.stop" {
+                    self.panic_stop().await;
+                } else if command == "overlay.clear"
+                    && payload.get("stopped").and_then(Value::as_bool) == Some(true)
+                {
                     let _ = self.driver.stream_stop().await;
                 }
                 overlay::dispatch_to_shell(self.shell.as_ref(), command, payload).await
@@ -421,6 +437,7 @@ impl ComputerBackend for LocalBackend {
         let Some(h) = self.helper_driver.as_ref() else {
             return;
         };
+        let _sync = self.safety_sync_lock.lock().await;
         if config.enabled && config.mode != ComputerMode::Off {
             let _ = h
                 .safety_start(config.pointer_pause, config.double_esc_abort, None)
@@ -431,7 +448,7 @@ impl ComputerBackend for LocalBackend {
     }
 
     async fn shutdown(&self) {
-        let _ = self.driver.stream_stop().await;
+        self.panic_stop().await;
         #[cfg(unix)]
         if let Some(h) = self.helper_driver.as_ref() {
             let _ = h.shutdown_helper().await;

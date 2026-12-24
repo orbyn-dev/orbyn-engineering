@@ -79,10 +79,12 @@ fn helper_bundle_path_validation_and_candidate_precedence() {
         .join("Library/Application Support/Orbyn")
         .join(HELPER_APP_NAME);
     let (env, exp) = (p("e").join(HELPER_APP_NAME), p("x").join(HELPER_APP_NAME));
+    let custom_stage_dir = p("custom-stage");
+    let custom_stage_app = custom_stage_dir.join(HELPER_APP_NAME);
 
     std::fs::create_dir_all(&staged).unwrap();
     assert_eq!(
-        resolve_helper_bundle_path_from(None, None, Some(&home), None),
+        resolve_helper_bundle_path_from(None, None, None, Some(&home), None),
         None
     );
     assert!(helper_bundle_candidates(Some(Path::new("r")), Some(Path::new("r/b"))).is_empty());
@@ -95,7 +97,7 @@ fn helper_bundle_path_validation_and_candidate_precedence() {
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&exp, &link).unwrap();
         assert_eq!(
-            resolve_helper_bundle_path_from(Some(&s(&link)), None, None, None),
+            resolve_helper_bundle_path_from(Some(&s(&link)), None, None, None, None),
             None
         );
     }
@@ -104,6 +106,7 @@ fn helper_bundle_path_validation_and_candidate_precedence() {
         .join(HELPER_APP_NAME);
     for (b, h) in [
         (&env, true),
+        (&custom_stage_app, true),
         (&staged, true),
         (&legacy, true),
         (&bundled, true),
@@ -113,22 +116,42 @@ fn helper_bundle_path_validation_and_candidate_precedence() {
     }
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
     std::fs::write(&exe, b"").unwrap();
-    let pick = |x: Option<&str>, e: Option<&str>| {
-        resolve_helper_bundle_path_from(x, e, Some(&home), Some(&exe))
+    let pick = |x: Option<&str>, e: Option<&str>, st: Option<&str>| {
+        resolve_helper_bundle_path_from(x, e, st, Some(&home), Some(&exe))
     };
-    // Untrusted explicit paths are rejected; trusted env/staged/bundled locations are accepted.
-    assert_eq!(pick(Some(&s(&exp)), Some(&s(&env))), None);
-    assert_eq!(pick(Some(&s(&staged)), Some(&s(&env))), Some(s(&staged)));
-    assert_eq!(pick(Some(&s(&bundled)), None), Some(s(&bundled)));
-    assert_eq!(pick(None, Some(&s(&env))), Some(s(&env)));
-    assert_eq!(pick(None, None), Some(s(&staged)));
+    // Untrusted explicit paths are rejected; trusted env/stage-dir/staged/bundled locations are accepted.
+    assert_eq!(pick(Some(&s(&exp)), Some(&s(&env)), None), None);
+    assert_eq!(
+        pick(
+            Some(&s(&custom_stage_app)),
+            None,
+            Some(&s(&custom_stage_dir))
+        ),
+        Some(s(&custom_stage_app))
+    );
+    assert_eq!(
+        pick(None, None, Some(&s(&custom_stage_dir))),
+        Some(s(&custom_stage_app))
+    );
+    // Relative ORBYN_COMPUTER_HELPER_STAGE_DIR is ignored.
+    assert_eq!(
+        pick(Some(&s(&custom_stage_app)), None, Some("relative/stage")),
+        None
+    );
+    assert_eq!(
+        pick(Some(&s(&staged)), Some(&s(&env)), None),
+        Some(s(&staged))
+    );
+    assert_eq!(pick(Some(&s(&bundled)), None, None), Some(s(&bundled)));
+    assert_eq!(pick(None, Some(&s(&env)), None), Some(s(&env)));
+    assert_eq!(pick(None, None, None), Some(s(&staged)));
     std::fs::remove_dir_all(&staged).unwrap();
-    assert_eq!(pick(None, None), Some(s(&legacy)));
+    assert_eq!(pick(None, None, None), Some(s(&legacy)));
     std::fs::remove_dir_all(&legacy).unwrap();
-    assert_eq!(pick(None, None), Some(s(&bundled)));
+    assert_eq!(pick(None, None, None), Some(s(&bundled)));
     std::fs::remove_dir_all(&bundled).unwrap();
-    assert_eq!(pick(None, None), Some(s(&outer)));
-    assert_eq!(pick(Some(&s(&outer)), None), Some(s(&outer)));
+    assert_eq!(pick(None, None, None), Some(s(&outer)));
+    assert_eq!(pick(Some(&s(&outer)), None, None), Some(s(&outer)));
 }
 
 #[test]
@@ -209,6 +232,16 @@ fn pill_label_helper_tcc_authority_and_daemon_http_probe() {
         (true, false)
     );
 
+    // Helper probe returning None must clear stale true last_grants across disconnect/unreachable transitions.
+    let mut last_grants = (true, true);
+    assert_eq!(apply_helper_probe_result(&mut last_grants, None), None);
+    assert_eq!(last_grants, (false, false));
+    assert_eq!(
+        apply_helper_probe_result(&mut last_grants, Some((true, false))),
+        Some((true, false))
+    );
+    assert_eq!(last_grants, (true, false));
+
     let serve = |resp: String| {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
@@ -224,8 +257,9 @@ fn pill_label_helper_tcc_authority_and_daemon_http_probe() {
             j,
         )
     };
-    let (u1, j1) =
-        serve("HTTP/1.1 200 OK\r\n\r\n{\"accessibility\":true,\"screen_recording\":false}".into());
+    let (u1, j1) = serve(
+        "HTTP/1.1 200 OK\r\n\r\n{\"accessibility\":true,\"screen_recording\":false,\"helper_installed\":true,\"helper_running\":true}".into(),
+    );
     assert_eq!(
         commands::fetch_daemon_helper_permissions(&u1),
         Some((true, false))
@@ -235,7 +269,7 @@ fn pill_label_helper_tcc_authority_and_daemon_http_probe() {
             .unwrap()
             .contains("Authorization: Bearer tok-123\r\n")
     );
-    let body = "{\"accessibility\":true,\"screen_recording\":true}";
+    let body = "{\"accessibility\":true,\"screen_recording\":true,\"helper_installed\":true,\"helper_running\":true}";
     let (u2, j2) = serve(format!(
         "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n",
         body.len()
@@ -245,7 +279,49 @@ fn pill_label_helper_tcc_authority_and_daemon_http_probe() {
         Some((true, true))
     );
     let _ = j2.join();
-    let (u3, j3) = serve("HTTP/1.1 401 Unauthorized\r\n\r\n".into());
-    assert_eq!(commands::fetch_daemon_helper_permissions(&u3), None);
-    let _ = j3.join();
+    // Missing or false helper_installed / helper_running and malformed status lines must fail closed.
+    for bad_resp in [
+        "HTTP/1.1 401 Unauthorized\r\n\r\n",
+        "HTTP/1.1 2000 Weird\r\n\r\n{\"accessibility\":true,\"screen_recording\":true,\"helper_installed\":true,\"helper_running\":true}",
+        "HTTP/1.1 200 OK\r\n\r\n{\"accessibility\":true,\"screen_recording\":true}",
+        "HTTP/1.1 200 OK\r\n\r\n{\"accessibility\":true,\"screen_recording\":true,\"helper_installed\":null,\"helper_running\":true}",
+        "HTTP/1.1 200 OK\r\n\r\n{\"accessibility\":true,\"screen_recording\":true,\"helper_installed\":false,\"helper_running\":true}",
+        "HTTP/1.1 200 OK\r\n\r\n{\"accessibility\":true,\"screen_recording\":true,\"helper_installed\":true,\"helper_running\":false}",
+    ] {
+        let (u, j) = serve(bad_resp.into());
+        assert_eq!(
+            commands::fetch_daemon_helper_permissions(&u),
+            None,
+            "expected None for response: {bad_resp}"
+        );
+        let _ = j.join();
+    }
+}
+
+#[test]
+fn focus_tcc_status_uses_helper_probe_and_never_host_grants() {
+    struct HostAllGranted;
+    impl PermissionChecker for HostAllGranted {
+        fn is_granted(&self, _: PermissionPane) -> bool {
+            true
+        }
+        fn open_pane(&self, _: PermissionPane) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let helper = "/Users/dev/Library/Application Support/Orbyn Engineering/Computer Use/Orbyn Computer Use.app";
+    let eval = |probe: fn(&str) -> Option<(bool, bool)>| {
+        let (ax, sr) = commands::resolve_tcc_grants(Some(helper), &HostAllGranted, probe);
+        build_status(ax, sr, false, Some(helper.to_owned()))
+    };
+    // Switching back from System Settings when host has grants but helper does not must NOT report false-green.
+    let denied = eval(|_| Some((false, false)));
+    assert!(!denied.accessibility && !denied.screen_recording && !denied.all_granted);
+    // Unreachable daemon/helper must fail closed rather than falling back to HostAllGranted.
+    let unreachable = eval(|_| None);
+    assert!(!unreachable.accessibility && !unreachable.screen_recording);
+    // Helper grants advance companion state authoritatively.
+    let granted = eval(|_| Some((true, true)));
+    assert!(granted.accessibility && granted.screen_recording && granted.all_granted);
 }

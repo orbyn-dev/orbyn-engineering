@@ -340,6 +340,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
 
         {PERMISSION_PANES.map(({ pane, label, detail }) => {
           const granted = permissions ? permissions[pane] : false;
+          const helperMicNote = helperInstalled && pane === "microphone";
           const showScreenRecordingRelaunchHint =
             pane === "screen_recording" &&
             desktopSupported &&
@@ -349,7 +350,11 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
             <div key={pane} className="plugins-perm-row">
               <div className="plugins-grant-meta">
                 <strong>{label}</strong>
-                <span>{detail}</span>
+                <span>
+                  {helperMicNote
+                    ? "Managed by Orbyn Engineering under Voice; Orbyn Computer Use.app does not request Microphone."
+                    : detail}
+                </span>
                 {showScreenRecordingRelaunchHint ? (
                   <span>
                     {helperInstalled
@@ -360,17 +365,19 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
               </div>
               <div className="plugins-grant-actions">
                 <StatusPill
-                  tone={permissionsLoading || !desktopSupported ? "idle" : granted ? "done" : "waiting"}
-                  label={permissionsLoading ? "Checking…" : !desktopSupported ? "Requires desktop app" : granted ? "Granted" : "Not granted"}
+                  tone={helperMicNote || permissionsLoading || !desktopSupported ? "idle" : granted ? "done" : "waiting"}
+                  label={helperMicNote ? "Managed in Voice" : permissionsLoading ? "Checking…" : !desktopSupported ? "Requires desktop app" : granted ? "Granted" : "Not granted"}
                 />
-                <Button
-                  small
-                  disabled={!desktopSupported}
-                  aria-label={`Open System Settings for ${label}`}
-                  onClick={() => void openPermissionPane(pane)}
-                >
-                  Open System Settings
-                </Button>
+                {!helperMicNote ? (
+                  <Button
+                    small
+                    disabled={!desktopSupported}
+                    aria-label={`Open System Settings for ${label}`}
+                    onClick={() => void openPermissionPane(pane)}
+                  >
+                    Open System Settings
+                  </Button>
+                ) : null}
               </div>
             </div>
           );

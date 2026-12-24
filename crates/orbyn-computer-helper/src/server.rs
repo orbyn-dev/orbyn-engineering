@@ -502,6 +502,7 @@ async fn handle_connection(
                 | HelperRequest::SafetyPanicStop
                 | HelperRequest::SafetyStop
                 | HelperRequest::SafetyStatus
+                | HelperRequest::StreamStop
                 | HelperRequest::Health
                 | HelperRequest::Hello { .. }
         );

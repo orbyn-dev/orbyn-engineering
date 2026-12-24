@@ -8,7 +8,10 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 pub use super::commands::bundle_pill_label;
-use super::commands::{probe_daemon_helper_permissions, resolve_tcc_grants};
+use super::commands::{
+    apply_helper_probe_result, helper_bundle_candidates, probe_daemon_helper_permissions,
+    resolve_tcc_grants,
+};
 #[cfg(target_os = "macos")]
 use super::permissions_guide::{EVENT_PERMISSIONS_UPDATED, PermissionsGuide};
 use super::permissions_guide::{PermissionChecker, PermissionPane, PlatformPermissionChecker};
@@ -205,34 +208,10 @@ fn same_bundle_path(a: &Path, b: &Path) -> bool {
         || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
-fn helper_bundle_candidates(home: Option<&Path>, exe: Option<&Path>) -> Vec<(PathBuf, bool)> {
-    let mut cands = Vec::new();
-    if let Some(h) = home.filter(|h| h.is_absolute()) {
-        for dir in [
-            "Library/Application Support/Orbyn Engineering/Computer Use",
-            "Library/Application Support/Orbyn",
-        ] {
-            cands.push((h.join(dir).join(HELPER_APP_NAME), true));
-        }
-    }
-    if let Some(exe) = exe.filter(|e| e.is_absolute()) {
-        if let Some(c) = exe.parent().and_then(Path::parent) {
-            cands.push((c.join("Helpers").join(HELPER_APP_NAME), true));
-            cands.push((c.join("Resources/helpers").join(HELPER_APP_NAME), true));
-        }
-        if let Some(a) = exe
-            .ancestors()
-            .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")))
-        {
-            cands.push((a.to_path_buf(), false));
-        }
-    }
-    cands
-}
-
 fn resolve_helper_bundle_path_from(
     explicit: Option<&str>,
     env_app: Option<&str>,
+    env_stage: Option<&str>,
     home: Option<&Path>,
     exe: Option<&Path>,
 ) -> Option<String> {
@@ -242,6 +221,14 @@ fn resolve_helper_bundle_path_from(
         .map(|s| (PathBuf::from(s), true))
         .into_iter()
         .collect();
+    if let Some(stage) = env_stage
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    {
+        trusted.push((stage.join(HELPER_APP_NAME), true));
+    }
     trusted.extend(helper_bundle_candidates(home, exe));
     let intact = |p: &Path, h: bool| {
         (!h || is_helper_bundle_str(&p.to_string_lossy())) && is_intact_app_bundle(p, h)
@@ -264,11 +251,13 @@ fn resolve_helper_bundle_path_from(
 
 pub fn resolve_helper_bundle_path(explicit: Option<&str>) -> Option<String> {
     let env_app = std::env::var("ORBYN_COMPUTER_HELPER_APP").ok();
+    let env_stage = std::env::var("ORBYN_COMPUTER_HELPER_STAGE_DIR").ok();
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let exe = std::env::current_exe().ok();
     let res = resolve_helper_bundle_path_from(
         explicit,
         env_app.as_deref(),
+        env_stage.as_deref(),
         home.as_deref(),
         exe.as_deref(),
     );
@@ -312,7 +301,7 @@ fn lock_unpoison<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl DragCompanionController {
     pub fn status(&self) -> TccCompanionStatus {
-        self.status_with(&PlatformPermissionChecker)
+        self.status_with_probe(&PlatformPermissionChecker, |_| None)
     }
 
     pub fn status_for_app(&self, app: &AppHandle) -> TccCompanionStatus {
@@ -521,18 +510,22 @@ fn spawn_tracker(
                 continue;
             }
             let grants = if helper_mode {
-                let Some(g) = probe_daemon_helper_permissions(&app) else {
+                let Some(g) = apply_helper_probe_result(
+                    &mut last_grants,
+                    probe_daemon_helper_permissions(&app),
+                ) else {
                     continue;
                 };
                 g
             } else {
                 let c = PlatformPermissionChecker;
-                (
+                let g = (
                     c.is_granted(PermissionPane::Accessibility),
                     c.is_granted(PermissionPane::ScreenRecording),
-                )
+                );
+                last_grants = g;
+                g
             };
-            last_grants = grants;
             let next = resolve_tcc_step(grants.0, grants.1);
             match step_transition_action(step, next) {
                 StepTransition::None => {}
@@ -561,7 +554,12 @@ fn open_pane_for_mode(pane: PermissionPane, helper_mode: bool) -> Result<(), Str
     }
 }
 
-fn build_status(ax: bool, sr: bool, open: bool, path: Option<String>) -> TccCompanionStatus {
+pub(super) fn build_status(
+    ax: bool,
+    sr: bool,
+    open: bool,
+    path: Option<String>,
+) -> TccCompanionStatus {
     let step = resolve_tcc_step(ax, sr);
     let all = matches!(step, TccStep::Complete);
     TccCompanionStatus {

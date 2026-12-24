@@ -63,9 +63,11 @@ function isAbortError(error: unknown, signal?: AbortSignal): boolean {
 }
 
 function isHelperPollDone(status: SystemPermissionStatus, panes?: PermissionPane[]): boolean {
-  if (!status.accessibility || !status.screen_recording) return false;
-  if (panes?.includes("microphone")) return status.microphone;
-  return true;
+  const required = panes?.filter((pane) => pane !== "microphone");
+  if (panes && panes.length > 0 && (!required || required.length === 0)) {
+    return true;
+  }
+  return status.accessibility && status.screen_recording;
 }
 
 /** Resets helper-backed mode and polling state (used by store reset / tests). */

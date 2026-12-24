@@ -392,20 +392,20 @@ async fn gateway_interrupts_and_core_permissions_use_helper_as_single_owner() {
         Some(HelperInterrupt::PausedByHuman { .. })
     ));
     assert!(!core.computer_use_config().unwrap().enabled);
-    assert!(
-        !h.safety.status().active && !h.safety.status().paused_by_human,
-        "HelperEventBridge must stop helper safety on PausedByHuman"
-    );
+    assert!(matches!(
+        core.computer.act(caller, act.clone()).await,
+        Err(CoreError::PolicyDenied(_))
+    ));
     let shell_msg = tokio::time::timeout(Duration::from_secs(2), shell_rx.recv())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(shell_msg["type"], "computer_overlay_dispatch");
     assert_eq!(shell_msg["command"]["kind"], "clear");
-    assert!(matches!(
-        core.computer.act(caller, act.clone()).await,
-        Err(CoreError::PolicyDenied(_))
-    ));
+    assert!(
+        !h.safety.status().active && !h.safety.status().paused_by_human,
+        "HelperEventBridge must stop helper safety on PausedByHuman"
+    );
 
     core.set_computer_use_config(enabled.clone()).unwrap();
     core.computer.sync_safety_monitor(&enabled).await;
@@ -418,20 +418,20 @@ async fn gateway_interrupts_and_core_permissions_use_helper_as_single_owner() {
         Some(HelperInterrupt::AbortedByEsc)
     );
     assert!(!core.computer_use_config().unwrap().enabled);
-    assert!(
-        !h.safety.status().active && !h.safety.status().aborted_by_esc,
-        "HelperEventBridge must stop helper safety on AbortedByEsc"
-    );
+    assert!(matches!(
+        core.computer.act(caller, act).await,
+        Err(CoreError::PolicyDenied(_))
+    ));
     let shell_msg2 = tokio::time::timeout(Duration::from_secs(2), shell_rx.recv())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(shell_msg2["type"], "computer_overlay_dispatch");
     assert_eq!(shell_msg2["command"]["kind"], "clear");
-    assert!(matches!(
-        core.computer.act(caller, act).await,
-        Err(CoreError::PolicyDenied(_))
-    ));
+    assert!(
+        !h.safety.status().active && !h.safety.status().aborted_by_esc,
+        "HelperEventBridge must stop helper safety on AbortedByEsc"
+    );
 
     core.computer.shutdown().await;
     h.server.shutdown().await;
