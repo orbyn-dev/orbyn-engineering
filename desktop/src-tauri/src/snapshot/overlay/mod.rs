@@ -1,7 +1,12 @@
 //! Platform-neutral Point & Chat selection overlay geometry, window hit-testing, backing-pixel
 //! crop math, bounded cancel-wait, and diagnostic classification. Native macOS UI lives in `macos.rs`.
 
-#![cfg_attr(not(test), allow(dead_code))]
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
+#[cfg(target_os = "macos")]
+mod macos_windows;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
