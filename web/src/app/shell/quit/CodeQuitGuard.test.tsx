@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { evictSession, pendingCodeChanges, sessionFor } from "../../../features/ide/session/codeSession";
+import { registerDirtyBuffer, resetCodeBufferBridge, unregisterDirtyBuffer } from "../../../product/state/navigation/codeBufferBridge";
 import { CodeQuitGuard } from "./CodeQuitGuard";
 
 const { invoke, save, read } = vi.hoisted(() => ({ invoke: vi.fn(), save: vi.fn(), read: vi.fn() }));
@@ -32,6 +33,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  resetCodeBufferBridge();
   for (const { session, doc } of pendingCodeChanges()) session.close(doc.file.path);
 });
 
@@ -257,4 +259,66 @@ it("gives reconnect precedence over an open quit modal and prevents a superseded
   });
   expect(screen.queryByRole("dialog", { name: "Save changes before quitting?" })).toBeNull();
   expect(screen.getByRole("dialog", { name: "Keep your edits before reconnecting" })).toBeVisible();
+});
+
+it("protects external FileViewer/FileEditor dirty buffers across quit, rollback, and update install", async () => {
+  let draftText = "# unsaved markdown";
+  const saveExternal = vi.fn(async () => {
+    unregisterDirtyBuffer("viewer:t1:README.md");
+    return true;
+  });
+  const discardExternal = vi.fn(() => {
+    draftText = "# saved markdown";
+    unregisterDirtyBuffer("viewer:t1:README.md");
+  });
+  const restoreExternal = vi.fn((snapshot: { text: string; saved: string; revision: string | null }) => {
+    draftText = snapshot.text;
+    registerDirtyBuffer({
+      id: "viewer:t1:README.md",
+      source: "file-viewer",
+      projectId: "p1",
+      path: "README.md",
+      text: snapshot.text,
+      saved: snapshot.saved,
+      revision: snapshot.revision,
+      saving: false,
+      save: saveExternal,
+      discard: discardExternal,
+      restore: restoreExternal,
+    });
+  });
+  registerDirtyBuffer({
+    id: "viewer:t1:README.md",
+    source: "file-viewer",
+    projectId: "p1",
+    path: "README.md",
+    text: draftText,
+    saved: "# saved markdown",
+    revision: "r1",
+    saving: false,
+    save: saveExternal,
+    discard: discardExternal,
+    restore: restoreExternal,
+  });
+
+  render(<CodeQuitGuard />);
+
+  // Update install is blocked when an external FileViewer draft is dirty.
+  lifecycle("install", 51);
+  expect(invoke).toHaveBeenCalledWith("code_quit_guard", { action: "block", request: 51 });
+
+  // Quit modal shows the external buffer and rolls back discard if native IPC fails.
+  ask();
+  expect(screen.getByRole("dialog", { name: "Save changes before quitting?" })).toBeVisible();
+  expect(screen.getByText("README.md")).toBeVisible();
+  invoke.mockRejectedValueOnce(new Error("ipc busy"));
+  await choose("Discard");
+  expect(discardExternal).toHaveBeenCalledTimes(1);
+  expect(restoreExternal).toHaveBeenCalledTimes(1);
+  expect(draftText).toBe("# unsaved markdown");
+
+  // Save all saves the external buffer and confirms quit.
+  await choose("Save all");
+  expect(saveExternal).toHaveBeenCalledTimes(1);
+  await waitFor(confirmed);
 });
