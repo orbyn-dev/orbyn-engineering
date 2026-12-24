@@ -20,7 +20,7 @@ import { QuitConfirmation } from "../../features/workspace/app-chrome/QuitConfir
 import { ProjectOverviewHost } from "../../features/workspace/overview/ProjectOverview";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy workspace barrel into initial boot
 import { Sidebar } from "../../features/workspace/sidebar/Sidebar";
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties } from "react";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy thread barrel into initial boot
 import { TranscriptImportHost } from "../../features/thread/transcriptFile/TranscriptImportHost";
 import { Loading } from "../../product/ui/states";
@@ -30,7 +30,19 @@ import { useTaskRunNotifications } from "../taskNotifications";
 import { useLayoutWidth, useMediaQuery } from "../../lib/useLayout";
 import { closeSettings, goToHash, routeHref, useRoute } from "../../product/state/route";
 import { useRecentThreads } from "../../product/state/navigation/recentThreads";
-import { IdeWorkspace, useIdeMode } from "../../features/ide";
+import { IdeWorkspace, useChatDropOffer, useIdeMode } from "../../features/ide";
+// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
+import { clampThreadDockWidth, readStoredThreadDockWidth, THREAD_DOCK_DEFAULT_WIDTH, writeStoredThreadDockWidth, type CodeNarrowTab } from "../../features/ide/chrome/chromeTypes";
+// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
+import { DockedThreadBar } from "../../features/ide/chrome/DockedThreadBar";
+// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
+import { NarrowIdeTabs } from "../../features/ide/chrome/NarrowIdeTabs";
+// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
+import { NativeIdeFallback } from "../../features/ide/chrome/NativeIdeFallback";
+// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
+import { chatDrop } from "../../features/ide/tools/chatDrop";
+import { isMacClient } from "../../lib/platform";
+import { PaneSplitter } from "../../ui/native";
 import { ComputerControlBar } from "../../features/computer";
 import {
   FloatingVoicePill,
@@ -45,7 +57,6 @@ import { chatAddress } from "./navigation/surface";
 import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { useSidebarWidth } from "../../product/shell/sidebarWidth";
 import { tabbables } from "../../ui/focusReturn";
-import { Button } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy panels barrel into initial boot
 import { useTerminalAttention } from "../../features/panels/terminal/attention/useAttention";
@@ -107,6 +118,13 @@ export function Shell() {
   const projects = useVisibleProjects();
   const ideStatus = useIdeMode((state) => state.status);
   const localMode = useIdeMode((state) => state.localMode);
+  const localDock = useIdeMode((state) => state.localDock);
+  // Select only narrow primitive flags so typing or cursor moves in CodeMirror never re-render Shell.
+  const narrowTerminalOpen = useIdeMode((state) => Boolean(state.chrome?.terminalOpen));
+  const narrowExplorerOpen = useIdeMode((state) => Boolean(state.chrome?.explorerOpen));
+  const codeBrowserReadOnly = useIdeMode((state) => Boolean(state.chrome?.browserReadOnly));
+  const narrowThreadActive = useIdeMode((state) => state.narrowThreadActive);
+  const dropHint = useChatDropOffer();
   const nativeCode = Boolean(ideStatus?.available && ideStatus.mode === "ide");
   const focusThread = useFocusView((state) => state.threadId);
   const focused = focusThread !== null && route.name === "thread" && route.id === focusThread
@@ -115,7 +133,16 @@ export function Shell() {
     if (focusThread !== null && !focused) useFocusView.getState().leave();
   }, [focused, focusThread]);
   const integratedIde = Boolean(!ideStatus?.available && localMode === "ide");
+  const narrowViewport = useMediaQuery("(max-width: 720px)");
+  const narrowIde = layout === "phone" || layout === "small" || narrowViewport;
+  const threadDockOpen = localDock === "docked";
+  const [threadDockWidth, setThreadDockWidth] = useState(() => readStoredThreadDockWidth());
+  const threadDockWidthRef = useRef(threadDockWidth);
+  threadDockWidthRef.current = threadDockWidth;
+  const ignoreRouteScreen = useCallback(() => undefined, []);
   useLayoutEffect(() => {
+    // Keep ideIntegrated true while Settings overlays Code (TitleBar resets code={false} separately)
+    // so hidden ThreadView stays suppressed and its PanelHost/useEscapeClose cannot steal Escape from Settings.
     useUi.getState().setIdeIntegrated(integratedIde);
     if (integratedIde) useUi.getState().setPalette(null);
     return () => {
@@ -149,7 +176,8 @@ export function Shell() {
   }, [route]);
   const palette = useUi((state) => state.palette);
   const setPalette = useUi((state) => state.setPalette);
-  const threadId = !nativeCode && !integratedIde && route.name === "thread" ? route.id : null;
+  const activeThreadId = !nativeCode && route.name === "thread" ? route.id : null;
+  const threadId = !integratedIde ? activeThreadId : null;
   const showPreviewFloat = useUi((state) =>
     Boolean(threadId && (state.autoFloatPreview || state.previewFloat?.threadId === threadId)),
   );
@@ -236,9 +264,54 @@ export function Shell() {
     if ((event.target as Element).closest("a[href]")) dismissDrawer();
   };
 
+  // Mod+Alt+B toggles the docked Thread pane while integrated Code mode is active (matching rightPanel.toggle in Chat).
+  useEffect(() => {
+    if (!integratedIde || settingsVisible) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.shiftKey) return;
+      const mac = isMacClient();
+      const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      // macOS Option+B produces "∫" in event.key, so match event.code === "KeyB" too.
+      if (!mod || !event.altKey || (event.key.toLowerCase() !== "b" && event.code !== "KeyB")) return;
+      if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      event.preventDefault();
+      if (narrowIde) {
+        const state = useIdeMode.getState();
+        state.setNarrowThreadActive(!state.narrowThreadActive);
+      } else {
+        useIdeMode.getState().toggleThreadDock();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [integratedIde, settingsVisible, narrowIde]);
+
+  const activeNarrowTab: CodeNarrowTab = narrowThreadActive
+    ? "thread"
+    : narrowTerminalOpen
+      ? "terminal"
+      : narrowExplorerOpen
+        ? "explorer"
+        : "editor";
+
+  const selectNarrowTab = (tab: CodeNarrowTab) => {
+    if (tab === "thread") {
+      useIdeMode.getState().setNarrowThreadActive(true);
+      return;
+    }
+    useIdeMode.getState().setNarrowThreadActive(false);
+    const chrome = useIdeMode.getState().chrome;
+    if (tab === "explorer") chrome?.openExplorer();
+    else if (tab === "terminal") chrome?.openTerminal();
+    else chrome?.openEditor();
+  };
+
   if (nativeCode) {
-    return <main className="standalone"><Button onClick={() => void useIdeMode.getState().setMode("ade")}>Return to Chat</Button></main>;
+    return <NativeIdeFallback status={ideStatus} narrow={layout === "phone" || layout === "small"} />;
   }
+  const dockedThreadId = underneath.name === "thread" ? underneath.id : null;
+  const threadPaneHidden = integratedIde && (narrowIde ? activeNarrowTab !== "thread" : !threadDockOpen);
+  const workspacePaneHidden = integratedIde && narrowIde && activeNarrowTab === "thread";
   return (
     <NeedsYouShared>
     <div
@@ -250,7 +323,7 @@ export function Shell() {
       data-layout={layout}
       data-ide-integrated={integratedIde ? "true" : undefined}
       data-work-rail={showNav && !chatAddress(underneath) ? "true" : undefined}
-      data-page={integratedIde ? "code" : underneath.name}
+      data-page={integratedIde && !settingsVisible ? "code" : underneath.name}
       style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}
     >
       <a className="skip-link" href="#main" onClick={(event) => {
@@ -259,7 +332,7 @@ export function Shell() {
       }}>
         Skip to content
       </a>
-      <TitleBar layout={layout} navShown={settingsVisible ? settingsSidebarShown : showNav} drawerNav={navDrawer} code={integratedIde} settings={settingsVisible} />
+      <TitleBar layout={layout} navShown={settingsVisible ? settingsSidebarShown : showNav} drawerNav={navDrawer} code={integratedIde && !settingsVisible} settings={settingsVisible} />
       {navDrawer && overlaid ? <div className="drawer-scrim" aria-hidden onClick={dismissDrawer} /> : null}
       {navMounted ? (
         navDrawer ? (
@@ -286,9 +359,10 @@ export function Shell() {
           <DevicesFloat threadId={threadId} />
         </>
       ) : null}
-      <VoiceRuntime threadId={threadId ?? undefined} />
-      <LivePillCoordinator threadId={threadId ?? undefined} />
-      {!isDesktopTauri &&
+      <VoiceRuntime threadId={activeThreadId ?? undefined} />
+      <LivePillCoordinator threadId={activeThreadId ?? undefined} />
+      {!integratedIde &&
+      !isDesktopTauri &&
       !handedOffToPill &&
       !["new", "home", "thread", "project", "welcome"].includes(route.name) ? (
         <FloatingVoicePill />
@@ -324,14 +398,76 @@ export function Shell() {
         {/* The page behind settings stays mounted, so a terminal, preview or scroll position survives. `hidden` takes it out of the
             accessibility tree and the tab order while Settings is open, so the open page owns the only h1. */}
         <div className="main-view" hidden={route.name === "settings"}>
-          {integratedIde ? (
-            <ScreenBoundary screenKey="code" onScreen={setScreenOnPage}>
-              <Suspense fallback={<Loading label="Opening Code" />}>
-                <IdeWorkspace />
-                <ScreenPainted screenKey="code" onScreen={setScreenOnPage} />
-              </Suspense>
-            </ScreenBoundary>
-          ) : <RouteView route={underneath} needsProject={needsProject} onScreen={setScreenOnPage} />}
+          <div
+            className="ide-stage"
+            data-ide-active={integratedIde ? "true" : undefined}
+            data-dock={integratedIde ? (threadDockOpen ? "docked" : "hidden") : undefined}
+            data-narrow={integratedIde && narrowIde ? "true" : undefined}
+          >
+            <div className="ide-stage-panes">
+              {integratedIde ? (
+                <div
+                  className="ide-workspace-pane"
+                  hidden={workspacePaneHidden}
+                  inert={workspacePaneHidden || undefined}
+                >
+                  <ScreenBoundary screenKey="code" onScreen={setScreenOnPage}>
+                    <Suspense fallback={<Loading label="Opening Code" />}>
+                      <IdeWorkspace hosted />
+                      <ScreenPainted screenKey="code" onScreen={setScreenOnPage} />
+                    </Suspense>
+                  </ScreenBoundary>
+                </div>
+              ) : null}
+              {integratedIde && threadDockOpen && !narrowIde ? (
+                <div
+                  className="ide-dock-splitter"
+                  onDoubleClick={() => {
+                    setThreadDockWidth(THREAD_DOCK_DEFAULT_WIDTH);
+                    writeStoredThreadDockWidth(THREAD_DOCK_DEFAULT_WIDTH);
+                  }}
+                >
+                  <PaneSplitter
+                    orientation="vertical"
+                    label="Resize docked thread"
+                    onDelta={(delta) => setThreadDockWidth((prev) => clampThreadDockWidth(prev - delta))}
+                    onResizeEnd={() => writeStoredThreadDockWidth(threadDockWidthRef.current)}
+                  />
+                </div>
+              ) : null}
+              <div
+                className="ide-thread-pane"
+                style={integratedIde && threadDockOpen && !narrowIde ? { width: `${threadDockWidth}px` } : undefined}
+                hidden={threadPaneHidden}
+                inert={threadPaneHidden || undefined}
+                data-drop-active={integratedIde && dropHint.active ? "true" : undefined}
+                onDragOver={integratedIde ? chatDrop : undefined}
+                onDrop={integratedIde ? chatDrop : undefined}
+              >
+                {integratedIde ? (
+                  <DockedThreadBar
+                    threadId={dockedThreadId}
+                    narrow={narrowIde}
+                    onClose={() => useIdeMode.getState().setThreadDock("hidden")}
+                  />
+                ) : null}
+                <div className="ide-thread-body">
+                  <RouteView
+                    route={underneath}
+                    needsProject={needsProject}
+                    onScreen={integratedIde ? ignoreRouteScreen : setScreenOnPage}
+                  />
+                </div>
+              </div>
+            </div>
+            {integratedIde && narrowIde ? (
+              <NarrowIdeTabs
+                activeTab={activeNarrowTab}
+                terminalDisabled={codeBrowserReadOnly}
+                onSelect={selectNarrowTab}
+              />
+            ) : null}
+          </div>
         </div>
       </main>
     </div>
