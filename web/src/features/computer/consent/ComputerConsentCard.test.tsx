@@ -257,7 +257,7 @@ describe("ComputerConsentCard", () => {
     expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
   });
 
-  it("surfaces already_decided conflicts and stores existing receipt", async () => {
+  it("surfaces already_decided conflicts, rolls back the newly saved grant, and stores existing receipt", async () => {
     const user = userEvent.setup();
     vi.spyOn(api, "upsertComputerGrant").mockResolvedValue({
       app_id: "figma",
@@ -266,6 +266,7 @@ describe("ComputerConsentCard", () => {
       decision: "allow_once",
       updated_at: "2026-12-16T10:21:00Z",
     });
+    const del = vi.spyOn(api, "deleteComputerGrant").mockResolvedValue({ deleted: true });
     vi.spyOn(api, "decideApproval").mockRejectedValue(
       new ApiFailure("already_decided", "Already allowed.", 409, {
         ...baseApproval,
@@ -278,6 +279,7 @@ describe("ComputerConsentCard", () => {
     await user.click(screen.getByRole("button", { name: "Allow once" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Already decided.");
+    expect(del).toHaveBeenCalledExactlyOnceWith("figma");
     expect(useWorkspace.getState().receipts["ap-computer-1"]?.state).toBe("allowed");
   });
 
@@ -320,7 +322,7 @@ describe("ComputerConsentCard", () => {
     expect(decide).toHaveBeenCalledTimes(1);
   });
 
-  it("surfaces a clear retry message when upsertComputerGrant succeeds but decideApproval fails", async () => {
+  it("rolls back the newly created grant when upsertComputerGrant succeeds but decideApproval fails", async () => {
     const user = userEvent.setup();
     vi.spyOn(api, "upsertComputerGrant").mockResolvedValue({
       app_id: "figma",
@@ -329,18 +331,62 @@ describe("ComputerConsentCard", () => {
       decision: "always_allow",
       updated_at: "2026-12-16T10:21:00Z",
     });
+    const del = vi.spyOn(api, "deleteComputerGrant").mockResolvedValue({ deleted: true });
     vi.spyOn(api, "decideApproval").mockRejectedValue(
       new ApiFailure("server_error", "Temporary timeout.", 503),
     );
 
-    render(<ComputerConsentCard approval={baseApproval} />);
+    const { unmount } = render(<ComputerConsentCard approval={baseApproval} />);
     await user.click(screen.getByRole("button", { name: "Always allow for Figma" }));
 
+    expect(del).toHaveBeenCalledExactlyOnceWith("figma");
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      /Saved app permission, but could not submit approval: Temporary timeout\. Try again\./,
+      /Could not submit approval \(reverted app permission\): Temporary timeout\. Try again\./,
     );
     expect(useWorkspace.getState().receipts["ap-computer-1"]).toBeUndefined();
     expect(screen.getByRole("button", { name: "Always allow for Figma" })).toBeEnabled();
+    unmount();
+
+    // If rollback itself fails, still degrades gracefully with explicit warning.
+    del.mockRejectedValueOnce(new ApiFailure("server_error", "Offline.", 503));
+    render(<ComputerConsentCard approval={{ ...baseApproval, id: "ap-computer-rollback-fail" }} />);
+    await user.click(screen.getByRole("button", { name: "Always allow for Figma" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Saved app permission, but could not submit approval: Temporary timeout\. Try again\./,
+    );
+  });
+
+  it("surfaces Risky warning badge and risk_reason when present, and hides them for safe actions", () => {
+    const { rerender } = render(
+      <ComputerConsentCard
+        approval={{
+          ...baseApproval,
+          detail: {
+            ...((baseApproval.detail as Record<string, unknown>) ?? {}),
+            risk_tier: "risky",
+            risk_reason: "Ungrounded raw coordinate click",
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText("Risky")).toBeVisible();
+    expect(screen.getByRole("note")).toHaveTextContent("Ungrounded raw coordinate click");
+
+    rerender(
+      <ComputerConsentCard
+        approval={{
+          ...baseApproval,
+          detail: {
+            ...((baseApproval.detail as Record<string, unknown>) ?? {}),
+            risk_tier: "safe",
+          },
+        }}
+      />,
+    );
+
+    expect(screen.queryByText("Risky")).toBeNull();
+    expect(screen.queryByRole("note")).toBeNull();
   });
 
   it("passes AbortSignal to listComputerGrants and falls back to target_app in detail", () => {

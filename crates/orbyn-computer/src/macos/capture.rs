@@ -11,6 +11,7 @@ use super::cf::{CGRect as CfCGRect, screen_recording_granted};
 use crate::screenshot::{
     DEFAULT_JPEG_QUALITY, MAX_CAPTURE_WIDTH, downscale_dimensions, encode_rgba_jpeg,
 };
+use crate::stream::{is_excluded_overlay_window, is_excluded_stream_app};
 use crate::types::{ComputerError, NativeDisplay, Rect, WindowScreenshot};
 
 type CGDirectDisplayID = u32;
@@ -70,23 +71,7 @@ pub fn list_displays() -> Result<Vec<NativeDisplay>, ComputerError> {
             cg_rect.size.width,
             cg_rect.size.height,
         );
-        // SAFETY: `CGDisplayCopyDisplayMode` returns an owned mode or null.
-        let mode = unsafe { CGDisplayCopyDisplayMode(id) };
-        let scale_factor = if !mode.is_null() {
-            // SAFETY: `mode` is non-null and released immediately after reading dimensions.
-            let pixel_w = unsafe { CGDisplayModeGetPixelWidth(mode) };
-            let point_w = unsafe { CGDisplayModeGetWidth(mode) };
-            unsafe { CGDisplayModeRelease(mode) };
-            if point_w > 0 && pixel_w > 0 {
-                pixel_w as f64 / point_w as f64
-            } else if cg_rect.size.width > 0.0 && pixel_w > 0 {
-                pixel_w as f64 / cg_rect.size.width
-            } else {
-                1.0
-            }
-        } else {
-            1.0
-        };
+        let scale_factor = display_backing_scale(id, cg_rect.size.width);
 
         displays.push(NativeDisplay {
             id,
@@ -97,6 +82,62 @@ pub fn list_displays() -> Result<Vec<NativeDisplay>, ComputerError> {
     }
 
     Ok(displays)
+}
+
+fn display_backing_scale(display_id: CGDirectDisplayID, logical_width: f64) -> f64 {
+    // SAFETY: `CGDisplayCopyDisplayMode` returns an owned mode or null.
+    let mode = unsafe { CGDisplayCopyDisplayMode(display_id) };
+    if !mode.is_null() {
+        // SAFETY: `mode` is non-null and released immediately after reading dimensions.
+        let (pixel_w, point_w) = unsafe {
+            (
+                CGDisplayModeGetPixelWidth(mode),
+                CGDisplayModeGetWidth(mode),
+            )
+        };
+        unsafe { CGDisplayModeRelease(mode) };
+        if point_w > 0 && pixel_w > 0 {
+            return pixel_w as f64 / point_w as f64;
+        }
+        if logical_width > 0.0 && pixel_w > 0 {
+            return pixel_w as f64 / logical_width;
+        }
+    }
+    1.0
+}
+
+fn resolve_backing_scale(info_scale: Option<f32>, filter_scale: f32, fallback: Option<f64>) -> f64 {
+    if let Some(s) = info_scale.filter(|s| s.is_finite() && *s > 0.0) {
+        return f64::from(s);
+    }
+    if filter_scale.is_finite() && filter_scale > 0.0 {
+        return f64::from(filter_scale);
+    }
+    fallback
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .unwrap_or(1.0)
+}
+
+fn window_owner(w: &SCWindow) -> (Option<String>, Option<String>) {
+    w.owning_application().map_or((None, None), |app| {
+        let (b, n) = (app.bundle_identifier(), app.application_name());
+        (
+            (!b.trim().is_empty()).then_some(b),
+            (!n.trim().is_empty()).then_some(n),
+        )
+    })
+}
+
+fn should_exclude_from_display(
+    title: Option<&str>,
+    bundle: Option<&str>,
+    name: Option<&str>,
+) -> bool {
+    is_excluded_overlay_window(title) || is_excluded_stream_app(bundle, name)
+}
+
+fn is_protected_window_app(bundle: Option<&str>, name: Option<&str>) -> bool {
+    orbyn_contracts::is_protected_app(bundle.unwrap_or(""), name.unwrap_or(""), &[])
 }
 
 /// Captures a full display (or the main display when `display_id` is `None`) into a compact,
@@ -134,16 +175,29 @@ pub fn capture_display_png(display_id: Option<u32>) -> Result<WindowScreenshot, 
     };
 
     let frame = target.frame();
+    let all_windows = content.windows();
+    let excluded: Vec<&SCWindow> = all_windows
+        .iter()
+        .filter(|w| {
+            let (b, n) = window_owner(w);
+            should_exclude_from_display(w.title().as_deref(), b.as_deref(), n.as_deref())
+        })
+        .collect();
     let filter = SCContentFilter::create()
         .with_display(&target)
+        .with_excluding_windows(&excluded)
         .build()
         .map_err(|err| {
             ComputerError::PlatformError(format!("SCContentFilter::with_display: {err:?}"))
         })?;
 
-    let (pixel_w, pixel_h) = SCShareableContentInfo::for_filter(&filter)
-        .map(|info| info.pixel_size())
-        .unwrap_or((0, 0));
+    let info = SCShareableContentInfo::for_filter(&filter);
+    let (pixel_w, pixel_h) = info.as_ref().map(|i| i.pixel_size()).unwrap_or((0, 0));
+    let scale_factor = resolve_backing_scale(
+        info.as_ref().map(|i| i.point_pixel_scale()),
+        filter.point_pixel_scale(),
+        Some(display_backing_scale(target.display_id(), frame.size.width)),
+    );
 
     let (raw_w, raw_h) = if pixel_w > 0 && pixel_h > 0 {
         (pixel_w, pixel_h)
@@ -169,11 +223,6 @@ pub fn capture_display_png(display_id: Option<u32>) -> Result<WindowScreenshot, 
         .map_err(|_| ComputerError::ImageError("captured image width overflow".to_string()))?;
     let height = u32::try_from(cg_image.height())
         .map_err(|_| ComputerError::ImageError("captured image height overflow".to_string()))?;
-    let scale_factor = if frame.size.width > 0.0 {
-        f64::from(width) / frame.size.width
-    } else {
-        1.0
-    };
 
     let image_bytes = cg_image_to_jpeg(&cg_image, width, height)?;
     Ok(WindowScreenshot {
@@ -202,6 +251,14 @@ pub fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, ComputerEr
         .find(|w| u64::from(w.window_id()) == window_id)
         .ok_or(ComputerError::WindowNotFound(window_id))?;
 
+    let (bundle, name) = window_owner(&target);
+    if is_protected_window_app(bundle.as_deref(), name.as_deref()) {
+        return Err(ComputerError::PermissionDenied {
+            permission: "protected_app".to_string(),
+            detail: format!("Refusing to capture protected application window ({window_id})"),
+        });
+    }
+
     let frame = target.frame();
     if frame.size.width < 1.0 || frame.size.height < 1.0 {
         return Err(ComputerError::WindowNotFound(window_id));
@@ -214,9 +271,13 @@ pub fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, ComputerEr
             ComputerError::PlatformError(format!("SCContentFilter::with_window: {err:?}"))
         })?;
 
-    let (pixel_w, pixel_h) = SCShareableContentInfo::for_filter(&filter)
-        .map(|info| info.pixel_size())
-        .unwrap_or((0, 0));
+    let info = SCShareableContentInfo::for_filter(&filter);
+    let (pixel_w, pixel_h) = info.as_ref().map(|i| i.pixel_size()).unwrap_or((0, 0));
+    let scale_factor = resolve_backing_scale(
+        info.as_ref().map(|i| i.point_pixel_scale()),
+        filter.point_pixel_scale(),
+        None,
+    );
 
     let (raw_w, raw_h) = if pixel_w > 0 && pixel_h > 0 {
         (pixel_w, pixel_h)
@@ -240,11 +301,6 @@ pub fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, ComputerEr
         .map_err(|_| ComputerError::ImageError("captured image width overflow".to_string()))?;
     let height = u32::try_from(cg_image.height())
         .map_err(|_| ComputerError::ImageError("captured image height overflow".to_string()))?;
-    let scale_factor = if frame.size.width > 0.0 {
-        f64::from(width) / frame.size.width
-    } else {
-        1.0
-    };
 
     let image_bytes = cg_image_to_jpeg(&cg_image, width, height)?;
     Ok(WindowScreenshot {
@@ -260,4 +316,56 @@ fn cg_image_to_jpeg(image: &CGImage, width: u32, height: u32) -> Result<Vec<u8>,
         .rgba_data()
         .map_err(|err| ComputerError::ImageError(format!("rgba_data failed: {err:?}")))?;
     encode_rgba_jpeg(&rgba, width, height, DEFAULT_JPEG_QUALITY)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screenshot::detect_mime_type;
+
+    #[test]
+    fn excludes_protected_apps_overlays_and_preserves_true_scale_and_mime() {
+        assert!(should_exclude_from_display(
+            Some("Orbyn Computer Overlay"),
+            None,
+            None
+        ));
+        assert!(should_exclude_from_display(
+            None,
+            Some("com.1password.1password"),
+            Some("1Password")
+        ));
+        assert!(should_exclude_from_display(
+            None,
+            Some("com.ledger.live"),
+            Some("Ledger Live")
+        ));
+        assert!(!should_exclude_from_display(
+            Some("Docs"),
+            Some("com.apple.Safari"),
+            Some("Safari")
+        ));
+
+        assert!(is_protected_window_app(
+            Some("com.apple.keychainaccess"),
+            Some("Keychain Access")
+        ));
+        assert!(is_protected_window_app(
+            Some("com.chase.banking"),
+            Some("Chase")
+        ));
+        assert!(!is_protected_window_app(
+            Some("com.apple.Safari"),
+            Some("Safari")
+        ));
+
+        assert_eq!(resolve_backing_scale(Some(2.0), 1.0, Some(1.0)), 2.0);
+        assert_eq!(resolve_backing_scale(None, 2.0, Some(1.0)), 2.0);
+        assert_eq!(resolve_backing_scale(Some(0.0), f32::NAN, Some(2.0)), 2.0);
+        assert_eq!(resolve_backing_scale(None, 0.0, Some(-1.0)), 1.0);
+
+        let jpeg = encode_rgba_jpeg(&[128u8; 4 * 4 * 4], 4, 4, DEFAULT_JPEG_QUALITY).unwrap();
+        assert_eq!(detect_mime_type(&jpeg), "image/jpeg");
+        assert_eq!(detect_mime_type(&[0x89, 0x50, 0x4E, 0x47]), "image/png");
+    }
 }

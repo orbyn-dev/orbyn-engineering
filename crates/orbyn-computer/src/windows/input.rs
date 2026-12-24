@@ -26,6 +26,7 @@ use crate::types::{
     ComputerError, KeyAction, KeyModifier, NativeWindow, PasteOptions, PasteResult, PointerAction,
     PointerButton,
 };
+pub use orbyn_contracts::ORBYN_SYNTHETIC_EVENT_TAG;
 
 use super::apps::hwnd_from_u64;
 use super::uia;
@@ -35,6 +36,7 @@ const FOREGROUND_WAIT_TIMEOUT_MS: u64 = 1_000;
 const FOREGROUND_POLL_INTERVAL_MS: u64 = 10;
 
 const ABS_VIRTUAL: MOUSE_EVENT_FLAGS = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+const SYNTHETIC_EXTRA_INFO: usize = ORBYN_SYNTHETIC_EVENT_TAG as usize;
 
 pub(crate) fn perform_pointer(
     window: &NativeWindow,
@@ -364,7 +366,7 @@ fn mouse_input(dx: i32, dy: i32, mouse_data: u32, flags: MOUSE_EVENT_FLAGS) -> I
                 mouseData: mouse_data,
                 dwFlags: flags,
                 time: 0,
-                dwExtraInfo: 0,
+                dwExtraInfo: SYNTHETIC_EXTRA_INFO,
             },
         },
     }
@@ -379,7 +381,7 @@ fn vk_input(vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
                 wScan: 0,
                 dwFlags: flags,
                 time: 0,
-                dwExtraInfo: 0,
+                dwExtraInfo: SYNTHETIC_EXTRA_INFO,
             },
         },
     }
@@ -394,7 +396,7 @@ fn unicode_input(code_unit: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
                 wScan: code_unit,
                 dwFlags: flags,
                 time: 0,
-                dwExtraInfo: 0,
+                dwExtraInfo: SYNTHETIC_EXTRA_INFO,
             },
         },
     }
@@ -551,5 +553,19 @@ mod tests {
             finish_paste(true, restore_after_paste(|| Ok(false)), 250),
             PasteResult::Consumed { restored: false }
         );
+    }
+
+    #[test]
+    fn synthetic_inputs_carry_orbyn_synthetic_event_tag() {
+        let expected = ORBYN_SYNTHETIC_EVENT_TAG as usize;
+        let mouse = abs_mouse(100, 200, MOUSEEVENTF_MOVE);
+        let key = vk_input(VK_A, 0);
+        let uni = unicode_input('x' as u16, KEYEVENTF_UNICODE);
+        // SAFETY: each INPUT was constructed with its matching union variant above.
+        unsafe {
+            assert_eq!(mouse.Anonymous.mi.dwExtraInfo, expected);
+            assert_eq!(key.Anonymous.ki.dwExtraInfo, expected);
+            assert_eq!(uni.Anonymous.ki.dwExtraInfo, expected);
+        }
     }
 }

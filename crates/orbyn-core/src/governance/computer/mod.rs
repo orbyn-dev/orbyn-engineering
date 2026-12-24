@@ -1,6 +1,6 @@
 //! The computer gateway. The order is fixed and is the point of this module:
-//! resolve the target, evaluate policy, write audit, then act. A denied action
-//! never reaches a backend.
+//! gate capability/mode first, resolve the target, evaluate policy, write audit, then act.
+//! A disabled or denied action never wakes a helper or reaches a backend.
 
 mod backend;
 mod browser_stderr;
@@ -379,7 +379,20 @@ impl ComputerGateway {
                 .ok_or_else(|| CoreError::Internal("Computer action cancelled.".into()))
         };
         check_cancel()?;
+        // Gate capability/mode BEFORE resolve/resolve_target so Computer Use never wakes or
+        // launches the helper app when Computer Use is Off or a mutating action is blocked.
+        let kind_hint = match action.action.split('.').next() {
+            Some("desktop" | "overlay") => Some(ActionKind::Computer),
+            Some("browser") => Some(ActionKind::Browser),
+            _ => None,
+        };
+        if let Some(kind) = kind_hint {
+            policy::check_action_gate_enabled(&self.store, kind, &action.action)?;
+        }
         let mut resolved = self.backend.resolve(&action).await?;
+        if kind_hint != Some(resolved.kind) {
+            policy::check_action_gate_enabled(&self.store, resolved.kind, &action.action)?;
+        }
         let resolved_target = self.backend.resolve_target(&action).await?;
         desktop::pin_resolved_window_id(&mut resolved, resolved_target.as_ref());
         let initial = policy::check_computer_gate_phase(

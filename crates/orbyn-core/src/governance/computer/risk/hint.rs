@@ -212,6 +212,33 @@ fn protected_window_marker(rt: &ResolvedTarget) -> Option<String> {
     None
 }
 
+/// Returns `true` when `args` specifies raw pointer coordinates (`x`/`y` or drag endpoints).
+pub(super) fn has_raw_pointer_coords(args: &Value) -> bool {
+    ["x", "y", "from_x", "from_y", "to_x", "to_y"]
+        .iter()
+        .any(|key| args.get(*key).is_some_and(|v| !v.is_null()))
+}
+
+/// Upgrades an otherwise-Safe ungrounded raw-coordinate pointer click/drag to `Risky`.
+pub(super) fn require_grounded_pointer(
+    tier: super::ActionRiskTier,
+    args: &Value,
+    target_label_hint: Option<&str>,
+) -> super::ActionRiskTier {
+    if tier.is_risky() {
+        return tier;
+    }
+    let grounded = target_label_hint
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    if !grounded && (has_raw_pointer_coords(args) || opt_str(args, "target").is_none()) {
+        return super::ActionRiskTier::Risky {
+            reason: "Ungrounded raw coordinate click".into(),
+        };
+    }
+    tier
+}
+
 /// Resolves the target accessibility element's title/label prior to risk classification,
 /// matching `native.rs` / `native_parse.rs` dispatch rules identically.
 pub(in super::super) async fn resolve_element_label_hint(
@@ -240,9 +267,9 @@ pub(in super::super) async fn resolve_element_label_hint(
     let lookup = match command {
         "pointer" => {
             let kind = action_kind_arg(&action.args);
-            let has_x = action.args.get("x").is_some_and(|v| !v.is_null());
-            let has_y = action.args.get("y").is_some_and(|v| !v.is_null());
-            if matches!(kind.as_deref(), Some("scroll" | "drag")) || (has_x && has_y) {
+            if matches!(kind.as_deref(), Some("scroll" | "move" | "hover" | "drag"))
+                || has_raw_pointer_coords(&action.args)
+            {
                 return None;
             }
             Lookup::Semantic(opt_str(&action.args, "target")?)

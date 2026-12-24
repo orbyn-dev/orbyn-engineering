@@ -1,4 +1,4 @@
-import { CircleCheck, CircleSlash, Clock, Monitor } from "lucide-react";
+import { AlertTriangle, CircleCheck, CircleSlash, Clock, Monitor } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../../../api/client";
 import { canSendPersonKey } from "../../../api/personKey";
@@ -26,6 +26,8 @@ interface ParsedConsentDetail {
   iconDataUrl: string | null;
   action: string | null;
   target: string | null;
+  riskTier: string | null;
+  riskReason: string | null;
 }
 
 const OUTCOMES = {
@@ -59,6 +61,8 @@ function parseConsentDetail(detail: JsonValue): ParsedConsentDetail {
       iconDataUrl: null,
       action: null,
       target: null,
+      riskTier: null,
+      riskReason: null,
     };
   }
   const nestedArgs = isRecord(detail.args) ? detail.args : null;
@@ -80,6 +84,8 @@ function parseConsentDetail(detail: JsonValue): ParsedConsentDetail {
     iconDataUrl: readString(detail.icon_data_url) ?? readString(targetAppObj?.icon_data_url),
     action: readString(detail.action),
     target: readString(detail.target) ?? readString(nestedArgs?.target) ?? targetAppStr,
+    riskTier: readString(detail.risk_tier)?.toLowerCase() ?? null,
+    riskReason: readString(detail.risk_reason),
   };
 }
 
@@ -136,6 +142,9 @@ export function ComputerConsentCard({
     safeImageDataUrl(parsed.iconDataUrl) ?? safeImageDataUrl(fallbackGrant?.icon_data_url);
   const previewText =
     [parsed.action, parsed.target].filter(Boolean).join(" · ") || resolved.summary;
+  const isRisky = parsed.riskTier === "risky" || parsed.riskTier === "forbidden";
+  const riskNote =
+    parsed.riskReason ?? (isRisky ? "High-impact action — confirm before continuing." : null);
 
   const decided = resolved.state === "pending" ? null : OUTCOMES[resolved.state];
   const personAllowed = canSendPersonKey();
@@ -177,6 +186,15 @@ export function ComputerConsentCard({
       const decidedApproval = await api.decideApproval(resolved.id, allow, remember);
       putReceipt(decidedApproval);
     } catch (failure) {
+      let rolledBack = false;
+      if (grantSaved && appId) {
+        try {
+          await api.deleteComputerGrant(appId);
+          rolledBack = true;
+        } catch {
+          rolledBack = false;
+        }
+      }
       const known = toFailure(failure);
       if (known.code === "already_decided") {
         const existing = approvalFromContent(
@@ -188,6 +206,10 @@ export function ComputerConsentCard({
         if (existing) putReceipt(existing);
         setError("Already decided.");
         void refreshApprovals();
+      } else if (grantSaved && rolledBack) {
+        setError(
+          `Could not submit approval (reverted app permission): ${known.message} Try again.`,
+        );
       } else if (grantSaved) {
         setError(`Saved app permission, but could not submit approval: ${known.message} Try again.`);
       } else {
@@ -228,6 +250,12 @@ export function ComputerConsentCard({
               <span className="status-dot tone-warn" aria-hidden />
               Needs you · Computer Use
             </p>
+            {isRisky ? (
+              <span className="cc-risk-badge">
+                <AlertTriangle size={12} aria-hidden />
+                Risky
+              </span>
+            ) : null}
           </div>
 
           <div className="cc-app-row">
@@ -246,6 +274,13 @@ export function ComputerConsentCard({
           <div className="cc-action-strip">
             <code>{previewText}</code>
           </div>
+
+          {riskNote ? (
+            <p className="cc-risk-note" role="note">
+              <AlertTriangle size={13} aria-hidden />
+              <span>{riskNote}</span>
+            </p>
+          ) : null}
 
           <div className="cc-actions">
             <button
