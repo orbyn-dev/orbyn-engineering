@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::routing_mock::{
     LoopbackProviderServer, MockReply, RecordedReq, is_probe_req, openai_chunk, openai_done,
-    openai_text_step,
+    openai_text_step, probe_reply,
 };
 use crate::support::{Options, Service, TempDir, run_git, text_of};
 
@@ -473,7 +473,7 @@ async fn disabled_coding_mode_hides_and_rejects_mutations_and_rollback_restores_
 async fn default_startup_enables_harness_coding_and_crew_and_opt_out_disables_cleanly() {
     let server = LoopbackProviderServer::start(|_idx, req| {
         if is_probe_req(req) {
-            return MockReply::Json(200, json!({ "id": "probe-ok", "data": [] }));
+            return probe_reply(req);
         }
         text_reply("def0", "default-on-ready")
     })

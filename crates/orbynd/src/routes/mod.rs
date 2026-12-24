@@ -401,7 +401,7 @@ pub fn router(state: AppState) -> Router {
         .merge(provider_behavior::routes(state.clone()))
         .merge(provider_connections::routes(state.clone()))
         .merge(provider_executable::routes(state.clone()))
-        .merge(harness::routes())
+        .merge(harness::routes(state.clone()))
         .merge(cursor_auth::routes(state.clone()))
         .merge(projects::routes())
         .merge(threads::routes())

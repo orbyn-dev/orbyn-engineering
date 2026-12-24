@@ -8,18 +8,20 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use orbyn_contracts::ModelInfo;
 use orbyn_harness::{
-    AdmittedProviderPlan, CacheInputAccounting, DeepSeekChatOptions, DeepSeekMessagesOptions,
-    ModelChunk, ModelTransport, NormalizedUsage, ProviderProfile, ProviderProtocol,
-    ResponsesToolDef, ToolDefinition, TurnInput, UsageDelta, VerificationState,
+    AdmittedProviderPlan, AnthropicRequestOptions, CacheInputAccounting, ChatRequestOptions,
+    DeepSeekChatOptions, DeepSeekMessagesOptions, ModelChunk, ModelTransport, NormalizedUsage,
+    ProviderProfile, ProviderProtocol, ResponsesToolDef, ToolDefinition, TurnInput, UsageDelta,
+    VerificationState,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::OrbynHarnessConfig;
+use super::catalog::{anthropic_thinking_budget_for_effort, normalize_effort};
 use super::coding::CodingModePolicy;
+use crate::agents::driver::RunSpec;
 use crate::agents::driver::harness::connections::{
     EffectiveScope, HarnessConnectionError, HarnessConnectionsManager, ManagedProviderProfile,
 };
@@ -27,7 +29,6 @@ use crate::agents::driver::harness::credentials::HarnessCredentialResolver;
 use crate::agents::driver::harness::responses_transport::OpenAiResponsesTransport;
 use crate::agents::driver::harness::transport::{AnthropicMessagesTransport, OpenAiChatTransport};
 use crate::agents::driver::harness::verify_cmd::ApprovedVerificationProfile;
-use crate::agents::driver::{ModelCatalog, RunSpec};
 use crate::error::{CoreError, Result};
 use crate::store::Store;
 
@@ -97,15 +98,31 @@ impl RoutedTransport {
         tools: Vec<ToolDefinition>,
         raw_url: &str,
     ) -> Result<Self> {
+        Self::from_plan_with_effort(plan, credentials, tools, raw_url, None)
+    }
+
+    pub(super) fn from_plan_with_effort(
+        plan: &AdmittedProviderPlan,
+        credentials: Arc<dyn HarnessCredentialResolver>,
+        tools: Vec<ToolDefinition>,
+        raw_url: &str,
+        effort: Option<&str>,
+    ) -> Result<Self> {
         let map_err = |msg: String| {
             CoreError::Invalid(scrub_endpoint_text(&msg, &plan.normalized_route, raw_url))
         };
+        let normalized_effort = normalize_effort(effort);
         let inner = match plan.protocol {
             ProviderProtocol::OpenAiChatCompletions => {
                 let mut t = OpenAiChatTransport::new(plan.clone(), credentials, tools)
                     .map_err(|e| map_err(e.to_string()))?;
                 if is_deepseek_chat_route(plan) {
                     t = t.with_deepseek_options(DeepSeekChatOptions::default());
+                } else if let Some(effort_val) = normalized_effort {
+                    t = t.with_request_options(ChatRequestOptions {
+                        reasoning_effort: Some(effort_val),
+                        ..Default::default()
+                    });
                 }
                 TransportKind::OpenAiChat(t)
             }
@@ -120,7 +137,8 @@ impl RoutedTransport {
                     .collect();
                 let t = OpenAiResponsesTransport::new(plan.clone(), credentials)
                     .map_err(|e| map_err(e.to_string()))?
-                    .with_tools(resp_tools);
+                    .with_tools(resp_tools)
+                    .with_reasoning_effort(normalized_effort);
                 TransportKind::OpenAiResponses(t)
             }
             ProviderProtocol::AnthropicMessages => {
@@ -128,6 +146,14 @@ impl RoutedTransport {
                     .map_err(|e| map_err(e.to_string()))?;
                 if is_deepseek_messages_route(plan) {
                     t = t.with_deepseek_options(DeepSeekMessagesOptions::default());
+                } else if let Some(budget) = normalized_effort
+                    .as_deref()
+                    .and_then(anthropic_thinking_budget_for_effort)
+                {
+                    t = t.with_request_options(AnthropicRequestOptions {
+                        thinking_budget_tokens: Some(budget),
+                        ..Default::default()
+                    });
                 }
                 TransportKind::AnthropicMessages(t)
             }
@@ -246,6 +272,7 @@ pub(crate) fn resolve_admitted_route(
             coding_policy,
             verification_profiles,
             crew_delegation_enabled,
+            spec.effort.as_deref(),
         );
     }
 
@@ -260,6 +287,7 @@ pub(crate) fn resolve_admitted_route(
             coding_policy,
             verification_profiles,
             crew_delegation_enabled,
+            spec.effort.as_deref(),
         );
     }
 
@@ -279,6 +307,7 @@ fn admit_profile(
     coding_policy: &CodingModePolicy,
     verification_profiles: &[ApprovedVerificationProfile],
     crew_delegation_enabled: bool,
+    effort: Option<&str>,
 ) -> Result<AdmittedRoute> {
     let tools_permitted = profile.capabilities.tools_verified(profile.verification);
     let mut tools = coding_policy.advertised_tools(tools_permitted, verification_profiles);
@@ -294,11 +323,12 @@ fn admit_profile(
             ))
         },
     )?;
-    let transport = Arc::new(RoutedTransport::from_plan(
+    let transport = Arc::new(RoutedTransport::from_plan_with_effort(
         &plan,
         credentials,
         tools,
         raw_url,
+        effort,
     )?);
     Ok(AdmittedRoute {
         plan,
@@ -420,50 +450,8 @@ fn managed_to_provider_profile(m: &ManagedProviderProfile) -> ProviderProfile {
         capabilities: m.capabilities.clone(),
         verification: m.verification,
         explicit_local_trust: m.explicit_local_trust,
+        extra_headers: m.extra_headers.clone(),
     }
-}
-
-pub(crate) fn catalog_from_connections(
-    connections: Option<&HarnessConnectionsManager>,
-    local_fallback: Option<&(OrbynHarnessConfig, ProviderProfile)>,
-) -> ModelCatalog {
-    if let Some(mgr) = connections
-        && let Ok(profiles) = mgr.list_profiles()
-        && !profiles.is_empty()
-    {
-        let models = profiles
-            .iter()
-            .enumerate()
-            .map(|(idx, p)| ModelInfo {
-                id: format!("{}:{}", p.profile_id, p.model_id),
-                label: format!("{} ({})", p.name, p.model_id),
-                description: Some(format!("Orbyn Harness profile '{}'", p.profile_id)),
-                is_default: idx == 0,
-                custom: false,
-                options: Vec::new(),
-                input_modalities: vec!["text".into()],
-                context_window: p.capabilities.max_context_tokens,
-                supports_tools: Some(p.tools_permitted),
-                upgrade: None,
-            })
-            .collect();
-        return ModelCatalog::engine(models);
-    }
-    if let Some((cfg, p)) = local_fallback {
-        return ModelCatalog::engine(vec![ModelInfo {
-            id: p.model_id.clone(),
-            label: p.model_id.clone(),
-            description: Some("Orbyn Harness local model".into()),
-            is_default: true,
-            custom: false,
-            options: Vec::new(),
-            input_modalities: vec!["text".into()],
-            context_window: None,
-            supports_tools: Some(cfg.tools_verified),
-            upgrade: None,
-        }]);
-    }
-    ModelCatalog::engine(Vec::new())
 }
 
 pub(crate) fn scrub_endpoint_text(text: &str, normalized_route: &str, raw_url: &str) -> String {

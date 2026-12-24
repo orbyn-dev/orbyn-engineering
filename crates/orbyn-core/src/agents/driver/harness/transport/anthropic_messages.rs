@@ -194,6 +194,7 @@ impl AnthropicMessagesTransport {
                 req = req.bearer_auth(token.expose());
             }
         }
+        req = super::apply_safe_extra_headers(req, &self.plan.extra_headers);
 
         self.set_last_usage(None);
         self.set_signed_continuation(Vec::new());

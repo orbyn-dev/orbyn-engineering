@@ -292,6 +292,7 @@ async fn fault_offline_loss_fails_visibly_with_zero_false_successes() {
         capabilities: CapabilitySnapshot::default(),
         verification: VerificationState::ToolsVerified,
         explicit_local_trust: true,
+        extra_headers: std::collections::BTreeMap::new(),
     };
     let plan = AdmittedProviderPlan::from_profile(&profile, "gpt-4o-2024-11-20", 0)
         .expect("admitted plan");

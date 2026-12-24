@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { ChevronRight, FolderOpen, GitFork } from "lucide-react";
 import { api } from "../../api/client";
 import type { Project } from "../../api/types";
@@ -20,6 +20,7 @@ export function AddRoot({ onAdded, initial, onClose }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [job, setJob] = useState<CloneJob | null>(null);
+  const inputId = useId();
   const clone = initial === "clone";
   const label = clone ? "Clone repository" : "Open folder";
   useEffect(() => {
@@ -61,15 +62,26 @@ export function AddRoot({ onAdded, initial, onClose }: {
     <Button disabled={busy} onClick={onClose}>{job ? "Continue in background" : "Cancel"}</Button>
     <Button tone="primary" form="code-add-root" type="submit" busy={busy} disabled={!value.trim()}>{job ? "Cancel clone" : label}</Button>
   </>}>
-    <form id="code-add-root" onSubmit={e => { e.preventDefault(); void submit(); }}>
-      <label>{clone ? "Repository URL" : "Folder path"}
-        <input className="code-input" data-dialog-focus value={value} disabled={busy || !!job} onChange={e => setValue(e.target.value)} />
-      </label>
-      {!clone && canPickFolder() && <Button small onClick={() => {
-        void pickFolder().then(path => { if (path) setValue(path); }).catch(failure => setError(errorText(failure)));
-      }}>Browse folders</Button>}
-      {job && <p role="status">Cloning repository…</p>}
-      {error && <p role="alert">{error}</p>}
+    <form id="code-add-root" className="code-add-root" onSubmit={e => { e.preventDefault(); void submit(); }}>
+      <div className="code-add-root-field">
+        <label className="code-add-root-label" htmlFor={inputId}>{clone ? "Repository URL" : "Folder path"}</label>
+        <div className="code-add-root-row">
+          <input
+            id={inputId}
+            className="code-input"
+            data-dialog-focus
+            value={value}
+            placeholder={clone ? "https://github.com/org/repo.git" : "/path/to/folder"}
+            disabled={busy || !!job}
+            onChange={e => setValue(e.target.value)}
+          />
+          {!clone && canPickFolder() && <Button small disabled={busy || !!job} onClick={() => {
+            void pickFolder().then(path => { if (path) setValue(path); }).catch(failure => setError(errorText(failure)));
+          }}>Browse folders</Button>}
+        </div>
+      </div>
+      {job && <p className="code-add-root-status" role="status">Cloning repository…</p>}
+      {error && <p className="field-error" role="alert">{error}</p>}
     </form>
   </Dialog>;
 }
@@ -91,7 +103,7 @@ export function RootPicker({ projects, select, onClose }: {
     return (
       <Dialog title="Switch folder" onClose={onClose}>
         <div className="code-roots">
-          <div className="code-actions">
+          <div className="code-root-actions">
             <Button tone="primary" icon={<FolderOpen size={16} />} onClick={() => setAdd("folder")}>Open folder</Button>
             <Button icon={<GitFork size={16} />} onClick={() => setAdd("clone")}>Clone repository</Button>
           </div>

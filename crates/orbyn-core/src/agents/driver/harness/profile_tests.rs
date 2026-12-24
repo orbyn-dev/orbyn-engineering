@@ -41,6 +41,7 @@ fn profile(
         },
         verification: VerificationState::ToolsVerified,
         explicit_local_trust,
+        extra_headers: std::collections::BTreeMap::new(),
     }
 }
 

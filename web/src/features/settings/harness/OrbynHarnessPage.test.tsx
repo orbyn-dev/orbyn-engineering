@@ -1,0 +1,339 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiFailure, NETWORK_ERROR } from "../../../api/client";
+import { useRoute } from "../../../product/state/route";
+import { installMockFetch } from "../../../test-support";
+import { SettingsPage } from "../SettingsPage";
+import { searchSettings } from "../settingsSearch";
+import { MAX_PROFILE_ID_LEN, formatHarnessError, slugifyProfileId, uniqueProfileId } from "./harnessPresets";
+
+function RoutedSettings() {
+  const route = useRoute();
+  return (
+    <SettingsPage
+      section={route.name === "settings" ? route.section : "harness"}
+      row={route.name === "settings" ? route.row : undefined}
+      onClose={() => undefined}
+    />
+  );
+}
+
+beforeEach(() => {
+  installMockFetch();
+  window.location.hash = "#/settings/harness";
+  Element.prototype.scrollIntoView = vi.fn();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("Orbyn Harness Settings category (#/settings/harness)", () => {
+  it("places Orbyn Harness directly above Providers & Models and indexes all harness search terms to real DOM ids", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "#/settings/general";
+    render(<RoutedSettings />);
+
+    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    const navLinks = within(nav).getAllByRole("link").map((link) => link.textContent);
+    const harnessIdx = navLinks.indexOf("Orbyn Harness");
+    const providersIdx = navLinks.indexOf("Providers & Models");
+    expect(harnessIdx).toBeGreaterThan(0);
+    expect(providersIdx).toBe(harnessIdx + 1);
+
+    const searchQueries = [
+      "Orbyn Harness",
+      "API key",
+      "OpenAI",
+      "Anthropic",
+      "DeepSeek API",
+      "Gemini API",
+      "OpenRouter",
+      "Ollama",
+      "Local model",
+      "Custom endpoint",
+      "Coding tools verification",
+    ];
+    for (const query of searchQueries) {
+      const hits = searchSettings(query, false);
+      expect(hits.some((item) => item.section === "harness"), `expected harness match for "${query}"`).toBe(true);
+    }
+
+    const searchBox = screen.getByRole("combobox", { name: "Search settings" });
+    await user.type(searchBox, "Coding tools verification");
+    await user.click(screen.getByRole("option", { name: "Coding tools verification · Orbyn Harness" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Orbyn Harness" })).toBeInTheDocument();
+    await waitFor(() => {
+      const anchor = document.getElementById("harness-coding-tools");
+      expect(anchor).not.toBeNull();
+      expect(anchor).toHaveFocus();
+    });
+    expect(document.getElementById("harness-default-model")).not.toBeNull();
+    expect(document.getElementById("harness-providers")).not.toBeNull();
+  });
+
+  it("shows honest Not configured empty state and 7 quick-connect presets with official ProviderLogo marks", async () => {
+    render(<RoutedSettings />);
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Orbyn Harness" })).toBeInTheDocument();
+    expect(screen.getAllByText("Not configured").length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/Ready · Coding tools enabled/i)).toBeNull();
+
+    const defaultSelect = screen.getByRole("combobox", { name: "Default model for this scope" });
+    expect(defaultSelect).toBeDisabled();
+
+    const presetGroup = screen.getByRole("group", { name: "Quick-connect API provider presets" });
+    const buttons = within(presetGroup).getAllByRole("button");
+    expect(buttons).toHaveLength(7);
+    const brands = buttons.map((btn) => btn.querySelector("svg.provider-logo")?.getAttribute("data-provider"));
+    expect(brands).toEqual(["claude", "codex", "deepseek", "gemini", "openrouter", "ollama", "custom"]);
+  });
+
+  it("completes the full <30s setup, multi-model discovery, tool verification, default model scope, inline edit, revoke, and confirmed delete flow", async () => {
+    const user = userEvent.setup();
+    render(<RoutedSettings />);
+
+    // 1. Click Anthropic preset -> enter write-only API key -> Fetch models -> select multiple models -> Save.
+    const presetGroup = await screen.findByRole("group", { name: "Quick-connect API provider presets" });
+    await user.click(within(presetGroup).getByRole("button", { name: /^Anthropic\b/i }));
+
+    const keyInput = screen.getByLabelText("API key");
+    expect(keyInput).toHaveAttribute("type", "password");
+    expect(keyInput).toHaveAttribute("autocomplete", "off");
+    await user.type(keyInput, "sk-ant-test-secret-value");
+
+    await user.click(screen.getByRole("button", { name: "Fetch models" }));
+    const checklist = await screen.findByRole("group", { name: "Enabled models" });
+    const opusCheckbox = within(checklist).getByRole("checkbox", { name: "claude-opus-4-6" });
+    const haikuCheckbox = within(checklist).getByRole("checkbox", { name: "claude-haiku-4-5-20251001" });
+    await user.click(opusCheckbox);
+    await user.click(haikuCheckbox);
+    expect(opusCheckbox).toBeChecked();
+    expect(haikuCheckbox).toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "Save provider" }));
+
+    // 2. Profile card appears; readiness is honest Text-only until tools are verified; secret is never echoed.
+    const card = await screen.findByRole("article", { name: "API provider Anthropic" });
+    expect(card.querySelector('svg.provider-logo[data-provider="claude"]')).not.toBeNull();
+    expect(within(card).getByText("Key saved")).toBeVisible();
+    expect(within(card).getByText("Not tested")).toBeVisible();
+    expect(within(card).getByText(/3 models · Default:/)).toBeVisible();
+    expect(document.body.textContent).not.toContain("sk-ant-test-secret-value");
+    expect(screen.getByText("Text-only · Verify coding tools")).toBeVisible();
+
+    // 3. Explicit Verify coding tools upgrades readiness to Ready · Coding tools enabled.
+    await user.click(within(card).getByRole("button", { name: "Verify coding tools" }));
+    await waitFor(() => expect(screen.getByText("Ready · Coding tools enabled")).toBeVisible());
+    expect(within(card).getByText("Tools verified")).toBeVisible();
+    expect(within(card).getByText(/3 models listed/)).toBeVisible();
+    expect(card.textContent).not.toContain("model(s)");
+
+    // 4. Select default model for All projects, then override for a specific project and reset back.
+    const defaultSelect = screen.getByRole("combobox", { name: "Default model for this scope" });
+    expect(defaultSelect).toBeEnabled();
+    await user.selectOptions(defaultSelect, "anthropic:claude-opus-4-6");
+    await waitFor(() => expect(defaultSelect).toHaveValue("anthropic:claude-opus-4-6"));
+
+    // Verify dynamic mock catalog for orbyn-harness updated with enabled models.
+    const catalogRes = await fetch("/api/engines/orbyn-harness/models");
+    const catalog = (await catalogRes.json()) as { models: { id: string; supports_tools: boolean }[] };
+    expect(catalog.models.map((m) => m.id)).toContain("anthropic:claude-opus-4-6");
+    expect(catalog.models.every((m) => m.supports_tools === true)).toBe(true);
+
+    // Switch scope to a project via ScopeSentence, override model, then Reset to All projects.
+    await user.click(await screen.findByRole("button", { name: "Project scope: All projects" }));
+    const projectItems = screen.getAllByRole("menuitemradio");
+    const projectChoice = projectItems.find((item) => item.textContent && item.textContent !== "All projects");
+    expect(projectChoice).toBeDefined();
+    await user.click(projectChoice!);
+    await waitFor(() => expect(screen.getByText("Inheriting from All projects.")).toBeVisible());
+
+    await user.selectOptions(defaultSelect, "anthropic:claude-haiku-4-5-20251001");
+    const resetBtn = await screen.findByRole("button", { name: "Reset to All projects" });
+    expect(resetBtn).toBeVisible();
+    await user.click(resetBtn);
+    await waitFor(() => expect(defaultSelect).toHaveValue("anthropic:claude-opus-4-6"));
+
+    // 5. Inline Edit directly inside this card (never jumping to top of list).
+    await user.click(within(card).getByRole("button", { name: "Edit" }));
+    const inlineForm = within(card).getByRole("form", { name: "Edit Anthropic" });
+    expect(within(inlineForm).getByText("Saved in OS Keychain")).toBeVisible();
+
+    // HARNESS-007: Editing model_id does NOT warn about revision bump; changing endpoint URL DOES.
+    const modelInput = within(inlineForm).getByLabelText("Default model ID");
+    await user.clear(modelInput);
+    await user.type(modelInput, "claude-opus-4-6");
+    expect(within(inlineForm).queryByText(/bumps the profile revision/i)).toBeNull();
+
+    const urlInput = within(inlineForm).getByLabelText("Endpoint URL");
+    await user.type(urlInput, "/proxy");
+    expect(within(inlineForm).getByText(/bumps the profile revision/i)).toBeVisible();
+    // Revert URL back so we don't clear the key during this edit check.
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://api.anthropic.com");
+    expect(within(inlineForm).queryByText(/bumps the profile revision/i)).toBeNull();
+
+    // Replace key inline via PUT /api/harness/profiles/{id}/secret.
+    await user.click(within(inlineForm).getByRole("button", { name: "Replace key" }));
+    await user.type(within(inlineForm).getByLabelText("API key"), "sk-ant-rotated-key");
+    await user.click(within(inlineForm).getByRole("button", { name: "Save key" }));
+    expect(await within(inlineForm).findByText("API key saved to OS Keychain.")).toBeVisible();
+
+    // Expand Advanced disclosure and add a custom HTTP header.
+    await user.click(within(inlineForm).getByRole("button", { name: "Advanced" }));
+    await user.click(within(inlineForm).getByRole("button", { name: "Add header" }));
+    await user.type(within(inlineForm).getByRole("textbox", { name: "Header name 1" }), "x-team");
+    await user.type(within(inlineForm).getByRole("textbox", { name: "Header value 1" }), "core");
+    await user.click(within(inlineForm).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(within(card).queryByRole("form", { name: "Edit Anthropic" })).toBeNull());
+
+    // 6. Revoke key -> card shows Revoked & Restricted, top readiness reverts to Not configured.
+    await user.click(within(card).getByRole("button", { name: "Revoke key" }));
+    await waitFor(() => expect(within(card).getByText("Revoked")).toBeVisible());
+    expect(within(card).getByText("Restricted")).toBeVisible();
+    expect(screen.getAllByText("Not configured").length).toBeGreaterThanOrEqual(1);
+
+    // 7. Delete opens ConfirmDialog -> Cancel preserves card -> Confirm removes profile.
+    await user.click(within(card).getByRole("button", { name: "Delete" }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "Delete Anthropic?" });
+    await user.click(within(confirmDialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("article", { name: "API provider Anthropic" })).toBeVisible();
+
+    await user.click(within(card).getByRole("button", { name: "Delete" }));
+    const confirmAgain = await screen.findByRole("dialog", { name: "Delete Anthropic?" });
+    await user.click(within(confirmAgain).getByRole("button", { name: "Delete provider" }));
+    await waitFor(() => expect(screen.queryByRole("article", { name: "API provider Anthropic" })).toBeNull());
+    expect(screen.getByRole("group", { name: "Quick-connect API provider presets" })).toBeVisible();
+  });
+
+  it("supports Ollama / Local loopback preset with no API key and free Test connection", async () => {
+    const user = userEvent.setup();
+    render(<RoutedSettings />);
+
+    const presetGroup = await screen.findByRole("group", { name: "Quick-connect API provider presets" });
+    await user.click(within(presetGroup).getByRole("button", { name: /Ollama \/ Local/i }));
+
+    expect(screen.queryByLabelText("API key")).toBeNull();
+    expect(screen.getByLabelText("Endpoint URL")).toHaveValue("http://127.0.0.1:11434/v1");
+
+    await user.click(screen.getByRole("button", { name: "Fetch models" }));
+    expect(await screen.findByRole("checkbox", { name: "qwen2.5-coder:14b" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Save provider" }));
+    const card = await screen.findByRole("article", { name: "API provider Ollama Local" });
+    expect(within(card).getByText("Local · no key")).toBeVisible();
+    expect(within(card).queryByRole("button", { name: "Revoke key" })).toBeNull();
+
+    // Free Test connection transitions Not tested -> Reachable without falsely enabling coding tools.
+    await user.click(within(card).getByRole("button", { name: "Test connection" }));
+    await waitFor(() => expect(within(card).getByText("Reachable", { exact: true })).toBeVisible());
+    expect(screen.getByText("Text-only · Verify coding tools")).toBeVisible();
+  });
+
+  it("preserves HTTP 503 OS Keychain errors, caps generated profile_id slugs at 64 chars, and binds new key atomically on endpoint change", async () => {
+    // 1. HTTP 503 keychain errors surface actionable message instead of generic offline notice.
+    const keychainErr = new ApiFailure("keychain_unavailable", "OS Keychain is locked. Unlock Keychain Access and retry.", 503);
+    expect(formatHarnessError(keychainErr)).toBe("OS Keychain is locked. Unlock Keychain Access and retry.");
+    const keychainFailed = new ApiFailure("keychain_failed", "Could not store secret in OS Keychain.", 503);
+    expect(formatHarnessError(keychainFailed)).toBe("Could not store secret in OS Keychain.");
+    expect(formatHarnessError(new ApiFailure(NETWORK_ERROR, "offline", 0))).toMatch(/offline/i);
+
+    // 2. Generated slugs and collision suffixes stay strictly <= 64 chars with no trailing hyphen.
+    const longName = `${"Enterprise Production Anthropic Gateway ".repeat(3)}Primary`;
+    const baseSlug = slugifyProfileId(longName);
+    expect(baseSlug.length).toBeLessThanOrEqual(MAX_PROFILE_ID_LEN);
+    expect(baseSlug.endsWith("-")).toBe(false);
+    const colliding = uniqueProfileId(longName, [baseSlug, `${baseSlug.slice(0, 62).replace(/-+$/, "")}-2`]);
+    expect(colliding.length).toBeLessThanOrEqual(MAX_PROFILE_ID_LEN);
+    expect(colliding).toMatch(/-3$/);
+
+    // 3. Disables standalone Save key when endpoint URL changed so Save changes binds key atomically.
+    const user = userEvent.setup();
+    render(<RoutedSettings />);
+    const presetGroup = await screen.findByRole("group", { name: "Quick-connect API provider presets" });
+    await user.click(within(presetGroup).getByRole("button", { name: /^Anthropic —/ }));
+    await user.type(screen.getByLabelText("API key"), "sk-ant-initial");
+    await user.click(screen.getByRole("button", { name: "Save provider" }));
+
+    const card = await screen.findByRole("article", { name: "API provider Anthropic" });
+    await user.click(within(card).getByRole("button", { name: "Edit" }));
+    const inlineForm = within(card).getByRole("form", { name: "Edit Anthropic" });
+
+    await user.click(within(inlineForm).getByRole("button", { name: "Replace key" }));
+    const newKeyInput = within(inlineForm).getByLabelText("API key");
+    expect(newKeyInput).toHaveFocus();
+    await user.type(newKeyInput, "sk-ant-new-gateway-key");
+
+    const urlInput = within(inlineForm).getByLabelText("Endpoint URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://proxy.example.com/anthropic");
+
+    expect(within(inlineForm).getByRole("button", { name: "Save key" })).toBeDisabled();
+    expect(within(inlineForm).getByText("Click Save changes below to bind this new key to the updated endpoint.")).toBeVisible();
+
+    await user.click(within(inlineForm).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(within(card).queryByRole("form", { name: "Edit Anthropic" })).toBeNull());
+    expect(within(card).getByText("Key saved")).toBeVisible();
+  });
+
+  it("shows honest readiness when active default provider is revoked while another verified provider exists", async () => {
+    const user = userEvent.setup();
+    render(<RoutedSettings />);
+
+    // Add Anthropic, verify tools, set as default.
+    const presetGroup = await screen.findByRole("group", { name: "Quick-connect API provider presets" });
+    await user.click(within(presetGroup).getByRole("button", { name: /^Anthropic —/ }));
+    await user.type(screen.getByLabelText("API key"), "sk-ant-default");
+    await user.click(screen.getByRole("button", { name: "Save provider" }));
+    const anthropicCard = await screen.findByRole("article", { name: "API provider Anthropic" });
+    await user.click(within(anthropicCard).getByRole("button", { name: "Verify coding tools" }));
+    await waitFor(() => expect(screen.getByText("Ready · Coding tools enabled")).toBeVisible());
+    await user.selectOptions(screen.getByRole("combobox", { name: "Default model for this scope" }), "anthropic:claude-sonnet-4-6");
+
+    // Add Ollama Local and verify tools on it too.
+    await user.click(screen.getByRole("button", { name: "Add API provider" }));
+    await user.click(screen.getByRole("button", { name: /^Ollama \/ Local —/ }));
+    await user.click(screen.getByRole("button", { name: "Save provider" }));
+    const ollamaCard = await screen.findByRole("article", { name: "API provider Ollama Local" });
+    await user.click(within(ollamaCard).getByRole("button", { name: "Verify coding tools" }));
+    await waitFor(() => expect(within(ollamaCard).getByText("Tools verified")).toBeVisible());
+
+    // Revoke Anthropic (still the selected effective default) -> status MUST NOT stay "Ready · Coding tools enabled".
+    await user.click(within(anthropicCard).getByRole("button", { name: "Revoke key" }));
+    await waitFor(() => expect(screen.getByText("Select an active default model")).toBeVisible());
+    expect(screen.queryByText("Ready · Coding tools enabled")).toBeNull();
+  });
+
+  it("displays the formatted backend error inside ConfirmDialog when provider deletion fails", async () => {
+    const user = userEvent.setup();
+    render(<RoutedSettings />);
+
+    const presetGroup = await screen.findByRole("group", { name: "Quick-connect API provider presets" });
+    await user.click(within(presetGroup).getByRole("button", { name: /^Anthropic —/ }));
+    await user.type(screen.getByLabelText("API key"), "sk-ant-del-test");
+    await user.click(screen.getByRole("button", { name: "Save provider" }));
+
+    const card = await screen.findByRole("article", { name: "API provider Anthropic" });
+    const baseFetch = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if ((init?.method ?? "GET").toUpperCase() === "DELETE" && url.includes("/api/harness/profiles/anthropic")) {
+        return new Response(
+          JSON.stringify({ code: "keychain_failed", message: "OS Keychain refused to delete secret." }),
+          { status: 503, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return baseFetch(input, init);
+    });
+
+    await user.click(within(card).getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Anthropic?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete provider" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("OS Keychain refused to delete secret.");
+    expect(within(dialog).queryByText("Something went wrong.")).toBeNull();
+  });
+});

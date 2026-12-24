@@ -3,6 +3,7 @@
 //! Zero network, OS, or storage dependencies. No type in this module carries raw
 //! credential values.
 
+use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 
@@ -89,6 +90,8 @@ pub struct ProviderProfile {
     pub capabilities: CapabilitySnapshot,
     pub verification: VerificationState,
     pub explicit_local_trust: bool,
+    #[serde(default)]
+    pub extra_headers: BTreeMap<String, String>,
 }
 
 /// Immutable provider plan pinned once at run admission.
@@ -106,6 +109,8 @@ pub struct AdmittedProviderPlan {
     pub capabilities: CapabilitySnapshot,
     pub capability_version: u32,
     pub tools_permitted: bool,
+    #[serde(default)]
+    pub extra_headers: BTreeMap<String, String>,
 }
 
 /// Validation errors for provider routes, profiles, redirects, and capabilities.
@@ -199,6 +204,7 @@ impl AdmittedProviderPlan {
             }
         };
 
+        let extra_headers = crate::custom_endpoint::sanitize_extra_headers(&profile.extra_headers);
         let plan = Self {
             profile_id: profile.profile_id.clone(),
             revision: profile.revision,
@@ -210,6 +216,7 @@ impl AdmittedProviderPlan {
             capabilities: profile.capabilities.clone(),
             capability_version: profile.capabilities.version,
             tools_permitted: profile.capabilities.tools_verified(profile.verification),
+            extra_headers,
         };
         plan.require_tools_supported(requested_tool_count)?;
         Ok(plan)

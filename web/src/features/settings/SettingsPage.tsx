@@ -22,6 +22,7 @@ import { resolveSettingsSectionPanel } from "./registry/settingsPanelRegistry";
 export const labels: Record<SettingsSection, string> = {
   general: "General",
   crew: "Crew & Bots",
+  harness: "Orbyn Harness",
   providers: "Providers & Models",
   safety: "Permissions & Safety",
   secrets: "Vault",
@@ -33,6 +34,7 @@ const groupOf = new Map(groups.flatMap(({ label, sections }) => sections.map((se
 const aliases: Partial<Record<SettingsSection, readonly string[]>> = {
   general: ["appearance", "theme", "chat", "threads", "notifications"],
   crew: ["crew", "bot", "bots", "agent", "agents", "team"],
+  harness: ["harness", "orbyn harness", "api key", "openai", "anthropic", "deepseek", "deepseek api", "gemini", "gemini api", "openrouter", "ollama", "local model", "custom endpoint"],
   providers: ["providers", "models", "engines", "ai", "mcp", "pr", "prs", "git", "diff", "diffs", "worktree", "worktrees", "source control"],
   safety: ["permissions", "safety", "guardrails", "computer use", "tcc", "blocklist"],
   secrets: ["vault", "keychain", "secrets", "secret", "api token", "env secret", "redaction", "masking", "privacy"],

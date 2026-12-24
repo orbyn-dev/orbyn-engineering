@@ -1,17 +1,17 @@
 import {
-  Archive, Bot, Brain, ChartColumn, Clock, Cpu, KeyRound, Puzzle,
+  Archive, Bot, Brain, ChartColumn, Clock, Cpu, KeyRound, Layers, Puzzle,
   ShieldCheck, SlidersHorizontal, Sparkles, Wallet, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { SettingsSection } from "../../../product/state/route";
 
 type Group = { label: string; icon: LucideIcon; sections: SettingsSection[] };
 
-/** The 7 calm top-level Settings sections in order (design frame: overhaul-settings-vault-bot). */
+/** The 8 calm top-level Settings sections in order. */
 export const groups: Group[] = [
   {
     label: "Settings",
     icon: SlidersHorizontal,
-    sections: ["general", "crew", "providers", "safety", "secrets", "budgets", "maintenance"],
+    sections: ["general", "crew", "harness", "providers", "safety", "secrets", "budgets", "maintenance"],
   },
 ];
 
@@ -29,6 +29,7 @@ export const destinations = [
 export const sectionIcons: Record<SettingsSection, LucideIcon> = {
   general: SlidersHorizontal,
   crew: Bot,
+  harness: Layers,
   providers: Cpu,
   safety: ShieldCheck,
   secrets: KeyRound,

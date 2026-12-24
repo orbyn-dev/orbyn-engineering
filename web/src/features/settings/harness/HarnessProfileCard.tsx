@@ -1,0 +1,231 @@
+import { KeyRound, Pencil, ShieldAlert, Trash2, Wrench, Zap } from "lucide-react";
+import type { ManagedProviderProfile, UpsertProfileSpec } from "../../../api/endpoints/harness";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
+import { NativeButton, StatusPill } from "../../../ui/native";
+import { HarnessSetupForm } from "./HarnessSetupForm";
+import {
+  PROTOCOL_LABELS,
+  VERIFICATION_STATUS,
+  getProfileModels,
+  isProfileUsable,
+  resolveHarnessProfileBrand,
+} from "./harnessPresets";
+
+export interface ProbeFeedback {
+  tone: "ok" | "info" | "err";
+  summary: string;
+  detail?: string;
+}
+
+export interface HarnessProfileCardProps {
+  profile: ManagedProviderProfile;
+  existingProfileIds: readonly string[];
+  isEditing: boolean;
+  isProbing: boolean;
+  anyProbing: boolean;
+  isBusy: boolean;
+  saving: boolean;
+  offline: boolean;
+  feedback?: ProbeFeedback;
+  cardError?: string | null;
+  onStartEdit(): void;
+  onCancelEdit(): void;
+  onSaveEdit(spec: UpsertProfileSpec): Promise<void>;
+  onReplaceSecret(profileId: string, apiKey: string): Promise<void>;
+  onTestConnection(profile: ManagedProviderProfile): Promise<void>;
+  onVerifyTools(profile: ManagedProviderProfile): Promise<void>;
+  onStopProbe(): void;
+  onRevokeKey(profile: ManagedProviderProfile): Promise<void>;
+  onInlineRevokeKey(profile: ManagedProviderProfile): Promise<void>;
+  onRequestDelete(profile: ManagedProviderProfile): void;
+}
+
+function keyBadge(profile: ManagedProviderProfile): { label: string; kind: "ok" | "warn" | "err" | "muted" } {
+  if (profile.auth_mode === "none_local_trusted") {
+    return { label: "Local · no key", kind: "muted" };
+  }
+  if (profile.credential_revoked) {
+    return { label: "Revoked", kind: "err" };
+  }
+  if (profile.has_credential === true) {
+    return { label: "Key saved", kind: "ok" };
+  }
+  return { label: "No key", kind: "warn" };
+}
+
+export function HarnessProfileCard({
+  profile,
+  existingProfileIds,
+  isEditing,
+  isProbing,
+  anyProbing,
+  isBusy,
+  saving,
+  offline,
+  feedback,
+  cardError,
+  onStartEdit,
+  onCancelEdit,
+  onSaveEdit,
+  onReplaceSecret,
+  onTestConnection,
+  onVerifyTools,
+  onStopProbe,
+  onRevokeKey,
+  onInlineRevokeKey,
+  onRequestDelete,
+}: HarnessProfileCardProps) {
+  const brand = resolveHarnessProfileBrand(profile);
+  const verification = VERIFICATION_STATUS[profile.verification];
+  const keyState = keyBadge(profile);
+  const models = getProfileModels(profile);
+  const usable = isProfileUsable(profile);
+  const canRevoke = profile.auth_mode !== "none_local_trusted" && profile.has_credential === true && !profile.credential_revoked;
+
+  return (
+    <article className="oh-card oh-profile-card" aria-label={`API provider ${profile.name}`}>
+      <div className="oh-profile-head">
+        <div className="oh-profile-id">
+          <span className="oh-logo-tile" aria-hidden="true">
+            <ProviderLogo provider={brand} size={20} decorative />
+          </span>
+          <div className="oh-profile-copy">
+            <div className="oh-profile-title-row">
+              <h3 className="oh-profile-name">{profile.name}</h3>
+              <span className="oh-chip">{PROTOCOL_LABELS[profile.protocol]}</span>
+              <span className="oh-key-chip" data-kind={keyState.kind}>
+                <KeyRound size={11} aria-hidden />
+                {keyState.label}
+              </span>
+            </div>
+            <div className="oh-profile-meta">
+              <code className="oh-mono oh-route-code">{profile.normalized_route}</code>
+              <span className="oh-meta-sep" aria-hidden="true">·</span>
+              <span className="oh-models-summary">
+                {models.length} {models.length === 1 ? "model" : "models"} · Default:{" "}
+                <code className="oh-mono">{profile.model_id}</code>
+              </span>
+            </div>
+          </div>
+        </div>
+        <StatusPill tone={verification.tone} label={verification.label} />
+      </div>
+
+      {!profile.tools_permitted ? (
+        <p className="oh-tools-callout" data-tone={profile.credential_revoked ? "err" : "warn"} role="note">
+          {profile.credential_revoked || profile.verification === "restricted" ? (
+            <>
+              <ShieldAlert size={14} aria-hidden />
+              <span>API key revoked. Save a new key and verify coding tools to resume runs on this provider.</span>
+            </>
+          ) : !usable ? (
+            <>
+              <KeyRound size={14} aria-hidden />
+              <span>No API key saved yet. Edit this provider to save a key in your OS Keychain.</span>
+            </>
+          ) : (
+            <>
+              <Wrench size={14} aria-hidden />
+              <span>
+                Text-only until verified. Run Verify coding tools (1 minimal tool-call ping) to enable file edits and shell commands.
+              </span>
+            </>
+          )}
+        </p>
+      ) : null}
+
+      {cardError ? <p className="field-error" role="alert">{cardError}</p> : null}
+
+      {feedback ? (
+        <div className="oh-probe-banner" data-tone={feedback.tone} role={feedback.tone === "err" ? "alert" : "status"}>
+          <span>{feedback.summary}</span>
+          {feedback.detail ? <code className="oh-mono">{feedback.detail}</code> : null}
+        </div>
+      ) : null}
+
+      <div className="oh-profile-actions">
+        <div className="oh-action-cluster">
+          {isProbing ? (
+            <NativeButton size="sm" type="button" onClick={onStopProbe}>
+              Stop probe
+            </NativeButton>
+          ) : (
+            <>
+              <NativeButton
+                size="sm"
+                type="button"
+                disabled={offline || isBusy || anyProbing || !usable}
+                icon={<Zap size={13} aria-hidden />}
+                onClick={() => void onTestConnection(profile)}
+              >
+                Test connection
+              </NativeButton>
+              <NativeButton
+                size="sm"
+                variant={usable && !profile.tools_permitted ? "primary" : "secondary"}
+                type="button"
+                disabled={offline || isBusy || anyProbing || !usable}
+                icon={<Wrench size={13} aria-hidden />}
+                onClick={() => void onVerifyTools(profile)}
+              >
+                Verify coding tools
+              </NativeButton>
+            </>
+          )}
+        </div>
+
+        <div className="oh-action-cluster">
+          <NativeButton
+            size="sm"
+            variant="ghost"
+            type="button"
+            disabled={offline || isBusy || isProbing}
+            aria-expanded={isEditing}
+            icon={<Pencil size={13} aria-hidden />}
+            onClick={() => (isEditing ? onCancelEdit() : onStartEdit())}
+          >
+            {isEditing ? "Close edit" : "Edit"}
+          </NativeButton>
+          {canRevoke ? (
+            <NativeButton
+              size="sm"
+              variant="ghost"
+              type="button"
+              disabled={offline || isBusy || isProbing}
+              onClick={() => void onRevokeKey(profile)}
+            >
+              Revoke key
+            </NativeButton>
+          ) : null}
+          <NativeButton
+            size="sm"
+            variant="danger"
+            type="button"
+            disabled={offline || isBusy || isProbing}
+            icon={<Trash2 size={13} aria-hidden />}
+            onClick={() => onRequestDelete(profile)}
+          >
+            Delete
+          </NativeButton>
+        </div>
+      </div>
+
+      {isEditing ? (
+        <div className="oh-inline-edit-wrap">
+          <HarnessSetupForm
+            key={`${profile.profile_id}:${profile.revision}:${profile.has_credential ? "k" : "n"}:${profile.credential_revoked ? "r" : "a"}`}
+            initial={profile}
+            existingProfileIds={existingProfileIds}
+            saving={saving}
+            isBusy={isBusy}
+            offline={offline}
+            onSubmit={onSaveEdit}
+            onReplaceSecret={onReplaceSecret}
+            onRevokeKey={onInlineRevokeKey}
+            onCancel={onCancelEdit}
+          />
+        </div>
+      ) : null}
+    </article>
+  );
+}

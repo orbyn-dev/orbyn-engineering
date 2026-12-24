@@ -1,6 +1,7 @@
 //! Types for persistent harness provider profiles and inherited model resolution.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use orbyn_harness::{
     AuthMode, CapabilitySnapshot, CustomEndpointCapabilities, CustomEndpointError,
@@ -8,6 +9,8 @@ use orbyn_harness::{
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::agents::driver::harness::credentials::RedactedSecret;
 
 /// Errors returned by [`super::HarnessConnectionsManager`]. Never carries secrets.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -25,6 +28,14 @@ pub enum HarnessConnectionError {
     InvalidModelId(String),
     #[error("invalid scope: {0}")]
     InvalidScope(String),
+    #[error("invalid credential: {0}")]
+    InvalidCredential(String),
+    #[error("there is no usable keychain on this computer")]
+    CredentialUnavailable,
+    #[error("the keychain refused for now; unlock it and try again")]
+    CredentialBlocked,
+    #[error("the keychain could not be used; try again")]
+    CredentialStoreFailed,
     #[error("credential for harness profile '{profile_id}' has been revoked")]
     CredentialRevoked { profile_id: String },
     #[error(
@@ -43,7 +54,7 @@ fn default_url_mode() -> EndpointUrlMode {
     EndpointUrlMode::BaseUrl
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct UpsertProfileSpec {
     pub profile_id: String,
     pub name: String,
@@ -54,13 +65,63 @@ pub struct UpsertProfileSpec {
     pub auth_mode: AuthMode,
     #[serde(default)]
     pub credential_ref: Option<String>,
+    /// Optional write-only API key saved atomically into the OS keychain under
+    /// `harness:{profile_id}/API_KEY`. Skipped in serialization, redacted in `Debug`,
+    /// and zeroized on drop.
+    #[serde(default, skip_serializing)]
+    pub api_key: Option<RedactedSecret>,
     pub model_id: String,
+    /// Optional curated subset of enabled models exposed in the catalog.
+    /// `model_id` is always ensured to be included.
+    #[serde(default)]
+    pub allowed_models: Option<Vec<String>>,
     #[serde(default)]
     pub explicit_local_trust: bool,
     #[serde(default)]
     pub extra_headers: BTreeMap<String, String>,
     #[serde(default)]
     pub max_context_tokens: Option<u64>,
+}
+
+impl fmt::Debug for UpsertProfileSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UpsertProfileSpec")
+            .field("profile_id", &self.profile_id)
+            .field("name", &self.name)
+            .field("protocol", &self.protocol)
+            .field("url_mode", &self.url_mode)
+            .field("endpoint_url", &self.endpoint_url)
+            .field("auth_mode", &self.auth_mode)
+            .field("credential_ref", &self.credential_ref)
+            .field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
+            .field("model_id", &self.model_id)
+            .field("allowed_models", &self.allowed_models)
+            .field("explicit_local_trust", &self.explicit_local_trust)
+            .field("extra_headers", &self.extra_headers)
+            .field("max_context_tokens", &self.max_context_tokens)
+            .finish()
+    }
+}
+
+/// Request specification for free pre-save `GET /models` discovery (zero metered tokens,
+/// zero persistence). `api_key` is always redacted in `Debug` and zeroized on drop.
+#[derive(Clone, Debug, Deserialize)]
+pub struct DiscoverModelsSpec {
+    pub protocol: ProviderProtocol,
+    #[serde(default = "default_url_mode")]
+    pub url_mode: EndpointUrlMode,
+    pub endpoint_url: String,
+    pub auth_mode: AuthMode,
+    #[serde(default)]
+    pub api_key: Option<RedactedSecret>,
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub credential_ref: Option<String>,
+    #[serde(default)]
+    pub explicit_local_trust: bool,
+    #[serde(default)]
+    pub extra_headers: BTreeMap<String, String>,
 }
 
 /// Sanitized, persisted direct provider profile metadata. Never contains raw secrets.
@@ -77,6 +138,10 @@ pub struct ManagedProviderProfile {
     pub auth_mode: AuthMode,
     pub credential_ref: Option<String>,
     pub credential_revoked: bool,
+    /// Safe read-only boolean: `true` only when `auth_mode` requires a key,
+    /// `!credential_revoked`, and a bound credential exists in the secret store.
+    #[serde(default)]
+    pub has_credential: bool,
     pub model_id: String,
     pub allowed_models: Vec<String>,
     pub extra_headers: BTreeMap<String, String>,
@@ -88,6 +153,18 @@ pub struct ManagedProviderProfile {
 }
 
 impl ManagedProviderProfile {
+    /// Returns `true` when this profile can currently serve requests (not revoked
+    /// or restricted, and backed by a bound credential when `auth_mode` requires one).
+    pub fn is_usable(&self) -> bool {
+        if self.credential_revoked || self.verification == VerificationState::Restricted {
+            return false;
+        }
+        match self.auth_mode {
+            AuthMode::NoneLocalTrusted => true,
+            AuthMode::BearerKey | AuthMode::AnthropicApiKey => self.has_credential,
+        }
+    }
+
     pub(super) fn to_custom_endpoint_spec(&self) -> CustomEndpointSpec {
         CustomEndpointSpec {
             profile_id: self.profile_id.clone(),
