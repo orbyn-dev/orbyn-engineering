@@ -15,6 +15,7 @@ import { openActivityDetails } from "../../panels";
 import { useThreadPullEntry } from "../../pulls";
 import { BackgroundWorkStrip } from "../background/BackgroundWorkStrip";
 import { buildBackgroundWorkSummary, type BackgroundWorkItem } from "../background/backgroundWorkModel";
+import { ChiefLiveStatus } from "../crew/chiefComms/ChiefLiveStatus";
 import { Working } from "../timeline/items";
 import { threadRunState } from "../../workspace";
 import { api, listThreadServers } from "../api";
@@ -87,6 +88,10 @@ export function RunStatusLine({ thread }: { thread: Thread }) {
 
   if (state === "awaiting_approval") return null;
   if (state === "running") {
+    const toolOnly = log?.runs[active.id]?.chiefCommsMode === "tool_only" || active.chief_comms_mode === "tool_only";
+    if (toolOnly) {
+      return <ChiefLiveStatus key={active.id} threadId={thread.id} runId={active.id} since={active.started_at} tools={tools} />;
+    }
     return <Working key={active.id} row={{ kind: "working", key: active.id, since: active.started_at }} tools={tools} />;
   }
   return <div className="thread-state run-status-row" role="status">{runStateLabels[state]}</div>;

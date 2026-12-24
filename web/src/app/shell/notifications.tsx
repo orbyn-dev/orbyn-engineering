@@ -26,7 +26,9 @@ const attentionOf = (thread: Thread): Attention =>
       : thread.last_run_state === "failed"
         ? "failed"
         : thread.last_run_state === "completed"
-          ? "done"
+          ? thread.last_run_silent_handoff === true
+            ? "idle"
+            : "done"
           : "idle";
 
 const notices: Partial<Record<Attention, string>> = {

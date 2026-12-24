@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useCommand } from "../../../product/shell/shortcuts";
 import { ApiFailure, api, ignoreStaleConflict } from "../api";
 import { steerWithMark } from "../../../product/state/steerMarks";
-import { isCrewWakePrompt } from "../../../product/timeline/botResult";
+import { isCrewChiefNudgePrompt, isCrewWakePrompt } from "../../../product/timeline/botResult";
 import type { QueuedMessage } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
 import { Button, IconButton } from "../../../ui/controls";
@@ -216,14 +216,23 @@ export function QueuedMessages({
       <ol className="queue-list">
       {items.map((item, index) => {
         if (item.id === editing?.id) return null;
-        if (isCrewWakePrompt(item.prompt)) return (
-          <li key={item.id} className="queue-row">
-            <span className="queue-text muted">Bot results queued for Chief of Staff</span>
-            <IconButton label="Remove queued bot results" disabled={reordering} onClick={() => { if (!reorderingRef.current) act(api.removeQueued(item.id)); }}>
-              <X size={14} aria-hidden />
-            </IconButton>
-          </li>
-        );
+        if (isCrewWakePrompt(item.prompt)) {
+          const nudge = isCrewChiefNudgePrompt(item.prompt);
+          return (
+            <li key={item.id} className="queue-row">
+              <span className="queue-text muted">
+                {nudge ? "Waiting for Chief of Staff update" : "Bot results queued for Chief of Staff"}
+              </span>
+              <IconButton
+                label={nudge ? "Remove queued Chief update request" : "Remove queued bot results"}
+                disabled={reordering}
+                onClick={() => { if (!reorderingRef.current) act(api.removeQueued(item.id)); }}
+              >
+                <X size={14} aria-hidden />
+              </IconButton>
+            </li>
+          );
+        }
         const movable = isMovable(item) && movableCount > 1;
         const canMoveUp = movable && index > 0 && isMovable(items[index - 1]!);
         const canMoveDown = movable && index < items.length - 1 && isMovable(items[index + 1]!);
