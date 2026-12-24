@@ -15,8 +15,7 @@ use tokio::sync::broadcast;
 /// Physical pointer movement exceeding this Euclidean distance (logical px) pauses execution.
 pub const POINTER_TAKEOVER_THRESHOLD_PX: f64 = 16.0;
 
-/// Maximum interval between two `Esc` presses to trigger a double-`Esc` panic abort.
-pub const DOUBLE_ESC_WINDOW_MS: u64 = 1_000;
+pub use orbyn_contracts::DOUBLE_ESC_WINDOW_MS;
 
 /// Window during which a recorded synthetic event matches an incoming OS hook event.
 pub const SYNTHETIC_SUPPRESSION_WINDOW_MS: u64 = 250;

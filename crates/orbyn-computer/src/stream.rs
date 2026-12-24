@@ -33,32 +33,6 @@ const ORBYN_APP_MARKERS: &[&str] = &[
     "orbyn computer overlay",
 ];
 
-const PROTECTED_APP_MARKERS: &[&str] = &[
-    "com.apple.keychainaccess",
-    "keychainaccess",
-    "keychain access",
-    "com.apple.passwords",
-    "com.apple.securityagent",
-    "securityagent",
-    "com.apple.localauthentication",
-    "localauthentication",
-    "com.apple.coreservicesuiagent",
-    "coreservicesuiagent",
-    "consent.exe",
-    "credentialuibroker.exe",
-    "com.agilebits.onepassword",
-    "com.1password",
-    "1password",
-    "com.bitwarden",
-    "bitwarden",
-    "org.keepassxc.keepassxc",
-    "keepassxc",
-    "com.dashlane",
-    "dashlane",
-    "com.lastpass",
-    "lastpass",
-];
-
 const EXCLUDED_OVERLAY_TITLES: &[&str] = &["orbyn computer overlay", "computer-overlay"];
 
 /// Configuration for a bounded change-gated continuous screen capture stream.
@@ -414,7 +388,7 @@ impl FrameRing {
     }
 }
 
-fn matches_markers(value: &str, markers: &[&str], match_passwords_leaf: bool) -> bool {
+fn matches_markers(value: &str, markers: &[&str]) -> bool {
     let lower = value
         .trim()
         .trim_end_matches(['/', '\\'])
@@ -430,26 +404,24 @@ fn matches_markers(value: &str, markers: &[&str], match_passwords_leaf: bool) ->
         .next()
         .unwrap_or(trimmed_compact)
         .trim_end_matches(".app");
-    (match_passwords_leaf && leaf == "passwords")
-        || markers
-            .iter()
-            .any(|m| lower.contains(m) || trimmed_compact.contains(m) || leaf == *m)
+    markers
+        .iter()
+        .any(|m| lower.contains(m) || trimmed_compact.contains(m) || leaf == *m)
 }
 
 /// Returns `true` when an app is a protected password manager, keychain, or OS auth dialog
 /// whose frames must never be captured (used both for `SCContentFilter` exclusion and for
 /// fail-closed frame drops when frontmost).
 pub fn is_protected_stream_app(bundle_id: Option<&str>, app_name: Option<&str>) -> bool {
-    bundle_id.is_some_and(|v| matches_markers(v, PROTECTED_APP_MARKERS, true))
-        || app_name.is_some_and(|v| matches_markers(v, PROTECTED_APP_MARKERS, true))
+    orbyn_contracts::is_protected_app(bundle_id.unwrap_or(""), app_name.unwrap_or(""), &[])
 }
 
 /// Returns `true` when a running application must be excluded from continuous screen capture
 /// (Orbyn Engineering overlays plus all protected password, keychain, and authentication apps).
 pub fn is_excluded_stream_app(bundle_id: Option<&str>, app_name: Option<&str>) -> bool {
     is_protected_stream_app(bundle_id, app_name)
-        || bundle_id.is_some_and(|v| matches_markers(v, ORBYN_APP_MARKERS, false))
-        || app_name.is_some_and(|v| matches_markers(v, ORBYN_APP_MARKERS, false))
+        || bundle_id.is_some_and(|v| matches_markers(v, ORBYN_APP_MARKERS))
+        || app_name.is_some_and(|v| matches_markers(v, ORBYN_APP_MARKERS))
 }
 
 /// Returns `true` when a window title belongs to an Orbyn click-through overlay window.

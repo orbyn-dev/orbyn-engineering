@@ -18,9 +18,7 @@ const K_CG_MOUSE_EVENT_CLICK_STATE: u32 = 1;
 const K_CG_EVENT_SOURCE_USER_DATA: u32 = 42;
 const K_CG_SCROLL_EVENT_UNIT_PIXEL: u32 = 0;
 
-/// Tag written to `kCGEventSourceUserData` (field 42) on every synthetic `CGEvent` posted by
-/// Orbyn (`"ORBYNSYN"` in ASCII) so the desktop `CGEventTap` safety monitor ignores agent input.
-pub const ORBYN_SYNTHETIC_EVENT_TAG: i64 = 0x4F52_4259_4E53_594E;
+pub use orbyn_contracts::ORBYN_SYNTHETIC_EVENT_TAG;
 
 const POINTER_STEP_DELAY: Duration = Duration::from_millis(20);
 

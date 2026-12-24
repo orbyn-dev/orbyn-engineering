@@ -11,8 +11,7 @@ use std::collections::VecDeque;
 /// Physical pointer movement exceeding this Euclidean distance (in logical pixels) pauses execution.
 pub const POINTER_TAKEOVER_THRESHOLD_PX: f64 = 16.0;
 
-/// Maximum interval between two `Esc` presses to trigger a full panic-stop abort.
-pub const DOUBLE_ESC_WINDOW_MS: u64 = 1_000;
+pub use orbyn_contracts::DOUBLE_ESC_WINDOW_MS;
 
 /// User-facing status message emitted when human takeover pauses Computer Use.
 pub const PAUSED_BY_HUMAN_MESSAGE: &str = "Paused — you took control";

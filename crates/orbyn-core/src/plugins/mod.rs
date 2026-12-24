@@ -13,10 +13,9 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use orbyn_contracts::{
-    AppConsentGrant, ComputerHistoryEntry, ComputerMode, ComputerUseConfig, LiveTalkerProvider,
-    PluginDescriptor, PluginGroup, PluginToggleRequest, PluginsOverview, PolicyEffect,
-    SystemPermissionStatus, UpsertAppConsentGrantRequest, VoiceConfig, VoiceEngineKind,
-    VoiceInputMode, VoiceStatus,
+    AppConsentGrant, ComputerHistoryEntry, ComputerMode, ComputerUseConfig, PluginDescriptor,
+    PluginGroup, PluginToggleRequest, PluginsOverview, PolicyEffect, SystemPermissionStatus,
+    UpsertAppConsentGrantRequest, VoiceConfig, VoiceStatus,
 };
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -493,54 +492,24 @@ fn apply_computer_use_toggle(
 }
 
 fn apply_voice_toggle(mut next: VoiceConfig, req: PluginToggleRequest) -> Result<VoiceConfig> {
-    next.enabled = req.enabled;
     let mut hotkey_changed = false;
     if let Some(map) = config_object(req.config)? {
-        if let Some(engine) = map.get("engine") {
-            next.engine = serde_json::from_value::<VoiceEngineKind>(engine.clone())
-                .map_err(|err| CoreError::Invalid(format!("Invalid voice engine: {err}")))?;
-        }
-        if let Some(hotkey) = map.get("hotkey") {
-            next.hotkey = hotkey
-                .as_str()
-                .ok_or_else(|| CoreError::Invalid("voice.hotkey must be a string.".into()))?
-                .to_owned();
-            hotkey_changed = true;
-        }
-        if let Some(v) = json_bool(&map, "floating_pill", "voice.floating_pill")? {
-            next.floating_pill = v;
-        }
-        if let Some(v) = json_bool(&map, "tts_replies", "voice.tts_replies")? {
-            next.tts_replies = v;
-        }
-        if let Some(v) = json_bool(
-            &map,
-            "include_active_window_default",
-            "voice.include_active_window_default",
-        )? {
-            next.include_active_window_default = v;
-        }
-        if let Some(mode) = map.get("mode") {
-            next.mode = serde_json::from_value::<VoiceInputMode>(mode.clone())
-                .map_err(|err| CoreError::Invalid(format!("Invalid voice mode: {err}")))?;
-        }
-        if let Some(live_provider) = map.get("live_provider") {
-            next.live_provider = serde_json::from_value::<LiveTalkerProvider>(
-                live_provider.clone(),
-            )
-            .map_err(|err| CoreError::Invalid(format!("Invalid voice live_provider: {err}")))?;
-        }
-    }
-    let trimmed = next.hotkey.trim();
-    if hotkey_changed {
-        voice::validate_voice_hotkey(trimmed).map_err(CoreError::Invalid)?;
-        next.hotkey = trimmed.to_owned();
-    } else if voice::validate_voice_hotkey(trimmed).is_err() {
-        next.hotkey = VoiceConfig::default().hotkey;
+        hotkey_changed = map.contains_key("hotkey");
+        let mut base = match serde_json::to_value(&next) {
+            Ok(Value::Object(obj)) => obj,
+            _ => Map::new(),
+        };
+        base.extend(map);
+        base.insert("enabled".into(), Value::Bool(req.enabled));
+        next = serde_json::from_value::<VoiceConfig>(Value::Object(base))
+            .map_err(|err| CoreError::Invalid(format!("Invalid voice config: {err}")))?;
     } else {
-        next.hotkey = trimmed.to_owned();
+        next.enabled = req.enabled;
     }
-    Ok(next)
+    if !hotkey_changed && voice::validate_voice_hotkey(next.hotkey.trim()).is_err() {
+        next.hotkey = VoiceConfig::default().hotkey;
+    }
+    voice::sanitize_voice_config(next)
 }
 
 fn merge_plugin_config(existing: Option<Value>, incoming: Option<Value>) -> Result<Value> {
@@ -588,4 +557,43 @@ pub(crate) fn redact_history_target(target: &str, display_redactor: &Redactor) -
     sensitive_assignment_regex()
         .replace_all(&display_scrubbed, "${1}[redacted]")
         .into_owned()
+}
+
+#[cfg(test)]
+mod voice_toggle_tests {
+    use super::{PluginToggleRequest, VoiceConfig, apply_voice_toggle};
+    use orbyn_contracts::{LiveTalkerProvider, VoiceEngineKind, VoiceInputMode};
+    use serde_json::json;
+
+    #[test]
+    fn apply_voice_toggle_preserves_and_updates_all_voice_config_fields() {
+        let mut want = VoiceConfig {
+            enabled: true,
+            engine: VoiceEngineKind::OsNative,
+            hotkey: "Control+Space".into(),
+            floating_pill: false,
+            tts_replies: true,
+            include_active_window_default: true,
+            mode: VoiceInputMode::Continuous,
+            live_provider: LiveTalkerProvider::GeminiLive,
+            tts_rate: Some(1.25),
+            locale: Some("en-GB".into()),
+            voice_name: Some("Puck".into()),
+            turn_end_silence_ms: Some(500),
+        };
+        let req = |enabled, config| PluginToggleRequest { enabled, config };
+        let off = apply_voice_toggle(want.clone(), req(false, None)).unwrap();
+        want.enabled = false;
+        assert_eq!(off, want);
+        let patch = json!({
+            "tts_rate": 2.5, "locale": "ja-JP", "voice_name": "sage", "turn_end_silence_ms": 100
+        });
+        let updated = apply_voice_toggle(off, req(true, Some(patch))).unwrap();
+        want.enabled = true;
+        want.tts_rate = Some(1.5);
+        want.locale = Some("ja-JP".into());
+        want.voice_name = Some("sage".into());
+        want.turn_end_silence_ms = Some(400);
+        assert_eq!(updated, want);
+    }
 }

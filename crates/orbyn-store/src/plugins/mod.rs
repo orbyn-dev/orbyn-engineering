@@ -18,30 +18,6 @@ const COMPUTER_USE_PLUGIN_ID: &str = "computer_use";
 const STREAMING_VOICE_PLUGIN_ID: &str = "streaming_voice";
 const MAX_ICON_DATA_URL_BYTES: usize = 32_768;
 
-const PROTECTED_APP_MARKERS: &[&str] = &[
-    "com.apple.keychainaccess",
-    "keychainaccess",
-    "com.apple.passwords",
-    "com.apple.securityagent",
-    "securityagent",
-    "com.apple.localauthentication.uiagent",
-    "localauthentication.uiagent",
-    "com.apple.coreservicesuiagent",
-    "coreservicesuiagent",
-    "consent.exe",
-    "credentialuibroker.exe",
-    "com.agilebits.onepassword",
-    "1password",
-    "com.bitwarden.desktop",
-    "bitwarden",
-    "org.keepassxc.keepassxc",
-    "keepassxc",
-    "com.dashlane",
-    "dashlane",
-    "com.lastpass",
-    "lastpass",
-];
-
 const PROTECTED_TARGET_MARKERS: &[&str] = &[
     "axsecuretextfield",
     "secure_text_field",
@@ -55,25 +31,7 @@ const PROTECTED_TARGET_MARKERS: &[&str] = &[
 
 /// Returns `true` when `value` names a protected password manager, keychain, or OS auth dialog app.
 pub fn is_protected_computer_app(value: &str) -> bool {
-    let lower = value
-        .trim()
-        .trim_end_matches(['/', '\\'])
-        .trim()
-        .to_ascii_lowercase();
-    if lower.is_empty() {
-        return false;
-    }
-    let compact: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
-    let trimmed_compact = compact.trim_end_matches(['/', '\\']);
-    let leaf = trimmed_compact
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(trimmed_compact)
-        .trim_end_matches(".app");
-    leaf == "passwords"
-        || PROTECTED_APP_MARKERS
-            .iter()
-            .any(|m| lower.contains(m) || trimmed_compact.contains(m) || leaf == *m)
+    orbyn_contracts::is_protected_app(value, "", &[])
 }
 
 /// Returns `true` when `value` matches a protected app or a password/secure-text-field/auth target.

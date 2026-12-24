@@ -561,3 +561,35 @@ fn upsert_computer_app_grant_preserves_icon_and_friendly_display_name_on_conflic
         .unwrap();
     assert_eq!(custom_updated.display_name, "My Custom App");
 }
+
+#[test]
+fn voice_config_preserves_all_fields_across_toggles_and_legacy_blobs() {
+    let f = fixture();
+    let legacy =
+        json!({ "engine": "os_native", "hotkey": "Control+Space", "floating_pill": false });
+    f.store
+        .upsert_plugin_state("streaming_voice", true, &legacy)
+        .unwrap();
+    let mut cfg = VoiceConfig {
+        enabled: true,
+        engine: VoiceEngineKind::OsNative,
+        hotkey: "Control+Space".into(),
+        floating_pill: false,
+        ..VoiceConfig::default()
+    };
+    assert_eq!(f.store.voice_config().unwrap(), cfg);
+
+    cfg.tts_replies = true;
+    cfg.include_active_window_default = true;
+    cfg.mode = orbyn_contracts::VoiceInputMode::Continuous;
+    cfg.live_provider = orbyn_contracts::LiveTalkerProvider::OpenAiRealtime;
+    cfg.tts_rate = Some(1.35);
+    cfg.locale = Some("vi-VN".into());
+    cfg.voice_name = Some("sage".into());
+    cfg.turn_end_silence_ms = Some(520);
+    for enabled in [true, false, true] {
+        cfg.enabled = enabled;
+        f.store.save_voice_config(&cfg).unwrap();
+        assert_eq!(f.store.voice_config().unwrap(), cfg);
+    }
+}

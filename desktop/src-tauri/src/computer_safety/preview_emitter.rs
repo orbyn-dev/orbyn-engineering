@@ -11,19 +11,9 @@ pub const PREVIEW_WIDTH: u32 = 192;
 pub const PREVIEW_HEIGHT: u32 = 120;
 pub const PREVIEW_INTERVAL: Duration = Duration::from_secs(1);
 const MASKED_REASON: &str = "Protected app active — preview masked";
-const PROTECTED_MARKERS: &str = "com.apple.keychainaccess|keychainaccess|keychain access|com.apple.passwords|com.apple.securityagent|securityagent|com.apple.localauthentication|localauthentication|com.apple.coreservicesuiagent|coreservicesuiagent|consent.exe|credentialuibroker.exe|com.agilebits.onepassword|com.1password|1password|com.bitwarden|bitwarden|org.keepassxc.keepassxc|keepassxc|keepass|com.dashlane|dashlane|com.lastpass|lastpass|in.sinew.enpass|enpass|com.keepersecurity|keeper|ch.protonmail.pass|proton pass|roboform|com.chase|jpmorgan|wellsfargo|bankofamerica|citibank|capitalone|americanexpress|com.paypal|revolut|schwab|fidelity|vanguard|robinhood|coinbase";
 
 pub fn is_protected_preview_app(bundle_id: Option<&str>, app_name: Option<&str>) -> bool {
-    let check = |raw: &str| {
-        let lower = raw.trim().to_ascii_lowercase();
-        let leaf = lower.rsplit(['.', '/', '\\']).next().unwrap_or("");
-        !lower.is_empty()
-            && (leaf == "keychain"
-                || leaf == "passwords"
-                || lower.contains("bank")
-                || PROTECTED_MARKERS.split('|').any(|m| lower.contains(m)))
-    };
-    bundle_id.is_some_and(check) || app_name.is_some_and(check)
+    orbyn_contracts::is_protected_app(bundle_id.unwrap_or(""), app_name.unwrap_or(""), &[])
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

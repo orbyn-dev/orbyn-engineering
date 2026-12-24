@@ -30,8 +30,7 @@ pub const LIVE_PILL_WINDOW_LEVEL: isize = 25;
 /// `kCGEventSourceUserData` field index read via `CGEventGetIntegerValueField`.
 pub const K_CG_EVENT_SOURCE_USER_DATA: u32 = 42;
 
-/// Cross-process tag (`"ORBYNSYN"`) written by `orbyn-computer` onto synthetic `CGEvent`s.
-pub const ORBYN_SYNTHETIC_EVENT_TAG: i64 = 0x4F52_4259_4E53_594E;
+pub use orbyn_contracts::ORBYN_SYNTHETIC_EVENT_TAG;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {

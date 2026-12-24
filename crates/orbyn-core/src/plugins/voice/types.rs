@@ -151,6 +151,8 @@ pub struct VoiceStartRequest {
     pub continuous: Option<bool>,
     #[serde(default)]
     pub include_active_window: Option<bool>,
+    #[serde(default)]
+    pub manual_stop: bool,
 }
 
 impl VoiceStartRequest {
