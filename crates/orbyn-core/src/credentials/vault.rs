@@ -14,7 +14,7 @@ use serde_json::json;
 use zeroize::Zeroizing;
 
 use super::backend::{Failure, SecretBackend};
-use super::{EnvSecret, check_key_name};
+use super::{EnvSecret, KeyProblem, check_key_name};
 use crate::error::{CoreError, Result};
 use crate::store::{AuditRecord, Store, VaultItemRecord, VaultRedactionNeedle};
 use crate::util::{new_id, now};
@@ -265,8 +265,13 @@ fn env_name(raw: Option<&str>) -> Result<Option<String>> {
     let Some(t) = raw.map(str::trim).filter(|t| !t.is_empty()) else {
         return Ok(None);
     };
-    check_key_name(t).map_err(|_| {
-        CoreError::Invalid("env_var_name: use an uppercase POSIX identifier.".into())
+    check_key_name(t).map_err(|problem| match problem {
+        KeyProblem::Malformed => {
+            CoreError::Invalid("env_var_name: use an uppercase POSIX identifier.".into())
+        }
+        KeyProblem::Refused => {
+            CoreError::Invalid("env_var_name: that variable name or prefix is reserved.".into())
+        }
     })?;
     Ok(Some(t.into()))
 }
@@ -516,5 +521,54 @@ impl VaultService {
         let n = needles.len();
         self.store.set_vault_redaction_needles(needles);
         Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn env_name_distinguishes_malformed_and_reserved_errors() {
+        let check = |err: CoreError, want: &str| {
+            assert!(
+                matches!(&err, CoreError::Invalid(m) if m == want),
+                "{err:?}"
+            );
+        };
+        let bad = "env_var_name: use an uppercase POSIX identifier.";
+        let res = "env_var_name: that variable name or prefix is reserved.";
+        check(env_name(Some("bad key")).unwrap_err(), bad);
+        check(env_name(Some("ORBYN_TEST_KEY")).unwrap_err(), res);
+        assert_eq!(
+            env_name(Some("MY_API_KEY")).unwrap().as_deref(),
+            Some("MY_API_KEY")
+        );
+
+        let dir = TempDir(std::env::temp_dir().join(format!("orbyn-vault-env-{}", new_id())));
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let store = Arc::new(Store::open(&dir.0.join("orbyn.sqlite3"), "e").unwrap());
+        let vault = VaultService::new(store, Arc::new(MemoryVaultKeyProvider::new()));
+        let mk = |env: &str| VaultCreateItemInput {
+            name: "Test Key".into(),
+            category: VaultItemCategory::EnvSecret,
+            secret_value: "sk-live-secret-1234".into(),
+            env_var_name: Some(env.into()),
+            username_or_hint: None,
+            url_or_scope: None,
+            project_id: None,
+        };
+        check(vault.create("person", &mk("bad key")).unwrap_err(), bad);
+        check(
+            vault.create("person", &mk("ORBYN_TEST_KEY")).unwrap_err(),
+            res,
+        );
     }
 }

@@ -27,7 +27,8 @@ use tauri::AppHandle;
 #[cfg(test)]
 use super::drag_companion::{COMPANION_HEIGHT, COMPANION_WIDTH};
 use super::drag_companion::{
-    Rect2D, TccStep, dock_below_system_settings, fallback_centered_frame, is_system_settings_owner,
+    Rect2D, SettingsPresence, TccStep, dock_below_system_settings, fallback_centered_frame,
+    is_system_settings_owner,
 };
 
 pub const SUPPORTED: bool = true;
@@ -94,9 +95,31 @@ pub fn default_bundle_path() -> Option<String> {
 }
 
 pub fn find_system_settings_window_rect() -> Option<Rect2D> {
+    find_system_settings_window_rect_with_option((1 << 0) | (1 << 4))
+}
+
+pub fn missing_settings_presence() -> SettingsPresence {
+    let apps = NSWorkspace::sharedWorkspace().runningApplications();
+    let Some(app) = apps.iter().find(|app| {
+        !app.isTerminated()
+            && app.bundleIdentifier().is_some_and(|id| {
+                id.to_string()
+                    .eq_ignore_ascii_case("com.apple.systempreferences")
+            })
+    }) else {
+        return SettingsPresence::NotRunning;
+    };
+    if app.isHidden() || find_system_settings_window_rect_with_option(1 << 4).is_some() {
+        SettingsPresence::HiddenOrOtherSpace
+    } else {
+        SettingsPresence::RunningWithoutWindow
+    }
+}
+
+fn find_system_settings_window_rect_with_option(option: u32) -> Option<Rect2D> {
     // SAFETY: CoreGraphics/CoreFoundation FFI; returned CFArray is always released.
     unsafe {
-        let list = CGWindowListCopyWindowInfo((1 << 0) | (1 << 4), 0);
+        let list = CGWindowListCopyWindowInfo(option, 0);
         if list.is_null() {
             return None;
         }
@@ -143,33 +166,43 @@ unsafe fn cf_str(val: CFTypeRef) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn primary_screen_metrics() -> (f64, Rect2D) {
-    // SAFETY: Pure thread-safe Quartz display query.
+fn rect_from_ns(r: NSRect) -> Rect2D {
+    Rect2D::new(r.origin.x, r.origin.y, r.size.width, r.size.height)
+}
+
+fn screen_metrics(mtm: Option<MainThreadMarker>, cg: Option<Rect2D>) -> (f64, Rect2D) {
+    if let Some(mtm) = mtm {
+        let screens = NSScreen::screens(mtm);
+        if let Some(primary) = screens.firstObject().or_else(|| NSScreen::mainScreen(mtm)) {
+            let h = primary.frame().size.height;
+            if h.is_finite() && h > 0.0 {
+                let pvis = rect_from_ns(primary.visibleFrame());
+                let vis = cg
+                    .and_then(|c| {
+                        let (cx, cy) = (c.x + c.width * 0.5, h - (c.y + c.height * 0.5));
+                        screens.iter().find(|s| {
+                            let f = s.frame();
+                            (f.origin.x..=f.origin.x + f.size.width).contains(&cx)
+                                && (f.origin.y..=f.origin.y + f.size.height).contains(&cy)
+                        })
+                    })
+                    .map_or(pvis, |s| rect_from_ns(s.visibleFrame()));
+                return (h, vis);
+            }
+        }
+    }
+    // SAFETY: Pure thread-safe Quartz display query fallback when off main thread or headless.
     let b = unsafe { CGDisplayBounds(CGMainDisplayID()) };
     let (w, h) = (b.w.max(1024.0), b.h.max(640.0));
     (h, Rect2D::new(0.0, 48.0, w, (h - 76.0).max(400.0)))
 }
 
-pub fn compute_docked_frame() -> Option<Rect2D> {
-    let (h, vis) = primary_screen_metrics();
-    Some(dock_below_system_settings(
-        find_system_settings_window_rect()?,
-        h,
-        vis,
-    ))
-}
-
 fn initial_panel_frame(mtm: MainThreadMarker) -> Rect2D {
-    compute_docked_frame().unwrap_or_else(|| {
-        let vis = NSScreen::mainScreen(mtm).map_or_else(
-            || primary_screen_metrics().1,
-            |s| {
-                let v = s.visibleFrame();
-                Rect2D::new(v.origin.x, v.origin.y, v.size.width, v.size.height)
-            },
-        );
-        fallback_centered_frame(vis)
-    })
+    if let Some(cg) = find_system_settings_window_rect() {
+        let (h, vis) = screen_metrics(Some(mtm), Some(cg));
+        return dock_below_system_settings(cg, h, vis);
+    }
+    fallback_centered_frame(screen_metrics(Some(mtm), None).1)
 }
 
 pub fn drag_pill_rect(w: f64, h: f64) -> NSRect {
@@ -463,9 +496,22 @@ impl MacCompanionHandle {
         let id = self.id;
         let _ = app.run_on_main_thread(move || LIVE.with(|s| f(&mut s.borrow_mut(), id)));
     }
-    pub fn set_frame(&self, app: &AppHandle, r: Rect2D) {
+    pub fn dock_below(&self, app: &AppHandle, cg: Rect2D) {
         self.with_live(app, move |m, id| {
-            if let Some((p, _)) = m.get(&id) {
+            let Some((p, _)) = m.get(&id) else {
+                return;
+            };
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            let (h, vis) = screen_metrics(Some(mtm), Some(cg));
+            let r = dock_below_system_settings(cg, h, vis);
+            let cur = p.frame();
+            if (cur.origin.x - r.x).abs() > 0.5
+                || (cur.origin.y - r.y).abs() > 0.5
+                || (cur.size.width - r.width).abs() > 0.5
+                || (cur.size.height - r.height).abs() > 0.5
+            {
                 p.setFrame_display(ns_rect(r.x, r.y, r.width, r.height), true);
             }
         });
@@ -509,7 +555,7 @@ mod tests {
         assert!(url.isFileURL());
         let w: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(&*url);
         let _ = NSDraggingItem::initWithPasteboardWriter(NSDraggingItem::alloc(), w);
-        let (h, vis) = primary_screen_metrics();
+        let (h, vis) = screen_metrics(MainThreadMarker::new(), None);
         assert!(h >= 640.0 && vis.width >= 1024.0);
     }
 }

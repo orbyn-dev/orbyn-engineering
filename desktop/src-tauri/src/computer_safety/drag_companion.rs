@@ -1,7 +1,7 @@
 //! Platform-neutral state machine, docking math, and controller for the macOS Drag-to-Grant TCC Companion.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -17,6 +17,11 @@ pub const COMPANION_WIDTH: f64 = 520.0;
 pub const COMPANION_HEIGHT: f64 = 84.0;
 pub const COMPANION_GAP_Y: f64 = 12.0;
 pub const HELPER_APP_NAME: &str = "Orbyn Computer Use.app";
+pub const DOCK_CLEARANCE_MARGIN: f64 = 16.0;
+pub const SETTINGS_CLOSED_DISMISS_TICKS: u32 = 5;
+pub const SETTINGS_MISSING_DISMISS_TICKS: u32 = 15;
+const HELPER_INFO_PLIST_REL_PATH: &str = "Contents/Info.plist";
+const HELPER_BINARY_REL_PATH: &str = "Contents/MacOS/orbyn-computer-use";
 #[cfg(target_os = "macos")]
 const TCC_CHECK_TICKS: u32 = 5;
 const MARGIN: f64 = 8.0;
@@ -107,7 +112,7 @@ impl Rect2D {
 }
 
 fn clamp_frame(rx: f64, ry: f64, v: Rect2D) -> Rect2D {
-    let (mx, my) = (v.x + MARGIN, v.y + MARGIN);
+    let (mx, my) = (v.x + MARGIN, v.y + DOCK_CLEARANCE_MARGIN);
     let x = rx
         .clamp(mx, (v.x + v.width - COMPANION_WIDTH - MARGIN).max(mx))
         .round();
@@ -139,46 +144,115 @@ pub fn is_system_settings_owner(owner: &str) -> bool {
     t.eq_ignore_ascii_case("System Settings") || t.eq_ignore_ascii_case("System Preferences")
 }
 
-fn valid_app_bundle(raw: &str) -> Option<String> {
-    let p = PathBuf::from(raw.trim());
-    (p.is_absolute() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")) && p.exists())
-        .then(|| p.to_string_lossy().into_owned())
+/// Observed state of macOS System Settings (`com.apple.systempreferences`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsPresence {
+    Visible,
+    HiddenOrOtherSpace,
+    RunningWithoutWindow,
+    NotRunning,
 }
 
-pub fn resolve_helper_bundle_path(explicit: Option<&str>) -> Option<String> {
-    if let Some(v) = explicit.and_then(valid_app_bundle) {
-        return Some(v);
+/// Tracks System Settings presence across poll ticks.
+/// Returns `(seen_system_settings, consecutive_missing_ticks, should_dismiss)`.
+pub const fn update_settings_presence(
+    pane_opened: bool,
+    seen: bool,
+    missing_ticks: u32,
+    presence: SettingsPresence,
+) -> (bool, u32, bool) {
+    if !pane_opened {
+        return (false, 0, false);
     }
-    if let Ok(env) = std::env::var("ORBYN_COMPUTER_HELPER_APP")
-        && let Some(v) = valid_app_bundle(&env)
-    {
-        return Some(v);
+    let limit = match presence {
+        SettingsPresence::Visible => return (true, 0, false),
+        SettingsPresence::HiddenOrOtherSpace => return (seen, 0, false),
+        SettingsPresence::NotRunning => SETTINGS_CLOSED_DISMISS_TICKS,
+        SettingsPresence::RunningWithoutWindow => SETTINGS_MISSING_DISMISS_TICKS,
+    };
+    if !seen {
+        return (false, 0, false);
     }
+    let next = missing_ticks.saturating_add(1);
+    (true, next, next >= limit)
+}
+
+fn is_regular_file(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
+}
+
+fn is_intact_app_bundle(p: &Path, require_helper_bin: bool) -> bool {
+    p.is_absolute()
+        && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app"))
+        && !p
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        && std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
+        && is_regular_file(&p.join(HELPER_INFO_PLIST_REL_PATH))
+        && (!require_helper_bin || is_regular_file(&p.join(HELPER_BINARY_REL_PATH)))
+}
+
+fn valid_app_bundle(raw: &str) -> Option<String> {
+    let p = PathBuf::from(raw.trim());
+    let helper = p
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case(HELPER_APP_NAME));
+    is_intact_app_bundle(&p, helper).then(|| p.to_string_lossy().into_owned())
+}
+
+fn helper_bundle_candidates(home: Option<&Path>, exe: Option<&Path>) -> Vec<(PathBuf, bool)> {
     let mut cands = Vec::new();
-    if let Some(h) = std::env::var_os("HOME") {
-        cands.push(
-            PathBuf::from(h)
-                .join("Library/Application Support/Orbyn")
-                .join(HELPER_APP_NAME),
-        );
+    if let Some(h) = home.filter(|h| h.is_absolute()) {
+        for dir in [
+            "Library/Application Support/Orbyn Engineering/Computer Use",
+            "Library/Application Support/Orbyn",
+        ] {
+            cands.push((h.join(dir).join(HELPER_APP_NAME), true));
+        }
     }
-    if let Ok(exe) = std::env::current_exe() {
+    if let Some(exe) = exe.filter(|e| e.is_absolute()) {
         if let Some(c) = exe.parent().and_then(|p| p.parent()) {
-            cands.push(c.join("Helpers").join(HELPER_APP_NAME));
-            cands.push(c.join("Resources/helpers").join(HELPER_APP_NAME));
+            cands.push((c.join("Helpers").join(HELPER_APP_NAME), true));
+            cands.push((c.join("Resources/helpers").join(HELPER_APP_NAME), true));
         }
         if let Some(a) = exe
             .ancestors()
             .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")))
         {
-            cands.push(a.to_path_buf());
+            cands.push((a.to_path_buf(), false));
         }
     }
     cands
-        .into_iter()
-        .find(|p| p.exists())
-        .map(|p| p.to_string_lossy().into_owned())
-        .or_else(platform::default_bundle_path)
+}
+
+fn resolve_helper_bundle_path_from(
+    explicit: Option<&str>,
+    env_app: Option<&str>,
+    home: Option<&Path>,
+    exe: Option<&Path>,
+) -> Option<String> {
+    explicit
+        .and_then(valid_app_bundle)
+        .or_else(|| env_app.and_then(valid_app_bundle))
+        .or_else(|| {
+            helper_bundle_candidates(home, exe)
+                .into_iter()
+                .find(|(p, helper)| is_intact_app_bundle(p, *helper))
+                .map(|(p, _)| p.to_string_lossy().into_owned())
+        })
+}
+
+pub fn resolve_helper_bundle_path(explicit: Option<&str>) -> Option<String> {
+    let env_app = std::env::var("ORBYN_COMPUTER_HELPER_APP").ok();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let exe = std::env::current_exe().ok();
+    resolve_helper_bundle_path_from(
+        explicit,
+        env_app.as_deref(),
+        home.as_deref(),
+        exe.as_deref(),
+    )
+    .or_else(platform::default_bundle_path)
 }
 
 struct Active {
@@ -252,9 +326,12 @@ impl DragCompanionController {
         }
         let bundle = resolve_helper_bundle_path(path.as_deref())
             .ok_or("Missing Orbyn Computer Use.app path")?;
+        let pane_opened = Arc::new(AtomicBool::new(cur.step.pane().is_none()));
         if let Some(pane) = cur.step.pane() {
+            let opened = pane_opened.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 let _ = PermissionsGuide::open_pane(pane);
+                opened.store(true, Ordering::SeqCst);
             });
         }
         let sig = Arc::new((Mutex::new(false), Condvar::new()));
@@ -277,6 +354,7 @@ impl DragCompanionController {
             app,
             sig,
             dismissed,
+            pane_opened,
             panel,
             cur.step,
             bundle,
@@ -301,21 +379,21 @@ impl DragCompanionController {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
 fn spawn_tracker(
     slot: Arc<Mutex<Option<Active>>>,
     app: AppHandle,
     sig: Arc<(Mutex<bool>, Condvar)>,
     dismissed: Arc<AtomicBool>,
+    pane_opened: Arc<AtomicBool>,
     panel: Arc<platform::MacCompanionHandle>,
     mut step: TccStep,
     bundle: String,
 ) {
     use tauri::Manager;
     std::thread::spawn(move || {
-        let emit = |open, perms| {
-            let s = snapshot(&PlatformPermissionChecker, open, Some(bundle.clone()));
-            let _ = app.emit_to("main", EVENT_TCC_UPDATED, &s);
-            if perms && let Some(cs) = app.try_state::<super::ComputerSafety>() {
+        let emit_perms = || {
+            if let Some(cs) = app.try_state::<super::ComputerSafety>() {
                 let _ = app.emit_to(
                     "main",
                     EVENT_PERMISSIONS_UPDATED,
@@ -323,16 +401,28 @@ fn spawn_tracker(
                 );
             }
         };
+        let emit = |open, perms| {
+            let s = snapshot(&PlatformPermissionChecker, open, Some(bundle.clone()));
+            let _ = app.emit_to("main", EVENT_TCC_UPDATED, &s);
+            if perms {
+                emit_perms();
+            }
+        };
         let finish = |perms| {
             panel.close(&app);
-            if let Ok(mut g) = slot.lock()
-                && g.as_ref().is_some_and(|e| Arc::ptr_eq(&e.sig, &sig))
-            {
-                g.take();
+            let owns_slot = slot.lock().ok().is_some_and(|mut g| {
+                g.as_ref()
+                    .is_some_and(|e| Arc::ptr_eq(&e.sig, &sig))
+                    .then(|| g.take())
+                    .is_some()
+            });
+            if owns_slot {
+                emit(false, perms);
+            } else if perms {
+                emit_perms();
             }
-            emit(false, perms);
         };
-        let (mut last, mut tick): (Option<Rect2D>, u32) = (None, 0);
+        let (mut last_cg, mut tick, mut seen, mut missing) = (None::<Rect2D>, 0u32, false, 0u32);
         while !*sig
             .1
             .wait_timeout_while(lock_unpoison(&sig.0), DOCK_POLL_INTERVAL, |c| !*c)
@@ -342,11 +432,33 @@ fn spawn_tracker(
             if dismissed.load(Ordering::SeqCst) {
                 return finish(false);
             }
-            if let Some(r) = platform::compute_docked_frame()
-                && last.is_none_or(|p| (p.x - r.x).abs() > 0.5 || (p.y - r.y).abs() > 0.5)
-            {
-                last = Some(r);
-                panel.set_frame(&app, r);
+            let rect = platform::find_system_settings_window_rect();
+            let ready = pane_opened.load(Ordering::SeqCst);
+            let presence = if rect.is_some() {
+                SettingsPresence::Visible
+            } else if ready && seen {
+                platform::missing_settings_presence()
+            } else {
+                SettingsPresence::NotRunning
+            };
+            let should_dismiss;
+            (seen, missing, should_dismiss) =
+                update_settings_presence(ready, seen, missing, presence);
+            if should_dismiss {
+                dismissed.store(true, Ordering::SeqCst);
+                return finish(false);
+            }
+            if let Some(cg) = rect {
+                let changed = last_cg.is_none_or(|p| {
+                    (p.x - cg.x).abs() > 0.5
+                        || (p.y - cg.y).abs() > 0.5
+                        || (p.width - cg.width).abs() > 0.5
+                        || (p.height - cg.height).abs() > 0.5
+                });
+                if changed || tick.is_multiple_of(TCC_CHECK_TICKS) {
+                    last_cg = Some(cg);
+                    panel.dock_below(&app, cg);
+                }
             }
             tick = tick.wrapping_add(1);
             if !tick.is_multiple_of(TCC_CHECK_TICKS) {
@@ -361,6 +473,7 @@ fn spawn_tracker(
                 StepTransition::None => {}
                 StepTransition::AdvanceTo(pane) => {
                     step = next;
+                    missing = 0;
                     let _ = PermissionsGuide::open_pane(pane);
                     panel.update_step(&app, next);
                     emit(true, true);
@@ -407,8 +520,13 @@ mod platform {
 }
 
 #[cfg(test)]
+#[path = "drag_companion_tests.rs"]
+mod extra_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
     struct Stub(bool, bool);
     impl PermissionChecker for Stub {
         fn is_granted(&self, p: PermissionPane) -> bool {
@@ -432,7 +550,7 @@ mod tests {
         let c = dock_below_system_settings(Rect2D::new(980.0, 260.0, 600.0, 540.0), 800.0, ev);
         assert_eq!(
             (c.x, c.y, fallback_centered_frame(ev).x),
-            (752.0, 58.0, 380.0)
+            (752.0, 50.0 + DOCK_CLEARANCE_MARGIN, 380.0)
         );
         assert_eq!(resolve_tcc_step(false, false), TccStep::Accessibility);
         assert_eq!(resolve_tcc_step(true, false), TccStep::ScreenRecording);
