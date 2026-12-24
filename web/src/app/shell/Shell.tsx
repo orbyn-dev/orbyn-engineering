@@ -71,6 +71,7 @@ import { BackgroundAnnouncer, useThreadNotifications } from "./notifications";
 import { useRailFocus } from "./navigation/railFocus";
 import { RecentThreadSwitcher } from "./navigation/RecentThreadSwitcher";
 import { useFocusView } from "../../product/shell/focusView";
+import { useCommand } from "../../product/shell/shortcuts";
 import { useRouteFocus, useToastClearance } from "./focus";
 import { RouteView, ScreenPainted, type PageRoute } from "./routes";
 import { ScreenBoundary } from "./ScreenBoundary";
@@ -264,6 +265,19 @@ export function Shell() {
     if ((event.target as Element).closest("a[href]")) dismissDrawer();
   };
 
+  const toggleCodeChat = useCallback(() => {
+    if (settingsVisible) return true;
+    if (narrowIde) {
+      const state = useIdeMode.getState();
+      state.setNarrowThreadActive(!state.narrowThreadActive);
+    } else {
+      useIdeMode.getState().toggleThreadDock();
+    }
+    return true;
+  }, [narrowIde, settingsVisible]);
+
+  useCommand("ide.toggleChat", toggleCodeChat, () => integratedIde);
+
   // Mod+Alt+B toggles the docked Thread pane while integrated Code mode is active (matching rightPanel.toggle in Chat).
   useEffect(() => {
     if (!integratedIde || settingsVisible) return undefined;
@@ -275,16 +289,11 @@ export function Shell() {
       if (!mod || !event.altKey || (event.key.toLowerCase() !== "b" && event.code !== "KeyB")) return;
       if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
       event.preventDefault();
-      if (narrowIde) {
-        const state = useIdeMode.getState();
-        state.setNarrowThreadActive(!state.narrowThreadActive);
-      } else {
-        useIdeMode.getState().toggleThreadDock();
-      }
+      toggleCodeChat();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [integratedIde, settingsVisible, narrowIde]);
+  }, [integratedIde, settingsVisible, toggleCodeChat]);
 
   const activeNarrowTab: CodeNarrowTab = narrowThreadActive
     ? "thread"

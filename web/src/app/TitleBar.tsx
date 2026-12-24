@@ -20,6 +20,7 @@ import { goBack, goForward, useNavHistory } from "./navHistory";
 import { attachBarDrag } from "./barDrag";
 import { WindowControls } from "./WindowControls";
 import { WindowMenu } from "./WindowMenu";
+import { setCodeMenuState } from "./windowControlsApi";
 
 const INTERACTIVE =
   "a,button,input,select,textarea,summary,label,.window-controls,[role=button],[role=tab],[role=menuitem],[contenteditable=true],[tabindex]:not([tabindex='-1'])";
@@ -174,6 +175,14 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
       useIdeMode.getState().setTopBarHosted(false);
     };
   }, [code]);
+  const codeMenuSynced = useRef(false);
+  useEffect(() => {
+    setCodeMenuState(code);
+    codeMenuSynced.current = code;
+  }, [code]);
+  useEffect(() => () => {
+    if (codeMenuSynced.current) setCodeMenuState(false);
+  }, []);
   const end = useRef<HTMLSpanElement>(null);
   useBarEndWidth(end);
   const toggleNavigation = () => {

@@ -14,6 +14,7 @@ type Request = {
   changes: ReturnType<typeof pendingCodeChanges>;
   external: ExternalDirtyBuffer[];
 };
+type ReloadRequest = Request & { force: boolean };
 type Reply = "arm" | "show" | "confirm" | "cancel" | "install" | "block" | "resume";
 
 function collectPending() {
@@ -54,6 +55,12 @@ async function reply(action: Reply, request: number) {
   await api.invoke("code_quit_guard", { action, request });
 }
 
+async function resolveReload(id: number, approve: boolean) {
+  const api = bridge();
+  if (!api?.invoke) throw new Error("The desktop app is unavailable.");
+  await api.invoke("resolve_code_reload", { id, approve });
+}
+
 function formatDrafts(changes: Request["changes"], external: ExternalDirtyBuffer[], projects: Project[] | null): string {
   const codeParts = changes.map(({ session, doc }) => {
     const projectName = projects?.find(row => row.id === session.root.projectId)?.name ?? session.root.projectId;
@@ -70,6 +77,7 @@ function formatDrafts(changes: Request["changes"], external: ExternalDirtyBuffer
 /** Mounted independently of Chat, Code, Settings and the native host's return screen. */
 export function CodeQuitGuard() {
   const [request, setRequest] = useState<Request>();
+  const [reloadRequest, setReloadRequest] = useState<ReloadRequest>();
   const [installation, setInstallation] = useState<number>();
   const [reconnect, setReconnect] = useState<Request>();
   const [paused, setPaused] = useState(false);
@@ -80,16 +88,42 @@ export function CodeQuitGuard() {
   const [resuming, setResuming] = useState(false);
   const handling = useRef(false);
   const openRequestId = useRef<number | null>(null);
+  const reloadHandling = useRef(false);
+  const openReloadId = useRef<number | null>(null);
+  const inFlightReloadId = useRef<number | null>(null);
+  const installationRef = useRef<number | undefined>(undefined);
+  const reconnectRef = useRef(false);
   const resumingRef = useRef(false);
   const projects = useWorkspace(state => state.projects.data);
 
   useEffect(() => {
     if (!bridge()?.invoke) return;
     const warn = () => useUi.getState().pushToast("Couldn’t connect to the desktop quit controls. Save edited files before quitting.");
+    const updateInstallation = (next: number | undefined | ((active: number | undefined) => number | undefined)) => {
+      if (typeof next === "function") {
+        setInstallation((active) => {
+          const resolved = next(active);
+          installationRef.current = resolved;
+          return resolved;
+        });
+      } else {
+        installationRef.current = next;
+        setInstallation(next);
+      }
+    };
+    const dismissOpenReload = () => {
+      if (openReloadId.current === null) return;
+      const superseded = openReloadId.current;
+      openReloadId.current = null;
+      reloadHandling.current = false;
+      setReloadRequest(undefined);
+      void resolveReload(superseded, false).catch(() => undefined);
+    };
     const receive = (event: Event) => {
       const id = (event as CustomEvent<unknown>).detail;
       if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) return;
       if (handling.current) return;
+      dismissOpenReload();
       handling.current = true;
       const { changes, external } = collectPending();
       if (!changes.length && !external.length) {
@@ -101,31 +135,65 @@ export function CodeQuitGuard() {
       setRequest({ id, changes, external });
       void reply("show", id).catch(warn);
     };
+    const receiveReload = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail as { id?: unknown; force?: unknown } | null | undefined;
+      const id = detail?.id;
+      const force = detail?.force;
+      if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1 || typeof force !== "boolean") return;
+      if (openReloadId.current === id) {
+        setReloadRequest((current) => current && current.id === id ? { ...current, force: current.force || force } : current);
+        return;
+      }
+      if (reloadHandling.current && openReloadId.current === null && inFlightReloadId.current === id) {
+        return;
+      }
+      if (handling.current || reloadHandling.current || installationRef.current !== undefined || reconnectRef.current) {
+        void resolveReload(id, false).catch(() => undefined);
+        return;
+      }
+      reloadHandling.current = true;
+      const { changes, external } = collectPending();
+      if (!changes.length && !external.length) {
+        inFlightReloadId.current = id;
+        void resolveReload(id, true)
+          .catch(warn)
+          .finally(() => {
+            if (inFlightReloadId.current === id) inFlightReloadId.current = null;
+            reloadHandling.current = false;
+          });
+        return;
+      }
+      openReloadId.current = id;
+      setError("");
+      setReloadRequest({ id, force, changes, external });
+    };
     const install = (id: number) => {
       // The download can finish long after the Updates page closed. Make the
       // document inert before acknowledging the install, including on Windows.
       const pending = collectPending();
-      if (handling.current || pending.changes.length || pending.external.length) {
+      if (handling.current || reloadHandling.current || pending.changes.length || pending.external.length) {
         void reply("block", id).catch(warn);
         return;
       }
-      flushSync(() => setInstallation(id));
+      flushSync(() => updateInstallation(id));
       void reply("install", id).catch(() => {
-        setInstallation((active) => active === id ? undefined : active);
+        updateInstallation((active) => active === id ? undefined : active);
         warn();
       });
     };
     const navigate = (id: number) => {
-      // Reconnect supersedes any open quit modal so it is never hidden behind a dead daemon save prompt.
+      // Reconnect supersedes any open quit or reload modal so it is never hidden behind a dead daemon save prompt.
       if (openRequestId.current !== null) {
         const superseded = openRequestId.current;
         openRequestId.current = null;
         handling.current = false;
         void reply("cancel", superseded).catch(() => undefined);
       }
+      dismissOpenReload();
+      reconnectRef.current = true;
       const { changes, external } = collectPending();
       setRequest(undefined);
-      setInstallation(undefined);
+      updateInstallation(undefined);
       setError("");
       setReconnectError("");
       setDraftNotice("");
@@ -153,13 +221,15 @@ export function CodeQuitGuard() {
     };
     const unbind = [
       listen("orbyn:code-install", install),
-      listen("orbyn:code-release", id => setInstallation((active) => active === id ? undefined : active)),
+      listen("orbyn:code-release", id => updateInstallation((active) => active === id ? undefined : active)),
       listen("orbyn:code-reconnect", navigate),
     ];
     window.addEventListener("orbyn:code-quit", receive);
+    window.addEventListener("orbyn:code-reload", receiveReload);
     void reply("arm", 0).catch(warn);
     return () => {
       window.removeEventListener("orbyn:code-quit", receive);
+      window.removeEventListener("orbyn:code-reload", receiveReload);
       unbind.forEach(stop => stop());
     };
   }, []);
@@ -308,6 +378,67 @@ export function CodeQuitGuard() {
           return <li key={`code-${index}`}><strong>{doc.file.path}</strong> <span>{name} · {worktreeId}</span></li>;
         })}
         {request.external.map((buffer) => {
+          const name = projects?.find(project => project.id === buffer.projectId)?.name ?? buffer.projectId;
+          return <li key={`ext-${buffer.id}`}><strong>{buffer.path}</strong> <span>{name} · {buffer.worktreeId || "File panel"}</span></li>;
+        })}
+      </ul>
+      {error && <p role="alert" className="field-error">{error}</p>}
+    </Dialog>;
+  }
+  if (reloadRequest) {
+    const finishReload = async (action: "save" | "discard" | "cancel") => {
+      if (busy) return;
+      setBusy(true);
+      setError("");
+      let undoCode: (() => void) | undefined;
+      let undoExternal: (() => void) | undefined;
+      try {
+        if (action !== "cancel") {
+          const discard = action === "discard";
+          if (reloadRequest.changes.length > 0) undoCode = await prepareCodeExit(reloadRequest.changes, discard);
+          if (reloadRequest.external.length > 0) undoExternal = await prepareExternalExit(reloadRequest.external, discard);
+        }
+        if (openReloadId.current !== reloadRequest.id) {
+          undoExternal?.();
+          undoCode?.();
+          return;
+        }
+        await resolveReload(reloadRequest.id, action !== "cancel");
+        if (openReloadId.current === reloadRequest.id) {
+          openReloadId.current = null;
+          setReloadRequest(undefined);
+          reloadHandling.current = false;
+        }
+      } catch (reason) {
+        undoExternal?.();
+        undoCode?.();
+        if (openReloadId.current !== reloadRequest.id) return;
+        if (action === "cancel") {
+          openReloadId.current = null;
+          setReloadRequest(undefined);
+          reloadHandling.current = false;
+        } else {
+          setError(reason instanceof Error ? reason.message : "Couldn’t reload. Your remaining edits are still open.");
+          setReloadRequest({ id: reloadRequest.id, force: reloadRequest.force, ...collectPending() });
+        }
+      } finally {
+        setBusy(false);
+      }
+    };
+    const cancelReload = () => void finishReload("cancel");
+    return <Dialog title="Save changes before reloading?" busy={busy} onClose={cancelReload} showClose={false} footer={<>
+      <Button tone="danger" disabled={busy} onClick={() => void finishReload("discard")}>Discard &amp; Reload</Button>
+      <Button disabled={busy} data-dialog-focus onClick={cancelReload}>Cancel</Button>
+      <Button tone="primary" busy={busy} disabled={busy} onClick={() => void finishReload("save")}>Save &amp; Reload</Button>
+    </>}>
+      <p>Reloading will discard unsaved Code edits. Save your changes first or discard them to continue.</p>
+      <ul className="code-quit-files">
+        {reloadRequest.changes.map(({ session, doc }, index) => {
+          const { projectId, worktreeId } = session.root;
+          const name = projects?.find(project => project.id === projectId)?.name ?? projectId;
+          return <li key={`code-${index}`}><strong>{doc.file.path}</strong> <span>{name} · {worktreeId}</span></li>;
+        })}
+        {reloadRequest.external.map((buffer) => {
           const name = projects?.find(project => project.id === buffer.projectId)?.name ?? buffer.projectId;
           return <li key={`ext-${buffer.id}`}><strong>{buffer.path}</strong> <span>{name} · {buffer.worktreeId || "File panel"}</span></li>;
         })}

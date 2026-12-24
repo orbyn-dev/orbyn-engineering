@@ -137,6 +137,10 @@ export function runShellCommand(command: string, route: Route): boolean {
     case "ide.toggleMode":
       void useIdeMode.getState().toggleMode();
       return true;
+    case "ide.toggleChat":
+      if (route.name === "settings" || document.querySelector(".main-view[hidden]")) return false;
+      useIdeMode.getState().toggleThreadDock();
+      return true;
     case "focus.toggle":
       if (route.name !== "thread" || !canFocusChat(thread, layoutForWidth(window.innerWidth))) return false;
       useFocusView.getState().toggle(route.id);

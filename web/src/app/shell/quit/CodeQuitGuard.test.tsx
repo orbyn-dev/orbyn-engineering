@@ -322,3 +322,130 @@ it("protects external FileViewer/FileEditor dirty buffers across quit, rollback,
   expect(saveExternal).toHaveBeenCalledTimes(1);
   await waitFor(confirmed);
 });
+
+const askReload = (id = 61, force = false) => act(() => {
+  window.dispatchEvent(new CustomEvent("orbyn:code-reload", { detail: { id, force } }));
+});
+
+it("approves clean reload immediately without showing a guard dialog", async () => {
+  render(<CodeQuitGuard />);
+  askReload(61, false);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("resolve_code_reload", { id: 61, approve: true }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  askReload(62, true);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("resolve_code_reload", { id: 62, approve: true }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("guards Cmd+R / Cmd+Shift+R reload on dirty drafts with Save & Reload, Discard & Reload, and Cancel", async () => {
+  const session = await edit("main", "dirty.ts");
+  render(<CodeQuitGuard />);
+
+  // Cancel preserves drafts and notifies Tauri with approve: false.
+  askReload(71, false);
+  expect(screen.getByRole("dialog", { name: "Save changes before reloading?" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  expect(screen.getByText("dirty.ts")).toBeVisible();
+  await choose("Cancel");
+  expect(invoke).toHaveBeenLastCalledWith("resolve_code_reload", { id: 71, approve: false });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(session.find("dirty.ts")?.text).toBe("main edit");
+
+  // Save failure preserves drafts and refuses to approve reload.
+  save.mockRejectedValueOnce(new Error("Disk full"));
+  askReload(72, true);
+  await choose("Save & Reload");
+  expect(screen.getByRole("alert")).toHaveTextContent("Disk full");
+  expect(invoke).not.toHaveBeenCalledWith("resolve_code_reload", { id: 72, approve: true });
+  expect(session.find("dirty.ts")?.text).toBe("main edit");
+
+  // Retrying Save & Reload saves and approves reload.
+  await choose("Save & Reload");
+  expect(save).toHaveBeenCalledWith({ path: "dirty.ts", content: "main edit", base_revision: "original" });
+  expect(invoke).toHaveBeenLastCalledWith("resolve_code_reload", { id: 72, approve: true });
+  expect(pendingCodeChanges()).toHaveLength(0);
+});
+
+it("rolls back staged discard if resolve_code_reload fails and allows Discard & Reload on retry", async () => {
+  const session = await edit("main", "scratch.ts");
+  render(<CodeQuitGuard />);
+  askReload(81, false);
+  invoke.mockRejectedValueOnce(new Error("Window busy"));
+  await choose("Discard & Reload");
+  expect(screen.getByRole("alert")).toHaveTextContent("Window busy");
+  expect(session.find("scratch.ts")?.text).toBe("main edit");
+
+  await choose("Discard & Reload");
+  expect(invoke).toHaveBeenLastCalledWith("resolve_code_reload", { id: 81, approve: true });
+  expect(save).not.toHaveBeenCalled();
+  expect(pendingCodeChanges()).toHaveLength(0);
+});
+
+it("cancels an open reload dialog when reconnect supersedes it", async () => {
+  await edit("main", "open.ts");
+  render(<CodeQuitGuard />);
+  askReload(91, false);
+  expect(screen.getByRole("dialog", { name: "Save changes before reloading?" })).toBeVisible();
+
+  lifecycle("reconnect", 92);
+  expect(invoke).toHaveBeenCalledWith("resolve_code_reload", { id: 91, approve: false });
+  expect(screen.queryByRole("dialog", { name: "Save changes before reloading?" })).toBeNull();
+  expect(screen.getByRole("dialog", { name: "Keep your edits before reconnecting" })).toBeVisible();
+});
+
+it("ignores duplicate clean reload for the same in-flight nonce and rejects reload during install or reconnect", async () => {
+  let finishClean!: () => void;
+  invoke.mockImplementation((command: string, args?: { id?: number; approve?: boolean }) => {
+    if (command === "resolve_code_reload" && args?.id === 101 && args?.approve === true) {
+      return new Promise<void>((resolve) => { finishClean = resolve; });
+    }
+    return Promise.resolve(undefined);
+  });
+
+  render(<CodeQuitGuard />);
+  askReload(101, false);
+  askReload(101, true);
+  expect(invoke).toHaveBeenCalledWith("resolve_code_reload", { id: 101, approve: true });
+  expect(invoke).not.toHaveBeenCalledWith("resolve_code_reload", { id: 101, approve: false });
+
+  await act(async () => {
+    finishClean();
+    await Promise.resolve();
+  });
+
+  // Active update install rejects a stale reload event without closing the install modal.
+  lifecycle("install", 102);
+  askReload(103, false);
+  expect(invoke).toHaveBeenCalledWith("resolve_code_reload", { id: 103, approve: false });
+  expect(screen.getByRole("dialog", { name: "Installing update" })).toBeVisible();
+  lifecycle("release", 102);
+
+  // Active reconnect rejects reload without disturbing reconnect recovery.
+  await edit("main", "reconnect.ts");
+  lifecycle("reconnect", 104);
+  askReload(105, true);
+  expect(invoke).toHaveBeenCalledWith("resolve_code_reload", { id: 105, approve: false });
+  expect(screen.getByRole("dialog", { name: "Keep your edits before reconnecting" })).toBeVisible();
+});
+
+it("does not approve reload if reconnect supersedes an in-flight Save & Reload", async () => {
+  await edit("main", "slow.ts");
+  let finishSave!: (result: ReturnType<typeof file>) => void;
+  save.mockImplementationOnce(() => new Promise((resolve) => { finishSave = resolve; }));
+
+  render(<CodeQuitGuard />);
+  askReload(111, false);
+  expect(screen.getByRole("dialog", { name: "Save changes before reloading?" })).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Save & Reload" }));
+  lifecycle("reconnect", 112);
+  expect(invoke).toHaveBeenCalledWith("resolve_code_reload", { id: 111, approve: false });
+
+  await act(async () => {
+    finishSave(file("slow.ts", "main edit", "saved"));
+    await Promise.resolve();
+  });
+  expect(invoke).not.toHaveBeenCalledWith("resolve_code_reload", { id: 111, approve: true });
+  expect(screen.getByRole("dialog", { name: "Keep your edits before reconnecting" })).toBeVisible();
+});
