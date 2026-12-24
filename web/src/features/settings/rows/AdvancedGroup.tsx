@@ -22,6 +22,10 @@ export function AdvancedGroup({
   const rootRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
+    if (defaultOpen) setOpen(true);
+  }, [defaultOpen]);
+
+  useEffect(() => {
     const node = rootRef.current;
     if (!node) return;
     const onReveal = () => setOpen(true);

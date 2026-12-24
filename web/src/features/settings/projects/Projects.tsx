@@ -12,6 +12,7 @@ import { ConfirmFacts } from "../rows/ConfirmFacts";
 import { ProjectActions } from "./ProjectActions";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
+import { settingsLabel } from "../settingsSearch";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Loading } from "../../../product/ui/states";
@@ -326,6 +327,11 @@ function ProjectSelection({ hideModelDefaults }: { hideModelDefaults: boolean })
           description: "Default folder where new projects are created.",
           render: (value, save, control) => <BaseDirectoryControl value={value} save={save} disabled={control.disabled || blocked} />,
         }] }]} />
+        <SettingGroup>
+          <SettingRow settingId="projects-actions" title={settingsLabel("projects-actions")} description={catalog.groups.length > 0 ? "Reusable commands and scripts are configured per project. Choose a project above to edit its actions." : "Add a project to configure reusable commands and scripts."}>
+            {catalog.groups.length === 1 ? <Button small tone="quiet" onClick={() => scope.select({ kind: "project_group", group_key: catalog.groups[0]!.key })}>Open {catalog.groups[0]!.label}</Button> : null}
+          </SettingRow>
+        </SettingGroup>
         {!hideModelDefaults ? (
           <>
             <ProjectModelDefaults query={scope.query} disabled={blocked} />
@@ -338,7 +344,7 @@ function ProjectSelection({ hideModelDefaults }: { hideModelDefaults: boolean })
         </ProjectName>
         {members[0] ? <RepositoriesSection projectId={members[0].project_id} projectName={group.label} disabled={blocked} /> : null}
         <fieldset className="preference-control" disabled={blocked}>
-          <PreferenceGroups groups={[{ title: "", rows: [{ key: "default_project_scripts", title: "Actions", stacked: true, inheritance: true,
+          <PreferenceGroups groups={[{ title: "", rows: [{ key: "default_project_scripts", title: settingsLabel("projects-actions"), stacked: true, inheritance: true,
             render: (value, _save, control) => <ProjectActions value={value} control={control} /> }] }]} />
         </fieldset>
         {!hideModelDefaults ? (

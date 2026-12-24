@@ -26,7 +26,7 @@ export function ProvidersModelsHub() {
         <FallbackModel disabled={blocked} />
       </div>
       <SettingGroup title="MCP servers">
-        <SettingRow settingId="providers-mcp-servers" title={settingsLabel("providers-mcp-servers")} description="Edit provider-owned MCP servers inside a provider’s Config tab above, or inspect configured servers and tools across providers.">
+        <SettingRow settingId="providers-mcp-servers" title={settingsLabel("providers-mcp-servers")} description="Edit provider-owned MCP servers in a provider’s Advanced tab above, or inspect configured servers and tools across providers.">
           <LinkButton small href={routeHref({ name: "plugins", plugin: "mcp" })} onClick={go({ name: "plugins", plugin: "mcp" })}>Inspect MCP &amp; tools</LinkButton>
         </SettingRow>
       </SettingGroup>

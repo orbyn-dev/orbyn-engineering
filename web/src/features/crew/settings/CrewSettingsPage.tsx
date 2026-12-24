@@ -21,7 +21,7 @@ import {
   buildCustomCrewRole,
   toWireProvider,
 } from "../home/crewProfileCodec";
-import { effectiveChiefWakeCeiling, projectPolicyView } from "../home/execution/crewExecutionPolicy";
+import { DEFAULT_CHIEF_WAKE_CEILING, effectiveChiefWakeCeiling, projectPolicyView } from "../home/execution/crewExecutionPolicy";
 import { loadBotSelection, saveBotSelection } from "../home/selection/crewSelectionActions";
 import { selectionPreflightError } from "../home/selection/crewSelection";
 import { useCrewSelection } from "../home/selection/useCrewSelection";
@@ -440,7 +440,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
       <CrewAdvancedGroup
         id="crew-advanced"
         label="Advanced"
-        summary={isProjectScope ? "Concurrency, wake ceiling, worktrees, safety limits, lessons, and review capacity" : "Concurrency, budgets, disk space, and review capacity"}
+        summary={isProjectScope ? "Concurrency, wake ceiling, worktrees, safety limits, lessons, and review capacity" : "Concurrency, wake ceiling, budgets, disk space, and review capacity"}
         onOpenChange={setAdvancedOpen}
       >
         <div className="crew-basics-list">
@@ -486,7 +486,11 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
                 <span className="crew-policy-unit">wakes</span>
               </div>
             </SettingLine>
-          ) : null}
+          ) : (
+            <SettingLine id="crew-chief-wake-ceiling" title="Chief wake ceiling" description={projectsList.length > 0 ? `Automatic Chief-of-Staff wakes in a row before pausing (default ${DEFAULT_CHIEF_WAKE_CEILING} per project). Select a project above to customize.` : "Add a project to customize the chief wake ceiling."}>
+              {projectsList.length === 1 ? <NativeButton variant="ghost" size="sm" onClick={() => selectProject(projectsList[0]!.id)}>Open {projectsList[0]!.name}</NativeButton> : <span className="crew-setting-desc">Default {DEFAULT_CHIEF_WAKE_CEILING} wakes</span>}
+            </SettingLine>
+          )}
 
           <SettingLine id="crew-clean-up-bot-worktrees" title="Clean up bot worktrees" description="Remove temporary worktree folders automatically after work finishes.">
             <NativeSelect

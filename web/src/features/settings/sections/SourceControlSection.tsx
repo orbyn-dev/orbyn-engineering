@@ -12,12 +12,18 @@ const TABS: readonly { id: SourceControlTab; label: string }[] = [
   { id: "forges", label: "Forges & Accounts" },
 ];
 
+const tabForRow = (row?: string): SourceControlTab | undefined =>
+  !row ? undefined
+    : /^(repository-access|issue-trackers)$/.test(row) ? "forges"
+    : /^(start-from-origin|submodules|branch-|automatic-worktree-cleanup|delete-settled-worktrees)/.test(row) ? "worktrees"
+    : undefined;
+
 export function SourceControlSection({ initialTab }: { initialTab?: SourceControlTab } = {}) {
   const route = useRoute();
   const isSourceControlRoute = route.name === "settings" && (route.section === "providers" || route.section === "source-control");
   const routeTab = isSourceControlRoute ? route.tab : undefined;
   const routeRow = isSourceControlRoute ? route.row : undefined;
-  const [activeTab, setActiveTab] = useState<SourceControlTab>(initialTab ?? routeTab ?? "git-prs");
+  const [activeTab, setActiveTab] = useState<SourceControlTab>(initialTab ?? routeTab ?? tabForRow(routeRow) ?? "git-prs");
   const baseId = useId();
   const gitPrsRef = useRef<HTMLDivElement | null>(null);
   const worktreesRef = useRef<HTMLDivElement | null>(null);
@@ -29,7 +35,9 @@ export function SourceControlSection({ initialTab }: { initialTab?: SourceContro
     const nextKey = `${routeTab ?? ""}|${routeRow ?? ""}`;
     if (nextKey !== prevRouteKey.current) {
       prevRouteKey.current = nextKey;
+      const rowTab = tabForRow(routeRow);
       if (routeTab) setActiveTab(routeTab);
+      else if (rowTab) setActiveTab(rowTab);
       else if (!routeRow) setActiveTab("git-prs");
     }
   }, [isSourceControlRoute, routeTab, routeRow]);

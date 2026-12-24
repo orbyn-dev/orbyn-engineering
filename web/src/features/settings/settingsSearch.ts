@@ -11,7 +11,7 @@ export interface SettingSearchItem {
   macosOnly?: boolean;
   /** The row is drawn only when the client itself is a Mac. */
   macClientOnly?: boolean;
-  availability?: "cli" | "accessibility" | "screen_recording";
+  availability?: "cli" | "accessibility";
 }
 
 /** Labels shared by the actual rows and search; dynamic records are not settings. */
@@ -112,7 +112,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "appearance-dark-theme", "title": "Dark theme", "section": "general", "keywords": "preset palette scheme"},
   {"id": "appearance-light-theme", "title": "Light theme", "section": "general", "keywords": "preset palette scheme"},
   {"id": "general-accessibility", "title": "Accessibility", "section": "safety", "desktopOnly": true, "availability": "accessibility"},
-  {"id": "general-screen-recording", "title": "Screen Recording", "section": "safety", "desktopOnly": true, "availability": "screen_recording"},
+  {"id": "general-screen-recording", "title": "Screen Recording", "section": "safety", "keywords": "snapshot snap shot screen capture permissions macos tcc"},
   {"id": "safety-protected-apps", "title": "Protected apps blocklist", "section": "safety", "keywords": "excluded apps blocklist password manager keychain"},
   {"id": "safety-guardrails", "title": "Safety guardrails", "section": "safety", "keywords": "wake ceiling stall crash loop panic abort"},
   {"id": "budgets-daily-cap", "title": "Daily spend cap", "section": "budgets", "keywords": "budget dollars usd limit cost cap spend"},
@@ -134,12 +134,39 @@ export function settingSearchId(section: SettingsSection, title: string): string
   return SETTINGS.find((item) => item.section === section && item.title === title)?.id;
 }
 
+const SECTION_LABELS: Readonly<Record<SettingsSection, string>> = {
+  general: "general", crew: "crew & bots", harness: "orbyn harness", providers: "providers & models",
+  safety: "permissions & safety", secrets: "vault", budgets: "usage & budgets", maintenance: "system & shortcuts",
+};
+
+const wordMatches = (text: string, word: string) =>
+  text.includes(word) || ((word === "pr" || word === "prs") && text.includes("pull request"));
+
+function matchRank(item: SettingSearchItem, title: string, query: string, words: readonly string[]): number {
+  if (title === query) return 0;
+  if (title.startsWith(query)) return 1;
+  if (title.includes(query)) return 2;
+  if (words.every((w) => wordMatches(title, w))) return 3;
+  const sectionText = `${item.section} ${SECTION_LABELS[item.section]}`;
+  if (sectionText.includes(query) || words.every((w) => wordMatches(sectionText, w))) return 4;
+  return words.every((w) => wordMatches(`${title} ${sectionText}`, w)) ? 5 : 6;
+}
+
 /** `macos` is the platform the service reports, from `api.info()`: a macOS-only row is left out everywhere else. */
 export function searchSettings(query: string, desktop: boolean, available?: ReadonlySet<SettingSearchItem["availability"]>, macos = false): readonly SettingSearchItem[] {
   const words = query.normalize("NFKC").toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
+  const normalized = words.join(" ");
   // A short initialism must not also match every occurrence of “project” and “provider”.
-  return SETTINGS.filter((item) => (!item.desktopOnly || desktop) && (!item.macosOnly || macos) && (!item.macClientOnly || isMacClient()) && (!item.availability || !available || available.has(item.availability)) && words.every((word) =>
-    word === "pr" || word === "prs" ? item.title.toLocaleLowerCase().includes("pull request") || item.keywords?.includes("pull request") :
-    `${item.title} ${item.keywords ?? ""} ${item.section}`.normalize("NFKC").toLocaleLowerCase().includes(word)));
+  const matched = SETTINGS.flatMap((item, index) => {
+    if ((item.desktopOnly && !desktop) || (item.macosOnly && !macos) || (item.macClientOnly && !isMacClient())) return [];
+    if (item.availability && available && !available.has(item.availability)) return [];
+    const title = item.title.normalize("NFKC").toLocaleLowerCase();
+    const keywords = (item.keywords ?? "").normalize("NFKC").toLocaleLowerCase();
+    const haystack = `${title} ${keywords} ${item.section}`;
+    const ok = words.every((w) => (w === "pr" || w === "prs" ? title.includes("pull request") || keywords.includes("pull request") : haystack.includes(w)));
+    return ok ? [{ item, index, rank: matchRank(item, title, normalized, words) }] : [];
+  });
+  matched.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  return matched.map((entry) => entry.item);
 }

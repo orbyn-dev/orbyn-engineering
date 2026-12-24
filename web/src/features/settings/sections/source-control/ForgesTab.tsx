@@ -5,7 +5,7 @@ import { useConnection } from "../../../../product/state/connection";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { NativeButton } from "../../../../ui/native";
-import { IssueTrackersSettings } from "../../../issues";
+import { IssueTrackersSettings, useTrackers } from "../../../issues";
 import { listForges } from "../../api";
 import { useSettingsScope } from "../../rows/SettingsScopeContext";
 import { extractGitHubHostAccounts, ForgeIdentityRules } from "../forge-identity/ForgeIdentityRules";
@@ -65,6 +65,7 @@ export function ForgesTab() {
   const [rulesVersion, setRulesVersion] = useState(0);
   const bumpRules = () => setRulesVersion((v) => v + 1);
   const { scopedProject, repoProject, repoPickerProjects } = useForgeProjects(pickedRepoProjectId);
+  const trackers = useTrackers();
   const forges = useAsync("forges", (signal) => listForges(signal));
   const offline = useConnection((state) => state.offline);
   const hosts = useHostSwitch(forges.reload);
@@ -132,7 +133,18 @@ export function ForgesTab() {
         onRulesChanged={bumpRules}
         scanning={forges.refreshing || hosts.busy !== null}
       />
-      <IssueTrackersSettings projectId={scopedProject?.id ?? null} />
+      {trackers.rows !== null ? <IssueTrackersSettings projectId={scopedProject?.id ?? null} />
+        : trackers.status === "error" ? (
+          <section id="source-control-issue-trackers" tabIndex={-1} aria-labelledby="trk-error-head">
+            <div className="set-hosts-head"><b id="trk-error-head">Issue trackers</b></div>
+            <ErrorState title="Couldn’t load issue trackers" failure={trackers.error!} onRetry={trackers.reload} />
+          </section>
+        ) : trackers.status === "ready" ? (
+          <section id="source-control-issue-trackers" tabIndex={-1} aria-labelledby="trk-unavailable-head">
+            <div className="set-hosts-head"><b id="trk-unavailable-head">Issue trackers</b></div>
+            <p className="setting-line-desc">Issue trackers are not enabled on this service.</p>
+          </section>
+        ) : null}
     </>
   );
 }
