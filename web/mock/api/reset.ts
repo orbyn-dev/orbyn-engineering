@@ -116,6 +116,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     ctx.signedIn = false;
     ctx.infoPatch = {};
     ctx.modelLists = {};
+    ctx.harnessMock.reset();
     ctx.antigravity = {
       instance_id: "antigravity",
       auth_method: "oauth-personal",

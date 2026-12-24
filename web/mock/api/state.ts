@@ -46,6 +46,7 @@ import type { UploadedAttachment } from "../crew/directAttachments.ts";
 import { createOracleMock } from "../oracle.ts";
 import { preferenceCatalog } from "../preferenceCatalog.ts";
 import { createPluginsMock } from "./plugins.ts";
+import { createHarnessMock } from "./harness/store.ts";
 import { createMemoryMock } from "./memory/store.ts";
 import { createDigestScheduleMock, createEngineHostMock } from "./qa/tools.ts";
 import { createQuestionsMock } from "../questions.ts";
@@ -171,6 +172,7 @@ export function createMockContext(options: MockOptions = {}) {
     proposalsMock: null as unknown as ReturnType<typeof createSkillProposalsMock>,
     secretsMock: null as unknown as ReturnType<typeof createSecretsMock>,
     memoryMock: createMemoryMock(),
+    harnessMock: null as unknown as ReturnType<typeof createHarnessMock>,
     digestScheduleMock: createDigestScheduleMock(),
     engineHostMock: createEngineHostMock(),
 
@@ -383,6 +385,12 @@ export function createMockContext(options: MockOptions = {}) {
     knownRepo: (repo) => ctx.projects.some((one) => one.id === repo),
   });
   ctx.secretsMock = createSecretsMock(() => ctx.projects.map((project) => ({ id: project.id, name: project.name })));
+  ctx.harnessMock = createHarnessMock({
+    now: () => ctx.now(),
+    onCatalogChanged: (models) => {
+      ctx.modelLists["orbyn-harness"] = models;
+    },
+  });
 
   return ctx;
 }
