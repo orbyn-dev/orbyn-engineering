@@ -1,5 +1,5 @@
 import { ArrowUp } from "lucide-react";
-import { ComposerDictateButton, ComposerStartVoiceButton } from "../../voice";
+import { ComposerDictateButton, ComposerStartVoiceButton } from "../../../voice";
 
 export interface DraftComposerActionsProps {
   scopeId: string; showVoiceStart: boolean; dictateDisabled: boolean; pasteBlocked: boolean; sendDisabled: boolean;

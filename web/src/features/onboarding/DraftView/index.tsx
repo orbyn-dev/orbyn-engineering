@@ -33,7 +33,7 @@ import { DraftProjectPicker } from "../DraftProjectPicker";
 import { DRAFT_KEY, hasNewDraft, SCRATCH, useDraftStore } from "../../../product/state/draftStore";
 import { MissingDraftProject, ReviewLaunch } from "./DraftRecovery";
 import { DraftCheckoutFields } from "./DraftCheckoutFields";
-import { DraftComposerActions } from "./DraftComposerActions";
+import { DraftComposerActions } from "./composer/DraftComposerActions";
 import { DraftFallbackBanner } from "./DraftFallbackBanner";
 import { DraftThumbnail } from "./attachments/DraftThumbnail";
 import { DraftHero } from "./DraftHero";

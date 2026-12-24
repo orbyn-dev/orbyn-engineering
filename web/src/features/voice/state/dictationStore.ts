@@ -47,6 +47,7 @@ function cleanupOwnedVoiceStore(seq: number): void {
   const finish = () => {
     if (seq !== dictationSeq) return;
     const v = useVoiceStore.getState();
+    if (v.autoDeliver && v.phase !== "idle") return;
     if (v.partialText || v.finalText || v.error || !v.autoDeliver || v.phase !== "idle") useVoiceStore.setState({ partialText: "", finalText: "", error: null, autoDeliver: true, phase: "idle", vadActive: false });
   };
   if (voice.phase === "listening" || voice.activeSessionId !== null) {
