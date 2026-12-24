@@ -73,9 +73,15 @@
 
 .psr-title {
   margin: 0;
-  font-size: var(--text-section);
-  font-weight: 600;
+  font-size: var(--text-page);
+  font-weight: 500;
+  line-height: 28px;
+  letter-spacing: -0.015em;
   color: var(--color-text);
+}
+
+.psr-title:focus {
+  outline: none;
 }
 
 .psr-subtitle {

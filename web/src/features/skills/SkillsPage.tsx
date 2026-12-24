@@ -180,11 +180,27 @@ export function SkillsPage({ skill }: { skill?: string }) {
       if (!crewSettled)
         return (
           <section className="skills-page" aria-label="Skill">
-            <header className="skills-heading">
-              <NarrowBack to={{ name: "skills", projectId }} />
-              <h1 ref={heading} tabIndex={-1} data-page-title>
-                {skill}
-              </h1>
+            <header className="skills-heading skills-heading-detail">
+              <nav className="skills-crumbs" aria-label="Breadcrumb">
+                <a
+                  href={routeHref({ name: "skills", projectId })}
+                  onClick={(event) => {
+                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                    event.preventDefault();
+                    navigate({ name: "skills", projectId });
+                  }}
+                >
+                  Skills
+                </a>
+                <span aria-hidden>/</span>
+                <span aria-current="page">{skill}</span>
+              </nav>
+              <div className="skills-heading-row">
+                <NarrowBack to={{ name: "skills", projectId }} />
+                <h1 ref={heading} tabIndex={-1} data-page-title>
+                  {skill}
+                </h1>
+              </div>
             </header>
             <div className="skills-loading" role="status" aria-label="Loading skills">
               <div className="skills-placeholder" />
@@ -194,15 +210,32 @@ export function SkillsPage({ skill }: { skill?: string }) {
       return null;
     }
     const label = selected.category.trim();
+    const backHref = routeHref({ name: "skills", projectId });
     return (
       <section className="skills-page" aria-label="Skill">
-        <header className="skills-heading">
-          <NarrowBack to={{ name: "skills", projectId }} />
-          <h1 ref={heading} tabIndex={-1} data-page-title>
-            {selected.name}
-          </h1>
-          <span className="skills-subtitle">{label ? `Built in · ${label}` : "Built in"}</span>
-          {selected.enabled ? <SkillDraftAction name={selected.name} projectId={projectId} /> : <span className="skills-subtitle">Disabled</span>}
+        <header className="skills-heading skills-heading-detail">
+          <nav className="skills-crumbs" aria-label="Breadcrumb">
+            <a
+              href={backHref}
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                navigate({ name: "skills", projectId });
+              }}
+            >
+              Skills
+            </a>
+            <span aria-hidden>/</span>
+            <span aria-current="page">{selected.name}</span>
+          </nav>
+          <div className="skills-heading-row">
+            <NarrowBack to={{ name: "skills", projectId }} />
+            <h1 ref={heading} tabIndex={-1} data-page-title>
+              {selected.name}
+            </h1>
+            <span className="skills-subtitle">{label ? `Built in · ${label}` : "Built in"}</span>
+            {selected.enabled ? <SkillDraftAction name={selected.name} projectId={projectId} /> : <span className="skills-subtitle">Disabled</span>}
+          </div>
         </header>
         <div className="skills-detail skills-detail-one">
           {selected.description ? <section>

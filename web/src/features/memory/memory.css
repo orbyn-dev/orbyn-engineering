@@ -47,6 +47,15 @@
   flex-wrap: wrap;
 }
 
+.mem-head-title h1 {
+  margin: 0;
+  font-size: var(--text-page);
+  font-weight: 500;
+  line-height: 28px;
+  letter-spacing: -0.015em;
+  color: var(--color-text);
+}
+
 .mem-count,
 .mem-muted {
   color: var(--color-muted);
@@ -429,6 +438,17 @@
   font-size: var(--text-meta);
   font-weight: 500;
   color: var(--color-textSoft);
+}
+
+.mem-form .segmented {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.mem-form .segmented button {
+  flex: 1 1 0;
+  height: 28px;
 }
 
 @container mem (max-width: 560px) {
