@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import type { Thread } from "../../../api/types";
+import { isMacClient } from "../../../lib/platform";
+import { setActiveKeybindingRules } from "../../../product/shell/shortcuts";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
@@ -38,6 +40,7 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
 
   afterEach(() => {
     cleanup();
+    setActiveKeybindingRules(null);
     vi.useRealTimers();
     useVoiceStore.getState().reset();
     useDictationStore.getState().reset();
@@ -107,18 +110,22 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
     expect(screen.getByRole("textbox")).toHaveValue("Ship the duplex voice picker with hold to talk");
   });
 
-  it("supports keyboard ⌘D / Ctrl+D tap-vs-hold dictation, prevents diff.toggle double-fire, and ignores conflicting modifiers", () => {
+  it("supports keyboard ⌘D / Ctrl+D tap-vs-hold dictation from anywhere, respects guards, and follows live rebinds", () => {
     vi.useFakeTimers();
-    const modInit = /mac/i.test(navigator.platform || navigator.userAgent)
-      ? { metaKey: true, ctrlKey: false }
-      : { ctrlKey: true, metaKey: false };
-    render(<Composer thread={thread} engine={null} showContext />);
+    const modInit = isMacClient() ? { metaKey: true, ctrlKey: false } : { ctrlKey: true, metaKey: false };
+    render(<><button type="button" data-testid="outside-btn">Transcript</button><input aria-label="Outside filter" /><div className="terminal-drawer-body"><textarea aria-label="Terminal" /></div><Composer thread={thread} engine={null} showContext /></>);
 
     const diffToggleSpy = vi.fn();
     document.addEventListener("keydown", diffToggleSpy);
     try {
-      const box = screen.getByRole("textbox");
-      box.focus();
+      const box = screen.getByRole("textbox", { name: /Message|Prompt|Ask/i });
+      for (const el of [screen.getByLabelText("Terminal"), screen.getByLabelText("Outside filter")]) {
+        el.focus();
+        act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", ...modInit, cancelable: true })));
+        expect(useDictationStore.getState().active).toBe(false);
+      }
+      diffToggleSpy.mockClear();
+      screen.getByTestId("outside-btn").focus();
 
       act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", shiftKey: true, ...modInit, cancelable: true })));
       expect(useDictationStore.getState().active).toBe(false);
@@ -129,6 +136,7 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
       act(() => document.dispatchEvent(tapDown));
       expect(tapDown.defaultPrevented).toBe(true);
       expect(diffToggleSpy).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(box);
       act(() => {
         vi.advanceTimersByTime(100);
         window.dispatchEvent(new KeyboardEvent("keyup", { key: "d", code: "KeyD", ...modInit }));
@@ -144,15 +152,17 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
       expect(useDictationStore.getState().active).toBe(false);
       expect(box).toHaveValue("First tap utterance");
 
+      act(() => setActiveKeybindingRules([{ key: "mod+shift+v", command: "composer.dictate", when: "!terminalFocus", remove: false }]));
+      expect(screen.getByTestId("composer-dictate-btn")).toHaveAttribute("title", expect.stringMatching(/Click or hold (⌘⇧V|Ctrl\+Shift\+V) to dictate/));
       act(() => {
-        document.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", ...modInit, cancelable: true }));
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "v", code: "KeyV", shiftKey: true, ...modInit, cancelable: true }));
         vi.advanceTimersByTime(DICTATION_HOLD_MS + 50);
       });
       expect(diffToggleSpy).not.toHaveBeenCalled();
       expect(useDictationStore.getState().mode).toBe("hold");
       act(() => {
         useDictationStore.getState().setInterimText("and held utterance");
-        window.dispatchEvent(new KeyboardEvent("keyup", { key: "d", code: "KeyD", ...modInit }));
+        window.dispatchEvent(new KeyboardEvent("keyup", { key: "v", code: "KeyV", shiftKey: true, ...modInit }));
       });
       expect(useDictationStore.getState().active).toBe(false);
       expect(box).toHaveValue("First tap utterance and held utterance");

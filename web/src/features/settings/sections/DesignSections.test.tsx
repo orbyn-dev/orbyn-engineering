@@ -179,7 +179,7 @@ it("names the two panel toggles Toggle Changes and Toggle Browser and shows wher
   mock.setKeybindings({
     path: "/tmp/keybindings.json", issues: [], conflicts: [],
     rules: [
-      { key: "mod+d", command: "diff.toggle", when: "!terminalFocus", remove: false },
+      { key: "mod+shift+d", command: "diff.toggle", when: "!terminalFocus && !dialogOpen", remove: false },
       { key: "mod+shift+j", command: "preview.toggle", when: null, remove: false },
     ],
   });

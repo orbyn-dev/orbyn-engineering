@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { api, readPreferences } from "../api";
 import type { Project } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
+import { formatShortcutChord } from "../../../product/shell/shortcutLabels";
 import { draftProjectSelection } from "../../../product/state/draftStore";
 import { useUi } from "../../../product/state/ui";
 import { navigate } from "../../../product/state/route";
@@ -227,7 +228,6 @@ function Folders({ onNew, onClone, onBrowse, onClose, added, onAdded }: {
     }
   };
   const hoverAt = (index: number) => setActive((prev) => (prev === index ? prev : index));
-  const isMac = /mac/i.test(navigator.platform);
   const currentListing = listing.status !== "error" ? listing.data : null;
   const currentIsGit = currentListing
     ? (currentListing.is_git ?? knownGitRef.current.get(dropTrailingSlash(currentListing.path)) ?? false)
@@ -260,7 +260,7 @@ function Folders({ onNew, onClone, onBrowse, onClose, added, onAdded }: {
         <button type="button" className="add-project-choose" disabled={busy} onClick={() => void browse()}>
           <FolderOpen size={15} aria-hidden />
           <span>Choose folder…</span>
-          <kbd className="add-project-kbd">{isMac ? "⌘O" : "Ctrl O"}</kbd>
+          <kbd className="add-project-kbd">{formatShortcutChord("mod+o")}</kbd>
         </button>
       </div>
       {expanded !== null ? <PathBreadcrumbs dir={expanded} home={home} onSelect={enter} /> : null}

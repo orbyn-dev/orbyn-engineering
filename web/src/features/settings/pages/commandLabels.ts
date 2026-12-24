@@ -11,6 +11,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   "chat.newWithoutProject": "New thread without a project",
   "commandPalette.toggle": "Search chats",
   "composer.branch": "Choose branch",
+  "composer.dictate": "Dictate in composer",
   "composer.effort": "Choose effort",
   "composer.mode": "Choose permissions",
   "composer.previousWorktree": "Previous worktree",
@@ -84,6 +85,7 @@ export const COMMAND_LABELS: Record<string, string> = {
 /** What each context says when it holds, and when it does not. */
 export const CONTEXT_PHRASES: Record<string, { is: string; not: string }> = {
   composerFocus: { is: "the composer is focused", not: "the composer isn’t focused" },
+  dialogOpen: { is: "a dialog is open", not: "no dialog is open" },
   editableFocus: { is: "a text field is focused", not: "no text field is focused" },
   previewFocus: { is: "the preview is focused", not: "the preview isn’t focused" },
   rightPanelOpen: { is: "the right panel is open", not: "the right panel is closed" },

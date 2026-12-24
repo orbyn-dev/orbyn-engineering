@@ -1,13 +1,19 @@
 //! Global shortcut parsing and registration for desktop Streaming Voice.
 
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 use serde_json::json;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
+use crate::desktop_coord::{ShortcutCoordinator, ShortcutOwner};
+use crate::snapshot::shortcut::{apply_coordinated, coord_error};
+
 use super::{EVENT_VOICE_HOTKEY, UNAVAILABLE, VoiceRuntimeState};
+
+static LAST_VOICE_PUSH_TO_TALK: AtomicBool = AtomicBool::new(false);
 
 /// Result returned by `voice_configure_hotkey`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -103,9 +109,12 @@ pub(super) fn configure_hotkey(
             let mut guard = inner.lock().map_err(|_| UNAVAILABLE.to_owned())?;
             guard.hotkey_shortcut.take()
         };
+        LAST_VOICE_PUSH_TO_TALK.store(false, Ordering::SeqCst);
         if let Some(prev) = previous {
             let _ = app.global_shortcut().unregister(prev);
         }
+        app.state::<ShortcutCoordinator>()
+            .release(ShortcutOwner::Voice);
         return Ok(DesktopVoiceHotkeyResult {
             registered: false,
             hotkey: String::new(),
@@ -137,35 +146,35 @@ pub(super) fn configure_hotkey(
     };
 
     // Release mutex before calling OS global_shortcut APIs.
-    let previous = {
-        let mut guard = inner.lock().map_err(|_| UNAVAILABLE.to_owned())?;
-        guard.hotkey_shortcut.take()
+    let mut slot = {
+        let guard = inner.lock().map_err(|_| UNAVAILABLE.to_owned())?;
+        guard.hotkey_shortcut
     };
-    if let Some(prev) = previous {
-        let _ = app.global_shortcut().unregister(prev);
-    }
-
-    let result = app
-        .global_shortcut()
-        .on_shortcut(shortcut, move |app, _, event| {
-            let action = if push_to_talk {
-                match event.state {
-                    ShortcutState::Pressed => "press",
-                    ShortcutState::Released => "release",
-                }
-            } else if event.state == ShortcutState::Pressed {
-                "toggle"
-            } else {
-                return;
+    let prev_ptt = LAST_VOICE_PUSH_TO_TALK.load(Ordering::SeqCst);
+    let (gs, coord) = (app.global_shortcut(), app.state::<ShortcutCoordinator>());
+    let reg = |sc, restore| {
+        let ptt = if restore { prev_ptt } else { push_to_talk };
+        gs.on_shortcut(sc, move |app, _, event| {
+            let action = match (ptt, event.state) {
+                (true, ShortcutState::Pressed) => "press",
+                (true, ShortcutState::Released) => "release",
+                (false, ShortcutState::Pressed) => "toggle",
+                _ => return,
             };
             let _ = app.emit_to("main", EVENT_VOICE_HOTKEY, json!({ "action": action }));
-        });
+        })
+        .map_err(|e| e.to_string())
+    };
+    let spec = (ShortcutOwner::Voice, trimmed, shortcut);
+    let unreg = |p| drop(gs.unregister(p));
+    let result = apply_coordinated(&coord, spec, &mut slot, reg, unreg);
+    if let Ok(mut guard) = inner.lock() {
+        guard.hotkey_shortcut = slot;
+    }
 
     match result {
         Ok(()) => {
-            if let Ok(mut guard) = inner.lock() {
-                guard.hotkey_shortcut = Some(shortcut);
-            }
+            LAST_VOICE_PUSH_TO_TALK.store(push_to_talk, Ordering::SeqCst);
             Ok(DesktopVoiceHotkeyResult {
                 registered: true,
                 hotkey: trimmed.to_owned(),
@@ -173,13 +182,11 @@ pub(super) fn configure_hotkey(
                 error: None,
             })
         }
-        Err(_) => Ok(DesktopVoiceHotkeyResult {
+        Err(err) => Ok(DesktopVoiceHotkeyResult {
             registered: false,
             hotkey: trimmed.to_owned(),
             push_to_talk,
-            error: Some(format!(
-                "Global shortcut {trimmed} is held by another app — choose a new key in Settings."
-            )),
+            error: Some(coord_error(trimmed, &err, true)),
         }),
     }
 }
@@ -189,8 +196,12 @@ pub(super) fn unregister_hotkey(inner: &std::sync::Mutex<VoiceRuntimeState>, app
         .lock()
         .ok()
         .and_then(|mut guard| guard.hotkey_shortcut.take());
+    LAST_VOICE_PUSH_TO_TALK.store(false, Ordering::SeqCst);
     if let Some(shortcut) = previous {
         let _ = app.global_shortcut().unregister(shortcut);
+    }
+    if let Some(coordinator) = app.try_state::<ShortcutCoordinator>() {
+        coordinator.release(ShortcutOwner::Voice);
     }
 }
 

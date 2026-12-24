@@ -1,5 +1,9 @@
 import { Check, Mic, Square, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, type JSX, type PointerEvent as ReactPointerEvent } from "react";
+import type { KeybindingRule } from "../../../api/types";
+import { isMacClient } from "../../../lib/platform";
+import { commandShortcutLabel } from "../../../product/shell/shortcutLabels";
+import { commandShortcut, getActiveKeybindingRules, matchesKey, useShortcuts } from "../../../product/shell/shortcuts";
 import { useDictationStore } from "../state/dictationStore";
 import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
 import { useVoiceStore } from "../state/voiceStore";
@@ -8,16 +12,19 @@ import "./voiceDuplex.css";
 export const DICTATION_HOLD_MS = 300;
 const LEVEL_BARS = [0, 1, 2, 3, 4] as const;
 
-export const isMacPlatform = (): boolean =>
-  typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
+const isEditable = (el: Element | null) => el instanceof HTMLElement && (el.matches("input, textarea, select") || el.isContentEditable || (el.hasAttribute("contenteditable") && el.getAttribute("contenteditable") !== "false"));
 
-export const dictateShortcutInfo = (): { label: string; keys: readonly string[] } =>
-  isMacPlatform() ? { label: "⌘D", keys: ["⌘", "D"] } : { label: "Ctrl+D", keys: ["Ctrl", "D"] };
+export function dictateShortcutInfo(rules?: readonly KeybindingRule[] | null): { label: string; keys: readonly string[] } | null {
+  const mac = isMacClient(), label = commandShortcutLabel("composer.dictate", rules === undefined ? getActiveKeybindingRules() : rules, mac);
+  if (!label) return null;
+  const match = mac ? /^([\u2318\u2303\u2325\u21e7]+)\s*(.+)$/.exec(label) : null;
+  return { label, keys: mac ? (match ? [...Array.from(match[1] ?? ""), match[2] ?? ""] : [label]) : label.split(/\+(?=.)/) };
+}
 
-export function matchesDictateShortcut(event: KeyboardEvent): boolean {
-  if (event.isComposing || event.altKey || event.shiftKey) return false;
-  if (event.key.toLowerCase() !== "d" && event.code !== "KeyD") return false;
-  return isMacPlatform() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+export function matchesDictateShortcut(event: KeyboardEvent, rules?: readonly KeybindingRule[] | null): boolean {
+  const active = rules === undefined ? getActiveKeybindingRules() : rules;
+  const chord = commandShortcutLabel("composer.dictate", active) ? commandShortcut(active as KeybindingRule[] | null, "composer.dictate") : null;
+  return !event.isComposing && chord !== null && matchesKey(chord, event);
 }
 
 export interface ComposerDictateButtonProps {
@@ -37,6 +44,7 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
   const stopDictation = useDictationStore((s) => s.stopDictation);
   const effectiveDisabled = disabled || liveCallActive;
 
+  const rules = useShortcuts();
   const onInsertRef = useRef(onInsertTranscript);
   onInsertRef.current = onInsertTranscript;
   const disabledRef = useRef(effectiveDisabled);
@@ -48,6 +56,7 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
   const pTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipClick = useRef(false);
   const kDownAt = useRef<number | null>(null);
+  const kDownKey = useRef<{ key: string; code: string } | null>(null);
   const kIgnoreUp = useRef(false);
   const kTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -82,12 +91,13 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || disabledRef.current || !matchesDictateShortcut(event)) return;
-      if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      const btn = btnRef.current, activeEl = document.activeElement;
+      if (event.defaultPrevented || disabledRef.current || !btn || btn.closest("[hidden], [inert]") != null || !matchesDictateShortcut(event)) return;
+      if (document.querySelector('dialog[open], [aria-modal="true"]') || activeEl?.closest(".terminal-drawer-body") != null) return;
       const store = useDictationStore.getState();
       const dictationActiveHere = store.active && store.threadId === threadId;
-      const composerFocused = document.activeElement?.closest(".composer") != null;
-      if (!dictationActiveHere && !composerFocused) return;
+      const composerEl = btn.closest(".composer"), inThisComposer = composerEl != null && activeEl != null && composerEl.contains(activeEl);
+      if (!dictationActiveHere && !inThisComposer && isEditable(activeEl)) return;
 
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -97,8 +107,10 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
         store.stopDictation(onInsertRef.current);
         return;
       }
+      if (!inThisComposer) composerEl?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
       kIgnoreUp.current = false;
       kDownAt.current = Date.now();
+      kDownKey.current = { key: event.key.toLowerCase(), code: event.code };
       store.startDictation(threadId, "toggle");
       clearTimer(kTimer);
       kTimer.current = setTimeout(() => {
@@ -107,7 +119,9 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
       }, DICTATION_HOLD_MS);
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== "d" && event.code !== "KeyD" && event.key !== "Meta" && event.key !== "Control") return;
+      const pressed = kDownKey.current;
+      const isMod = ["Meta", "Control", "Alt", "Shift"].includes(event.key);
+      if (!isMod && !(pressed && (event.key.toLowerCase() === pressed.key || (pressed.code && event.code === pressed.code))) && !kIgnoreUp.current) return;
       if (kIgnoreUp.current) { kIgnoreUp.current = false; return; }
       if (kDownAt.current === null) return;
       const elapsed = Date.now() - kDownAt.current;
@@ -136,8 +150,8 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
     };
   }, [clearTimer, threadId]);
 
-  const shortcut = dictateShortcutInfo();
-  const tooltipText = `Click or hold ${shortcut.label} to dictate`;
+  const shortcut = dictateShortcutInfo(rules);
+  const tooltipText = shortcut ? `Click or hold ${shortcut.label} to dictate` : "Click or hold to dictate";
   const ariaLabel = active ? (mode === "hold" ? "Release to finish dictation" : "Stop dictation") : tooltipText;
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -170,9 +184,7 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
       </button>
       <span id={tooltipId} className="dictate-tooltip" role="tooltip">
         <span>Click or hold</span>
-        <span className="dictate-kbd-group" aria-hidden="true">
-          {shortcut.keys.map((key) => <kbd key={key} className="dictate-kbd">{key}</kbd>)}
-        </span>
+        {shortcut ? <span className="dictate-kbd-group" aria-hidden="true">{shortcut.keys.map((key) => <kbd key={key} className="dictate-kbd">{key}</kbd>)}</span> : null}
         <span>to dictate</span>
       </span>
     </span>
@@ -198,12 +210,13 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
   const voiceFinal = useVoiceStore((s) => s.finalText);
   const voiceError = useVoiceStore((s) => s.error);
   const vadActive = useVoiceStore((s) => s.vadActive);
+  const rules = useShortcuts();
 
   if (!active || liveCallActive) return null;
-  const shortcut = dictateShortcutInfo();
+  const shortcut = dictateShortcutInfo(rules);
   const displayError = dictationError || (usedVoiceStore ? voiceError : null);
   const transcript = interimText.trim() || (usedVoiceStore ? voicePartial.trim() || voiceFinal.trim() : "");
-  const hint = mode === "hold" ? `Release ${shortcut.label} to insert…` : `Listening… tap mic or ${shortcut.label} to insert`;
+  const hint = mode === "hold" ? (shortcut ? `Release ${shortcut.label} to insert…` : "Release to insert…") : (shortcut ? `Listening… tap mic or ${shortcut.label} to insert` : "Listening… tap mic to insert");
 
   return (
     <div className="dictate-inline-bar" role="status" aria-live="polite" aria-label="Dictation active" data-testid="composer-dictation-bar" data-dictate-mode={mode}>

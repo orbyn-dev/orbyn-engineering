@@ -71,8 +71,10 @@ describe("shortcutLabels", () => {
 
   it("resolves commandShortcutLabel from overrides, fallbacks, and returns null when unbound", () => {
     // Before rules load (null/undefined): falls back to FALLBACK_RULES.
-    expect(commandShortcutLabel("diff.toggle", undefined, true)).toBe("⌘D");
-    expect(commandShortcutLabel("diff.toggle", null, false)).toBe("Ctrl+D");
+    expect(commandShortcutLabel("diff.toggle", undefined, true)).toBe("⌘⇧D");
+    expect(commandShortcutLabel("diff.toggle", null, false)).toBe("Ctrl+Shift+D");
+    expect(commandShortcutLabel("composer.dictate", undefined, true)).toBe("⌘D");
+    expect(commandShortcutLabel("composer.dictate", null, false)).toBe("Ctrl+D");
     expect(commandShortcutLabel("unknown.command", undefined, true)).toBeNull();
 
     // Custom override wins over default.

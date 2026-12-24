@@ -9,7 +9,6 @@ export {
   ComposerStartVoiceButton,
   DICTATION_HOLD_MS,
   dictateShortcutInfo,
-  isMacPlatform,
   matchesDictateShortcut,
   type ComposerDictateButtonProps,
   type ComposerDictationBarProps,
@@ -34,7 +33,7 @@ export {
   type VoicePickerContentProps,
   type VoicePickerPopoverProps,
 } from "./ui/VoicePickerPopover";
-export { VoiceRuntime } from "./ui/VoiceRuntime";
+export { VoiceRuntime, isNativeVoiceHotkeyRegistered } from "./ui/VoiceRuntime";
 export {
   useDictationStore,
   type DictationMode,

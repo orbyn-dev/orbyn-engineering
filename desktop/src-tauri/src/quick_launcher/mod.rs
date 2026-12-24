@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, Rect, WebviewWindow};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 use crate::snapshot::{Chord, ShortcutKind, shortcut as chord_helpers};
 
@@ -260,40 +260,40 @@ impl QuickLauncher {
             .lock()
             .map(|guard| guard.clone())
             .unwrap_or_default();
-        let supported = platform_supported();
-        let platform = current_platform();
+        let (supported, platform) = (platform_supported(), current_platform());
         let Ok(mut registration) = self.registration.lock() else {
             return;
         };
-        if let Some(previous) = registration.shortcut.take() {
-            let _ = app.global_shortcut().unregister(previous);
-        }
-        registration.registered = false;
-        registration.message = None;
         if !supported {
+            if let Some(previous) = registration.shortcut.take() {
+                let _ = app.global_shortcut().unregister(previous);
+            }
+            app.state::<crate::desktop_coord::ShortcutCoordinator>()
+                .release(crate::desktop_coord::ShortcutOwner::QuickLauncher);
+            registration.registered = false;
+            registration.message = None;
             return;
         }
         let chord = settings.quick_launcher_shortcut;
-        let Ok(shortcut) = chord_helpers::parse_chord(&chord) else {
-            registration.message = Some(shortcut_conflict_message(&chord, platform));
-            return;
-        };
-        let result = app
-            .global_shortcut()
-            .on_shortcut(shortcut, |app, _, event| {
-                if event.state != ShortcutState::Pressed {
-                    return;
-                }
+        let result = chord_helpers::apply_app_chord(
+            app,
+            crate::desktop_coord::ShortcutOwner::QuickLauncher,
+            &chord,
+            &mut registration.shortcut,
+            |app| {
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || toggle_quick_launcher(&handle));
-            });
+            },
+        );
         match result {
             Ok(()) => {
                 registration.registered = true;
-                registration.shortcut = Some(shortcut);
+                registration.message = None;
             }
-            Err(_) => {
-                registration.message = Some(shortcut_conflict_message(&chord, platform));
+            Err(err) => {
+                registration.registered = false;
+                let label = format_shortcut_label(&chord, platform);
+                registration.message = Some(chord_helpers::coord_error(&label, &err, true));
             }
         }
     }

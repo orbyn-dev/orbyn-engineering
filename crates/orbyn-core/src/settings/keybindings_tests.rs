@@ -201,6 +201,25 @@ fn the_defaults_have_no_conflicts() {
 }
 
 #[test]
+fn dictate_and_diff_toggle_defaults_are_disjoint() {
+    let d = defaults();
+    let at = |c| {
+        let r = d.iter().find(|r| r.command == c).unwrap();
+        (r.key.as_str(), r.when.as_deref())
+    };
+    assert_eq!(at("composer.dictate"), ("mod+d", Some("!terminalFocus")));
+    assert_eq!(
+        at("diff.toggle"),
+        ("mod+shift+d", Some("!terminalFocus && !dialogOpen"))
+    );
+    assert_eq!(at("terminal.split"), ("mod+d", Some("terminalFocus")));
+    assert_eq!(
+        at("terminal.splitVertical"),
+        ("mod+shift+d", Some("terminalFocus"))
+    );
+}
+
+#[test]
 fn the_right_panel_commands_are_bound_in_the_scheme_they_follow() {
     let rules = defaults();
     let one = |command: &str| {

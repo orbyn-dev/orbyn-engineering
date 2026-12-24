@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { KeybindingRule } from "../../api/types";
 import { inDesktopApp } from "../../api/shell";
 import { clientPlatform, isMacClient, isMacPlatform } from "../../lib/platform";
@@ -209,7 +209,7 @@ export function formatShortcut(rule: string, platform = clientPlatform()): strin
 export function commandShortcut(rules: KeybindingRule[] | null | undefined, command: string): string | null {
   const known = rules?.filter((rule) => rule.command === command) ?? [];
   const chosen = known.length > 0
-    ? known.find((rule) => !rule.remove)
+    ? known.filter((rule) => !rule.remove).at(-1)
     : FALLBACK_RULES.find((rule) => rule.command === command && !rule.remove);
   return chosen?.key ?? null;
 }
@@ -226,6 +226,12 @@ export function closeTabShortcut(rules: KeybindingRule[] | null | undefined, des
   return formatShortcut((desktop ? null : browserAlternate(key)) ?? key);
 }
 
+let activeRules: KeybindingRule[] | null = null;
+const ruleListeners = new Set<() => void>();
+export const getActiveKeybindingRules = (): KeybindingRule[] | null => activeRules;
+export const setActiveKeybindingRules = (rules: KeybindingRule[] | null): void => { if (activeRules !== rules) { activeRules = rules; ruleListeners.forEach((fn) => fn()); } };
+export const useShortcuts = (): KeybindingRule[] | null => useSyncExternalStore((fn) => (ruleListeners.add(fn), () => { ruleListeners.delete(fn); }), getActiveKeybindingRules, () => null);
+
 /** What applies before the service's list arrives, or if it can't be read. */
 export const FALLBACK_RULES: KeybindingRule[] = (
   [
@@ -236,7 +242,9 @@ export const FALLBACK_RULES: KeybindingRule[] = (
     // Maximise is the shift variant of the panel toggle, as appearance.cycle is of theme.select.
     ["mod+alt+shift+b", "rightPanel.maximize", "rightPanelOpen && !terminalFocus"],
     ["mod+shift+b", "threadPanel.toggle", "!terminalFocus"],
-    ["mod+d", "diff.toggle", "!terminalFocus"],
+    ["mod+shift+d", "diff.toggle", "!terminalFocus && !dialogOpen"],
+    ["mod+d", "composer.dictate", "!terminalFocus"],
+    ["mod+n", "chat.new", "!terminalFocus"],
     ["mod+k", "commandPalette.toggle", "!terminalFocus"],
     ["mod+p", "filePicker.toggle", "!terminalFocus"],
     ["mod+o", "editor.openFavorite", null],
