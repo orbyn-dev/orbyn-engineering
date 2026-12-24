@@ -325,6 +325,7 @@ async fn ready_team_thread_hides_legacy_crew_route_and_directs_crew_delegate() {
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     core.crew_save_project_profile(&project.id, profile)
         .await

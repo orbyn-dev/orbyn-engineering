@@ -63,6 +63,7 @@ fn profile(project_id: &str) -> ProjectCrewProfile {
             bot("reviewer", "Reviewer", CrewBotRole::Reviewer),
         ],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     }
 }
 

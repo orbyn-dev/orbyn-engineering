@@ -31,6 +31,7 @@ fn save_roster(w: &World, project: &str, roster: Vec<CrewBotConfig>) {
         detected_stack: Vec::new(),
         roster,
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     w.core
         .store

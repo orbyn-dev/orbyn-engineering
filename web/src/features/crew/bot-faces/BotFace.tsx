@@ -1,4 +1,5 @@
 import { memo, useSyncExternalStore, type CSSProperties } from "react";
+import { create } from "zustand";
 import { useUi } from "../../../product/state/ui";
 import "./botFaces.css";
 import "./styles/babyFounder.css";
@@ -20,6 +21,9 @@ import {
 const REDUCED_MQ = "(prefers-reduced-motion: reduce)";
 const subscribeReducedMotion = (cb: () => void) => { const q = typeof window !== "undefined" ? window.matchMedia?.(REDUCED_MQ) : undefined; q?.addEventListener?.("change", cb); return () => q?.removeEventListener?.("change", cb); };
 const readReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.(REDUCED_MQ)?.matches === true;
+
+const useBotSunglasses = create<Record<string, boolean>>(() => ({}));
+export const syncBotSunglasses = (map: Record<string, boolean>) => useBotSunglasses.setState(map, true);
 
 /** Pure-code Baby-Founder Orbyn Bot Face avatar with soft pastel halo and GPU micro-animations. */
 export const BotFace = memo(function BotFace({
@@ -44,6 +48,8 @@ export const BotFace = memo(function BotFace({
   const osReduced = useSyncExternalStore(subscribeReducedMotion, readReducedMotion, () => false);
   const reduceMotion = useUi((ui) => ui.panelAnimationMs === 0) || osReduced;
   const defaultBotFaceStyle = useUi((ui) => ui.botFaceStyle);
+  const configuredSunglasses = useBotSunglasses((s) => (phaseSeed && phaseSeed in s ? s[phaseSeed] : s[role]));
+  const effectiveSunglasses = sunglasses ?? configuredSunglasses;
 
   const resolvedStyle = faceStyle ?? defaultBotFaceStyle ?? DEFAULT_BOT_FACE_STYLE;
   const compact = size <= 24;
@@ -89,6 +95,7 @@ export const BotFace = memo(function BotFace({
       data-face-style={resolvedStyle}
       data-shape={resolvedSilhouette}
       data-palette-color={resolvedPalette?.id ?? undefined}
+      data-sunglasses={effectiveSunglasses ? "true" : undefined}
       data-state={state}
       data-activity={state === "working" ? activity : undefined}
       data-size={size}
@@ -112,7 +119,7 @@ export const BotFace = memo(function BotFace({
                   state,
                   color,
                   reaction: faceReaction,
-                  sunglasses,
+                  sunglasses: effectiveSunglasses,
                 })
               : renderBabyFounderFace({
                   style: resolvedStyle,
@@ -121,7 +128,7 @@ export const BotFace = memo(function BotFace({
                   color,
                   variant,
                   reaction: faceReaction,
-                  sunglasses,
+                  sunglasses: effectiveSunglasses,
                 })}
           </g>
         </svg>

@@ -113,15 +113,9 @@ describe("the settings, off and on", () => {
     expect(mock.configured.at(-1)).toMatchObject({ snapshot_flash: false });
     expect(Object.keys(mock.configured.at(-1)!).sort()).toEqual(Object.keys(DEFAULT_SETTINGS).sort());
 
-    await user.click(screen.getByRole("switch", { name: "Animations" }));
-    await waitFor(() => expect(mock.configured.at(-1)).toMatchObject({ snapshot_animations: false }));
-
-    await user.click(screen.getByRole("switch", { name: "Play a sound" }));
-    await waitFor(() => expect(mock.configured.at(-1)).toMatchObject({ snapshot_play_sound: false }));
-
-    await user.click(screen.getByRole("button", { name: "Sound" }));
-    await user.click(screen.getByRole("option", { name: "Shutter" }));
-    await waitFor(() => expect(mock.configured.at(-1)).toMatchObject({ snapshot_sound: "camera-shutter" }));
+    expect(screen.queryByRole("switch", { name: "Animations" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Play a sound" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sound" })).toBeNull();
 
     await user.click(screen.getByRole("switch", { name: "Include accessibility text" }));
     await waitFor(() => expect(mock.configured.at(-1)).toMatchObject({ snapshot_include_accessibility: true }));
@@ -169,16 +163,16 @@ describe("the shortcut recorder", () => {
     expect(useUi.getState().snapshotShortcut).toEqual(DEFAULT_SETTINGS.snapshot_shortcut);
   });
 
-  it("shows both Shift keys and the modifier pair as disabled choices with no Planned pill", async () => {
+  it("omits unimplemented modifier-only shortcut stubs when recording", async () => {
     mock.setState(macState({ supported: true }));
     const user = userEvent.setup();
     view();
     await user.click(await screen.findByRole("switch", { name: "Snap Shot" }));
     await user.click(await screen.findByRole("button", { name: "Change" }));
-    expect(screen.getByRole("button", { name: "Both Shift keys" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Modifier pair" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Both Shift keys" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Modifier pair" })).toBeNull();
     expect(screen.queryByText("Planned")).toBeNull();
-    expect(screen.getByText("Both Shift keys, or one modifier pair. Unavailable in this build.")).toBeVisible();
+    expect(screen.queryByText("Other kinds")).toBeNull();
   });
 });
 

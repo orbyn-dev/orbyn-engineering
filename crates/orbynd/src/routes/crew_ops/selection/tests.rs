@@ -187,6 +187,7 @@ pub(super) fn add_project(inner: &fixture::Served, bot: CrewBotConfig) -> String
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     inner
         .core

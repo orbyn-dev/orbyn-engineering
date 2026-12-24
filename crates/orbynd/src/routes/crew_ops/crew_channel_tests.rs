@@ -493,6 +493,7 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
 
     served

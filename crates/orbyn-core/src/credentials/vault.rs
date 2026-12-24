@@ -506,6 +506,25 @@ impl VaultService {
             .map(|e| Zeroizing::new(e.expose().into())))
     }
 
+    /// Validates `vault://KEY` without echoing raw input; returns `None` for plain values.
+    pub fn parse_vault_ref(raw: &str) -> Result<Option<&str>> {
+        let msg = "Invalid vault reference; expected vault://UPPER_SNAKE_KEY.";
+        let Some(k) = raw.strip_prefix("vault://") else {
+            return Ok(None);
+        };
+        check_key_name(k).map_err(|_| CoreError::Invalid(msg.into()))?;
+        Ok(Some(k))
+    }
+
+    /// Resolves `vault://KEY` from Vault (fails closed if invalid/missing); passes plain values through.
+    pub fn resolve_env_value(&self, raw: &str, proj: Option<&str>) -> Result<Zeroizing<String>> {
+        let Some(k) = Self::parse_vault_ref(raw)? else {
+            return Ok(Zeroizing::new(raw.into()));
+        };
+        let miss = || CoreError::Invalid(format!("Vault secret `{k}` was not found."));
+        self.resolve_vault_reference(raw, proj)?.ok_or_else(miss)
+    }
+
     pub fn sync_redaction_needles(&self) -> Result<usize> {
         let rows = self.store.list_vault_items(None, None)?;
         if rows.is_empty() {
@@ -570,5 +589,12 @@ mod tests {
             vault.create("person", &mk("ORBYN_TEST_KEY")).unwrap_err(),
             res,
         );
+        vault.create("person", &mk("MY_KEY")).unwrap();
+        let r = |v| vault.resolve_env_value(v, None);
+        assert_eq!(r("plain").unwrap().as_str(), "plain");
+        assert_eq!(r("vault://MY_KEY").unwrap().as_str(), "sk-live-secret-1234");
+        assert!(matches!(r("vault://MISSING"), Err(CoreError::Invalid(_))));
+        let bad = r("vault://sk-secret-leak bad").unwrap_err();
+        assert!(matches!(&bad, CoreError::Invalid(m) if !m.contains("sk-secret-leak")));
     }
 }

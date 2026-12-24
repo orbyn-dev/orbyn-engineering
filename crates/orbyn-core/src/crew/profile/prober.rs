@@ -294,6 +294,7 @@ impl SetupProber {
             checks: detected_checks.clone(),
             detected_stack: detected_stack.clone(),
             updated_at: rfc3339(unix_now()),
+            bot_sunglasses: defaults.bot_sunglasses.clone(),
         };
 
         SetupProbeProposal {

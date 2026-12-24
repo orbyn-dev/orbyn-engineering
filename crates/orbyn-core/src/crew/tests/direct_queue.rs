@@ -50,6 +50,7 @@ fn save_roster(w: &World, project: &str, max_parallel_bots: u32) {
             bot("reviewer", "Reviewer", CrewBotRole::Reviewer),
         ],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     w.core
         .store

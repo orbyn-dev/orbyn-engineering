@@ -2,29 +2,41 @@ import { useEffect, useId, useState } from "react";
 import { Plus, ShieldCheck, Trash2 } from "lucide-react";
 import type { PermissionMode } from "../../../api/types";
 import { ACCESS } from "../../../product/composer/access";
-import { navigate, routeHref } from "../../../product/state/route";
+import { navigate, routeHref, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { LinkButton } from "../../../ui/controls";
 import { NativeButton, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { getComputerUseTccStatus, openComputerUseGrantCompanion, useComputerControlStore } from "../../computer";
-import { useCrewProfiles } from "../../crew";
+import { DEFAULT_CHIEF_WAKE_CEILING, effectiveChiefWakeCeiling, useCrewProfiles } from "../../crew";
 import { isPermissionsBridgeAvailable, usePluginsStore } from "../../plugins";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { settingsLabel } from "../settingsSearch";
-import { DesktopApp } from "../sections/DesktopApp";
 
 const accessDescription = (mode: unknown) => (typeof mode === "string" && mode in ACCESS ? ACCESS[mode as PermissionMode].description : "How much freedom agents get before asking you.");
 
 /** Unified Permissions & Safety hub: access mode, worktrees, Computer Use TCC, protected apps, and guardrails. */
 export function PermissionsSafetySection() {
+  const route = useRoute(), projectId = route.name === "settings" && route.selection?.kind === "checkout" ? route.selection.project_id : null;
   const excludedApps = useUi((state) => state.snapshotExcludedApps), setPrefs = useUi((state) => state.setPrefs);
   const computerUse = usePluginsStore((state) => state.overview?.computer_use ?? null), permissions = usePluginsStore((state) => state.permissions);
   const loadOverview = usePluginsStore((state) => state.loadOverview), saveComputerConfig = usePluginsStore((state) => state.saveComputerConfig), refreshPermissions = usePluginsStore((state) => state.refreshPermissions);
   const tccStatus = useComputerControlStore((state) => state.tccStatus), applyTccStatus = useComputerControlStore((state) => state.applyTccStatus);
-  const globalCrew = useCrewProfiles((state) => state.global), setGlobalCrew = useCrewProfiles((state) => state.setGlobal);
+  const globalCrew = useCrewProfiles((state) => state.global), projectsCrew = useCrewProfiles((state) => state.projects);
+  const hydrateGlobal = useCrewProfiles((state) => state.hydrateGlobal), hydrateProject = useCrewProfiles((state) => state.hydrateProject), saveProjectProfile = useCrewProfiles((state) => state.saveProjectProfile);
+  const [crewReady, setCrewReady] = useState(false), [crewError, setCrewError] = useState<string | null>(null), [crewAttempt, setCrewAttempt] = useState(0);
   const [newApp, setNewApp] = useState(""), [openingGrant, setOpeningGrant] = useState(false), inputId = useId();
   useEffect(() => { if (!computerUse) void loadOverview(); }, [computerUse, loadOverview]);
+  useEffect(() => {
+    const abort = new AbortController(); setCrewReady(false); setCrewError(null);
+    void hydrateGlobal(abort.signal, "require-fresh")
+      .then(() => (projectId ? hydrateProject(projectId, abort.signal, "require-fresh") : undefined))
+      .then(
+        () => { if (!abort.signal.aborted) setCrewReady(true); },
+        (err: unknown) => { if (!abort.signal.aborted) setCrewError(err instanceof Error ? err.message : "Could not load Crew settings."); },
+      );
+    return () => abort.abort();
+  }, [projectId, crewAttempt, hydrateGlobal, hydrateProject]);
   useEffect(() => {
     if (!isPermissionsBridgeAvailable()) return;
     let cancelled = false;
@@ -35,6 +47,10 @@ export function PermissionsSafetySection() {
   const desktopBridge = permissions?.supported === true || tccStatus?.supported === true || isPermissionsBridgeAvailable();
   const allGranted = tccStatus?.all_granted ?? (permissions !== null && permissions.accessibility && permissions.screen_recording);
   const companionOpen = tccStatus?.open === true && !allGranted;
+  const scopedProfile = projectId ? projectsCrew[projectId] : undefined;
+  const wakeCeiling = effectiveChiefWakeCeiling(scopedProfile, globalCrew.turnLimit);
+  const [wakeDraft, setWakeDraft] = useState(String(wakeCeiling));
+  useEffect(() => { setWakeDraft(String(wakeCeiling)); }, [wakeCeiling]);
   const handleGrantComputerAccess = async () => {
     setOpeningGrant(true);
     try {
@@ -59,9 +75,8 @@ export function PermissionsSafetySection() {
           { key: "default_thread_env_mode", title: settingsLabel("chat-new-threads-start-in"), description: "Work in your current folder, or in an isolated copy (worktree).", options: [{ value: "local", label: "Current checkout" }, { value: "worktree", label: "A new worktree" }] },
         ],
       }]} />
-      <DesktopApp mode="permissions" />
       <SettingGroup title="Computer Use & macOS permissions">
-        <SettingRow title="Computer Use" description="Screen observation, guidance overlays, and macOS Accessibility & Screen Recording permissions.">
+        <SettingRow settingId="general-accessibility" title="Computer Use" description="Screen observation, guidance overlays, and macOS Accessibility & Screen Recording permissions.">
           <StatusPill tone={computerUse?.enabled ? "done" : "idle"} label={computerUse?.enabled ? `Enabled (${computerUse.mode})` : "Off by default"} />
           {desktopBridge && !allGranted ? (
             <NativeButton size="sm" variant="primary" busy={openingGrant} disabled={openingGrant || companionOpen} icon={<ShieldCheck size={13} aria-hidden />} onClick={() => void handleGrantComputerAccess()}>
@@ -88,8 +103,8 @@ export function PermissionsSafetySection() {
       </SettingGroup>
       <SettingGroup title="Safety guardrails">
         <SettingRow settingId="safety-guardrails" title="Stall & crash-loop protection" description="Continuous watchdog pauses runaway worker loops automatically and preserves your worktree state."><StatusPill tone="done" label="Active" /></SettingRow>
-        <SettingRow title="Chief wake ceiling" description="Maximum automatic Chief of Staff wakes before pausing for your check-in. Per-project overrides live in Crew & Bots.">
-          <span className="unit-field"><input type="number" min={1} max={200} aria-label="Default Chief wake ceiling" value={globalCrew.turnLimit} onChange={(e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 1 && n <= 200) setGlobalCrew({ turnLimit: n }); }} /><span className="t3">wakes</span></span>
+        <SettingRow title="Chief wake ceiling" description={projectId ? (crewError ?? "Maximum consecutive automatic Chief of Staff wakes for this project before pausing for your check-in.") : `Configured per project under Crew & Bots (default ${DEFAULT_CHIEF_WAKE_CEILING} automatic wakes before pausing).`}>
+          {projectId ? (crewError ? <><StatusPill tone="failed" label="Load failed" /><NativeButton size="sm" variant="secondary" onClick={() => setCrewAttempt((n) => n + 1)}>Retry</NativeButton></> : <span className="unit-field"><input type="number" min={1} max={200} disabled={!crewReady} aria-label="Chief wake ceiling" value={wakeDraft} onChange={(e) => { const raw = e.target.value; setWakeDraft(raw); const n = Number(raw); if (crewReady && raw.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= 200) saveProjectProfile(projectId, { ...(scopedProfile ?? {}), status: scopedProfile?.status ?? "unconfigured", chiefWakeCeiling: n, useGlobalDefaults: false }); }} onBlur={() => setWakeDraft(String(wakeCeiling))} /><span className="t3">wakes</span></span>) : <StatusPill tone="idle" label={`Default ${DEFAULT_CHIEF_WAKE_CEILING} wakes / project`} />}
           <LinkButton small href={routeHref({ name: "settings", section: "crew" })} onClick={go({ name: "settings", section: "crew" })}>Crew &amp; Bots</LinkButton>
         </SettingRow>
       </SettingGroup>

@@ -168,6 +168,7 @@ pub(super) fn team_profile(project_id: &str) -> ProjectCrewProfile {
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     }
 }
 

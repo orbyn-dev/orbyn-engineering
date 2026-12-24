@@ -5,14 +5,17 @@
 //! with sets needs the person's acknowledgement of the `env_values` grant. Only a Person route reaches it; no Crew or Autopilot path
 //! calls it.
 
+use std::collections::BTreeMap;
+
 use orbyn_contracts::{
     ApplyEnvSet, EnvKeychain, ProfileGrant, RunWorkflow, RunWorkflowAnswer, Thread,
 };
 use serde_json::json;
+use zeroize::Zeroizing;
 
 use super::{ENV_SETS_PER_WORKFLOW, keychain_error, params};
 use crate::app::Core;
-use crate::credentials::{EnvError, EnvSecret};
+use crate::credentials::{EnvError, EnvSecret, VaultService};
 use crate::error::{CoreError, Result};
 use crate::host::terminal::{
     PtySpec, RunSecrets, TerminalLabel, default_shell, library_shell_command,
@@ -77,10 +80,19 @@ impl Core {
         include_vault_project: Option<&str>,
     ) -> Result<Option<RunSecrets>> {
         let mut secrets: Vec<EnvSecret> = Vec::new();
+        let mut vault_cache: Option<BTreeMap<String, Zeroizing<String>>> = None;
         if let Some(project_id) = include_vault_project {
             // Local Vault EnvSecret/ApiToken entries load first; explicit env sets override on collision.
             match self.vault().resolve_runtime_env(Some(project_id)) {
-                Ok(vault_env) => secrets.extend(vault_env),
+                Ok(vault_env) => {
+                    vault_cache = Some(
+                        vault_env
+                            .iter()
+                            .map(|e| (e.key.clone(), Zeroizing::new(e.expose().into())))
+                            .collect(),
+                    );
+                    secrets.extend(vault_env);
+                }
                 Err(error) => {
                     tracing::warn!(%error, project_id, "failed to load local Vault runtime env secrets");
                 }
@@ -90,6 +102,34 @@ impl Core {
             match self.env_sets.spawn_values(&set.id, &set.fields.keys) {
                 Ok(values) => {
                     for value in values {
+                        let value =
+                            if let Some(key) = VaultService::parse_vault_ref(value.expose())? {
+                                if vault_cache.is_none() {
+                                    let loaded =
+                                        self.vault().resolve_runtime_env(include_vault_project)?;
+                                    vault_cache = Some(
+                                        loaded
+                                            .into_iter()
+                                            .map(|e| {
+                                                let v = Zeroizing::new(e.expose().into());
+                                                (e.key, v)
+                                            })
+                                            .collect(),
+                                    );
+                                }
+                                let resolved = vault_cache
+                                    .as_ref()
+                                    .and_then(|map| map.get(key))
+                                    .cloned()
+                                    .ok_or_else(|| {
+                                        CoreError::Invalid(format!(
+                                            "Vault secret `{key}` was not found."
+                                        ))
+                                    })?;
+                                EnvSecret::new(value.key, resolved)
+                            } else {
+                                value
+                            };
                         // A later set wins over an earlier one with the same key.
                         secrets.retain(|one| one.key != value.key);
                         secrets.push(value);
@@ -274,5 +314,34 @@ impl Core {
         Ok(RunWorkflowAnswer {
             terminal_id: terminal,
         })
+    }
+}
+
+#[cfg(test)]
+mod vault_ref_tests {
+    use super::*;
+    use crate::credentials::*;
+    use std::sync::Arc;
+    #[test]
+    fn build_run_secrets_resolves_vault_refs_and_fails_closed() {
+        let dir = crate::testing::TempDir::new();
+        let cfg = crate::app::CoreConfig::new(dir.path().into(), "http://127.0.0.1:0".into());
+        let mut core = Core::open(cfg).unwrap();
+        core.env_sets = EnvSets::new(Arc::new(MemoryBackend::default()), ENV_DEV_SERVICE);
+        let mk = Arc::new(MemoryVaultKeyProvider::new());
+        core.vault = Arc::new(VaultService::new(core.store.clone(), mk));
+        let item = serde_json::from_value(json!({"name":"K","category":"env_secret","secret_value":"sk-42","env_var_name":"MY_KEY"})).unwrap();
+        core.vault().create("person", &item).unwrap();
+        let req = serde_json::from_value(json!({"name":"S","keys":["T"]})).unwrap();
+        let id = core.create_env_set(&req).unwrap().id;
+        let row = [core.store.library_env_set(&id).unwrap()];
+        core.env_sets.save(&id, "T", "vault://MY_KEY").unwrap();
+        let got = core.build_run_secrets(&row, true, None).unwrap().unwrap();
+        assert_eq!(got.env[0].expose(), "sk-42");
+        core.env_sets.save(&id, "T", "vault://MISSING").unwrap();
+        assert!(core.build_run_secrets(&row, true, None).is_err());
+        core.env_sets.save(&id, "T", "vault://sk-leak bad").unwrap();
+        let err = core.build_run_secrets(&row, true, None).unwrap_err();
+        assert!(!err.to_string().contains("sk-leak"));
     }
 }

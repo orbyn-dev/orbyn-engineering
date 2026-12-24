@@ -17,6 +17,7 @@ export interface CrewRoleConfig {
   faceStyle: BotFaceStyle;
   // The setup table edits style, but must retain any custom face and skill binding.
   savedFace?: Pick<CrewBotConfig, "face_shape" | "face_color">;
+  sunglasses?: boolean;
   skillProfile?: string;
   name: string;
   responsibility: string;

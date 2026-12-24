@@ -15,8 +15,9 @@ it("streamlines General to Notifications and App & power and omits removed and m
   expect(screen.getByRole("switch", { name: "In-app toasts" })).toBeVisible();
   expect(screen.getByRole("switch", { name: "Scheduled run alerts" })).toBeVisible();
   expect(await screen.findByRole("switch", { name: "Terminal agents waiting for you" })).toBeVisible();
-  expect(screen.getByRole("heading", { level: 2, name: "Language & startup" })).toBeVisible();
-  expect(screen.getByRole("switch", { name: "Launch at login" })).toBeVisible();
+  expect(screen.queryByRole("heading", { level: 2, name: "Language & startup" })).toBeNull();
+  expect(screen.queryByRole("switch", { name: "Launch at login" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Language" })).toBeNull();
   expect(screen.getByRole("heading", { level: 2, name: "Composer & reading (this device)" })).toBeVisible();
   for (const removed of [
     "New threads start in",

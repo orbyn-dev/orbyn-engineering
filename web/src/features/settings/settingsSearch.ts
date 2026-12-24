@@ -18,8 +18,6 @@ export interface SettingSearchItem {
 export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "projects-actions", "title": "Actions", "section": "maintenance", "keywords": "commands scripts reusable"},
   {"id": "general-welcome-steps", "title": "Welcome steps", "section": "general"},
-  {"id": "general-language", "title": "Language", "section": "general", "keywords": "locale translation interface"},
-  {"id": "general-launch-at-login", "title": "Launch at login", "section": "general", "keywords": "startup open login boot desktop"},
   {"id": "general-thread-notifications", "title": "Thread notifications", "section": "general", "keywords": "alerts sound ping"},
   {"id": "general-in-app-notifications", "title": "In-app toasts", "section": "general", "keywords": "in-app notifications toast popup alert"},
   {"id": "general-scheduled-run-alerts", "title": "Scheduled run alerts", "section": "general", "keywords": "scheduled tasks runs notifications alerts"},

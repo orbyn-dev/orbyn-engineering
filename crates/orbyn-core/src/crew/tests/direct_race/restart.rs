@@ -50,6 +50,7 @@ fn removed_row_is_idempotent_across_restart_and_a_same_id_retry_reuses_one_row()
                 detected_stack: Vec::new(),
                 roster: vec![builder()],
                 updated_at: None,
+                bot_sunglasses: Default::default(),
             },
             "test",
         )

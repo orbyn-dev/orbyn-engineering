@@ -178,7 +178,7 @@ export function BrowserPluginPage({ descriptor }: SurfaceProps) {
 }
 
 export function SemPluginPage({ descriptor }: SurfaceProps) {
-  const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
+  const { storeError, retryOverview } = usePluginToggle(
     "sem",
     descriptor,
     true,
@@ -194,9 +194,7 @@ export function SemPluginPage({ descriptor }: SurfaceProps) {
       }
       badge="Built-in"
       descriptor={descriptor}
-      enabled={enabled}
-      saving={saving}
-      onToggle={onToggle}
+      headerExtra={<StatusPill tone="done" label="Local helper" />}
     >
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
       <SemStatusPanel descriptor={descriptor} />
@@ -205,7 +203,7 @@ export function SemPluginPage({ descriptor }: SurfaceProps) {
 }
 
 export function CodeModePluginPage({ descriptor }: SurfaceProps) {
-  const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
+  const { storeError, retryOverview } = usePluginToggle(
     "code_mode",
     descriptor,
     false,
@@ -232,9 +230,7 @@ export function CodeModePluginPage({ descriptor }: SurfaceProps) {
       }
       badge="Built-in"
       descriptor={descriptor}
-      enabled={enabled}
-      saving={saving}
-      onToggle={onToggle}
+      headerExtra={<StatusPill tone="idle" label="Per-engine setting" />}
     >
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
       <div className="plugins-banner">
@@ -272,7 +268,7 @@ export function CodeModePluginPage({ descriptor }: SurfaceProps) {
 }
 
 export function DevicesPluginPage({ descriptor }: SurfaceProps) {
-  const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
+  const { storeError, retryOverview } = usePluginToggle(
     "devices",
     descriptor,
     true,
@@ -288,9 +284,7 @@ export function DevicesPluginPage({ descriptor }: SurfaceProps) {
       }
       badge="Built-in"
       descriptor={descriptor}
-      enabled={enabled}
-      saving={saving}
-      onToggle={onToggle}
+      headerExtra={<StatusPill tone="idle" label="Toolchain status" />}
     >
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
       <section className="plugins-detail-card" aria-label="Device toolchain status">
@@ -377,7 +371,7 @@ export function DevicesPluginPage({ descriptor }: SurfaceProps) {
 }
 
 export function LabsPluginPage({ descriptor }: SurfaceProps) {
-  const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
+  const { storeError, retryOverview } = usePluginToggle(
     "labs",
     descriptor,
     false,
@@ -394,9 +388,7 @@ export function LabsPluginPage({ descriptor }: SurfaceProps) {
       badge="Beta"
       beta
       descriptor={descriptor}
-      enabled={enabled}
-      saving={saving}
-      onToggle={onToggle}
+      headerExtra={<StatusPill tone="idle" label="No active experiments" />}
     >
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
       <section className="plugins-detail-card" aria-label="Experimental options">

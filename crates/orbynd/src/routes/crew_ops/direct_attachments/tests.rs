@@ -79,6 +79,7 @@ fn seed(app: &Served) -> (String, String, String) {
             bot("alpha-bot", "alpha", CrewBotRole::Reviewer),
         ],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     app.core
         .store

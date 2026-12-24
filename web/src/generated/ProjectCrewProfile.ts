@@ -37,4 +37,4 @@ execution_policy?: CrewExecutionPolicy | null, cleanup_worktrees: boolean,
 /**
  * Enforced to `1` (`StrictDepthOne`).
  */
-max_depth: number, checks: Array<string>, detected_stack: Array<string>, updated_at?: string | null, };
+max_depth: number, checks: Array<string>, detected_stack: Array<string>, updated_at?: string | null, bot_sunglasses?: { [key in string]: boolean }, };

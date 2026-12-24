@@ -7,4 +7,4 @@ import type { CrewThreadMode } from "./CrewThreadMode";
 /**
  * Global Crew defaults configured in Settings -> Crew and persisted in the `settings` table.
  */
-export type CrewGlobalSettings = { default_thread_mode: CrewThreadMode, auto_setup_new_projects: boolean, bot_animations: BotAnimationMode, default_face_style?: BotFaceStyle, default_roster: Array<CrewBotConfig>, max_parallel_bots: number, turn_budget: number, cleanup_worktrees: boolean, };
+export type CrewGlobalSettings = { default_thread_mode: CrewThreadMode, auto_setup_new_projects: boolean, bot_animations: BotAnimationMode, default_face_style?: BotFaceStyle, default_roster: Array<CrewBotConfig>, max_parallel_bots: number, turn_budget: number, cleanup_worktrees: boolean, bot_sunglasses?: { [key in string]: boolean }, };

@@ -15,6 +15,7 @@ import {
   defaultEffortForModel,
   isAuthoritativeEngineModels,
   isDefaultCrewModel,
+  isLegacyDefaultBabyBoss,
   toWireProvider,
 } from "./crewProfileCodec";
 import { DEFAULT_CHIEF_WAKE_CEILING, continuousExecutionPolicy } from "./execution/crewExecutionPolicy";
@@ -289,12 +290,14 @@ export interface ConfiguredBotAvatar {
   color: string;
   colorHex: string;
   eyeInk: AccessibleEyeInk;
+  sunglasses: boolean;
 }
 
 export interface WireBotAvatarOverride {
   face_shape?: BotFaceShape | null;
   face_color?: string | null;
   face_style?: BotFaceStyle | null;
+  sunglasses?: boolean | null;
   botName?: string | null;
 }
 
@@ -313,8 +316,9 @@ export function resolveConfiguredBotAvatar(
     ?? (lowerName ? roles.find((candidate) => candidate.name.trim().toLowerCase() === lowerName) : undefined)
     ?? roles.find((candidate) => toCanonicalBotRole(candidate.role) === canonical);
 
-  const faceStyle: BotFaceStyle =
-    override?.face_style ?? entry?.faceStyle ?? global.defaultFaceStyle;
+  const rawFaceStyle: BotFaceStyle = override?.face_style ?? entry?.faceStyle ?? global.defaultFaceStyle;
+  const sunglasses = override?.sunglasses ?? entry?.sunglasses ?? false;
+  const faceStyle: BotFaceStyle = override?.face_style == null && isLegacyDefaultBabyBoss(global.defaultFaceStyle, roles) ? DEFAULT_BOT_FACE_STYLE : rawFaceStyle;
   const wireColor = override?.face_color?.trim() || undefined;
   const rawShape = override?.face_shape ?? entry?.savedFace?.face_shape ?? undefined;
   const rawColor = wireColor ?? entry?.savedFace?.face_color ?? undefined;
@@ -328,5 +332,6 @@ export function resolveConfiguredBotAvatar(
     color: resolvedColor.id ?? resolvedColor.bg,
     colorHex: resolvedColor.bg,
     eyeInk: resolvedColor.ink,
+    sunglasses,
   };
 }

@@ -2,7 +2,8 @@ import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import type { EngineModels } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
-import type { CustomBotRole } from "./botRole";
+import { syncBotSunglasses } from "../bot-faces/BotFace";
+import { toCanonicalBotRole, type CustomBotRole } from "./botRole";
 import {
   deleteProjectCrewProfile,
   getCrewSettings,
@@ -294,11 +295,13 @@ function syncProjectDelete(
 }
 
 function syncUiCrewPrefs(global: CrewGlobalDefaults): void {
-  const on = global.botAnimations !== "off";
-  const ui = useUi.getState();
+  const on = global.botAnimations !== "off", ui = useUi.getState();
   if (ui.botAnimations !== on || ui.botAnimMode !== global.botAnimations || ui.botFaceStyle !== global.defaultFaceStyle) {
     ui.setPrefs({ botAnimations: on, botAnimMode: global.botAnimations, botFaceStyle: global.defaultFaceStyle });
   }
+  const shades: Record<string, boolean> = {};
+  for (const r of global.roles) { const s = r.sunglasses === true, c = toCanonicalBotRole(r.role); shades[r.id] = s; if (!(c in shades)) shades[c] = s; }
+  syncBotSunglasses(shades);
 }
 
 export const useCrewProfiles = create<CrewProfileStoreState>()(
@@ -389,7 +392,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           };
           return { global: nextGlobal };
         });
-        if (nextGlobal) syncGlobal(nextGlobal, (reconciled) => set({ global: reconciled }));
+        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, (r) => { syncUiCrewPrefs(r); set({ global: r }); }); }
       },
 
       addGlobalRole(role = "build", initial) {
@@ -408,7 +411,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           nextGlobal = { ...state.global, roles: [...existing, next] };
           return { global: nextGlobal };
         });
-        if (nextGlobal) syncGlobal(nextGlobal, (reconciled) => set({ global: reconciled }));
+        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, (r) => { syncUiCrewPrefs(r); set({ global: r }); }); }
       },
 
       removeGlobalRole(id) {
@@ -420,7 +423,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           };
           return { global: nextGlobal };
         });
-        if (nextGlobal) syncGlobal(nextGlobal, (reconciled) => set({ global: reconciled }));
+        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, (r) => { syncUiCrewPrefs(r); set({ global: r }); }); }
       },
 
       getProjectProfile(projectId) {

@@ -52,6 +52,7 @@ fn team(project: &str) -> ProjectCrewProfile {
         checks: vec!["echo configured-check".into()],
         detected_stack: vec![],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     }
 }
 

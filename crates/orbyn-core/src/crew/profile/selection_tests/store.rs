@@ -44,6 +44,7 @@ fn selection_store_save_is_atomic_audited_and_prunes_stale_keys() {
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     store.save_project_crew_profile(&profile, "person").unwrap();
 
@@ -200,6 +201,7 @@ fn removing_or_deleting_a_project_prunes_only_its_crew_selections() {
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     let record = stored_record("claude", "m", ("high", "High"), "1.0.0");
     for project_id in [one.as_str(), two.as_str()] {
