@@ -4,9 +4,15 @@
   display: none;
 }
 
+.bf-silhouette-head,
+.bf-sil-thinking,
 .bf-sil-dot {
   transform-box: fill-box;
   transform-origin: center;
+}
+
+.bf-silhouette-body {
+  transition: fill var(--m-fast) var(--m-out);
 }
 
 @keyframes bf-sil-dot-pulse {
@@ -39,6 +45,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .bf-silhouette-body {
+    transition: none;
+  }
+
   .bf-root[data-shape] .bf-sil-dot {
     animation: none !important;
   }

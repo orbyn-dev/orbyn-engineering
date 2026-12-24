@@ -244,6 +244,15 @@
   --shadow-composer: 0 6px 20px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.03);
   --splitter-active: var(--color-blue);
   --splitter-active-bg: rgba(29, 78, 216, 0.12);
+
+  /* Theme-invariant capture flash and floating live-pill glass / voice orb highlights. */
+  --color-flash: #ffffff;
+  --live-pill-highlight: rgb(255 255 255 / 34%);
+  --live-orb-light: #60a5fa;
+  --live-orb-mid: #2563eb;
+  --live-orb-deep: #111827;
+  --live-orb-glint: rgb(255 255 255 / 42%);
+  --live-orb-glint-active: rgb(255 255 255 / 54%);
 }
 
 @media (max-width: 640px), (pointer: coarse) {
