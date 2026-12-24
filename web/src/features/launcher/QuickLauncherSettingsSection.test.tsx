@@ -91,6 +91,22 @@ it("quick-launcher-shortcut-failed (Settings): shows inline amber error without 
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("shows conflict diagnostics from state.shortcut_message when a requested shortcut conflicts", async () => {
+  const conflict = "Global shortcut ⌘⇧K is already used by Point & Chat — choose a new key in Settings. Previous shortcut remains active.";
+  const { transport } = mockTransport({ platform: "macos", shortcut_registered: false, shortcut_message: conflict });
+  const baseInvoke = transport.invoke;
+  transport.invoke = async (command, args) => {
+    const next = (await baseInvoke(command, args)) as QuickLauncherState;
+    return command === "quick_launcher_configure" ? { ...next, shortcut_registered: false, shortcut_message: conflict } : next;
+  };
+  installLauncherTransport(transport);
+  await useQuickLauncher.getState().start();
+
+  render(<QuickLauncherSettingsSection />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(conflict);
+  expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
 it("shows Alt+Space on Windows and lets the user record a new shortcut", async () => {
   const { transport, calls } = mockTransport({ platform: "windows", shortcut_registered: true });
   installLauncherTransport(transport);

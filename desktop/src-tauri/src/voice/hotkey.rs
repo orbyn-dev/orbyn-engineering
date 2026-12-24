@@ -191,7 +191,7 @@ pub(super) fn configure_hotkey(
             registered: false,
             hotkey: trimmed.to_owned(),
             push_to_talk,
-            error: Some(coord_error(trimmed, &err, true)),
+            error: Some(coord_error(trimmed, &err, true, slot.is_some())),
         }),
     }
 }

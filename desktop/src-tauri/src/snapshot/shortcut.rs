@@ -59,20 +59,40 @@ pub(crate) fn apply_app_chord(
     apply_coordinated(&coord, (owner, &text, sc), slot, reg, unreg)
 }
 
-pub(crate) fn coord_error(label: &str, err: &ApplyErr<String>, settings: bool) -> String {
+pub(crate) fn coord_error(
+    label: &str,
+    err: &ApplyErr<String>,
+    settings: bool,
+    kept_previous: bool,
+) -> String {
     use {ApplyErr::Claim, ClaimErr::Conflict};
     let why = match err {
-        Claim(ClaimErr::InvalidShortcut) => "is not a supported shortcut".into(),
-        Claim(Conflict(Sc::OwnedBy(o))) => format!("is already used by {o}"),
-        Claim(Conflict(Sc::ReservedPanicKey)) => "is reserved for emergency stop".into(),
-        _ if settings => "is held by another app".into(),
-        _ => return format!("Another app uses {label}."),
+        Claim(ClaimErr::InvalidShortcut) => Some("is not a supported shortcut".into()),
+        Claim(Conflict(Sc::OwnedBy(o))) => Some(format!("is already used by {o}")),
+        Claim(Conflict(Sc::ReservedPanicKey)) => Some("is reserved for emergency stop".into()),
+        _ if settings => Some("is held by another app".into()),
+        _ => None,
     };
-    if settings {
-        format!("Global shortcut {label} {why} — choose a new key in Settings.")
+    let base = match (settings, why) {
+        (true, Some(w)) => format!("Global shortcut {label} {w} — choose a new key in Settings."),
+        (false, Some(w)) => format!("{label} {w}."),
+        _ => format!("Another app uses {label}."),
+    };
+    if kept_previous {
+        format!("{base} Previous shortcut remains active.")
     } else {
-        format!("{label} {why}.")
+        base
     }
+}
+
+pub(crate) fn apply_outcome(
+    registration: &mut Registration,
+    label: &str,
+    res: Result<(), ApplyErr<String>>,
+) {
+    registration.registered = res.is_ok();
+    let kept = registration.shortcut.is_some();
+    registration.message = res.err().map(|e| coord_error(label, &e, false, kept));
 }
 
 #[derive(Default)]
@@ -111,9 +131,7 @@ pub fn apply(
         }
     };
     let res = apply_app_chord(app, owner, &chord, &mut registration.shortcut, emit);
-    let label = chord_text(&chord);
-    registration.registered = registration.shortcut.is_some();
-    registration.message = res.err().map(|e| coord_error(&label, &e, false));
+    apply_outcome(registration, &chord_text(&chord), res);
 }
 
 fn key_token(key: &str) -> Option<String> {
@@ -288,25 +306,51 @@ mod tests {
         let unreg = |sc| active.borrow_mut().retain(|(s, _)| *s != sc);
         let a = parse_chord(&Chord::default()).unwrap();
         let b = parse_chord(&chord("8", true, true, false, false)).unwrap();
-        let (o, ql, mut slot) = (
+        let (o, ql, mut reg) = (
             ShortcutOwner::PointAndChat,
             ShortcutOwner::QuickLauncher,
-            None,
+            Registration::default(),
         );
-        assert!(apply_coordinated(&c, (o, "Cmd+Shift+9", a), &mut slot, ok, unreg).is_ok());
-        assert!(slot == Some(a) && c.try_claim(ql, "Alt+Space").is_ok());
+        let res = apply_coordinated(&c, (o, "Cmd+Shift+9", a), &mut reg.shortcut, ok, unreg);
+        apply_outcome(&mut reg, "Cmd+Shift+9", res);
+        assert!(reg.registered && reg.shortcut == Some(a) && reg.message.is_none());
+        assert!(c.try_claim(ql, "Alt+Space").is_ok());
         let no = |_, _| unreachable!();
-        let err = apply_coordinated(&c, (o, "Option+Space", b), &mut slot, no, unreg).unwrap_err();
-        assert!(coord_error("⌥ Space", &err, true).contains("Quick Launcher") && slot == Some(a));
+        let res = apply_coordinated(&c, (o, "Option+Space", b), &mut reg.shortcut, no, unreg);
+        apply_outcome(&mut reg, "⌥ Space", res);
+        assert!(!reg.registered && reg.shortcut == Some(a));
+        let msg = reg.message.as_deref().unwrap();
         assert!(
-            coord_error("?", &ApplyErr::Claim(ClaimErr::InvalidShortcut), true)
-                .contains("not a supported shortcut")
+            msg.contains("Quick Launcher") && msg.contains("Previous shortcut remains active.")
+        );
+        assert!(
+            coord_error(
+                "?",
+                &ApplyErr::Claim(ClaimErr::InvalidShortcut),
+                true,
+                false
+            )
+            .contains("not a supported shortcut")
         );
         let fb = |sc, r| (sc != b).then(|| ok(sc, r)).unwrap_or(Err("busy".into()));
-        assert!(apply_coordinated(&c, (o, "Cmd+Shift+8", b), &mut slot, fb, unreg).is_err());
-        assert!(slot == Some(a) && *active.borrow() == vec![(a, true)]);
+        let res = apply_coordinated(&c, (o, "Cmd+Shift+8", b), &mut reg.shortcut, fb, unreg);
+        apply_outcome(&mut reg, "Cmd+Shift+8", res);
+        assert!(!reg.registered && reg.shortcut == Some(a) && *active.borrow() == vec![(a, true)]);
+        assert!(
+            reg.message
+                .as_deref()
+                .unwrap()
+                .contains("Previous shortcut remains active.")
+        );
         let fail = |_, _| Err("busy".into());
-        assert!(apply_coordinated(&c, (o, "Cmd+Shift+8", b), &mut slot, fail, unreg).is_err());
-        assert!(slot.is_none() && c.current_for(o).is_none());
+        let res = apply_coordinated(&c, (o, "Cmd+Shift+8", b), &mut reg.shortcut, fail, unreg);
+        apply_outcome(&mut reg, "Cmd+Shift+8", res);
+        assert!(!reg.registered && reg.shortcut.is_none() && c.current_for(o).is_none());
+        assert!(
+            !reg.message
+                .as_deref()
+                .unwrap()
+                .contains("Previous shortcut remains active.")
+        );
     }
 }

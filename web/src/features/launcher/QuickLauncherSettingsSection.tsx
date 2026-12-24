@@ -151,7 +151,7 @@ export function QuickLauncherSettingsSection() {
       ) : null}
       {!state.shortcut_registered ? (
         <div className="ql-warn-banner" role="alert">
-          <span>{QUICK_LAUNCHER_CONFLICT_SETTINGS_COPY}</span>
+          <span>{state.shortcut_message ?? QUICK_LAUNCHER_CONFLICT_SETTINGS_COPY}</span>
         </div>
       ) : null}
     </section>
