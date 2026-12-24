@@ -190,15 +190,23 @@ async fn hardened_command(cwd: &Path, extra: &[&str], args: &[&str]) -> Result<C
     Ok(command)
 }
 
-async fn hardened(cwd: &Path, extra: &[&str], args: &[&str]) -> Result<Vec<u8>> {
+async fn hardened_raw(cwd: &Path, extra: &[&str], args: &[&str]) -> Result<std::process::Output> {
     let command = hardened_command(cwd, extra, args).await?;
-    let output = async {
+    async {
         orbyn_host::process::ManagedChild::spawn(command)?
             .output()
             .await
     }
     .await
-    .map_err(|error| CoreError::Git(format!("Could not run git: {error}")))?;
+    .map_err(|error| CoreError::Git(format!("Could not run git: {error}")))
+}
+
+pub(super) async fn git_hardened_raw(cwd: &Path, args: &[&str]) -> Result<std::process::Output> {
+    hardened_raw(cwd, &[], args).await
+}
+
+async fn hardened(cwd: &Path, extra: &[&str], args: &[&str]) -> Result<Vec<u8>> {
+    let output = hardened_raw(cwd, extra, args).await?;
     if !output.status.success() {
         return Err(CoreError::Git(
             String::from_utf8_lossy(&output.stderr).trim().to_owned(),
@@ -431,8 +439,21 @@ pub fn is_git_repo(path: &Path) -> bool {
 /// subfolder. Strip only Git's line terminator; spaces can belong to the path.
 pub async fn checkout_root(cwd: &Path) -> Result<PathBuf> {
     let output = git(cwd, &["rev-parse", "--show-toplevel"]).await?;
-    let path = String::from_utf8_lossy(&output);
-    let path = path.strip_suffix('\n').unwrap_or(&path);
+    parse_checkout_root(&output)
+}
+
+/// Hardened variant of [`checkout_root`] for untrusted checkout reads and diffs.
+pub(super) async fn checkout_root_hardened(cwd: &Path) -> Result<PathBuf> {
+    let output = git_hardened(cwd, &["rev-parse", "--show-toplevel"]).await?;
+    parse_checkout_root(&output)
+}
+
+fn parse_checkout_root(output: &[u8]) -> Result<PathBuf> {
+    let path = String::from_utf8_lossy(output);
+    let path = path
+        .strip_suffix('\n')
+        .map(|trimmed| trimmed.strip_suffix('\r').unwrap_or(trimmed))
+        .unwrap_or(&path);
     orbyn_util::util::canonicalize(Path::new(path)).map_err(Into::into)
 }
 
@@ -446,4 +467,19 @@ pub async fn primary_checkout(cwd: &Path) -> Result<PathBuf> {
         .strip_prefix("worktree ")
         .ok_or_else(|| CoreError::Git("The primary checkout is unavailable.".into()))?;
     orbyn_util::util::canonicalize(Path::new(path)).map_err(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_checkout_root_strips_crlf_and_lf() {
+        let dir = orbyn_util::testing::TempDir::new();
+        let expected = orbyn_util::util::canonicalize(dir.path()).unwrap();
+        let lf = format!("{}\n", dir.path().display());
+        let crlf = format!("{}\r\n", dir.path().display());
+        assert_eq!(parse_checkout_root(lf.as_bytes()).unwrap(), expected);
+        assert_eq!(parse_checkout_root(crlf.as_bytes()).unwrap(), expected);
+    }
 }
