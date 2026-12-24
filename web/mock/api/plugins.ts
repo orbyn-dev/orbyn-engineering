@@ -13,7 +13,7 @@ import type {
   VoiceInputMode,
 } from "../../src/api/types.ts";
 import { validateVoiceHotkey } from "../../src/features/voice/api/voiceHotkey.ts";
-import { consentDemoGrants, consentDemoHistory } from "./consentDemo.ts";
+import { consentDemoGrants, consentDemoHistory, defaultRunningApps } from "./consentDemo.ts";
 import { err, type MockResponse } from "./types.ts";
 import {
   createVoicePluginMock,
@@ -499,6 +499,9 @@ export function createPluginsMock() {
       if (seg[2] === "config" && seg.length === 3) {
         if (method === "GET") return { status: 200, body: structuredClone(computerUse) };
         if (method === "PUT") return handleComputerConfigPut(body);
+      }
+      if (method === "GET" && seg[2] === "apps" && seg.length === 3) {
+        return { status: 200, body: defaultRunningApps() };
       }
       if (method === "GET" && seg[2] === "permissions" && seg.length === 3) {
         return { status: 200, body: structuredClone(permissions) };

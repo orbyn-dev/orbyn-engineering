@@ -104,6 +104,9 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     );
     ctx.deviceToolsMock.reset();
     ctx.pluginsMock.reset();
+    ctx.memoryMock.reset();
+    ctx.digestScheduleMock.reset();
+    ctx.engineHostMock.reset();
     if (next === "plugins-overview-error") {
       ctx.pluginsMock.setOverviewError("Couldn't load plugins. The plugin service did not answer.");
     }
