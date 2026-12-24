@@ -37,6 +37,17 @@
   box-shadow: var(--shadow-popover);
   font-size: var(--text-small);
 }
+.code-recover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block: 10px;
+}
+.code-recover-status {
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
 .code-recover {
   margin-block: 10px;
   padding: 8px 10px;
