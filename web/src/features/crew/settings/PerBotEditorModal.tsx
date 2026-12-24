@@ -43,24 +43,12 @@ export function PerBotEditorModal({ role, providerChoices, byEngine, liveModelsF
   const [voiceLanguage, setVoiceLanguage] = useState(existing.voiceLanguage);
   const [permissionMode, setPermissionMode] = useState<BotPermissionMode>(existing.permissionMode);
   const [attachedRoutines, setAttachedRoutines] = useState<string[]>(existing.attachedRoutines);
-  const voiceCatalogRes = useAsync(
-    "per-bot-voice-catalog",
-    (signal) => (typeof api.voiceCatalog === "function" ? api.voiceCatalog(signal) : Promise.resolve({ voices: [] })),
-    { keep: true },
-  );
+  const voiceCatalogRes = useAsync("per-bot-voice-catalog", (signal) => (typeof api.voiceCatalog === "function" ? api.voiceCatalog(signal) : Promise.resolve({ voices: [] })), { keep: true });
   const voiceOptions = useMemo(() => {
-    const liveVoices = voiceCatalogRes.data?.voices;
-    const source = Array.isArray(liveVoices) && liveVoices.length > 0 ? liveVoices : CURATED_VOICE_PRESETS;
-    const mapped = source.map((entry) => ({
-      value: entry.id,
-      label: entry.tagline ? `${entry.name} — ${entry.tagline}` : entry.name,
-    }));
+    const live = voiceCatalogRes.data?.voices;
+    const mapped = (Array.isArray(live) && live.length > 0 ? live : CURATED_VOICE_PRESETS).map((e) => ({ value: e.id, label: e.tagline ? `${e.name} — ${e.tagline}` : e.name }));
     const trimmed = voiceName.trim();
-    if (trimmed && !mapped.some((opt) => opt.value === trimmed)) {
-      const formatted = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
-      return [...mapped, { value: trimmed, label: `${formatted} (custom)` }];
-    }
-    return mapped;
+    return trimmed && !mapped.some((o) => o.value === trimmed) ? [...mapped, { value: trimmed, label: `${trimmed.charAt(0).toUpperCase() + trimmed.slice(1)} (custom)` }] : mapped;
   }, [voiceCatalogRes.data, voiceName]);
   const [instructionsId, speedId] = [useId(), useId()];
   const tasks = useAsync("per-bot-routines", (signal) => request<ScheduledTask[]>("GET", "/api/tasks", undefined, signal), { keep: true });

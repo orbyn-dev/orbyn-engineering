@@ -203,7 +203,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   const helperInstalled = permissions?.helper_installed === true;
   const showHelperRow = helperInstalled;
   const isDesktop = desktopSupported || isPermissionsBridgeAvailable();
-  const permissionsLoading = permissions === null && isDesktop;
+  const permissionsLoading = permissions === null && isDesktop && !storeError;
   const showRequiresDesktop = !isDesktop || (permissions !== null && !desktopSupported);
   const hasMissingRequiredPermission =
     permissions !== null && (!permissions.accessibility || !permissions.screen_recording);
@@ -361,15 +361,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
               <div className="plugins-grant-actions">
                 <StatusPill
                   tone={permissionsLoading || !desktopSupported ? "idle" : granted ? "done" : "waiting"}
-                  label={
-                    permissionsLoading
-                      ? "Checking…"
-                      : !desktopSupported
-                        ? "Requires desktop app"
-                        : granted
-                          ? "Granted"
-                          : "Not granted"
-                  }
+                  label={permissionsLoading ? "Checking…" : !desktopSupported ? "Requires desktop app" : granted ? "Granted" : "Not granted"}
                 />
                 <Button
                   small

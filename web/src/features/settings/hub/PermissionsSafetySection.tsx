@@ -6,7 +6,7 @@ import { navigate, routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { LinkButton } from "../../../ui/controls";
 import { NativeButton, StatusPill, ToggleSwitch } from "../../../ui/native";
-import { openComputerUseGrantCompanion, useComputerControlStore } from "../../computer";
+import { getComputerUseTccStatus, openComputerUseGrantCompanion, useComputerControlStore } from "../../computer";
 import { useCrewProfiles } from "../../crew";
 import { isPermissionsBridgeAvailable, usePluginsStore } from "../../plugins";
 import { PreferenceGroups } from "../rows/PreferenceRows";
@@ -19,16 +19,19 @@ const accessDescription = (mode: unknown) => (typeof mode === "string" && mode i
 /** Unified Permissions & Safety hub: access mode, worktrees, Computer Use TCC, protected apps, and guardrails. */
 export function PermissionsSafetySection() {
   const excludedApps = useUi((state) => state.snapshotExcludedApps), setPrefs = useUi((state) => state.setPrefs);
-  const computerUse = usePluginsStore((state) => state.overview?.computer_use ?? null);
-  const permissions = usePluginsStore((state) => state.permissions);
-  const loadOverview = usePluginsStore((state) => state.loadOverview), saveComputerConfig = usePluginsStore((state) => state.saveComputerConfig);
-  const refreshPermissions = usePluginsStore((state) => state.refreshPermissions);
-  const tccStatus = useComputerControlStore((state) => state.tccStatus);
-  const applyTccStatus = useComputerControlStore((state) => state.applyTccStatus);
+  const computerUse = usePluginsStore((state) => state.overview?.computer_use ?? null), permissions = usePluginsStore((state) => state.permissions);
+  const loadOverview = usePluginsStore((state) => state.loadOverview), saveComputerConfig = usePluginsStore((state) => state.saveComputerConfig), refreshPermissions = usePluginsStore((state) => state.refreshPermissions);
+  const tccStatus = useComputerControlStore((state) => state.tccStatus), applyTccStatus = useComputerControlStore((state) => state.applyTccStatus);
   const globalCrew = useCrewProfiles((state) => state.global), setGlobalCrew = useCrewProfiles((state) => state.setGlobal);
-  const [newApp, setNewApp] = useState(""), inputId = useId();
-  const [openingGrant, setOpeningGrant] = useState(false);
+  const [newApp, setNewApp] = useState(""), [openingGrant, setOpeningGrant] = useState(false), inputId = useId();
   useEffect(() => { if (!computerUse) void loadOverview(); }, [computerUse, loadOverview]);
+  useEffect(() => {
+    if (!isPermissionsBridgeAvailable()) return;
+    let cancelled = false;
+    if (usePluginsStore.getState().permissions === null) void refreshPermissions();
+    void getComputerUseTccStatus().then((status) => { if (!cancelled && status) applyTccStatus(status); });
+    return () => { cancelled = true; };
+  }, [applyTccStatus, refreshPermissions]);
   const desktopBridge = permissions?.supported === true || tccStatus?.supported === true || isPermissionsBridgeAvailable();
   const allGranted = tccStatus?.all_granted ?? (permissions !== null && permissions.accessibility && permissions.screen_recording);
   const companionOpen = tccStatus?.open === true && !allGranted;

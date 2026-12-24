@@ -209,9 +209,14 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     const seq = ++callSeq;
     const s = get();
     const provider = opts?.provider ?? s.provider;
-    const threadId = opts?.threadId ?? s.threadId ?? undefined;
+    const threadId = opts?.threadId?.trim() || undefined;
     const locale = localeForLanguage(s.language);
     set({ active: true, status: "connecting", threadId: threadId ?? null, provider, micMuted: false, error: null, startedAt: s.startedAt ?? Date.now(), userCaption: "" });
+    const voice = useVoiceStore.getState();
+    if (voice.phase !== "idle" || voice.activeSessionId !== null || voice.paused || voice.error || voice.pillOpen) {
+      await voice.closePill().catch(() => undefined);
+      if (seq !== callSeq) return false;
+    }
     if (typeof api.voiceLiveStart !== "function") {
       if (seq !== callSeq) return false;
       set({ status: "listening", sessionId: "local-preview", error: null });
@@ -246,10 +251,10 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     useLiveVoiceUiStore.getState().clearSession();
     const closeLegacy = useVoiceStore.getState().closePill().catch(() => undefined);
     const voice = useVoiceStore.getState();
-    if (voice.error || voice.partialText || voice.finalText || voice.phase !== "idle" || voice.paused || voice.pillOpen) {
-      useVoiceStore.setState({ pillOpen: false, phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", error: null });
+    if (voice.error || voice.partialText || voice.finalText || voice.phase !== "idle" || voice.paused || voice.pillOpen || !voice.autoDeliver) {
+      useVoiceStore.setState({ pillOpen: false, phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", error: null, autoDeliver: true });
     }
-    set({ active: false, status: "idle", sessionId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", error: null, pickerOpen: false, previewingVoiceId: null });
+    set({ active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", error: null, pickerOpen: false, previewingVoiceId: null });
     await Promise.all([closeLegacy, typeof api.voiceLiveStop === "function" ? api.voiceLiveStop().catch(() => undefined) : Promise.resolve()]);
   },
 

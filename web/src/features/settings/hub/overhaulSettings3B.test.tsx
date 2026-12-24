@@ -7,7 +7,7 @@ import { installMockFetch } from "../../../test-support";
 import { resetComputerControlStore } from "../../computer";
 import { PerBotEditorModal } from "../../crew/settings/PerBotEditorModal";
 import { PointAndChatTip } from "../../onboarding/pointAndChat/PointAndChatTip";
-import { resetPluginsStore, usePluginsStore } from "../../plugins";
+import { resetPluginsStore } from "../../plugins";
 import { SettingsPage } from "../SettingsPage";
 import { validateMcpDraft } from "./AddMcpServerModal";
 
@@ -160,7 +160,7 @@ describe("Phase 3B (#4638) 7-Tab Settings consolidation & legacy redirects", () 
     expect(screen.queryByRole("region", { name: "Point and Chat tip" })).toBeNull();
   });
 
-  it("exposes 1-click Grant Computer Access in Permissions & Safety on desktop and updates companion status", async () => {
+  it("exposes 1-click Grant Computer Access in Permissions & Safety on desktop and hydrates on cold mount", async () => {
     const user = userEvent.setup();
     const browserView = render(<SettingsPage section="safety" onClose={() => undefined} />);
     await screen.findByText("Computer Use & macOS permissions");
@@ -168,18 +168,17 @@ describe("Phase 3B (#4638) 7-Tab Settings consolidation & legacy redirects", () 
     browserView.unmount();
 
     const helperPath = "/Users/dev/Library/Application Support/Orbyn/Orbyn Computer Use.app";
-    const invoke = vi.fn(async (command: string) =>
-      command === "open_computer_use_grant_companion"
-        ? { supported: true, open: true, accessibility: false, screen_recording: false, all_granted: false, step: "accessibility", step_index: 1, total_steps: 2, helper_bundle_path: helperPath }
-        : null,
+    const tcc = { supported: true, accessibility: false, screen_recording: false, all_granted: false, step: "accessibility", step_index: 1, total_steps: 2, helper_bundle_path: helperPath };
+    const invoke = vi.fn(async (cmd: string) =>
+      cmd === "open_computer_use_grant_companion" ? { ...tcc, open: true }
+        : cmd === "computer_use_tcc_status" ? { ...tcc, open: false }
+          : cmd === "computer_permissions_status" ? { platform: "macos", accessibility: false, screen_recording: false, microphone: true, all_granted: false, polling: false, panes: [] } : null,
     );
     (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
-    usePluginsStore.setState({
-      permissions: { supported: true, platform: "macos", accessibility: false, screen_recording: false, microphone: true, all_granted: false, polling: false, panes: [], helper_bundle_path: helperPath },
-    });
 
     render(<SettingsPage section="safety" onClose={() => undefined} />);
     const grantBtn = await screen.findByRole("button", { name: "Grant Computer Access" });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("computer_use_tcc_status", undefined));
     expect(screen.getByRole("link", { name: "Configure" })).toBeVisible();
     await user.click(grantBtn);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("open_computer_use_grant_companion", { helperBundlePath: helperPath }));
@@ -190,8 +189,7 @@ describe("Phase 3B (#4638) 7-Tab Settings consolidation & legacy redirects", () 
     const user = userEvent.setup();
     const role = { id: "build", role: "build" as const, name: "Builder", provider: "codex", model: "gpt-5", effort: "Medium" as const, enabled: true, faceStyle: "mochi" as const, responsibility: "", isolatedWorktree: false };
     const fresh = render(<PerBotEditorModal role={role} providerChoices={["codex"]} byEngine={{}} liveModelsFor={() => undefined} onUpdateRole={() => undefined} onClose={() => undefined} />);
-    const dialog = await screen.findByRole("dialog", { name: /Per-Bot Editor · Builder/ });
-    await user.click(within(dialog).getByRole("button", { name: "Voice for Builder" }));
+    await user.click(within(await screen.findByRole("dialog", { name: /Per-Bot Editor · Builder/ })).getByRole("button", { name: "Voice for Builder" }));
     const optionTexts = screen.getAllByRole("option").map((opt) => opt.textContent ?? "");
     expect(optionTexts).toEqual(["Sage — Warm & calm", "Helix — Crisp & clear", "Liora — Bright & steady", "Atlas — Low & focused", "Nova — Neutral studio", "Cove — Light & fast"]);
     expect(optionTexts.join(" ")).not.toMatch(/Juniper|Ember|Vale|Breeze/);
@@ -199,7 +197,6 @@ describe("Phase 3B (#4638) 7-Tab Settings consolidation & legacy redirects", () 
 
     useUi.getState().setPrefs({ botCustomizations: { build: { systemInstructions: "", voiceName: "juniper", voiceSpeed: 1, voiceLanguage: "auto", permissionMode: "inherit", attachedRoutines: [] } } });
     render(<PerBotEditorModal role={role} providerChoices={["codex"]} byEngine={{}} liveModelsFor={() => undefined} onUpdateRole={() => undefined} onClose={() => undefined} />);
-    const legacyDialog = await screen.findByRole("dialog", { name: /Per-Bot Editor · Builder/ });
-    expect(within(legacyDialog).getByRole("button", { name: "Voice for Builder" })).toHaveTextContent("Juniper (custom)");
+    expect(within(await screen.findByRole("dialog", { name: /Per-Bot Editor · Builder/ })).getByRole("button", { name: "Voice for Builder" })).toHaveTextContent("Juniper (custom)");
   });
 });

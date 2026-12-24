@@ -74,20 +74,8 @@ export function LiveVoiceHeader({
 
   const matchesThread = !threadId || !activeThreadId || activeThreadId === threadId;
   const hasCapturedText = Boolean(partialText.trim() || finalText.trim());
-  const isLiveSession =
-    !suppressedByOverlay &&
-    matchesThread &&
-    voiceEnabled &&
-    modelReady &&
-    autoDeliver &&
-    (phase !== "idle" || paused || micMuted);
-  const isVisible =
-    !suppressedByOverlay &&
-    matchesThread &&
-    voiceEnabled &&
-    modelReady &&
-    autoDeliver &&
-    (isLiveSession || hasCapturedText || Boolean(error));
+  const isLiveSession = !suppressedByOverlay && matchesThread && voiceEnabled && modelReady && autoDeliver && (phase !== "idle" || paused || micMuted);
+  const isVisible = !suppressedByOverlay && matchesThread && voiceEnabled && modelReady && autoDeliver && (isLiveSession || hasCapturedText || Boolean(error));
 
   useEffect(() => {
     if (isLiveSession) {

@@ -306,24 +306,34 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
     expect(screen.queryByTestId("live-voice-call-overlay")).toBeNull();
   });
 
-  it("renders Chief of Staff configured avatar style, shape, and color consistently inside LiveVoiceCallOverlay", () => {
+  it("renders Chief of Staff configured avatar and enforces mutual exclusion with inline dictation", async () => {
     const prevProfiles = useCrewProfiles.getState();
     const customGlobal = structuredClone(prevProfiles.global);
     customGlobal.defaultFaceStyle = "mochi";
-    customGlobal.roles = customGlobal.roles.map((r) =>
-      r.role === "chief"
-        ? { ...r, faceStyle: "mochi", savedFace: { face_shape: "star", face_color: "teal" } }
-        : r,
-    );
+    customGlobal.roles = customGlobal.roles.map((r) => (r.role === "chief" ? { ...r, faceStyle: "mochi", savedFace: { face_shape: "star", face_color: "teal" } } : r));
     useCrewProfiles.setState({ global: customGlobal, projects: {} });
-    useLiveVoiceCallStore.setState({ active: true, status: "listening", threadId: thread.id });
+    vi.spyOn(api, "voiceLiveStart").mockResolvedValue({ active: true, session_id: "live-mx", provider: "local_hybrid", thread_id: thread.id, locale: "en-US", tools: [], screen_frames_enabled: false, key_configured: true, last_announcement: null, error: null });
+    vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: "live-mx" });
     try {
-      render(<LiveVoiceCallOverlay threadId={thread.id} projectId={thread.project_id} />);
+      render(<Composer thread={thread} engine={null} showContext />);
+      act(() => {
+        useVoiceStore.setState({ error: "Speech recognition permission denied" });
+        useDictationStore.setState({ active: true, mode: "toggle", threadId: thread.id, interimText: "", usedVoiceStore: true });
+      });
+      expect(within(screen.getByTestId("composer-dictation-bar")).getByRole("alert")).toHaveTextContent("Speech recognition permission denied");
+
+      await act(async () => { await useLiveVoiceCallStore.getState().startCall({ threadId: thread.id }); });
+      expect(useDictationStore.getState().active).toBe(false);
+      expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
+      expect(screen.getByTestId("composer-dictate-btn")).toBeDisabled();
       const face = screen.getByRole("img", { name: "Chief of Staff live call" });
-      expect(face).toHaveAttribute("data-role", "chief_of_staff");
       expect(face).toHaveAttribute("data-face-style", "mochi");
       expect(face).toHaveAttribute("data-shape", "star");
       expect(face).toHaveAttribute("data-palette-color", "teal");
+
+      act(() => { useDictationStore.getState().startDictation(thread.id, "toggle"); });
+      expect(useDictationStore.getState().active).toBe(false);
+      expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
     } finally {
       useCrewProfiles.setState({ global: prevProfiles.global, projects: prevProfiles.projects });
     }

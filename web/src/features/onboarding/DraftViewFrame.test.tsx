@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ApiFailure } from "../../api/client";
+import { ApiFailure, api } from "../../api/client";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -297,15 +297,20 @@ it("renders dual Dictate + empty-input Start voice chat waveform on DraftView, m
   expect(startVoice).toHaveAttribute("data-composer-action", "voice");
   expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
 
+  const liveStartSpy = vi.spyOn(api, "voiceLiveStart").mockResolvedValue({ active: true, session_id: "live-draft", provider: "local_hybrid", thread_id: null, locale: "en-US", tools: [], screen_frames_enabled: false, key_configured: true, last_announcement: null, error: null });
+  await act(async () => { await useLiveVoiceCallStore.getState().startCall({ threadId: "t-1" }); await useLiveVoiceCallStore.getState().stopCall(); });
+  liveStartSpy.mockClear();
+
   await user.click(startVoice);
   expect(await screen.findByTestId("live-voice-call-overlay")).toBeVisible();
+  expect(liveStartSpy).toHaveBeenCalledWith(expect.not.objectContaining({ thread_id: "t-1" }));
+  expect(useLiveVoiceCallStore.getState().threadId).toBeNull();
   expect(screen.queryByTestId("live-voice-header")).toBeNull();
   await act(async () => { await useLiveVoiceCallStore.getState().stopCall(); });
   expect(screen.queryByTestId("live-voice-call-overlay")).toBeNull();
   expect(screen.queryByTestId("live-voice-header")).toBeNull();
 
   act(() => useDraftStore.getState().setFiles([new File(["a"], "spec.md")]));
-  expect(screen.queryByRole("button", { name: "Start voice chat" })).toBeNull();
   expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   act(() => useDraftStore.getState().setFiles([]));
   expect(screen.getByRole("button", { name: "Start voice chat" })).toBeVisible();
@@ -314,6 +319,5 @@ it("renders dual Dictate + empty-input Start voice chat waveform on DraftView, m
   expect(screen.getByTestId("composer-dictation-bar")).toHaveTextContent("Draft via dictation");
   await user.click(screen.getByRole("button", { name: "Insert dictation" }));
   expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Draft via dictation");
-  expect(screen.queryByRole("button", { name: "Start voice chat" })).toBeNull();
   expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
 });

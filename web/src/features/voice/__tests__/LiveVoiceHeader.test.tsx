@@ -218,25 +218,23 @@ describe("LiveVoiceHeader", () => {
     vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: "live-1" });
     vi.spyOn(api, "voiceStop").mockResolvedValue({ stopped: true, session_id: "vs-1", last_transcript: null });
     useVoiceStore.setState({ voiceEnabled: true, modelReady: true, autoDeliver: true, phase: "listening", error: "Microphone permission denied" });
-
     render(<LiveVoiceHeader threadId="t-stack" />);
     expect(screen.getByTestId("live-voice-header")).toBeVisible();
 
     act(() => useLiveVoiceCallStore.setState({ active: true, status: "listening", threadId: "t-stack" }));
     expect(screen.queryByTestId("live-voice-header")).toBeNull();
-
     await act(async () => { await useLiveVoiceCallStore.getState().stopCall(); });
-    expect(useVoiceStore.getState()).toMatchObject({ error: null, phase: "idle" });
+    expect(useVoiceStore.getState()).toMatchObject({ error: null, phase: "idle", autoDeliver: true });
     expect(screen.queryByTestId("live-voice-header")).toBeNull();
 
     act(() => {
-      useVoiceStore.setState({ phase: "idle", autoDeliver: false, error: "Microphone access denied" });
-      useDictationStore.setState({ active: true, mode: "toggle", threadId: "t-stack", interimText: "" });
+      useVoiceStore.setState({ phase: "listening", activeSessionId: "vs-err", autoDeliver: false, error: "Microphone access denied" });
+      useDictationStore.setState({ active: true, mode: "toggle", threadId: "t-stack", interimText: "", usedVoiceStore: true });
     });
     expect(screen.queryByTestId("live-voice-header")).toBeNull();
-
-    act(() => { useDictationStore.getState().stopDictation(); });
-    expect(useVoiceStore.getState()).toMatchObject({ error: null, autoDeliver: true });
+    vi.spyOn(api, "voiceStop").mockRejectedValueOnce(new Error("cancel timeout"));
+    await act(async () => { useDictationStore.getState().stopDictation(); for (let i = 0; i < 4; i += 1) await Promise.resolve(); });
+    expect(useVoiceStore.getState()).toMatchObject({ error: null, autoDeliver: true, phase: "idle" });
     expect(screen.queryByTestId("live-voice-header")).toBeNull();
   });
 });

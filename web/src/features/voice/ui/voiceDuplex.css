@@ -69,6 +69,7 @@
 .dictate-levels[data-active="true"] i:nth-child(4) { height: 12px; }
 .dictate-levels[data-active="true"] i:nth-child(5) { height: 9px; }
 .dictate-inline-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-textSoft); }
+.dictate-inline-error { color: var(--color-danger); }
 .dictate-inline-actions { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .dictate-inline-action {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
@@ -211,6 +212,6 @@
 
 @media (max-width: 520px) { .vp-grid { grid-template-columns: minmax(0, 1fr); } .lvo-body { align-items: flex-start; } .lvo-controls { justify-content: flex-start; } }
 @media (prefers-reduced-motion: reduce) {
-  .dictate-mic-btn, .dictate-tooltip, .composer-pill .voice-start-btn, .lvo-btn, .vp-card, .vp-preview-btn, .dictate-levels i, .lvo-wave i { transition: none; }
+  .dictate-mic-btn, .dictate-tooltip, :is(.composer-pill, .composer-bar) .voice-start-btn, .lvo-btn, .vp-card, .vp-preview-btn, .dictate-levels i, .lvo-wave i { transition: none; }
   .dictate-levels i, .lvo-wave[data-active="true"] i { height: 9px; }
 }
