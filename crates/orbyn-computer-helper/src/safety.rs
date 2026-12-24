@@ -316,8 +316,14 @@ impl SafetyHookHandle for crate::safety_macos::MacInputHook {
 
 type HookSlot = Mutex<Option<Box<dyn SafetyHookHandle>>>;
 
-fn take_and_stop_hook(slot: &HookSlot) {
-    let hook = slot.lock().unwrap_or_else(|p| p.into_inner()).take();
+fn take_and_stop_hook(slot: &HookSlot, expected: Option<(&AtomicU64, u64)>) {
+    let hook = {
+        let mut guard = slot.lock().unwrap_or_else(|p| p.into_inner());
+        expected
+            .is_none_or(|(g, want)| g.load(Ordering::SeqCst) == want)
+            .then(|| guard.take())
+            .flatten()
+    };
     if let Some(hook) = hook {
         hook.stop();
     }
@@ -325,8 +331,8 @@ fn take_and_stop_hook(slot: &HookSlot) {
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn stop_hook_on_abort(event: &HelperEvent, slot: &HookSlot, hook_gen: &AtomicU64, run_gen: u64) {
-    if matches!(event, HelperEvent::AbortedByEsc) && hook_gen.load(Ordering::SeqCst) == run_gen {
-        take_and_stop_hook(slot);
+    if matches!(event, HelperEvent::AbortedByEsc) {
+        take_and_stop_hook(slot, Some((hook_gen, run_gen)));
     }
 }
 
@@ -389,7 +395,7 @@ impl HelperSafetyController {
 
     fn stop_native_hook(&self) {
         self.hook_gen.fetch_add(1, Ordering::SeqCst);
-        take_and_stop_hook(&self.hook);
+        take_and_stop_hook(&self.hook, None);
     }
 
     fn start_native_hook(&self) {
@@ -542,58 +548,5 @@ impl SafetyBackend for HelperSafetyController {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pointer_over_16px_pauses_and_synthetic_advances_anchor() {
-        let mut sm = SafetyStateMachine::new();
-        let status = sm.start(true, true, Some(PointerPos { x: 100.0, y: 100.0 }));
-        assert!(status.active);
-
-        assert_eq!(
-            sm.on_pointer_move(PointerPos { x: 116.0, y: 100.0 }, 50),
-            None
-        );
-
-        sm.record_synthetic_pointer(PointerPos { x: 400.0, y: 400.0 }, 100);
-        assert_eq!(
-            sm.on_pointer_move(PointerPos { x: 401.0, y: 400.0 }, 120),
-            None
-        );
-        assert!(sm.status().active);
-
-        let ev = sm.on_pointer_move(PointerPos { x: 420.0, y: 400.0 }, 130);
-        assert!(matches!(
-            ev,
-            Some(HelperEvent::PausedByHuman {
-                delta_px: Some(d),
-                ..
-            }) if d > POINTER_TAKEOVER_THRESHOLD_PX
-        ));
-        assert!(sm.status().paused_by_human);
-        assert!(!sm.status().active);
-    }
-
-    #[test]
-    fn double_esc_within_1000ms_aborts_and_respects_toggle() {
-        let mut sm = SafetyStateMachine::new();
-        sm.start(true, true, None);
-        assert_eq!(sm.on_key_press(53, true, 1_000), None);
-        assert_eq!(sm.on_key_press(53, true, 2_001), None);
-        assert_eq!(
-            sm.on_key_press(53, true, 3_001),
-            Some(HelperEvent::AbortedByEsc)
-        );
-        assert!(sm.status().aborted_by_esc);
-
-        sm.start(true, false, None);
-        assert_eq!(sm.on_key_press(53, true, 100), None);
-        assert_eq!(sm.on_key_press(53, true, 200), None);
-        assert!(sm.status().active);
-    }
-}
-
-#[cfg(test)]
 #[path = "safety_tests.rs"]
-mod hook_tests;
+mod tests;

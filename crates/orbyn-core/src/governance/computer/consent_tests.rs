@@ -36,9 +36,10 @@ async fn controlled_unconsented_app_reaches_consent_card_and_always_allow_skips_
     let approval = &pending[0];
     assert_eq!(approval.detail["app_id"], "com.apple.Safari");
 
-    // 2. Simulate ComputerConsentCard: persist AlwaysAllow grant BEFORE deciding approval.
+    // 2. Simulate ComputerConsentCard: persist AlwaysAllow grant BEFORE deciding approval
+    //    with remember=false (per-app grants govern consent, never a global `=pointer` rule).
     h.grant("com.apple.Safari", "com.apple.Safari", D::AlwaysAllow);
-    h.gate.decide(&approval.id, true, true, "person").unwrap();
+    h.gate.decide(&approval.id, true, false, "person").unwrap();
     task.await.unwrap().unwrap();
     assert_eq!(h.calls(), 1);
 
@@ -495,4 +496,103 @@ async fn gate_runs_before_resolve_and_screenshot_and_raw_pointer_are_hardened() 
             }
         );
     }
+
+    // Metadata `app` key is also recognized for app-target policy checks.
+    assert_eq!(
+        extract_app_id(&call(
+            "desktop.screenshot",
+            "",
+            json!({ "app": "com.1password.1password" })
+        )),
+        Some("com.1password.1password".into())
+    );
+}
+
+#[tokio::test]
+async fn remembered_coarse_pointer_allow_rule_never_bypasses_risky_raw_coordinate_clicks() {
+    use AppConsentDecision as D;
+    let h = setup(ComputerMode::Controlled, false);
+    h.grant("com.apple.Safari", "com.apple.Safari", D::AlwaysAllow);
+
+    // Pre-existing legacy `=pointer` and `=pointer win-2` Allow rules from older remember=true flows.
+    for pattern in ["=pointer", "=pointer win-2"] {
+        h.store
+            .add_rule(
+                &CreatePolicyRule {
+                    effect: PolicyEffect::Allow,
+                    kind: ActionKind::Computer,
+                    pattern: pattern.into(),
+                    engine: None,
+                    note: None,
+                },
+                "person",
+            )
+            .unwrap();
+    }
+
+    // 1. Raw (x, y) click STILL prompts as Risky despite AlwaysAllow + legacy `=pointer` rules.
+    let task1 = h.spawn(
+        "desktop.pointer",
+        "",
+        json!({ "app_id": "com.apple.Safari", "kind": "click", "x": 100.0, "y": 100.0 }),
+    );
+    let pending1 = h.pending(1).await;
+    assert_eq!(pending1[0].detail["risk_tier"], "risky");
+    assert_eq!(
+        pending1[0].detail["risk_reason"],
+        "Ungrounded raw coordinate click"
+    );
+    // Even if a caller passes remember=true here, it must not auto-allow future raw clicks.
+    h.gate
+        .decide(&pending1[0].id, true, true, "person")
+        .unwrap();
+    task1.await.unwrap().unwrap();
+
+    // 2. Subsequent raw (x, y) clicks (bare and window-scoped) STILL prompt as Risky.
+    for (target, args) in [
+        (
+            "",
+            json!({ "app_id": "com.apple.Safari", "kind": "click", "x": 100.0, "y": 100.0 }),
+        ),
+        (
+            "win-2",
+            json!({ "app_id": "com.apple.Safari", "window_id": "win-2", "kind": "click", "x": 120.0, "y": 140.0 }),
+        ),
+    ] {
+        let task = h.spawn("desktop.pointer", target, args);
+        let pending = h.pending(1).await;
+        assert_eq!(pending[0].detail["risk_tier"], "risky");
+        assert_eq!(
+            pending[0].detail["risk_reason"],
+            "Ungrounded raw coordinate click"
+        );
+        h.gate
+            .decide(&pending[0].id, true, false, "person")
+            .unwrap();
+        task.await.unwrap().unwrap();
+    }
+    assert_eq!(h.calls(), 3);
+
+    // 3. Explicit literal `=pointer` Deny rule still hard-denies raw pointer clicks.
+    h.store
+        .add_rule(
+            &CreatePolicyRule {
+                effect: PolicyEffect::Deny,
+                kind: ActionKind::Computer,
+                pattern: "=pointer".into(),
+                engine: None,
+                note: None,
+            },
+            "person",
+        )
+        .unwrap();
+    let denied = h
+        .act(
+            "desktop.pointer",
+            "",
+            json!({ "app_id": "com.apple.Safari", "kind": "click", "x": 10.0, "y": 10.0 }),
+        )
+        .await;
+    assert!(matches!(denied, Err(CoreError::PolicyDenied(_))));
+    assert_eq!(h.calls(), 3);
 }

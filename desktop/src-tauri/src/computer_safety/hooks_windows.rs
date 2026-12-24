@@ -2,9 +2,10 @@
 //!
 //! Installed on a dedicated Win32 message-loop thread ONLY while Computer Use is actively
 //! executing. Callbacks are strictly lock-free (dispatched through a hook-thread-local
-//! `mpsc::Sender` so Windows never triggers `LowLevelHooksTimeout`), ignore synthetic events
-//! (`LLMHF_INJECTED` / `LLKHF_INJECTED` or `ORBYN_SYNTHETIC_EVENT_TAG`), filter `Esc` autorepeat,
-//! convert physical coordinates via monitor DPI off-hook, and cleanly unhook + join on stop/drop.
+//! `mpsc::Sender` so Windows never triggers `LowLevelHooksTimeout`), suppress only Orbyn
+//! synthetic events tagged with `ORBYN_SYNTHETIC_EVENT_TAG` (preserving RDP/VNC/OSK human
+//! `Esc` and input), filter `Esc` autorepeat, convert physical coordinates via monitor DPI
+//! off-hook, drain queued synthetic key updates on stop, and cleanly unhook + join on stop/drop.
 
 #![cfg(windows)]
 
@@ -22,10 +23,9 @@ use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG,
-    MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
-    UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_MOUSEMOVE, WM_QUIT,
-    WM_SYSKEYDOWN, WM_SYSKEYUP,
+    CallNextHookEx, GetMessageW, HHOOK, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
+    PeekMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_MOUSEMOVE, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 use windows_sys::core::{s, w};
 
@@ -77,12 +77,12 @@ impl Drop for ThreadLocalCtxGuard {
     }
 }
 
-fn is_synthetic_mouse(flags: u32, extra_info: usize) -> bool {
-    (flags & LLMHF_INJECTED) != 0 || extra_info == SYNTHETIC_EXTRA_INFO
+fn is_synthetic_mouse(extra_info: usize) -> bool {
+    extra_info == SYNTHETIC_EXTRA_INFO
 }
 
-fn is_synthetic_key(flags: u32, extra_info: usize) -> bool {
-    (flags & LLKHF_INJECTED) != 0 || extra_info == SYNTHETIC_EXTRA_INFO
+fn is_synthetic_key(extra_info: usize) -> bool {
+    extra_info == SYNTHETIC_EXTRA_INFO
 }
 
 fn with_hook_ctx(f: impl FnOnce(&HookCallbackState)) {
@@ -165,7 +165,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
     if code >= 0 && wparam as u32 == WM_MOUSEMOVE && lparam != 0 {
         // SAFETY: `lparam` points to a valid `MSLLHOOKSTRUCT` for `WH_MOUSE_LL`.
         let info = unsafe { &*(lparam as *const MSLLHOOKSTRUCT) };
-        let synthetic = is_synthetic_mouse(info.flags, info.dwExtraInfo);
+        let synthetic = is_synthetic_mouse(info.dwExtraInfo);
         let pt = info.pt;
         with_hook_ctx(|ctx| {
             let ev = if synthetic {
@@ -192,8 +192,8 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN),
             matches!(msg, WM_KEYUP | WM_SYSKEYUP),
         );
-        if is_synthetic_key(info.flags, info.dwExtraInfo) {
-            if info.dwExtraInfo == SYNTHETIC_EXTRA_INFO && (is_down || is_up) {
+        if is_synthetic_key(info.dwExtraInfo) {
+            if is_down || is_up {
                 with_hook_ctx(|ctx| {
                     let _ = ctx.raw_tx.send(RawHookEvent::SyntheticKey {
                         vk_code: key_code,
@@ -269,6 +269,29 @@ fn process_raw_event(
     }
 }
 
+fn drain_raw_events(
+    raw_rx: mpsc::Receiver<RawHookEvent>,
+    stopped: &AtomicBool,
+    state: &Mutex<PhysicalInputMonitorState>,
+    held: &HeldInputRelease,
+    scale_fn: impl Fn(POINT) -> f64,
+    on_event: impl Fn(SafetyEvent),
+) {
+    for raw in raw_rx {
+        if stopped.load(Ordering::Acquire) {
+            // Continue draining queued synthetic key state transitions so `release_all()`
+            // never misses a just-pressed modifier or key when stop/panic races dispatch.
+            if matches!(raw, RawHookEvent::SyntheticKey { .. }) {
+                let _ = process_raw_event(raw, state, held, &scale_fn);
+            }
+            continue;
+        }
+        if let Some(ev) = process_raw_event(raw, state, held, &scale_fn) {
+            on_event(ev);
+        }
+    }
+}
+
 /// Active Windows low-level hook handle; unhooks and joins its threads on `Drop`.
 pub struct WinInputHook {
     stopped: Arc<AtomicBool>,
@@ -294,14 +317,14 @@ impl WinInputHook {
         let stopped = Arc::new(AtomicBool::new(false));
         let stopped_disp = Arc::clone(&stopped);
         let dispatcher_thread = std::thread::spawn(move || {
-            for raw in raw_rx {
-                if stopped_disp.load(Ordering::Acquire) {
-                    break;
-                }
-                if let Some(ev) = process_raw_event(raw, &state, &held, dpi_scale_for_point) {
-                    on_event(ev);
-                }
-            }
+            drain_raw_events(
+                raw_rx,
+                &stopped_disp,
+                &state,
+                &held,
+                dpi_scale_for_point,
+                |ev| on_event(ev),
+            );
         });
 
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<u32, String>>(1);
@@ -400,17 +423,13 @@ mod tests {
     use crate::computer_safety::state::ExecutionPhase;
 
     #[test]
-    fn synthetic_events_are_ignored_and_track_anchor_and_held_keys() {
-        assert!(
-            is_synthetic_mouse(LLMHF_INJECTED, 0)
-                && is_synthetic_mouse(0, SYNTHETIC_EXTRA_INFO)
-                && !is_synthetic_mouse(0, 0)
-        );
-        assert!(
-            is_synthetic_key(LLKHF_INJECTED, 0)
-                && is_synthetic_key(0, SYNTHETIC_EXTRA_INFO)
-                && !is_synthetic_key(0, 0)
-        );
+    fn synthetic_events_require_orbyn_tag_so_foreign_injected_input_still_pauses_and_aborts() {
+        assert!(is_synthetic_mouse(SYNTHETIC_EXTRA_INFO));
+        assert!(!is_synthetic_mouse(0));
+        assert!(!is_synthetic_mouse(0x1234));
+        assert!(is_synthetic_key(SYNTHETIC_EXTRA_INFO));
+        assert!(!is_synthetic_key(0));
+        assert!(!is_synthetic_key(0x1234));
 
         let state = Mutex::new(PhysicalInputMonitorState::new());
         state
@@ -456,11 +475,43 @@ mod tests {
             None
         );
         assert_eq!(held.count(), 0);
+        // Untagged / foreign injected Esc (RDP/Parsec/VNC/OSK) interrupts and double-Esc aborts.
+        assert_eq!(
+            process_raw_event(
+                RawHookEvent::KeyDown {
+                    vk_code: VK_ESCAPE,
+                    is_escape: true,
+                    at_ms: 100
+                },
+                &state,
+                &held,
+                |_| 1.0
+            ),
+            Some(SafetyEvent::Interrupted)
+        );
+        assert_eq!(
+            process_raw_event(
+                RawHookEvent::KeyDown {
+                    vk_code: VK_ESCAPE,
+                    is_escape: true,
+                    at_ms: 250
+                },
+                &state,
+                &held,
+                |_| 1.0
+            ),
+            Some(SafetyEvent::Aborted)
+        );
+
+        state
+            .lock()
+            .unwrap()
+            .start(Some(PointerPos { x: 500.0, y: 200.0 }));
         assert!(matches!(
             process_raw_event(
                 RawHookEvent::MouseMove {
                     pt: POINT { x: 540, y: 200 },
-                    at_ms: 100
+                    at_ms: 300
                 },
                 &state,
                 &held,
@@ -468,5 +519,55 @@ mod tests {
             ),
             Some(SafetyEvent::PausedByHuman { .. })
         ));
+    }
+
+    #[test]
+    fn dispatcher_drains_queued_synthetic_keys_even_after_stopped_flips_true() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(RawHookEvent::SyntheticKey {
+            vk_code: 0x11,
+            is_up: false,
+        })
+        .unwrap();
+        tx.send(RawHookEvent::MouseMove {
+            pt: POINT { x: 500, y: 500 },
+            at_ms: 10,
+        })
+        .unwrap();
+        tx.send(RawHookEvent::KeyDown {
+            vk_code: VK_ESCAPE,
+            is_escape: true,
+            at_ms: 20,
+        })
+        .unwrap();
+        tx.send(RawHookEvent::SyntheticKey {
+            vk_code: 0x10,
+            is_up: false,
+        })
+        .unwrap();
+        drop(tx);
+
+        let stopped = AtomicBool::new(true);
+        let state = Mutex::new(PhysicalInputMonitorState::new());
+        state
+            .lock()
+            .unwrap()
+            .start(Some(PointerPos { x: 0.0, y: 0.0 }));
+        let held = HeldInputRelease::default();
+        let emitted = Mutex::new(Vec::new());
+
+        drain_raw_events(
+            rx,
+            &stopped,
+            &state,
+            &held,
+            |_| 1.0,
+            |ev| {
+                emitted.lock().unwrap().push(ev);
+            },
+        );
+
+        assert!(emitted.lock().unwrap().is_empty());
+        assert_eq!(held.held_keys(), vec![HeldKey::Shift, HeldKey::Ctrl]);
     }
 }

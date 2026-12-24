@@ -124,7 +124,7 @@ pub(super) fn string_args(args: &Value) -> Vec<String> {
 }
 
 fn metadata_app_id(action: &ComputerAction) -> Option<String> {
-    for key in ["app_id", "bundle_or_aumid"] {
+    for key in ["app_id", "bundle_or_aumid", "app"] {
         if let Some(id) = action
             .args
             .get(key)

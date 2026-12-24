@@ -165,15 +165,21 @@ export function ComputerConsentCard({
 
   const handleDecision = async (
     allow: boolean,
-    remember: boolean,
     grantDecision?: Extract<AppConsentDecision, "allow_once" | "always_allow">,
   ) => {
     if (!canDecide || busy || resolved.state !== "pending") return;
     setBusy(true);
     setError(null);
     let grantSaved = false;
+    let priorGrant: AppConsentGrant | null | undefined = fallbackGrant ?? undefined;
     try {
       if (allow && grantDecision && appId) {
+        try {
+          const grants = await api.listComputerGrants();
+          priorGrant = grants.find((grant) => grant.app_id === appId) ?? null;
+        } catch {
+          priorGrant = fallbackGrant ?? undefined;
+        }
         await api.upsertComputerGrant({
           app_id: appId,
           bundle_or_aumid: bundleOrAumid ?? appId,
@@ -183,18 +189,10 @@ export function ComputerConsentCard({
         });
         grantSaved = true;
       }
-      const decidedApproval = await api.decideApproval(resolved.id, allow, remember);
+      // Per-app consent lives in computer app grants; never write a global `=pointer` policy rule.
+      const decidedApproval = await api.decideApproval(resolved.id, allow, false);
       putReceipt(decidedApproval);
     } catch (failure) {
-      let rolledBack = false;
-      if (grantSaved && appId) {
-        try {
-          await api.deleteComputerGrant(appId);
-          rolledBack = true;
-        } catch {
-          rolledBack = false;
-        }
-      }
       const known = toFailure(failure);
       if (known.code === "already_decided") {
         const existing = approvalFromContent(
@@ -206,7 +204,28 @@ export function ComputerConsentCard({
         if (existing) putReceipt(existing);
         setError("Already decided.");
         void refreshApprovals();
-      } else if (grantSaved && rolledBack) {
+        return;
+      }
+      let rolledBack = false;
+      if (grantSaved && appId && priorGrant !== undefined) {
+        try {
+          if (priorGrant) {
+            await api.upsertComputerGrant({
+              app_id: priorGrant.app_id,
+              bundle_or_aumid: priorGrant.bundle_or_aumid,
+              display_name: priorGrant.display_name,
+              ...(priorGrant.icon_data_url ? { icon_data_url: priorGrant.icon_data_url } : {}),
+              decision: priorGrant.decision,
+            });
+          } else {
+            await api.deleteComputerGrant(appId);
+          }
+          rolledBack = true;
+        } catch {
+          rolledBack = false;
+        }
+      }
+      if (grantSaved && rolledBack) {
         setError(
           `Could not submit approval (reverted app permission): ${known.message} Try again.`,
         );
@@ -287,7 +306,7 @@ export function ComputerConsentCard({
               type="button"
               className="cc-btn"
               disabled={busy || !canDecide}
-              onClick={() => void handleDecision(false, false)}
+              onClick={() => void handleDecision(false)}
             >
               Reject
             </button>
@@ -295,7 +314,7 @@ export function ComputerConsentCard({
               type="button"
               className="cc-btn"
               disabled={busy || !canDecide}
-              onClick={() => void handleDecision(true, false, "allow_once")}
+              onClick={() => void handleDecision(true, "allow_once")}
             >
               Allow once
             </button>
@@ -303,7 +322,7 @@ export function ComputerConsentCard({
               type="button"
               className="cc-btn cc-btn-primary"
               disabled={busy || !canDecide}
-              onClick={() => void handleDecision(true, true, "always_allow")}
+              onClick={() => void handleDecision(true, "always_allow")}
             >
               Always allow for {displayName}
             </button>

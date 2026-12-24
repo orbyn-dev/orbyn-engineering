@@ -338,9 +338,8 @@ impl ComputerSafety {
     }
 
     fn stop_hooks(&self) {
-        if let Ok(mut slot) = self.hooks.lock()
-            && let Some(hook) = slot.take()
-        {
+        let hook = self.hooks.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(hook) = hook {
             hook.stop();
         }
     }
