@@ -10,6 +10,10 @@ export {
 } from "./computerSafety";
 export * from "./computerTccBridge";
 export {
+  useComputerPreview,
+  type PreviewStateSlice,
+} from "./useComputerPreview";
+export {
   COMPUTER_ABORTED_EVENT,
   COMPUTER_CONTROL_EVENTS,
   COMPUTER_INTERRUPTED_EVENT,

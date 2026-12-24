@@ -5,13 +5,13 @@
 //! enforces `set_ignore_cursor_events(true)` so physical pointer and keyboard input always
 //! pass through to underlying applications.
 //!
-//! On macOS, configures `NSWindowCollectionBehaviorCanJoinAllSpaces | FullScreenAuxiliary |
-//! IgnoresCycle` and `NSWindowSharingNone` so the overlay spans full-screen Spaces and never
-//! appears in ScreenCaptureKit captures.
+//! On macOS, uses a non-activating `NSPanel` at `COMPUTER_OVERLAY` (`10`) with `CanJoinAllSpaces |
+//! FullScreenAuxiliary | IgnoresCycle`, `NSWindowSharingType::None`, and `ignoresMouseEvents`.
+//! On Windows/Linux, places the window in physical virtual-desktop bounds (`PhysicalPosition`/`Size`).
 
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Monitor, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
 };
 
 use super::types::{
@@ -38,43 +38,62 @@ fn overlay_target_url() -> WebviewUrl {
     WebviewUrl::App("index.html#/computer-overlay".into())
 }
 
-fn monitor_to_logical_bounds(monitor: &Monitor) -> OverlayDisplayBounds {
-    let scale = monitor.scale_factor();
-    let scale = if scale.is_finite() && scale > 0.0 {
-        scale
-    } else {
-        1.0
-    };
-    let pos = monitor.position();
-    let size = monitor.size();
+fn sanitize_scale(s: f64) -> f64 {
+    if s.is_finite() && s > 0.0 { s } else { 1.0 }
+}
+
+/// Converts raw monitor position/size into logical (macOS) or physical (`scale = 1.0`) bounds.
+pub fn logical_monitor_bounds(x: i32, y: i32, w: u32, h: u32, scale: f64) -> OverlayDisplayBounds {
+    let s = sanitize_scale(scale);
     OverlayDisplayBounds {
-        x: f64::from(pos.x) / scale,
-        y: f64::from(pos.y) / scale,
-        width: f64::from(size.width) / scale,
-        height: f64::from(size.height) / scale,
+        x: f64::from(x) / s,
+        y: f64::from(y) / s,
+        width: f64::from(w) / s,
+        height: f64::from(h) / s,
     }
 }
 
-fn primary_monitor_bounds(app: &AppHandle) -> OverlayDisplayBounds {
-    app.primary_monitor()
-        .ok()
-        .flatten()
-        .map(|monitor| monitor_to_logical_bounds(&monitor))
-        .unwrap_or(FALLBACK_MONITOR)
+pub fn physical_monitor_bounds(x: i32, y: i32, w: u32, h: u32) -> OverlayDisplayBounds {
+    logical_monitor_bounds(x, y, w, h, 1.0)
 }
 
-fn available_monitor_bounds(app: &AppHandle) -> Vec<OverlayDisplayBounds> {
-    app.available_monitors()
-        .ok()
-        .map(|list| list.iter().map(monitor_to_logical_bounds).collect())
-        .unwrap_or_default()
+pub fn bounds_to_physical(b: OverlayDisplayBounds) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let i = |v: f64| v.round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
+    let u = |v: f64| v.round().clamp(1.0, f64::from(u32::MAX)) as u32;
+    (
+        PhysicalPosition::new(i(b.x), i(b.y)),
+        PhysicalSize::new(u(b.width), u(b.height)),
+    )
+}
+
+pub fn localize_command_for_display(
+    cmd: &DesktopOverlayCommand,
+    b: OverlayDisplayBounds,
+    scale: f64,
+) -> DesktopOverlayCommand {
+    cmd.translate(-b.x, -b.y).scale(1.0 / sanitize_scale(scale))
+}
+
+fn monitor_bounds_and_scale(m: &Monitor) -> (OverlayDisplayBounds, f64) {
+    let (s, p, sz) = (sanitize_scale(m.scale_factor()), m.position(), m.size());
+    #[cfg(target_os = "macos")]
+    {
+        (
+            logical_monitor_bounds(p.x, p.y, sz.width, sz.height, s),
+            1.0,
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        (physical_monitor_bounds(p.x, p.y, sz.width, sz.height), s)
+    }
 }
 
 /// Resolves which monitor should host the overlay for `command`.
 ///
 /// Precedence:
 /// 1. Explicit valid `display` bounds when provided by caller.
-/// 2. Any monitor in `monitors` whose logical bounds contain `command.anchor_point()`.
+/// 2. Any monitor in `monitors` whose bounds contain `command.anchor_point()`.
 /// 3. Nearest monitor in `monitors` when the point lies slightly outside all monitors.
 /// 4. `primary` fallback.
 pub fn select_target_monitor(
@@ -114,46 +133,30 @@ fn distance_sq_to_monitor(px: f64, py: f64, m: OverlayDisplayBounds) -> f64 {
     dx * dx + dy * dy
 }
 
-#[cfg(target_os = "macos")]
-fn configure_macos_overlay_window(window: &WebviewWindow) {
-    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior, NSWindowSharingType};
-
-    let Ok(raw) = window.ns_window() else {
-        return;
-    };
-    let ptr = raw.cast::<NSWindow>();
-    if ptr.is_null() {
-        return;
-    }
-    // SAFETY: `ns_window()` returns the AppKit `NSWindow` owned by this Tauri window,
-    // and this helper is invoked strictly inside `app.run_on_main_thread`.
-    let ns_window = unsafe { &*ptr };
-    ns_window.setCollectionBehavior(
-        NSWindowCollectionBehavior::CanJoinAllSpaces
-            | NSWindowCollectionBehavior::FullScreenAuxiliary
-            | NSWindowCollectionBehavior::IgnoresCycle,
-    );
-    ns_window.setSharingType(NSWindowSharingType::None);
-}
-
-#[cfg(not(target_os = "macos"))]
-fn configure_macos_overlay_window(_window: &WebviewWindow) {}
-
 fn ensure_overlay_window(
     app: &AppHandle,
     initial_bounds: OverlayDisplayBounds,
 ) -> tauri::Result<WebviewWindow> {
+    let _ = initial_bounds;
     if let Some(existing) = app.get_webview_window(OVERLAY_WINDOW) {
         let _ = existing.set_ignore_cursor_events(true);
-        configure_macos_overlay_window(&existing);
         return Ok(existing);
     }
 
     let target = overlay_target_url();
+    #[cfg(target_os = "macos")]
+    let init = initial_bounds;
+    #[cfg(not(target_os = "macos"))]
+    let init = OverlayDisplayBounds {
+        x: 0.0,
+        y: 0.0,
+        width: 1.0,
+        height: 1.0,
+    };
     let mut builder = WebviewWindowBuilder::new(app, OVERLAY_WINDOW, target)
         .title("Orbyn Computer Overlay")
-        .position(initial_bounds.x, initial_bounds.y)
-        .inner_size(initial_bounds.width, initial_bounds.height)
+        .position(init.x, init.y)
+        .inner_size(init.width, init.height)
         .decorations(false)
         .shadow(false)
         .resizable(false)
@@ -172,26 +175,44 @@ fn ensure_overlay_window(
 
     let window = builder.build()?;
     let _ = window.set_ignore_cursor_events(true);
-    configure_macos_overlay_window(&window);
     Ok(window)
 }
 
-/// Resolves the target monitor bounds from Tauri's live display list (or explicit override).
-pub fn resolve_target_monitor_for_app(
+pub fn resolve_target_monitor_with_scale_for_app(
     app: &AppHandle,
     command: &DesktopOverlayCommand,
     explicit: Option<OverlayDisplayBounds>,
-) -> OverlayDisplayBounds {
-    let primary = primary_monitor_bounds(app);
-    let monitors = available_monitor_bounds(app);
-    select_target_monitor(command, explicit, &monitors, primary)
+) -> (OverlayDisplayBounds, f64) {
+    let (primary, primary_scale) = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| monitor_bounds_and_scale(&m))
+        .unwrap_or((FALLBACK_MONITOR, 1.0));
+    let entries: Vec<_> = app
+        .available_monitors()
+        .ok()
+        .map(|l| l.iter().map(monitor_bounds_and_scale).collect())
+        .unwrap_or_default();
+    let monitors: Vec<_> = entries.iter().map(|(b, _)| *b).collect();
+    let chosen = select_target_monitor(command, explicit, &monitors, primary);
+    let scale = entries
+        .iter()
+        .find_map(|(b, s)| (*b == chosen).then_some(*s))
+        .unwrap_or(primary_scale);
+    (chosen, scale)
 }
 
-fn sync_window_bounds(window: &WebviewWindow, bounds: OverlayDisplayBounds) {
-    // Set size BEFORE position so macOS/tao's `setFrameTopLeftPoint` computes AppKit's
-    // bottom-left frame origin using the target monitor's height, not the previous height.
-    let _ = window.set_size(LogicalSize::new(bounds.width, bounds.height));
-    let _ = window.set_position(LogicalPosition::new(bounds.x, bounds.y));
+#[cfg(not(target_os = "macos"))]
+fn sync_and_show_non_macos(window: &WebviewWindow, bounds: OverlayDisplayBounds) {
+    let (pos, size) = bounds_to_physical(bounds);
+    // Position first so Windows Per-Monitor DPI v2 switches to the target monitor's DPI before
+    // applying the physical size, then re-apply position to eliminate cross-DPI origin drift.
+    let _ = window.set_position(pos);
+    let _ = window.set_size(size);
+    let _ = window.set_position(pos);
+    let _ = window.set_ignore_cursor_events(true);
+    let _ = window.show();
 }
 
 fn emit_overlay_event(app: &AppHandle, event: &OverlayCommandEvent) {
@@ -204,13 +225,15 @@ fn emit_overlay_event(app: &AppHandle, event: &OverlayCommandEvent) {
 pub fn show_and_emit(app: &AppHandle, event: OverlayCommandEvent, switched_monitor: bool) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        let bounds = resolve_target_monitor_for_app(&handle, &event.command, event.display);
+        let (bounds, scale) =
+            resolve_target_monitor_with_scale_for_app(&handle, &event.command, event.display);
 
         if let Ok(window) = ensure_overlay_window(&handle, bounds) {
-            sync_window_bounds(&window, bounds);
-            configure_macos_overlay_window(&window);
-            let _ = window.set_ignore_cursor_events(true);
-            let _ = window.show();
+            #[cfg(target_os = "macos")]
+            super::macos::show_overlay_panel(&window, bounds);
+
+            #[cfg(not(target_os = "macos"))]
+            sync_and_show_non_macos(&window, bounds);
         }
 
         if switched_monitor {
@@ -226,7 +249,7 @@ pub fn show_and_emit(app: &AppHandle, event: OverlayCommandEvent, switched_monit
 
         let localized = OverlayCommandEvent {
             mode: event.mode,
-            command: event.command.translate(-bounds.x, -bounds.y),
+            command: localize_command_for_display(&event.command, bounds, scale),
             display: Some(bounds),
         };
         emit_overlay_event(&handle, &localized);
@@ -247,6 +270,10 @@ pub fn hide_and_emit_clear(app: &AppHandle, mode: OverlayMode) {
     let _ = app.run_on_main_thread(move || {
         emit_overlay_event(&handle, &event);
         if let Some(window) = handle.get_webview_window(OVERLAY_WINDOW) {
+            #[cfg(target_os = "macos")]
+            super::macos::hide_overlay_panel(&window);
+
+            #[cfg(not(target_os = "macos"))]
             let _ = window.hide();
         }
     });
@@ -268,6 +295,10 @@ pub fn destroy(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(window) = handle.get_webview_window(OVERLAY_WINDOW) {
+            #[cfg(target_os = "macos")]
+            super::macos::destroy_overlay_panel(&window);
+
+            #[cfg(not(target_os = "macos"))]
             let _ = window.destroy();
         }
     });
@@ -372,6 +403,39 @@ mod tests {
         assert_eq!(
             select_target_monitor(&arrow, None, &monitors, primary),
             monitors[1]
+        );
+    }
+
+    #[test]
+    fn mixed_dpi_virtual_desktop_physical_bounds_remain_contiguous_and_scale_to_css() {
+        let p4k = physical_monitor_bounds(0, 0, 3840, 2160);
+        let r1080 = physical_monitor_bounds(3840, 0, 1920, 1080);
+        let l1080 = physical_monitor_bounds(-1920, -240, 1920, 1080);
+        let cmd = DesktopOverlayCommand::PreClickRipple {
+            x: 2400.0,
+            y: 1080.0,
+        };
+        let chosen = select_target_monitor(&cmd, None, &[p4k, r1080, l1080], p4k);
+        assert_eq!(chosen, p4k);
+        let css = localize_command_for_display(&cmd, chosen, 2.0);
+        assert_eq!(
+            css,
+            DesktopOverlayCommand::PreClickRipple {
+                x: 1200.0,
+                y: 540.0
+            }
+        );
+        assert_eq!(
+            bounds_to_physical(l1080),
+            (
+                PhysicalPosition::new(-1920, -240),
+                PhysicalSize::new(1920, 1080)
+            )
+        );
+        let mac = logical_monitor_bounds(2880, 0, 5120, 2880, 2.0);
+        assert_eq!(
+            (mac.x, mac.y, mac.width, mac.height),
+            (1440.0, 0.0, 2560.0, 1440.0)
         );
     }
 }

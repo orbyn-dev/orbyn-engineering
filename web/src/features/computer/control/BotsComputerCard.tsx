@@ -3,26 +3,30 @@ import { useState, type JSX } from "react";
 import { Button } from "../../../ui/controls";
 import { closeComputerUseGrantCompanion, openComputerUseGrantCompanion, type TccCompanionStatus } from "./computerTccBridge";
 import { useComputerControlStore } from "./useComputerControl";
+import { useComputerPreview } from "./useComputerPreview";
 import "./botsComputerCard.css";
 
 export interface BotsComputerCardProps {
-  desktopSupported?: boolean; accessibilityGranted?: boolean; screenRecordingGranted?: boolean;
-  helperBundlePath?: string; onWake?: () => void; onTccUpdated?: (status: TccCompanionStatus) => void;
+  desktopSupported?: boolean; enabled?: boolean; accessibilityGranted?: boolean; screenRecordingGranted?: boolean;
+  helperBundlePath?: string; onWake?: () => void; onTccUpdated?: (status: TccCompanionStatus) => void; onControlChange?: () => void;
 }
 
 const BLOCK_PATH = "M20 11H28L30 14H34L36 11H44L53 20V44L44 53H20L11 44V20Z";
 
 /** Calm `Bot's computer` Awake/Asleep mini-preview card with 1-click macOS Drag-to-Grant TCC Companion. */
-export function BotsComputerCard({ desktopSupported = false, accessibilityGranted, screenRecordingGranted, helperBundlePath, onWake, onTccUpdated }: BotsComputerCardProps): JSX.Element {
-  const { operating, pausedByHuman, activeAppName, previewThumbnailUrl, previewMasked, previewMaskedReason, tccStatus, busy, resumeMode, pause, resume, stopPanic, applyTccStatus } = useComputerControlStore();
+export function BotsComputerCard({ desktopSupported = false, enabled, accessibilityGranted, screenRecordingGranted, helperBundlePath, onWake, onTccUpdated, onControlChange }: BotsComputerCardProps): JSX.Element {
+  const { operating, pausedByHuman, config, activeAppName, previewThumbnailUrl, previewWidth, previewHeight, previewMasked, previewMaskedReason, previewUnavailableReason, tccStatus, busy, resumeMode, pause, resume, stopPanic, applyTccStatus } = useComputerControlStore();
   const [opening, setOpening] = useState(false);
-  const isAwake = operating && !pausedByHuman;
-  const safeThumb = isAwake && !previewMasked && previewThumbnailUrl?.startsWith("data:image/") ? previewThumbnailUrl : null;
   const accessibility = tccStatus?.accessibility ?? accessibilityGranted ?? false;
   const screenRecording = tccStatus?.screen_recording ?? screenRecordingGranted ?? false;
   const allGranted = accessibility && screenRecording, canLaunch = desktopSupported || tccStatus?.supported === true, companionOpen = tccStatus?.open === true && !allGranted;
+  const computerEnabled = enabled ?? (config.enabled && config.mode !== "off");
+  const isAwake = !pausedByHuman && (operating || (computerEnabled && allGranted));
+  useComputerPreview({ awake: isAwake, canCapture: canLaunch && screenRecording });
+  const safeThumb = isAwake && !previewMasked && previewThumbnailUrl?.startsWith("data:image/") ? previewThumbnailUrl : null;
   const updateTcc = (next: TccCompanionStatus | null) => { if (!next) return; applyTccStatus(next); onTccUpdated?.(next); };
   const handleGrantAccess = async () => { setOpening(true); try { updateTcc(await openComputerUseGrantCompanion(helperBundlePath ?? tccStatus?.helper_bundle_path)); } finally { setOpening(false); } };
+  const runControl = (fn: () => Promise<void>) => { void fn().then(() => onControlChange?.()); };
 
   return (
     <section className="bots-computer-card" data-testid="bots-computer-card" data-computer-state={isAwake ? "awake" : "asleep"} aria-label="Bot's computer">
@@ -42,7 +46,9 @@ export function BotsComputerCard({ desktopSupported = false, accessibilityGrante
             previewMasked ? (
               <><EyeOff size={18} aria-hidden /><span className="bots-computer-stage-caption" data-testid="bots-computer-masked">{previewMaskedReason ?? "Protected app active — preview masked"}</span></>
             ) : safeThumb ? (
-              <img src={safeThumb} alt="Bot's computer live preview" width={192} height={120} data-testid="bots-computer-live-img" />
+              <img src={safeThumb} alt="Bot's computer live preview" width={previewWidth} height={previewHeight} data-testid="bots-computer-live-img" />
+            ) : previewUnavailableReason ? (
+              <span className="bots-computer-stage-caption" data-testid="bots-computer-unavailable">{previewUnavailableReason}</span>
             ) : (
               <span className="bots-computer-stage-caption">{activeAppName ? `Operating in ${activeAppName}` : "Live preview ready"}</span>
             )
@@ -59,7 +65,7 @@ export function BotsComputerCard({ desktopSupported = false, accessibilityGrante
 
         <div className="bots-computer-info">
           <p className="bots-computer-detail">
-            {isAwake ? (previewMasked ? "Screen preview paused while a protected app is frontmost." : activeAppName ? `Active in ${activeAppName} · 1 fps privacy-safe preview.` : "Computer Use is awake · 1 fps privacy-safe preview.") : "Isolated desktop paused · 0% CPU · Screen capture off when asleep."}
+            {isAwake ? (previewMasked ? "Screen preview paused while a protected app is frontmost." : previewUnavailableReason ? previewUnavailableReason : activeAppName ? `Active in ${activeAppName} · 1 fps privacy-safe preview.` : "Computer Use is awake · 1 fps privacy-safe preview.") : "Isolated desktop paused · 0% CPU · Screen capture off when asleep."}
           </p>
           {!allGranted && canLaunch ? (
             <div className="bots-computer-tcc-steps" data-testid="bots-computer-tcc-steps">
@@ -70,9 +76,9 @@ export function BotsComputerCard({ desktopSupported = false, accessibilityGrante
           ) : null}
           <div className="bots-computer-actions">
             {isAwake ? (
-              <><Button small disabled={busy} icon={<Pause size={13} aria-hidden />} onClick={() => void pause()}>Pause</Button><Button small tone="quiet" icon={<Square size={12} aria-hidden />} onClick={() => void stopPanic()}>Stop</Button></>
+              <><Button small disabled={busy} icon={<Pause size={13} aria-hidden />} onClick={() => runControl(() => pause())}>Pause</Button><Button small tone="quiet" icon={<Square size={12} aria-hidden />} onClick={() => runControl(() => stopPanic())}>Stop</Button></>
             ) : pausedByHuman && resumeMode !== "off" ? (
-              <><Button small tone="primary" disabled={busy} icon={<Play size={13} aria-hidden />} onClick={() => void resume()}>Resume</Button><Button small tone="quiet" icon={<Square size={12} aria-hidden />} onClick={() => void stopPanic()}>Stop</Button></>
+              <><Button small tone="primary" disabled={busy} icon={<Play size={13} aria-hidden />} onClick={() => runControl(() => resume())}>Resume</Button><Button small tone="quiet" icon={<Square size={12} aria-hidden />} onClick={() => runControl(() => stopPanic())}>Stop</Button></>
             ) : null}
             {!allGranted && canLaunch ? <Button small tone="primary" busy={opening} disabled={opening || companionOpen} icon={<ShieldCheck size={13} aria-hidden />} onClick={() => void handleGrantAccess()}>{companionOpen ? "Companion open" : "Grant Computer Access"}</Button> : null}
             {companionOpen ? <Button small tone="quiet" onClick={() => void closeComputerUseGrantCompanion().then(updateTcc)}>Dismiss guide</Button> : null}

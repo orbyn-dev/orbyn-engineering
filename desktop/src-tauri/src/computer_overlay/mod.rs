@@ -3,6 +3,8 @@
 //! Renders Computer Use marks, arrows, landmarks, and pre-click ripples in both
 //! `GuideOnly` and `Controlled` modes without ever stealing focus or capturing clicks.
 
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod state;
 pub mod types;
 pub mod window;
@@ -44,16 +46,17 @@ impl DesktopDrawingOverlay {
         command: DesktopOverlayCommand,
         display: Option<OverlayDisplayBounds>,
     ) -> Result<OverlayStateSnapshot, &'static str> {
-        let resolved_display = if matches!(command, DesktopOverlayCommand::Clear) {
-            None
+        let (resolved_display, resolved_scale) = if matches!(command, DesktopOverlayCommand::Clear)
+        {
+            (None, 1.0)
         } else {
-            Some(window::resolve_target_monitor_for_app(
-                app, &command, display,
-            ))
+            let (bounds, scale) =
+                window::resolve_target_monitor_with_scale_for_app(app, &command, display);
+            (Some(bounds), scale)
         };
         let (action, snapshot) = {
             let mut model = self.model.lock().map_err(|_| UNAVAILABLE)?;
-            model.apply_on_display(command.clone(), resolved_display)?
+            model.apply_on_display_scaled(command.clone(), resolved_display, resolved_scale)?
         };
         match action {
             OverlayAction::ShowAndEmit { switched_monitor } => {

@@ -193,3 +193,23 @@ export function listenComputerEvent(
     }
   };
 }
+
+/** Attaches a window-level double-Esc panic-abort keydown listener within `DOUBLE_ESC_WINDOW_MS`. */
+export function installDoubleEscListener(onAbort: () => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  let lastEscapeAt = 0;
+  let resetTimer: ReturnType<typeof setTimeout> | null = null;
+  const clear = () => { if (resetTimer !== null) { clearTimeout(resetTimer); resetTimer = null; } };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || e.repeat || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    const now = Date.now();
+    clear();
+    if (lastEscapeAt > 0 && now - lastEscapeAt <= DOUBLE_ESC_WINDOW_MS) {
+      lastEscapeAt = 0; e.preventDefault(); onAbort(); return;
+    }
+    lastEscapeAt = now;
+    resetTimer = setTimeout(() => { resetTimer = null; lastEscapeAt = 0; }, DOUBLE_ESC_WINDOW_MS);
+  };
+  window.addEventListener("keydown", onKeyDown);
+  return () => { window.removeEventListener("keydown", onKeyDown); clear(); };
+}

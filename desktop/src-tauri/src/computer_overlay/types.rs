@@ -287,6 +287,43 @@ impl DesktopOverlayCommand {
             Self::Clear => Self::Clear,
         }
     }
+
+    /// Scales all geometry coordinates and sizes by `factor` (e.g. physical pixels to CSS pixels).
+    pub fn scale(&self, factor: f64) -> Self {
+        if !factor.is_finite() || factor <= 0.0 || (factor - 1.0).abs() < f64::EPSILON {
+            return self.clone();
+        }
+        let sp = |p: &OverlayPoint| OverlayPoint {
+            x: p.x * factor,
+            y: p.y * factor,
+        };
+        let sr = |r: &OverlayRect| OverlayRect {
+            x: r.x * factor,
+            y: r.y * factor,
+            width: r.width * factor,
+            height: r.height * factor,
+        };
+        let mut out = self.clone();
+        match &mut out {
+            Self::Mark { rect, .. } => *rect = sr(rect),
+            Self::Circle { x, y, radius, .. } => {
+                *x *= factor;
+                *y *= factor;
+                *radius *= factor;
+            }
+            Self::Arrow { from, to, .. } => {
+                *from = sp(from);
+                *to = sp(to);
+            }
+            Self::Landmarks { items } => items.iter_mut().for_each(|i| i.rect = sr(&i.rect)),
+            Self::AnswerCard { x, y, .. } | Self::PreClickRipple { x, y } => {
+                *x *= factor;
+                *y *= factor;
+            }
+            Self::Clear => {}
+        }
+        out
+    }
 }
 
 /// Event payload emitted on `"computer:overlay_command"`.

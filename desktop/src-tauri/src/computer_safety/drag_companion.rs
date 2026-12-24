@@ -295,6 +295,11 @@ impl Drop for DragCompanionController {
     }
 }
 
+fn emit_tcc(app: &AppHandle, status: &TccCompanionStatus) {
+    super::preview_emitter::invalidate_permission_cache();
+    let _ = app.emit_to("main", EVENT_TCC_UPDATED, status);
+}
+
 fn lock_unpoison<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -366,7 +371,7 @@ impl DragCompanionController {
             prev.panel.close(&app);
         }
         if cur.all_granted {
-            let _ = app.emit_to("main", EVENT_TCC_UPDATED, &cur);
+            emit_tcc(&app, &cur);
             return Ok(cur);
         }
         let pane_opened = Arc::new(AtomicBool::new(cur.step.pane().is_none()));
@@ -390,7 +395,7 @@ impl DragCompanionController {
             });
         }
         let status = build_status(ax, sr, true, Some(bundle.clone()));
-        let _ = app.emit_to("main", EVENT_TCC_UPDATED, &status);
+        emit_tcc(&app, &status);
         spawn_tracker(
             self.active.clone(),
             app,
@@ -415,7 +420,7 @@ impl DragCompanionController {
         }
         let s = app.map_or_else(|| self.status(), |h| self.status_for_app(h));
         if let Some(h) = app {
-            let _ = h.emit_to("main", EVENT_TCC_UPDATED, &s);
+            emit_tcc(h, &s);
         }
         s
     }
@@ -448,7 +453,7 @@ fn spawn_tracker(
         };
         let emit = |open, perms, (ax, sr)| {
             let s = build_status(ax, sr, open, Some(bundle.clone()));
-            let _ = app.emit_to("main", EVENT_TCC_UPDATED, &s);
+            emit_tcc(&app, &s);
             if perms {
                 emit_perms();
             }

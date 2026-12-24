@@ -3,22 +3,29 @@ import { create } from "zustand";
 import { api } from "../../../api/client";
 import type { ComputerMode, ComputerUseConfig } from "../../../api/types";
 import {
-  DOUBLE_ESC_WINDOW_MS,
   computerOverlayClear,
   computerSafetyConfigure,
   computerSafetyPanicStop,
   computerSafetyStart,
   computerSafetyStop,
   hasComputerSafetyBridge,
+  installDoubleEscListener,
   isComputerSafetyHelperOwned,
   listenComputerEvent,
   setComputerSafetyHelperOwned,
   subscribeComputerSafetyHelperOwned,
 } from "./computerSafety";
 import {
-  COMPUTER_PREVIEW_THUMBNAIL_EVENT, COMPUTER_TCC_UPDATED_EVENT,
-  parsePreviewThumbnail, parseTccStatus, type TccCompanionStatus,
+  COMPUTER_PREVIEW_THUMBNAIL_EVENT,
+  COMPUTER_TCC_UPDATED_EVENT,
+  parseTccStatus,
+  type TccCompanionStatus,
 } from "./computerTccBridge";
+import {
+  CLEARED_PREVIEW_STATE,
+  reducePreviewThumbnail,
+  type PreviewStateSlice,
+} from "./useComputerPreview";
 import { toFailure } from "../../../lib/useAsync";
 import {
   OVERLAY_COMMAND_EVENT,
@@ -50,7 +57,7 @@ const DEFAULT_CONFIG: ComputerUseConfig = {
 
 const DEFAULT_PAUSE_REASON = "Pointer movement or key input paused agent control";
 
-export interface ComputerControlState {
+export interface ComputerControlState extends PreviewStateSlice {
   visible: boolean;
   operating: boolean;
   activeAppName: string | null;
@@ -60,9 +67,6 @@ export interface ComputerControlState {
   pausedByHuman: boolean;
   resumeMode: ComputerMode;
   pauseReason: string | null;
-  previewThumbnailUrl: string | null;
-  previewMasked: boolean;
-  previewMaskedReason: string | null;
   tccStatus: TccCompanionStatus | null;
   busy: boolean;
   error: string | null;
@@ -164,9 +168,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
   pausedByHuman: false,
   resumeMode: "off",
   pauseReason: null,
-  previewThumbnailUrl: null,
-  previewMasked: false,
-  previewMaskedReason: null,
+  ...CLEARED_PREVIEW_STATE,
   tccStatus: null,
   busy: false,
   error: null,
@@ -181,7 +183,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       const operating = config.enabled ? state.operating : false;
       const activeAppName = config.enabled || pausedByHuman ? state.activeAppName : null;
       const activeAppId = config.enabled || pausedByHuman ? state.activeAppId : null;
-      const previewThumbnailUrl = config.enabled || pausedByHuman ? state.previewThumbnailUrl : null;
+      const keepPreview = config.enabled || pausedByHuman;
       const mode: ComputerMode = config.enabled
         ? config.mode
         : pausedByHuman || activeAppName !== null
@@ -193,9 +195,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
         operating,
         activeAppName,
         activeAppId,
-        previewThumbnailUrl,
-        previewMasked: config.enabled || pausedByHuman ? state.previewMasked : false,
-        previewMaskedReason: config.enabled || pausedByHuman ? state.previewMaskedReason : null,
+        ...(keepPreview ? {} : CLEARED_PREVIEW_STATE),
         pausedByHuman,
         resumeMode: config.enabled ? "off" : state.resumeMode,
         visible: computeVisible(pausedByHuman, activeAppName, operating, state.error),
@@ -311,15 +311,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
   },
 
   applyPreviewThumbnail(payload) {
-    const p = parsePreviewThumbnail(payload);
-    if (!p) return;
-    set((s) =>
-      !p.awake
-        ? { previewThumbnailUrl: null, previewMasked: false, previewMaskedReason: null }
-        : p.masked
-          ? { previewThumbnailUrl: null, previewMasked: true, previewMaskedReason: p.masked_reason }
-          : { previewThumbnailUrl: p.data_url ?? s.previewThumbnailUrl, previewMasked: false, previewMaskedReason: null, activeAppName: s.operating ? (p.app_name ?? s.activeAppName) : s.activeAppName },
-    );
+    set((state) => reducePreviewThumbnail(state, payload) ?? state);
   },
   applyTccStatus(payload) {
     const p = parseTccStatus(payload);
@@ -353,6 +345,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
         resumeMode: config.mode,
         pausedByHuman: true,
         pauseReason: reason,
+        ...CLEARED_PREVIEW_STATE,
         visible: true,
       });
       await Promise.allSettled([computerSafetyStop(), computerOverlayClear()]);
@@ -452,9 +445,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
         pauseReason: null,
         activeAppName: null,
         activeAppId: null,
-        previewThumbnailUrl: null,
-        previewMasked: false,
-        previewMaskedReason: null,
+        ...CLEARED_PREVIEW_STATE,
         visible: false,
       });
     } catch (failure) {
@@ -480,9 +471,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       pausedByHuman: false,
       resumeMode: "off",
       pauseReason: null,
-      previewThumbnailUrl: null,
-      previewMasked: false,
-      previewMaskedReason: null,
+      ...CLEARED_PREVIEW_STATE,
       tccStatus: null,
       busy: false,
       error: null,
@@ -544,40 +533,9 @@ export function useComputerControl(options: UseComputerControlOptions = {}): Com
 
   useEffect(() => {
     if (!doubleEscEnabled) return;
-    let lastEscapeAt = 0;
-    let resetTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const clearResetTimer = () => {
-      if (resetTimer !== null) {
-        clearTimeout(resetTimer);
-        resetTimer = null;
-      }
-    };
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.repeat || event.defaultPrevented) return;
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-      const now = Date.now();
-      if (lastEscapeAt > 0 && now - lastEscapeAt <= DOUBLE_ESC_WINDOW_MS) {
-        lastEscapeAt = 0;
-        clearResetTimer();
-        event.preventDefault();
-        void useComputerControlStore.getState().stopPanic();
-        return;
-      }
-      lastEscapeAt = now;
-      clearResetTimer();
-      resetTimer = setTimeout(() => {
-        resetTimer = null;
-        lastEscapeAt = 0;
-      }, DOUBLE_ESC_WINDOW_MS);
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      clearResetTimer();
-    };
+    return installDoubleEscListener(() => {
+      void useComputerControlStore.getState().stopPanic();
+    });
   }, [doubleEscEnabled]);
 
   useEffect(() => {
