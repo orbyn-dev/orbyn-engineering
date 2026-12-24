@@ -175,9 +175,10 @@ describe("ComputerConsentCard", () => {
     expect(useWorkspace.getState().receipts["ap-computer-1"]?.state).toBe("allowed");
   });
 
-  it("handles Always allow for app by upserting always_allow grant before deciding with remember=true", async () => {
+  it("handles Always allow for app by upserting always_allow grant before deciding with remember=false", async () => {
     const user = userEvent.setup();
     const order: string[] = [];
+    vi.spyOn(api, "listComputerGrants").mockResolvedValue([]);
     const upsert = vi.spyOn(api, "upsertComputerGrant").mockImplementation(async () => {
       order.push("upsert");
       return {
@@ -210,7 +211,7 @@ describe("ComputerConsentCard", () => {
       icon_data_url: FIGMA_DATA_URL,
       decision: "always_allow",
     });
-    expect(decide).toHaveBeenCalledExactlyOnceWith("ap-computer-1", true, true);
+    expect(decide).toHaveBeenCalledExactlyOnceWith("ap-computer-1", true, false);
   });
 
   it("disables decisions when offline or when canSendPersonKey is false", () => {
@@ -257,15 +258,17 @@ describe("ComputerConsentCard", () => {
     expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
   });
 
-  it("surfaces already_decided conflicts and stores existing receipt", async () => {
+  it("surfaces already_decided conflicts without rolling back grants and stores existing receipt", async () => {
     const user = userEvent.setup();
-    vi.spyOn(api, "upsertComputerGrant").mockResolvedValue({
+    vi.spyOn(api, "listComputerGrants").mockResolvedValue([]);
+    const upsert = vi.spyOn(api, "upsertComputerGrant").mockResolvedValue({
       app_id: "figma",
       bundle_or_aumid: "com.figma.Desktop",
       display_name: "Figma",
       decision: "allow_once",
       updated_at: "2026-12-16T10:21:00Z",
     });
+    const del = vi.spyOn(api, "deleteComputerGrant").mockResolvedValue({ deleted: true });
     vi.spyOn(api, "decideApproval").mockRejectedValue(
       new ApiFailure("already_decided", "Already allowed.", 409, {
         ...baseApproval,
@@ -278,6 +281,8 @@ describe("ComputerConsentCard", () => {
     await user.click(screen.getByRole("button", { name: "Allow once" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Already decided.");
+    expect(del).not.toHaveBeenCalled();
+    expect(upsert).toHaveBeenCalledTimes(1);
     expect(useWorkspace.getState().receipts["ap-computer-1"]?.state).toBe("allowed");
   });
 
@@ -320,27 +325,106 @@ describe("ComputerConsentCard", () => {
     expect(decide).toHaveBeenCalledTimes(1);
   });
 
-  it("surfaces a clear retry message when upsertComputerGrant succeeds but decideApproval fails", async () => {
+  it("rolls back newly created grant by deleting, or restores prior grant if one existed, when decideApproval fails", async () => {
     const user = userEvent.setup();
-    vi.spyOn(api, "upsertComputerGrant").mockResolvedValue({
+    const listGrants = vi.spyOn(api, "listComputerGrants").mockResolvedValue([]);
+    const upsert = vi.spyOn(api, "upsertComputerGrant").mockResolvedValue({
       app_id: "figma",
       bundle_or_aumid: "com.figma.Desktop",
       display_name: "Figma",
       decision: "always_allow",
       updated_at: "2026-12-16T10:21:00Z",
     });
+    const del = vi.spyOn(api, "deleteComputerGrant").mockResolvedValue({ deleted: true });
     vi.spyOn(api, "decideApproval").mockRejectedValue(
       new ApiFailure("server_error", "Temporary timeout.", 503),
     );
 
-    render(<ComputerConsentCard approval={baseApproval} />);
+    // (a) No prior grant -> rollback deletes the newly created grant.
+    const { unmount } = render(<ComputerConsentCard approval={baseApproval} />);
     await user.click(screen.getByRole("button", { name: "Always allow for Figma" }));
 
+    expect(del).toHaveBeenCalledExactlyOnceWith("figma");
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      /Saved app permission, but could not submit approval: Temporary timeout\. Try again\./,
+      /Could not submit approval \(reverted app permission\): Temporary timeout\. Try again\./,
     );
     expect(useWorkspace.getState().receipts["ap-computer-1"]).toBeUndefined();
     expect(screen.getByRole("button", { name: "Always allow for Figma" })).toBeEnabled();
+    unmount();
+
+    // (b) Existing always_allow grant -> rollback restores the prior grant instead of deleting.
+    del.mockClear();
+    upsert.mockClear();
+    listGrants.mockResolvedValueOnce([
+      {
+        app_id: "figma",
+        bundle_or_aumid: "com.figma.Desktop",
+        display_name: "Figma",
+        icon_data_url: FIGMA_DATA_URL,
+        decision: "always_allow",
+        updated_at: "2026-12-16T10:00:00Z",
+      },
+    ]);
+    const { unmount: unmountRestore } = render(
+      <ComputerConsentCard approval={{ ...baseApproval, id: "ap-computer-restore" }} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Allow once" }));
+
+    expect(del).not.toHaveBeenCalled();
+    expect(upsert).toHaveBeenCalledTimes(2);
+    expect(upsert).toHaveBeenNthCalledWith(2, {
+      app_id: "figma",
+      bundle_or_aumid: "com.figma.Desktop",
+      display_name: "Figma",
+      icon_data_url: FIGMA_DATA_URL,
+      decision: "always_allow",
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Could not submit approval \(reverted app permission\): Temporary timeout\. Try again\./,
+    );
+    unmountRestore();
+
+    // (c) If rollback itself fails, still degrades gracefully with explicit warning.
+    listGrants.mockResolvedValueOnce([]);
+    del.mockRejectedValueOnce(new ApiFailure("server_error", "Offline.", 503));
+    render(<ComputerConsentCard approval={{ ...baseApproval, id: "ap-computer-rollback-fail" }} />);
+    await user.click(screen.getByRole("button", { name: "Always allow for Figma" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Saved app permission, but could not submit approval: Temporary timeout\. Try again\./,
+    );
+  });
+
+  it("surfaces Risky warning badge and risk_reason when present, and hides them for safe actions", () => {
+    const { rerender } = render(
+      <ComputerConsentCard
+        approval={{
+          ...baseApproval,
+          detail: {
+            ...((baseApproval.detail as Record<string, unknown>) ?? {}),
+            risk_tier: "risky",
+            risk_reason: "Ungrounded raw coordinate click",
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText("Risky")).toBeVisible();
+    expect(screen.getByRole("note")).toHaveTextContent("Ungrounded raw coordinate click");
+
+    rerender(
+      <ComputerConsentCard
+        approval={{
+          ...baseApproval,
+          detail: {
+            ...((baseApproval.detail as Record<string, unknown>) ?? {}),
+            risk_tier: "safe",
+          },
+        }}
+      />,
+    );
+
+    expect(screen.queryByText("Risky")).toBeNull();
+    expect(screen.queryByRole("note")).toBeNull();
   });
 
   it("passes AbortSignal to listComputerGrants and falls back to target_app in detail", () => {

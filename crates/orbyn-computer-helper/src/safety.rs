@@ -5,6 +5,7 @@
 //! to all authenticated IPC subscribers.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 #[cfg(target_os = "macos")]
 use std::time::Instant;
@@ -226,6 +227,8 @@ impl SafetyStateMachine {
         {
             self.phase = Phase::Aborted;
             self.last_esc_ms = None;
+            self.synthetic_pointers.clear();
+            self.synthetic_keys.clear();
             return Some(HelperEvent::AbortedByEsc);
         }
         self.last_esc_ms = Some(at_ms);
@@ -300,17 +303,50 @@ pub trait SafetyBackend: Send + Sync {
     fn subscribe(&self) -> broadcast::Receiver<HelperEvent>;
 }
 
+trait SafetyHookHandle: Send {
+    fn stop(&self);
+}
+
+#[cfg(target_os = "macos")]
+impl SafetyHookHandle for crate::safety_macos::MacInputHook {
+    fn stop(&self) {
+        Self::stop(self);
+    }
+}
+
+type HookSlot = Mutex<Option<Box<dyn SafetyHookHandle>>>;
+
+fn take_and_stop_hook(slot: &HookSlot, expected: Option<(&AtomicU64, u64)>) {
+    let hook = {
+        let mut guard = slot.lock().unwrap_or_else(|p| p.into_inner());
+        expected
+            .is_none_or(|(g, want)| g.load(Ordering::SeqCst) == want)
+            .then(|| guard.take())
+            .flatten()
+    };
+    if let Some(hook) = hook {
+        hook.stop();
+    }
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn stop_hook_on_abort(event: &HelperEvent, slot: &HookSlot, hook_gen: &AtomicU64, run_gen: u64) {
+    if matches!(event, HelperEvent::AbortedByEsc) {
+        take_and_stop_hook(slot, Some((hook_gen, run_gen)));
+    }
+}
+
 /// Default [`SafetyBackend`] wrapping [`SafetyStateMachine`] and (on macOS) [`crate::safety_macos::MacInputHook`].
 pub struct HelperSafetyController {
     state: Arc<Mutex<SafetyStateMachine>>,
     lifecycle_lock: Mutex<()>,
     events_tx: broadcast::Sender<HelperEvent>,
+    hook: Arc<HookSlot>,
+    hook_gen: Arc<AtomicU64>,
     #[cfg(target_os = "macos")]
     clock: Arc<Instant>,
     #[cfg(target_os = "macos")]
     enable_native_hook: bool,
-    #[cfg(target_os = "macos")]
-    hook: Mutex<Option<crate::safety_macos::MacInputHook>>,
 }
 
 impl Default for HelperSafetyController {
@@ -344,33 +380,22 @@ impl HelperSafetyController {
             state: Arc::new(Mutex::new(SafetyStateMachine::new())),
             lifecycle_lock: Mutex::new(()),
             events_tx,
+            hook: Arc::new(Mutex::new(None)),
+            hook_gen: Arc::new(AtomicU64::new(0)),
             #[cfg(target_os = "macos")]
             clock: Arc::new(Instant::now()),
             #[cfg(target_os = "macos")]
             enable_native_hook,
-            #[cfg(target_os = "macos")]
-            hook: Mutex::new(None),
         }
     }
 
     fn lock_state(&self) -> std::sync::MutexGuard<'_, SafetyStateMachine> {
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     fn stop_native_hook(&self) {
-        #[cfg(target_os = "macos")]
-        {
-            let prev = self
-                .hook
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .take();
-            if let Some(hook) = prev {
-                hook.stop();
-            }
-        }
+        self.hook_gen.fetch_add(1, Ordering::SeqCst);
+        take_and_stop_hook(&self.hook, None);
     }
 
     fn start_native_hook(&self) {
@@ -379,15 +404,18 @@ impl HelperSafetyController {
             if !self.enable_native_hook {
                 return;
             }
-            let mut slot = self
-                .hook
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut slot = self.hook.lock().unwrap_or_else(|p| p.into_inner());
             if slot.is_some() {
                 return;
             }
-            let tx = self.events_tx.clone();
+            let run_gen = self.hook_gen.fetch_add(1, Ordering::SeqCst) + 1;
+            let (tx, hook_slot, hook_gen) = (
+                self.events_tx.clone(),
+                Arc::clone(&self.hook),
+                Arc::clone(&self.hook_gen),
+            );
             let on_event: Arc<dyn Fn(HelperEvent) + Send + Sync> = Arc::new(move |event| {
+                stop_hook_on_abort(&event, &hook_slot, &hook_gen, run_gen);
                 let _ = tx.send(event);
             });
             match crate::safety_macos::MacInputHook::start(
@@ -395,33 +423,40 @@ impl HelperSafetyController {
                 Arc::clone(&self.clock),
                 on_event,
             ) {
-                Ok(Some(hook)) => *slot = Some(hook),
-                Ok(None) => {
-                    tracing::debug!(
-                        "macOS CGEventTap skipped (Accessibility permission not granted yet)"
-                    );
-                }
-                Err(err) => {
-                    tracing::warn!("failed to start macOS CGEventTap: {err}");
-                }
+                Ok(Some(hook)) => *slot = Some(Box::new(hook)),
+                Ok(None) => tracing::debug!("macOS CGEventTap skipped (Accessibility not granted)"),
+                Err(err) => tracing::warn!("failed to start macOS CGEventTap: {err}"),
             }
         }
     }
 
-    /// Feeds a pointer movement into the state machine and broadcasts any resulting events.
-    pub fn inject_pointer_move(&self, x: f64, y: f64, at_ms: u64) -> Option<HelperEvent> {
-        let (event, status) = {
-            let mut guard = self.lock_state();
-            let ev = guard.on_pointer_move(PointerPos { x, y }, at_ms);
-            (ev, guard.status())
-        };
+    fn emit_input_event(
+        &self,
+        event: Option<HelperEvent>,
+        status: HelperSafetyStatus,
+    ) -> Option<HelperEvent> {
         if let Some(ref ev) = event {
+            if matches!(ev, HelperEvent::AbortedByEsc) {
+                self.stop_native_hook();
+            }
             let _ = self.events_tx.send(ev.clone());
             let _ = self
                 .events_tx
                 .send(HelperEvent::SafetyStatusChanged(status));
         }
         event
+    }
+
+    /// Feeds a pointer movement into the state machine and broadcasts any resulting events.
+    pub fn inject_pointer_move(&self, x: f64, y: f64, at_ms: u64) -> Option<HelperEvent> {
+        let (ev, status) = {
+            let mut guard = self.lock_state();
+            (
+                guard.on_pointer_move(PointerPos { x, y }, at_ms),
+                guard.status(),
+            )
+        };
+        self.emit_input_event(ev, status)
     }
 
     /// Feeds a key press into the state machine and broadcasts any resulting events.
@@ -431,18 +466,14 @@ impl HelperSafetyController {
         is_escape: bool,
         at_ms: u64,
     ) -> Option<HelperEvent> {
-        let (event, status) = {
+        let (ev, status) = {
             let mut guard = self.lock_state();
-            let ev = guard.on_key_press(key_code, is_escape, at_ms);
-            (ev, guard.status())
+            (
+                guard.on_key_press(key_code, is_escape, at_ms),
+                guard.status(),
+            )
         };
-        if let Some(ref ev) = event {
-            let _ = self.events_tx.send(ev.clone());
-            let _ = self
-                .events_tx
-                .send(HelperEvent::SafetyStatusChanged(status));
-        }
-        event
+        self.emit_input_event(ev, status)
     }
 }
 
@@ -517,54 +548,5 @@ impl SafetyBackend for HelperSafetyController {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pointer_over_16px_pauses_and_synthetic_advances_anchor() {
-        let mut sm = SafetyStateMachine::new();
-        let status = sm.start(true, true, Some(PointerPos { x: 100.0, y: 100.0 }));
-        assert!(status.active);
-
-        assert_eq!(
-            sm.on_pointer_move(PointerPos { x: 116.0, y: 100.0 }, 50),
-            None
-        );
-
-        sm.record_synthetic_pointer(PointerPos { x: 400.0, y: 400.0 }, 100);
-        assert_eq!(
-            sm.on_pointer_move(PointerPos { x: 401.0, y: 400.0 }, 120),
-            None
-        );
-        assert!(sm.status().active);
-
-        let ev = sm.on_pointer_move(PointerPos { x: 420.0, y: 400.0 }, 130);
-        assert!(matches!(
-            ev,
-            Some(HelperEvent::PausedByHuman {
-                delta_px: Some(d),
-                ..
-            }) if d > POINTER_TAKEOVER_THRESHOLD_PX
-        ));
-        assert!(sm.status().paused_by_human);
-        assert!(!sm.status().active);
-    }
-
-    #[test]
-    fn double_esc_within_1000ms_aborts_and_respects_toggle() {
-        let mut sm = SafetyStateMachine::new();
-        sm.start(true, true, None);
-        assert_eq!(sm.on_key_press(53, true, 1_000), None);
-        assert_eq!(sm.on_key_press(53, true, 2_001), None);
-        assert_eq!(
-            sm.on_key_press(53, true, 3_001),
-            Some(HelperEvent::AbortedByEsc)
-        );
-        assert!(sm.status().aborted_by_esc);
-
-        sm.start(true, false, None);
-        assert_eq!(sm.on_key_press(53, true, 100), None);
-        assert_eq!(sm.on_key_press(53, true, 200), None);
-        assert!(sm.status().active);
-    }
-}
+#[path = "safety_tests.rs"]
+mod tests;

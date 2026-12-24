@@ -129,6 +129,14 @@ struct TapContext {
     stopped: Arc<AtomicBool>,
 }
 
+#[inline]
+fn should_reenable_tap(event_type: u32) -> bool {
+    matches!(
+        event_type,
+        K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT | K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT
+    )
+}
+
 unsafe extern "C" fn tap_callback(
     _proxy: CGEventTapProxy,
     event_type: u32,
@@ -144,15 +152,15 @@ unsafe extern "C" fn tap_callback(
         return event;
     }
 
-    if event_type == K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT {
+    if should_reenable_tap(event_type) {
         if !ctx.tap_port.is_null() {
-            // SAFETY: re-enables our own tap if macOS disabled it due to transient load.
+            // SAFETY: re-enables our own tap if macOS disabled it due to timeout or user input.
             unsafe { CGEventTapEnable(ctx.tap_port, true) };
         }
         return event;
     }
 
-    if event.is_null() || event_type == K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT {
+    if event.is_null() {
         return event;
     }
 
@@ -395,5 +403,18 @@ impl MacInputHook {
         {
             let _ = handle.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reenables_tap_on_both_timeout_and_user_input_disable() {
+        assert!(should_reenable_tap(K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT));
+        assert!(should_reenable_tap(K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT));
+        assert!(!should_reenable_tap(K_CG_EVENT_MOUSE_MOVED));
+        assert!(!should_reenable_tap(K_CG_EVENT_KEY_DOWN));
     }
 }

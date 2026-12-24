@@ -39,6 +39,7 @@ const APP_TARGET_ACTIONS: &[&str] = &[
     "desktop.close-app",
     "desktop.list-windows",
     "desktop.observe-window",
+    "desktop.screenshot",
     "desktop.find",
     "desktop.focus-window",
     "desktop.activate-window",
@@ -123,7 +124,7 @@ pub(super) fn string_args(args: &Value) -> Vec<String> {
 }
 
 fn metadata_app_id(action: &ComputerAction) -> Option<String> {
-    for key in ["app_id", "bundle_or_aumid"] {
+    for key in ["app_id", "bundle_or_aumid", "app"] {
         if let Some(id) = action
             .args
             .get(key)
@@ -422,6 +423,33 @@ pub(super) fn resolved_target_matches(rt: &ResolvedTarget, caller_app_id: &str) 
             .is_some_and(|n| n.eq_ignore_ascii_case(caller_app_id))
 }
 
+/// Checks Layer 1 capability enablement and mode before resolving targets or waking helper IPC.
+pub(super) fn check_action_gate_enabled(
+    store: &Store,
+    kind: ActionKind,
+    action: &str,
+) -> Result<Option<ComputerMode>> {
+    let denied = |msg: &str| Err(CoreError::PolicyDenied(msg.into()));
+    match kind {
+        ActionKind::Computer => {
+            let cfg = store.computer_use_config()?;
+            if !cfg.enabled || cfg.mode == ComputerMode::Off {
+                return denied("Computer Use (Beta) is turned off.");
+            }
+            if cfg.mode == ComputerMode::GuideOnly && !is_guide_only_action(action) {
+                return denied(
+                    "Computer Use is in Guide-only mode; only read and overlay actions are allowed.",
+                );
+            }
+            Ok(Some(cfg.mode))
+        }
+        ActionKind::Browser if !store.get_plugin_state("browser")?.is_none_or(|s| s.enabled) => {
+            denied("Browser & Page Checks plugin is disabled.")
+        }
+        _ => Ok(None),
+    }
+}
+
 /// Enforces the 4-layer Computer Use / Browser gate before any approval prompt or backend effect.
 pub fn check_computer_gate(
     store: &Store,
@@ -456,18 +484,8 @@ pub fn check_computer_gate_phase(
 ) -> Result<GateDecision> {
     match resolved.kind {
         ActionKind::Computer => {
-            let cfg = store.computer_use_config()?;
-            if !cfg.enabled || cfg.mode == ComputerMode::Off {
-                return Err(CoreError::PolicyDenied(
-                    "Computer Use (Beta) is turned off.".into(),
-                ));
-            }
-            if cfg.mode == ComputerMode::GuideOnly && !is_guide_only_action(&action.action) {
-                return Err(CoreError::PolicyDenied(
-                    "Computer Use is in Guide-only mode; only read and overlay actions are allowed."
-                        .into(),
-                ));
-            }
+            let mode = check_action_gate_enabled(store, ActionKind::Computer, &action.action)?
+                .unwrap_or(ComputerMode::Off);
             let deny = |id: Option<&str>, consent: Option<&str>, reason: &str, msg: String| {
                 record_gate_deny_audit(store, caller, action, resolved, id, consent, reason)?;
                 Err(CoreError::PolicyDenied(msg))
@@ -512,7 +530,7 @@ pub fn check_computer_gate_phase(
             {
                 return deny(app_id.as_deref(), None, "protected_target_blocked", reason);
             }
-            if cfg.mode == ComputerMode::Controlled {
+            if mode == ComputerMode::Controlled {
                 let mutating = !is_guide_only_action(&action.action);
                 let Some(ref id) = app_id else {
                     if mutating {
@@ -573,14 +591,7 @@ pub fn check_computer_gate_phase(
             })
         }
         ActionKind::Browser => {
-            let enabled = store
-                .get_plugin_state("browser")?
-                .is_none_or(|state| state.enabled);
-            if !enabled {
-                return Err(CoreError::PolicyDenied(
-                    "Browser & Page Checks plugin is disabled.".into(),
-                ));
-            }
+            check_action_gate_enabled(store, ActionKind::Browser, &action.action)?;
             Ok(GateDecision::default())
         }
         _ => Ok(GateDecision::default()),

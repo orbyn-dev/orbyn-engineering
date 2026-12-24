@@ -236,13 +236,11 @@ fn check_forbidden(
     }
     let pos_args = string_args(&action.args);
     let pos_blocked = if TEXT_ENTRY_ACTIONS.contains(&action.action.as_str()) {
-        pos_args
-            .iter()
-            .any(|arg| Store::is_protected_computer_app(arg))
+        pos_args.iter().any(|a| Store::is_protected_computer_app(a))
             || (action.target.trim().is_empty()
-                && pos_args.first().is_some_and(|arg| is_forbidden_text(arg)))
+                && pos_args.first().is_some_and(|a| is_forbidden_text(a)))
     } else {
-        pos_args.iter().any(|arg| is_forbidden_text(arg))
+        pos_args.iter().any(|a| is_forbidden_text(a))
     };
     pos_blocked.then(forbidden)
 }
@@ -524,10 +522,10 @@ const SIDECAR_CLICK_ACTIONS: &str = "desktop.click desktop.double-click desktop.
 /// or [`ActionRiskTier::Forbidden`].
 pub fn classify_computer_action(
     action: &ComputerAction,
-    resolved_target: Option<&ResolvedTarget>,
-    target_label_hint: Option<&str>,
+    rt: Option<&ResolvedTarget>,
+    label_hint: Option<&str>,
 ) -> ActionRiskTier {
-    if let Some(forbidden) = check_forbidden(action, resolved_target, target_label_hint) {
+    if let Some(forbidden) = check_forbidden(action, rt, label_hint) {
         return forbidden;
     }
     let name = action.action.as_str();
@@ -535,14 +533,14 @@ pub fn classify_computer_action(
         return ActionRiskTier::Safe;
     }
     if list_has(SIDECAR_CLICK_ACTIONS, name) {
-        return classify_click_like_target(action, resolved_target, target_label_hint, true);
+        return classify_click_like_target(action, rt, label_hint, true);
     }
     const UNVERIFIED_TEXT: &str = "Risky action: text entry target could not be verified";
     const UNVERIFIED_AX: &str = "Risky action: accessibility element label could not be verified";
     match name {
         "desktop.launch" => ActionRiskTier::Safe,
         "desktop.type" | "desktop.set-value" => {
-            classify_verified_input(action, resolved_target, target_label_hint, UNVERIFIED_TEXT)
+            classify_verified_input(action, rt, label_hint, UNVERIFIED_TEXT)
         }
         "desktop.close-app" => risky("Risky action: closing an application requires confirmation"),
         "desktop.paste" => risky("Risky action: clipboard paste requires confirmation"),
@@ -550,14 +548,15 @@ pub fn classify_computer_action(
             risky("Risky action: clipboard access requires confirmation")
         }
         "desktop.clear" => risky("Risky action: clearing content requires confirmation"),
-        "desktop.key" | "desktop.press" => {
-            classify_key_action(action, resolved_target, target_label_hint)
-        }
+        "desktop.key" | "desktop.press" => classify_key_action(action, rt, label_hint),
         "desktop.pointer" => match action_kind_arg(&action.args).as_deref() {
             Some("scroll" | "move" | "hover") => ActionRiskTier::Safe,
             Some(
                 "click" | "double_click" | "double-click" | "right_click" | "right-click" | "drag",
-            ) => classify_click_like_target(action, resolved_target, target_label_hint, false),
+            ) => {
+                let tier = classify_click_like_target(action, rt, label_hint, false);
+                hint::require_grounded_pointer(tier, &action.args, label_hint)
+            }
             _ => risky("Risky action: unrecognized pointer action requires confirmation"),
         },
         "desktop.ax-action" => match opt_str(&action.args, "action")
@@ -565,14 +564,13 @@ pub fn classify_computer_action(
             .as_deref()
         {
             Some("set_value" | "set-value") => {
-                classify_verified_input(action, resolved_target, target_label_hint, UNVERIFIED_AX)
+                classify_verified_input(action, rt, label_hint, UNVERIFIED_AX)
             }
             Some("focus" | "raise" | "scroll_to_visible" | "scroll-to-visible") => {
                 ActionRiskTier::Safe
             }
             Some("press" | "confirm" | "show_menu" | "show-menu" | "increment" | "decrement") => {
-                let tier =
-                    classify_click_like_target(action, resolved_target, target_label_hint, false);
+                let tier = classify_click_like_target(action, rt, label_hint, false);
                 if tier.is_risky() {
                     return tier;
                 }
@@ -580,10 +578,11 @@ pub fn classify_computer_action(
                     && opt_str(&action.args, "element_id")
                         .or_else(|| opt_str(&action.args, "element_ref"))
                         .is_some();
-                if has_snap_ref && target_label_hint.is_none() {
-                    return risky(UNVERIFIED_AX);
+                if has_snap_ref && label_hint.is_none() {
+                    risky(UNVERIFIED_AX)
+                } else {
+                    ActionRiskTier::Safe
                 }
-                ActionRiskTier::Safe
             }
             _ => risky("Risky action: unrecognized accessibility action requires confirmation"),
         },

@@ -1,6 +1,6 @@
 //! The computer gateway. The order is fixed and is the point of this module:
-//! resolve the target, evaluate policy, write audit, then act. A denied action
-//! never reaches a backend.
+//! gate capability/mode first, resolve the target, evaluate policy, write audit, then act.
+//! A disabled or denied action never wakes a helper or reaches a backend.
 
 mod backend;
 mod browser_stderr;
@@ -26,7 +26,7 @@ mod policy_tests;
 mod stream_overlay_tests;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use orbyn_computer::{
@@ -35,12 +35,13 @@ use orbyn_computer::{
 };
 use orbyn_contracts::{
     ActionKind, ComputerAction, ComputerMode, ComputerResult, ComputerStatus, ComputerUseConfig,
+    PolicyEffect,
 };
 use serde_json::Value;
 use tokio::sync::{Notify, broadcast, watch};
 
 use crate::error::{CoreError, Result};
-use crate::governance::approvals::{ApprovalGate, RunScope, Verdict};
+use crate::governance::approvals::{ActionAsk, ApprovalGate, RunScope, Verdict};
 use crate::plugins::kernel::CallCancel;
 use crate::store::Store;
 pub use backend::{ComputerConfig, LocalBackend};
@@ -379,7 +380,20 @@ impl ComputerGateway {
                 .ok_or_else(|| CoreError::Internal("Computer action cancelled.".into()))
         };
         check_cancel()?;
+        // Gate capability/mode BEFORE resolve/resolve_target so Computer Use never wakes or
+        // launches the helper app when Computer Use is Off or a mutating action is blocked.
+        let kind_hint = match action.action.split('.').next() {
+            Some("desktop" | "overlay") => Some(ActionKind::Computer),
+            Some("browser") => Some(ActionKind::Browser),
+            _ => None,
+        };
+        if let Some(kind) = kind_hint {
+            policy::check_action_gate_enabled(&self.store, kind, &action.action)?;
+        }
         let mut resolved = self.backend.resolve(&action).await?;
+        if kind_hint != Some(resolved.kind) {
+            policy::check_action_gate_enabled(&self.store, resolved.kind, &action.action)?;
+        }
         let resolved_target = self.backend.resolve_target(&action).await?;
         desktop::pin_resolved_window_id(&mut resolved, resolved_target.as_ref());
         let initial = policy::check_computer_gate_phase(
@@ -398,7 +412,7 @@ impl ComputerGateway {
             } else {
                 None
             };
-        let (risk_tier, redacted_target, redacted_args, ask) = policy::prepare_action_ask(
+        let (risk_tier, redacted_target, redacted_args, mut ask) = policy::prepare_action_ask(
             &self.store,
             &caller,
             &action,
@@ -407,6 +421,7 @@ impl ComputerGateway {
             initial.app_id.as_deref(),
             label_hint.as_deref(),
         )?;
+        harden_risky_pointer_ask(&self.store, &caller, &action, &risk_tier, &mut ask)?;
         let (thread_id, run_id, actor, is_run) = match &caller {
             Caller::Run(scope) => {
                 check_cancel()?;
@@ -501,4 +516,33 @@ impl ComputerGateway {
             data: outcome?,
         })
     }
+}
+
+/// Ensures remembered coarse `=pointer` / `=pointer <wid>` Allow rules (or a caller passing
+/// `remember=true` on a raw click) can never silently bypass `Risky` pointer confirmation,
+/// while preserving explicit `Deny` rules and wildcard `*` rules.
+fn harden_risky_pointer_ask(
+    store: &Store,
+    caller: &Caller<'_>,
+    action: &ComputerAction,
+    risk_tier: &policy::ActionRiskTier,
+    ask: &mut ActionAsk,
+) -> Result<()> {
+    if action.action != "desktop.pointer" || !risk_tier.is_risky() {
+        return Ok(());
+    }
+    let engine = match caller {
+        Caller::Run(scope) => scope.family.as_str(),
+        Caller::Direct { .. } => "direct",
+    };
+    let rules = store.list_rules()?;
+    if crate::governance::policy::evaluate(&rules, ask.kind, &ask.target, engine).effect
+        == PolicyEffect::Deny
+    {
+        return Ok(());
+    }
+    static RAW_POINTER_NONCE: AtomicU64 = AtomicU64::new(1);
+    let nonce = RAW_POINTER_NONCE.fetch_add(1, Ordering::Relaxed);
+    ask.target = format!("{}#raw-{nonce}", ask.target);
+    Ok(())
 }

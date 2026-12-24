@@ -26,7 +26,9 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 pub use self::commands::*;
 pub use self::drag_companion::DragCompanionController;
-pub use self::held_keys::{HeldInputRelease, HeldKey, PlatformKeyReleaseDispatcher};
+pub use self::held_keys::{
+    HeldInputRelease, HeldKey, KeyReleaseDispatcher, PlatformKeyReleaseDispatcher,
+};
 pub use self::permissions_guide::{PermissionPane, PermissionsGuide, PermissionsGuideStatus};
 pub use self::preview_emitter::PreviewEmitter;
 pub use self::state::{
@@ -105,6 +107,7 @@ pub struct ComputerSafety {
     generation: Arc<AtomicU64>,
     state: Arc<Mutex<PhysicalInputMonitorState>>,
     held: Arc<HeldInputRelease>,
+    key_release: Arc<dyn KeyReleaseDispatcher>,
     hooks: Arc<Mutex<Option<PlatformHook>>>,
     permissions: PermissionsGuide,
     drag_companion: DragCompanionController,
@@ -114,11 +117,18 @@ pub struct ComputerSafety {
 
 impl Default for ComputerSafety {
     fn default() -> Self {
+        Self::with_key_release_dispatcher(Arc::new(PlatformKeyReleaseDispatcher))
+    }
+}
+
+impl ComputerSafety {
+    pub(super) fn with_key_release_dispatcher(key_release: Arc<dyn KeyReleaseDispatcher>) -> Self {
         Self {
             clock: Arc::new(Instant::now()),
             generation: Arc::new(AtomicU64::new(0)),
             state: Arc::new(Mutex::new(PhysicalInputMonitorState::new())),
             held: Arc::new(HeldInputRelease::default()),
+            key_release,
             hooks: Arc::new(Mutex::new(None)),
             permissions: PermissionsGuide::default(),
             drag_companion: DragCompanionController::default(),
@@ -126,9 +136,6 @@ impl Default for ComputerSafety {
             safety_preview_held: Arc::new(AtomicBool::new(false)),
         }
     }
-}
-
-impl ComputerSafety {
     /// Monotonic milliseconds since this safety monitor was created (shared with OS hooks).
     #[allow(dead_code)] // Integration API invoked by the Computer Use input driver.
     pub fn elapsed_ms(&self) -> u64 {
@@ -144,13 +151,21 @@ impl ComputerSafety {
         }
     }
 
-    /// Records a synthetic key press using the same monotonic clock as the native OS hooks.
+    /// Records a synthetic key press and marks the key down until released or aborted.
     #[allow(dead_code)] // Integration API invoked by the Computer Use input driver.
     pub fn record_synthetic_key(&self, key_code: u16) {
         let now_ms = self.elapsed_ms();
         if let Ok(mut guard) = self.state.lock() {
             guard.record_synthetic_key(key_code, now_ms);
         }
+        self.held
+            .mark_down(HeldKey::from_platform_key_code(key_code));
+    }
+
+    /// Clears a synthetic key tracked by `record_synthetic_key` once its key-up completes.
+    #[allow(dead_code)] // Integration API invoked by the Computer Use input driver.
+    pub fn release_synthetic_key(&self, key_code: u16) {
+        self.held.mark_up(HeldKey::from_platform_key_code(key_code));
     }
 
     /// Marks a modifier or key as currently held down by Computer Use.
@@ -201,6 +216,7 @@ impl ComputerSafety {
 
         let app_handle = app.clone();
         let held = Arc::clone(&self.held);
+        let key_release = Arc::clone(&self.key_release);
         let hooks = Arc::clone(&self.hooks);
         let generation = Arc::clone(&self.generation);
         let preview = Arc::clone(&self.preview);
@@ -212,6 +228,7 @@ impl ComputerSafety {
             handle_safety_event(
                 &app_handle,
                 &held,
+                key_release.as_ref(),
                 &hooks,
                 &preview,
                 &safety_preview_held,
@@ -221,8 +238,17 @@ impl ComputerSafety {
             );
         });
 
-        if let Ok(Some(handle)) =
-            PlatformHook::start(Arc::clone(&self.state), Arc::clone(&self.clock), on_event)
+        #[cfg(windows)]
+        let started = hooks_windows::WinInputHook::start(
+            Arc::clone(&self.state),
+            Arc::clone(&self.held),
+            Arc::clone(&self.clock),
+            on_event,
+        );
+        #[cfg(not(windows))]
+        let started =
+            PlatformHook::start(Arc::clone(&self.state), Arc::clone(&self.clock), on_event);
+        if let Ok(Some(handle)) = started
             && let Ok(mut slot) = self.hooks.lock()
         {
             *slot = Some(handle);
@@ -235,7 +261,7 @@ impl ComputerSafety {
     pub fn stop_with_app(&self, app: Option<&AppHandle>) -> SafetyStatus {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.stop_hooks();
-        self.held.release_all(&PlatformKeyReleaseDispatcher);
+        self.held.release_all(self.key_release.as_ref());
         if self.safety_preview_held.swap(false, Ordering::SeqCst) {
             let _ = self.preview.release(app);
         }
@@ -248,16 +274,22 @@ impl ComputerSafety {
     /// Immediate panic-stop: aborts state, unhooks native hooks, releases all held keys,
     /// stops live preview capture, clears & hides `DesktopDrawingOverlay`, and emits `"computer:aborted"`.
     pub fn panic_stop(&self, app: &AppHandle) -> SafetyStatus {
+        self.panic_stop_inner(Some(app))
+    }
+
+    pub(super) fn panic_stop_inner(&self, app: Option<&AppHandle>) -> SafetyStatus {
         self.generation.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut guard) = self.state.lock() {
             guard.force_abort();
         }
         self.stop_hooks();
-        self.held.release_all(&PlatformKeyReleaseDispatcher);
+        self.held.release_all(self.key_release.as_ref());
         self.safety_preview_held.store(false, Ordering::SeqCst);
-        let _ = self.preview.force_sleep(Some(app));
-        crate::computer_overlay::clear_and_hide(app);
-        emit_safety_event(app, EVENT_ABORTED, json!({}));
+        let _ = self.preview.force_sleep(app);
+        if let Some(app) = app {
+            crate::computer_overlay::clear_and_hide(app);
+            emit_safety_event(app, EVENT_ABORTED, json!({}));
+        }
         self.status()
     }
 
@@ -306,9 +338,8 @@ impl ComputerSafety {
     }
 
     fn stop_hooks(&self) {
-        if let Ok(mut slot) = self.hooks.lock()
-            && let Some(hook) = slot.take()
-        {
+        let hook = self.hooks.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(hook) = hook {
             hook.stop();
         }
     }
@@ -323,6 +354,7 @@ fn emit_safety_event(app: &AppHandle, event: &str, payload: serde_json::Value) {
 fn handle_safety_event(
     app: &AppHandle,
     held: &HeldInputRelease,
+    key_release: &dyn KeyReleaseDispatcher,
     hooks: &Mutex<Option<PlatformHook>>,
     preview: &PreviewEmitter,
     safety_preview_held: &AtomicBool,
@@ -336,11 +368,12 @@ fn handle_safety_event(
     }
     match event {
         SafetyEvent::PausedByHuman { message } => {
-            held.release_all(&PlatformKeyReleaseDispatcher);
+            held.release_all(key_release);
             if generation.load(Ordering::SeqCst) == run_gen
                 && let Ok(mut slot) = hooks.lock()
                 && let Some(hook) = slot.take()
             {
+                drop(slot);
                 hook.stop();
             }
             if generation.load(Ordering::SeqCst) == run_gen
@@ -354,11 +387,12 @@ fn handle_safety_event(
             emit_safety_event(app, EVENT_INTERRUPTED, json!({}));
         }
         SafetyEvent::Aborted => {
-            held.release_all(&PlatformKeyReleaseDispatcher);
+            held.release_all(key_release);
             if generation.load(Ordering::SeqCst) == run_gen
                 && let Ok(mut slot) = hooks.lock()
                 && let Some(hook) = slot.take()
             {
+                drop(slot);
                 hook.stop();
             }
             if generation.load(Ordering::SeqCst) == run_gen {
