@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { ApiFailure } from "../../api/client";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -188,6 +190,32 @@ describe("agents", () => {
     render(<WelcomePage />);
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(writeText).toHaveBeenCalledWith("claude login");
+  });
+
+  it("gates below-minimum engines out of Ready and removes underline from anchor native-btn links", () => {
+    load([
+      engine({
+        id: "gemini",
+        name: "Gemini CLI",
+        tier: "acp",
+        version: "0.9.2",
+        auth: "unknown",
+        support: "below_minimum",
+        problem: "Version 0.9.2 is below the minimum Orbyn supports, 0.10.0.",
+      }),
+      engine({ id: "deepseek", name: "DeepSeek Harness", tier: "acp", auth: "logged_out", sign_in_command: null }),
+    ]);
+    render(<WelcomePage />);
+    const geminiRow = screen.getByText("Gemini CLI", { selector: "b" }).closest("li")!;
+    expect(within(geminiRow).getByText("Needs update")).toBeVisible();
+    expect(within(geminiRow).queryByText("Ready")).toBeNull();
+    expect(within(geminiRow).queryByRole("button", { name: "Use for new threads" })).toBeNull();
+    expect(within(geminiRow).getByRole("link", { name: "Update" })).toHaveAttribute("href", "#/settings/providers");
+
+    const deepseekRow = screen.getByText("DeepSeek Harness", { selector: "b" }).closest("li")!;
+    expect(within(deepseekRow).getByRole("link", { name: "Sign in" })).toHaveClass("native-btn");
+    const nativeCss = readFileSync(join(process.cwd(), "src/ui/native/native.css"), "utf8");
+    expect(nativeCss).toMatch(/\.native-btn\s*\{[^}]*text-decoration:\s*none;/s);
   });
 });
 

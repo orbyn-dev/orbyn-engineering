@@ -351,9 +351,11 @@
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   border-radius: var(--radius-pill); border: 1px solid transparent;
   font-family: inherit; font-weight: 500; line-height: 1; white-space: nowrap;
+  text-decoration: none;
   cursor: pointer; user-select: none;
   transition: transform var(--m-fast) var(--spring-snappy, var(--m-out)), opacity var(--m-fast) var(--m-out);
 }
+.native-btn:hover, .native-btn:visited { text-decoration: none; }
 .native-btn-sm { height: 26px; padding: 0 10px; font-size: 12px; }
 .native-btn-md { height: 32px; padding: 0 14px; font-size: 13px; }
 .native-btn-lg { height: 38px; padding: 0 18px; font-size: 14px; }

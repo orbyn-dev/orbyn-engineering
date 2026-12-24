@@ -31,7 +31,7 @@
   flex-direction: column;
   container-type: inline-size;
 }
-.draft-stage .composer textarea {
+.draft-stage .composer .composer-box textarea {
   flex: 1 0 auto;
   min-height: 64px;
   padding: 14px 16px 8px;

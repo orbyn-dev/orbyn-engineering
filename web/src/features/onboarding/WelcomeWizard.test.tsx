@@ -31,6 +31,9 @@ it("names what each engine still needs", () => {
   expect(engineReadiness(engine({ auth: "logged_out" }))).toMatchObject({ label: "Sign in needed", next: "claude login" });
   // The manual hint says how to update, which is no help before the engine exists.
   expect(engineReadiness(engine({ installed: false }))).toMatchObject({ label: "Not installed", next: null, step: "Install Claude, then check again." });
+  expect(engineReadiness(engine({ support: "below_minimum", problem: "Version 0.9.2 is below minimum." }))).toMatchObject({ label: "Update needed", tone: "warn" });
+  expect(engineReadiness(engine({ compatibility: { status: "broken", message: "Broken build." } }))).toMatchObject({ label: "Update needed", tone: "warn" });
+  expect(engineReadiness(engine({ compatibility: { status: "graceful", message: "Graceful fallback." } }))).toMatchObject({ label: "Ready", tone: "accent" });
 });
 
 it("onboarding card declares the published design values", () => {

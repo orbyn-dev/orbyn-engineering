@@ -27,15 +27,17 @@ code.repos-branch { font-family: var(--font-mono); font-variant-ligatures: none;
 .repos-picks-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .repos-picks-actions { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .repos-picks { list-style: none; margin: 4px 0 8px; padding: 0; }
-.repos-pick { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 8px 4px; border-top: 1px solid var(--color-border); border-radius: var(--radius-xs); transition: background-color var(--m-fast) var(--m-out); }
+.repos-pick { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 8px 4px; border-top: 1px solid var(--color-border); border-radius: var(--radius-xs); transition: background-color var(--m-fast) var(--m-out); }
 .repos-pick:not([data-dim]):hover { background: var(--color-rowHover); }
 .repos-pick[data-dim] { opacity: 0.6; }
-.repos-pick-text { display: flex; flex-direction: column; min-width: 0; cursor: pointer; }
-.repos-pick[data-dim] .repos-pick-text { cursor: default; }
+.repos-pick-choice { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; cursor: pointer; }
+.repos-pick[data-dim] .repos-pick-choice { cursor: default; }
+.repos-pick-check { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; min-width: 24px; min-height: 24px; }
+.repos-pick-text { display: flex; flex-direction: column; min-width: 0; }
 .repos-branch-pick { max-width: 160px; }
 @media (max-width: 520px) {
-  .repos-pick { grid-template-columns: auto minmax(0, 1fr); }
-  .repos-pick > select, .repos-pick > .native-status-pill { grid-column: 2; justify-self: start; }
+  .repos-pick { grid-template-columns: minmax(0, 1fr); }
+  .repos-pick > .native-select-trigger, .repos-pick > select, .repos-pick > .native-status-pill { justify-self: start; margin-left: 32px; }
 }
 
 /* The Repos chip and its popover. */
