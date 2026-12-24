@@ -16,8 +16,8 @@ export interface PullListRailProps {
   onTable?(): void;
   filters: PullFilters;
   onFilters(next: PullFilters): void;
-  openCount: number;
-  draftCount: number;
+  openCount: number | null;
+  draftCount: number | null;
   loading: boolean;
   emptyLabel?: string;
   onRetry?(): void;

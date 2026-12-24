@@ -532,3 +532,17 @@ it("scopes compact rail New issue button styling to direct children and keeps Ne
   expect(within(dialog).getByRole("button", { name: "Create issue" })).toBeVisible();
   setViewportWidth(1200);
 });
+
+it("opens the All trackers popover start-aligned rightward instead of leftward over the sidebar", async () => {
+  setViewportWidth(1280);
+  setIssuesApi(createIssuesMock());
+  const user = userEvent.setup();
+  render(<IssuesPage />);
+  const trigger = await screen.findByRole("button", { name: "Tracker: All trackers" });
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(272, 80, 96, 26));
+  await user.click(trigger);
+  const pop = await screen.findByRole("dialog", { name: "Tracker" });
+  expect(pop.style.left).toBe("272px");
+  expect(pop.style.right).toBe("");
+  expect(pop.style.transformOrigin).toBe("top left");
+});

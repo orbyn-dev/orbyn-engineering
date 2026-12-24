@@ -48,6 +48,7 @@ describe("the Pull requests row of the left bar", () => {
     });
     expect(count).toHaveTextContent(/^1$/);
     expect(within(row()).getByLabelText("1 pull request waits for you")).toBe(count);
+    expect(count).toHaveAttribute("title", "1 open pull request waiting on you");
   });
 
   it("sidebar-pulls-count-zero: shows no number when nothing waits on the person", async () => {
