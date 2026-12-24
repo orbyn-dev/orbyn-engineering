@@ -188,17 +188,17 @@ export function useEngineCapabilities(engine: string | null): EngineCapabilities
   return { entry, loading, error };
 }
 
-const STEP_LABELS: Record<ReadinessStep, string> = {
-  runtime_installed: "runtime installed",
-  runtime_reachable: "runtime reachable",
-  authenticated: "signed in",
-  model_available: "models available",
-  session_startable: "session startable",
+const STEP_FAILURE_LABELS: Record<ReadinessStep, string> = {
+  runtime_installed: "not installed",
+  runtime_reachable: "unavailable",
+  authenticated: "not signed in",
+  model_available: "no models available",
+  session_startable: "session unavailable",
 };
 
-/** The plain-words name of the readiness stage that failed. */
+/** The plain-words failure reason for the readiness stage that did not pass. */
 export function readinessStepLabel(step: ReadinessStep | null | undefined): string {
-  return step ? STEP_LABELS[step] ?? step : "not ready";
+  return step ? STEP_FAILURE_LABELS[step] ?? step : "not ready";
 }
 
 /** The recovery copy for the actions the service offered at the first failing step. */

@@ -416,4 +416,75 @@ describe("CrewModelPicker", () => {
       });
     });
   });
+
+  it("explains why only Provider default is shown when a provider has no live engine catalog", async () => {
+    const user = userEvent.setup();
+    const documentedClaude: EngineModels = {
+      ...claudeCatalog,
+      source: "documented",
+    };
+    const erroredCodex: EngineModels = {
+      ...codexCatalog,
+      error: "offline",
+      models: [],
+    };
+    useModelStore.setState({
+      byEngine: { claude: documentedClaude, codex: erroredCodex },
+      loading: { opencode: true },
+      errors: {},
+    });
+
+    render(
+      <CrewModelPicker
+        provider="Claude SDK"
+        model="default"
+        providerOptions={["Claude SDK", "Codex", "OpenCode"]}
+        liveModelsFor={() => undefined}
+        ariaLabel="Fallback explanation model"
+        onSelect={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Fallback explanation model" }));
+    const dialog = screen.getByRole("dialog", { name: "Fallback explanation model" });
+
+    const claudeGroup = within(dialog).getByRole("group", { name: "Claude SDK" });
+    expect(within(claudeGroup).getByRole("option", { name: "Provider default" })).toBeInTheDocument();
+    expect(within(claudeGroup).getByRole("note")).toHaveTextContent(/Live model list not reported/);
+
+    const codexGroup = within(dialog).getByRole("group", { name: "Codex" });
+    expect(within(codexGroup).getByRole("note")).toHaveTextContent(/Live model list unavailable/);
+
+    const opencodeGroup = within(dialog).getByRole("group", { name: "OpenCode" });
+    expect(within(opencodeGroup).getByRole("note")).toHaveTextContent(/Loading live models from OpenCode/);
+  });
+
+  it("softens fallback note copy when a custom non-default model is already selected", async () => {
+    const user = userEvent.setup();
+    useModelStore.setState({
+      byEngine: {
+        claude: { ...claudeCatalog, error: "offline", models: [] },
+      },
+      loading: {},
+      errors: {},
+    });
+
+    render(
+      <CrewModelPicker
+        provider="Claude SDK"
+        model="claude-opus-4-6"
+        providerOptions={["Claude SDK"]}
+        liveModelsFor={() => undefined}
+        ariaLabel="Custom model fallback"
+        onSelect={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Custom model fallback" }));
+    const dialog = screen.getByRole("dialog", { name: "Custom model fallback" });
+    const claudeGroup = within(dialog).getByRole("group", { name: "Claude SDK" });
+    expect(within(claudeGroup).getByRole("note")).toHaveTextContent(
+      /keeping your selected model or provider default/,
+    );
+  });
 });

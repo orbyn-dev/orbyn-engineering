@@ -3,6 +3,7 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
+import { NarrowBack } from "../../../product/ui/states";
 import { NativeButton, NativeSelect } from "../../../ui/native";
 import { BotFace } from "../bot-faces";
 import { CrewGoalSetup } from "./CrewGoalSetup";
@@ -16,6 +17,7 @@ import {
   defaultModelForProvider,
   isAuthoritativeEngineModels,
   normalizeProviderName,
+  resolveConfiguredBotAvatar,
   saveTeamSetup,
   useCrewProfiles,
   type CrewRoleConfig,
@@ -243,6 +245,7 @@ function CrewProjectSetupForm({
 
   const uiAnimations = useUi((state) => state.botAnimations);
   const animated = uiAnimations && global.botAnimations !== "off";
+  const chiefAvatar = resolveConfiguredBotAvatar(global, draft, "chief_of_staff", "chief");
 
   const updateRole = (id: string, patch: Partial<CrewRoleConfig>) => {
     userEditedRef.current = true;
@@ -452,45 +455,23 @@ function CrewProjectSetupForm({
     <div className="ch-root ch-setup">
       <header className="topbar ch-header">
         <div className="ch-crumbs">
-          <a
-            className="ch-crumb-link"
-            href={routeHref({ name: "crew", tab: "team" })}
-          >
-            Crew
-          </a>
-          <span className="ch-crumb-sep" aria-hidden="true">
-            /
+          <NarrowBack />
+          <a className="ch-crumb-link" href={routeHref({ name: "crew", tab: "team" })}>Crew</a>
+          <span className="ch-crumb-seg">
+            <span className="ch-crumb-sep" aria-hidden="true">/</span>
+            <span className="ch-crumb-project">{projectName}</span>
           </span>
-          <span>{projectName}</span>
-          <span className="ch-crumb-sep" aria-hidden="true">
-            /
+          <span className="ch-crumb-seg">
+            <span className="ch-crumb-sep" aria-hidden="true">/</span>
+            <span>Team setup</span>
           </span>
-          <span>Team setup</span>
         </div>
         <div className="ch-header-actions">
-          <NativeButton
-            variant="ghost"
-            size="sm"
-            disabled={saving}
-            onClick={handleCancel}
-          >
-            Cancel
-          </NativeButton>
-          <NativeButton
-            variant="secondary"
-            size="sm"
-            disabled={locked}
-            onClick={() => void handleRescan()}
-          >
+          <NativeButton variant="ghost" size="sm" disabled={saving} onClick={handleCancel}>Cancel</NativeButton>
+          <NativeButton variant="secondary" size="sm" disabled={locked} onClick={() => void handleRescan()}>
             {probing ? "Scanning…" : "Re-scan"}
           </NativeButton>
-          <NativeButton
-            variant="primary"
-            size="sm"
-            disabled={locked}
-            busy={saving}
-            onClick={() => void handleSave()}
-          >
+          <NativeButton variant="primary" size="sm" disabled={locked} busy={saving} onClick={() => void handleSave()}>
             Save team setup
           </NativeButton>
         </div>
@@ -498,13 +479,13 @@ function CrewProjectSetupForm({
 
       <div className="ch-body">
         {(probing || draft.status === "stale" || draft.status === "proposed") && (
-          <section
-            className="ch-proposal-banner cr-proposal-banner"
-            aria-label="Chief of Staff proposal"
-          >
+          <section className="ch-proposal-banner cr-proposal-banner" aria-label="Chief of Staff proposal">
             <BotFace
               role="chief_of_staff"
-              faceStyle={draft.roles.find((r) => r.role === "chief")?.faceStyle}
+              faceStyle={chiefAvatar.faceStyle}
+              shape={chiefAvatar.silhouetteShape}
+              color={chiefAvatar.color}
+              sunglasses={chiefAvatar.sunglasses}
               phaseSeed="chief"
               state={probing ? "thinking" : "idle"}
               size={24}
