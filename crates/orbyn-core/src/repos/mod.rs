@@ -540,12 +540,12 @@ impl Core {
         if let Some(stop) = self.repos.clones().get(repo_id).cloned() {
             stop.cancel();
         }
-        self.audit_repo(
-            "repo.remove",
-            &record.path,
-            json!({ "project": project_id }),
-        )?;
-        self.store.repo_delete(repo_id)
+        let detail = json!({ "project": project_id });
+        self.audit_repo("repo.remove", &record.path, detail)?;
+        self.store.repo_delete(repo_id)?;
+        let matches = crate::project::explorer::CodeCheckout::repo_matcher(project_id, repo_id);
+        self.code_terminals.close_matching(matches);
+        Ok(())
     }
 
     /// Publishing a linked checkout never defaults to the project's repository

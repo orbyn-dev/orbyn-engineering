@@ -324,8 +324,68 @@ fn scrollback_is_cut_at_lines_and_at_bytes() {
     assert_eq!(back.lines, 2);
     let mut back = Scrollback::default();
     back.push(b"aaaa\nbbbb\n", 6, 100);
-    assert_eq!(back.bytes.iter().copied().collect::<Vec<u8>>(), b"\nbbbb\n");
-    assert_eq!(back.lines, 2);
+    assert_eq!(back.bytes.iter().copied().collect::<Vec<u8>>(), b"bbbb\n");
+    assert_eq!(back.lines, 1);
+}
+
+#[test]
+fn scrollback_byte_trim_preserves_utf8_and_complete_lines() {
+    let trim = |input: &[u8], max_bytes: usize| {
+        let mut back = Scrollback::default();
+        back.push(input, max_bytes, 100);
+        (back.bytes.iter().copied().collect::<Vec<u8>>(), back.lines)
+    };
+    let (kept, lines) = trim("🦀🦀🦀".as_bytes(), 10);
+    assert_eq!((std::str::from_utf8(&kept).unwrap(), lines), ("🦀🦀", 0));
+
+    let (kept, lines) = trim("🦀🦀\n".as_bytes(), 7);
+    assert_eq!((std::str::from_utf8(&kept).unwrap(), lines), ("🦀\n", 1));
+
+    assert_eq!(
+        trim(b"\x1b[31mred\x1b[0m\nplain\n", 12),
+        (b"plain\n".to_vec(), 1)
+    );
+    assert_eq!(
+        trim(b"\x1b[31mhello\nworld\n", 15),
+        (b"world\n".to_vec(), 1)
+    );
+    assert_eq!(trim(b"line\n", 0), (Vec::new(), 0));
+}
+
+#[test]
+fn terminal_titles_are_trimmed_capped_and_reject_empty_or_control_chars() {
+    assert_eq!(validate_title("  Build  ").unwrap(), "Build");
+    assert_eq!(validate_title(&"a".repeat(120)).unwrap(), "a".repeat(80));
+    assert_eq!(validate_title(&"🦀".repeat(90)).unwrap(), "🦀".repeat(80));
+    assert_eq!(
+        validate_title(&format!("{}   extra", "b".repeat(79))).unwrap(),
+        "b".repeat(79)
+    );
+    for bad in [
+        "",
+        "   ",
+        "bad\x00title",
+        "bad\x1ftitle",
+        "\x1b[31mred",
+        "bad\x7ftitle",
+        "line1\nline2",
+        "tab\there",
+        "cr\rhere",
+    ] {
+        assert!(
+            matches!(validate_title(bad), Err(CoreError::Invalid(_))),
+            "{bad:?}"
+        );
+    }
+    let manager = TerminalManager::default();
+    assert!(matches!(
+        manager.rename("th", "x", "   "),
+        Err(CoreError::Invalid(_))
+    ));
+    assert!(matches!(
+        manager.rename("th", "x", "ok\x07"),
+        Err(CoreError::Invalid(_))
+    ));
 }
 
 #[test]
@@ -398,4 +458,101 @@ async fn terminal_info_records_starting_cwd_for_each_terminal() {
     assert_eq!(cwd_of(std::path::Path::new("")), None);
 
     manager.close_all();
+}
+
+#[cfg(unix)]
+fn fake_session(alive: bool) -> Arc<PtySession> {
+    let (output, _) = tokio::sync::broadcast::channel(1);
+    let (exit, _) = tokio::sync::watch::channel(if alive { None } else { Some(0) });
+    let (output_state, _) = tokio::sync::watch::channel(if alive {
+        PtyOutputState::Reading
+    } else {
+        PtyOutputState::Ended
+    });
+    let (writes, _) = tokio::sync::watch::channel(0);
+    Arc::new(PtySession {
+        browser: None,
+        writer: Mutex::new(Box::new(std::io::sink())),
+        master: Mutex::new(None),
+        output,
+        scrollback: Mutex::new(Scrollback::default()),
+        exit,
+        output_state,
+        blocks: None,
+        engine: false,
+        writes,
+        resized: Mutex::new(None),
+        tree: crate::process::ProcessTree::from_group(0),
+    })
+}
+
+#[cfg(unix)]
+fn seed(
+    manager: &TerminalManager,
+    owner: &str,
+    prefix: &str,
+    count: usize,
+    alive: bool,
+    base: u64,
+) {
+    let mut sessions = lock(&manager.sessions);
+    for i in 0..count as u64 {
+        let id = format!("{prefix}-{i}");
+        insert(
+            &mut sessions,
+            owner,
+            &id,
+            TerminalLabel::default(),
+            None,
+            fake_session(alive),
+            base + i,
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn exited_terminals_are_excluded_from_active_cap_and_pruned_oldest_first() {
+    let dir = orbyn_util::testing::TempDir::new();
+    let spec = || PtySpec {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), "sleep 30".into()],
+        cwd: dir.path().to_owned(),
+        cols: 80,
+        rows: 24,
+        engine: false,
+    };
+    let manager = TerminalManager::default();
+    seed(&manager, "ws", "dead", 40, false, 0);
+    let label = |title: &str| TerminalLabel {
+        title: Some(title.into()),
+        ..TerminalLabel::default()
+    };
+    let opened = manager
+        .open_named("ws", "live-real", label("  Shell  "), spec())
+        .unwrap();
+    assert_eq!(opened.title, "Shell");
+    assert!(matches!(
+        manager.open_named("ws", "bad", label("bad\x1btitle"), spec()),
+        Err(CoreError::Invalid(_))
+    ));
+    seed(&manager, "ws", "live", MAX_TERMINALS - 1, true, 100);
+    let overflow = manager.open_named("ws", "over", TerminalLabel::default(), spec());
+    assert!(matches!(
+        overflow,
+        Err(CoreError::Invalid(ref msg)) if msg == "This workspace already has 32 active terminals."
+    ));
+    manager.close_all();
+
+    let retained = TerminalManager::default();
+    seed(&retained, "ws", "dead", MAX_RETAINED_TERMINALS, false, 0);
+    retained
+        .open_named("ws", "fresh", TerminalLabel::default(), spec())
+        .unwrap();
+    let listed = retained.list("ws");
+    assert_eq!(listed.len(), MAX_RETAINED_TERMINALS);
+    assert!(!listed.iter().any(|info| info.id == "dead-0"));
+    assert!(listed.iter().any(|info| info.id == "dead-63"));
+    assert!(listed.iter().any(|info| info.id == "fresh"));
+    retained.close_all();
 }
