@@ -52,6 +52,13 @@ const chunkGroups = [
   // home screen, which is an onboarding screen, does not fetch Settings with it.
   { name: "app-onboarding", test: /[\\/]src[\\/]features[\\/]onboarding[\\/]/ },
   { name: "app-settings", test: /[\\/]src[\\/]features[\\/]settings[\\/]/ },
+  // Core CodeMirror runtime (excluding lazy @codemirror/lang-* grammars and legacy-modes):
+  // keeps codemirror's top-level basicSetup acyclic from app-features / IdeWorkspace / CodeEditor
+  // when booting directly into Code mode on page reload.
+  {
+    name: "vendor-codemirror",
+    test: /node_modules[\\/](?:codemirror[\\/]|@codemirror[\\/](?:autocomplete|commands|language|lint|search|state|view)[\\/]|@lezer[\\/](?:common|highlight|lr)[\\/])/,
+  },
   // A feature not named above waits for every group it might import; a feature that others import
   // instead belongs in the group before its dependents.
   { name: "app-features", test: /[\\/]src[\\/]features[\\/]/ },
