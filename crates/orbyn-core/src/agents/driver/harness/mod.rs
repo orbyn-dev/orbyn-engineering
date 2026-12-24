@@ -17,8 +17,9 @@ pub mod transport;
 pub mod verify_cmd;
 
 pub use connections::{
-    EffectiveModelSelection, EffectiveScope, HarnessConnectionError, HarnessConnectionsManager,
-    ManagedProviderProfile, ProfileConnectionTestResult, ScopeModelSelection, UpsertProfileSpec,
+    DiscoverModelsSpec, EffectiveModelSelection, EffectiveScope, HarnessConnectionError,
+    HarnessConnectionsManager, ManagedProviderProfile, ProfileConnectionTestResult,
+    ScopeModelSelection, UpsertProfileSpec,
 };
 pub use context_usage::{build_harness_context_from_store, to_thread_usage};
 pub use credentials::{
