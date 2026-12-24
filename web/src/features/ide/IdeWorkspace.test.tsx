@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dataChanged } from "../../api/shell";
 import { followVcsBranch } from "../../api/vcsBranch";
 import type { FileContent, Project, Thread } from "../../api/types";
 import type { ExplorerWorktree } from "../../generated/ExplorerWorktree";
+import { startDataRefresh } from "../../lib/dataRefresh";
 import { useWorkspace } from "../../product/state/workspace";
 import { IdeWorkspace, locate } from "./IdeWorkspace";
 import { useIdeMode } from "./ideModeStore";
@@ -487,5 +489,88 @@ it("guards Cmd/Ctrl+O against macOS Ctrl+O, hidden workspace under Settings, and
     expect(await screen.findByRole("dialog")).toBeVisible();
   } finally {
     if (originalPlatform) Object.defineProperty(Navigator.prototype, "platform", originalPlatform);
+  }
+});
+
+it("uses cached codeRoots on mount and passive SSE refreshes, sending refresh=true only on explicit refresh without spamming files/content", async () => {
+  const stopRefresh = startDataRefresh();
+  try {
+    await open();
+    // Initial mount uses soft/cached read (3 args, no refresh=true).
+    expect(api.codeRoots).toHaveBeenCalledTimes(1);
+    expect(api.codeRoots).toHaveBeenLastCalledWith(project.id, undefined, expect.any(AbortSignal));
+
+    const readsAfterOpen = api.read.mock.calls.length;
+    const diffsAfterOpen = api.diff.mock.calls.length;
+
+    // Passive explorer SSE event triggers soft refresh (no refresh=true) and does NOT spam files/content or git gutter diffs.
+    act(() => { dataChanged(`explorer:${project.id}`); });
+    await waitFor(() => expect(api.codeRoots).toHaveBeenCalledTimes(2));
+    expect(api.codeRoots).toHaveBeenLastCalledWith(project.id, undefined, expect.any(AbortSignal));
+    await act(async () => {});
+    expect(api.read).toHaveBeenCalledTimes(readsAfterOpen);
+    expect(api.diff).toHaveBeenCalledTimes(diffsAfterOpen);
+
+    // Explicit Refresh checkout passes refresh=true and rechecks open files.
+    fireEvent.click(screen.getByRole("button", { name: "Refresh checkout" }));
+    await waitFor(() => expect(api.codeRoots).toHaveBeenCalledTimes(3));
+    expect(api.codeRoots).toHaveBeenLastCalledWith(project.id, undefined, expect.any(AbortSignal), true);
+    await waitFor(() => expect(api.read).toHaveBeenCalledTimes(readsAfterOpen + 1));
+
+    // A follow-up passive SSE broadcast after explicit refresh returns to soft read (no infinite loop, no extra files/content).
+    act(() => { dataChanged(`explorer:${project.id}`); });
+    await waitFor(() => expect(api.codeRoots).toHaveBeenCalledTimes(4));
+    expect(api.codeRoots).toHaveBeenLastCalledWith(project.id, undefined, expect.any(AbortSignal));
+    await act(async () => {});
+    expect(api.read).toHaveBeenCalledTimes(readsAfterOpen + 1);
+  } finally {
+    stopRefresh();
+  }
+});
+
+it("does not abort an in-flight hard refresh on passive SSE and coalesces into one trailing cached read", async () => {
+  const stopRefresh = startDataRefresh();
+  try {
+    await open();
+    expect(api.codeRoots).toHaveBeenCalledTimes(1);
+
+    let hardSignal: AbortSignal | undefined;
+    let resolveHard!: (value: { project_id: string; git: boolean; worktrees: ExplorerWorktree[] }) => void;
+    api.codeRoots.mockImplementationOnce((_pid: string, _repo: string | undefined, signal?: AbortSignal) => {
+      hardSignal = signal;
+      return new Promise((resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(Object.assign(new Error("Aborted"), { name: "AbortError" })), { once: true });
+        resolveHard = resolve;
+      });
+    });
+
+    // Explicit Refresh starts a hard codeRoots(..., true) request.
+    fireEvent.click(screen.getByRole("button", { name: "Refresh checkout" }));
+    expect(api.codeRoots).toHaveBeenCalledTimes(2);
+    expect(api.codeRoots).toHaveBeenLastCalledWith(project.id, undefined, expect.any(AbortSignal), true);
+
+    // Passive explorer SSE bursts arrive while the hard refresh is still in flight.
+    vi.useFakeTimers();
+    try {
+      act(() => { dataChanged(`explorer:${project.id}`); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(240); });
+      act(() => { dataChanged(`explorer:${project.id}`); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(240); });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // The hard refresh must NOT be aborted or re-sent with refresh=true!
+    expect(hardSignal?.aborted).toBe(false);
+    expect(api.codeRoots).toHaveBeenCalledTimes(2);
+
+    // Resolving the hard refresh runs exactly ONE trailing cached (3-arg, refresh=false) read.
+    await act(async () => {
+      resolveHard({ project_id: project.id, git: true, worktrees: [main] });
+    });
+    await waitFor(() => expect(api.codeRoots).toHaveBeenCalledTimes(3));
+    expect(api.codeRoots).toHaveBeenLastCalledWith(project.id, undefined, expect.any(AbortSignal));
+  } finally {
+    stopRefresh();
   }
 });

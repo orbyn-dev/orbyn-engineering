@@ -83,6 +83,7 @@ export function CodeEditor({
   const imeActive = useRef(false);
   const pendingExternalText = useRef<string | null>(null);
   const jumpFlashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const jumpFocusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const path = doc.file.path;
   const focus = useRef(onFocus);
   const unmount = useRef(onUnmount);
@@ -313,6 +314,8 @@ export function CodeEditor({
       cancelFlushTimer();
       clearTimeout(jumpFlashTimer.current);
       jumpFlashTimer.current = undefined;
+      clearTimeout(jumpFocusTimer.current);
+      jumpFocusTimer.current = undefined;
       imeActive.current = false;
       pendingExternalText.current = null;
       contentDom.removeEventListener("compositionstart", onCompositionStart);
@@ -396,39 +399,45 @@ export function CodeEditor({
     const view = editor.current;
     if (!view || !doc.jump) return;
     const jump = doc.jump;
-    const line = view.state.doc.line(Math.max(1, Math.min(jump.line, view.state.doc.lines)));
-    const anchor = Math.min(line.to, line.from + Math.max(0, jump.column - 1));
-    view.dispatch({
-      selection: { anchor },
-      scrollIntoView: true,
-      ...(jump.restored ? {} : { effects: setJumpFlashLine.of(line.number) }),
-    });
-    if (!jump.restored) {
-      clearTimeout(jumpFlashTimer.current);
-      jumpFlashTimer.current = setTimeout(() => {
-        if (editor.current === view) view.dispatch({ effects: setJumpFlashLine.of(null) });
-      }, 1200);
-    }
-    const tryFocus = () => {
-      if (editor.current !== view) return;
-      const claim = jump.claimFocus;
-      const allowed = claim ? claim() : document.activeElement === document.body;
-      if (allowed && !jump.restored && session.store.getState().active === path && !view.dom.closest("[inert], [hidden]") &&
-          !document.querySelector("dialog[open], [role=dialog]")) {
-        view.focus();
-        if (claim && view.hasFocus) {
-          const input = view.contentDOM;
-          input.setAttribute("data-focus-kept", "true");
-          input.addEventListener("blur", () => input.removeAttribute("data-focus-kept"), { once: true });
-        }
+    let disposed = false;
+    queueMicrotask(() => {
+      if (disposed || editor.current !== view) return;
+      const line = view.state.doc.line(Math.max(1, Math.min(jump.line, view.state.doc.lines)));
+      const anchor = Math.min(line.to, line.from + Math.max(0, jump.column - 1));
+      view.dispatch({
+        selection: { anchor },
+        scrollIntoView: true,
+        ...(jump.restored ? {} : { effects: setJumpFlashLine.of(line.number) }),
+      });
+      if (!jump.restored) {
+        clearTimeout(jumpFlashTimer.current);
+        jumpFlashTimer.current = setTimeout(() => {
+          if (editor.current === view) view.dispatch({ effects: setJumpFlashLine.of(null) });
+        }, 1200);
       }
-    };
-    if (jump.claimFocus && document.querySelector("dialog[open], [role=dialog]")) {
-      setTimeout(tryFocus, 0);
-    } else {
-      tryFocus();
-    }
-    session.update(path, { jump: undefined });
+      const tryFocus = () => {
+        if (editor.current !== view) return;
+        const claim = jump.claimFocus;
+        const allowed = claim ? claim() : document.activeElement === document.body;
+        if (allowed && !jump.restored && session.store.getState().active === path && !view.dom.closest("[inert], [hidden]") &&
+            !document.querySelector("dialog[open], [role=dialog]")) {
+          view.focus();
+          if (claim && view.hasFocus) {
+            const input = view.contentDOM;
+            input.setAttribute("data-focus-kept", "true");
+            input.addEventListener("blur", () => input.removeAttribute("data-focus-kept"), { once: true });
+          }
+        }
+      };
+      clearTimeout(jumpFocusTimer.current);
+      if (jump.claimFocus && document.querySelector("dialog[open], [role=dialog]")) {
+        jumpFocusTimer.current = setTimeout(tryFocus, 0);
+      } else {
+        tryFocus();
+      }
+      session.update(path, { jump: undefined });
+    });
+    return () => { disposed = true; };
   }, [doc.jump, path, session]);
 
   const handleContextMenu = (event: MouseEvent<HTMLDivElement>) => {

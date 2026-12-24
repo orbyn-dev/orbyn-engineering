@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
@@ -17,6 +18,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../api", () => ({ checkoutApi: () => api }));
 
+const rects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
 let seq = 0;
 
 function makeFile(path: string, content: string, revision = "r1"): FileContent {
@@ -40,6 +42,7 @@ async function openDoc(path: string, content: string): Promise<CodeSession> {
 }
 
 beforeEach(() => {
+  if (!rects) Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: () => [] });
   vi.resetAllMocks();
   document.documentElement.dataset.theme = "light";
   delete document.documentElement.dataset.preset;
@@ -47,6 +50,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  if (!rects) Reflect.deleteProperty(Range.prototype, "getClientRects");
   delete document.documentElement.dataset.theme;
   delete document.documentElement.dataset.preset;
 });
@@ -225,5 +229,35 @@ describe("CodeEditor", () => {
       view.dispatch({ changes: { from: 3, to: 3, insert: "\nnext" } });
     });
     expect(session.find("eol.txt")?.text).toBe("one\nnext\ntwo\n");
+  });
+
+  it("preserves doc.jump cursor position and one-shot focus claim under React StrictMode double-mount", async () => {
+    const content = "line one\nline two\nconst target = 42;\n";
+    api.read.mockResolvedValueOnce(makeFile("jump.ts", content));
+    const session = sessionFor({ projectId: `proj-strict-${++seq}`, worktreeId: "wt-main", revision: "rev1" });
+    let claimed = false;
+    const claimFocus = vi.fn(() => {
+      if (claimed) return false;
+      claimed = true;
+      return true;
+    });
+    const targetJump = { line: 3, column: 7, claimFocus };
+    await session.open("jump.ts", false, targetJump);
+    const doc = session.find("jump.ts")!;
+
+    const { container } = render(
+      <StrictMode>
+        <CodeEditor session={session} doc={doc} locked={false} onFocus={() => undefined} />
+      </StrictMode>,
+    );
+
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor")!)!;
+    await waitFor(() => expect(view.contentDOM).toHaveFocus());
+    expect(claimFocus).toHaveBeenCalledTimes(1);
+    expect(view.contentDOM).toHaveAttribute("data-focus-kept", "true");
+    const pos = view.state.selection.main.head;
+    const line = view.state.doc.lineAt(pos);
+    expect({ line: line.number, column: pos - line.from + 1 }).toEqual({ line: 3, column: 7 });
+    expect(session.find("jump.ts")?.jump).toBeUndefined();
   });
 });

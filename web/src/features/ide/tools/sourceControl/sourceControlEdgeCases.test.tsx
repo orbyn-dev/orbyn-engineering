@@ -312,4 +312,127 @@ describe("SourceControl Round-2 hardening regressions", () => {
       stopRefresh();
     }
   });
+
+  it("does not abort or starve an in-flight diff load during rapid explorer refreshes, coalescing into one trailing reload", async () => {
+    const projectId = `no-starve-${++seq}`;
+    const session = sessionFor({ projectId, worktreeId: "wt-main", revision: "rev" });
+    const initialResolvers: Array<(rows: FileDiff[]) => void> = [];
+    const initialSignals: AbortSignal[] = [];
+    let callIdx = 0;
+
+    apiMocks.diff.mockImplementation((scope: string, signal?: AbortSignal) => {
+      callIdx += 1;
+      if (callIdx <= 2) {
+        if (signal) initialSignals.push(signal);
+        return new Promise<FileDiff[]>((resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(Object.assign(new Error("Aborted"), { name: "AbortError" })), { once: true });
+          initialResolvers.push(resolve);
+        });
+      }
+      return Promise.resolve(scope === "worktree" ? [makeDiff("src/updated.ts")] : []);
+    });
+
+    session.store.setState({ tool: "Source Control" });
+    const stopRefresh = startDataRefresh();
+    try {
+      const view = render(<Workbench session={session} row={baseRow} git refreshed={0} refreshCheckout={vi.fn()} />);
+      expect(screen.getByText("Reading changes…")).toBeVisible();
+      expect(apiMocks.diff).toHaveBeenCalledTimes(2);
+
+      // Fire multiple passive explorer bursts + window focus (AWAKE) while initial diff is still in flight.
+      vi.useFakeTimers();
+      try {
+        act(() => { dataChanged(`explorer:${projectId}`); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(240); });
+        act(() => {
+          dataChanged(`explorer:${projectId}`);
+          window.dispatchEvent(new Event("focus"));
+        });
+        await act(async () => { await vi.advanceTimersByTimeAsync(240); });
+      } finally {
+        vi.useRealTimers();
+      }
+
+      // Initial diff load must NEVER have been aborted or replaced while in flight!
+      expect(initialSignals.every((signal) => !signal.aborted)).toBe(true);
+      expect(apiMocks.diff).toHaveBeenCalledTimes(2);
+
+      // Resolve the initial diff -> UI leaves "Reading changes…", then runs ONE coalesced trailing reload.
+      await act(async () => {
+        initialResolvers[0]?.([]);
+        initialResolvers[1]?.([makeDiff("src/initial.ts")]);
+      });
+      expect(await screen.findByTitle("src/updated.ts")).toBeVisible();
+      expect(screen.queryByText("Reading changes…")).toBeNull();
+      expect(apiMocks.diff).toHaveBeenCalledTimes(4);
+
+      // Unmounting while a load is in flight still aborts cleanly.
+      let unmountSignal: AbortSignal | undefined;
+      apiMocks.diff.mockImplementation((_scope: string, signal?: AbortSignal) => {
+        unmountSignal = signal;
+        return new Promise<FileDiff[]>(() => undefined);
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Refresh changes" }));
+      expect(unmountSignal?.aborted).toBe(false);
+      view.unmount();
+      expect(unmountSignal?.aborted).toBe(true);
+    } finally {
+      stopRefresh();
+    }
+  });
+
+  it("preserves pendingHintRef across a failed diff reload when a coalesced retry is queued", async () => {
+    const projectId = `hint-retry-${++seq}`;
+    const session = sessionFor({ projectId, worktreeId: "wt-main", revision: "rev" });
+    const stagedDiff = makeDiff("src/a.ts");
+    const worktreeDiff = makeDiff("src/a.ts");
+    let staged: FileDiff[] = [];
+    let worktree: FileDiff[] = [worktreeDiff];
+    let rejectStageLoad!: (err: Error) => void;
+    let holdFailOnce = false;
+
+    apiMocks.diff.mockImplementation((scope: string) => {
+      if (holdFailOnce) {
+        if (scope === "staged") {
+          return new Promise<FileDiff[]>((_resolve, reject) => { rejectStageLoad = reject; });
+        }
+        return Promise.resolve(worktree);
+      }
+      return Promise.resolve(scope === "staged" ? staged : worktree);
+    });
+    apiMocks.stage.mockImplementation(async () => {
+      staged = [stagedDiff];
+      worktree = [worktreeDiff];
+      holdFailOnce = true;
+    });
+
+    session.store.setState({ tool: "Source Control" });
+    const stopRefresh = startDataRefresh();
+    try {
+      render(<Workbench session={session} row={baseRow} git refreshed={0} refreshCheckout={vi.fn()} />);
+      fireEvent.click(await screen.findByTitle("src/a.ts"));
+      expect(screen.getByRole("button", { name: "Stage file" })).toBeVisible();
+
+      // Stage from sidebar sets pendingHintRef (preferredScope: "staged") and starts a diff load that will fail.
+      fireEvent.click(screen.getByRole("button", { name: "Stage src/a.ts" }));
+      await waitFor(() => expect(rejectStageLoad).toBeTypeOf("function"));
+
+      // Queue a trailing explorer reload BEFORE the in-flight load rejects.
+      holdFailOnce = false;
+      vi.useFakeTimers();
+      try {
+        act(() => { dataChanged(`explorer:${projectId}`); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(240); });
+      } finally {
+        vi.useRealTimers();
+      }
+
+      // Rejecting the first load suppresses the error and runs the coalesced retry WITH pendingHintRef intact!
+      await act(async () => { rejectStageLoad(new Error("Transient git lock")); });
+      expect(await screen.findByRole("button", { name: "Unstage file" })).toBeVisible();
+      expect(screen.queryByText(/Transient git lock/)).toBeNull();
+    } finally {
+      stopRefresh();
+    }
+  });
 });

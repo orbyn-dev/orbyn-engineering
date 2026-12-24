@@ -6,7 +6,7 @@ import { dataChanged } from "../../../api/shell";
 import type { ExplorerEntry } from "../../../generated/ExplorerEntry";
 import type { ExplorerTree } from "../../../generated/ExplorerTree";
 import { startDataRefresh } from "../../../lib/dataRefresh";
-import { checkoutApi } from "../api";
+import { checkoutApi, codeRoots } from "../api";
 import { pruneProjectSessions, sessionFor } from "../session/codeSession";
 import { ExplorerTool } from "../tools/CodeTools";
 import { SPRING_LOAD_MS } from "../tools/useExplorerDrag";
@@ -79,6 +79,28 @@ describe("checkoutApi tree refresh & open-outside wiring", () => {
       "POST",
       "/api/projects/proj-1/worktrees/wt-1/files/open-outside?checkout_revision=rev-1",
       { path: "src/app.ts", reveal: true },
+    );
+  });
+
+  it("omits ?refresh=1 on codeRoots() by default and appends it only when explicit refresh=true is passed", async () => {
+    const reqSpy = vi.spyOn(client, "request").mockResolvedValue({ project_id: "proj-1", git: true, worktrees: [] } as never);
+    const ctrl = new AbortController();
+
+    await codeRoots("proj-1");
+    expect(reqSpy).toHaveBeenLastCalledWith("GET", "/api/projects/proj-1/worktrees", undefined, undefined);
+
+    await codeRoots("proj-1", "repo-2", ctrl.signal);
+    expect(reqSpy).toHaveBeenLastCalledWith("GET", "/api/projects/proj-1/worktrees?repo_id=repo-2", undefined, ctrl.signal);
+
+    await codeRoots("proj-1", undefined, ctrl.signal, true);
+    expect(reqSpy).toHaveBeenLastCalledWith("GET", "/api/projects/proj-1/worktrees?refresh=1", undefined, ctrl.signal);
+
+    await codeRoots("proj-1", "repo-2", ctrl.signal, true);
+    expect(reqSpy).toHaveBeenLastCalledWith(
+      "GET",
+      "/api/projects/proj-1/worktrees?refresh=1&repo_id=repo-2",
+      undefined,
+      ctrl.signal,
     );
   });
 });

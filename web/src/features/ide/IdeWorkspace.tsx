@@ -13,7 +13,6 @@ import { useVisibleProjects, useWorkspace } from "../../product/state/workspace"
 import { Button, IconButton } from "../../ui/controls";
 import { NativeSelect } from "../../ui/native";
 import { reposApi, useRepos } from "../repos";
-import { codeRoots } from "./api";
 import {
   formatCheckoutPill,
   resolveChatContextForCode,
@@ -25,10 +24,10 @@ import { SessionChromeSync } from "./chrome/SessionChromeSync";
 import {
   errorText,
   pruneProjectSessions,
-  pruneWorktreeSessions,
   rootKey,
   sessionFor,
 } from "./session/codeSession";
+import { useCodeRoots } from "./session/useCodeRoots";
 import { useIdeMode, type OpenCodeLocation } from "./ideModeStore";
 import { RootPicker } from "./RootPicker";
 import { linkJump, useLinkFocus } from "./useLinkFocus";
@@ -283,9 +282,11 @@ function ProjectRoot({ project, choice, remember, switchFolder, request, inherit
   const selected = repos.find(row => row.id === repo);
   const trusted = project.trusted && selected?.trusted !== false;
   const desktopAllowed = canSendPersonKey();
-  const [data, setData] = useState<{ repo?: string; rows: ExplorerWorktrees; refresh: number } | null>(null);
-  const [message, setMessage] = useState("");
-  const [refresh, setRefresh] = useState(0);
+  const { data, setData, message, setMessage, triggerSoftRefresh, triggerHardRefresh } = useCodeRoots(
+    project.id,
+    repo,
+    trusted,
+  );
   const rows = data?.repo === repo ? data?.rows : undefined;
   const linkFocus = useLinkFocus(request);
   const located = rows && request ? locate(rows.worktrees, request) : null;
@@ -309,23 +310,6 @@ function ProjectRoot({ project, choice, remember, switchFolder, request, inherit
   const root = useMemo(() => active && revision
     ? { projectId: project.id, repoId: repo, worktreeId: active.id, revision }
     : null, [active, revision, project.id, repo]);
-  useEffect(() => {
-    setMessage("");
-  }, [project.id, repo]);
-  useEffect(() => {
-    if (!trusted) return;
-    const ctrl = new AbortController();
-    void codeRoots(project.id, repo, ctrl.signal).then(result => {
-      if (ctrl.signal.aborted) return;
-      pruneWorktreeSessions(project.id, repo, result.worktrees);
-      setMessage("");
-      setData({ repo, rows: result, refresh });
-    }).catch(error => {
-      // Keep the mounted Workbench alive on transient refresh failures instead of wiping data.
-      if (!ctrl.signal.aborted) setMessage(errorText(error));
-    });
-    return () => ctrl.abort();
-  }, [project.id, repo, refresh, trusted]);
   // Live two-way lock sync: refresh worktree ownership when agent runs start or finish.
   useEffect(() => {
     if (!trusted) return;
@@ -334,14 +318,14 @@ function ProjectRoot({ project, choice, remember, switchFolder, request, inherit
       const nextSignature = activeRunSignature(state.threads);
       if (nextSignature === lastSignature) return;
       lastSignature = nextSignature;
-      setRefresh(value => value + 1);
+      triggerSoftRefresh();
     });
-  }, [trusted]);
+  }, [trusted, triggerSoftRefresh]);
   useRefreshOn(
     trusted
       ? what => what === `explorer:${project.id}` || what === "explorer" || what === "workspace" || what === AWAKE
       : undefined,
-    () => setRefresh(value => value + 1),
+    triggerSoftRefresh,
   );
   // The branch stream addresses primary-repository worktrees by project and checkout.
   const watched = trusted && !stale && !repo && rows?.git && revision ? active?.id : undefined;
@@ -359,7 +343,7 @@ function ProjectRoot({ project, choice, remember, switchFolder, request, inherit
         return { ...previous, rows: { ...previous.rows, worktrees } };
       });
     });
-  }, [project.id, watched, revision]);
+  }, [project.id, watched, revision, setData]);
   useEffect(() => {
     if (!trusted) return;
     if (fellBack && !root && rows) {
@@ -379,8 +363,8 @@ function ProjectRoot({ project, choice, remember, switchFolder, request, inherit
   }, [root, rows, request, located, linkFocus, stale, inheritedRow, fellBack, choice.revision, choice.worktree, remember, project.id, repo, trusted]);
   const refreshCheckout = useCallback(() => {
     if (root && !stale) sessionFor(root).refresh();
-    setRefresh(value => value + 1);
-  }, [root, stale]);
+    triggerHardRefresh();
+  }, [root, stale, triggerHardRefresh]);
   const choose = useCallback((next: Selection) => {
     useIdeMode.getState().clearInheritedContext();
     useIdeMode.setState({ location: null });
