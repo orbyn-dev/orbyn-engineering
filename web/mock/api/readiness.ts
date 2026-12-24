@@ -11,10 +11,11 @@ export function readinessFor(engine: EngineStatus, now: string) {
   const signedOut = engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out";
   const installed = engine.installed;
   const startFailed = engine.start_issue?.kind === "failed";
+  const harnessOut = engine.id === "orbyn-harness" && engine.auth === "logged_out";
   const stages = [
     stage("runtime_installed", installed ? "ready" : "failed", installed ? undefined : problem ?? `${engine.name} was not found.`),
-    stage("runtime_reachable", !installed ? "not_checked" : problem ? "failed" : "ready", installed && problem ? problem : undefined),
-    stage("authenticated", !installed ? "not_checked" : signedOut ? "failed" : engine.auth === "unknown" ? "unknown" : "ready", signedOut ? "The engine is signed out." : engine.auth === "unknown" ? "Sign-in could not be confirmed." : undefined),
+    stage("runtime_reachable", !installed ? "not_checked" : problem && !harnessOut ? "failed" : "ready", installed && problem && !harnessOut ? problem : undefined),
+    stage("authenticated", !installed ? "not_checked" : signedOut ? "failed" : engine.auth === "unknown" ? "unknown" : "ready", signedOut ? (harnessOut && problem ? problem : "The engine is signed out.") : engine.auth === "unknown" ? "Sign-in could not be confirmed." : undefined),
     stage("model_available", !installed || signedOut ? "not_checked" : "ready"),
     stage("session_startable", !installed || signedOut ? "not_checked" : startFailed ? "failed" : engine.tier === "acp" ? "ready" : "unknown", startFailed ? engine.start_issue?.message : engine.tier === "acp" ? undefined : "No session has been started since the last probe."),
   ];

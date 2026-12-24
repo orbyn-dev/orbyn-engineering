@@ -15,7 +15,11 @@ import {
   type ProfileConnectionTestResult,
   type UpsertProfileSpec,
 } from "../../../api/endpoints/harness";
+import { ORBYN_HARNESS_ENGINE_ID } from "../../../product/engines/harnessModel";
+import { refreshEngineReadiness } from "../../../product/engines/readiness";
 import { useConnection } from "../../../product/state/connection";
+import { useModelStore } from "../../../product/state/modelStore";
+import { useWorkspace } from "../../../product/state/workspace";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { NativeButton } from "../../../ui/native";
 import { SettingsBanner } from "../rows/SettingsBanner";
@@ -130,6 +134,12 @@ export function OrbynHarnessPage() {
     return () => controller.abort();
   }, [loadAll]);
 
+  const syncHarnessStores = useCallback(() => {
+    void useModelStore.getState().reload(ORBYN_HARNESS_ENGINE_ID);
+    void useWorkspace.getState().refreshEngines();
+    void refreshEngineReadiness(ORBYN_HARNESS_ENGINE_ID);
+  }, []);
+
   const refreshEffective = useCallback(async () => {
     try {
       const effRes = await getEffectiveHarnessModel(projectId ? { project_id: projectId } : {});
@@ -144,6 +154,7 @@ export function OrbynHarnessPage() {
     setActionError(null);
     try {
       const saved = await upsertHarnessProfile(spec);
+      syncHarnessStores();
       if (!mountedRef.current) return;
       setProfiles((prev) =>
         prev.some((p) => p.profile_id === saved.profile_id)
@@ -163,6 +174,7 @@ export function OrbynHarnessPage() {
     setActionError(null);
     try {
       const saved = await upsertHarnessProfile(spec);
+      syncHarnessStores();
       if (!mountedRef.current) return;
       setProfiles((prev) => prev.map((p) => (p.profile_id === saved.profile_id ? saved : p)));
       setEditingId(null);
@@ -174,6 +186,7 @@ export function OrbynHarnessPage() {
 
   const handleReplaceSecret = async (profileId: string, apiKey: string) => {
     const updated = await setHarnessProfileSecret(profileId, apiKey);
+    syncHarnessStores();
     if (!mountedRef.current) return;
     setProfiles((prev) => prev.map((p) => (p.profile_id === updated.profile_id ? updated : p)));
     await refreshEffective();
@@ -191,6 +204,7 @@ export function OrbynHarnessPage() {
         toolProbe ? { allow_metered_tool_probe: true } : { allow_metered_text_probe: false },
         controller.signal,
       );
+      if (result.status !== "cancelled") syncHarnessStores();
       if (!mountedRef.current) return;
       setProfiles((prev) => prev.map((p) => (p.profile_id === result.profile.profile_id ? result.profile : p)));
       setProbeFeedback((prev) => ({ ...prev, [profile.profile_id]: summarizeProbe(result, toolProbe) }));
@@ -228,6 +242,7 @@ export function OrbynHarnessPage() {
     clearCardError(profile.profile_id);
     try {
       const updated = await revokeHarnessProfile(profile.profile_id);
+      syncHarnessStores();
       if (!mountedRef.current) return;
       setProfiles((prev) => prev.map((p) => (p.profile_id === updated.profile_id ? updated : p)));
       await refreshEffective();
@@ -249,6 +264,7 @@ export function OrbynHarnessPage() {
     clearCardError(target.profile_id);
     try {
       await deleteHarnessProfile(target.profile_id);
+      syncHarnessStores();
       if (!mountedRef.current) return;
       setProfiles((prev) => prev.filter((p) => p.profile_id !== target.profile_id));
       setProbeFeedback((prev) => {
@@ -277,6 +293,7 @@ export function OrbynHarnessPage() {
         profile_id: profileId,
         model_override: modelId,
       });
+      syncHarnessStores();
       if (mountedRef.current) setEffective(response.effective);
     } catch (failure) {
       if (mountedRef.current) setActionError(formatHarnessError(failure));
@@ -295,6 +312,7 @@ export function OrbynHarnessPage() {
         profile_id: null,
         model_override: null,
       });
+      syncHarnessStores();
       if (mountedRef.current) setEffective(response.effective);
     } catch (failure) {
       if (mountedRef.current) setActionError(formatHarnessError(failure));

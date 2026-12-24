@@ -14,6 +14,8 @@ import { installComposerTransport, jsonResponse } from "../composer/support/comp
 import { HarnessStatusStrip } from "./HarnessStatusStrip";
 import { isLoopbackRoute, isRebindError, ORBYN_HARNESS_ENGINE_ID, resolveHarnessStatus } from "./harnessStatus";
 
+const mockEnginesWithoutHarness = mockEngines.filter((engine) => engine.id !== ORBYN_HARNESS_ENGINE_ID);
+
 const codingHarnessEngine: EngineStatus = {
   ...mockEngines[0]!,
   id: ORBYN_HARNESS_ENGINE_ID,
@@ -285,7 +287,7 @@ describe("ModelPopover & Composer integration for orbyn-harness", () => {
     useModelStore.setState(useModelStore.getInitialState(), true);
     useUi.setState({ drafts: {} });
     useWorkspace.setState({
-      engines: { data: [...mockEngines, harnessEngine], error: null, loading: false },
+      engines: { data: [...mockEnginesWithoutHarness, harnessEngine], error: null, loading: false },
       approvals: { data: [], error: null, loading: false },
     });
   });
@@ -419,7 +421,7 @@ describe("ModelPopover & Composer integration for orbyn-harness", () => {
       jsonResponse({ profiles: [makeProfile()] }),
     );
     useWorkspace.setState({
-      engines: { data: mockEngines, error: null, loading: false },
+      engines: { data: mockEnginesWithoutHarness, error: null, loading: false },
     });
     useUi.setState({ drafts: { "t-harness": "Hello harness" } });
 

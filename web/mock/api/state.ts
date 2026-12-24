@@ -389,6 +389,12 @@ export function createMockContext(options: MockOptions = {}) {
     now: () => ctx.now(),
     onCatalogChanged: (models) => {
       ctx.modelLists["orbyn-harness"] = models;
+      const harness = ctx.engines.find((engine) => engine.id === "orbyn-harness");
+      if (harness) {
+        const ready = models.models.length > 0;
+        harness.auth = ready ? "logged_in" : "logged_out";
+        harness.problem = ready ? null : fixtures.ORBYN_HARNESS_SETUP_PROBLEM;
+      }
     },
   });
 

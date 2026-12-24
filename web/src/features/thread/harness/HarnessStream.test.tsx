@@ -14,6 +14,8 @@ import { Composer } from "../composer/Composer";
 import { installComposerTransport, jsonResponse } from "../composer/support/composerTransport";
 import { ORBYN_HARNESS_ENGINE_ID } from "./harnessStatus";
 
+const mockEnginesWithoutHarness = mockEngines.filter((engine) => engine.id !== ORBYN_HARNESS_ENGINE_ID);
+
 const harnessEngine: EngineStatus = {
   ...mockEngines[0]!,
   id: ORBYN_HARNESS_ENGINE_ID,
@@ -65,7 +67,7 @@ describe("Orbyn Harness stream, tools, reconnect deduplication, failure/retry, s
     useThreadLogs.setState({ logs: {}, streams: {}, prompts: {}, diffVersion: {}, queueVersion: {} });
     useWorkspace.setState({
       threads: { [baseThread.id]: baseThread },
-      engines: { data: [...mockEngines, harnessEngine], error: null, loading: false },
+      engines: { data: [...mockEnginesWithoutHarness, harnessEngine], error: null, loading: false },
       approvals: { data: [], error: null, loading: false },
     });
   });
@@ -138,7 +140,7 @@ describe("Orbyn Harness stream, tools, reconnect deduplication, failure/retry, s
     const transport = installComposerTransport({ threads: { [baseThread.id]: failedThread } });
     useWorkspace.setState({
       threads: { [baseThread.id]: failedThread },
-      engines: { data: [...mockEngines, harnessEngine], error: null, loading: false },
+      engines: { data: [...mockEnginesWithoutHarness, harnessEngine], error: null, loading: false },
     });
 
     act(() => {
@@ -160,7 +162,7 @@ describe("Orbyn Harness stream, tools, reconnect deduplication, failure/retry, s
     // Disable orbyn-harness: error stays readable, Retry is hidden, Provider settings button is offered.
     act(() => {
       useWorkspace.setState({
-        engines: { data: mockEngines, error: null, loading: false },
+        engines: { data: mockEnginesWithoutHarness, error: null, loading: false },
       });
     });
     rerender(<ThreadErrorBanner thread={failedThread} />);
@@ -187,7 +189,7 @@ describe("Orbyn Harness stream, tools, reconnect deduplication, failure/retry, s
   it("keeps existing orbyn-harness transcript readable without converting when disabled", () => {
     act(() => {
       useWorkspace.setState({
-        engines: { data: mockEngines, error: null, loading: false },
+        engines: { data: mockEnginesWithoutHarness, error: null, loading: false },
       });
       useThreadLogs.getState().ingest(baseThread.id, [
         wire(1, { type: "TEXT_MESSAGE_START", messageId: "u1", role: "user" }),
