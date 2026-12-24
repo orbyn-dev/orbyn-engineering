@@ -1,6 +1,7 @@
 //! Opt-in built-in read-only `EngineDriver` backed by `orbyn-harness` and
 //! single-admission native provider routing.
 
+mod catalog;
 mod coding;
 #[cfg(test)]
 mod coding_tests;
@@ -20,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use orbyn_contracts::{AuthState, EngineCapabilities, EngineTier};
+use orbyn_contracts::{EngineCapabilities, EngineTier};
 use orbyn_harness::{
     AdmittedProviderPlan, AuthMode, CapabilitySnapshot, HarnessEvent, HostPort, ModelTransport,
     NoToolsHost, ProviderProfile, ProviderProtocol, ProviderValidationError, ToolDefinition,
@@ -340,6 +341,8 @@ impl EngineDriver for OrbynHarnessDriver {
     }
 
     async fn probe(&self) -> EngineProbe {
+        let (auth, problem) =
+            catalog::probe_auth_state(self.connections.as_deref(), self.local_fallback.is_some());
         EngineProbe {
             path: Some(PathBuf::from("orbyn-harness")),
             version: Some(if self.coding_enabled {
@@ -347,13 +350,14 @@ impl EngineDriver for OrbynHarnessDriver {
             } else {
                 "read-only".into()
             }),
-            auth: Some(AuthState::NotApplicable),
+            auth: Some(auth),
+            problem,
             ..EngineProbe::default()
         }
     }
 
     async fn models(&self) -> Result<Option<ModelCatalog>> {
-        Ok(Some(routing::catalog_from_connections(
+        Ok(Some(catalog::catalog_from_connections(
             self.connections.as_deref(),
             self.local_fallback.as_ref(),
         )))
@@ -575,5 +579,7 @@ impl EngineDriver for OrbynHarnessDriver {
     }
 }
 
+#[cfg(test)]
+mod catalog_probe_tests;
 #[cfg(test)]
 mod tests;

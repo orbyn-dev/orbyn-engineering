@@ -173,20 +173,20 @@ pub fn provider_readiness_with(
         )
     });
 
-    // 2. Runtime reachable: a probe answered.
-    // `EngineManager::with_start_issue` mirrors `start_issue.message` into `status.problem`
-    // when no probe problem existed; that indicates a downstream auth or session issue, not an
-    // unreachable runtime.
-    let start_issue_mirrored_in_problem = status
-        .start_issue
-        .as_ref()
-        .is_some_and(|issue| problem == Some(issue.message.trim()));
+    // 2. Runtime reachable: a probe answered; auth/start-issue notes appear at step 3.
+    let harness_out = family == crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID
+        && status.auth == AuthState::LoggedOut;
+    let mirrored = harness_out
+        || status
+            .start_issue
+            .as_ref()
+            .is_some_and(|issue| problem == Some(issue.message.trim()));
     let installed_ready =
         stage_status(&stages, ReadinessStep::RuntimeInstalled) == ReadinessStageStatus::Ready;
     stages.push(if !installed_ready {
         not_checked(ReadinessStep::RuntimeReachable)
     } else if let Some(problem) = problem
-        && !start_issue_mirrored_in_problem
+        && !mirrored
     {
         stage(
             ReadinessStep::RuntimeReachable,
@@ -218,12 +218,13 @@ pub fn provider_readiness_with(
         } else {
             "Sign-in could not be confirmed for this engine."
         };
+        let out_msg = problem.filter(|_| harness_out);
         match status.auth {
             AuthState::LoggedIn | AuthState::NotApplicable => ready(ReadinessStep::Authenticated),
             AuthState::LoggedOut => stage(
                 ReadinessStep::Authenticated,
                 ReadinessStageStatus::Failed,
-                Some("The engine is signed out."),
+                Some(out_msg.unwrap_or("The engine is signed out.")),
             ),
             AuthState::Unknown => stage(
                 ReadinessStep::Authenticated,
@@ -524,7 +525,7 @@ fn lock_ledger(
 impl Core {
     /// Drops any cached readiness record for `engine` and bumps its account/profile generation so
     /// the next readiness read re-probes and any in-flight answer from before the change is discarded.
-    pub(crate) fn invalidate_readiness(&self, engine: &str) {
+    pub fn invalidate_readiness(&self, engine: &str) {
         lock_ledger(&self.readiness).bump_generation(engine);
     }
 

@@ -293,6 +293,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/harness/discover-models",
+        "probes a direct harness endpoint's free model listing before saving",
+    ),
+    (
+        "POST",
         "/api/harness/profiles",
         "creates or edits a direct harness provider profile and its destination route",
     ),
@@ -300,6 +305,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "DELETE",
         "/api/harness/profiles/{id}",
         "deletes a direct harness provider profile",
+    ),
+    (
+        "PUT",
+        "/api/harness/profiles/{id}/secret",
+        "saves a write-only API key in the OS keychain bound to a direct harness provider profile's route",
     ),
     (
         "POST",

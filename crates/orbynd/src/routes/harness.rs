@@ -1,34 +1,48 @@
-//! Direct harness provider profile CRUD, explicit connection probes,
-//! credential revocation, and effective inherited model resolution.
+//! Direct harness provider profile CRUD, write-only OS keychain secret binding,
+//! free pre-save model discovery, explicit connection probes, credential
+//! revocation, and effective inherited model resolution.
 
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use orbyn_core::agents::driver::harness::{
-    EffectiveScope, HarnessConnectionError, ProbePolicy, UpsertProfileSpec,
+    DiscoverModelsSpec, EffectiveScope, HarnessConnectionError, ORBYN_HARNESS_ENGINE_ID,
+    ProbePolicy, RedactedSecret, UpsertProfileSpec,
 };
 use serde::Deserialize;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
+use super::engine_credentials::{local_only, redact_errors};
 use crate::http::{ApiFailure, ApiJson, ApiResult, AppState};
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route(
-            "/api/harness/profiles",
-            get(list_profiles).post(upsert_profile),
-        )
+pub fn routes(state: AppState) -> Router<AppState> {
+    let writes = Router::new()
+        .route("/api/harness/profiles", post(upsert_profile))
         .route("/api/harness/profiles/{id}", delete(delete_profile))
+        .route(
+            "/api/harness/profiles/{id}/secret",
+            put(save_profile_secret),
+        )
         .route("/api/harness/profiles/{id}/revoke", post(revoke_profile))
         .route("/api/harness/profiles/{id}/test", post(test_profile))
-        .route(
-            "/api/harness/effective-model",
-            get(get_effective_model).put(put_effective_model),
-        )
+        .route("/api/harness/discover-models", post(discover_models))
+        .route("/api/harness/effective-model", put(put_effective_model))
+        .route_layer(from_fn_with_state(state.clone(), local_only));
+    Router::new()
+        .route("/api/harness/profiles", get(list_profiles))
+        .route("/api/harness/effective-model", get(get_effective_model))
+        .merge(writes)
+        .route_layer(from_fn_with_state(state, redact_errors))
+}
+
+#[derive(Debug, Deserialize)]
+struct SaveSecretRequest {
+    api_key: RedactedSecret,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -69,12 +83,27 @@ impl Drop for CancelOnDrop {
     }
 }
 
-async fn list_profiles(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    let profiles = state
+async fn invalidate_harness_state(state: &AppState) {
+    state
         .core
-        .harness_connections
-        .list_profiles()
-        .map_err(map_error)?;
+        .engines
+        .invalidate_engine_catalog(ORBYN_HARNESS_ENGINE_ID)
+        .await;
+    state.core.invalidate_readiness(ORBYN_HARNESS_ENGINE_ID);
+}
+
+async fn run_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, HarnessConnectionError> + Send + 'static,
+) -> ApiResult<T> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(res) => res.map_err(map_error),
+        Err(_) => Err(map_error(HarnessConnectionError::CredentialStoreFailed)),
+    }
+}
+
+async fn list_profiles(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    let core = state.core.clone();
+    let profiles = run_blocking(move || core.harness_connections.list_profiles()).await?;
     Ok(Json(json!({ "profiles": profiles })))
 }
 
@@ -82,24 +111,34 @@ async fn upsert_profile(
     State(state): State<AppState>,
     ApiJson(spec): ApiJson<UpsertProfileSpec>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(
-        state
-            .core
-            .harness_connections
-            .upsert_profile(spec)
-            .map_err(map_error)?,
-    ))
+    let core = state.core.clone();
+    let profile = run_blocking(move || core.harness_connections.upsert_profile(spec)).await?;
+    invalidate_harness_state(&state).await;
+    Ok(Json(profile))
+}
+
+async fn save_profile_secret(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<SaveSecretRequest>,
+) -> ApiResult<impl IntoResponse> {
+    let core = state.core.clone();
+    let profile = run_blocking(move || {
+        core.harness_connections
+            .save_profile_secret(&id, body.api_key)
+    })
+    .await?;
+    invalidate_harness_state(&state).await;
+    Ok(Json(profile))
 }
 
 async fn delete_profile(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
-    state
-        .core
-        .harness_connections
-        .delete_profile(&id)
-        .map_err(map_error)?;
+    let core = state.core.clone();
+    run_blocking(move || core.harness_connections.delete_profile(&id)).await?;
+    invalidate_harness_state(&state).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -107,13 +146,11 @@ async fn revoke_profile(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(
-        state
-            .core
-            .harness_connections
-            .revoke_profile_credential(&id)
-            .map_err(map_error)?,
-    ))
+    let core = state.core.clone();
+    let profile =
+        run_blocking(move || core.harness_connections.revoke_profile_credential(&id)).await?;
+    invalidate_harness_state(&state).await;
+    Ok(Json(profile))
 }
 
 async fn test_profile(
@@ -142,14 +179,29 @@ async fn test_profile(
         allow_metered_tool_probe: req.allow_metered_tool_probe,
         timeout: None,
     };
-    Ok(Json(
-        state
-            .core
-            .harness_connections
-            .test_profile_connection_with_policy(&id, policy, cancel)
-            .await
-            .map_err(map_error)?,
-    ))
+    let result = state
+        .core
+        .harness_connections
+        .test_profile_connection_with_policy(&id, policy, cancel)
+        .await
+        .map_err(map_error)?;
+    invalidate_harness_state(&state).await;
+    Ok(Json(result))
+}
+
+async fn discover_models(
+    State(state): State<AppState>,
+    ApiJson(spec): ApiJson<DiscoverModelsSpec>,
+) -> ApiResult<impl IntoResponse> {
+    let cancel = CancellationToken::new();
+    let _drop_guard = CancelOnDrop(cancel.clone());
+    let result = state
+        .core
+        .harness_connections
+        .discover_models(spec, cancel)
+        .await
+        .map_err(map_error)?;
+    Ok(Json(result))
 }
 
 async fn get_effective_model(
@@ -175,6 +227,7 @@ async fn put_effective_model(
         .harness_connections
         .set_scope_selection(scope.clone(), body.profile_id, body.model_override)
         .map_err(map_error)?;
+    invalidate_harness_state(&state).await;
     Ok(Json(json!({ "scope": scope, "effective": effective })))
 }
 

@@ -163,6 +163,15 @@ impl EngineManager {
         self.changes.send_modify(|count| *count += 1);
     }
 
+    /// Drops one engine's cached model catalog and known-models snapshot along with
+    /// the shared engine status/SWR caches so mutations (such as harness profile
+    /// edits or deletions) are visible immediately.
+    pub async fn invalidate_engine_catalog(&self, engine_id: &str) {
+        self.models.lock().await.remove(engine_id);
+        lock(&self.known_models).remove(engine_id);
+        self.invalidate().await;
+    }
+
     /// Synchronous counterpart for credential mutations: drops cached statuses without awaiting
     /// and bumps the change epoch so subsequent non-refresh reads re-probe.
     pub(crate) fn invalidate_statuses_sync(&self) {

@@ -56,7 +56,7 @@ pub(super) fn redact_message(core: &Core, text: &str) -> String {
 }
 
 /// Every error these routes return goes through the redaction layer before it leaves.
-pub(super) async fn redact_errors(
+pub(crate) async fn redact_errors(
     State(state): State<AppState>,
     request: Request,
     next: Next,
@@ -79,7 +79,7 @@ pub(super) async fn redact_errors(
     (parts.status, parts.headers, Json(value)).into_response()
 }
 
-pub(super) async fn local_only(
+pub(crate) async fn local_only(
     State(state): State<AppState>,
     request: Request,
     next: Next,

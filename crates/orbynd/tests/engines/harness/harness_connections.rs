@@ -277,6 +277,21 @@ async fn validation_duplicate_name_missing_key_and_person_route_access_control()
         ),
         (
             Method::PUT,
+            "/api/harness/profiles/p1/secret",
+            Some(json!({ "api_key": "sk-test-secret" })),
+        ),
+        (
+            Method::POST,
+            "/api/harness/discover-models",
+            Some(json!({
+                "protocol": "open_ai_chat_completions",
+                "endpoint_url": "http://127.0.0.1:11434/v1",
+                "auth_mode": "none_local_trusted",
+                "explicit_local_trust": true
+            })),
+        ),
+        (
+            Method::PUT,
             "/api/harness/effective-model",
             Some(json!({ "profile_id": "p1" })),
         ),
@@ -319,4 +334,233 @@ async fn validation_duplicate_name_missing_key_and_person_route_access_control()
     assert_eq!((st, miss["status"].as_str()), (200, Some("failed")));
     assert_eq!(miss["verification"], "configured");
     assert!(miss["error"].as_str().is_some_and(|e| !e.is_empty()));
+}
+
+#[tokio::test]
+async fn secret_save_discover_models_multi_model_catalog_and_engine_invalidation() {
+    const KEY_1: &str = "sk-e2e-harness-key-primary-9001";
+    const KEY_2: &str = "sk-e2e-harness-key-rotated-9002";
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().unwrap().port();
+    let stop = CancellationToken::new();
+    let stop_c = stop.clone();
+    let task = tokio::spawn(async move {
+        loop {
+            let acc = tokio::select! {
+                biased;
+                _ = stop_c.cancelled() => break,
+                r = listener.accept() => r,
+            };
+            let Ok((mut s, _)) = acc else { break };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 4096];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let mut parts = head.lines().next().unwrap_or("").split_whitespace();
+                let (m, p) = (parts.next().unwrap_or("GET"), parts.next().unwrap_or("/"));
+                let auth_ok = head.lines().any(|l| {
+                    l.eq_ignore_ascii_case(&format!("authorization: Bearer {KEY_1}"))
+                        || l.eq_ignore_ascii_case(&format!("authorization: Bearer {KEY_2}"))
+                });
+                let (st, body) = if !auth_ok {
+                    (
+                        "401 Unauthorized",
+                        json!({ "error": { "message": format!("rejected {KEY_1}") } }).to_string(),
+                    )
+                } else if (m, p) == ("GET", "/v1beta/openai/models") {
+                    (
+                        "200 OK",
+                        json!({ "data": [{ "id": "gemini-2.5-pro" }, { "id": "gemini-2.5-flash" }] })
+                            .to_string(),
+                    )
+                } else if (m, p) == ("POST", "/v1beta/openai/chat/completions") {
+                    (
+                        "200 OK",
+                        json!({
+                            "id": "c1",
+                            "choices": [{
+                                "message": {
+                                    "role": "assistant",
+                                    "content": null,
+                                    "tool_calls": [{
+                                        "id": "call_ping",
+                                        "type": "function",
+                                        "function": { "name": "ping", "arguments": "{}" }
+                                    }]
+                                }
+                            }]
+                        })
+                        .to_string(),
+                    )
+                } else {
+                    ("404 Not Found", "{}".into())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {st}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let dir = TempDir::new();
+    let svc = Service::start(
+        &dir.path().join("data"),
+        Options {
+            args: Vec::new(),
+            env: vec![("ORBYN_E2E_MEMORY_CREDENTIALS".into(), "1".into())],
+        },
+    );
+    let url = format!("http://127.0.0.1:{port}/v1beta/openai");
+
+    // 1. Before any profile exists, orbyn-harness honestly reports logged_out & empty models.
+    let engines_0 = svc.json("/api/engines").await;
+    let h0 = engines_0
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "orbyn-harness")
+        .expect("harness listed");
+    assert_eq!(h0["auth"], "logged_out");
+    let models_0 = svc.json("/api/engines/orbyn-harness/models").await;
+    assert_eq!(models_0["models"], json!([]));
+
+    // 2. Pre-save free model discovery over Gemini-style /v1beta/openai prefix (0 persistence!).
+    let (st, disc) = call(
+        &svc,
+        Method::POST,
+        "/api/harness/discover-models",
+        Some(json!({
+            "protocol": "open_ai_chat_completions",
+            "url_mode": "base_url",
+            "endpoint_url": url,
+            "auth_mode": "bearer_key",
+            "api_key": KEY_1,
+            "explicit_local_trust": true
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{disc}");
+    assert_eq!(disc["error"], Value::Null);
+    assert_eq!(
+        disc["discovered_models"],
+        json!(["gemini-2.5-pro", "gemini-2.5-flash"])
+    );
+    assert!(!disc.to_string().contains(KEY_1));
+    assert_eq!(
+        call(&svc, Method::GET, "/api/harness/profiles", None, None)
+            .await
+            .1["profiles"],
+        json!([])
+    );
+
+    // 3. Atomic create + inline api_key + curated allowed_models invalidates engine cache!
+    let (st, created) = post_profile(
+        &svc,
+        json!({
+            "profile_id": "gemini-gw",
+            "name": "Gemini Gateway",
+            "protocol": "open_ai_chat_completions",
+            "url_mode": "base_url",
+            "endpoint_url": url,
+            "auth_mode": "bearer_key",
+            "api_key": KEY_1,
+            "model_id": "gemini-2.5-pro",
+            "allowed_models": ["gemini-2.5-pro", "gemini-2.5-flash"],
+            "explicit_local_trust": true
+        }),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{created}");
+    assert_eq!(created["has_credential"], true);
+    assert_eq!(created["credential_ref"], "harness:gemini-gw/API_KEY");
+    assert!(!created.to_string().contains(KEY_1));
+
+    // Immediately visible in /api/engines (logged_in) AND /api/engines/orbyn-harness/models!
+    let engines_1 = svc.json("/api/engines").await;
+    let h1 = engines_1
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "orbyn-harness")
+        .unwrap();
+    assert_eq!(h1["auth"], "logged_in");
+    let models_1 = svc.json("/api/engines/orbyn-harness/models").await;
+    let ids: Vec<&str> = models_1["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        vec!["gemini-gw:gemini-2.5-pro", "gemini-gw:gemini-2.5-flash"]
+    );
+
+    // 4. Real tool-call verification probe succeeds with stored keychain secret!
+    let (st, probe) = test_probe(
+        &svc,
+        "gemini-gw",
+        json!({ "allow_metered_tool_probe": true }),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{probe}");
+    assert_eq!(probe["status"], "tools_verified");
+    assert_eq!(probe["profile"]["tools_permitted"], true);
+    assert_eq!(probe["profile"]["has_credential"], true);
+
+    // 5. Rotate key via PUT /api/harness/profiles/{id}/secret; invalid empty key returns 400 with zero echo.
+    let (st, bad) = call(
+        &svc,
+        Method::PUT,
+        "/api/harness/profiles/gemini-gw/secret",
+        Some(json!({ "api_key": "   " })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 400, "{bad}");
+
+    let (st, rotated) = call(
+        &svc,
+        Method::PUT,
+        "/api/harness/profiles/gemini-gw/secret",
+        Some(json!({ "api_key": KEY_2 })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{rotated}");
+    assert_eq!(rotated["has_credential"], true);
+    assert!(!rotated.to_string().contains(KEY_2));
+
+    // 6. Deleting profile cleans up secret & invalidates engine cache back to logged_out + empty models!
+    assert_eq!(
+        call(
+            &svc,
+            Method::DELETE,
+            "/api/harness/profiles/gemini-gw",
+            None,
+            None
+        )
+        .await
+        .0,
+        204
+    );
+    let engines_2 = svc.json("/api/engines").await;
+    let h2 = engines_2
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "orbyn-harness")
+        .unwrap();
+    assert_eq!(h2["auth"], "logged_out");
+    let models_2 = svc.json("/api/engines/orbyn-harness/models").await;
+    assert_eq!(models_2["models"], json!([]));
+
+    stop.cancel();
+    task.abort();
 }
