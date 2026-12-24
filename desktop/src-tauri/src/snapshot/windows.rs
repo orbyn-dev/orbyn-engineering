@@ -27,7 +27,12 @@ use super::windows_png::{app_name_from_path, bgra_to_rgba, encode_png, file_name
 const MAX_SIDE: i32 = 16384;
 const MAX_TITLE_UNITS: usize = 4096;
 
-pub fn capturer(_own_bundle_id: &str, _include_accessibility: bool) -> Box<dyn Capturer> {
+pub fn capturer(
+    _app: tauri::AppHandle,
+    _own_bundle_id: &str,
+    _include_accessibility: bool,
+    _excluded_apps: Vec<String>,
+) -> Box<dyn Capturer> {
     // Accessible text on Windows is Planned: the setting is accepted and ignored.
     Box::new(WindowsCapturer)
 }

@@ -24,7 +24,7 @@ pub enum Failure {
     },
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     NoWindow,
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Cancelled,
     CaptureError {
         detail: Option<String>,

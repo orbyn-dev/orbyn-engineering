@@ -272,8 +272,12 @@ impl SnapShot {
         let (id, cancelled) = flow.begin().map_err(|_| "unavailable")?;
         if let Some(cancelled) = cancelled {
             let started = id.clone();
-            let capturer =
-                platform::capturer(&own_bundle_id, settings.snapshot_include_accessibility);
+            let capturer = platform::capturer(
+                app.clone(),
+                &own_bundle_id,
+                settings.snapshot_include_accessibility,
+                settings.snapshot_excluded_apps.clone(),
+            );
             let _ = std::thread::spawn(move || {
                 flow.run(started, cancelled, capturer, settings, own_bundle_id)
             });
