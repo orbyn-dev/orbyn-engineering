@@ -4,6 +4,7 @@ import { effortFromModelOptionId, isLegacyDefaultBabyBoss } from "./crewProfileC
 import { sanitizeChiefWakeCeiling, sanitizeExecutionPolicy } from "./execution/crewExecutionPolicy";
 import type {
   BotAnimMode,
+  ChiefCommsMode,
   CrewGlobalDefaults,
   CrewRoleConfig,
   CrewThreadMode,
@@ -23,6 +24,7 @@ const VALID_ROLES = new Set<BotRole>([
   "custom",
 ]);
 const VALID_THREAD_MODES = new Set<CrewThreadMode>(["team", "solo"]);
+const VALID_CHIEF_COMMS_MODES = new Set<ChiefCommsMode>(["standard", "tool_only"]);
 const VALID_ANIM_MODES = new Set<BotAnimMode>(["subtle", "expressive", "off"]);
 const VALID_WORK_MODES = new Set<CrewWorkMode>(["isolated", "parallel"]);
 const VALID_CLEANUP_MODES = new Set<WorktreeCleanup>(["on_archive", "on_complete", "manual"]);
@@ -111,6 +113,10 @@ export function sanitizeGlobal(
       typeof raw.defaultThreadMode === "string" && VALID_THREAD_MODES.has(raw.defaultThreadMode as CrewThreadMode)
         ? (raw.defaultThreadMode as CrewThreadMode)
         : fallback.defaultThreadMode,
+    chiefCommsMode:
+      typeof raw.chiefCommsMode === "string" && VALID_CHIEF_COMMS_MODES.has(raw.chiefCommsMode as ChiefCommsMode)
+        ? (raw.chiefCommsMode as ChiefCommsMode)
+        : fallback.chiefCommsMode,
     autoSetupProjects: typeof raw.autoSetupProjects === "boolean" ? raw.autoSetupProjects : fallback.autoSetupProjects,
     botAnimations:
       typeof raw.botAnimations === "string" && VALID_ANIM_MODES.has(raw.botAnimations as BotAnimMode)
@@ -150,6 +156,12 @@ function sanitizeProjectProfile(
       : raw.defaultThreadMode === null
         ? null
         : undefined;
+  const chiefCommsMode =
+    typeof raw.chiefCommsMode === "string" && VALID_CHIEF_COMMS_MODES.has(raw.chiefCommsMode as ChiefCommsMode)
+      ? (raw.chiefCommsMode as ChiefCommsMode)
+      : raw.chiefCommsMode === null
+        ? null
+        : undefined;
   const turnLimit =
     typeof raw.turnLimit === "number" && Number.isFinite(raw.turnLimit) && raw.turnLimit > 0
       ? Math.max(1, Math.round(raw.turnLimit))
@@ -178,6 +190,7 @@ function sanitizeProjectProfile(
     roles: sanitizeRoles(raw.roles, global.roles, defaultModelFor),
     ...(staleReasons ? { staleReasons } : {}),
     ...(defaultThreadMode !== undefined ? { defaultThreadMode } : {}),
+    ...(chiefCommsMode !== undefined ? { chiefCommsMode } : {}),
     ...(turnLimit !== undefined ? { turnLimit } : {}),
     ...(executionPolicy ? { executionPolicy } : {}),
     ...(chiefWakeCeiling !== undefined ? { chiefWakeCeiling } : {}),

@@ -493,6 +493,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           ...buildDefaultProjectProfile(projectId, state.global, nextStatus),
           useGlobalDefaults: true,
           defaultThreadMode: null,
+          chiefCommsMode: null,
           staleReasons: nextStatus === "stale" ? [...(existing?.staleReasons ?? [])] : [],
         };
         set((current) => ({

@@ -1,5 +1,6 @@
 import { useCrewSettingsReads } from "./useCrewSettingsReads";
 import { useEffect, useId, useMemo, useState } from "react";
+import type { ChiefCommsMode } from "../../../generated/ChiefCommsMode";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { NativeButton, NativeSelect, StatusPill, ToggleSwitch, type StatusPillTone } from "../../../ui/native";
@@ -137,6 +138,13 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
   const modeScope = selectedProject
     ? `${selectedProject.name} · ${activeDefaultThreadMode === "team" ? "Team" : "Solo"} · ${modeOverridden ? "Project override" : "Inherited"}`
     : undefined;
+  const activeChiefCommsMode: ChiefCommsMode =
+    hasProjectOverride && scopedProfile?.chiefCommsMode ? scopedProfile.chiefCommsMode : global.chiefCommsMode;
+  const commsOverridden = hasProjectOverride && scopedProfile?.chiefCommsMode != null;
+  const globalCommsLabel = global.chiefCommsMode === "tool_only" ? "Comms only" : "Standard";
+  const commsScope = selectedProject
+    ? `${selectedProject.name} · ${activeChiefCommsMode === "tool_only" ? "Comms only" : "Standard"} · ${commsOverridden ? "Project override" : `Inherited (${globalCommsLabel})`}`
+    : undefined;
   const activeTurnLimit =
     hasProjectOverride && scopedProfile?.turnLimit
       ? scopedProfile.turnLimit
@@ -164,6 +172,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
       roles: activeRoles,
       maxParallelBots,
       defaultThreadMode: hasProjectOverride ? scopedProfile.defaultThreadMode : null,
+      chiefCommsMode: hasProjectOverride ? (scopedProfile.chiefCommsMode ?? null) : null,
       turnLimit: activeTurnLimit,
       worktreeCleanup: activeWorktreeCleanup,
       chiefWakeCeiling: pinnedCeiling,
@@ -365,6 +374,20 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
                 ? patchScopedProject({ defaultThreadMode: next })
                 : setGlobal({ defaultThreadMode: next })
             }
+          />
+        </SettingLine>
+        <SettingLine id="crew-chief-communication" title="Chief communication" scope={commsScope}
+          description="Keep Chief's steps in Activity and show only clear updates in chat. Engines without MCP automatically use Standard.">
+          {commsOverridden ? (
+            <NativeButton variant="ghost" size="sm" onClick={() => patchScopedProject({ chiefCommsMode: null })}>
+              Inherit ({globalCommsLabel})
+            </NativeButton>
+          ) : null}
+          <CrewSegmented<ChiefCommsMode>
+            label="Chief communication"
+            value={activeChiefCommsMode}
+            options={[{ value: "standard", label: "Standard" }, { value: "tool_only", label: "Comms only" }]}
+            onChange={(next) => (isProjectScope ? patchScopedProject({ chiefCommsMode: next }) : setGlobal({ chiefCommsMode: next }))}
           />
         </SettingLine>
       </div>

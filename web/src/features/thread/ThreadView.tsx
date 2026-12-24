@@ -31,6 +31,8 @@ import { WorktreeSetupCard } from "./banners/WorktreeSetupCard";
 import { Composer } from "./composer/Composer";
 import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard";
 import { LiveBotActivityLine } from "./crew/studio/LiveBotActivityLine";
+import { ChiefWorkLogView } from "./crew/chiefComms/ChiefWorkLogView";
+import { hasChiefWorkLogData } from "./crew/chiefComms/chiefWorkLogModel";
 import { isDelegatedBotLive } from "./crew/botMapping";
 import { SessionPanel } from "./crew/session/SessionPanel";
 import { ChiefPlanDock } from "./crew/todos/ChiefPlanDock";
@@ -108,6 +110,7 @@ export function ThreadView({ id }: { id: string }) {
   const hasContent = useThreadLogs(
     (state) => (state.logs[id]?.items.length ?? 0) > 0 || (state.prompts[id]?.length ?? 0) > 0,
   );
+  const hasWorkLogData = useThreadLogs((state) => hasChiefWorkLogData(state.logs[id]));
   const motion = usePanelMotion();
   // The thread's own stream is the app's live signal for the service: it only fails to connect when
   // the service, or the network under it, does not answer.
@@ -347,6 +350,13 @@ export function ThreadView({ id }: { id: string }) {
             useUi.getState().togglePanel("terminal");
           }}
           bots={crewChannel.bots}
+          chiefComms={{
+            mode: crewChannel.chiefCommsMode,
+            effectiveMode: crewChannel.effectiveChiefCommsMode,
+            downgradeReason: crewChannel.chiefCommsDowngradeReason,
+            onSnapshot: crewChannel.applyChannelSnapshot,
+            onRefresh: crewChannel.refresh,
+          }}
         />
         {thread.lifecycle?.relation === "side" ? <SideThreadActions key={id} side={thread} /> : null}
         {finding ? <ThreadFind threadId={id} onClose={() => setFinding(false)} /> : null}
@@ -484,6 +494,17 @@ export function ThreadView({ id }: { id: string }) {
             <SessionPanel key={thread.id} thread={thread} goal={crewChannel.goal ?? null} bots={crewChannel.bots} goalActive={goalActive} />
           )}
           activitySections={{
+            workLog:
+              (crewPreview
+                && thread.lifecycle?.relation !== "crew"
+                && thread.lifecycle?.relation !== "subagent"
+                && thread.lifecycle?.relation !== "side"
+                && thread.imported_at === undefined
+                && !thread.scratch
+                && !thread.project_removed)
+              || hasWorkLogData ? (
+                <ChiefWorkLogView threadId={thread.id} activeRunId={thread.active_run?.id ?? null} />
+              ) : undefined,
             details: <DetailsPanel thread={thread} project={project} />,
             linked: <FamilyPanel thread={thread} />,
           }}

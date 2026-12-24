@@ -162,13 +162,15 @@ function useLiveEdge(latest: number, reviewing: boolean) {
   return { root, edge, freeze: () => setEdge((before) => before ?? latest), resume: () => { setEdge(null); root.current?.scrollIntoView?.({ block: "start" }); } };
 }
 
-export interface ActivitySections { details: ReactNode; linked: ReactNode }
+export interface ActivitySections { workLog?: ReactNode; details: ReactNode; linked: ReactNode }
+
+type ActivitySection = "worklog" | "events" | "details" | "linked";
 
 /** A fresh target also needs to reveal its row when Activity is already mounted. */
 export function ActivityDestination({ threadId, sections }: { threadId: string; sections?: ActivitySections }) {
   const pending = useActivityTarget((state) => state.pending?.threadId === threadId ? state.pending : null);
   const [target, setTarget] = useState(pending);
-  const [section, setSection] = useState<"events" | "details" | "linked">(pending?.section ?? "events");
+  const [section, setSection] = useState<ActivitySection>(pending?.section ?? "events");
   useEffect(() => {
     if (pending && useActivityTarget.getState().pending === pending) {
       setTarget(pending);
@@ -176,17 +178,23 @@ export function ActivityDestination({ threadId, sections }: { threadId: string; 
       useActivityTarget.setState({ pending: null });
     }
   }, [pending]);
+  const hasWorkLog = Boolean(sections?.workLog);
+  const activeSection: ActivitySection = section === "worklog" && !hasWorkLog ? "events" : section;
   return (
     <>
       {sections && (
         <div className="segment activity-sections" role="group" aria-label="Activity section">
-          <button type="button" aria-pressed={section === "events"} onClick={() => setSection("events")}>Events</button>
-          <button type="button" aria-pressed={section === "details"} onClick={() => setSection("details")}>Details</button>
-          <button type="button" aria-pressed={section === "linked"} onClick={() => setSection("linked")}>Linked threads</button>
+          {hasWorkLog ? (
+            <button type="button" data-activity-section="worklog" aria-pressed={activeSection === "worklog"} onClick={() => setSection("worklog")}>Work log</button>
+          ) : null}
+          <button type="button" data-activity-section="events" aria-pressed={activeSection === "events"} onClick={() => setSection("events")}>Events</button>
+          <button type="button" data-activity-section="details" aria-pressed={activeSection === "details"} onClick={() => setSection("details")}>Details</button>
+          <button type="button" data-activity-section="linked" aria-pressed={activeSection === "linked"} onClick={() => setSection("linked")}>Linked threads</button>
         </div>
       )}
-      {sections && section !== "events" ? sections[section]
-        : <ActivityPanel key={target?.request ?? 0} threadId={threadId} initialRunId={target?.runId} initialSeq={target?.seq} />}
+      {sections && activeSection === "worklog" && sections.workLog ? sections.workLog
+        : sections && (activeSection === "details" || activeSection === "linked") ? sections[activeSection]
+        : <ActivityPanel key={target?.request ?? 0} threadId={threadId} initialRunId={target?.section === "events" ? target.runId : undefined} initialSeq={target?.section === "events" ? target.seq : undefined} />}
     </>
   );
 }

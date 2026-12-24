@@ -105,6 +105,13 @@ export function getRememberedThreadMode(threadId: string): CrewThreadMode | null
   return readPersistedThreadModes().get(threadId) ?? null;
 }
 
+export function subscribeThreadMode(listener: () => void): () => void {
+  modeListeners.add(listener);
+  return () => {
+    modeListeners.delete(listener);
+  };
+}
+
 export function rememberInitialThreadMode(
   threadId: string,
   mode: CrewThreadMode,

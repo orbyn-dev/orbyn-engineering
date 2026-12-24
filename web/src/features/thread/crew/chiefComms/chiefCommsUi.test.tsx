@@ -130,12 +130,12 @@ describe("Quiet Chief message treatments, worker refs, and warn notice", () => {
     expect(fbEl.querySelector('[data-fallback-footer="true"]')).toHaveTextContent("Captured from work log");
     await user.click(within(fbEl as HTMLElement).getByRole("button", { name: "Inspect" }));
     expect(useUi.getState()).toMatchObject({ panelOpen: true, panelTab: "activity" });
-    expect(useActivityTarget.getState().pending).toMatchObject({ threadId: "t1", runId: "r-fb" });
+    expect(useActivityTarget.getState().pending).toMatchObject({ threadId: "t1", section: "worklog", runId: "r-fb" });
     fb.unmount();
 
-    // Forked fallback message (runId === null, implicitRunId set) opens Activity cleanly without a bogus runId filter.
+    // Forked fallback message (runId === null, implicitRunId set) opens Activity Work log cleanly without a bogus runId filter.
     useUi.setState({ panelOpen: false, panelTab: null });
-    useActivityTarget.setState({ pending: null });
+    useActivityTarget.setState({ pending: null, workLogTarget: null });
     const forkedFb = render(
       <TimelineThread value="t1">
         <ThreadItemView live={false} item={msg({ key: "msg:orig-r1:fb", runId: null, implicitRunId: "orig-r1", text: "Forked fallback.", chiefMessage: { kind: "fallback", workerRefs: [], callIndex: 0 } })} />
@@ -143,7 +143,8 @@ describe("Quiet Chief message treatments, worker refs, and warn notice", () => {
     );
     await user.click(within(forkedFb.container).getByRole("button", { name: "Inspect" }));
     expect(useUi.getState()).toMatchObject({ panelOpen: true, panelTab: "activity" });
-    expect(useActivityTarget.getState().pending).toBeNull();
+    expect(useActivityTarget.getState().pending).toMatchObject({ threadId: "t1", section: "worklog" });
+    expect(useActivityTarget.getState().pending?.runId).toBeUndefined();
     forkedFb.unmount();
   });
 
@@ -159,7 +160,7 @@ describe("Quiet Chief message treatments, worker refs, and warn notice", () => {
     expect(row).toHaveAttribute("data-notice-kind", "crew.chief_empty_notice");
     await user.click(within(row as HTMLElement).getByRole("button", { name: "Open Activity" }));
     expect(useUi.getState()).toMatchObject({ panelOpen: true, panelTab: "activity" });
-    expect(useActivityTarget.getState().pending).toMatchObject({ threadId: "t1", runId: "r-empty" });
+    expect(useActivityTarget.getState().pending).toMatchObject({ threadId: "t1", section: "worklog", runId: "r-empty" });
   });
 });
 
@@ -224,7 +225,7 @@ describe("Quiet Chief accessibility, G11ReplyFooter guard, and calm live status"
     expect(btn).not.toHaveTextContent(/Running a command|Editing files|Bash|Edit|tools running/);
     await user.click(btn);
     expect(useUi.getState()).toMatchObject({ panelOpen: true, panelTab: "activity" });
-    expect(useActivityTarget.getState().pending).toMatchObject({ threadId: "t1", runId: "r1" });
+    expect(useActivityTarget.getState().pending).toMatchObject({ threadId: "t1", section: "worklog", runId: "r1" });
 
     const logDrafting = applyEvents("t1", logWithBash, [
       makeWire(5, { type: "TOOL_CALL_START", toolCallId: "tc3", toolCallName: "mcp__orbyn_engineering__crew_tell_user" }),

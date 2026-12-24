@@ -11,7 +11,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { emptyLog } from "../../../product/timeline/projection";
 import type { TimelineEntry, ToolItem } from "../../../product/timeline/types";
 import { ActivityDestination, ActivityPanel } from "./ActivityPanel";
-import { openActivityAt, openActivityDetails } from "./activityTarget";
+import { openActivityAt, openActivityDetails, openActivityWorkLog, useActivityTarget } from "./activityTarget";
 
 const at = (seq: number, label: string, ts: string): TimelineEntry => ({ seq, ts, label, detail: null, tone: "neutral" });
 const load = (timeline: TimelineEntry[]) =>
@@ -211,6 +211,56 @@ it("opens Details in Activity and returns to Events for a targeted run", async (
   expect(screen.queryByRole("group", { name: "Thread details" })).toBeNull();
   expect(screen.getByText("Family tree")).toBeVisible();
   act(() => openActivityAt("t", "run-1"));
+  expect(sections.getByRole("button", { name: "Events" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("renders the Work log slot in ActivityDestination and focuses it via openActivityWorkLog", async () => {
+  trustedSkillThread();
+  useActivityTarget.setState({ pending: null, workLogTarget: null });
+  const { rerender } = render(
+    <ActivityDestination
+      threadId="t"
+      sections={{
+        workLog: <div data-testid="chief-worklog-slot">Chief Work Log Content</div>,
+        details: <div role="group" aria-label="Thread details" />,
+        linked: <div>Family tree</div>,
+      }}
+    />,
+  );
+  const sections = within(screen.getByRole("group", { name: "Activity section" }));
+  expect(sections.getAllByRole("button").map((btn) => btn.textContent)).toEqual([
+    "Work log",
+    "Events",
+    "Details",
+    "Linked threads",
+  ]);
+  expect(sections.getByRole("button", { name: "Events" })).toHaveAttribute("aria-pressed", "true");
+
+  act(() => openActivityWorkLog("t", "run-9"));
+  expect(sections.getByRole("button", { name: "Work log" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByTestId("chief-worklog-slot")).toBeVisible();
+  expect(useActivityTarget.getState().workLogTarget).toMatchObject({ threadId: "t", runId: "run-9" });
+
+  act(() => openActivityAt("t", "run-1"));
+  expect(useActivityTarget.getState().workLogTarget).toBeNull();
+  expect(sections.getByRole("button", { name: "Events" })).toHaveAttribute("aria-pressed", "true");
+
+  await userEvent.click(sections.getByRole("button", { name: "Details" }));
+  expect(screen.queryByTestId("chief-worklog-slot")).toBeNull();
+  await userEvent.click(sections.getByRole("button", { name: "Work log" }));
+  expect(screen.getByTestId("chief-worklog-slot")).toBeVisible();
+
+  // When the workLog slot is absent, Work log button is hidden and Activity falls back cleanly to Events.
+  rerender(
+    <ActivityDestination
+      threadId="t"
+      sections={{
+        details: <div role="group" aria-label="Thread details" />,
+        linked: <div>Family tree</div>,
+      }}
+    />,
+  );
+  expect(sections.queryByRole("button", { name: "Work log" })).toBeNull();
   expect(sections.getByRole("button", { name: "Events" })).toHaveAttribute("aria-pressed", "true");
 });
 

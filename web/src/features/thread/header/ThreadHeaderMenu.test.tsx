@@ -8,7 +8,10 @@ import { api } from "../../../api/client";
 import type { Thread } from "../../../api/types";
 import { installMockFetch } from "../../../test-support";
 import { useConnection } from "../../../product/state/connection";
+import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { setThreadChiefCommsMode, useCrewProfiles } from "../../crew";
+import { clearInitialThreadModes, rememberInitialThreadMode } from "../crew/useComposerCrew";
 import * as actions from "../../workspace/sidebar/threadActions";
 import * as clipboard from "../../../product/ui/copyText";
 import { ArchivedBanner } from "../ThreadStates";
@@ -318,4 +321,149 @@ it("eng2-session: the Session menu entry reads only this thread’s plan and sho
 it("gives .popup-menu enough vertical budget so Delete thread is not clipped on tall menus", () => {
   const css = readFileSync(join(process.cwd(), "src/product/ui/styles/popovers-toasts.css"), "utf8");
   expect(css).toMatch(/\.popup-menu\s*\{[^}]*max-height:\s*min\(520px,\s*calc\(100dvh - 16px\)\);/s);
+});
+
+describe("Quiet Chief (comms only) toggle in ThreadHeaderMenu", () => {
+  const readyProject = () => {
+    const { global } = useCrewProfiles.getState();
+    useCrewProfiles.setState({
+      projects: {
+        p: {
+          projectId: "p", status: "ready", useGlobalDefaults: true, workMode: "isolated",
+          maxParallelBots: global.maxParallelBots, checks: [], roles: global.roles, defaultThreadMode: "team",
+        },
+      },
+    });
+  };
+
+  it("toggles Quiet Chief via PUT /api/crew/threads/{id}/comms-mode, handles downgrade toast, and stays clean on failure", async () => {
+    useConnection.setState({ crewPreview: true });
+    clearInitialThreadModes();
+    readyProject();
+    useUi.setState({ toasts: [] });
+    useWorkspace.setState({
+      threads: { t: base },
+      engines: { data: [{ id: "codex", name: "Codex", installed: true, capabilities: { mcp: true } } as never], loading: false, error: null },
+    });
+    let replyMode: "ok" | "downgrade" | "fail" = "ok";
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input) === "/api/crew/threads/t/comms-mode" && init?.method === "PUT") {
+        if (replyMode === "fail") {
+          return new Response(JSON.stringify({ code: "forbidden", message: "Desktop required" }), { status: 403, headers: { "Content-Type": "application/json" } });
+        }
+        const body = JSON.parse(String(init.body)) as { mode: "standard" | "tool_only" | null };
+        const downgraded = replyMode === "downgrade";
+        return new Response(
+          JSON.stringify({
+            thread_id: "t", state: "idle", bots: [],
+            chief_comms_mode: body.mode,
+            effective_chief_comms_mode: downgraded ? "standard" : (body.mode ?? "standard"),
+            chief_comms_downgrade_reason: downgraded ? "mcp_bridge_unavailable" : null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ snooze_presets: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const onRefresh = vi.fn();
+    try {
+      const user = userEvent.setup();
+      // Failed PUT (403) pushes error toast without mutating toggle state.
+      replyMode = "fail";
+      const view = render(<ThreadHeaderMenu thread={base} chiefComms={{ mode: null, effectiveMode: "standard", downgradeReason: null, onRefresh }} />);
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      await user.click(within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" }));
+      await waitFor(() => expect(useUi.getState().toasts.some((t) => /Couldn’t update Quiet Chief mode/.test(t.text))).toBe(true));
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      expect(within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" })).toHaveAttribute("aria-checked", "false");
+
+      // Successful PUT updates local fallback snapshot when onSnapshot is absent.
+      replyMode = "ok";
+      await user.click(within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" }));
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith("/api/crew/threads/t/comms-mode", expect.objectContaining({ method: "PUT", body: JSON.stringify({ mode: "tool_only" }) })));
+      await waitFor(() => expect(onRefresh).toHaveBeenCalledOnce());
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      const checked = within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" });
+      expect(checked).toHaveAttribute("aria-checked", "true");
+      expect(checked).toHaveTextContent("On · applies next turn");
+
+      // Server-side downgrade response pushes explicit toast explaining why it stayed on Standard.
+      useUi.setState({ toasts: [] });
+      replyMode = "downgrade";
+      const onSnapshot = vi.fn();
+      view.rerender(<ThreadHeaderMenu thread={base} chiefComms={{ mode: null, effectiveMode: "standard", downgradeReason: null, onSnapshot, onRefresh }} />);
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      await user.click(within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" }));
+      await waitFor(() => expect(onSnapshot).toHaveBeenCalledOnce());
+      expect(useUi.getState().toasts.some((t) => /MCP bridge is unavailable/.test(t.text))).toBe(true);
+
+      // In-flight PUT from thread A must not mutate state or toast after switching to thread B.
+      let resolveStale!: (res: Response) => void;
+      fetchSpy.mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveStale = resolve; }));
+      useUi.setState({ toasts: [] });
+      const staleSnapshot = vi.fn();
+      view.rerender(<ThreadHeaderMenu thread={base} chiefComms={{ mode: null, effectiveMode: "standard", downgradeReason: null, onSnapshot: staleSnapshot }} />);
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      await user.click(within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" }));
+      view.rerender(<ThreadHeaderMenu thread={{ ...base, id: "t-other" }} chiefComms={{ mode: null, effectiveMode: "standard", downgradeReason: null, onSnapshot: staleSnapshot }} />);
+      await act(async () => {
+        resolveStale(new Response(JSON.stringify({ thread_id: "t", state: "idle", bots: [], chief_comms_mode: "tool_only", effective_chief_comms_mode: "standard", chief_comms_downgrade_reason: "engine_without_mcp" }), { status: 200, headers: { "Content-Type": "application/json" } }));
+        await Promise.resolve();
+      });
+      expect(staleSnapshot).not.toHaveBeenCalled();
+      expect(useUi.getState().toasts).toHaveLength(0);
+      expect(setThreadChiefCommsMode).toBeTypeOf("function");
+    } finally {
+      fetchSpy.mockRestore();
+      clearInitialThreadModes();
+      useCrewProfiles.setState({ projects: {} });
+      useConnection.setState({ crewPreview: false });
+    }
+  });
+
+  it("disables Quiet Chief when engine lacks MCP, and hides on Solo, non-Ready, and worker/side threads", async () => {
+    useConnection.setState({ crewPreview: true });
+    clearInitialThreadModes();
+    readyProject();
+    useWorkspace.setState({
+      threads: { t: { ...base, engine: "harness" } },
+      engines: { data: [{ id: "harness", name: "Orbyn Harness", installed: true, capabilities: { mcp: false } } as never], loading: false, error: null },
+    });
+    try {
+      const user = userEvent.setup();
+      const first = render(<ThreadHeaderMenu thread={{ ...base, engine: "harness" }} />);
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      const item = within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" });
+      expect(item).toBeDisabled();
+      expect(item).toHaveAttribute("aria-checked", "false");
+      expect(item).toHaveTextContent("Uses Standard · engine lacks MCP");
+      expect(item).toHaveAttribute("title", expect.stringMatching(/Requires MCP/));
+      first.unmount();
+
+      // Solo thread hides Quiet Chief toggle even on a Ready project.
+      rememberInitialThreadMode("t", "solo");
+      const solo = render(<ThreadHeaderMenu thread={base} />);
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      expect(within(await screen.findByRole("menu", { name: "Thread menu" })).queryByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" })).toBeNull();
+      solo.unmount();
+      clearInitialThreadModes();
+
+      // Non-Ready project hides Quiet Chief toggle.
+      useCrewProfiles.setState({ projects: {} });
+      const unready = render(<ThreadHeaderMenu thread={base} />);
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      expect(within(await screen.findByRole("menu", { name: "Thread menu" })).queryByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" })).toBeNull();
+      unready.unmount();
+
+      // Worker / side threads hide Quiet Chief toggle even when project is Ready.
+      readyProject();
+      render(<ThreadHeaderMenu thread={child("side-1", false)} />);
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      expect(within(await screen.findByRole("menu", { name: "Thread menu" })).queryByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" })).toBeNull();
+    } finally {
+      clearInitialThreadModes();
+      useCrewProfiles.setState({ projects: {} });
+      useConnection.setState({ crewPreview: false });
+    }
+  });
 });
