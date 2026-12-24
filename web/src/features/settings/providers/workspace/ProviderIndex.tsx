@@ -13,8 +13,8 @@ import { FallbackModel, ProjectModelDefaults } from "../../projects/ProjectModel
 import { useSettingsScope } from "../../rows/SettingsScopeContext";
 import { useProvidersInUse } from "../ProviderTable";
 import {
-  PRIORITY_PROVIDERS, authRequired, authText, baseEngineFor, defaultModelSummary, familyOf,
-  isCustomAdapter, priorityFamilyOf, readinessStatus, setupFailure, useReadiness,
+  ORBYN_HARNESS_ENGINE_ID, PRIORITY_PROVIDERS, authRequired, authText, baseEngineFor, defaultModelSummary, familyOf,
+  isBuiltinHarness, isCustomAdapter, priorityFamilyOf, readinessStatus, setupFailure, useReadiness,
   type ProviderOpenOptions,
 } from "./providerWorkspaceData";
 import { Mark, TonePill } from "./providerReadinessUi";
@@ -195,6 +195,7 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
 } & Openable) {
   const scope = useSettingsScope();
   const query = scope?.active ? scope.query : {};
+  const defaultsBlocked = Boolean(scope?.loading || scope?.error);
   const [rechecking, setRechecking] = useState(false);
   const inUse = useProvidersInUse();
   const busy = checking || rechecking;
@@ -203,7 +204,7 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
   const commands = instances.filter((instance) => instance.driver === "_local_acp"
     && !engines.some((engine) => engine.id === instance.id && engine.instance_of !== "_local_acp"));
   const catalogEntries = catalog?.providers ?? [];
-  const baseEngines = engines.filter((engine) => !engine.instance_of);
+  const baseEngines = engines.filter((engine) => !engine.instance_of && !isBuiltinHarness(engine));
   const priorityRows = PRIORITY_PROVIDERS.map((provider) => ({
     provider,
     engine: baseEngineFor(engines, provider.id),
@@ -212,6 +213,7 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
   const customEngines = baseEngines.filter((engine) => isCustomAdapter(engine));
   const otherEngines = baseEngines.filter((engine) => !priorityFamilyOf(engine) && !isCustomAdapter(engine));
   const claimedCatalog = new Set([
+    ORBYN_HARNESS_ENGINE_ID,
     ...PRIORITY_PROVIDERS.map((provider) => provider.id),
     ...baseEngines.map((engine) => engine.id),
     ...commands.map((command) => command.id),
@@ -322,8 +324,8 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
           <h2 className="pw-card-title">Model defaults</h2>
           <span className="pw-defaults-hint">Applies to new threads</span>
         </div>
-        <ProjectModelDefaults query={query} />
-        <FallbackModel />
+        <ProjectModelDefaults query={query} disabled={defaultsBlocked} />
+        <FallbackModel disabled={defaultsBlocked} />
         <UtilityModelRow />
       </section>
       {inUse.error ? <p className="pw-error" role="alert">{inUse.error}</p> : null}

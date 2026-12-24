@@ -1,9 +1,9 @@
 import { CloudOff, RefreshCw, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { listHarnessProfiles, type ManagedProviderProfile } from "../../../api/endpoints/harness";
 import type { AcpRegistryEntry, EngineStatus, ProviderEntry, ProviderList } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
+import { navigate, routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { isPreviewProvider, ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Empty, Loading } from "../../../product/ui/states";
@@ -13,12 +13,11 @@ import { SettingsBanner } from "../rows/SettingsBanner";
 import "../engineHost/engineHost.css";
 import "./providersUnified.css";
 import { InstallProviderButton, MissingProviderRow, ProviderSetupSubline, RegistryProviderRow } from "./AddEngineRows";
-import { HarnessConnectionsSection } from "./harness/HarnessConnectionsSection";
-import { matchesHarnessProfile } from "./harness/harnessPresets";
 import { hasProviderDetail, SUPPORTED_PROVIDER_FAMILIES } from "./providerDetailFamily";
 import { LABEL_TEXT, type VisibleProviderLabel } from "./providerLabels";
 import { useProviderList } from "./ProviderTable";
 import { BackBar } from "./ProviderViews";
+import { isBuiltinHarness, ORBYN_HARNESS_ENGINE_ID } from "./workspace/providerWorkspaceData";
 
 const EXTRA_LABELS = new Set<VisibleProviderLabel>(["unmanaged", "not_verified", "limited_support"]);
 
@@ -79,8 +78,8 @@ function detectedState(engine: EngineStatus, entry?: ProviderEntry): {
 const SUPPORTED_FAMILY_IDS = new Set(SUPPORTED_PROVIDER_FAMILIES.map((family) => family.id));
 
 /**
- * Settings › Providers › Add provider: unified view of detected engines, supported provider
- * families, custom local ACP command, ACP registry entries, and direct custom endpoints.
+ * Settings › Providers › Add provider: unified view of external detected engines, supported
+ * provider families, custom local ACP command, and ACP registry entries.
  */
 export function AddProviderView({
   onBack,
@@ -116,21 +115,12 @@ export function AddProviderView({
   const remote = useConnection((state) => state.remote);
   const enginesData = useWorkspace((state) => state.engines.data) ?? [];
   const refreshEngines = useWorkspace((state) => state.refreshEngines);
-  const baseEngines = enginesData.filter((engine) => !engine.instance_of);
+  const baseEngines = enginesData.filter((engine) => !engine.instance_of && !isBuiltinHarness(engine));
   const baseEngineIds = new Set(baseEngines.map((engine) => engine.id));
   const { catalog: fetchedCatalog, reload: reloadCatalog } = useProviderList(enginesData);
   const catalog = catalogOverride !== undefined ? catalogOverride : fetchedCatalog;
 
   const registry = useAsync("add-provider-registry", (signal) => listRegistry("", signal), { keep: true });
-  const harnessProfiles = useAsync(
-    "add-provider-harness-profiles",
-    (signal) => listHarnessProfiles(signal).then((response) => response.profiles),
-    { keep: true },
-  );
-  const [harnessList, setHarnessList] = useState<ManagedProviderProfile[] | undefined>(undefined);
-  useEffect(() => {
-    if (harnessProfiles.data) setHarnessList(harnessProfiles.data);
-  }, [harnessProfiles.data]);
 
   const needle = query.trim().toLowerCase();
   const matchesNeedle = (text: string) => needle === "" || text.toLowerCase().includes(needle);
@@ -168,7 +158,8 @@ export function AddProviderView({
 
   const extraCatalogRows = (catalog?.providers ?? []).filter(
     (entry) =>
-      !entry.registered
+      entry.id !== ORBYN_HARNESS_ENGINE_ID
+      && !entry.registered
       && entry.group !== "planned"
       && !entry.labels.includes("planned")
       && !baseEngineIds.has(entry.id)
@@ -190,7 +181,6 @@ export function AddProviderView({
       await reloadCatalog();
       if (!mounted.current) return;
       registry.reload();
-      harnessProfiles.reload();
     } catch (failure) {
       if (mounted.current) setRecheckError(toFailure(failure).message);
     } finally {
@@ -215,7 +205,6 @@ export function AddProviderView({
       await reloadCatalog();
       if (!mounted.current) return;
       registry.reload();
-      harnessProfiles.reload();
     } catch (failure) {
       if (!mounted.current) return;
       const message = toFailure(failure).message;
@@ -238,17 +227,13 @@ export function AddProviderView({
     || showLocalAcp
     || extraCatalogRows.length > 0;
 
-  const sectionKeywordMatch = needle !== "" && matchesNeedle("direct harness connections custom endpoint");
-  const presetKeywordMatch = matchesNeedle("openai anthropic deepseek local loopback ollama openrouter api key");
-  const matchingHarnessProfiles = (harnessList ?? []).filter((profile) => matchesHarnessProfile(profile, needle));
-  const showDirectEndpoints =
+  const showHarnessLink =
     needle === ""
-    || sectionKeywordMatch
-    || matchingHarnessProfiles.length > 0
-    || (presetKeywordMatch && (harnessList?.length ?? 0) === 0);
+    || matchesNeedle("orbyn harness direct api keys local model servers openai anthropic deepseek gemini openrouter ollama custom endpoint");
 
   const hasTableRows = hasProviderRows || registryEntries.length > 0;
-  const hasAny = hasTableRows || showDirectEndpoints;
+  const hasAny = hasTableRows || showHarnessLink;
+  const harnessHref = routeHref({ name: "settings", section: "harness" });
 
   return (
     <>
@@ -267,7 +252,7 @@ export function AddProviderView({
         <Search size={13} aria-hidden />
         <input
           aria-label="Search providers"
-          placeholder="Search providers, ACP agents, or custom endpoints"
+          placeholder="Search providers or ACP agents"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -506,14 +491,23 @@ export function AddProviderView({
 
             </div>
           ) : null}
-          {showDirectEndpoints ? (
-            <HarnessConnectionsSection
-              offline={offline}
-              initialProfiles={harnessList}
-              skipInitialLoad={harnessProfiles.status === "loading"}
-              filterQuery={sectionKeywordMatch ? "" : query}
-              onProfilesChange={setHarnessList}
-            />
+          {showHarnessLink ? (
+            <p className="prov-harness-note">
+              Looking for direct API keys or local model servers?{" "}
+              <a
+                className="prov-harness-link"
+                href={harnessHref}
+                onClick={(event) => {
+                  if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                    event.preventDefault();
+                    navigate({ name: "settings", section: "harness" });
+                  }
+                }}
+              >
+                Configure Orbyn Harness
+              </a>
+              .
+            </p>
           ) : null}
         </>
       )}

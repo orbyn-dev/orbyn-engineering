@@ -23,6 +23,9 @@ export interface ProviderWorkspaceProps {
   store: InstanceStore;
   offline: boolean;
   checking: boolean;
+  /** Optional controlled selected provider ID synced with URL navigation by ProvidersSection. */
+  selectedProviderId?: string | null;
+  onProviderChange?(id: string | null): void;
   onAddProvider(): void;
   onRecheck?(): Promise<void>;
   onReloadCatalog(): Promise<void>;
@@ -95,10 +98,10 @@ function MissingProvider({ id, engines, catalog, headingRef, onBack, onAddProvid
 }
 
 export function ProviderWorkspace({
-  engines, catalog, store, offline, checking, onAddProvider, onRecheck, onReloadCatalog, onEditInstance, onAddAccount, note, footer,
+  engines, catalog, store, offline, checking, selectedProviderId, onProviderChange, onAddProvider, onRecheck, onReloadCatalog, onEditInstance, onAddAccount, note, footer,
 }: ProviderWorkspaceProps) {
   const instances = store.instances as readonly ProviderInstanceRecord[];
-  const [page, setPage] = useState<WsPage>({ kind: "index" });
+  const [page, setPage] = useState<WsPage>(() => (selectedProviderId ? { kind: "provider", id: selectedProviderId } : { kind: "index" }));
   const [epoch, setEpoch] = useState(0);
   const [tab, setTab] = useState<ProviderTab>("Account & Connection");
   const [signInToken, setSignInToken] = useState(0);
@@ -108,6 +111,22 @@ export function ProviderWorkspace({
   const opener = useRef<Opener | null>(null);
   const restoreFocus = useRef(false);
   const skipHeadingFocus = useRef(false);
+  const lastSyncedProvider = useRef<string | null | undefined>(selectedProviderId);
+
+  // Sync external navigation (sidebar reset, URL hash changes, or Add provider -> Open).
+  useEffect(() => {
+    if (selectedProviderId === undefined) return;
+    if (selectedProviderId === lastSyncedProvider.current) return;
+    lastSyncedProvider.current = selectedProviderId;
+    if (selectedProviderId === null) {
+      setPage((current) => (current.kind === "index" ? current : { kind: "index" }));
+      return;
+    }
+    setTab("Account & Connection");
+    setSignInToken(0);
+    setOpenDialog(null);
+    setPage((current) => (current.kind === "provider" && current.id === selectedProviderId ? current : { kind: "provider", id: selectedProviderId }));
+  }, [selectedProviderId]);
 
   useEffect(() => {
     if (page.kind !== "index") {
@@ -140,31 +159,39 @@ export function ProviderWorkspace({
       if (target instanceof Element && target.closest('dialog[open], [role="dialog"], [role="menu"], [role="listbox"], [role="combobox"], [contenteditable="true"], input, textarea, select')) return;
       event.preventDefault();
       restoreFocus.current = true;
+      lastSyncedProvider.current = null;
       setPage({ kind: "index" });
+      onProviderChange?.(null);
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [page]);
+  }, [page, onProviderChange]);
 
   const openProvider = (id: string, options: ProviderOpenOptions & { opener?: Opener | null } = {}) => {
     restoreFocus.current = false;
     skipHeadingFocus.current = Boolean(options.signIn || options.dialog);
+    lastSyncedProvider.current = id;
     setTab(options.tab ?? "Account & Connection");
     setSignInToken(options.signIn ? 1 : 0);
     setOpenDialog(options.dialog ?? null);
     setPage({ kind: "provider", id });
     if (options.opener !== undefined) opener.current = options.opener;
+    onProviderChange?.(id);
   };
 
   const goBack = () => {
     restoreFocus.current = true;
+    lastSyncedProvider.current = null;
     setPage({ kind: "index" });
+    onProviderChange?.(null);
   };
 
   const onGone = () => {
     restoreFocus.current = false;
     opener.current = null;
+    lastSyncedProvider.current = null;
     setPage({ kind: "index" });
+    onProviderChange?.(null);
   };
 
   const recheckAll = async () => {

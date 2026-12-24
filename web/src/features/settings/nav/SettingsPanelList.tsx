@@ -7,7 +7,7 @@ export function SettingsPanelList({ current, visible, labelOf, hrefOf, onOpen }:
   visible(section: SettingsSection): boolean;
   labelOf(section: SettingsSection): string;
   hrefOf(section: SettingsSection): string;
-  onOpen(): void;
+  onOpen(section: SettingsSection): void;
 }) {
   const sections = groups.flatMap((group) => group.sections).filter(visible);
   return (
@@ -19,7 +19,7 @@ export function SettingsPanelList({ current, visible, labelOf, hrefOf, onOpen }:
             key={section}
             href={hrefOf(section)}
             data-settings-tab={section}
-            onClick={onOpen}
+            onClick={() => onOpen(section)}
             aria-current={section === current ? "page" : undefined}
           >
             <Icon size={16} strokeWidth={1.5} aria-hidden />

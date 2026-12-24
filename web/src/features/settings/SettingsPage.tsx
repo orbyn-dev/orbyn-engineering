@@ -356,7 +356,12 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
         >
           <SettingsPanelList current={current} visible={visible} labelOf={(entry) => labels[entry]}
             hrefOf={(entry) => routeHref(sectionRoute(entry))}
-            onOpen={() => { setQuery(""); setTarget(null); if (narrow) closeNav(); }} />
+            onOpen={(entry) => {
+              setQuery("");
+              setTarget(null);
+              if (narrow) closeNav();
+              window.dispatchEvent(new CustomEvent("orbyn:settings-section-reset", { detail: entry }));
+            }} />
         </nav>
       </aside>
       {narrow && navOpen ? <div className="settings-scrim" aria-hidden="true" onClick={() => closeNav(true)} /> : null}
