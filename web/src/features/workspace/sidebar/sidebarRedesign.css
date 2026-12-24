@@ -72,7 +72,10 @@
   overscroll-behavior: contain;
 }
 .sidebar-nav > * { flex-shrink: 0; }
-.sidebar-nav > .nav-row + .sidebar-ws-disclosure { margin-block-start: 6px; }
+.sidebar-nav > .nav-row + .sidebar-ws-disclosure,
+.sidebar-nav > .sidebar-ws-list + .sidebar-tools-hub {
+  margin-block-start: 6px;
+}
 .sidebar-foot button.nav-row {
   appearance: none;
   background: transparent;
@@ -414,7 +417,7 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
 .shell[data-nav-mode="drawer"] .sidebar {
   max-width: 82%;
   border-right: 1px solid var(--color-border);
-  box-shadow: 16px 0 48px #0002;
+  box-shadow: 16px 0 48px var(--color-panelShadow);
 }
 @media (pointer: coarse) {
   .sidebar-slim .nav-row, .sidebar .nav-row, .sidebar .sidebar-ws-disclosure .native-disclosure-trigger {
