@@ -27,7 +27,7 @@ const MOCK_DEFAULT_MODEL: Record<string, string> = {
   deepseek: "deepseek-reasoner",
 };
 
-const KNOWN_PROVIDERS = ["antigravity", "claude", "codex", "cursor", "deepseek", "fx", "gemini", "kiro", "muse", "opencode", "pi"];
+const KNOWN_PROVIDERS = ["antigravity", "claude", "codex", "cursor", "deepseek", "fx", "gemini", "kiro", "muse", "opencode", "orbyn-harness", "pi"];
 const ALL_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 export function isDefaultModel(model: string | undefined): boolean {
@@ -46,6 +46,10 @@ function wireProvider(provider: string): string {
       return "antigravity";
     case "gemini cli":
       return "gemini";
+    case "orbyn harness":
+    case "orbyn-harness":
+    case "harness":
+      return "orbyn-harness";
     default:
       return provider.trim().toLowerCase();
   }

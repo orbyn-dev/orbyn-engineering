@@ -2,15 +2,18 @@ import { toolbarModel } from "../composerConstants";
 import { Check, ChevronDown, Search } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import type { EngineStatus, ModelInfo } from "../../../../api/types";
+import type { EngineStatus } from "../../../../api/types";
 import { useCommand } from "../../../../product/shell/shortcuts";
 import { isOllamaProxyModel, isPreviewProvider, ProviderLogo, resolveProviderBrand } from "../../../../product/ui/ProviderLogo";
 import {
   engineGap, pickerGap, PickerGapRow, useEngineHosts,
   type Gap, type HostRow,
 } from "../../../enginehost";
+import { isOrbynHarnessEngine, parseHarnessModel } from "../../../../product/engines/harnessModel";
 import { NotVerifiedLabel, notVerifiedId, useNotVerified } from "../../../../product/engines/notVerified";
 import { acpStartGap, engineSignedOut } from "./acpPickerStates";
+import { HarnessEmptySetupRow, HarnessModelOptionContent } from "./HarnessPickerRows";
+import { matchSelectedModelId } from "./modelMatching";
 import { ModelReadinessSection } from "./ModelReadiness";
 import { UnmanagedLabel } from "../../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../../product/engines/unmanaged";
@@ -18,7 +21,6 @@ import { closingProps, Presence } from "../../../../ui/Presence";
 import { tabbables } from "../../../../ui/focusReturn";
 import { usePopover } from "../../../../ui/usePopover";
 import {
-  defaultModel,
   modelKey,
   resolveModel,
   shortModelName,
@@ -118,43 +120,7 @@ interface Selection {
 
 const ALL = "all";
 
-function normalizeModelToken(value: string): string {
-  return value.trim().toLowerCase().replace(/^[^/]+\//, "").replace(/^claude[ -]/, "").replace(/[\s_.]+/g, "-");
-}
-
-const VERSION_SUFFIX = /^(?:-\d+)+$/;
-const DATE_SUFFIX = /^-\d{8}$/;
-const ENDS_WITH_VERSION = /(?:^|-)\d+$/;
-
-function isValidVersionAlias(candidate: string, target: string): boolean {
-  if (!candidate || !target.startsWith(`${candidate}-`)) return false;
-  const suffix = target.slice(candidate.length);
-  if (DATE_SUFFIX.test(suffix)) return true;
-  if (ENDS_WITH_VERSION.test(candidate)) return false;
-  return VERSION_SUFFIX.test(suffix);
-}
-
-/** Resolves which listed model id in the selected engine should show the active checkmark. */
-export function matchSelectedModelId(selectedModel: string | null, models: readonly ModelInfo[]): string | null {
-  if (models.length === 0) return null;
-  if (selectedModel === null) return defaultModel(models)?.id ?? null;
-  const exact = models.find((model) => model.id === selectedModel);
-  if (exact) return exact.id;
-  const lower = selectedModel.trim().toLowerCase();
-  const byLabel = models.find((model) => model.id.toLowerCase() === lower || model.label.toLowerCase() === lower);
-  if (byLabel) return byLabel.id;
-  const target = normalizeModelToken(selectedModel);
-  if (!target) return null;
-  const exactNormalized = models.filter((model) => normalizeModelToken(model.id) === target);
-  if (exactNormalized.length === 1) return exactNormalized[0]!.id;
-  const aliasMatches = models
-    .map((model) => ({ model, candidate: normalizeModelToken(model.id) }))
-    .filter(({ candidate }) => isValidVersionAlias(candidate, target))
-    .sort((a, b) => b.candidate.length - a.candidate.length);
-  if (aliasMatches.length === 0) return null;
-  if (aliasMatches.length > 1 && aliasMatches[0]!.candidate.length === aliasMatches[1]!.candidate.length) return null;
-  return aliasMatches[0]!.model.id;
-}
+export { matchSelectedModelId };
 
 interface PickerSection {
   key: string;
@@ -187,18 +153,22 @@ function engineState(engine: EngineStatus, host: HostRow | null): Gap | null {
   return null;
 }
 
-/** One consolidated Claude section, or one section for every other engine. */
+/** One consolidated Claude section, clean Orbyn Harness group, or one section for every other engine. */
 function sectionsOf(engines: readonly EngineStatus[], hosts: HostRow[] | null): PickerSection[] {
   return engines.map((engine): PickerSection => {
     const host = hosts?.find((row) => row.id === engine.id) ?? null;
     if (engine.id === "claude" && !engine.instance_of) {
       return { key: engine.id, engine, name: "Claude", host };
     }
+    if (isOrbynHarnessEngine(engine.id)) {
+      return { key: engine.id, engine, name: "Orbyn Harness", host };
+    }
     return { key: engine.id, engine, name: engine.name, host };
   });
 }
 
 function sectionState(section: PickerSection): SectionState | null {
+  if (isOrbynHarnessEngine(section.engine.id)) return null;
   if (section.engine.id === "claude" || section.engine.instance_of === "claude") {
     const own = engineState(section.engine, section.host);
     if (own) return { kind: "gap", gap: own, host: section.host };
@@ -228,6 +198,8 @@ export function ModelPopover({
   onClose(): void;
 }) {
   const byEngine = useModelStore((state) => state.byEngine);
+  const loadingByEngine = useModelStore((state) => state.loading);
+  const errorByEngine = useModelStore((state) => state.errors);
   const load = useModelStore((state) => state.load);
   const { hosts } = useEngineHosts();
   const notVerified = useNotVerified(engines);
@@ -284,8 +256,8 @@ export function ModelPopover({
   const rows = useMemo<SectionRow[]>(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     if (searching) {
-      return allRows.filter(({ row }) =>
-        words.every((word) => `${row.model.label} ${row.model.id} ${row.engine}`.toLowerCase().includes(word)));
+      return allRows.filter(({ row, section }) =>
+        words.every((word) => `${row.model.label} ${row.model.id} ${row.engine} ${section.name}`.toLowerCase().includes(word)));
     }
     return chip === ALL ? allRows : allRows.filter((entry) => entry.section.key === chip);
   }, [searching, query, allRows, chip]);
@@ -295,13 +267,26 @@ export function ModelPopover({
     () =>
       sections
         .filter((section) => searching || chip === ALL || section.key === chip)
-        .map((section) => ({
-          section,
-          rows: rows.filter((entry) => entry.section.key === section.key),
-          state: searching ? null : sectionState(section),
-        }))
-        .filter((entry) => entry.rows.length > 0 || entry.state !== null),
-    [sections, rows, searching, chip],
+        .map((section) => {
+          const groupRows = rows.filter((entry) => entry.section.key === section.key);
+          const entry = byEngine[section.engine.id];
+          const hasError = Boolean(entry?.error || errorByEngine[section.engine.id]);
+          const harnessEmpty =
+            isOrbynHarnessEngine(section.engine.id)
+            && !searching
+            && groupRows.length === 0
+            && !loadingByEngine[section.engine.id]
+            && !hasError
+            && (entry !== undefined || section.engine.auth === "logged_out");
+          return {
+            section,
+            rows: groupRows,
+            state: searching ? null : sectionState(section),
+            harnessEmpty,
+          };
+        })
+        .filter((entry) => entry.rows.length > 0 || entry.state !== null || entry.harnessEmpty),
+    [sections, rows, searching, chip, byEngine, loadingByEngine, errorByEngine],
   );
   const ordered = visible.flatMap((entry) => (entry.state ? [] : entry.rows));
   const indexOf = new Map(ordered.map((entry, at) => [entry, at]));
@@ -370,8 +355,13 @@ export function ModelPopover({
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
   }, [ordered.length]);
 
-  const failure = !searching && pathSection ? byEngine[pathSection.engine.id]?.error ?? null : null;
-  const loading = engines.some((engine) => byEngine[engine.id] === undefined) && ordered.length === 0;
+  const errorFor = (id: string) => byEngine[id]?.error ?? errorByEngine[id] ?? null;
+  const failure = !searching && pathSection
+    ? errorFor(pathSection.engine.id)
+    : !searching && sections.length === 1
+      ? errorFor(sections[0]!.engine.id)
+      : null;
+  const loading = engines.some((engine) => Boolean(loadingByEngine[engine.id]) || (byEngine[engine.id] === undefined && !errorByEngine[engine.id])) && ordered.length === 0;
   const selectedModelId = useMemo(
     () => matchSelectedModelId(selected.model, byEngine[selected.engine]?.models ?? []),
     [byEngine, selected.engine, selected.model],
@@ -452,14 +442,16 @@ export function ModelPopover({
         </div>
       </div>
       <ModelReadinessSection
-        engines={visible.filter(({ state }) => state == null).map(({ section }) => ({ key: section.key, id: section.engine.id, name: section.name }))}
+        engines={visible
+          .filter(({ state, harnessEmpty }) => state == null && !harnessEmpty)
+          .map(({ section }) => ({ key: section.key, id: section.engine.id, name: section.name }))}
         hasUsableModels={ordered.length > 0}
         sectionRef={readiness}
         beforeRecheck={() => input.current?.focus({ preventScroll: true })}
       />
       <div className="model-list" data-above={more.above || undefined} data-below={more.below || undefined}>
         <div ref={list} id={listId} className="model-rows" role="listbox" aria-label="Models" onScroll={measure}>
-          {visible.map(({ section, rows: groupRows, state }) => (
+          {visible.map(({ section, rows: groupRows, state, harnessEmpty }) => (
             <div key={section.key} role="group" aria-label={section.name} aria-describedby={showNotVerified(section) ? notVerifiedId(section.engine.id) : undefined}>
               <div className="model-heading" aria-hidden>
                 <span className="model-group-title">
@@ -472,10 +464,13 @@ export function ModelPopover({
               </div>
               {state ? (
                 <PickerGapRow gap={state.gap} host={state.host} showChip={state.gap.title !== state.gap.chip.label} />
+              ) : harnessEmpty ? (
+                <HarnessEmptySetupRow onNavigate={() => popover.dismiss("select")} />
               ) : groupRows.map((entry) => {
                 const at = indexOf.get(entry) ?? -1;
                 const on = isSelected(entry);
-                const viaOllama = resolveProviderBrand(section.engine) !== "ollama" && isOllamaProxyModel(entry.row.model);
+                const isHarness = isOrbynHarnessEngine(section.engine.id);
+                const viaOllama = !isHarness && resolveProviderBrand(section.engine) !== "ollama" && isOllamaProxyModel(entry.row.model);
                 const hasReasoningEffort =
                   entry.row.model.options.some((option) => option.id === "config:reasoning_effort")
                   || (byEngine[section.engine.id]?.options?.some((option) => option.id === "config:reasoning_effort") ?? false);
@@ -490,26 +485,30 @@ export function ModelPopover({
                     onPointerMove={() => setActive(at)}
                     onClick={() => pick(entry)}
                   >
-                    <span className="model-row-text">
-                      <span className="model-option-top">
-                        <b>{entry.row.model.label}</b>
-                        {hasReasoningEffort ? <span className="model-option-tag">reasoning_effort</span> : null}
-                        {viaOllama ? (
-                          <span className="model-via-pill">
-                            <ProviderLogo provider="ollama" size={12} decorative />
-                            <span>via Ollama</span>
-                          </span>
-                        ) : null}
+                    {isHarness ? (
+                      <HarnessModelOptionContent model={entry.row.model} hasReasoningEffort={hasReasoningEffort} />
+                    ) : (
+                      <span className="model-row-text">
+                        <span className="model-option-top">
+                          <b>{entry.row.model.label}</b>
+                          {hasReasoningEffort ? <span className="model-option-tag">reasoning_effort</span> : null}
+                          {viaOllama ? (
+                            <span className="model-via-pill">
+                              <ProviderLogo provider="ollama" size={12} decorative />
+                              <span>via Ollama</span>
+                            </span>
+                          ) : null}
+                        </span>
+                        {entry.row.model.description ? <small>{entry.row.model.description}</small> : null}
                       </span>
-                      {entry.row.model.description ? <small>{entry.row.model.description}</small> : null}
-                    </span>
+                    )}
                     {on ? <Check size={14} className="model-check" aria-hidden /> : null}
                   </div>
                 );
               })}
             </div>
           ))}
-          {ordered.length === 0 && !visible.some((entry) => entry.state) ? (
+          {ordered.length === 0 && !visible.some((entry) => entry.state || entry.harnessEmpty) ? (
             <p className="model-empty" role="status">
               {loading ? "Loading models…" : failure ? failure : searching ? "No models found" : "No models listed"}
             </p>
@@ -543,7 +542,8 @@ export function ModelPickerTrigger({
   const engine = engines.find((entry) => entry.id === selected.engine);
   const button = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setAnchor(null), []);
-  const raw = model?.label ?? selected.model;
+  const harnessParsed = isOrbynHarnessEngine(selected.engine) && model ? parseHarnessModel(model) : null;
+  const raw = harnessParsed ? harnessParsed.modelName : (model?.label ?? selected.model);
   const name = triggerLabel ?? (raw ? shortModelName(raw) : (engine?.name ?? "No engine"));
   const display = triggerLabel ?? toolbarModel(name);
 
@@ -566,7 +566,11 @@ export function ModelPickerTrigger({
         data-model-trigger
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget.getBoundingClientRect())}
       >
-        {engine ? <ProviderLogo engine={engine} size={14} decorative /> : null}
+        {harnessParsed?.profileName ? (
+          <ProviderLogo provider={harnessParsed.brand} size={14} decorative />
+        ) : engine ? (
+          <ProviderLogo engine={engine} size={14} decorative />
+        ) : null}
         <span>{display}</span>
         {showUnmanaged ? <UnmanagedLabel engine={engine} /> : null}
         {/* The designs draw the model chip with its down chevron (`#i-down`), so a picker says it opens one. */}

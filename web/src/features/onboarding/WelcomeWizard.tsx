@@ -1,9 +1,11 @@
 import { Check, Copy, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { queryPreferences, scanHistory, updatePreferences } from "./api";
+import { listHarnessProfiles } from "../../api/endpoints/harness";
 import { toFailure } from "../../lib/useAsync";
 import type { EngineStatus, PermissionMode, Project } from "../../api/types";
 import type { HistorySession } from "../../generated/HistorySession";
+import { isOrbynHarnessEngine } from "../../product/engines/harnessModel";
 import { AgentsNone } from "./AgentsNone";
 import { HistoryImportStep } from "./HistoryImportStep";
 import { dropFailedImport, hasHistoryImportTask } from "./historyImport";
@@ -51,8 +53,28 @@ export function ChiefStartCard({
  * is a command to copy. The service sends no install command, and its manual hint is
  * about updating, so a missing engine gets a plain step instead.
  */
-export function engineReadiness(engine: EngineStatus): { label: string; tone: "accent" | "warn"; next: string | null; step?: string } {
+export function engineReadiness(
+  engine: EngineStatus,
+  harnessUsableCount?: number | null,
+): { label: string; tone: "accent" | "warn"; next: string | null; step?: string; actionHref?: string; actionLabel?: string } {
   if (!engine.installed) return { label: "Not installed", tone: "warn", next: null, step: `Install ${engine.name}, then check again.` };
+  if (isOrbynHarnessEngine(engine.id)) {
+    const configured =
+      harnessUsableCount !== undefined && harnessUsableCount !== null
+        ? harnessUsableCount > 0
+        : engine.auth === "logged_in";
+    if (!configured || engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out") {
+      return {
+        label: "Set up API key",
+        tone: "warn",
+        next: null,
+        step: "Connect an API key or local model server in Settings › Orbyn Harness.",
+        actionHref: routeHref({ name: "settings", section: "harness" }),
+        actionLabel: "Set up API key",
+      };
+    }
+    return { label: "Ready", tone: "accent", next: null };
+  }
   if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out") return { label: "Sign in needed", tone: "warn", next: engine.sign_in_command };
   const problem = engine.problem?.trim() || null;
   if (isEngineVersionBlocked(engine)) {
@@ -112,7 +134,31 @@ function CopyAction({ command, name }: { command: string; name: string }) {
 const noAgentFound = ({ data, loading, error }: { data: EngineStatus[] | null; loading: boolean; error: unknown }) =>
   data !== null && !loading && !error && data.every((engine) => !engine.installed);
 
-function AgentsStep() {
+function useHarnessUsableCount(engines: readonly EngineStatus[] | null, refreshTick: number): number | null {
+  const hasHarness = (engines ?? []).some((engine) => isOrbynHarnessEngine(engine.id) && engine.installed);
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (!hasHarness) {
+      setCount(null);
+      return;
+    }
+    const controller = new AbortController();
+    listHarnessProfiles(controller.signal).then(
+      (res) => {
+        if (controller.signal.aborted) return;
+        const usable = res.profiles.filter(
+          (p) => !p.credential_revoked && p.verification !== "restricted" && (p.auth_mode === "none_local_trusted" || p.has_credential === true),
+        ).length;
+        setCount(usable);
+      },
+      () => undefined,
+    );
+    return () => controller.abort();
+  }, [hasHarness, engines, refreshTick]);
+  return count;
+}
+
+function AgentsStep({ harnessUsableCount }: { harnessUsableCount: number | null }) {
   const loadable = useWorkspace((state) => state.engines);
   const refresh = useWorkspace((state) => state.refreshEngines);
   const known = listedEngines(loadable.data ?? []);
@@ -122,7 +168,7 @@ function AgentsStep() {
       {known.length === 0 ? <p role="status" className="welcome-note">Looking for agents…</p> : null}
       <ul className="welcome-agents" aria-label="Agents on this computer">
         {known.map((engine) => {
-          const ready = engineReadiness(engine);
+          const ready = engineReadiness(engine, isOrbynHarnessEngine(engine.id) ? harnessUsableCount : undefined);
           return (
             <li key={engine.id}>
               <span className="welcome-avatar" aria-hidden>
@@ -130,7 +176,15 @@ function AgentsStep() {
               </span>
               <span className="welcome-agent-name">
                 <b>{engine.name}</b>
-                <small>{!engine.installed ? "Not installed" : engine.version ? `${engine.version} · installed` : "Installed"}</small>
+                <small>
+                  {isOrbynHarnessEngine(engine.id)
+                    ? "Built-in Rust agent"
+                    : !engine.installed
+                      ? "Not installed"
+                      : engine.version
+                        ? `${engine.version} · installed`
+                        : "Installed"}
+                </small>
               </span>
               {ready.next ? (
                 <code className="welcome-agent-next">{ready.next}</code>
@@ -140,6 +194,19 @@ function AgentsStep() {
               <span className="welcome-agent-act">
                 {ready.label === "Ready" ? (
                   <StatusPill tone="done" label="Ready" />
+                ) : ready.actionHref && ready.actionLabel ? (
+                  <a
+                    className="native-btn native-btn-secondary native-btn-sm"
+                    href={ready.actionHref}
+                    onClick={(event) => {
+                      if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                        event.preventDefault();
+                        navigate({ name: "settings", section: "harness" });
+                      }
+                    }}
+                  >
+                    {ready.actionLabel}
+                  </a>
                 ) : ready.next ? (
                   <CopyAction command={ready.next} name={engine.name} />
                 ) : engine.installed ? (
@@ -220,9 +287,9 @@ function useDefaultAccess() {
 }
 
 /** The engine a new thread would start on: the first one that is installed and signed in. */
-function useChosenEngine(): EngineStatus | null {
+function useChosenEngine(harnessUsableCount: number | null): EngineStatus | null {
   const engines = useWorkspace((state) => state.engines.data) ?? [];
-  return engines.find((engine) => engineReadiness(engine).label === "Ready") ?? null;
+  return engines.find((engine) => engineReadiness(engine, isOrbynHarnessEngine(engine.id) ? harnessUsableCount : undefined).label === "Ready") ?? null;
 }
 
 function AccessStep({ choice, onChoose, modes }: { choice: PermissionMode; onChoose(mode: PermissionMode): void; modes: PermissionMode[] }) {
@@ -279,12 +346,19 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
   const step = useUi((state) => state.welcomeStep) ?? 0;
   const setStep = useUi((state) => state.setWelcomeStep);
   const pushToast = useUi((state) => state.pushToast);
-  const engines = useWorkspace((state) => state.engines.data) ?? [];
+  const enginesData = useWorkspace((state) => state.engines.data);
+  const engines = enginesData ?? [];
+  const [recheckTick, setRecheckTick] = useState(0);
+  const harnessUsableCount = useHarnessUsableCount(enginesData, recheckTick);
   const refresh = useWorkspace((state) => state.refreshEngines);
+  const handleRecheck = () => {
+    setRecheckTick((tick) => tick + 1);
+    void refresh();
+  };
   const projects = useVisibleProjects();
   const crewPreview = useConnection((state) => state.crewPreview);
   const access = useDefaultAccess();
-  const engine = useChosenEngine();
+  const engine = useChosenEngine(harnessUsableCount);
   const modes = offeredModes(engine);
   const [picked, setPicked] = useState<PermissionMode | null>(null);
   const choice = shownAccess(engine, picked ?? access.saved);
@@ -323,7 +397,7 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
   const enginesRead = useWorkspace((state) => state.engines);
   const none = noAgentFound(enginesRead);
   // A read that failed leaves Check again on the step too, whatever list it kept.
-  const missing = !none && (enginesRead.error !== null || listedEngines(engines).some((entry) => engineReadiness(entry).label !== "Ready"));
+  const missing = !none && (enginesRead.error !== null || listedEngines(engines).some((entry) => engineReadiness(entry, isOrbynHarnessEngine(entry.id) ? harnessUsableCount : undefined).label !== "Ready"));
   const done = async () => {
     setSaving(true);
     try {
@@ -414,7 +488,7 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
         {step === 1 && none ? "Orbyn didn’t find an agent on this computer yet." : STEPS[step]?.lede}
       </p>
       {step === 1 ? (
-        <AgentsStep />
+        <AgentsStep harnessUsableCount={harnessUsableCount} />
       ) : step === 2 ? (
         <ProjectsStep added={added} onAdded={(project) => setAdded((list) => (list.some((entry) => entry.id === project.id) ? list : [...list, project]))} />
       ) : (
@@ -423,7 +497,7 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
       <div className="welcome-wizard-actions">
         {step === 1 ? (
           missing ? (
-            <NativeButton size="sm" icon={<RefreshCw size={14} strokeWidth={1.5} aria-hidden />} onClick={() => void refresh()}>
+            <NativeButton size="sm" icon={<RefreshCw size={14} strokeWidth={1.5} aria-hidden />} onClick={handleRecheck}>
               Check again
             </NativeButton>
           ) : (

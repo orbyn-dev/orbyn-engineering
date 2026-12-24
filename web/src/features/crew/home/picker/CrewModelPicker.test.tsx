@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
@@ -8,7 +8,8 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { CrewSettingsPage } from "../../settings/CrewSettingsPage";
 import { CrewProjectSetup } from "../CrewProjectSetup";
-import { toWireProvider } from "../crewProfileCodec";
+import { effortOptionsForModel, fromWireProvider, toWireProvider } from "../crewProfileCodec";
+import { normalizeProviderName, PROVIDER_MODELS } from "../crewProfileModel";
 import { isAuthoritativeEngineModels, useCrewProfiles } from "../crewProfileStore";
 import { chooseSide, CrewModelPicker, placeFloating } from "./CrewModelPicker";
 
@@ -486,5 +487,95 @@ describe("CrewModelPicker", () => {
     expect(within(claudeGroup).getByRole("note")).toHaveTextContent(
       /keeping your selected model or provider default/,
     );
+  });
+
+  it("supports Orbyn Harness models with per-profile logos and links to #/settings/harness when unconfigured", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    useModelStore.setState({
+      byEngine: {
+        "orbyn-harness": {
+          favorites: [],
+          engine: "orbyn-harness",
+          source: "engine",
+          fallback: false,
+          error: null,
+          checked_at: "2026-12-14T00:00:00Z",
+          models: [
+            { id: "anthropic:claude-sonnet-4-6", label: "Anthropic · claude-sonnet-4-6", description: "Anthropic", is_default: true, custom: false, options: [], supports_tools: true },
+            { id: "deepseek:deepseek-reasoner", label: "DeepSeek · deepseek-reasoner", description: "DeepSeek", is_default: false, custom: false, options: [], supports_tools: false },
+          ],
+        },
+      },
+      loading: {},
+      errors: {},
+    });
+
+    const { rerender } = render(
+      <CrewModelPicker
+        provider="Claude SDK"
+        model="default"
+        providerOptions={["Claude SDK", "Orbyn Harness"]}
+        liveModelsFor={(p) => useModelStore.getState().byEngine[toWireProvider(p)]?.models}
+        ariaLabel="Crew harness model"
+        onSelect={onSelect}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Crew harness model" }));
+    const dialog = screen.getByRole("dialog", { name: "Crew harness model" });
+    const group = within(dialog).getByRole("group", { name: "Orbyn Harness" });
+    const anthropicOpt = within(group).getByRole("option", { name: /claude-sonnet-4-6/i });
+    expect(anthropicOpt.querySelector('svg.provider-logo[data-provider="claude"]')).not.toBeNull();
+    await user.click(anthropicOpt);
+    expect(onSelect).toHaveBeenCalledWith("Orbyn Harness", "anthropic:claude-sonnet-4-6");
+
+    useModelStore.setState({
+      byEngine: {
+        "orbyn-harness": { favorites: [], engine: "orbyn-harness", source: "none", fallback: false, error: null, checked_at: "2026-12-14T00:00:00Z", models: [] },
+      },
+      loading: {},
+      errors: {},
+    });
+    rerender(
+      <CrewModelPicker
+        provider="Orbyn Harness"
+        model="default"
+        providerOptions={["Orbyn Harness"]}
+        liveModelsFor={() => undefined}
+        ariaLabel="Crew harness model"
+        onSelect={onSelect}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Crew harness model" }));
+    const emptyDialog = screen.getByRole("dialog", { name: "Crew harness model" });
+    expect(within(emptyDialog).getByRole("link", { name: "Set up API key" })).toHaveAttribute("href", "#/settings/harness");
+
+    // While loading or when live model fetch fails, never show Set up API key.
+    act(() => {
+      useModelStore.setState({ byEngine: {}, loading: { "orbyn-harness": true }, errors: {} });
+    });
+    expect(within(emptyDialog).queryByRole("link", { name: "Set up API key" })).toBeNull();
+
+    act(() => {
+      useModelStore.setState({
+        byEngine: {
+          "orbyn-harness": { favorites: [], engine: "orbyn-harness", source: "none", fallback: false, error: "500 backend error", checked_at: "2026-12-14T00:00:00Z", models: [] },
+        },
+        loading: {},
+        errors: { "orbyn-harness": "500 backend error" },
+      });
+    });
+    expect(within(emptyDialog).queryByRole("link", { name: "Set up API key" })).toBeNull();
+  });
+
+  it("normalizes and maps Orbyn Harness across crew codec and effort defaults", () => {
+    expect(PROVIDER_MODELS).toHaveProperty("Orbyn Harness");
+    expect(normalizeProviderName("orbyn-harness")).toBe("Orbyn Harness");
+    expect(normalizeProviderName("Orbyn Harness")).toBe("Orbyn Harness");
+    expect(toWireProvider("Orbyn Harness")).toBe("orbyn-harness");
+    expect(toWireProvider("orbyn-harness")).toBe("orbyn-harness");
+    expect(fromWireProvider("orbyn-harness")).toBe("Orbyn Harness");
+    expect(effortOptionsForModel("Orbyn Harness").map((o) => o.value)).toEqual(["Default", "Low", "Medium", "High"]);
   });
 });

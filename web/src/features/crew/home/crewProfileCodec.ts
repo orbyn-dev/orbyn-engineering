@@ -160,34 +160,20 @@ function fromWireCleanup(cleanup: boolean, current?: WorktreeCleanup): WorktreeC
 }
 
 const UI_TO_WIRE_PROVIDER: Record<string, string> = {
-  "claude sdk": "claude",
-  claude: "claude",
-  codex: "codex",
-  opencode: "opencode",
-  "gemini cli": "gemini",
-  gemini: "gemini",
-  deepseek: "deepseek",
-  "deepseek harness": "deepseek",
-  dsh: "deepseek",
-  cursor: "cursor",
-  antigravity: "antigravity",
-  agy: "antigravity",
-  kiro: "kiro",
-  pi: "pi",
-  fx: "fx",
+  "claude sdk": "claude", claude: "claude",
+  codex: "codex", opencode: "opencode",
+  "gemini cli": "gemini", gemini: "gemini",
+  deepseek: "deepseek", "deepseek harness": "deepseek", dsh: "deepseek",
+  cursor: "cursor", antigravity: "antigravity", agy: "antigravity",
+  kiro: "kiro", pi: "pi", fx: "fx",
+  "orbyn harness": "orbyn-harness", "orbyn-harness": "orbyn-harness", harness: "orbyn-harness",
 };
 
 const WIRE_TO_UI_PROVIDER: Record<string, string> = {
-  claude: "Claude SDK",
-  codex: "Codex",
-  opencode: "OpenCode",
-  gemini: "Gemini CLI",
-  deepseek: "DeepSeek",
-  cursor: "Cursor",
-  antigravity: "Antigravity",
-  kiro: "Kiro",
-  pi: "Pi",
-  fx: "FX",
+  claude: "Claude SDK", codex: "Codex", opencode: "OpenCode",
+  gemini: "Gemini CLI", deepseek: "DeepSeek", cursor: "Cursor",
+  antigravity: "Antigravity", kiro: "Kiro", pi: "Pi", fx: "FX",
+  "orbyn-harness": "Orbyn Harness",
 };
 
 export function toWireProvider(provider: string): string {
@@ -346,6 +332,7 @@ const FALLBACK_EFFORTS_BY_PROVIDER: Record<string, readonly CrewEffort[]> = {
   codex: ["Default", "Low", "Medium", "High", "Extra high"],
   opencode: ["Default"],
   deepseek: ["Default", "Low", "Medium", "High", "Extra high", "Max"],
+  "orbyn-harness": ["Default", "Low", "Medium", "High"],
 };
 
 export function isDefaultCrewModel(model?: string | null): boolean {

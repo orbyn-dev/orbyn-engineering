@@ -12,24 +12,37 @@ import { Composer } from "../composer/Composer";
 import { ModelPopover } from "../composer/models/ModelPicker";
 import { installComposerTransport, jsonResponse } from "../composer/support/composerTransport";
 import { HarnessStatusStrip } from "./HarnessStatusStrip";
-import { isLoopbackRoute, ORBYN_HARNESS_ENGINE_ID, resolveHarnessStatus } from "./harnessStatus";
+import { isLoopbackRoute, isRebindError, ORBYN_HARNESS_ENGINE_ID, resolveHarnessStatus } from "./harnessStatus";
 
-const harnessEngine: EngineStatus = {
+const codingHarnessEngine: EngineStatus = {
   ...mockEngines[0]!,
   id: ORBYN_HARNESS_ENGINE_ID,
-  name: "Orbyn Harness (Read-only Beta)",
+  name: "Orbyn Harness",
   tier: "native",
   installed: true,
   auth: "logged_in",
   problem: null,
-  version: null,
+  version: "native",
   capabilities: {
     ...mockEngines[0]!.capabilities,
     streaming: true,
     steer: false,
-    approvals: false,
+    approvals: true,
+    managed: true,
     goal_control: false,
     decline_feedback: false,
+  },
+};
+
+const harnessEngine: EngineStatus = {
+  ...codingHarnessEngine,
+  name: "Orbyn Harness (Read-only Beta)",
+  version: "read-only",
+  capabilities: {
+    ...codingHarnessEngine.capabilities,
+    approvals: false,
+    managed: false,
+    permission_modes: [],
   },
 };
 
@@ -109,13 +122,13 @@ const baseThread: Thread = {
 };
 
 describe("HarnessStatusStrip & resolveHarnessStatus", () => {
-  it.each<[VerificationState, string, boolean, string]>([
-    ["configured", "Configured", false, "file edits are blocked"],
-    ["reachable", "Reachable", false, "file edits are blocked"],
-    ["text_verified", "Text verified", false, "Text-only endpoint"],
-    ["tools_verified", "Tools verified", true, "file edits, patches, and shell commands are blocked"],
-    ["restricted", "Restricted", false, "endpoint is restricted"],
-  ])("renders %s verification badge and capability explanation", (verification, label, toolsPermitted, expectedSnippet) => {
+  it.each<[VerificationState, string, boolean, string, string]>([
+    ["configured", "Needs verification", false, "tools unverified", "Verify coding tools"],
+    ["reachable", "Needs verification", false, "tools unverified", "Verify coding tools"],
+    ["text_verified", "Text-only", false, "Text-only endpoint", "Verify coding tools"],
+    ["tools_verified", "Verified", true, "File edits, verification checks, and tool calls are enabled", "Settings › Orbyn Harness"],
+    ["restricted", "Restricted", false, "endpoint is restricted", "Verify in Orbyn Harness"],
+  ])("renders %s verification badge, honest capability explanation, and #/settings/harness link", (verification, label, toolsPermitted, expectedSnippet, actionLabel) => {
     const profile = makeProfile({ verification, tools_permitted: toolsPermitted, is_local_loopback: verification !== "restricted" });
     const effective = makeEffective({
       verification,
@@ -124,7 +137,7 @@ describe("HarnessStatusStrip & resolveHarnessStatus", () => {
     });
     const status = resolveHarnessStatus({
       thread: baseThread,
-      engine: harnessEngine,
+      engine: codingHarnessEngine,
       enginesLoaded: true,
       effective,
       profiles: [profile],
@@ -137,8 +150,53 @@ describe("HarnessStatusStrip & resolveHarnessStatus", () => {
     expect(within(strip).getByText(label)).toBeInTheDocument();
     expect(within(strip).getByText(verification === "restricted" ? "Remote route" : "Local loopback")).toBeInTheDocument();
     expect(strip.textContent).toContain(expectedSnippet);
-    const link = within(strip).getByRole("link", { name: /Settings → Providers/i });
-    expect(link).toHaveAttribute("href", "#/settings/providers");
+    const link = within(strip).getByRole("link", { name: actionLabel });
+    expect(link).toHaveAttribute("href", "#/settings/harness");
+  });
+
+  it("distinguishes read-only daemon mode, unconfigured, revoked, and 409 rebind-needed states cleanly", () => {
+    const readOnlyStatus = resolveHarnessStatus({
+      thread: baseThread,
+      engine: harnessEngine,
+      enginesLoaded: true,
+      effective: makeEffective(),
+      profiles: [makeProfile()],
+    });
+    expect(readOnlyStatus.badge.label).toBe("Read-only");
+    expect(readOnlyStatus.limitationNotice).toContain("Read-only mode: file edits, patches, and shell commands are blocked");
+
+    const unconfiguredStatus = resolveHarnessStatus({
+      thread: { engine: ORBYN_HARNESS_ENGINE_ID, model: null },
+      engine: { ...codingHarnessEngine, auth: "logged_out" },
+      enginesLoaded: true,
+      effective: null,
+      profiles: [],
+    });
+    expect(unconfiguredStatus.unconfigured).toBe(true);
+    expect(unconfiguredStatus.badge.label).toBe("Not configured");
+    expect(unconfiguredStatus.actionLabel).toBe("Set up API key");
+
+    const revokedStatus = resolveHarnessStatus({
+      thread: baseThread,
+      engine: codingHarnessEngine,
+      enginesLoaded: true,
+      effective: makeEffective(),
+      profiles: [makeProfile({ auth_mode: "bearer_key", credential_revoked: true, has_credential: false })],
+    });
+    expect(revokedStatus.badge.label).toBe("Revoked");
+    expect(revokedStatus.actionLabel).toBe("Update API key");
+
+    const rebindStatus = resolveHarnessStatus({
+      thread: baseThread,
+      engine: codingHarnessEngine,
+      enginesLoaded: true,
+      effective: makeEffective(),
+      profiles: [makeProfile()],
+      runError: "HTTP 409 rebind_required: endpoint changed",
+    });
+    expect(rebindStatus.rebindNeeded).toBe(true);
+    expect(rebindStatus.badge.label).toBe("Rebind needed");
+    expect(rebindStatus.actionLabel).toBe("Rebind in Orbyn Harness");
   });
 
   it("shows disabled explanation without converting the thread when orbyn-harness is turned off", () => {
@@ -164,6 +222,60 @@ describe("HarnessStatusStrip & resolveHarnessStatus", () => {
     expect(isLoopbackRoute("http://localhost:8080/v1")).toBe(true);
     expect(isLoopbackRoute("http://[::1]:8080/v1")).toBe(true);
     expect(isLoopbackRoute("https://api.example.com/v1")).toBe(false);
+  });
+
+  it("does not misreport profile fetch failures as Not configured and narrows rebind error matching", () => {
+    const unavailable = resolveHarnessStatus({
+      thread: { engine: ORBYN_HARNESS_ENGINE_ID, model: null },
+      engine: codingHarnessEngine,
+      enginesLoaded: true,
+      effective: null,
+      profiles: [],
+      profilesLoaded: false,
+      profilesFailed: true,
+    });
+    expect(unavailable.statusUnavailable).toBe(true);
+    expect(unavailable.unconfigured).toBe(false);
+    expect(unavailable.badge.label).toBe("Status unavailable");
+    expect(unavailable.actionLabel).not.toBe("Set up API key");
+
+    expect(isRebindError("timeout after 409 ms")).toBe(false);
+    expect(isRebindError("HTTP 409 conflict")).toBe(true);
+    expect(isRebindError("status 409")).toBe(true);
+    expect(isRebindError("rebind_required")).toBe(true);
+
+    const benignTimeout = resolveHarnessStatus({
+      thread: baseThread,
+      engine: codingHarnessEngine,
+      enginesLoaded: true,
+      effective: makeEffective(),
+      profiles: [makeProfile()],
+      runError: "timeout after 409 ms",
+    });
+    expect(benignTimeout.rebindNeeded).toBe(false);
+    expect(benignTimeout.badge.label).toBe("Verified");
+  });
+
+  it("surfaces Profile missing instead of misattributing a deleted pinned profile to another profile", () => {
+    const missing = resolveHarnessStatus({
+      thread: { engine: ORBYN_HARNESS_ENGINE_ID, model: "deleted-profile:gpt-4.1" },
+      engine: codingHarnessEngine,
+      enginesLoaded: true,
+      effective: makeEffective(),
+      profiles: [makeProfile()],
+      profilesLoaded: true,
+    });
+    expect(missing.missingProfile).toBe(true);
+    expect(missing.badge.label).toBe("Profile missing");
+    expect(missing.profileName).toBe("deleted-profile");
+    expect(missing.modelId).toBe("gpt-4.1");
+    expect(missing.toolsPermitted).toBe(false);
+
+    render(<HarnessStatusStrip status={missing} />);
+    const strip = screen.getByRole("region", { name: "Orbyn Harness status" });
+    expect(within(strip).getByText("Profile missing")).toBeInTheDocument();
+    expect(within(strip).queryByText("Local Ollama")).not.toBeInTheDocument();
+    expect(within(strip).getByRole("link", { name: "Open Orbyn Harness" })).toHaveAttribute("href", "#/settings/harness");
   });
 });
 
@@ -209,6 +321,76 @@ describe("ModelPopover & Composer integration for orbyn-harness", () => {
     expect(onPick).toHaveBeenCalledWith({ engine: ORBYN_HARNESS_ENGINE_ID, model: "qwen2.5-coder:7b" });
   });
 
+  it("groups multi-profile orbyn-harness models under Orbyn Harness with per-profile logos and shows Set up API key when empty", async () => {
+    const onPick = vi.fn();
+    useModelStore.setState({
+      byEngine: {
+        claude: { engine: "claude", source: "engine", favorites: [], checked_at: "2026-01-01T00:00:00Z", models: [{ id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", description: null, is_default: true, custom: false, options: [] }], options: [], error: null },
+        [ORBYN_HARNESS_ENGINE_ID]: {
+          engine: ORBYN_HARNESS_ENGINE_ID,
+          source: "engine",
+          favorites: [],
+          checked_at: "2026-01-01T00:00:00Z",
+          models: [
+            { id: "anthropic:claude-sonnet-4-6", label: "Anthropic · claude-sonnet-4-6", description: "Anthropic", is_default: true, custom: false, options: [], supports_tools: true },
+            { id: "deepseek:deepseek-reasoner", label: "DeepSeek · deepseek-reasoner", description: "DeepSeek", is_default: false, custom: false, options: [], supports_tools: false },
+          ],
+          options: [],
+          error: null,
+        },
+      },
+      load: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const anchor = new DOMRect(20, 20, 120, 32);
+    const { rerender } = render(
+      <ModelPopover
+        engines={[mockEngines[0]!, codingHarnessEngine]}
+        selected={{ engine: "claude", model: "claude-sonnet-4-5" }}
+        anchor={anchor}
+        trigger={() => null}
+        onPick={onPick}
+        onClose={() => {}}
+      />,
+    );
+
+    const group = screen.getByRole("group", { name: "Orbyn Harness" });
+    const anthropicOpt = within(group).getByRole("option", { name: /claude-sonnet-4-6/i });
+    expect(anthropicOpt.querySelector('svg.provider-logo[data-provider="claude"]')).not.toBeNull();
+    expect(within(anthropicOpt).getByText("Anthropic")).toBeVisible();
+    expect(within(anthropicOpt).getByText("Coding tools verified")).toBeVisible();
+
+    const deepseekOpt = within(group).getByRole("option", { name: /deepseek-reasoner/i });
+    expect(deepseekOpt.querySelector('svg.provider-logo[data-provider="deepseek"]')).not.toBeNull();
+    expect(within(deepseekOpt).getByText("DeepSeek")).toBeVisible();
+    expect(within(deepseekOpt).getByText("Text-only · verify coding tools")).toBeVisible();
+
+    await userEvent.click(deepseekOpt);
+    expect(onPick).toHaveBeenCalledWith({ engine: ORBYN_HARNESS_ENGINE_ID, model: "deepseek:deepseek-reasoner" });
+
+    // When 0 harness profiles are connected, show a calm Set up API key link to #/settings/harness.
+    useModelStore.setState({
+      byEngine: {
+        claude: { engine: "claude", source: "engine", favorites: [], checked_at: "2026-01-01T00:00:00Z", models: [{ id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", description: null, is_default: true, custom: false, options: [] }], options: [], error: null },
+        [ORBYN_HARNESS_ENGINE_ID]: { engine: ORBYN_HARNESS_ENGINE_ID, source: "none", favorites: [], checked_at: "2026-01-01T00:00:00Z", models: [], options: [], error: null },
+      },
+      load: vi.fn().mockResolvedValue(undefined),
+    });
+    rerender(
+      <ModelPopover
+        engines={[mockEngines[0]!, { ...codingHarnessEngine, auth: "logged_out" }]}
+        selected={{ engine: "claude", model: "claude-sonnet-4-5" }}
+        anchor={anchor}
+        trigger={() => null}
+        onPick={onPick}
+        onClose={() => {}}
+      />,
+    );
+    const emptyGroup = screen.getByRole("group", { name: "Orbyn Harness" });
+    const setupLink = within(emptyGroup).getByRole("link", { name: "Set up API key" });
+    expect(setupLink).toHaveAttribute("href", "#/settings/harness");
+  });
+
   it("loads harness status in Composer for orbyn-harness and makes zero harness calls for other engines", async () => {
     const transport = installComposerTransport({ threads: { "t-harness": baseThread, "t-claude": { ...baseThread, id: "t-claude", engine: "claude", model: "opus" } } });
     transport.handle("GET", "/api/harness/effective-model", () =>
@@ -222,9 +404,9 @@ describe("ModelPopover & Composer integration for orbyn-harness", () => {
     expect(screen.queryByRole("region", { name: "Orbyn Harness status" })).not.toBeInTheDocument();
     expect(transport.requestsFor("GET", "/api/harness/effective-model")).toHaveLength(0);
 
-    rerender(<Composer thread={baseThread} engine={harnessEngine} showContext />);
+    rerender(<Composer thread={baseThread} engine={codingHarnessEngine} showContext />);
     await waitFor(() => expect(screen.getByText("Local Ollama")).toBeInTheDocument());
-    expect(screen.getByText("Tools verified")).toBeInTheDocument();
+    expect(screen.getByText("Verified")).toBeInTheDocument();
     expect(screen.getByText("Local loopback")).toBeInTheDocument();
   });
 
@@ -248,5 +430,17 @@ describe("ModelPopover & Composer integration for orbyn-harness", () => {
     expect(sendButton).toBeDisabled();
     expect(transport.requestsFor("POST", "/api/threads/t-harness/runs")).toHaveLength(0);
     expect(baseThread.engine).toBe(ORBYN_HARNESS_ENGINE_ID);
+  });
+
+  it("shows Status unavailable (not Not configured) when harness profile loading fails", async () => {
+    const transport = installComposerTransport({ threads: { "t-harness": { ...baseThread, model: null } } });
+    transport.handle("GET", "/api/harness/effective-model", () => new Response("server down", { status: 500 }));
+    transport.handle("GET", "/api/harness/profiles", () => new Response("server down", { status: 500 }));
+
+    render(<Composer thread={{ ...baseThread, model: null }} engine={codingHarnessEngine} showContext />);
+
+    await waitFor(() => expect(screen.getByText("Status unavailable")).toBeInTheDocument());
+    expect(screen.queryByText("Not configured")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Set up API key" })).not.toBeInTheDocument();
   });
 });
