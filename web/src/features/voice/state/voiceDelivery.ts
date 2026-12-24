@@ -171,7 +171,7 @@ export function maybeAutoDeliverNativeFinal(params: {
   tracker.markDispatched(effectiveSessionId, utteranceSeq);
 
   const rSeq = getResetSeq();
-  const isContinuous = prev.voiceMode === "continuous";
+  const isContinuous = prev.sessionContinuous;
 
   if (!isContinuous) {
     setState({

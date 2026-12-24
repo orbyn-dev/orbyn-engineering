@@ -127,6 +127,29 @@ pub(super) fn build_worker_voice_config(
     }
 }
 
+struct SessionFinishGuard<F: FnOnce()> {
+    on_drop: Option<F>,
+}
+
+impl<F: FnOnce()> SessionFinishGuard<F> {
+    fn new(on_drop: F) -> Self {
+        Self {
+            on_drop: Some(on_drop),
+        }
+    }
+    fn disarm(&mut self) {
+        self.on_drop = None;
+    }
+}
+
+impl<F: FnOnce()> Drop for SessionFinishGuard<F> {
+    fn drop(&mut self) {
+        if let Some(f) = self.on_drop.take() {
+            f();
+        }
+    }
+}
+
 pub(super) fn run_voice_worker(params: WorkerParams) {
     let WorkerParams {
         app,
@@ -140,6 +163,19 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
         resource_dir,
         options,
     } = params;
+    let guard_app = app.clone();
+    let guard_inner = Arc::clone(&inner);
+    let guard_session_id = session_id.clone();
+    let mut finish_guard = SessionFinishGuard::new(move || {
+        let arb = guard_app.try_state::<AudioArbiter>();
+        DesktopVoiceState::finish_session(
+            &guard_inner,
+            arb.as_deref(),
+            &guard_session_id,
+            None,
+            Some("Voice capture worker exited unexpectedly.".to_owned()),
+        );
+    });
     let continuous = options.continuous.unwrap_or(false);
     let include_active_window = options.include_active_window.unwrap_or(false);
 
@@ -166,7 +202,7 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
     );
     let resolver = build_resolver(config.model_dir.clone(), resource_dir.as_deref());
 
-    let fail_and_finish = |message: String| {
+    let mut fail_and_finish = |message: String| {
         emit_transcript(
             &app,
             DesktopVoiceTranscriptEvent {
@@ -184,6 +220,7 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
         );
         let arb = app.try_state::<AudioArbiter>();
         DesktopVoiceState::finish_session(&inner, arb.as_deref(), &session_id, None, Some(message));
+        finish_guard.disarm();
     };
 
     let engine = match build_engine(engine_kind, resolver.clone(), resource_dir) {
@@ -461,6 +498,7 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
         final_transcript,
         final_error,
     );
+    finish_guard.disarm();
 }
 
 #[cfg(test)]
@@ -524,5 +562,37 @@ mod tests {
                 && def.continuous
                 && def.silence_hangover_ms == TURN_END_SILENCE_DEFAULT_MS
         );
+    }
+
+    #[test]
+    fn session_finish_guard_releases_arbiter_and_listening_on_panic() {
+        use crate::desktop_coord::AudioOwner;
+        let arbiter = Arc::new(AudioArbiter::new());
+        let state = DesktopVoiceState::default();
+        let (sid, _, _) = state
+            .begin_session(
+                VoiceEngineKind::OsNative,
+                VoiceEngineKind::OsNative,
+                Some(&arbiter),
+            )
+            .unwrap();
+        let inner = Arc::clone(&state.inner);
+        let arb_clone = Arc::clone(&arbiter);
+        let sid_clone = sid.clone();
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _guard = SessionFinishGuard::new(move || {
+                DesktopVoiceState::finish_session(
+                    &inner,
+                    Some(&arb_clone),
+                    &sid_clone,
+                    None,
+                    Some("panic".into()),
+                );
+            });
+            panic!("simulated worker panic");
+        }));
+        assert!(res.is_err());
+        assert_eq!(arbiter.current(), AudioOwner::Idle);
+        assert!(!state.status(None).unwrap().listening);
     }
 }

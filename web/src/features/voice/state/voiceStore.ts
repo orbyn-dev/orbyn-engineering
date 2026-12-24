@@ -228,6 +228,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         ? null
         : (explicitThread ?? resolveTargetThreadId(current.activeThreadId));
       const autoDeliver = opts?.autoDeliver ?? true;
+      const sessionContinuous = current.voiceMode === "continuous" && opts?.manualStop !== true;
 
       utteranceTracker.clearLastSession();
       set({
@@ -240,6 +241,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         error: null,
         pillOpen: autoDeliver ? current.floatingPillEnabled : false,
         autoDeliver,
+        sessionContinuous,
         activeThreadId: targetThreadId,
       });
 
@@ -275,7 +277,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             set({
               phase: "idle",
               vadActive: false,
-              activeSessionId: null,
+              activeSessionId: null, sessionContinuous: false,
               modelReady: response.ready,
               error: response.error ?? "Streaming Voice could not start.",
             });
@@ -292,7 +294,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           set({
             phase: "idle",
             vadActive: false,
-            activeSessionId: null,
+            activeSessionId: null, sessionContinuous: false,
             error: toVoiceErrorMessage(failure),
           });
           return false;
@@ -352,7 +354,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
               phase: "idle",
               paused: false,
               vadActive: false,
-              activeSessionId: null,
+              activeSessionId: null, sessionContinuous: false,
               autoDeliver: true,
               ...(shouldSend || shouldCancel ? { partialText: "", finalText: "" } : {}),
             });
@@ -367,7 +369,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
               phase: "idle",
               paused: false,
               vadActive: false,
-              activeSessionId: null,
+              activeSessionId: null, sessionContinuous: false,
               partialText: "",
               finalText: "",
             });
@@ -382,7 +384,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             vadActive: false,
             partialText: "",
             finalText: transcript,
-            activeSessionId: null,
+            activeSessionId: null, sessionContinuous: false,
             error: null,
           });
 
@@ -426,7 +428,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           set({
             phase: "idle",
             vadActive: false,
-            activeSessionId: null,
+            activeSessionId: null, sessionContinuous: false,
             error: toVoiceErrorMessage(failure),
           });
           return false;
@@ -484,7 +486,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         phase: "idle",
         paused: true,
         vadActive: false,
-        activeSessionId: null,
+        activeSessionId: null, sessionContinuous: false,
       });
       if (!needsDaemonStop) return;
       try {
@@ -503,7 +505,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         await get().stopListening({ send: false, cancel: true });
       }
       if (rSeq !== resetSeq) return;
-      set({ pillOpen: false, phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", activeSessionId: null, error: null });
+      set({ pillOpen: false, phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", activeSessionId: null, sessionContinuous: false, error: null });
     },
 
     async dismissTray() {
@@ -514,7 +516,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         await get().stopListening({ send: false, cancel: true });
       }
       if (rSeq !== resetSeq) return;
-      set({ phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", activeSessionId: null, error: null });
+      set({ phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", activeSessionId: null, sessionContinuous: false, error: null });
     },
 
     toggleIncludeActiveWindow() {

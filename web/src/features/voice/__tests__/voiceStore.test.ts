@@ -571,4 +571,19 @@ describe("useVoiceStore", () => {
       activeSessionId: null,
     });
   });
+
+  it("gates keepListening on per-session sessionContinuous rather than global voiceMode when manualStop is true", async () => {
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-ms-1", listening: true, engine: "os_native", ready: true, error: null,
+    });
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true, voiceMode: "continuous" });
+    await useVoiceStore.getState().startListening("t-1", { autoDeliver: false, manualStop: true });
+    expect(useVoiceStore.getState().sessionContinuous).toBe(false);
+
+    useVoiceStore.getState().handleTranscriptEvent({
+      session_id: "vs-ms-1", text: "Ended unexpectedly", is_final: true, vad_active: false,
+    });
+    expect(useVoiceStore.getState()).toMatchObject({ phase: "idle", activeSessionId: null, sessionContinuous: false });
+  });
 });

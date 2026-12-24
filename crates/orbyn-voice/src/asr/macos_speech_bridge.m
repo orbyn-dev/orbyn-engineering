@@ -14,18 +14,26 @@ enum {
     ORBYN_SPEECH_EVENT_FINAL = 1,
     ORBYN_SPEECH_EVENT_ERROR = 2,
     ORBYN_SPEECH_EVENT_NO_SPEECH = 3,
+    ORBYN_SPEECH_EVENT_RETRY = 4,
 };
 
 static bool orbyn_is_no_speech_error(NSError *error) {
     if (error == nil) {
         return false;
     }
-    if ([error.domain isEqualToString:@"kAFAssistantErrorDomain"] &&
-        (error.code == 1110 || error.code == 203)) {
+    if ([error.domain isEqualToString:@"kAFAssistantErrorDomain"] && error.code == 1110) {
         return true;
     }
-    NSString *desc = error.localizedDescription ?: @"";
-    return [desc rangeOfString:@"no speech" options:NSCaseInsensitiveSearch].location != NSNotFound;
+    NSString *trimmed = [[error.localizedDescription ?: @"" stringByTrimmingCharactersInSet:
+        [NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+    return [trimmed isEqualToString:@"no speech detected"] ||
+           [trimmed isEqualToString:@"no speech detected."];
+}
+
+static bool orbyn_is_retryable_error(NSError *error) {
+    return error != nil &&
+           [error.domain isEqualToString:@"kAFAssistantErrorDomain"] &&
+           error.code == 203;
 }
 
 static void orbyn_write_err(char *err_buf, size_t err_len, NSString *message) {
@@ -88,11 +96,14 @@ static NSLocale *orbyn_resolve_locale(const char *locale_utf8) {
 - (void)emitKind:(int32_t)kind text:(NSString *)text {
     [self.lock lock];
     if (!self.detached && self.callback != NULL) {
-        if ((kind == ORBYN_SPEECH_EVENT_ERROR || kind == ORBYN_SPEECH_EVENT_NO_SPEECH) && self.finished) {
+        BOOL isErrorLike = kind == ORBYN_SPEECH_EVENT_ERROR ||
+                           kind == ORBYN_SPEECH_EVENT_NO_SPEECH ||
+                           kind == ORBYN_SPEECH_EVENT_RETRY;
+        if (isErrorLike && self.finished) {
             [self.lock unlock];
             return;
         }
-        if (kind == ORBYN_SPEECH_EVENT_FINAL || kind == ORBYN_SPEECH_EVENT_ERROR || kind == ORBYN_SPEECH_EVENT_NO_SPEECH) {
+        if (kind == ORBYN_SPEECH_EVENT_FINAL || isErrorLike) {
             self.finished = YES;
         }
         const char *utf8 = text ? [text UTF8String] : "";
@@ -295,6 +306,9 @@ void *orbyn_macos_speech_start(
                                  if (error != nil) {
                                      if (orbyn_is_no_speech_error(error)) {
                                          [session emitKind:ORBYN_SPEECH_EVENT_NO_SPEECH text:@""];
+                                     } else if (orbyn_is_retryable_error(error)) {
+                                         NSString *msg = error.localizedDescription ?: @"Speech recognition service asked to retry.";
+                                         [session emitKind:ORBYN_SPEECH_EVENT_RETRY text:msg];
                                      } else {
                                          NSString *msg = error.localizedDescription ?: @"Speech recognition failed.";
                                          [session emitKind:ORBYN_SPEECH_EVENT_ERROR text:msg];

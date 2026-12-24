@@ -11,6 +11,7 @@ export interface VoiceState {
   floatingPillEnabled: boolean;
   hotkey: string;
   voiceMode: VoiceInputMode;
+  sessionContinuous: boolean;
   voiceEngine: VoiceEngineKind | null;
   voiceLocale: string | null;
   turnEndSilenceMs: number | null;
@@ -65,6 +66,7 @@ export const INITIAL_VOICE_DATA = {
   floatingPillEnabled: true,
   hotkey: DEFAULT_VOICE_HOTKEY,
   voiceMode: "dictation" as VoiceInputMode,
+  sessionContinuous: false,
   voiceEngine: null as VoiceEngineKind | null,
   voiceLocale: null as string | null,
   turnEndSilenceMs: null as number | null,
@@ -96,6 +98,7 @@ export const DISABLED_VOICE_RESET = {
   finalText: "",
   activeSessionId: null as string | null,
   routedByServerSessionId: null as string | null,
+  sessionContinuous: false,
   autoDeliver: true,
 };
 
@@ -149,6 +152,7 @@ export function reduceTranscriptEvent(
         error: runtimeError,
         phase: state.phase === "listening" ? "idle" : state.phase,
         activeSessionId: state.phase === "listening" ? null : state.activeSessionId,
+        ...(state.phase === "listening" ? { sessionContinuous: false } : {}),
       };
     }
     return {
@@ -158,14 +162,14 @@ export function reduceTranscriptEvent(
   }
 
   const keepListening =
-    state.voiceMode === "continuous" && !runtimeError && state.phase === "listening";
+    state.sessionContinuous && !runtimeError && state.phase === "listening";
 
   return {
     finalText: runtimeError && !event.text ? state.finalText : event.text,
     partialText: "",
     vadActive: false,
     phase: keepListening ? "listening" : state.phase === "listening" ? "idle" : state.phase,
-    ...(!keepListening ? { activeSessionId: null } : {}),
+    ...(!keepListening ? { activeSessionId: null, sessionContinuous: false } : {}),
     ...(isServerRouted
       ? { routedByServerSessionId: effectiveSessionId ?? "__active__" }
       : {}),
@@ -188,5 +192,6 @@ export function reduceStatusEvent(
     error: status.error ?? null,
     phase: nextPhase,
     vadActive: nextPhase === "listening" ? state.vadActive : false,
+    ...(nextPhase !== "listening" ? { sessionContinuous: false } : {}),
   };
 }

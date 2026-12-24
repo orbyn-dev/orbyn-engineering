@@ -17,6 +17,7 @@ type FakeRec = {
 describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browser fallback", () => {
   beforeEach(() => { useDictationStore.getState().reset(); useVoiceStore.getState().reset(); vi.restoreAllMocks(); });
   afterEach(() => {
+    vi.useRealTimers();
     useDictationStore.getState().reset();
     useVoiceStore.getState().reset();
     delete (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition;
@@ -56,11 +57,34 @@ describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browse
     expect(useDictationStore.getState().error).toBe("Mic permission denied");
   });
 
-  it("commits and restarts browser SpeechRecognition on onend/no-speech and stops on fatal errors", () => {
+  it("bumps dictationSeq on stopDictation/cancelDictation so stale in-flight promises cannot clobber state", async () => {
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    let resolveStart1!: (v: Awaited<ReturnType<typeof api.voiceStart>>) => void;
+    vi.spyOn(api, "voiceStart")
+      .mockImplementationOnce(() => new Promise((r) => { resolveStart1 = r; }))
+      .mockResolvedValueOnce({ session_id: "vs-seq-2", listening: true, engine: "os_native", ready: true, error: null });
+    vi.spyOn(api, "voiceStop").mockResolvedValue({ stopped: true, session_id: "vs-seq-1", last_transcript: null });
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
+
+    useDictationStore.getState().startDictation("t-1", "toggle");
+    useDictationStore.getState().cancelDictation();
+    useDictationStore.getState().startDictation("t-1", "toggle");
+    resolveStart1({ session_id: "vs-seq-1", listening: false, engine: "os_native", ready: false, error: "stale fail" });
+    await vi.waitFor(() => expect(useVoiceStore.getState().activeSessionId).toBe("vs-seq-2"));
+    expect(useDictationStore.getState()).toMatchObject({ active: true, error: null });
+
+    useDictationStore.getState().stopDictation();
+    expect(useDictationStore.getState().active).toBe(false);
+  });
+
+  it("backs off browser SpeechRecognition restarts, caps non-progress/aborted loops, and surfaces start() errors", () => {
+    vi.useFakeTimers();
     const recs: FakeRec[] = [];
+    let throwOnStart: Error | null = null;
     class MockRec {
       continuous = false; interimResults = false; onresult = null; onerror = null; onend = null;
-      start = vi.fn(); stop = vi.fn(); abort = vi.fn();
+      start = vi.fn(() => { if (throwOnStart) throw throwOnStart; });
+      stop = vi.fn(); abort = vi.fn();
       constructor() { recs.push(this as unknown as FakeRec); }
     }
     (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition = MockRec;
@@ -68,24 +92,59 @@ describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browse
     useDictationStore.getState().startDictation("t-b", "toggle");
     recs[0]!.onresult?.({ results: [{ 0: { transcript: "Part one" } }] });
     recs[0]!.onend?.();
+    // Restart is asynchronous via backoff timer, never synchronous re-entry inside onend.
+    expect(recs).toHaveLength(1);
+    vi.advanceTimersByTime(150);
     expect(recs).toHaveLength(2);
     expect(useDictationStore.getState()).toMatchObject({ committedPrefix: "Part one", interimText: "Part one", error: null });
 
+    // Benign no-speech restarts after backoff; progress resets counter.
     recs[1]!.onerror?.({ error: "no-speech" });
     recs[1]!.onend?.();
+    vi.advanceTimersByTime(150);
     expect(recs).toHaveLength(3);
     expect(useDictationStore.getState().error).toBeNull();
     recs[2]!.onresult?.({ results: [{ 0: { transcript: "part two" } }] });
     expect(useDictationStore.getState().stopDictation()).toBe("Part one part two");
 
+    // Repeated non-progress onend hits cap and surfaces honest error without looping forever.
+    useDictationStore.getState().startDictation("t-b", "toggle");
+    const base = recs.length - 1;
+    for (let i = 0; i < 5; i += 1) {
+      recs[base + i]!.onend?.();
+      vi.advanceTimersByTime(2_500);
+    }
+    expect(recs).toHaveLength(base + 5);
+    expect(useDictationStore.getState().error).toMatch(/stopped responding/i);
+    useDictationStore.getState().cancelDictation();
+
+    // 3 consecutive aborted errors terminate with honest error.
+    useDictationStore.getState().startDictation("t-b", "toggle");
+    const abortBase = recs.length - 1;
+    for (let i = 0; i < 3; i += 1) {
+      recs[abortBase + i]!.onerror?.({ error: "aborted" });
+      recs[abortBase + i]!.onend?.();
+      vi.advanceTimersByTime(2_500);
+    }
+    expect(recs).toHaveLength(abortBase + 3);
+    expect(useDictationStore.getState().error).toMatch(/aborted repeatedly/i);
+    useDictationStore.getState().cancelDictation();
+
+    // Fatal permission/device errors surface immediately and do not restart.
     for (const [code, rx] of [["not-allowed", /permission/i], ["audio-capture", /microphone/i], ["service-not-allowed", /service/i]] as const) {
       const before = recs.length;
       useDictationStore.getState().startDictation("t-b", "toggle");
       recs[before]!.onerror?.({ error: code });
       recs[before]!.onend?.();
+      vi.advanceTimersByTime(2_500);
       expect(recs).toHaveLength(before + 1);
       expect(useDictationStore.getState().error).toMatch(rx);
       useDictationStore.getState().cancelDictation();
     }
+
+    // Throwing in rec.start() surfaces honest error and ends the dead session cleanly.
+    throwOnStart = new Error("Audio device busy");
+    useDictationStore.getState().startDictation("t-b", "toggle");
+    expect(useDictationStore.getState()).toMatchObject({ active: false, paused: false, mode: "idle", error: "Audio device busy" });
   });
 });

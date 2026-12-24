@@ -35,7 +35,15 @@ type SpeechRec = {
   abort(): void;
 };
 
+const BROWSER_RESTART_BASE_MS = 150;
+const BROWSER_RESTART_MAX_MS = 2000;
+const BROWSER_MAX_NON_PROGRESS_RESTARTS = 5;
+const BROWSER_MAX_CONSECUTIVE_ABORTS = 3;
+
 let activeRec: SpeechRec | null = null;
+let restartTimer: ReturnType<typeof setTimeout> | null = null;
+let nonProgressRestarts = 0;
+let consecutiveAborts = 0;
 let dictationSeq = 0;
 let syncingVoiceCleanup = false;
 
@@ -43,6 +51,13 @@ export function joinDictationText(prefix: string, suffix: string): string {
   const left = prefix.trim();
   const right = suffix.trim();
   return !left ? right : !right ? left : `${left} ${right}`;
+}
+
+function clearBrowserRestartTimer(): void {
+  if (restartTimer !== null) {
+    clearTimeout(restartTimer);
+    restartTimer = null;
+  }
 }
 
 function fatalSpeechError(event?: { error?: string; message?: string }): string | null {
@@ -55,6 +70,9 @@ function fatalSpeechError(event?: { error?: string; message?: string }): string 
 }
 
 function stopBrowserRec(abort = false): void {
+  clearBrowserRestartTimer();
+  nonProgressRestarts = 0;
+  consecutiveAborts = 0;
   if (!activeRec) return;
   const rec = activeRec;
   activeRec = null;
@@ -75,6 +93,7 @@ function startBrowserRec(seq: number): void {
     rec.interimResults = true;
     let runText = "";
     let fatal = false;
+    let sawAbort = false;
     rec.onresult = (event) => {
       if (seq !== dictationSeq || activeRec !== rec) return;
       const parts: string[] = [];
@@ -83,11 +102,26 @@ function startBrowserRec(seq: number): void {
         if (chunk) parts.push(chunk);
       }
       runText = parts.join(" ");
+      if (runText) {
+        nonProgressRestarts = 0;
+        consecutiveAborts = 0;
+      }
       const s = useDictationStore.getState();
       if (s.active && !s.paused) useDictationStore.setState({ interimText: joinDictationText(s.committedPrefix, runText) });
     };
     rec.onerror = (event) => {
       if (seq !== dictationSeq || activeRec !== rec) return;
+      const code = typeof event?.error === "string" ? event.error.trim().toLowerCase() : "";
+      if (code === "aborted") {
+        sawAbort = true;
+        consecutiveAborts += 1;
+        if (consecutiveAborts < BROWSER_MAX_CONSECUTIVE_ABORTS) return;
+        fatal = true;
+        activeRec = null;
+        rec.onresult = rec.onerror = rec.onend = null;
+        useDictationStore.setState({ error: "Speech recognition aborted repeatedly. Check microphone access." });
+        return;
+      }
       const msg = fatalSpeechError(event);
       if (!msg) return;
       fatal = true;
@@ -101,15 +135,43 @@ function startBrowserRec(seq: number): void {
       rec.onresult = rec.onerror = rec.onend = null;
       const s = useDictationStore.getState();
       if (fatal || !s.active || s.paused || s.error) return;
-      const committed = runText ? joinDictationText(s.committedPrefix, runText) : s.committedPrefix;
-      if (committed !== s.committedPrefix || committed !== s.interimText) {
-        useDictationStore.setState({ committedPrefix: committed, interimText: committed });
+      if (runText) {
+        const committed = joinDictationText(s.committedPrefix, runText);
+        nonProgressRestarts = 0;
+        consecutiveAborts = 0;
+        if (committed !== s.committedPrefix || committed !== s.interimText) {
+          useDictationStore.setState({ committedPrefix: committed, interimText: committed });
+        }
+      } else {
+        if (!sawAbort) consecutiveAborts = 0;
+        nonProgressRestarts += 1;
+        if (nonProgressRestarts >= BROWSER_MAX_NON_PROGRESS_RESTARTS) {
+          useDictationStore.setState({ error: "Speech recognition stopped responding. Tap the mic to try again." });
+          return;
+        }
       }
-      startBrowserRec(seq);
+      const delay = runText
+        ? BROWSER_RESTART_BASE_MS
+        : Math.min(BROWSER_RESTART_BASE_MS * 2 ** Math.max(0, nonProgressRestarts - 1), BROWSER_RESTART_MAX_MS);
+      clearBrowserRestartTimer();
+      restartTimer = setTimeout(() => {
+        restartTimer = null;
+        if (seq !== dictationSeq) return;
+        const cur = useDictationStore.getState();
+        if (!cur.active || cur.paused || cur.error) return;
+        startBrowserRec(seq);
+      }, delay);
     };
     activeRec = rec;
     rec.start();
-  } catch { activeRec = null; }
+  } catch (err) {
+    activeRec = null;
+    clearBrowserRestartTimer();
+    const detail = err instanceof Error && err.message.trim() ? err.message.trim() : "Speech recognition failed to start.";
+    if (seq === dictationSeq && useDictationStore.getState().active) {
+      useDictationStore.setState({ active: false, paused: false, mode: "idle", error: detail });
+    }
+  }
 }
 
 function startDaemonRec(threadId: string | null, seq: number): void {
@@ -141,7 +203,7 @@ function cleanupOwnedVoiceStore(seq: number): void {
     if (seq !== dictationSeq) return;
     const v = useVoiceStore.getState();
     if (v.autoDeliver && v.phase !== "idle") return;
-    if (v.partialText || v.finalText || v.error || !v.autoDeliver || v.phase !== "idle") patchVoice({ partialText: "", finalText: "", error: null, autoDeliver: true, phase: "idle", vadActive: false });
+    if (v.partialText || v.finalText || v.error || !v.autoDeliver || v.phase !== "idle") patchVoice({ partialText: "", finalText: "", error: null, autoDeliver: true, phase: "idle", vadActive: false, sessionContinuous: false });
   };
   if (voice.phase === "listening" || voice.activeSessionId !== null) {
     patchVoice({ partialText: "", finalText: "", error: null, autoDeliver: false });
@@ -193,7 +255,7 @@ export const useDictationStore = create<DictationState>((set, get) => ({
 
   stopDictation(onInsert) {
     const s = get();
-    const seq = dictationSeq;
+    const seq = ++dictationSeq;
     const transcript = resolveTranscript(s);
     stopBrowserRec(false);
     set(IDLE);
@@ -204,7 +266,7 @@ export const useDictationStore = create<DictationState>((set, get) => ({
 
   cancelDictation() {
     const s = get();
-    const seq = dictationSeq;
+    const seq = ++dictationSeq;
     stopBrowserRec(true);
     set(IDLE);
     if (s.usedVoiceStore) cleanupOwnedVoiceStore(seq);

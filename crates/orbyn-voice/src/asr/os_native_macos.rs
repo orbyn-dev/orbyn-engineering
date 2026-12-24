@@ -1,5 +1,6 @@
 //! In-process macOS `SFSpeechRecognizer` FFI bridge (`src/asr/macos_speech_bridge.m`).
 
+use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;
 use std::ptr::NonNull;
@@ -8,20 +9,22 @@ use std::time::{Duration, Instant};
 
 use crate::asr::AsrStream;
 use crate::asr::os_native::{
-    OsNativeBridgeEvent, TranscriptAccumulator, is_recoverable_no_speech_error,
+    OsNativeBridgeEvent, TaskRestartPolicy, TranscriptAccumulator, is_recoverable_no_speech_error,
 };
 use crate::error::{VoiceError, VoiceResult};
 use crate::types::{FinalTranscript, PartialTranscript, VoiceEngineKind};
 
 const SPEECH_FRAMEWORK_PATH: &str = "/System/Library/Frameworks/Speech.framework";
 const FINISH_TIMEOUT: Duration = Duration::from_secs(3);
-const NO_SPEECH_RESTART_COOLDOWN: Duration = Duration::from_millis(250);
+const MAX_COOLDOWN_PCM_SAMPLES: usize = 8_000; // <= 500 ms at 16 kHz mono
+const SPEECH_WAKE_RMS: f32 = 0.015;
 const ERR_BUF_LEN: usize = 512;
 
 const EVENT_PARTIAL: i32 = 0;
 const EVENT_FINAL: i32 = 1;
 const EVENT_ERROR: i32 = 2;
 const EVENT_NO_SPEECH: i32 = 3;
+const EVENT_RETRY: i32 = 4;
 
 type SpeechCallback = unsafe extern "C" fn(kind: i32, text: *const c_char, ctx: *mut c_void);
 
@@ -78,6 +81,7 @@ unsafe extern "C" fn speech_event_trampoline(kind: i32, text: *const c_char, ctx
         EVENT_FINAL => OsNativeBridgeEvent::Final { text: message },
         EVENT_ERROR => OsNativeBridgeEvent::Error { message },
         EVENT_NO_SPEECH => OsNativeBridgeEvent::NoSpeech,
+        EVENT_RETRY => OsNativeBridgeEvent::Retry { message },
         _ => return,
     };
     let _ = context.tx.send(event);
@@ -155,9 +159,12 @@ pub(super) struct OsNativeStream {
     sequence: u64,
     last_timestamp_ms: u64,
     accumulator: TranscriptAccumulator,
+    restart_policy: TaskRestartPolicy,
     bridge_error: Option<String>,
     cancelled: bool,
     restart_after: Option<Instant>,
+    wake_on_speech: bool,
+    cooldown_pcm: VecDeque<i16>,
     handle: Option<NonNull<c_void>>,
     cb_ctx: Option<NonNull<CallbackContext>>,
     rx: Receiver<OsNativeBridgeEvent>,
@@ -208,9 +215,12 @@ impl OsNativeStream {
             sequence: 0,
             last_timestamp_ms: 0,
             accumulator: TranscriptAccumulator::default(),
+            restart_policy: TaskRestartPolicy::default(),
             bridge_error: None,
             cancelled: false,
             restart_after: None,
+            wake_on_speech: false,
+            cooldown_pcm: VecDeque::new(),
             handle: Some(handle),
             cb_ctx: NonNull::new(cb_ctx_raw),
             rx,
@@ -221,29 +231,60 @@ impl OsNativeStream {
         if let Some(err) = self.bridge_error.clone() {
             return Err(VoiceError::Asr(err));
         }
-        let (mut latest, mut restart_delay) = (None, None);
+        let (mut latest, mut restart) = (None, None);
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 OsNativeBridgeEvent::Partial { text } => {
+                    if !text.trim().is_empty() {
+                        self.restart_policy.on_progress();
+                    }
                     if let Some(t) = self.accumulator.on_partial(&text) {
                         latest = Some((t, false));
                     }
                 }
                 OsNativeBridgeEvent::Final { text } => {
+                    let had_progress =
+                        !text.trim().is_empty() || self.accumulator.has_pending_partial();
                     if let Some(t) = self.accumulator.on_segment_final(&text) {
                         latest = Some((t, true));
                     }
-                    restart_delay = Some(Duration::ZERO);
+                    if had_progress {
+                        self.restart_policy.on_progress();
+                        restart = Some((Duration::ZERO, false));
+                    } else {
+                        match self
+                            .restart_policy
+                            .on_transient_failure("Empty speech recognition segment")
+                        {
+                            Ok(delay) => restart = Some((delay, false)),
+                            Err(msg) => {
+                                self.bridge_error = Some(msg.clone());
+                                self.destroy_handle();
+                                return Err(VoiceError::Asr(msg));
+                            }
+                        }
+                    }
                 }
                 OsNativeBridgeEvent::NoSpeech => {
                     self.accumulator.on_recoverable_no_speech();
-                    restart_delay = Some(NO_SPEECH_RESTART_COOLDOWN);
+                    restart = Some((self.restart_policy.on_no_speech(), true));
+                }
+                OsNativeBridgeEvent::Retry { message } => {
+                    self.accumulator.on_recoverable_no_speech();
+                    match self.restart_policy.on_transient_failure(&message) {
+                        Ok(delay) => restart = Some((delay, false)),
+                        Err(msg) => {
+                            self.bridge_error = Some(msg.clone());
+                            self.destroy_handle();
+                            return Err(VoiceError::Asr(msg));
+                        }
+                    }
                 }
                 OsNativeBridgeEvent::Error { message }
                     if is_recoverable_no_speech_error(&message) =>
                 {
                     self.accumulator.on_recoverable_no_speech();
-                    restart_delay = Some(NO_SPEECH_RESTART_COOLDOWN);
+                    restart = Some((self.restart_policy.on_no_speech(), true));
                 }
                 OsNativeBridgeEvent::Error { message } => {
                     self.bridge_error = Some(message.clone());
@@ -252,18 +293,29 @@ impl OsNativeStream {
                 }
             }
         }
-        if let Some(delay) = restart_delay {
+        if let Some((delay, wake_on_speech)) = restart {
             self.destroy_handle();
             self.restart_after = Some(Instant::now() + delay);
+            self.wake_on_speech = wake_on_speech;
         }
         Ok(latest)
     }
 
-    fn ensure_active_task(&mut self) -> VoiceResult<bool> {
+    fn buffer_cooldown_pcm(&mut self, pcm16: &[i16]) {
+        self.cooldown_pcm.extend(pcm16.iter().copied());
+        if self.cooldown_pcm.len() > MAX_COOLDOWN_PCM_SAMPLES {
+            let excess = self.cooldown_pcm.len() - MAX_COOLDOWN_PCM_SAMPLES;
+            self.cooldown_pcm.drain(..excess);
+        }
+    }
+
+    fn ensure_active_task(&mut self, speech_energy: bool) -> VoiceResult<bool> {
         if self.handle.is_some() {
             return Ok(true);
         }
-        if self.restart_after.is_some_and(|when| Instant::now() < when) {
+        if !(self.wake_on_speech && speech_energy)
+            && self.restart_after.is_some_and(|when| Instant::now() < when)
+        {
             return Ok(false);
         }
         let mut fresh = Self::spawn(&self.session_id, &self.locale)?;
@@ -271,6 +323,11 @@ impl OsNativeStream {
         self.cb_ctx = fresh.cb_ctx.take();
         std::mem::swap(&mut self.rx, &mut fresh.rx);
         self.restart_after = None;
+        self.wake_on_speech = false;
+        if !self.cooldown_pcm.is_empty() {
+            let buffered: Vec<i16> = self.cooldown_pcm.drain(..).collect();
+            let _ = self.push_pcm16(&buffered);
+        }
         Ok(true)
     }
 
@@ -315,18 +372,30 @@ impl AsrStream for OsNativeStream {
         }
         self.last_timestamp_ms = timestamp_ms;
         let mut latest = self.drain_events()?;
-        if self.ensure_active_task()? {
-            let pcm16 = f32_to_pcm16_samples(samples);
+        let rms = (samples.iter().map(|&s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
+        let speech_energy = rms >= SPEECH_WAKE_RMS;
+        let pcm16 = f32_to_pcm16_samples(samples);
+        if self.ensure_active_task(speech_energy)? {
             if !self.push_pcm16(&pcm16) {
                 latest = self.drain_events()?.or(latest);
-                if self.handle.is_some() || (self.ensure_active_task()? && !self.push_pcm16(&pcm16))
-                {
+                if self.handle.is_some() {
                     return Err(VoiceError::Asr(
                         "macOS SFSpeechRecognizer rejected audio buffer".to_string(),
                     ));
                 }
+                if self.ensure_active_task(speech_energy)? {
+                    if !self.push_pcm16(&pcm16) {
+                        return Err(VoiceError::Asr(
+                            "macOS SFSpeechRecognizer rejected audio buffer".to_string(),
+                        ));
+                    }
+                } else {
+                    self.buffer_cooldown_pcm(&pcm16);
+                }
             }
             latest = self.drain_events()?.or(latest);
+        } else {
+            self.buffer_cooldown_pcm(&pcm16);
         }
         if let Some((text, is_stable)) = latest {
             self.sequence += 1;
@@ -353,6 +422,7 @@ impl AsrStream for OsNativeStream {
             });
         }
 
+        self.cooldown_pcm.clear();
         let _ = self.drain_events()?;
         let mut trailing_final = None;
         if let Some(handle) = self.handle {
@@ -372,6 +442,14 @@ impl AsrStream for OsNativeStream {
                     }
                     Ok(OsNativeBridgeEvent::Final { text }) => trailing_final = Some(text),
                     Ok(OsNativeBridgeEvent::NoSpeech) => break,
+                    Ok(OsNativeBridgeEvent::Retry { message }) => {
+                        if !self.accumulator.combined().is_empty() {
+                            break;
+                        }
+                        self.bridge_error = Some(message.clone());
+                        self.destroy_handle();
+                        return Err(VoiceError::Asr(message));
+                    }
                     Ok(OsNativeBridgeEvent::Error { message })
                         if is_recoverable_no_speech_error(&message) =>
                     {
@@ -404,6 +482,7 @@ impl AsrStream for OsNativeStream {
 
     fn cancel(&mut self) {
         self.cancelled = true;
+        self.cooldown_pcm.clear();
         if let Some(handle) = self.handle {
             // SAFETY: `handle` is live until `destroy_handle` immediately after.
             unsafe {
@@ -439,11 +518,13 @@ mod tests {
         let partial = CString::new("hello").unwrap();
         let final_txt = CString::new("hello world").unwrap();
         let err_txt = CString::new("permission denied").unwrap();
+        let retry_txt = CString::new("Retry").unwrap();
 
         unsafe {
             speech_event_trampoline(EVENT_PARTIAL, partial.as_ptr(), ctx as *mut c_void);
             speech_event_trampoline(EVENT_FINAL, final_txt.as_ptr(), ctx as *mut c_void);
             speech_event_trampoline(EVENT_NO_SPEECH, std::ptr::null(), ctx as *mut c_void);
+            speech_event_trampoline(EVENT_RETRY, retry_txt.as_ptr(), ctx as *mut c_void);
             speech_event_trampoline(EVENT_ERROR, err_txt.as_ptr(), ctx as *mut c_void);
             speech_event_trampoline(EVENT_PARTIAL, partial.as_ptr(), std::ptr::null_mut());
             drop(Box::from_raw(ctx));
@@ -462,6 +543,12 @@ mod tests {
             }
         );
         assert_eq!(rx.try_recv().unwrap(), OsNativeBridgeEvent::NoSpeech);
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            OsNativeBridgeEvent::Retry {
+                message: "Retry".to_string()
+            }
+        );
         assert_eq!(
             rx.try_recv().unwrap(),
             OsNativeBridgeEvent::Error {
