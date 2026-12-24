@@ -25,6 +25,7 @@ import {
   inferCanonicalBotRole,
   type PlainStatusKey,
 } from "./crewFormat";
+import { isClickableCrewPath, openCrewPathInCode } from "../runpage/link";
 import { resolveConfiguredBotAvatar, useCrewProfiles } from "./crewProfileStore";
 
 export interface CrewTaskDetailDrawerProps {
@@ -355,6 +356,65 @@ export function CrewTaskDetailDrawer({
                 <section className="ch-drawer-section" aria-label="Goal">
                   <h3 className="ch-drawer-label">Goal</h3>
                   <p className="ch-drawer-copy">{purpose}</p>
+                </section>
+              ) : null}
+
+              {detail.brief.files.length > 0 ? (
+                <section className="ch-drawer-section" aria-label="Files">
+                  <h3 className="ch-drawer-label">Files</h3>
+                  <p className="ch-drawer-copy">
+                    {detail.brief.files.map((file, index) => (
+                      <span key={`${file}:${index}`}>
+                        {index > 0 ? ", " : null}
+                        {isClickableCrewPath(file) ? (
+                          <button
+                            type="button"
+                            className="linkish"
+                            title={`Open ${file} in Code`}
+                            onClick={() => openCrewPathInCode(file, { projectId, threadId })}
+                          >
+                            <code>{file}</code>
+                          </button>
+                        ) : (
+                          <code>{file}</code>
+                        )}
+                      </span>
+                    ))}
+                  </p>
+                </section>
+              ) : null}
+
+              {detail.findings.length > 0 ? (
+                <section className="ch-drawer-section" aria-label="Findings">
+                  <h3 className="ch-drawer-label">Findings</h3>
+                  <ul className="ch-drawer-stages">
+                    {detail.findings.slice(0, 6).map((finding) => {
+                      const where = `${finding.path}${finding.line > 0 ? `:${finding.line}` : ""}`;
+                      return (
+                        <li key={finding.id} className="ch-drawer-stage">
+                          <span className="ch-drawer-stage-name">{finding.claim}</span>
+                          {finding.path && isClickableCrewPath(finding.path) ? (
+                            <button
+                              type="button"
+                              className="linkish"
+                              title={`Open ${where} in Code`}
+                              onClick={() =>
+                                openCrewPathInCode(finding.path, {
+                                  projectId,
+                                  threadId,
+                                  line: finding.line > 0 ? finding.line : null,
+                                })
+                              }
+                            >
+                              <code>{where}</code>
+                            </button>
+                          ) : (
+                            <code>{where}</code>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </section>
               ) : null}
 

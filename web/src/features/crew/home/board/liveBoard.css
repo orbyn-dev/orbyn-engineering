@@ -521,6 +521,20 @@
 .lcb-compare-dl { margin: 0; display: grid; gap: 4px; font-size: var(--text-caption); }
 .lcb-compare-dl dt { color: var(--color-textSoft); font-weight: 600; }
 .lcb-compare-dl dd { margin: 0 0 4px; color: var(--color-text); overflow-wrap: anywhere; }
+.lcb-file-list { grid-column: 1 / -1; flex-wrap: wrap; gap: 4px 8px; }
+.lcb-file-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-blue, var(--tint-1));
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  text-align: left;
+  cursor: pointer;
+}
+.lcb-file-link:hover { text-decoration: underline; }
+.lcb-file-link:focus-visible { outline: 2px solid var(--color-blue, var(--tint-1)); outline-offset: 2px; border-radius: var(--radius-sm); }
 
 /* Compact (768px–1023px): horizontally scrollable 5-column board with sticky stage headers */
 @container (max-width: 1023px) and (min-width: 768px) {

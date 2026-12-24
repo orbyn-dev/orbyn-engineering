@@ -555,6 +555,7 @@ export function LiveCrewBoard({
           )}
 
           <WorkerStrip
+            threadId={threadId}
             workers={workers}
             selectedBotId={selectedBotId}
             stale={stale}

@@ -3,7 +3,81 @@
 // service's own is the one installed, and a test swaps in its own.
 import { ApiFailure } from "../../../api/client";
 import { useConnection } from "../../../product/state/connection";
+import { openCodeLocation, parseFileLocation } from "../../../product/state/navigation/codeNavigation";
+import { parseRoute } from "../../../product/state/route";
+import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { readRunLink } from "../flow/live/api";
+
+export function resolveCrewProjectId(explicit?: string | null, threadId?: string | null): string | null {
+  if (explicit) return explicit;
+  if (threadId) {
+    const threadProject = useWorkspace.getState().threads[threadId]?.project_id;
+    if (threadProject) return threadProject;
+  }
+  if (typeof window !== "undefined") {
+    const route = parseRoute(window.location.hash);
+    if (route.name === "pulls" && route.project) return route.project;
+    if (route.name === "crew" && route.repo) return route.repo;
+    if (route.name === "project") return route.projectId;
+    if (route.name === "thread") return useWorkspace.getState().threads[route.id]?.project_id ?? null;
+  }
+  const projects = useWorkspace.getState().projects.data;
+  return projects && projects.length === 1 ? (projects[0]?.id ?? null) : null;
+}
+
+const ABSOLUTE_CREW_PATH = /^(?:[\\/]|[a-z]:)/i;
+
+function sanitizeCrewPath(rawPath: string): { path: string; isDir: boolean } | null {
+  const trimmed = rawPath.trim();
+  // eslint-disable-next-line no-control-regex
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (ABSOLUTE_CREW_PATH.test(trimmed)) return null;
+  const isDir = /\/\*\*?$|\/$/.test(trimmed);
+  const clean = trimmed
+    .replaceAll("\\", "/")
+    .replace(/\/\*\*?$/, "")
+    .replace(/\/+$/, "")
+    .replace(/^(?:\.\/)+/, "");
+  if (!clean || clean === "." || clean.includes("*")) return null;
+  if (clean.split("/").some((segment) => segment === "..")) return null;
+  return { path: clean, isDir };
+}
+
+/** Parse a Crew file/owned-path token (`src/a.ts`, `src/dir/`, `src/dir/**`) and open it in Code mode. */
+export function openCrewPathInCode(
+  rawPath: string,
+  options: { projectId?: string | null; threadId?: string | null; worktreePath?: string | null; line?: number | null } = {},
+): boolean {
+  const sanitized = sanitizeCrewPath(rawPath);
+  if (!sanitized) return false;
+  const projectId = resolveCrewProjectId(options.projectId, options.threadId);
+  if (!projectId) {
+    useUi.getState().pushToast("Open a project first to view this file.");
+    return false;
+  }
+  const parsed = sanitized.isDir
+    ? { path: sanitized.path, line: null, endLine: null, column: null }
+    : parseFileLocation(sanitized.path, options.line ?? null);
+  if (!parsed.path || ABSOLUTE_CREW_PATH.test(parsed.path) || parsed.path.split(/[\\/]/).includes("..")) {
+    return false;
+  }
+  void openCodeLocation({
+    project_id: projectId,
+    path: parsed.path,
+    line: parsed.line,
+    ...(parsed.endLine != null ? { endLine: parsed.endLine } : {}),
+    column: parsed.column,
+    switch_to_ide: true,
+    ...(options.worktreePath ? { worktreePath: options.worktreePath } : {}),
+    ...(sanitized.isDir ? { directory: true } : {}),
+  }).catch(() => useUi.getState().pushToast("Couldn’t open this file in Code."));
+  return true;
+}
+
+export function isClickableCrewPath(rawPath: string): boolean {
+  return sanitizeCrewPath(rawPath) !== null;
+}
 
 export interface RunLink {
   /** The Crew task whose Flow read the Run tab shows. */

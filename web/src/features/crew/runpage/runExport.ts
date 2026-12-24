@@ -42,6 +42,8 @@ const STATES: Record<string, { word: string; tone: "ok" | "fail" | "run" | "stop
 };
 
 export interface RunPageFinding {
+  path: string;
+  line: number;
   where: string;
   claim: string;
   who: string;
@@ -339,6 +341,8 @@ export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunP
     files: detail.brief.files.slice(0, LIST_CAP).map((file) => cleanText(file, CAP.line)),
     budget: `${detail.brief.budget_turns} turns · ${detail.brief.budget_minutes} min`,
     findings: detail.findings.slice(0, LIST_CAP).map((one) => ({
+      path: cleanText(one.path, CAP.line),
+      line: typeof one.line === "number" && Number.isSafeInteger(one.line) && one.line > 0 ? one.line : 0,
       where: cleanText(`${one.path}${one.line > 0 ? `:${one.line}` : ""}`, CAP.line),
       claim: cleanText(one.claim, CAP.line),
       who: cleanText(`${one.lane} · round ${one.round}`, CAP.short),

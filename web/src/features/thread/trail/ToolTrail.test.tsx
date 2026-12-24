@@ -346,12 +346,12 @@ describe("the trail of tool calls", () => {
     expect(rows()[0]).toHaveTextContent("Edited 1 file");
   });
 
-  it("reads a block of a read: numbered lines and Open file", async () => {
+  it("reads a block of a read: numbered lines and Open in Code", async () => {
     render(<Trail items={[make("Read", { file_path: "/p/a.ts", offset: 12, limit: 2 }, { result: "    12→const a = 1\n    13→const b = 2" })]} />);
     expect(rows()[0]).toHaveTextContent("· lines 12–13");
     await userEvent.click(rows()[0]!);
     expect(screen.getByText("const a = 1")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open file" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open in Code" })).toBeInTheDocument();
   });
 
   it("shows a new file's first lines with its total", async () => {

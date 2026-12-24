@@ -11,12 +11,14 @@ import { RunPageShape } from "./shape";
  * the live task is absent (`404` or empty id), renders the read-only snapshot without an error alert (`runpage-other-device`). */
 export function RunTab({
   task,
+  projectId = null,
   pull,
   currentHead = null,
   onBack,
   saved,
 }: {
   task: string;
+  projectId?: string | null;
   pull: number | null;
   currentHead?: string | null;
   onBack?(): void;
@@ -29,6 +31,7 @@ export function RunTab({
     return saved ? (
       <RunPage
         detail={saved.detail}
+        projectId={projectId}
         savedRun={saved.run}
         savedArtifacts={saved.artifacts}
         fromSavedFile
@@ -48,6 +51,7 @@ export function RunTab({
       return saved ? (
         <RunPage
           detail={saved.detail}
+          projectId={projectId}
           savedRun={saved.run}
           savedArtifacts={saved.artifacts}
           fromSavedFile
@@ -72,6 +76,7 @@ export function RunTab({
   return (
     <RunPage
       detail={read.data}
+      projectId={projectId}
       pull={pull}
       currentHead={currentHead}
       onBack={onBack}

@@ -2,6 +2,7 @@ import { routeHref, type CrewOrigin } from "../../../../product/state/route";
 import { Loading } from "../../../../product/ui/states";
 import { NETWORK_ERROR, type ApiFailure } from "../../../../api/client";
 import type { AreaCoverageDetail } from "../../../../generated/AreaCoverageDetail";
+import { isClickableCrewPath, openCrewPathInCode } from "../../runpage/link";
 import { useCrewHref } from "../../shared/nav";
 import { Ic } from "../../shared/parts";
 import { count, dateOf, merges, NOT_MEASURED } from "./model";
@@ -34,7 +35,7 @@ function AreaError({ failure, onRetry }: { failure: ApiFailure; onRetry: () => v
   );
 }
 
-function AreaFilesBody({ detail, projectName }: { detail: AreaCoverageDetail; projectName: string }) {
+function AreaFilesBody({ project, detail, projectName }: { project: string; detail: AreaCoverageDetail; projectName: string }) {
   const notInQueueTotal = Math.max(0, detail.agent_lines - detail.reviewed_lines - detail.in_queue_lines);
   if (detail.agent_lines === 0 || detail.files.length === 0) {
     return (
@@ -76,7 +77,18 @@ function AreaFilesBody({ detail, projectName }: { detail: AreaCoverageDetail; pr
         <div className="cx-h">Not in a queue</div>
         {detail.files.flatMap((file) => [
           <div key={`${file.path}-0`}>
-            <b>{file.path}</b>
+            {isClickableCrewPath(file.path) ? (
+              <button
+                type="button"
+                className="cx-file-link"
+                title={`Open ${file.path} in Code`}
+                onClick={() => openCrewPathInCode(file.path, { projectId: project })}
+              >
+                <b>{file.path}</b>
+              </button>
+            ) : (
+              <b>{file.path}</b>
+            )}
             <small>{merges(file.merges)}</small>
           </div>,
           <div key={`${file.path}-1`}>
@@ -170,7 +182,7 @@ export function AreaCoverageView({
       </div>
       {read.status === "loading" ? <Loading label={`Reading files in ${area}`} rows={3} /> : null}
       {read.status === "error" ? <AreaError failure={read.error} onRetry={() => void read.reload()} /> : null}
-      {read.status === "ready" ? <AreaFilesBody detail={read.data} projectName={projectName} /> : null}
+      {read.status === "ready" ? <AreaFilesBody project={project} detail={read.data} projectName={projectName} /> : null}
     </>
   );
 }

@@ -10,6 +10,7 @@ import type {
   WorkerPointerEvent,
   WorkerPreviewFrame,
 } from "../../../../ui/workerPreview/coordinateTransform";
+import { isClickableCrewPath, openCrewPathInCode } from "../../runpage/link";
 import type { WorkerStripCard, WorkerSurfaceMode } from "./liveBoardModel";
 
 export interface WorkerPreviewBinding {
@@ -21,6 +22,7 @@ export interface WorkerPreviewBinding {
 }
 
 export interface WorkerStripProps {
+  threadId?: string;
   workers: readonly WorkerStripCard[];
   selectedBotId?: string | null;
   stale?: boolean;
@@ -63,6 +65,7 @@ function leaseLabel(worker: WorkerStripCard): string | null {
 }
 
 export function WorkerStrip({
+  threadId,
   workers,
   selectedBotId,
   stale = false,
@@ -232,6 +235,25 @@ export function WorkerStrip({
                         ) : (
                           <p className="lcb-muted">No diff or terminal output recorded yet.</p>
                         )}
+                        {worker.ownedPaths.length > 0 ? (
+                          <div className="lcb-row lcb-file-list" aria-label="Worker files">
+                            {worker.ownedPaths.slice(0, 4).map((ownedPath) =>
+                              isClickableCrewPath(ownedPath) ? (
+                                <button
+                                  key={ownedPath}
+                                  type="button"
+                                  className="lcb-file-link"
+                                  title={`Open ${ownedPath} in Code`}
+                                  onClick={() => openCrewPathInCode(ownedPath, { threadId, worktreePath: worker.checkout })}
+                                >
+                                  {ownedPath}
+                                </button>
+                              ) : (
+                                <span key={ownedPath} className="lcb-mono">{ownedPath}</span>
+                              ),
+                            )}
+                          </div>
+                        ) : null}
                       </div>
                     ) : (
                       <div
@@ -358,7 +380,25 @@ export function WorkerStrip({
                           </dd>
                           <dt>Write scope</dt>
                           <dd className="lcb-mono">
-                            {worker.ownedPaths.length > 0 ? worker.ownedPaths.join(", ") : "Not recorded"}
+                            {worker.ownedPaths.length > 0
+                              ? worker.ownedPaths.map((ownedPath, index) => (
+                                  <span key={`${ownedPath}:${index}`}>
+                                    {index > 0 ? ", " : null}
+                                    {isClickableCrewPath(ownedPath) ? (
+                                      <button
+                                        type="button"
+                                        className="lcb-file-link"
+                                        title={`Open ${ownedPath} in Code`}
+                                        onClick={() => openCrewPathInCode(ownedPath, { threadId, worktreePath: worker.checkout })}
+                                      >
+                                        {ownedPath}
+                                      </button>
+                                    ) : (
+                                      ownedPath
+                                    )}
+                                  </span>
+                                ))
+                              : "Not recorded"}
                           </dd>
                           <dt>Overlap window</dt>
                           <dd className="lcb-mono">{worker.overlapWindow ?? "Not recorded"}</dd>

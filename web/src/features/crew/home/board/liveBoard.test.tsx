@@ -480,8 +480,9 @@ describe("LiveCrewBoard & WorkerStrip UI", () => {
     expect(compareBtn).toHaveAttribute("aria-pressed", "true");
 
     const comparison = screen.getByRole("region", { name: "Worker comparison" });
-    expect(within(comparison).getByText("src/settings.ts, src/settings.test.ts")).toBeInTheDocument();
-    expect(within(comparison).getByText("tests/e2e/settings.spec.ts")).toBeInTheDocument();
+    expect(within(comparison).getByRole("button", { name: "src/settings.ts" })).toBeInTheDocument();
+    expect(within(comparison).getByRole("button", { name: "src/settings.test.ts" })).toBeInTheDocument();
+    expect(within(comparison).getByRole("button", { name: "tests/e2e/settings.spec.ts" })).toBeInTheDocument();
 
     await user.click(within(comparison).getByRole("button", { name: "Stop Builder" }));
     expect(onPauseWorkerInput).toHaveBeenCalledExactlyOnceWith("bot-builder");
