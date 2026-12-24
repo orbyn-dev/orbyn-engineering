@@ -23,24 +23,28 @@ export function SourceControlSection({ initialTab }: { initialTab?: SourceContro
   const isSourceControlRoute = route.name === "settings" && (route.section === "providers" || route.section === "source-control");
   const routeTab = isSourceControlRoute ? route.tab : undefined;
   const routeRow = isSourceControlRoute ? route.row : undefined;
-  const [activeTab, setActiveTab] = useState<SourceControlTab>(initialTab ?? routeTab ?? tabForRow(routeRow) ?? "git-prs");
+  const [activeTab, setActiveTab] = useState<SourceControlTab>(tabForRow(routeRow) ?? initialTab ?? routeTab ?? "git-prs");
   const baseId = useId();
   const gitPrsRef = useRef<HTMLDivElement | null>(null);
   const worktreesRef = useRef<HTMLDivElement | null>(null);
   const forgesRef = useRef<HTMLDivElement | null>(null);
   const prevRouteKey = useRef(`${routeTab ?? ""}|${routeRow ?? ""}`);
+  const hadVisitedRoute = useRef(isSourceControlRoute);
 
   useEffect(() => {
     if (!isSourceControlRoute) return;
     const nextKey = `${routeTab ?? ""}|${routeRow ?? ""}`;
+    const firstEntryFromOffRoute = !hadVisitedRoute.current;
+    hadVisitedRoute.current = true;
     if (nextKey !== prevRouteKey.current) {
       prevRouteKey.current = nextKey;
       const rowTab = tabForRow(routeRow);
-      if (routeTab) setActiveTab(routeTab);
-      else if (rowTab) setActiveTab(rowTab);
+      if (firstEntryFromOffRoute && initialTab && initialTab !== "git-prs" && routeTab === "git-prs" && !rowTab) return;
+      if (rowTab) setActiveTab(rowTab);
+      else if (routeTab) setActiveTab(routeTab);
       else if (!routeRow) setActiveTab("git-prs");
     }
-  }, [isSourceControlRoute, routeTab, routeRow]);
+  }, [isSourceControlRoute, routeTab, routeRow, initialTab]);
 
   const selectTab = useCallback((next: SourceControlTab, syncRoute = true) => {
     setActiveTab(next);
@@ -48,7 +52,7 @@ export function SourceControlSection({ initialTab }: { initialTab?: SourceContro
       navigate({
         name: "settings",
         section: route.section,
-        ...(next === "git-prs" ? {} : { tab: next }),
+        ...(route.section === "providers" ? { tab: next } : next === "git-prs" ? {} : { tab: next }),
       });
     }
   }, [route]);

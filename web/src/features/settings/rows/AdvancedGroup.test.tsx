@@ -63,3 +63,34 @@ it("opens when a bubbling reveal-setting event is dispatched from a descendant",
   expect(child).toBeVisible();
   expect(child.closest(".set-adv-body")).not.toHaveAttribute("hidden");
 });
+
+it("expands when defaultOpen flips to true or openSignal changes while defaultOpen is true", async () => {
+  const user = userEvent.setup();
+  const { rerender } = render(
+    <AdvancedGroup id="test-sync" defaultOpen={false} openSignal={null}>
+      <div id="sync-row">Synced content</div>
+    </AdvancedGroup>,
+  );
+
+  const toggle = screen.getByRole("button", { name: "Advanced" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+  rerender(
+    <AdvancedGroup id="test-sync" defaultOpen={true} openSignal="git-prs:">
+      <div id="sync-row">Synced content</div>
+    </AdvancedGroup>,
+  );
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+  // Manual collapse still works.
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+  // Navigating to another deep-linked tab re-opens it.
+  rerender(
+    <AdvancedGroup id="test-sync" defaultOpen={true} openSignal="worktrees:">
+      <div id="sync-row">Synced content</div>
+    </AdvancedGroup>,
+  );
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+});

@@ -41,6 +41,10 @@ describe("routes", () => {
     { name: "settings", section: "maintenance" },
     { name: "settings", section: "general", row: "search-engine" },
     { name: "settings", section: "general", machine: "remote/missing" },
+    { name: "settings", section: "providers", tab: "git-prs" },
+    { name: "settings", section: "providers", providerView: "add-provider" },
+    { name: "settings", section: "providers", providerView: "registry" },
+    { name: "settings", section: "providers", provider: "claude" },
     { name: "settings", section: "providers", tab: "worktrees", selection: { kind: "project_group", group_key: "group:/one?x" } },
     { name: "settings", section: "general", selection: { kind: "checkout", group_key: "group:/one", project_id: "id/2" } },
     { name: "archive" },
@@ -254,7 +258,7 @@ describe("routes", () => {
   it("preserves explicit malformed IDs and selection across settings navigation", () => {
     expect(parseRoute("#/settings/source-control?tab=worktrees&project=g?bad")).toEqual({ name: "settings", section: "providers", tab: "worktrees", selection: { kind: "project_group", group_key: "g?bad" } });
     expect(parseRoute("#/settings/source-control?tab=worktrees&checkout=gone")).toEqual({ name: "settings", section: "providers", tab: "worktrees", selection: { kind: "checkout", group_key: "", project_id: "gone" } });
-    expect(parseRoute("#/settings/source-control?project=")).toEqual({ name: "settings", section: "providers", selection: { kind: "project_group", group_key: "" } });
+    expect(parseRoute("#/settings/source-control?project=")).toEqual({ name: "settings", section: "providers", tab: "git-prs", selection: { kind: "project_group", group_key: "" } });
     window.location.hash = "#/settings/source-control?project=g&checkout=p";
     navigate({ name: "settings", section: "chat" });
     expect(window.location.hash).toBe("#/settings/chat?project=g&checkout=p");
@@ -283,12 +287,12 @@ describe("routes", () => {
   });
 
   it("redirects retired diffs and worktrees routes to Providers & Models while preserving scope and rows", () => {
-    expect(parseRoute("#/settings/diffs")).toEqual({ name: "settings", section: "providers" });
-    expect(parseRoute("#/settings/diffs/merge-method?project=g")).toEqual({ name: "settings", section: "providers", row: "merge-method", selection: { kind: "project_group", group_key: "g" } });
-    expect(parseRoute("#/settings/diffs/diff-view")).toEqual({ name: "settings", section: "providers" });
-    expect(parseRoute("#/settings/diffs/remove-agent-credits-on-merge")).toEqual({ name: "settings", section: "providers", row: "coauthor-attribution" });
-    expect(parseRoute("#/settings/diffs/guide-model")).toEqual({ name: "settings", section: "providers", row: "review-guides" });
-    expect(parseRoute("#/settings/diffs/guide-instructions")).toEqual({ name: "settings", section: "providers", row: "review-guides" });
+    expect(parseRoute("#/settings/diffs")).toEqual({ name: "settings", section: "providers", tab: "git-prs" });
+    expect(parseRoute("#/settings/diffs/merge-method?project=g")).toEqual({ name: "settings", section: "providers", tab: "git-prs", row: "merge-method", selection: { kind: "project_group", group_key: "g" } });
+    expect(parseRoute("#/settings/diffs/diff-view")).toEqual({ name: "settings", section: "providers", tab: "git-prs" });
+    expect(parseRoute("#/settings/diffs/remove-agent-credits-on-merge")).toEqual({ name: "settings", section: "providers", tab: "git-prs", row: "coauthor-attribution" });
+    expect(parseRoute("#/settings/diffs/guide-model")).toEqual({ name: "settings", section: "providers", tab: "git-prs", row: "review-guides" });
+    expect(parseRoute("#/settings/diffs/guide-instructions")).toEqual({ name: "settings", section: "providers", tab: "git-prs", row: "review-guides" });
     expect(parseRoute("#/settings/worktrees")).toEqual({ name: "settings", section: "providers", tab: "worktrees" });
     expect(parseRoute("#/settings/worktrees/branch-prefix?project=g&checkout=p")).toEqual({
       name: "settings", section: "providers", tab: "worktrees", row: "branch-prefix",

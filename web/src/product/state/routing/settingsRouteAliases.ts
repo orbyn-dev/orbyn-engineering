@@ -63,9 +63,10 @@ export function resolveLegacySettingsRoute(first: string | undefined, second: st
   if (first === "diffs" || first === "worktrees") {
     const mapped = row ? (RETIRED_GIT_ROWS.get(row) ?? row) : undefined;
     const dropped = first === "diffs" && (second === "diff-view" || second === "ignore-whitespace-changes");
-    return { name: "settings", section: "providers", ...(first === "worktrees" ? { tab: "worktrees" as const } : {}), ...(mapped && !dropped ? { row: mapped } : {}), ...scope };
+    const targetTab: SourceControlTab = first === "worktrees" ? "worktrees" : "git-prs";
+    return { name: "settings", section: "providers", tab: targetTab, ...(mapped && !dropped ? { row: mapped } : {}), ...scope };
   }
-  if (first === "source-control" || first === "git") return { name: "settings", section: "providers", ...(tab && tab !== "git-prs" ? { tab } : {}), ...(row ? { row } : {}), ...scope };
+  if (first === "source-control" || first === "git") return { name: "settings", section: "providers", tab: tab ?? "git-prs", ...(row ? { row } : {}), ...scope };
   if (first === "general" && second === "poll-pull-requests") return { name: "settings", section: "providers", row: "poll-pull-requests", ...scope };
   if (first === "general" && second === "quick-launcher") return { name: "settings", section: "maintenance", row: "quick-launcher", ...scope };
   if (first === "threads") { const mapped = row && !DROPPED_THREAD_ROWS.has(row) ? (RETIRED_THREAD_ROWS.get(row) ?? row) : undefined; return { name: "settings", section: "general", ...(mapped ? { row: mapped } : {}), ...scope }; }
