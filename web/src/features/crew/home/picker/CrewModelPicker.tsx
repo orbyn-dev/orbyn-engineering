@@ -44,6 +44,30 @@ interface PickerRow {
 interface PickerGroup {
   provider: string;
   rows: PickerRow[];
+  fallbackNote: string | null;
+}
+
+function fallbackNoteForProvider(
+  provider: string,
+  loading: boolean,
+  entry: ReturnType<typeof useModelStore.getState>["byEngine"][string] | undefined,
+  storeError: string | null | undefined,
+  hasCustomModel: boolean,
+): string {
+  if (loading) return `Loading live models from ${provider}…`;
+  if (entry?.error || storeError) {
+    return hasCustomModel
+      ? "Live model list unavailable — keeping your selected model or provider default."
+      : `Live model list unavailable — ${provider} will use its default model.`;
+  }
+  if (entry?.source === "documented" || entry?.fallback) {
+    return hasCustomModel
+      ? "Live model list not reported — keeping your selected model or provider default."
+      : `Live model list not reported — ${provider} will use its default model.`;
+  }
+  return hasCustomModel
+    ? `Only your selected model and provider default are available until ${provider} reports live models.`
+    : `Only provider default is available until ${provider} reports live models.`;
 }
 
 export interface CrewModelPickerProps {
@@ -89,6 +113,8 @@ function CrewModelPopover({
   onClose,
 }: CrewModelPopoverProps): JSX.Element {
   const byEngine = useModelStore((state) => state.byEngine);
+  const loadingByEngine = useModelStore((state) => state.loading);
+  const errorByEngine = useModelStore((state) => state.errors);
   const [chip, setChip] = useState(ALL);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(-1);
@@ -146,7 +172,8 @@ function CrewModelPopover({
     const out: PickerGroup[] = [];
     for (const p of providers) {
       if (!searching && chip !== ALL && p !== chip) continue;
-      const engineEntry = byEngine[toWireProvider(p)];
+      const wire = toWireProvider(p);
+      const engineEntry = byEngine[wire];
       const live =
         liveModelsFor(p) ??
         (isAuthoritativeEngineModels(engineEntry) ? engineEntry.models : undefined);
@@ -160,10 +187,15 @@ function CrewModelPopover({
         }
         rows.push({ provider: p, option, liveModel: liveById.get(option.value) });
       }
-      if (rows.length > 0) out.push({ provider: p, rows });
+      const hasLive = Boolean(live && live.length > 0);
+      const hasCustomModel = p === provider && !isDefaultCrewModel(model);
+      const fallbackNote = !searching && !hasLive
+        ? fallbackNoteForProvider(p, Boolean(loadingByEngine[wire]), engineEntry, errorByEngine[wire], hasCustomModel)
+        : null;
+      if (rows.length > 0) out.push({ provider: p, rows, fallbackNote });
     }
     return out;
-  }, [providers, provider, model, liveModelsFor, byEngine, query, searching, chip]);
+  }, [providers, provider, model, liveModelsFor, byEngine, loadingByEngine, errorByEngine, query, searching, chip]);
 
   const ordered = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
   const indexOf = useMemo(
@@ -380,6 +412,9 @@ function CrewModelPopover({
                   </div>
                 );
               })}
+              {group.fallbackNote ? (
+                <p className="crew-model-fallback-note" role="note">{group.fallbackNote}</p>
+              ) : null}
             </div>
           ))}
           {ordered.length === 0 ? (

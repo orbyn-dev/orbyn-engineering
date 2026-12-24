@@ -9,6 +9,7 @@ import {
   useEngineReadiness,
 } from "../../../../product/engines/readiness";
 import { toWireProvider } from "../crewProfileCodec";
+import "../../../enginehost";
 import "./readiness.css";
 
 /** One provider's readiness for the bots that run on it: installed, reachable, signed in, models, session. */
