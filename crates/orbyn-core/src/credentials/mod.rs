@@ -63,8 +63,9 @@ pub use env_sets::{
     MAX_VALUE_BYTES, check_key_name, default_env_service,
 };
 pub use instance_secrets::{
-    INSTANCE_ENV_DEV_SERVICE, INSTANCE_ENV_RELEASE_SERVICE, InstanceSecretError,
-    InstanceSecretStatus, InstanceSecrets, MAX_INSTANCE_SECRETS, default_instance_env_service,
+    HARNESS_SECRET_INSTANCE_PREFIX, INSTANCE_ENV_DEV_SERVICE, INSTANCE_ENV_RELEASE_SERVICE,
+    InstanceSecretError, InstanceSecretStatus, InstanceSecrets, MAX_INSTANCE_SECRETS,
+    default_instance_env_service, valid_harness_profile_id,
 };
 pub use vault::{
     KeychainOrFileKeyProvider, MemoryVaultKeyProvider, VaultKeyProvider, VaultService,

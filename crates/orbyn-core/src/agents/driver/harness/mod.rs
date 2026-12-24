@@ -22,8 +22,9 @@ pub use connections::{
 };
 pub use context_usage::{build_harness_context_from_store, to_thread_usage};
 pub use credentials::{
-    CredentialError, HarnessCredentialResolver, InstanceSecretHarnessResolver,
-    MemoryHarnessCredentialResolver, RedactedSecret,
+    CredentialError, HARNESS_SECRET_KEY, HarnessCredentialResolver, InstanceSecretHarnessResolver,
+    MemoryHarnessCredentialResolver, RedactedSecret, canonical_harness_credential_ref,
+    is_harness_managed_credential_ref, validate_secret_value,
 };
 pub use custom_probe::{
     ProbeOutcome, ProbePolicy, ProbeStatus, probe_custom_endpoint,
