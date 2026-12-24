@@ -150,10 +150,10 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
         <RecordSlot onReady={onOpenerReady} view={continuity} id="continuity" label="Continuity" render={(state, view) => {
           const paused = state.checkpoints.find((checkpoint) => checkpoint.status === "paused_for_owner");
           const holds = state.activeHolds.filter((hold) => !hold.clearedAt);
-          const mode = state.policies[0]?.mode === "authorized_fallback" ? "Authorized fallback" : "Strict (NoSilentModelSwap)";
+          const mode = state.policies[0]?.mode === "authorized_fallback" ? "Authorized fallback" : "Strict — keeps selected model";
           const summary = paused ? paused.interruptionReason ?? paused.objective : holds.length ? `${holds.length} active provider ${holds.length === 1 ? "hold" : "holds"}` : "No paused checkpoints";
           const alert = Boolean(paused || holds.length);
-          return <Receipt id="continuity" label="Continuity" tone={alert ? "wait" : "good"} mark={alert ? "!" : "✓"} state={alert ? "ready" : "empty"} summary={summary} meta={paused ? `${mode} · PauseForOwner` : mode} writeError={view.writeError} onRetry={view.retry}
+          return <Receipt id="continuity" label="Continuity" tone={alert ? "wait" : "good"} mark={alert ? "!" : "✓"} state={alert ? "ready" : "empty"} summary={summary} meta={paused ? `${mode} · Pause for owner` : mode} writeError={view.writeError} onRetry={view.retry}
             actions={<>{paused ? <button type="button" className="cng-rec-act primary" disabled={view.busy} onClick={() => void view.write(() => api.resumeCheckpoint(paused.id))}>Resume</button> : null}
               <button type="button" className="cng-rec-act" aria-label="Open Continuity detail" {...opener("continuity")}>Open</button></>} />;
         }} />

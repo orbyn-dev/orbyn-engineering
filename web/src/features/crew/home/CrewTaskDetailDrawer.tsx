@@ -11,7 +11,6 @@ import { useUi } from "../../../product/state/ui";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button, IconButton } from "../../../ui/controls";
 import { BotFace, type BotFaceStyle, type BotRole as CanonicalBotRole } from "../bot-faces";
-import { toCanonicalBotRole } from "./botRole";
 import { ReviewConsents } from "../flow/live/ReviewConsent";
 import { taskFinal } from "../flow/live/model";
 import { useFlowTask } from "../flow/live/useFlow";
@@ -26,7 +25,7 @@ import {
   inferCanonicalBotRole,
   type PlainStatusKey,
 } from "./crewFormat";
-import { useCrewProfiles } from "./crewProfileStore";
+import { resolveConfiguredBotAvatar, useCrewProfiles } from "./crewProfileStore";
 
 export interface CrewTaskDetailDrawerProps {
   taskId: string | null;
@@ -141,10 +140,9 @@ export function CrewTaskDetailDrawer({
   const read = useFlowTask(taskId ?? "", enabled);
   // A failed refresh retains the previous payload in useAsync. Never offer actions on that snapshot.
   const detail = read.status === "ready" && read.data.row.id === taskId ? read.data : null;
-  const botAnimations = useCrewProfiles((state) => state.global.botAnimations);
+  const globalProfile = useCrewProfiles((state) => state.global);
+  const botAnimations = globalProfile.botAnimations;
   const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
-  const globalRoles = useCrewProfiles((state) => state.global.roles);
-  const globalDefaultFaceStyle = useCrewProfiles((state) => state.global.defaultFaceStyle);
   const uiAnimations = useUi((state) => state.botAnimations);
   const animated = uiAnimations && botAnimations !== "off";
   const remote = useConnection((state) => state.remote);
@@ -236,17 +234,13 @@ export function CrewTaskDetailDrawer({
     botRole ??
     inferCanonicalBotRole(botName ?? detail?.row.owner ?? detail?.row.kind, "builder");
   const resolvedBotName = friendlyBotName(botName ?? detail?.row.owner, resolvedRole);
-  const resolvedFaceStyle = botFaceStyle ?? (() => {
-    const roles = projectProfile && !projectProfile.useGlobalDefaults ? projectProfile.roles : globalRoles;
-    const match = roles.find((entry) =>
-      (botName && entry.name.toLowerCase() === botName.toLowerCase()) ||
-      toCanonicalBotRole(entry.role) === resolvedRole,
-    );
-    if (!match) return undefined;
-    return (projectProfile && !projectProfile.useGlobalDefaults) || match.faceStyle !== globalDefaultFaceStyle
-      ? match.faceStyle
-      : undefined;
-  })();
+  const resolvedAvatar = resolveConfiguredBotAvatar(
+    globalProfile,
+    projectProfile,
+    resolvedRole,
+    undefined,
+    { botName: botName ?? detail?.row.owner, ...(botFaceStyle ? { face_style: botFaceStyle } : {}) },
+  );
   const title = detail ? friendlyTaskTitle(detail.row.name, "Team task") : "Task details";
 
   const setupHref = routeHref({
@@ -305,7 +299,10 @@ export function CrewTaskDetailDrawer({
           <div className="ch-drawer-title-group">
             <BotFace
               role={resolvedRole}
-              faceStyle={resolvedFaceStyle}
+              faceStyle={resolvedAvatar.faceStyle}
+              shape={resolvedAvatar.silhouetteShape}
+              color={resolvedAvatar.color}
+              sunglasses={resolvedAvatar.sunglasses}
               phaseSeed={botName ?? detail?.row.owner ?? resolvedRole}
               state={detail ? botStateForPlainStatus(plainStatus) : "idle"}
               size={28}
@@ -418,7 +415,7 @@ export function CrewTaskDetailDrawer({
                 ) : null}
                 {isActive ? (
                   <Button
-                    tone="quiet"
+                    tone="danger"
                     small
                     disabled={busy || remote}
                     title={remoteWhy}

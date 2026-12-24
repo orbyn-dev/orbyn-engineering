@@ -133,4 +133,66 @@ describe("CrewSurface", () => {
     expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&view=merge-queue&project=p-notes");
     expect(screen.getByRole("region", { name: "Merge queue" })).toBeVisible();
   });
+
+  it("rewrites sequential legacy hashes (board, map, lanes) cleanly even when normalized tab stays activity", async () => {
+    on("crew");
+    window.location.hash = "#/crew/flow";
+    render(<CrewSurface tab="activity" />);
+    await waitFor(() => expect(window.location.hash).toBe("#/crew/activity"));
+
+    for (const hash of ["#/crew/board", "#/crew/map", "#/crew/lanes", "#/crew/flow"]) {
+      act(() => {
+        window.location.hash = hash;
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+      await waitFor(() => expect(window.location.hash).toBe("#/crew/activity"));
+    }
+  });
+
+  it("wires ?view=dashboard, ?view=digest, and gives empty MergeQueueView a Back to Activity exit", async () => {
+    const user = userEvent.setup();
+    on("crew-empty");
+    useWorkspace.setState({ projects: { data: [
+      { id: "p-app", name: "orbyn-engineering-app", trusted: true, is_git: true, path: "/fixture/app" } as Project,
+      { id: "p-site", name: "marketing-site", trusted: true, is_git: true, path: "/fixture/site" } as Project,
+    ], loading: false, error: null } });
+
+    window.location.hash = "#/crew/activity?view=merge-queue";
+    const view = render(<CrewSurface tab="activity" />);
+    expect(await screen.findByText("Nothing in the merge queue")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "← Back to Activity" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/crew/activity?project=p-app"));
+
+    on("crew");
+    act(() => {
+      window.location.hash = "#/crew/activity?view=dashboard&project=p-app";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(await screen.findByRole("button", { name: "← Back to Activity" })).toBeVisible();
+
+    // Switching project inside ?view=dashboard stays in activity/dashboard without injecting filter=reviewer.
+    const projectMenuBtn = await screen.findByRole("button", { name: /Project:/ });
+    await user.click(projectMenuBtn);
+    await user.click(within(screen.getByRole("menu", { name: "Project" })).getByRole("menuitemradio", { name: "marketing-site" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/crew/activity?view=dashboard&project=p-site"));
+
+    // When filter=reviewer IS active on ?view=dashboard, switching project preserves it.
+    act(() => {
+      window.location.hash = "#/crew/activity?filter=reviewer&view=dashboard&project=p-site";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    const projectMenuBtn2 = await screen.findByRole("button", { name: /Project:/ });
+    await user.click(projectMenuBtn2);
+    await user.click(within(screen.getByRole("menu", { name: "Project" })).getByRole("menuitemradio", { name: "orbyn-engineering-app" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&view=dashboard&project=p-app"));
+
+    act(() => {
+      window.location.hash = "#/crew/activity?filter=reviewer&view=digest&project=p-app";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(await screen.findByRole("region", { name: "Return briefing record" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Back to Activity" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/crew/activity?project=p-app"));
+    view.unmount();
+  });
 });

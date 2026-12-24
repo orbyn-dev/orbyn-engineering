@@ -12,6 +12,9 @@ import { useFlowCrews } from "../flow/live/useFlow";
 import { NeedsYouInbox } from "../needsyou/NeedsYouInbox";
 import { NeedsYouShared, useSharedNeeds } from "../needsyou/NeedsYouShared";
 import { MergeQueueView } from "../autopilot/review/MergeQueueView";
+import { LiveDashboard } from "../dashboard/LiveDashboard";
+import { RecordDestination } from "../nextgen/ActivityRecords";
+import { EmptyState } from "../autopilot/review/Parts";
 import {
   BackgroundActivityReader,
   CrewActivityTab,
@@ -109,7 +112,9 @@ function CrewHomeContent({
   const team = useCrewTeamPresence(tab === "team" ? selectedProjectId : null);
   const shared = useSharedNeeds();
   const needs = shared?.state;
-  const inboxCount = needs?.status === "ready" ? needs.items.filter((item) => item.kind !== "autonomy").length : 0;
+  const inboxCount = needs?.status === "ready"
+    ? needs.globalCount ?? needs.items.filter((item) => item.kind !== "autonomy").length
+    : 0;
   const requestId = tab === "inbox" ? shared?.requestId : undefined;
   const setRequestId = shared?.setRequestId;
   useEffect(() => {
@@ -121,7 +126,31 @@ function CrewHomeContent({
   const selectTab = (next: CrewHomeTab, request?: string) => {
     setRequestId?.(request);
     setTab(next);
-    redirect({ name: "crew", tab: next, ...(pickedProjectId && selectedProjectId ? { repo: selectedProjectId } : {}) });
+    const repo = pickedProjectId && selectedProjectId
+      ? selectedProjectId
+      : tab === "inbox" && next !== "inbox"
+        ? shared?.project ?? undefined
+        : undefined;
+    redirect({ name: "crew", tab: next, ...(repo ? { repo } : {}) });
+  };
+
+  const backToActivity = () => {
+    redirect({ name: "crew", tab: "activity", ...(selectedProjectId ? { repo: selectedProjectId } : {}) });
+  };
+
+  const handleDashboardChoice = (next: string, period: 30 | 60 | 90) => {
+    const hashFilter = new URLSearchParams(window.location.hash.split("?")[1]).get("filter");
+    const activeFilter = hashFilter === "reviewer" || initialFilter === "reviewer" ? "reviewer" : undefined;
+    const repo = next === "*" ? undefined : next;
+    if (repo) setPickedProjectId(repo);
+    redirect({
+      name: "crew",
+      tab: "activity",
+      view: "dashboard",
+      ...(activeFilter ? { filter: activeFilter } : {}),
+      ...(repo ? { repo } : {}),
+      days: period,
+    });
   };
 
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -287,7 +316,37 @@ function CrewHomeContent({
         ) : tab === "activity" ? (
           initialView === "merge-queue" ? (
             <div className="ch-body">
-              <MergeQueueView />
+              <MergeQueueView onBack={backToActivity} />
+            </div>
+          ) : initialView === "dashboard" ? (
+            <div className="ch-body">
+              <div className="ch-subview-bar">
+                <NativeButton variant="ghost" size="sm" onClick={backToActivity}>
+                  ← Back to Activity
+                </NativeButton>
+              </div>
+              <LiveDashboard wanted={selectedProjectId ?? undefined} onChoice={handleDashboardChoice} />
+            </div>
+          ) : initialView === "digest" ? (
+            <div className="ch-body">
+              {selectedProjectId ? (
+                <RecordDestination
+                  key={`${selectedProjectId}-while-away`}
+                  projectId={selectedProjectId}
+                  destination="while-away"
+                  onBack={backToActivity}
+                />
+              ) : (
+                <EmptyState
+                  heading="No project selected for digest"
+                  text="Choose a project to view its return briefing and outcome digest."
+                  action={
+                    <NativeButton variant="secondary" size="sm" onClick={backToActivity}>
+                      ← Back to Activity
+                    </NativeButton>
+                  }
+                />
+              )}
             </div>
           ) : (
             <CrewActivityPanel

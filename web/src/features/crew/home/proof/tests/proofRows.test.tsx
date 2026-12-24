@@ -104,7 +104,9 @@ describe("S4 proof rows model", () => {
     const unknown = buildProofRows("p-app", [candidate("task-unknown", "Read the log", null)])[0]!;
     expect(unknown.state).toBe("unknown");
     expect(unknown.statusLabel).toBe("Unknown");
-    expect(unknown.activityMeta).toBe("Current head Unknown; not shown as Fresh · 3 checks passed");
+    expect(unknown.activityMeta).toBe("Current head unavailable · 3 checks passed");
+    expect(unknown.briefingMeta).toBe("Current head unavailable · 3 checks passed");
+    expect(unknown.activityMeta).not.toContain("Fresh");
     expect(unknown.briefingLabel).toBe("Proof unknown");
     expect(unknown.historical).toBe(false);
 
@@ -214,7 +216,7 @@ describe("S4 bounded proof reads", () => {
     expect(rows[1]).toHaveAttribute("data-href", "#/pulls/p-app/143?run=1");
     expect(rows[1]).toHaveAttribute("data-role", "designer");
     expect(rows[2]).toHaveAttribute("data-role", "reviewer");
-    expect(rows[2]?.textContent).toContain("Current head Unknown; not shown as Fresh");
+    expect(rows[2]?.textContent).toContain("Current head unavailable");
   });
 
   it("does not read when disabled", async () => {
@@ -300,7 +302,8 @@ describe("S4 proof row surfaces", () => {
     expect(within(list).getByText("Proof · Update the login docs")).toBeVisible();
     expect(within(list).getByText("3 checks passed · current head a41c9e2 · Fresh · 1 reviewer lane")).toBeVisible();
     expect(within(list).getByText("Stale · 3 checks passed covers a41c9e2; current head e7d03bb")).toBeVisible();
-    expect(within(list).getByText("Current head Unknown; not shown as Fresh · 3 checks passed")).toBeVisible();
+    expect(within(list).getByText("Current head unavailable · 3 checks passed")).toBeVisible();
+    expect(list.querySelectorAll(".bf-root[data-shape]")).toHaveLength(4);
     expect(within(list).getByText("Not recorded · no run proof or commit recorded")).toBeVisible();
     expect(within(list).getByText("Fresh")).toBeVisible();
     expect(within(list).getByText("Stale")).toBeVisible();
