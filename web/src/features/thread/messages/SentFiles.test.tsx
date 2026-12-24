@@ -56,7 +56,7 @@ it("x-chat-attach: shows what the message carried with file-type icons and revea
   });
 });
 
-it("opens Markdown from the worker checkout in preview first, then in the editor with the requested line and column", async () => {
+it("opens Markdown from the worker checkout directly in Code on click, and in Quick Peek on Alt+Click", async () => {
   const open = vi.spyOn(useIdeMode.getState(), "openInIde").mockResolvedValue(undefined);
   vi.spyOn(threadApi, "readThreadFile").mockResolvedValue({
     path: "src/lib.ts",
@@ -72,9 +72,14 @@ it("opens Markdown from the worker checkout in preview first, then in the editor
     worktree: { path: "/feature", branch: "feature", base: "main" } } } });
   render(<ChatSourceLinks threadId="worker"><Markdown text="[View source](/feature/src/lib.ts#L28C4)" /></ChatSourceLinks>);
   await userEvent.click(screen.getByRole("button", { name: "View source" }));
+  await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith({
+    project_id: "p", path: "src/lib.ts", line: 28, column: 4, switch_to_ide: true, worktreePath: "/feature",
+  }));
+  open.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "View source" }), { altKey: true });
   const dialog = await screen.findByRole("dialog", { name: /File preview/ });
   expect(open).not.toHaveBeenCalled();
-  await userEvent.click(within(dialog).getByRole("button", { name: "Open in editor" }));
+  await userEvent.click(within(dialog).getByRole("button", { name: "Open in Code" }));
   expect(open).toHaveBeenCalledExactlyOnceWith({
     project_id: "p", path: "src/lib.ts", line: 28, column: 4, switch_to_ide: true, worktreePath: "/feature",
   });
@@ -268,10 +273,9 @@ it("does not override a manual switch to Code when a task-folder lookup arrives 
   }
 });
 
-it.each(["p", "secondary"])("refuses a native jump that cannot identify task repository %s", async repoId => {
+it.each(["p", "secondary"])("routes native GPUI host jumps for task repository %s with full checkout coordinates", async repoId => {
   const initial = useIdeMode.getState();
-  const openInIde = vi.fn();
-  const toast = vi.spyOn(useUi.getState(), "pushToast").mockReturnValue(1);
+  const openInIde = vi.fn().mockResolvedValue(undefined);
   vi.mocked(api.resolveThreadPath).mockResolvedValueOnce({ ...resolvedRepoPath, repo_id: repoId });
   const native = { available: true, mode: "ade", dock: "docked", host: "rscode-gpui",
     project_id: "p", worktree_path: "/another", active_file: null, reason: null } as const;
@@ -279,11 +283,18 @@ it.each(["p", "secondary"])("refuses a native jump that cannot identify task rep
     useIdeMode.setState({ status: repoId === "p" ? native : null, localMode: "ade", openInIde });
     vi.spyOn(reposApi(), "taskFolder").mockImplementationOnce(async () => {
       useIdeMode.setState({ status: native });
-      return taskFolder;
+      return { ...taskFolder, repos: [{ ...taskRepo, repo_id: repoId }] };
     });
     await openChatSource("t", "client/source.ts", 5);
-    expect(openInIde).not.toHaveBeenCalled();
-    expect(toast).toHaveBeenCalledWith(expect.stringContaining("native editor"));
+    expect(openInIde).toHaveBeenCalledExactlyOnceWith({
+      project_id: "p",
+      path: "source.ts",
+      line: 5,
+      column: null,
+      switch_to_ide: true,
+      worktreePath: "/repo/client",
+      ...(repoId === "p" ? {} : { repoId }),
+    });
   } finally {
     useIdeMode.setState({ status: initial.status, localMode: initial.localMode, openInIde: initial.openInIde });
   }
