@@ -21,6 +21,10 @@
   gap: 20px;
 }
 
+.shell:has(> .titlebar[data-bar="float"]) .inspect-sheet {
+  padding-top: calc(var(--titlebar-h) + 12px);
+}
+
 .inspect-header {
   display: flex;
   flex-wrap: wrap;
@@ -47,10 +51,15 @@
 
 .inspect-title {
   margin: 0;
-  font-size: var(--text-heading);
-  font-weight: 600;
-  line-height: 1.25;
+  font-size: var(--text-page);
+  font-weight: 500;
+  line-height: 28px;
+  letter-spacing: -0.015em;
   color: var(--color-text);
+}
+
+.inspect-title:focus {
+  outline: none;
 }
 
 .inspect-subtitle {

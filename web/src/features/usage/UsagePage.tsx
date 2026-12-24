@@ -47,7 +47,7 @@ const TABS: { id: UsageMetric; label: string; title: string }[] = [
   { id: "cost", label: "Cost", title: "Usage · Cost" },
   { id: "limits", label: "Limits", title: "Usage · Limits" },
   { id: "billing", label: "Account billing", title: "Usage · Account billing" },
-  { id: "session", label: "Sessions", title: "Usage · Session" },
+  { id: "session", label: "Sessions", title: "Usage · Sessions" },
 ];
 
 const TITLES: Record<UsageMetric, string> = {
@@ -55,7 +55,7 @@ const TITLES: Record<UsageMetric, string> = {
   cost: "Usage · Cost",
   limits: "Usage · Limits",
   billing: "Usage · Account billing",
-  session: "Usage · Session",
+  session: "Usage · Sessions",
 };
 
 /** What agents used, by day, provider and model, and the limits that matter most. */

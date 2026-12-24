@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import { SkillDraftAction } from "./SkillDraftAction";
-import { routeHref } from "../../product/state/route";
+import { navigate, routeHref } from "../../product/state/route";
 import { NarrowBack } from "../../product/ui/states";
 import { StatusPill } from "../../ui/native";
 import { AVAILABLE, EvidenceIds, lessonsWord, moment } from "../crew";
@@ -22,15 +22,32 @@ export function PersonalSkillView({
   const approvedMoment = skill.approvedAt ? moment(skill.approvedAt) : "";
   const addedLine = approvedMoment ? `Added by you · ${approvedMoment}` : "Added by you.";
 
+  const backHref = routeHref({ name: "skills", projectId });
   return (
     <section className="skills-page" aria-label="Skill">
-      <header className="skills-heading">
-        <NarrowBack to={{ name: "skills", projectId }} />
-        <h1 ref={heading} tabIndex={-1} data-page-title>
-          {skill.name}
-        </h1>
-        <span className="skills-subtitle">{`Personal · Added from ${lessonsWord(skill.lessons)} · All your projects`}</span>
-        <SkillDraftAction name={skill.name} projectId={projectId} />
+      <header className="skills-heading skills-heading-detail">
+        <nav className="skills-crumbs" aria-label="Breadcrumb">
+          <a
+            href={backHref}
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              navigate({ name: "skills", projectId });
+            }}
+          >
+            Skills
+          </a>
+          <span aria-hidden>/</span>
+          <span aria-current="page">{skill.name}</span>
+        </nav>
+        <div className="skills-heading-row">
+          <NarrowBack to={{ name: "skills", projectId }} />
+          <h1 ref={heading} tabIndex={-1} data-page-title>
+            {skill.name}
+          </h1>
+          <span className="skills-subtitle">{`Personal · Added from ${lessonsWord(skill.lessons)} · All your projects`}</span>
+          <SkillDraftAction name={skill.name} projectId={projectId} />
+        </div>
       </header>
       <div className="skills-detail skills-detail-one">
         {skill.description ? (

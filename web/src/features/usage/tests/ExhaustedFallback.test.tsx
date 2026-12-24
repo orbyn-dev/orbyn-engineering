@@ -14,7 +14,10 @@ import { useDraftModelDefaults } from "../../onboarding/useDraftModelDefaults";
 import { exhaustedUsageWindow, resolveNewThreadModelSelection } from "../limits/usageLimitsModel";
 import { engine, limitsOf } from "../support/fakeUsageServer";
 
-vi.mock("../../../product/shell/shortcuts", () => ({ useCommand: () => undefined }));
+vi.mock("../../../product/shell/shortcuts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../product/shell/shortcuts")>();
+  return { ...actual, useCommand: () => undefined };
+});
 vi.mock("../../workspace/app-chrome/GitHubStarPrompt", () => ({ recordUserPrompt: () => undefined }));
 
 let mock: MockApi;

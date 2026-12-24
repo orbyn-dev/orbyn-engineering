@@ -445,7 +445,7 @@ it("session usage separates context occupancy from cumulative usage and never ad
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Session" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Sessions" })).toBeVisible();
 
   const chiefRow = await screen.findByRole("row", { name: /Chief of Staff/ });
   expect(within(chiefRow).getByText("Chief thread")).toBeVisible();

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -156,7 +158,7 @@ it("renders every Usage reading when the requests route answers with the report 
 
   // Sessions tab is directly reachable and renders its own page shape.
   await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Session" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Sessions" })).toBeVisible();
   const chief = await screen.findByRole("row", { name: /Chief of Staff/ });
   expect(chief).toHaveTextContent("8,049,685");
   expect(screen.queryByText("This screen did not open")).toBeNull();
@@ -168,7 +170,7 @@ it("shows an honest error for a wrong-shaped session page instead of crashing", 
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Session" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Sessions" })).toBeVisible();
   expect(await screen.findByText("Session usage could not be read")).toBeVisible();
   expect(screen.getByText(/Nothing is shown as zero/)).toBeVisible();
   expect(screen.queryByRole("row", { name: /Chief of Staff/ })).toBeNull();
@@ -280,7 +282,7 @@ it("renders every Usage reading against the development mock API without crashin
 
   // Sessions tab comes from the mock's /api/usage/sessions page (zero and Unknown stay apart).
   await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Session" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Sessions" })).toBeVisible();
   expect(await screen.findByRole("row", { name: /Chief of Staff/ })).toHaveTextContent("Chief thread");
   expect(await screen.findByRole("row", { name: /U3 · Reviewer/ })).toHaveTextContent("0 · 0");
   expect(await screen.findByRole("row", { name: /U4 · Researcher/ })).toHaveTextContent("Unknown");
@@ -311,4 +313,16 @@ it("computes the monthly spend budget bar from canonical model/daily totals inst
   const meter = spendBox.querySelector("[role='progressbar']");
   expect(meter).toHaveAttribute("aria-valuenow", "33");
   expect(spendBox.innerHTML).not.toMatch(/--bg-subtle|--status-error|--status-warn|--accent\b|#ef4444|#f59e0b|#2563eb/);
+});
+
+it("keeps Usage tabs unclipped, Limits left-aligned, Sessions scrollable with 24px+ row buttons, and page-actions centered", () => {
+  const usageCss = readFileSync(join(process.cwd(), "src/features/usage/usage.css"), "utf8");
+  const chromeCss = readFileSync(join(process.cwd(), "src/app/shell/styles/shell-chrome.css"), "utf8");
+
+  expect(usageCss).toMatch(/\.usage-tabs button\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap;/s);
+  const limitsBlock = /\.usage-body\.limits\s*\{([^}]*)\}/.exec(usageCss)?.[1] ?? "";
+  expect(limitsBlock).not.toContain("margin-inline: auto");
+  expect(usageCss).toMatch(/\.usage-session-table\s*\{[^}]*min-width:\s*640px;[^}]*overflow-wrap:\s*normal;/s);
+  expect(usageCss).toMatch(/\.usage-session-agent\s*\{[^}]*min-height:\s*var\(--hit\);/s);
+  expect(chromeCss).toMatch(/\.page-actions\s*\{[^}]*align-items:\s*center;/s);
 });
