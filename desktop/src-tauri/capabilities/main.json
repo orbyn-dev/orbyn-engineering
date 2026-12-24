@@ -11,6 +11,8 @@
     "allow-show-core-log",
     "allow-quit-core",
     "allow-code-quit-guard",
+    "allow-resolve-code-reload",
+    "allow-set-code-menu-state",
     "allow-crew-presence",
     "allow-person-key",
     "allow-pick-folder",
