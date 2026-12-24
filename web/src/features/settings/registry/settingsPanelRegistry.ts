@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import type { SettingsSection } from "../../../product/state/route";
 import { CrewSettingsSection } from "../../crew";
 import { createCompiledPanelRegistry, type CompiledPanelEntry } from "../../plugins";
+import { OrbynHarnessPage } from "../harness/OrbynHarnessPage";
 import { ProvidersModelsHub } from "../hub/ProvidersModelsHub";
 import { VaultSection } from "../secrets/VaultSection";
 import { GeneralSection } from "../sections/GeneralSection";
@@ -13,10 +14,11 @@ export type SettingsPanelComponent = ComponentType<Record<string, never>>;
 
 type SettingsPanelEntry = CompiledPanelEntry<SettingsSection, Record<string, never>>;
 
-/** Single compiled table of the 7 consolidated Settings sections. */
+/** Single compiled table of the 8 consolidated Settings sections. */
 export const SETTINGS_PANELS: readonly SettingsPanelEntry[] = Object.freeze([
   { id: "general", Component: GeneralSection },
   { id: "crew", Component: CrewSettingsSection },
+  { id: "harness", Component: OrbynHarnessPage },
   { id: "providers", Component: ProvidersModelsHub },
   { id: "safety", Component: PermissionsSafetySection },
   { id: "secrets", Component: VaultSection },
