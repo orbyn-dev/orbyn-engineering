@@ -568,7 +568,7 @@ fn list_tools(service: &McpService, binding: &McpBinding) -> Vec<Value> {
     let mut tools = tool_list(binding.permission_prompt, service.devices_available());
     if service.crew_enabled() {
         if let Some(core) = service.host.get().and_then(Weak::upgrade) {
-            tools.extend(core.crew_tool_specs_for_thread(&binding.scope.thread_id));
+            tools.extend(core.crew_tool_specs_for_thread(&binding.scope.thread_id, binding));
             tools.extend(core.crew_accept_step_spec(binding));
         } else {
             tools.extend(crate::crew::tool_specs_for_thread(true));

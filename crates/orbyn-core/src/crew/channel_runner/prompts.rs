@@ -14,6 +14,7 @@ use crate::crew::counterexamples::{COUNTEREXAMPLE_DISPATCH_TOOL, COUNTEREXAMPLE_
 use crate::crew::profile::selection::provider_wire_id;
 use crate::crew::profile::{ProjectCrewStore, goal_roster_readiness};
 use crate::crew::{DELEGATE_TOOL, START_TOOL, delegate_tool_spec, tool, tool_specs_for_thread};
+use crate::tools::mcp::McpBinding;
 
 pub(super) fn append_writer_guidance(
     text: &mut String,
@@ -149,7 +150,11 @@ impl Core {
     /// Channel-delegated bots never see legacy lead-only `crew_start` / `crew_route` /
     /// `crew_review` / `crew_merge_*` tools; `depth = 0` Task Leads see only `crew_delegate`,
     /// and `depth >= 1` helpers see no Crew delegation tools at all (`StrictDepthOne`).
-    pub(crate) fn crew_tool_specs_for_thread(&self, thread_id: &str) -> Vec<Value> {
+    pub(crate) fn crew_tool_specs_for_thread(
+        &self,
+        thread_id: &str,
+        binding: &McpBinding,
+    ) -> Vec<Value> {
         if self.is_channel_bot_thread(thread_id) {
             let can_delegate_helper = {
                 let reg = self
@@ -233,6 +238,9 @@ impl Core {
                     _ => {}
                 }
             }
+        }
+        if binding.scope.thread_id == thread_id && self.should_expose_tell_user_tool(binding) {
+            tools.push(crate::crew::channel_runner::chief_comms::tell_user_tool_spec());
         }
         tools
     }

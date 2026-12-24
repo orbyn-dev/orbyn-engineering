@@ -1,5 +1,16 @@
-//! Chief of Staff tool-call-only communication mode resolution and synchronous MCP gating
-//! (`#4668` / `#4669`).
+//! Chief of Staff tool-call-only communication mode resolution, synchronous MCP gating,
+//! active run state, and `crew_tell_user` tool execution (`#4668` / `#4669` / `#4671`).
+
+mod state;
+mod tool;
+
+pub(crate) use state::ChiefCommsRegistry;
+#[allow(
+    unused_imports,
+    reason = "re-exported for Slice 3/4 runtime consumers and tests"
+)]
+pub(crate) use state::{ChiefCommsRunState, CommittedChiefMessage, MAX_TELL_USER_CALLS_PER_RUN};
+pub(crate) use tool::tell_user_tool_spec;
 
 use orbyn_contracts::{
     ChiefCommsDowngradeReason, ChiefCommsMode, EngineTier, Thread, ThreadBotsResponse,
@@ -144,4 +155,8 @@ impl Core {
 }
 
 #[cfg(test)]
+mod integration_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tool_tests;

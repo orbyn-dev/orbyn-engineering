@@ -68,7 +68,7 @@ impl EngineDriver for TestDriver {
     }
 }
 
-fn reg(core: &Core, id: &str, family: &str, tier: EngineTier, mcp: bool) {
+pub(super) fn reg(core: &Core, id: &str, family: &str, tier: EngineTier, mcp: bool) {
     reg_driver(core, id, family, tier, mcp, false);
 }
 
@@ -82,7 +82,7 @@ fn reg_driver(core: &Core, id: &str, family: &str, tier: EngineTier, mcp: bool, 
     }));
 }
 
-fn attach_formal_crew_worker(core: &Core, lead: &Thread, worker: &Thread) {
+pub(super) fn attach_formal_crew_worker(core: &Core, lead: &Thread, worker: &Thread) {
     let s = Stamper {
         crew_id: CrewId::new("crew-01").unwrap(),
         engine: CrewToken::new("claude").unwrap(),
@@ -119,7 +119,7 @@ fn attach_formal_crew_worker(core: &Core, lead: &Thread, worker: &Thread) {
         .unwrap();
 }
 
-fn ready_project(core: &Core, dir: &TempDir) -> String {
+pub(super) fn ready_project(core: &Core, dir: &TempDir) -> String {
     let project = core
         .store
         .add_project(NewProject {
@@ -138,7 +138,12 @@ fn ready_project(core: &Core, dir: &TempDir) -> String {
     project.id
 }
 
-fn thread(core: &Core, project_id: &str, engine: &str, relation: Option<&str>) -> Thread {
+pub(super) fn thread(
+    core: &Core,
+    project_id: &str,
+    engine: &str,
+    relation: Option<&str>,
+) -> Thread {
     core.store
         .create_thread(NewThread {
             project_id: project_id.into(),

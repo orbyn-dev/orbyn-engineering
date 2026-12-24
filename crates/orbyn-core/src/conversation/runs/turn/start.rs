@@ -72,11 +72,11 @@ impl RunManager {
         if let Some(token) = token.take() {
             self.mcp.revoke(&token);
         }
-        // Only the turn right after the one that started it may take a warm process.
+        // Only the turn right after the one that started it, with a matching Chief
+        // communication mode, may adopt a warm process.
         let previous = self.store.previous_run(&thread.id, &scope.run_id)?;
-        let mut warm = self.engines.take_warm(&thread.id).filter(|entry| {
-            entry.engine == thread.engine && previous.as_deref() == Some(entry.after_run.as_str())
-        });
+        let expected_comms = self.expected_warm_chief_comms_mode(scope, &kind)?;
+        let mut warm = self.take_matching_warm(thread, previous.as_deref(), expected_comms);
         let chosen = self
             .selection_for_run(thread, driver.as_ref(), &scope.run_id)
             .await?;

@@ -386,7 +386,7 @@ impl RunManager {
     }
 
     /// Writes events in order. Returns how the run ends if it can no longer write.
-    pub(super) fn write_events(
+    pub(crate) fn write_events(
         &self,
         scope: &RunScope,
         events: Vec<AgUiEvent>,
@@ -399,6 +399,26 @@ impl RunManager {
             {
                 continue;
             }
+            match self.store.append_run_event(&scope.run_id, &event) {
+                Ok(_) => {}
+                Err(CoreError::RunClosed | CoreError::StaleOwner) => {
+                    return Some(EngineOutcome::Cancelled);
+                }
+                Err(error) => return Some(EngineOutcome::Failed(error.public_message())),
+            }
+        }
+        None
+    }
+
+    /// Persists Core-constructed, service-attested events directly to the run log without
+    /// applying the engine-spoof `service_attested` drop filter.
+    #[allow(dead_code, reason = "consumed by Slice 3 Chief comms runtime")]
+    pub(crate) fn write_service_events(
+        &self,
+        scope: &RunScope,
+        events: Vec<AgUiEvent>,
+    ) -> Option<EngineOutcome> {
+        for event in events {
             match self.store.append_run_event(&scope.run_id, &event) {
                 Ok(_) => {}
                 Err(CoreError::RunClosed | CoreError::StaleOwner) => {
@@ -465,12 +485,21 @@ pub(super) fn service_attested(name: &str) -> bool {
             | "crew.delegated_work"
             | "crew.delegated_work.shown"
             | "crew.wake_suppressed"
+            | orbyn_contracts::CHIEF_COMMS_MODE_EVENT
+            | orbyn_contracts::CHIEF_MESSAGE_EVENT
+            | orbyn_contracts::CHIEF_INTERNAL_TEXT_EVENT
+            | orbyn_contracts::CHIEF_SILENT_HANDOFF_EVENT
+            | orbyn_contracts::CHIEF_EMPTY_NOTICE_EVENT
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::service_attested;
+    use orbyn_contracts::{
+        CHIEF_COMMS_MODE_EVENT, CHIEF_EMPTY_NOTICE_EVENT, CHIEF_INTERNAL_TEXT_EVENT,
+        CHIEF_MESSAGE_EVENT, CHIEF_SILENT_HANDOFF_EVENT,
+    };
 
     #[test]
     fn provider_copies_of_service_attested_events_are_dropped() {
@@ -487,6 +516,11 @@ mod tests {
             "crew.context_restore",
             "crew.delegated_work",
             "crew.delegated_work.shown",
+            CHIEF_COMMS_MODE_EVENT,
+            CHIEF_MESSAGE_EVENT,
+            CHIEF_INTERNAL_TEXT_EVENT,
+            CHIEF_SILENT_HANDOFF_EVENT,
+            CHIEF_EMPTY_NOTICE_EVENT,
         ] {
             assert!(service_attested(name), "{name} is service-attested");
         }

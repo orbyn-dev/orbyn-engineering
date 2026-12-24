@@ -148,7 +148,7 @@ pub use stamp::Stamper;
 pub use tiers::{AcpTierAssignment, RouterConfig, TierWords, WorkerProvider, tier_model};
 pub use tool::{
     CONTEXT_CANDIDATES_TOOL, DELEGATE_TOOL, REPORT_TOOL, RESTORE_CONTEXT_TOOL, RESTORE_PLAN_TOOL,
-    RESUME_TOOL, ROUTE_TOOL, START_TOOL, STOP_TOOL, is_tool, tool_specs,
+    RESUME_TOOL, ROUTE_TOOL, START_TOOL, STOP_TOOL, TELL_USER_TOOL, is_tool, tool_specs,
 };
 pub(crate) use tool::{delegate_tool_spec, tool_specs_for_thread};
 pub use verify::Judgement;
