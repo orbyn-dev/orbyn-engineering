@@ -20,6 +20,7 @@ use super::harness_coding::{
 };
 use super::routing_mock::{
     LoopbackProviderServer, MockReply, RecordedReq, is_probe_req, openai_chunk, openai_done,
+    probe_reply,
 };
 use crate::support::{Options, Service, TempDir, run_git, text_of};
 
@@ -196,7 +197,7 @@ fn barrier_edit(path: &str, old: &str, new: &str, t: &[String], b: Arc<Barrier>)
 async fn journey1_settings_read_approved_edit_confined_verify_and_transcript() {
     let server = LoopbackProviderServer::start(|_idx, req| {
         if is_probe_req(req) {
-            return MockReply::Json(200, json!({ "id": "probe-ok", "data": [] }));
+            return probe_reply(req);
         }
         let tools = tool_messages(req);
         match tools.len() {
@@ -279,7 +280,7 @@ async fn journey2_parallel_crew_builders_and_dependent_verification() {
 
     let server = LoopbackProviderServer::start(move |_idx, req| {
         if is_probe_req(req) {
-            return MockReply::Json(200, json!({ "id": "probe-ok", "data": [] }));
+            return probe_reply(req);
         }
         let t = tool_messages(req);
         match task_id_of(req).as_deref() {
@@ -381,7 +382,7 @@ async fn journey2_parallel_crew_builders_and_dependent_verification() {
 async fn journey3_faults_revoked_credential_restart_and_engine_rollback() {
     let server = LoopbackProviderServer::start(|_idx, req| {
         if is_probe_req(req) {
-            return MockReply::Json(200, json!({ "id": "probe-ok", "data": [] }));
+            return probe_reply(req);
         }
         let tools = tool_messages(req);
         if req.body.to_string().contains("FAIL_VERIFY") {

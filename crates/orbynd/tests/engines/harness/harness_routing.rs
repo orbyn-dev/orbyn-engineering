@@ -14,8 +14,8 @@ use tokio::sync::Notify;
 
 use super::routing_mock::{
     LoopbackProviderServer, MockReply, anthropic_text_step, anthropic_tool_step, is_probe_req,
-    openai_chunk, openai_done, openai_text_step, openai_tool_step, responses_text_step,
-    responses_tool_step,
+    openai_chunk, openai_done, openai_text_step, openai_tool_step, probe_reply,
+    responses_text_step, responses_tool_step,
 };
 use crate::support::{Options, Service, TempDir, run_git, text_of};
 
@@ -136,7 +136,7 @@ async fn create_thread_with_model(
 async fn routes_all_six_provider_protocols_with_tools_and_usage() {
     let server = LoopbackProviderServer::start(|_idx, req| {
         if is_probe_req(req) {
-            return MockReply::Json(200, json!({ "id": "probe-ok", "data": [] }));
+            return probe_reply(req);
         }
         match req.path.as_str() {
             "/v1/chat/completions" => {
@@ -359,7 +359,7 @@ async fn cancel_429_rebind_rejection_and_sse_reconnect_preserve_model() {
 
     let server_a = LoopbackProviderServer::start(move |_idx, req| {
         if is_probe_req(req) {
-            return MockReply::Json(200, json!({ "id": "probe-ok" }));
+            return probe_reply(req);
         }
         match req.path.as_str() {
             "/cancel/v1/chat/completions" => MockReply::HoldSse {
