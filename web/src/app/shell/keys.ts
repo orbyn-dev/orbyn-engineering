@@ -4,13 +4,14 @@ import { api, setSlowRequestHandler } from "../../api/client";
 import { canSendPersonKey } from "../../api/personKey";
 import { inDesktopApp, zoomKeyAction } from "../../api/shell";
 import { releaseUndoShortcut, undoHasShortcut, undoLatest, useUndoNotice } from "../../features/workspace";
+import { isMacClient } from "../../lib/platform";
 import { useAsync } from "../../lib/useAsync";
 import { actionIdFromCommand } from "../../product/composer/actionCommand";
 import { navigate, parseRoute, type Route } from "../../product/state/route";
 import { useRecentThreads } from "../../product/state/navigation/recentThreads";
 import { useUi } from "../../product/state/ui";
-import { DEFAULT_VOICE_HOTKEY, matchesVoiceHotkey, useVoiceStore } from "../../features/voice";
-import { FALLBACK_RULES, actionShortcutAllowed, isReservedCloseEvent, matchesKey, ruleMatches, runHandlers, setTerminalRules, useCommand, whenHolds, type WhenContext } from "../../product/shell/shortcuts";
+import { DEFAULT_VOICE_HOTKEY, isNativeVoiceHotkeyRegistered, matchesVoiceHotkey, useVoiceStore } from "../../features/voice";
+import { FALLBACK_RULES, actionShortcutAllowed, isReservedCloseEvent, matchesKey, ruleMatches, runHandlers, setActiveKeybindingRules, setTerminalRules, useCommand, whenHolds, type WhenContext } from "../../product/shell/shortcuts";
 import { SCREEN_SHARE_PRIVACY_SHORTCUT } from "../../lib/privacy/screenSharePrivacy";
 import { PANEL_KEYS, editing, openThread, runShellCommand } from "./commands";
 
@@ -22,7 +23,7 @@ function keyContext(route: Route): WhenContext {
     previewFocus: active?.closest("[data-preview]") != null,
     composerFocus: active?.closest(".composer") != null,
     editableFocus: editing(active),
-    dialogOpen: document.querySelector("dialog[open]") !== null,
+    dialogOpen: document.querySelector('dialog[open], [aria-modal="true"]') !== null,
     rightPanelOpen: ui.panelOpen === true,
     usagePageOpen: route.name === "usage",
     turnRunning: openThread(route)?.active_run != null,
@@ -32,7 +33,7 @@ function keyContext(route: Route): WhenContext {
 
 /** The undo shortcut outranks everything while its notice shows. */
 function undoKey(event: KeyboardEvent): boolean {
-  const mod = /mac/i.test(navigator.platform) ? event.metaKey : event.ctrlKey;
+  const mod = isMacClient() ? event.metaKey : event.ctrlKey;
   const key = event.key.toLowerCase();
   if (!mod) {
     if (!["shift", "meta", "control", "alt"].includes(key)) releaseUndoShortcut();
@@ -69,9 +70,10 @@ export function useGlobalKeys(route: Route) {
   useCommand("keybindings.reload", () => void reload());
   const rules = keymap.data?.rules ?? FALLBACK_RULES;
   useEffect(() => {
+    setActiveKeybindingRules(keymap.data?.rules ?? null);
     setTerminalRules(rules, () => keyContext(parseRoute(window.location.hash)));
-    return () => setTerminalRules([]);
-  }, [rules]);
+    return () => { setActiveKeybindingRules(null); setTerminalRules([]); };
+  }, [keymap.data, rules]);
   const pushToast = useUi((state) => state.pushToast);
   const seenFile = useRef<string | null>(null);
   useEffect(() => {
@@ -167,6 +169,7 @@ export function useGlobalKeys(route: Route) {
         !event.repeat &&
         voiceState.voiceEnabled &&
         voiceState.modelReady &&
+        !isNativeVoiceHotkeyRegistered() &&
         canSendPersonKey() &&
         matchesVoiceHotkey(event, voiceState.hotkey || DEFAULT_VOICE_HOTKEY)
       ) {

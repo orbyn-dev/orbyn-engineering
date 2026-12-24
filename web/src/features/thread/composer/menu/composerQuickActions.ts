@@ -1,3 +1,4 @@
+import { quickLauncherShortcutLabel } from "../../../../product/shell/shortcutLabels";
 import { navigate } from "../../../../product/state/route";
 import { useUi } from "../../../../product/state/ui";
 import { useQuickLauncher } from "../../../launcher";
@@ -16,8 +17,7 @@ export function appendRoutinePrompt(currentDraft: string): string {
 
 /** Platform-appropriate shortcut badge shown beside "Point and Chat". */
 export function pointAndChatShortcut(): string {
-  const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
-  return isMac ? "⌥Space" : "Alt+Space";
+  return quickLauncherShortcutLabel(useUi.getState().quickLauncherShortcut);
 }
 
 /**

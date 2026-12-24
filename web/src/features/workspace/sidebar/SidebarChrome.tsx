@@ -1,10 +1,13 @@
 import { SyncFooter, useSignedInAccount } from "../../account";
+import { isMacClient } from "../../../lib/platform";
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { Activity, Archive, LayoutGrid, Plus, Search, Settings, SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import { routeHref, type Route } from "../../../product/state/route";
 import { SidebarRail } from "../../../product/shell/SidebarRail";
+import { chordToAriaKeyShortcuts, commandShortcutLabel, formatShortcutChord } from "../../../product/shell/shortcutLabels";
+import { FALLBACK_RULES, resolveActiveCommandChord, useShortcuts } from "../../../product/shell/shortcuts";
 import { useUi } from "../../../product/state/ui";
 import { useConnection } from "../../../product/state/connection";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
@@ -35,7 +38,11 @@ function UndoNotice() {
 }
 
 export function SidebarTopBar({ route, onQuickJump }: { route: Route; onQuickJump: () => void }) {
-  const isMac = /mac/i.test(navigator.platform);
+  const mac = isMacClient(), rules = useShortcuts();
+  const searchChord = resolveActiveCommandChord(rules ?? FALLBACK_RULES, "commandPalette.toggle");
+  const searchLabel = searchChord ? formatShortcutChord(searchChord, mac) || null : null;
+  const searchAria = searchChord ? chordToAriaKeyShortcuts(searchChord, mac) : undefined;
+  const newChatLabel = commandShortcutLabel("chat.new", rules, mac);
   const focused = useWorkspace((state) => route.name === "thread" ? state.threads[route.id]?.project_id : null);
   const filter = useUi((state) => state.projectFilter);
   const projectId = route.name === "project" || route.name === "new"
@@ -43,13 +50,13 @@ export function SidebarTopBar({ route, onQuickJump }: { route: Route; onQuickJum
   return (
     <div className="sidebar-actions sidebar-top">
       <button type="button" className="nav-row sidebar-search-trigger" onClick={onQuickJump}
-        aria-label="Search chats" title={isMac ? "Search chats (⌘K)" : "Search chats (Ctrl+K)"} aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}>
+        aria-label="Search chats" title={searchLabel ? `Search chats (${searchLabel})` : "Search chats"} aria-keyshortcuts={searchAria}>
         <Search size={16} aria-hidden />
         <span className="nav-row-label">Search</span>
-        <kbd aria-hidden>{isMac ? "⌘K" : "Ctrl K"}</kbd>
+        {searchLabel ? <kbd aria-hidden>{searchLabel}</kbd> : null}
       </button>
       <a className="nav-row sidebar-new-chat" href={routeHref({ name: "new", projectId })}
-        title={isMac ? "New chat (⌘N)" : "New chat (Ctrl+N)"}
+        title={newChatLabel ? `New chat (${newChatLabel})` : "New chat"}
         aria-label="New chat"
         aria-current={route.name === "new" || route.name === "home" ? "page" : undefined}>
         <Plus size={16} aria-hidden />

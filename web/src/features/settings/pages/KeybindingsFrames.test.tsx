@@ -27,7 +27,7 @@ it("s-keys: lists the shortcuts under a Find a shortcut field and names the two 
     path: "/tmp/keybindings.json", issues: [],
     rules: [
       rule("mod+b", "sidebar.toggle"), rule("mod+k", "commandPalette.toggle"), rule("mod+shift+b", "threadPanel.toggle"),
-      rule("mod+j", "terminal.toggle"), rule("mod+d", "diff.toggle"), rule("mod+shift+j", "preview.toggle"),
+      rule("mod+j", "terminal.toggle"), rule("mod+shift+d", "diff.toggle"), rule("mod+shift+j", "preview.toggle"),
       rule("mod+shift+f", "chat.find", "!terminalFocus"), rule("mod+shift+f", "projectSearch.toggle", "!terminalFocus"),
     ],
     conflicts: [{ key: "mod+shift+f", when: "!terminalFocus", commands: ["chat.find", "projectSearch.toggle"] }],
@@ -45,7 +45,7 @@ it("s-x-keys-when: each row says in words when it applies, and Anywhere when it 
   mock.setKeybindings({
     path: "/tmp/keybindings.json", issues: [], conflicts: [],
     rules: [
-      rule("mod+b", "sidebar.toggle"), rule("mod+shift+b", "threadPanel.toggle", "!terminalFocus"), rule("mod+d", "diff.toggle", "!terminalFocus"),
+      rule("mod+b", "sidebar.toggle"), rule("mod+shift+b", "threadPanel.toggle", "!terminalFocus"), rule("mod+shift+d", "diff.toggle", "!terminalFocus && !dialogOpen"),
       rule("mod+d", "terminal.split", "terminalFocus"), rule("mod+shift+j", "preview.toggle"), rule("mod+r", "preview.refresh", "previewFocus"),
       rule("mod+t", "rightPanel.new", "rightPanelOpen && !terminalFocus"),
       rule("mod+shift+f", "chat.find", "!terminalFocus && !previewFocus"), rule("mod+shift+f", "projectSearch.toggle", "!terminalFocus"),
@@ -57,7 +57,7 @@ it("s-x-keys-when: each row says in words when it applies, and Anywhere when it 
   render(<KeybindingsSection />);
   const rowOf = async (label: string) => (await screen.findByText(label)).closest('[role="row"]') as HTMLElement;
   const expected: [string, string][] = [
-    ["Toggle sidebar", "Anywhere"], ["Toggle side panel", "When the terminal isn’t focused"], ["Toggle Changes", "When the terminal isn’t focused"],
+    ["Toggle sidebar", "Anywhere"], ["Toggle side panel", "When the terminal isn’t focused"], ["Toggle Changes", "When the terminal isn’t focused and no dialog is open"],
     ["Split terminal", "When the terminal is focused"], ["Toggle Browser", "Anywhere"], ["Refresh preview", "When the preview is focused"],
     ["New right panel tab", "When the right panel is open and the terminal isn’t focused"],
     ["Find in thread", "When the terminal isn’t focused and the preview isn’t focused"],

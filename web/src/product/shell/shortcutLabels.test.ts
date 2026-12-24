@@ -3,11 +3,13 @@ import type { KeybindingRule } from "../../api/types";
 import {
   DEFAULT_VOICE_HOTKEY,
   DOUBLE_ESC_WINDOW_MS,
+  chordToAriaKeyShortcuts,
   commandShortcutLabel,
   formatShortcutChord,
   quickLauncherShortcutLabel,
   snapshotShortcutLabel,
 } from "./shortcutLabels";
+import { commandShortcut } from "./shortcuts";
 
 const rule = (key: string, command: string, remove = false): KeybindingRule => ({
   key,
@@ -71,8 +73,10 @@ describe("shortcutLabels", () => {
 
   it("resolves commandShortcutLabel from overrides, fallbacks, and returns null when unbound", () => {
     // Before rules load (null/undefined): falls back to FALLBACK_RULES.
-    expect(commandShortcutLabel("diff.toggle", undefined, true)).toBe("⌘D");
-    expect(commandShortcutLabel("diff.toggle", null, false)).toBe("Ctrl+D");
+    expect(commandShortcutLabel("diff.toggle", undefined, true)).toBe("⌘⇧D");
+    expect(commandShortcutLabel("diff.toggle", null, false)).toBe("Ctrl+Shift+D");
+    expect(commandShortcutLabel("composer.dictate", undefined, true)).toBe("⌘D");
+    expect(commandShortcutLabel("composer.dictate", null, false)).toBe("Ctrl+D");
     expect(commandShortcutLabel("unknown.command", undefined, true)).toBeNull();
 
     // Custom override wins over default.
@@ -94,6 +98,23 @@ describe("shortcutLabels", () => {
     ).toBeNull();
     expect(commandShortcutLabel("diff.toggle", [rule("mod+b", "sidebar.toggle")], true)).toBeNull();
     expect(commandShortcutLabel("diff.toggle", [], false)).toBeNull();
+
+    // Ordered remove:true: [add(A), add(B), remove(B)] resolves A in both commandShortcut and commandShortcutLabel.
+    const stacked = [rule("mod+d", "composer.dictate"), rule("mod+alt+d", "composer.dictate"), rule("mod+alt+d", "composer.dictate", true)];
+    expect(commandShortcut(stacked, "composer.dictate")).toBe("mod+d");
+    expect(commandShortcutLabel("composer.dictate", stacked, true)).toBe("⌘D");
+  });
+
+  it("maps chords to WAI-ARIA aria-keyshortcuts tokens per platform", () => {
+    expect(chordToAriaKeyShortcuts("mod+k", true)).toBe("Meta+K");
+    expect(chordToAriaKeyShortcuts("mod+k", false)).toBe("Control+K");
+    expect(chordToAriaKeyShortcuts("ctrl+k", true)).toBe("Control+K");
+    expect(chordToAriaKeyShortcuts("mod+ctrl+k", true)).toBe("Meta+Control+K");
+    expect(chordToAriaKeyShortcuts("mod+ctrl+k", false)).toBe("Control+K");
+    expect(chordToAriaKeyShortcuts("meta+shift+p", false)).toBe("Meta+Shift+P");
+    expect(chordToAriaKeyShortcuts("alt+space", true)).toBe("Alt+Space");
+    expect(chordToAriaKeyShortcuts("esc", false)).toBe("Escape");
+    expect(chordToAriaKeyShortcuts("", true)).toBeUndefined();
   });
 
   it("formats quickLauncherShortcutLabel and snapshotShortcutLabel for macOS and Windows/Linux", () => {

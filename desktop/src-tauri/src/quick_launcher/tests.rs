@@ -392,3 +392,62 @@ fn eviction_wiring_keeps_destroys_on_main_thread_and_marks_shows_and_hides() {
         "close and blur hides record hidden"
     );
 }
+
+#[test]
+fn conflict_or_rollback_keeps_live_shortcut_but_marks_requested_unregistered_with_banner() {
+    use crate::desktop_coord::{ShortcutCoordinator, ShortcutOwner};
+
+    let coord = ShortcutCoordinator::new();
+    let active = std::cell::RefCell::new(Vec::new());
+    let ok = |sc, _| {
+        active.borrow_mut().push(sc);
+        Ok(())
+    };
+    let unreg = |sc| active.borrow_mut().retain(|s| *s != sc);
+    let chord_a = default_shortcut();
+    let chord_b = Chord {
+        key: "k".to_owned(),
+        mod_key: true,
+        shift: true,
+        alt: false,
+        ctrl: false,
+        ..Chord::default()
+    };
+    let sc_a = chord_helpers::parse_chord(&chord_a).unwrap();
+    let sc_b = chord_helpers::parse_chord(&chord_b).unwrap();
+    let owner = ShortcutOwner::QuickLauncher;
+    let mut reg = Registration::default();
+
+    let res = chord_helpers::apply_coordinated(
+        &coord,
+        (owner, "Alt+Space", sc_a),
+        &mut reg.shortcut,
+        ok,
+        unreg,
+    );
+    record_shortcut_result(&mut reg, "⌥ Space", res);
+    assert!(reg.registered);
+    assert_eq!(reg.shortcut, Some(sc_a));
+    assert!(reg.message.is_none());
+
+    // Claiming B for Point & Chat causes conflict while A stays live.
+    coord
+        .try_claim(
+            ShortcutOwner::PointAndChat,
+            &chord_helpers::chord_text(&chord_b),
+        )
+        .unwrap();
+    let res = chord_helpers::apply_coordinated(
+        &coord,
+        (owner, &chord_helpers::chord_text(&chord_b), sc_b),
+        &mut reg.shortcut,
+        |_, _| unreachable!(),
+        |_| unreachable!(),
+    );
+    record_shortcut_result(&mut reg, &format_shortcut_label(&chord_b, "macos"), res);
+    assert_eq!(reg.shortcut, Some(sc_a));
+    assert!(!reg.registered);
+    let msg = reg.message.as_deref().expect("conflict banner message");
+    assert!(msg.contains("Point & Chat"));
+    assert!(msg.contains("Previous shortcut remains active."));
+}

@@ -156,7 +156,7 @@ for (const [mode, width] of [["overlay", 1000], ["sheet", 390]] as const) {
   });
 }
 
-for (const [platform, modifier, shortcut] of [["MacIntel", "Meta", "⌘D"], ["Win32", "Control", "Ctrl+D"]] as const) {
+for (const [platform, modifier, shortcut] of [["MacIntel", "Meta", "⌘⇧D"], ["Win32", "Control", "Ctrl+Shift+D"]] as const) {
   test(`panel-workflow: launcher and maximise shortcuts under ${platform} keyboard emulation`, async ({ page }) => {
     await page.setViewportSize({ width: 1500, height: 900 });
     await page.addInitScript((value) => Object.defineProperty(navigator, "platform", { value }), platform);
@@ -166,7 +166,7 @@ for (const [platform, modifier, shortcut] of [["MacIntel", "Meta", "⌘D"], ["Wi
       rules: [
         { key: "mod+t", command: "rightPanel.new", when: "rightPanelOpen && !terminalFocus", remove: false },
         { key: "mod+alt+shift+b", command: "rightPanel.maximize", when: "rightPanelOpen && !terminalFocus", remove: false },
-        { key: "mod+d", command: "diff.toggle", when: "!terminalFocus", remove: false },
+        { key: "mod+shift+d", command: "diff.toggle", when: "!terminalFocus && !dialogOpen", remove: false },
       ],
     } }));
     await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");

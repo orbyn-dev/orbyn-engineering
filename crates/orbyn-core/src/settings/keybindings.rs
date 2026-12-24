@@ -41,7 +41,11 @@ pub(crate) const DEFAULTS: &[(&str, &str, &str)] = &[
     ("mod+w", "terminal.close", "terminalFocus"),
     ("mod+w", "rightPanel.close", "!terminalFocus"),
     ("mod+shift+t", "view.reopenClosed", ""),
-    ("mod+d", "diff.toggle", "!terminalFocus"),
+    (
+        "mod+shift+d",
+        "diff.toggle",
+        "!terminalFocus && !dialogOpen",
+    ),
     ("mod+shift+j", "preview.toggle", ""),
     ("mod+r", "preview.refresh", "previewFocus"),
     ("mod+l", "preview.focusUrl", "previewFocus"),
@@ -53,6 +57,7 @@ pub(crate) const DEFAULTS: &[(&str, &str, &str)] = &[
     ("mod+shift+f", "projectSearch.toggle", "!terminalFocus"),
     ("mod+u", "usage.open", "!terminalFocus"),
     ("mod+s", "composer.stash", "!terminalFocus"),
+    ("mod+d", "composer.dictate", "!terminalFocus"),
     (
         "mod+shift+enter",
         "thread.steerQueuedMessage",

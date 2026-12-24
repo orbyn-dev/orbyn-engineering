@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import type { Thread } from "../../../api/types";
@@ -10,6 +10,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { Composer } from "../../thread/composer/Composer";
 import { installComposerTransport } from "../../thread/composer/support/composerTransport";
 import { useVoiceStore } from "../state/voiceStore";
+import { VoiceRuntime, isNativeVoiceHotkeyRegistered } from "../ui/VoiceRuntime";
 
 const thread: Thread = {
   id: "t-voice-1",
@@ -181,5 +182,24 @@ describe("Voice shell & composer integration", () => {
       await Promise.resolve();
     });
     expect(startSpy).not.toHaveBeenCalled();
+  });
+
+  it("prevents useGlobalKeys from double-toggling the voice pill when Tauri native hotkey is registered", async () => {
+    vi.spyOn(api, "keybindings").mockResolvedValue({ path: "", rules: [], issues: [], conflicts: [] });
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    const cbs = new Map<number, (e: unknown) => void>(), ev = new Map<string, number>();
+    let seq = 1, starts = 0;
+    const win = window as unknown as { __TAURI_INTERNALS__?: unknown };
+    win.__TAURI_INTERNALS__ = {
+      invoke: vi.fn(async (cmd: string, a?: Record<string, unknown>) => cmd === "voice_configure_hotkey" ? { registered: Boolean(a?.hotkey), hotkey: String(a?.hotkey ?? ""), push_to_talk: false, error: null } : cmd === "voice_start" ? { session_id: `vs-${++starts}`, listening: true, engine: "builtin_sherpa", ready: true, error: null } : cmd === "voice_status" ? { ready: true, listening: false, model_installed: true, engine: "builtin_sherpa" } : cmd === "plugin:event|listen" && typeof a?.event === "string" && typeof a?.handler === "number" ? (ev.set(a.event, a.handler), a.handler) : null),
+      transformCallback: (cb: (e: unknown) => void) => (cbs.set(seq, cb), seq++),
+      unregisterCallback: (id: number) => { cbs.delete(id); },
+    };
+    try {
+      render(<><VoiceRuntime threadId={thread.id} /><GlobalKeysHarness /></>);
+      await waitFor(() => expect(isNativeVoiceHotkeyRegistered()).toBe(true));
+      await act(async () => { cbs.get(ev.get("orbyn://voice-hotkey") ?? -1)?.({ payload: { action: "toggle" } }); fireEvent.keyDown(document, { code: "Space", key: " ", altKey: true, shiftKey: true }); await Promise.resolve(); });
+      expect(starts).toBe(1); expect(useVoiceStore.getState()).toMatchObject({ pillOpen: true, phase: "listening" });
+    } finally { cleanup(); delete win.__TAURI_INTERNALS__; }
   });
 });

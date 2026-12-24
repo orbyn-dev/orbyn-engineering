@@ -30,6 +30,9 @@ function popOutVoicePillIfUnfocused(): void {
   }
 }
 
+let nativeHotkeyRegistered = false;
+export const isNativeVoiceHotkeyRegistered = (): boolean => nativeHotkeyRegistered;
+
 /** Headless voice runtime mounted alongside `FloatingVoicePill` in the app shell. */
 export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
   const bootstrap = useVoiceStore((state) => state.bootstrap);
@@ -74,11 +77,12 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
     const nextHotkey = voiceEnabled ? hotkey || DEFAULT_VOICE_HOTKEY : "";
     const pushToTalk = voiceMode === "push_to_talk";
     void configureNativeVoiceHotkey(nextHotkey, pushToTalk).then((registered) => {
-      if (active) nativeHotkeyRegisteredRef.current = registered;
+      if (active) nativeHotkeyRegistered = nativeHotkeyRegisteredRef.current = registered;
     });
     return () => {
       active = false;
       nativeHotkeyRegisteredRef.current = false;
+      nativeHotkeyRegistered = false;
       void configureNativeVoiceHotkey("", false);
     };
   }, [voiceEnabled, hotkey, voiceMode]);

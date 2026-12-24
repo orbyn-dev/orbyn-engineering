@@ -40,7 +40,7 @@ beforeEach(() => {
   vi.spyOn(api, "diff").mockResolvedValue([]);
   vi.spyOn(api, "keybindings").mockResolvedValue({
     rules: [
-      { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
+      { key: "mod+shift+d", command: "diff.toggle", when: "!terminalFocus && !dialogOpen" },
       { key: "mod+shift+j", command: "preview.toggle", when: "" },
     ],
     issues: [],
@@ -421,7 +421,7 @@ describe("surface tabs", () => {
     expect(screen.getByRole("menuitem", { name: "Browser" })).toHaveAccessibleDescription("Open");
     // The built-in tabs come first (with Devices disabled on 404, and Crew views omitted while Crew Preview is off), then Open file….
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-      "ChangesCtrl+D",
+      "ChangesCtrl+Shift+D",
       "TerminalCtrl+J",
       "BrowserOpenCtrl+Shift+J",
       "ReviewOpen",
