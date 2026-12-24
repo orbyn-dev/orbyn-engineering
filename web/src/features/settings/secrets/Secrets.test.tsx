@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { RedactionSettings } from "../../../generated/RedactionSettings";
 import { useConnection } from "../../../product/state/connection";
+import { parseRoute } from "../../../product/state/route";
 import { installMockFetch } from "../../../test-support";
 import { SettingsPage } from "../SettingsPage";
 import { SecretsSection } from "./SecretsSection";
@@ -44,8 +45,12 @@ describe("Settings › Secrets", () => {
     // Terminal blocks are masked by the service (store.rs `a_secret_printed_across_two_reads_is_never_stored_or_answered`): nothing says "not applied yet".
     expect(screen.queryByText(/not applied yet/i)).toBeNull();
     expect(screen.getByText("Automatically hides API keys and secrets in terminal output and agent inputs.")).toBeVisible();
-    const providersLink = screen.getByRole("link", { name: "Manage credentials in Providers" });
+    const providersLink = screen.getByRole("link", { name: "Settings › Providers & Models" });
     expect(providersLink).toHaveAttribute("href", "#/settings/providers");
+    expect(parseRoute(providersLink.getAttribute("href") ?? "")).toEqual({ name: "settings", section: "providers" });
+    expect(screen.getByText(/reusable project and workflow tokens/i)).toBeVisible();
+    expect(screen.queryByRole("link", { name: /Orbyn Harness/i })).toBeNull();
+    expect(screen.queryByText(/Looking for API keys\?/i)).toBeNull();
     expect(screen.getByRole("button", { name: "Add pattern" })).toBeVisible();
     expect(screen.queryByRole("table", { name: "Your patterns" })).toBeNull();
     await user.click(screen.getByText(/^Built-in formats \(\d+ on\)$/));

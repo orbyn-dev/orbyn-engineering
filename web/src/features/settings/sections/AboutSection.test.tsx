@@ -66,4 +66,10 @@ describe("Open-source licences", () => {
     expect(screen.getByText("@fontsource/jetbrains-mono")).toBeVisible();
     expect(screen.queryByText("@fontsource-variable/geist")).toBeNull();
   });
+
+  it("labels the back button System & Shortcuts instead of stale System & About", () => {
+    list();
+    expect(screen.getByRole("button", { name: "System & Shortcuts" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "System & About" })).toBeNull();
+  });
 });

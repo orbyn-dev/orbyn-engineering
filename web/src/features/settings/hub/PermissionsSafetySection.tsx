@@ -6,11 +6,12 @@ import { navigate, routeHref, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { LinkButton } from "../../../ui/controls";
 import { NativeButton, StatusPill, ToggleSwitch } from "../../../ui/native";
-import { getComputerUseTccStatus, openComputerUseGrantCompanion, useComputerControlStore } from "../../computer";
+import { computerSafetyConfigure, getComputerUseTccStatus, isComputerSafetyHelperOwned, openComputerUseGrantCompanion, useComputerControlStore } from "../../computer";
 import { DEFAULT_CHIEF_WAKE_CEILING, effectiveChiefWakeCeiling, useCrewProfiles } from "../../crew";
 import { isPermissionsBridgeAvailable, usePluginsStore } from "../../plugins";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
+import { SettingsBanner } from "../rows/SettingsBanner";
 import { settingsLabel } from "../settingsSearch";
 
 const accessDescription = (mode: unknown) => (typeof mode === "string" && mode in ACCESS ? ACCESS[mode as PermissionMode].description : "How much freedom agents get before asking you.");
@@ -20,6 +21,7 @@ export function PermissionsSafetySection() {
   const route = useRoute(), projectId = route.name === "settings" && route.selection?.kind === "checkout" ? route.selection.project_id : null;
   const excludedApps = useUi((state) => state.snapshotExcludedApps), setPrefs = useUi((state) => state.setPrefs);
   const computerUse = usePluginsStore((state) => state.overview?.computer_use ?? null), permissions = usePluginsStore((state) => state.permissions);
+  const savingComputerUse = usePluginsStore((state) => state.savingIds.computer_use === true), pluginsError = usePluginsStore((state) => state.error);
   const loadOverview = usePluginsStore((state) => state.loadOverview), saveComputerConfig = usePluginsStore((state) => state.saveComputerConfig), refreshPermissions = usePluginsStore((state) => state.refreshPermissions);
   const tccStatus = useComputerControlStore((state) => state.tccStatus), applyTccStatus = useComputerControlStore((state) => state.applyTccStatus);
   const globalCrew = useCrewProfiles((state) => state.global), projectsCrew = useCrewProfiles((state) => state.projects);
@@ -59,6 +61,22 @@ export function PermissionsSafetySection() {
     } finally { setOpeningGrant(false); }
   };
   const go = (next: Parameters<typeof navigate>[0]) => (e: React.MouseEvent<HTMLAnchorElement>) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate(next); } };
+  const handleSafetyToggle = (patch: { pointer_pause?: boolean; double_esc_abort?: boolean }) => {
+    const latest = usePluginsStore.getState().overview?.computer_use ?? computerUse;
+    if (!latest || usePluginsStore.getState().savingIds.computer_use === true) return;
+    void saveComputerConfig({ ...latest, ...patch }).then((saved) => {
+      if (!saved) return;
+      const perms = usePluginsStore.getState().permissions;
+      if (isComputerSafetyHelperOwned()) return;
+      if (isPermissionsBridgeAvailable() && perms === null) return;
+      if (perms?.helper_installed === true) return;
+      void computerSafetyConfigure({
+        pointerPause: saved.pointer_pause,
+        doubleEscAbort: saved.double_esc_abort,
+      });
+    });
+  };
+  const screenRecordingGranted = tccStatus?.screen_recording ?? permissions?.screen_recording ?? false;
   const addProtectedApp = () => {
     const trimmed = newApp.trim().slice(0, 255);
     if (!trimmed || excludedApps.length >= 64) return;
@@ -87,10 +105,18 @@ export function PermissionsSafetySection() {
           ) : null}
           <LinkButton small href={routeHref({ name: "plugins", plugin: "computer_use" })} onClick={go({ name: "plugins", plugin: "computer_use" })}>Configure</LinkButton>
         </SettingRow>
+        <SettingRow settingId="general-screen-recording" title={settingsLabel("general-screen-recording")} description="Required for Snap Shot screen capture, visual observation, and guidance overlays.">
+          <StatusPill
+            tone={!desktopBridge ? "idle" : screenRecordingGranted ? "done" : "waiting"}
+            label={!desktopBridge ? "Desktop app" : screenRecordingGranted ? "Granted" : "Not granted"}
+          />
+          <LinkButton small href={routeHref({ name: "plugins", plugin: "snap_shot" })} onClick={go({ name: "plugins", plugin: "snap_shot" })}>Snap Shot</LinkButton>
+        </SettingRow>
         {computerUse ? <>
-          <SettingRow title="Auto-pause on pointer movement" description="Pause active desktop automation immediately when you move the mouse or press a key."><ToggleSwitch className="setting-toggle-bare" label="Auto-pause on pointer movement" checked={computerUse.pointer_pause} onChange={(checked) => void saveComputerConfig({ ...computerUse, pointer_pause: checked })} /></SettingRow>
-          <SettingRow title="Double-Esc panic abort" description="Press Escape twice to abort any active Computer Use sequence."><ToggleSwitch className="setting-toggle-bare" label="Double-Esc panic abort" checked={computerUse.double_esc_abort} onChange={(checked) => void saveComputerConfig({ ...computerUse, double_esc_abort: checked })} /></SettingRow>
+          <SettingRow title="Auto-pause on pointer movement" description="Pause active desktop automation immediately when you move the mouse or press a key."><ToggleSwitch className="setting-toggle-bare" label="Auto-pause on pointer movement" checked={computerUse.pointer_pause} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ pointer_pause: checked })} /></SettingRow>
+          <SettingRow title="Double-Esc panic abort" description="Press Escape twice to abort any active Computer Use sequence."><ToggleSwitch className="setting-toggle-bare" label="Double-Esc panic abort" checked={computerUse.double_esc_abort} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ double_esc_abort: checked })} /></SettingRow>
         </> : null}
+        {pluginsError ? <SettingsBanner tone="err">{pluginsError.message}</SettingsBanner> : null}
       </SettingGroup>
       <SettingGroup title="Protected apps blocklist">
         <SettingRow settingId="safety-protected-apps" title={settingsLabel("safety-protected-apps")} description="Excluded from Snap Shot screen capture (system keychains remain protected; up to 64 apps)." stacked>

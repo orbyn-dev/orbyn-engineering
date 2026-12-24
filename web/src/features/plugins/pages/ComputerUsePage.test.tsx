@@ -280,7 +280,7 @@ describe("ComputerUsePage running-app picker", () => {
     expect(screen.getByRole("button", { name: "Refresh apps" })).toBeVisible();
   });
 
-  it("wires Auto-pause on pointer movement switch, shows ad-hoc signing banner, formats bundle IDs cleanly, preserves icons on decision change, and exposes Open floating pill on desktop", async () => {
+  it("links Safety & interrupts to Permissions & Safety without duplicate toggles, shows ad-hoc signing banner, formats bundle IDs cleanly, preserves icons on decision change, and exposes Open floating pill on desktop", async () => {
     const finderIcon = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     const invoke = vi.fn(async (command: string) => {
       if (command === "computer_permissions_status" || command === "computer_permissions_stop_poll") {
@@ -360,23 +360,18 @@ describe("ComputerUsePage running-app picker", () => {
     await user.click(screen.getByRole("button", { name: "Open floating pill" }));
     expect(invoke).toHaveBeenCalledWith("live_pill_show", { options: { mode: "ready" } });
 
-    // 3. Pointer pause toggle is wired and interactive (no Unavailable dead row).
+    // 3. Safety & interrupts shows read-only status summary + single-owner link to Settings › Permissions & Safety (no duplicated toggles).
     const safetySection = screen.getByRole("region", { name: "Safety and interrupts" });
     expect(within(safetySection).queryByText(/Unavailable/i)).toBeNull();
-    const pointerSwitch = within(safetySection).getByRole("switch", {
-      name: "Auto-pause on pointer movement",
-    });
-    expect(pointerSwitch).toBeChecked();
-    await user.click(pointerSwitch);
-    await waitFor(() =>
-      expect(usePluginsStore.getState().overview?.computer_use.pointer_pause).toBe(false),
-    );
-    await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("computer_safety_configure", {
-        pointerPause: false,
-        doubleEscAbort: true,
+    expect(within(safetySection).queryByRole("switch")).toBeNull();
+    expect(within(safetySection).getByText("Auto-pause on pointer movement")).toBeVisible();
+    expect(within(safetySection).getByText("Double-Esc panic abort")).toBeVisible();
+    expect(within(safetySection).getAllByText("On")).toHaveLength(2);
+    expect(
+      within(safetySection).getByRole("link", {
+        name: "Manage safety & panic abort in Settings › Permissions & Safety",
       }),
-    );
+    ).toHaveAttribute("href", "#/settings/safety");
 
     // 4. Per-app consent rows show friendly names ("Finder", "Orbyn Engineering"), monogram "O", and icon from runningApps.
     const consentSection = screen.getByRole("region", { name: "Per-app consent" });
@@ -567,14 +562,14 @@ describe("ComputerUsePage running-app picker", () => {
     expect(await within(helperRow).findByTestId("computer-helper-error")).toBeVisible();
     await waitFor(() => expect(within(helperRow).getByText("Stopped")).toBeVisible());
 
-    // Toggling safety switch in helper mode must NOT invoke Tauri computer_safety_configure.
+    // Safety & interrupts stays read-only and routes configuration to Settings › Permissions & Safety.
     const safetySection = screen.getByRole("region", { name: "Safety and interrupts" });
-    await user.click(
-      within(safetySection).getByRole("switch", { name: "Auto-pause on pointer movement" }),
-    );
-    await waitFor(() =>
-      expect(usePluginsStore.getState().overview?.computer_use.pointer_pause).toBe(false),
-    );
+    expect(within(safetySection).queryByRole("switch")).toBeNull();
+    expect(
+      within(safetySection).getByRole("link", {
+        name: "Manage safety & panic abort in Settings › Permissions & Safety",
+      }),
+    ).toHaveAttribute("href", "#/settings/safety");
     expect(invoke).not.toHaveBeenCalledWith("computer_safety_configure", expect.anything());
   });
 
