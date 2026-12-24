@@ -28,6 +28,7 @@ export {
   postThreadChannel,
   probeProjectCrewProfile,
   putProjectCrewProfile,
+  setThreadChiefCommsMode,
   startCrewGoal,
   stopAllThreadBots,
   stopThreadBot,

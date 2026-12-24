@@ -245,6 +245,7 @@ export function toWireGlobalSettings(global: CrewGlobalDefaults): CrewGlobalSett
   const bot_sunglasses = toWireBotSunglasses(global.roles);
   return {
     default_thread_mode: global.defaultThreadMode,
+    chief_comms_mode: global.chiefCommsMode,
     auto_setup_new_projects: global.autoSetupProjects,
     bot_animations: toWireAnim(global.botAnimations),
     default_face_style: global.defaultFaceStyle,
@@ -272,6 +273,7 @@ export function fromWireGlobalSettings(
   const nextRoles = legacy ? roles.map((r) => ({ ...r, faceStyle: DEFAULT_BOT_FACE_STYLE })) : roles;
   return {
     defaultThreadMode: wire.default_thread_mode,
+    chiefCommsMode: wire.chief_comms_mode === "tool_only" ? "tool_only" : "standard",
     autoSetupProjects: wire.auto_setup_new_projects,
     botAnimations: fromWireAnim(wire.bot_animations),
     defaultFaceStyle: legacy ? DEFAULT_BOT_FACE_STYLE : defaultFaceStyle,
@@ -295,6 +297,7 @@ export function toWireProjectProfile(
     state: profile.status,
     stale_reasons: [...(profile.staleReasons ?? [])],
     default_thread_mode: profile.defaultThreadMode ?? null,
+    chief_comms_mode: profile.chiefCommsMode ?? null,
     work_mode: profile.workMode,
     roster: profile.roles.map(toWireBot),
     max_parallel_bots: profile.maxParallelBots,
@@ -318,14 +321,7 @@ export interface CrewEffortOption {
   unsupported?: boolean;
 }
 
-const ALL_CREW_EFFORTS: readonly CrewEffort[] = [
-  "Default",
-  "Low",
-  "Medium",
-  "High",
-  "Extra high",
-  "Max",
-];
+const ALL_CREW_EFFORTS: readonly CrewEffort[] = ["Default", "Low", "Medium", "High", "Extra high", "Max"];
 
 const FALLBACK_EFFORTS_BY_PROVIDER: Record<string, readonly CrewEffort[]> = {
   claude: ["Default", "Low", "Medium", "High", "Extra high", "Max"],
@@ -496,7 +492,7 @@ function wireMatchesDefaults(
   if (wire.chief_wake_ceiling != null && wire.chief_wake_ceiling !== DEFAULT_CHIEF_WAKE_CEILING) return false;
   // Work mode is a per-project choice with no global counterpart; it never
   // decides whether the project follows global defaults.
-  if (wire.default_thread_mode != null) return false;
+  if (wire.default_thread_mode != null || wire.chief_comms_mode != null) return false;
   if (wire.max_parallel_bots !== Math.min(8, Math.max(1, expectedParallel))) return false;
   if (Math.max(1, Math.round(wire.turn_budget)) !== Math.max(1, Math.round(expectedTurnLimit))) {
     return false;
@@ -569,6 +565,7 @@ export function fromWireProjectProfile(
     roles,
     staleReasons: [...wire.stale_reasons],
     defaultThreadMode: wire.default_thread_mode ?? null,
+    chiefCommsMode: wire.chief_comms_mode ?? null,
     turnLimit: Math.max(1, Math.round(wire.turn_budget)),
     executionPolicy: wire.execution_policy
       ? sanitizeExecutionPolicy(wire.execution_policy)

@@ -18,7 +18,7 @@ import { ThreadEngineMarks } from "../banners/ThreadEngineMarks";
 import { BranchShortcut, GitActions } from "../header/GitControl";
 import { PullChip } from "../header/PullChip";
 import { RedactionOffChip } from "../header/RedactionOffChip";
-import { ThreadHeaderMenu } from "../header/ThreadHeaderMenu";
+import { ThreadHeaderMenu, type ThreadChiefCommsMenuState } from "../header/ThreadHeaderMenu";
 import { SessionFollowTitle, useSessionHeader } from "../session/SessionFollow";
 
 export function TopBar({
@@ -31,6 +31,7 @@ export function TopBar({
   onTogglePanel,
   onToggleTerminal,
   bots,
+  chiefComms,
 }: {
   thread: Thread;
   project: Project | null;
@@ -41,6 +42,7 @@ export function TopBar({
   onTogglePanel(): void;
   onToggleTerminal?: () => void;
   bots?: readonly DelegatedBotSummary[];
+  chiefComms?: ThreadChiefCommsMenuState;
 }) {
   const layout = useLayoutWidth();
   const ideIntegratedState = useUi((state) => state.ideIntegrated);
@@ -116,6 +118,7 @@ export function TopBar({
           sessionHint={layout === "phone" || layout === "small" ? follow : null}
           bots={bots}
           thread={thread}
+          chiefComms={chiefComms}
           onToggleDetails={onToggleDetails}
           onToggleTerminal={onToggleTerminal ?? (() => togglePanel("terminal"))}
           onOpenMemory={() => navigate({ name: "memory" })}

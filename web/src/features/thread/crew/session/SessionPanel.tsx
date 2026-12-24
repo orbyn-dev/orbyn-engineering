@@ -52,6 +52,7 @@ import {
   formatOverlapDuration,
   summarizeSessionParallelism,
 } from "../../../crew";
+import { ChiefWorkLogJumpRow } from "../chiefComms/ChiefWorkLogView";
 import { WorkerSection } from "./WorkerSection";
 import "./sessionPanel.css";
 
@@ -370,6 +371,7 @@ export function SessionPanel({
             ) : null}
           </>
         ) : null}
+        {view && env ? <ChiefWorkLogJumpRow thread={thread} team={team} /> : null}
         {view && env && team ? (
           <>
             {parallelSummary ? (

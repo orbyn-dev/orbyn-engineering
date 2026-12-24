@@ -95,7 +95,7 @@ function Message({ item, live, quoteToBot }: { item: MessageItem; live: boolean;
   );
 }
 
-function Reasoning({ item, live }: { item: ReasoningItem; live: boolean }) {
+export function Reasoning({ item, live }: { item: ReasoningItem; live: boolean }) {
   const streaming = live && !item.done;
   return (
     <Collapsible

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import { handoffWindow, type LiveHandoff } from "./liveHandoff";
+import type { ChiefCommsDowngradeReason } from "../../../generated/ChiefCommsDowngradeReason";
+import type { ChiefCommsMode } from "../../../generated/ChiefCommsMode";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
 import type { ThreadChannelState } from "../../../generated/ThreadChannelState";
@@ -23,6 +25,10 @@ export interface ThreadCrewChannel {
   policy?: ThreadBotsResponse["policy"];
   /** P0 A goal state/codes; null when no goal status was read. */
   goalStatus?: ThreadBotsResponse["goal_status"];
+  chiefCommsMode?: ChiefCommsMode | null;
+  effectiveChiefCommsMode?: ChiefCommsMode | null;
+  chiefCommsDowngradeReason?: ChiefCommsDowngradeReason | null;
+  applyChannelSnapshot: (snapshot: ThreadBotsResponse) => void;
   channelState: ThreadChannelState;
   selectedBotId: string | null;
   setSelectedBotId: (botId: string | null) => void;
@@ -272,17 +278,32 @@ export function useThreadCrewChannel(
     return res;
   }, [threadId, applyStopResponse]);
 
+  const applyChannelSnapshot = useCallback(
+    (snapshot: ThreadBotsResponse) => {
+      if (snapshot.thread_id !== threadId) return;
+      setGoalSnapshot(snapshot);
+      applyBots(snapshot.bots, snapshot.state);
+    },
+    [threadId, applyBots],
+  );
+
   const waitingCount = useMemo(
     () => bots.filter((bot) => isBotWaitingApproval(bot)).length,
     [bots],
   );
 
+  const snapshot = enabled && goalSnapshot?.thread_id === threadId ? goalSnapshot : null;
+
   return {
     bots,
     handoff: enabled && handoff?.threadId === threadId ? handoff : undefined,
-    goal: enabled && goalSnapshot?.thread_id === threadId ? goalSnapshot.goal : null,
-    policy: enabled && goalSnapshot?.thread_id === threadId ? goalSnapshot.policy ?? null : null,
-    goalStatus: enabled && goalSnapshot?.thread_id === threadId ? goalSnapshot.goal_status ?? null : null,
+    goal: snapshot ? snapshot.goal : null,
+    policy: snapshot ? snapshot.policy ?? null : null,
+    goalStatus: snapshot ? snapshot.goal_status ?? null : null,
+    chiefCommsMode: snapshot ? snapshot.chief_comms_mode ?? null : undefined,
+    effectiveChiefCommsMode: snapshot ? snapshot.effective_chief_comms_mode ?? null : undefined,
+    chiefCommsDowngradeReason: snapshot ? snapshot.chief_comms_downgrade_reason ?? null : undefined,
+    applyChannelSnapshot,
     channelState,
     selectedBotId,
     setSelectedBotId,
