@@ -59,7 +59,7 @@ describe("pluginsStore and plugins mock API", () => {
     expect(overview!.voice).toEqual({
       enabled: false,
       engine: "builtin_sherpa",
-      hotkey: "Option+Space",
+      hotkey: "Option+Shift+Space",
       floating_pill: true,
       tts_replies: false,
       include_active_window_default: false,

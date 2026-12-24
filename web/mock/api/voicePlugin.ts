@@ -10,6 +10,7 @@ import type {
   VoiceTranscriptEvent,
 } from "../../src/api/types.ts";
 import type { LiveTalkerStatus, LiveTalkerStopResponse } from "../../src/api/endpoints/voice.ts";
+import { DEFAULT_VOICE_HOTKEY } from "../../src/product/shell/shortcutDefaults.ts";
 import { err, type MockResponse } from "./types.ts";
 
 const MOCK_VOICE_CATALOG: readonly VoiceCatalogPreset[] = [
@@ -39,7 +40,7 @@ export function defaultVoiceConfig(): VoiceConfig {
   return {
     enabled: false,
     engine: "builtin_sherpa",
-    hotkey: "Option+Space",
+    hotkey: DEFAULT_VOICE_HOTKEY,
     floating_pill: true,
     tts_replies: false,
     include_active_window_default: false,

@@ -416,13 +416,16 @@ describe("Voice UI components", () => {
   });
 
   it("validates in-app shortcut format before saving", () => {
+    expect(validateVoiceHotkey("Option+Shift+Space")).toBeNull();
     expect(validateVoiceHotkey("Option+Space")).toBeNull();
     expect(validateVoiceHotkey("Command+Shift+V")).toBeNull();
     expect(validateVoiceHotkey("   ")).toBe("Voice shortcut must not be empty.");
     expect(validateVoiceHotkey("Space")).toMatch(/modifier/i);
     expect(validateVoiceHotkey("Option+Banana")).toMatch(/not supported/i);
-    expect(validateVoiceHotkey("Option+Shift")).toMatch(/include a key/i);
-    expect(validateVoiceHotkey("Option+Space+V")).toMatch(/exactly one key/i);
+    expect(validateVoiceHotkey("Option++Space")).toContain("Option+Shift+Space");
+    expect(validateVoiceHotkey("Option+Shift")).toContain("Option+Shift+Space");
+    expect(validateVoiceHotkey("Option+Space+V")).toContain("Option+Shift+Space");
+    expect(validateVoiceHotkey("Option+Shift")).not.toContain("Option+Space.");
   });
 
   it("accepts only shortcut keys the matcher can trigger", () => {

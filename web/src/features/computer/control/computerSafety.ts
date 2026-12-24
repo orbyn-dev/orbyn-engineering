@@ -1,4 +1,7 @@
 import { bridge } from "../../../api/bridge";
+import { DOUBLE_ESC_WINDOW_MS } from "../../../product/shell/shortcutLabels";
+
+export { DOUBLE_ESC_WINDOW_MS };
 
 export interface ComputerSafetyStartOptions {
   pointerPause?: boolean;
