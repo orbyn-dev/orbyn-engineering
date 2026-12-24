@@ -138,4 +138,131 @@
     font-size: var(--text-caption);
     font-weight: 500;
   }
+
+  /* Narrow stacked card layout for Models table: keeps all 9 columns readable at 390px with zero horizontal overflow. */
+  .pw-main .pw-table.pw-models-table {
+    display: block;
+    width: 100%;
+  }
+  .pw-main .pw-table.pw-models-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+  .pw-main .pw-table.pw-models-table tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .pw-main .pw-table.pw-models-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+    padding: 12px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    background: var(--color-background);
+  }
+  .pw-main .pw-table.pw-models-table tbody tr.pw-row-stale {
+    background: var(--color-sunken);
+  }
+  .pw-main .pw-table.pw-models-table tbody :is(td, th[scope="row"]) {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border-bottom: 0;
+    background: transparent;
+    font-size: var(--text-small);
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+  .pw-main .pw-table.pw-models-table tbody th[scope="row"] {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
+  }
+  .pw-main .pw-table-wrap .pw-table.pw-models-table tbody td:last-child {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    align-self: center;
+    width: auto;
+    white-space: nowrap;
+  }
+  .pw-main .pw-table.pw-models-table tbody td.pw-model-order {
+    grid-column: 1;
+    grid-row: 2;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    white-space: normal;
+  }
+  .pw-main .pw-table.pw-models-table tbody td.pw-model-order::before {
+    content: attr(data-label);
+    margin-right: 4px;
+    color: var(--color-muted);
+    font-size: var(--text-caption);
+    font-weight: 500;
+  }
+  .pw-main .pw-table.pw-models-table tbody td.pw-model-fav {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+    align-self: center;
+    width: auto;
+    text-align: right;
+  }
+  .pw-main .pw-table.pw-models-table .pw-favourite-toggle,
+  .pw-main .pw-table.pw-models-table .pw-model-order .icon-btn {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .pw-main .pw-table.pw-models-table tbody td:nth-child(4) {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    padding-top: 8px;
+    border-top: 1px solid var(--color-border);
+  }
+  .pw-main .pw-table.pw-models-table tbody td:nth-child(5) { grid-column: 1 / -1; grid-row: 4; }
+  .pw-main .pw-table.pw-models-table tbody td:nth-child(6) { grid-column: 1 / -1; grid-row: 5; }
+  .pw-main .pw-table.pw-models-table tbody td:nth-child(7) { grid-column: 1 / -1; grid-row: 6; }
+  .pw-main .pw-table.pw-models-table tbody td:nth-child(8) { grid-column: 1 / -1; grid-row: 7; }
+  .pw-main .pw-table.pw-models-table tbody td:nth-child(n + 4):nth-child(-n + 8) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 12px;
+    align-items: baseline;
+  }
+  .pw-main .pw-table.pw-models-table tbody td:nth-child(n + 4):nth-child(-n + 8)::before {
+    content: attr(data-label);
+    grid-column: 1;
+    grid-row: 1;
+    color: var(--color-muted);
+    font-size: var(--text-caption);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .pw-main .pw-table.pw-models-table tbody td:nth-child(n + 4):nth-child(-n + 8) > b {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    text-align: right;
+    overflow-wrap: break-word;
+  }
+  .pw-main .pw-table.pw-models-table tbody td:nth-child(n + 4):nth-child(-n + 8) > small {
+    grid-column: 2;
+    grid-row: 2;
+    min-width: 0;
+    margin-top: 1px;
+    text-align: right;
+    overflow-wrap: break-word;
+  }
 }

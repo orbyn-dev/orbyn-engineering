@@ -25,3 +25,24 @@ it("keeps the default DeepSeek fixture aligned with passive auth and external np
     manual_hint: expect.stringContaining("npm install -g --ignore-scripts @deepseek-ai/dsh"),
   });
 });
+
+it("keeps default mock fixtures free of duplicate Cursor Agent, contradictory Pi copy, raw claude_personal profiles, and missing shortcut defaults", () => {
+  const api = createMockApi();
+  const engines = api.handle("GET", "/api/engines").body as { id: string; name: string }[];
+  expect(engines.some((engine) => engine.id === "cursor")).toBe(true);
+  expect(engines.some((engine) => engine.id === "cursor-agent")).toBe(false);
+
+  const providers = (api.handle("GET", "/api/providers").body as { providers: { id: string; group: string; note?: string }[] }).providers;
+  const piRows = providers.filter((entry) => entry.id === "pi");
+  expect(piRows).toHaveLength(1);
+  expect(piRows[0]?.group).toBe("not_found");
+  expect(piRows[0]?.note).not.toMatch(/no driver for it yet/i);
+
+  const readiness = api.handle("GET", "/api/engines/claude_personal/readiness").body as { profile?: string };
+  expect(readiness.profile).toBe("Personal");
+
+  const keybindings = api.handle("GET", "/api/keybindings").body as { rules: { command: string; key: string }[]; conflicts: unknown[] };
+  expect(keybindings.rules.find((rule) => rule.command === "composer.dictate")?.key).toBe("mod+d");
+  expect(keybindings.rules.find((rule) => rule.command === "diff.toggle")?.key).toBe("mod+shift+d");
+  expect(keybindings.conflicts).toEqual([]);
+});

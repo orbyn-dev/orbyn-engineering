@@ -224,6 +224,33 @@ describe("model favourites", () => {
     expect(screen.getByRole("switch", { name: "Show gpt-6-mini" })).toBeVisible();
     expect(favouritesPuts()).toEqual([]);
   });
+
+  it("keeps 9-column parity on stale favourite and stale remembered rows and uses a Star IconButton", async () => {
+    await show("providers-models-favourites", "Codex", ["codex"]);
+    const table = await screen.findByRole("table", { name: "Models for Codex" });
+    const headerCells = table.querySelectorAll("thead th");
+    expect(headerCells).toHaveLength(9);
+
+    for (const tr of table.querySelectorAll("tbody tr")) {
+      expect(tr.querySelectorAll(":scope > th, :scope > td")).toHaveLength(9);
+    }
+
+    const starBtn = within(rowOf(table, "gpt-6-mini")).getByRole("button", { name: "Favourite gpt-6-mini" });
+    expect(starBtn).toHaveClass("icon-btn", "pw-favourite-toggle");
+    expect(starBtn).toHaveAttribute("aria-label", "Favourite gpt-6-mini");
+    expect(starBtn).toHaveAttribute("aria-pressed", "false");
+    expect(starBtn.textContent).toBe("");
+    expect(starBtn.querySelector("svg")).not.toBeNull();
+
+    const favStar = within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove favourite" });
+    expect(favStar).toHaveClass("icon-btn", "pw-favourite-toggle");
+    expect(favStar).toHaveAttribute("aria-pressed", "true");
+    expect(favStar.querySelector("svg")).not.toBeNull();
+
+    const stale = rowOf(table, "custom:atlas-codex");
+    expect(stale.querySelectorAll(":scope > th, :scope > td")).toHaveLength(9);
+    expect(stale.querySelector("td.pw-model-order")).toHaveTextContent("—");
+  });
 });
 
 describe("model favourites helpers", () => {

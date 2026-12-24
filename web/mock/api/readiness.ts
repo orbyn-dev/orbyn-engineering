@@ -25,11 +25,14 @@ export function readinessFor(engine: EngineStatus, now: string) {
       : first?.step === "model_available" ? ["refresh_models", "recheck"]
         : first?.step === "session_startable" ? ["recheck"] : [];
   const source = "external";
+  const splitName = engine.name.indexOf(" · ");
+  const profile = engine.instance_of ? (splitName >= 0 ? engine.name.slice(splitName + 3).trim() || engine.name : engine.name) : undefined;
   return {
     engine: engine.id,
-    key: `${engine.id}@local:${source}:${engine.version ?? "-"}::-:g0`,
+    key: `${engine.id}@local:${source}:${engine.version ?? "-"}:${profile ?? "-"}:-:g0`,
     runtime: { source, ...(engine.path ? { path: engine.path } : {}), ...(engine.version ? { version: engine.version } : {}) },
     host: "local",
+    ...(profile ? { profile } : {}),
     ...(engine.account ? { account: engine.account } : {}),
     generation: 0,
     probed_at: now,
