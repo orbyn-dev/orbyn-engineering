@@ -325,11 +325,12 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
     let (_dir, core, fake_tts) = io_test_core();
     let (backend, handle) = FakeLiveTalkerBackend::new(VoiceLiveProvider::OpenAiRealtime);
     let sink = Arc::new(MemoryAudioOutputSink::new());
+    let mic_emitted = Arc::new(AtomicUsize::new(0));
     let mic = ObservableMicSource {
         samples: FakeAudioSource::sine_wave_ms(440.0, 0.1, 40),
         hardware_aec: true,
         stopped: Arc::new(AtomicBool::new(false)),
-        emitted: Arc::new(AtomicUsize::new(0)),
+        emitted: Arc::clone(&mic_emitted),
         _guard: Arc::new(Mutex::new(())),
     };
     let mut live_rx = core.subscribe_live_talker();
@@ -403,9 +404,24 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
     .await
     .expect("Muted event");
 
-    tokio::time::sleep(Duration::from_millis(30)).await;
+    let emitted_at_mute = mic_emitted.load(Ordering::Acquire);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while mic_emitted.load(Ordering::Acquire) < emitted_at_mute + 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("mic reader observes mute");
+    tokio::task::yield_now().await;
     let frozen = handle.audio_chunks().len();
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    let emitted_settled = mic_emitted.load(Ordering::Acquire);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while mic_emitted.load(Ordering::Acquire) < emitted_settled + 64 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("mic reader keeps cycling while muted");
     assert_eq!(
         handle.audio_chunks().len(),
         frozen,
