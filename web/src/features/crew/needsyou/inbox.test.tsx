@@ -552,7 +552,7 @@ describe("the Inbox tab of the Crew page", () => {
     const { CrewSurface } = await import("../autopilot/approvals/CrewSurface");
     mock.reset("default");
     useConnection.setState({ crewPreview: false });
-    const { container } = render(<CrewSurface tab="inbox" />);
+    render(<CrewSurface tab="inbox" />);
     expect(calls("/api/crew/")).toHaveLength(0);
     // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
     await act(async () => {
@@ -560,7 +560,8 @@ describe("the Inbox tab of the Crew page", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Crew is turned off" })).toBeVisible();
   });
 
   it("keeps the list and shows no error when a periodic read fails after it was shown", async () => {

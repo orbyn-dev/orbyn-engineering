@@ -70,12 +70,18 @@ export function Checks({ projectId, number, pull, shared }: {
     setLogState(null);
   }, [projectId, number, repoId]);
   useEffect(() => () => logAbortRef.current?.abort(), []);
-  if (scopedHost(detail)) {
-    if (checks.error) return <ProviderNotice section="Checks" error={checks.error} retry={checks.reload} />;
-    if (!checks.data) return <Loading label="Loading checks" />;
-    if (!checks.data.length) return <section className="pull-section"><h3>Checks</h3>No checks</section>;
+  if (checks.error) return <ProviderNotice section="Checks" error={checks.error} retry={checks.reload} />;
+  if (!checks.data) return <Loading label="Loading checks" />;
+  if (!checks.data.length) {
+    return (
+      <section className="pull-section pull-card">
+        <h3>Checks</h3>
+        <p className="muted">
+          {scopedHost(detail) ? "No checks" : "No checks reported for this pull request."}
+        </p>
+      </section>
+    );
   }
-  if (checks.status !== "ready" || !checks.data?.length) return null;
   const canViewLog = (check: PullCheck) => check.state === "fail" && (scopedHost(detail)
     ? !!check.action_selector && check.can_view_log === true : actionRunId(check) !== null);
   const checkKey = (check: PullCheck) => check.action_selector ?? `${check.workflow ?? ""}:${check.name}`;

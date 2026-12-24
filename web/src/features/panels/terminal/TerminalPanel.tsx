@@ -58,12 +58,50 @@ type Selection = NonNullable<ReturnType<typeof terminalSelection>> & ReturnType<
 const cssVar = (name: string) =>
   getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-const terminalTheme = () => {
-  const bg = cssVar("--color-raised") || "#ffffff";
+function parseColor(value: string): [number, number, number, number] | null {
+  const trimmed = value.trim();
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(trimmed);
+  if (hex) {
+    const digits = hex[1]!;
+    if (digits.length === 3) {
+      return [
+        parseInt(digits[0]! + digits[0]!, 16),
+        parseInt(digits[1]! + digits[1]!, 16),
+        parseInt(digits[2]! + digits[2]!, 16),
+        1,
+      ];
+    }
+    return [
+      parseInt(digits.slice(0, 2), 16),
+      parseInt(digits.slice(2, 4), 16),
+      parseInt(digits.slice(4, 6), 16),
+      1,
+    ];
+  }
+  if (/^rgba?\(/i.test(trimmed)) {
+    const parts = trimmed.match(/[\d.]+%?/g);
+    if (parts && parts.length >= 3) {
+      const channel = (raw: string) =>
+        Math.max(0, Math.min(255, raw.endsWith("%") ? (parseFloat(raw) / 100) * 255 : parseFloat(raw)));
+      const rawAlpha = parts[3];
+      const alpha =
+        rawAlpha === undefined
+          ? 1
+          : Math.max(0, Math.min(1, rawAlpha.endsWith("%") ? parseFloat(rawAlpha) / 100 : parseFloat(rawAlpha)));
+      return [channel(parts[0]!), channel(parts[1]!), channel(parts[2]!), alpha];
+    }
+  }
+  return null;
+}
+
+export const terminalTheme = () => {
+  const bg = solid("--color-raised", "#ffffff", "#ffffff");
+  const fg = solid("--color-text", bg, "#111111");
   return {
     background: bg,
-    foreground: cssVar("--color-text"),
-    cursor: cssVar("--color-text"),
+    foreground: fg,
+    cursor: fg,
+    cursorAccent: bg,
     selectionBackground: solid("--color-selected", bg),
   };
 };
@@ -79,25 +117,25 @@ const loadXterm = async () => {
   return { Terminal, FitAddon, SearchAddon };
 };
 
-/** A theme colour as the opaque #rrggbb the search marks need, laid over the terminal's own background. */
-function solid(name: string, backdrop: string): string {
-  const read = (value: string) => {
-    const numbers = value.match(/[\d.]+%?/g)?.map((part) => (part.endsWith("%") ? (parseFloat(part) / 100) * 255 : parseFloat(part)));
-    return numbers && numbers.length >= 3 ? numbers : null;
-  };
-  const probe = document.createElement("span");
-  const resolve = (color: string) => {
+/** A theme colour as the opaque #rrggbb xterm and search marks need, laid over the terminal's own background. */
+function solid(name: string, backdrop: string, fallback = "#808080"): string {
+  const resolve = (color: string): [number, number, number, number] | null => {
+    const direct = parseColor(color);
+    if (direct) return direct;
+    if (typeof document === "undefined" || !document.body) return null;
+    const probe = document.createElement("span");
     probe.style.color = color;
     document.body.append(probe);
     const computed = getComputedStyle(probe).color;
     probe.remove();
-    return read(computed);
+    return parseColor(computed);
   };
-  const front = resolve(cssVar(name) || `var(${name})`);
-  const back = resolve(backdrop) ?? [255, 255, 255];
-  if (!front) return "#808080";
-  const alpha = front[3] ?? 1;
-  const channel = (at: number) => Math.round((front[at] ?? 0) * alpha + (back[at] ?? 0) * (1 - alpha));
+  const raw = cssVar(name);
+  const front = resolve(raw || `var(${name})`);
+  const back = resolve(backdrop) ?? [255, 255, 255, 1];
+  if (!front) return fallback;
+  const alpha = front[3];
+  const channel = (at: number) => Math.max(0, Math.min(255, Math.round(front[at]! * alpha + back[at]! * (1 - alpha))));
   return `#${[0, 1, 2].map((at) => channel(at).toString(16).padStart(2, "0")).join("")}`;
 }
 

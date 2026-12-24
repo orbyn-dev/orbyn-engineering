@@ -233,6 +233,10 @@
 .iss-panel-facts dd { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .iss-dialog { width: min(460px, calc(100vw - 24px)); }
+  .iss-page > .page-bar { flex-wrap: nowrap; }
+  .iss-page > .page-bar .crumbs { flex: 1 1 auto; }
+  .iss-page > .page-bar .page-actions { align-items: center; flex: none; }
+  .iss-page > .page-bar .page-actions > .btn { min-height: var(--button-h-sm); padding-inline: 12px; }
 }
 .iss-start-fail { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .iss-more { display: flex; justify-content: center; padding: 12px 16px; }
@@ -385,8 +389,8 @@
 .iss-rail .iss-tabs button { height: 26px; padding-inline: 8px; background: transparent; color: var(--color-muted); }
 .iss-rail .iss-tabs button[aria-pressed="true"] { color: var(--color-text); background: var(--color-selected); }
 .iss-rail .iss-ctls { width: 100%; gap: 2px; }
-.iss-rail .iss-ctls .btn { margin-left: auto; min-width: 26px; max-width: 26px; padding: 0 6px; font-size: 0; gap: 0; }
-.iss-rail .iss-ctls .icon-btn { width: 24px; height: 26px; }
+.iss-rail .iss-ctls > .btn { margin-left: auto; min-width: 28px; max-width: 28px; min-height: 28px; padding: 0; font-size: 0; gap: 0; }
+.iss-rail .iss-ctls > .icon-btn { width: 26px; height: 28px; }
 .iss-rail .iss-ctl { height: 26px; gap: 4px; padding-inline: 4px; border: 0; border-radius: 6px; font-size: var(--text-label); overflow: hidden; }
 .iss-rail .iss-table { padding: 6px 8px; min-height: 140px; overflow-y: auto; }
 .iss-rail .iss-rows > li, .iss-rail .iss-skel > li {

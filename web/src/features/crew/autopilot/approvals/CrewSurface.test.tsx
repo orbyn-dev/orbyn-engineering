@@ -26,18 +26,23 @@ const on = (scenario: Scenario) => {
 };
 
 describe("CrewSurface", () => {
-  it("renders no Crew screen while the service has no Crew routes", async () => {
-    const { container } = render(<CrewSurface tab="approvals" />);
+  it("renders a centered off-state EmptyState with Settings link while the service has no Crew routes", async () => {
+    render(<CrewSurface tab="approvals" />);
     await waitFor(() => expect(mock.scenario).toBe("default"));
-    expect(container).toBeEmptyDOMElement();
+    const heading = screen.getByRole("heading", { level: 1, name: "Crew is turned off" });
+    expect(heading).toHaveAttribute("data-page-title");
+    expect(heading).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByRole("link", { name: "Open Settings › Crew & Bots" })).toHaveAttribute("href", "#/settings/crew");
+    expect(screen.queryByRole("tablist")).toBeNull();
   });
 
   it("follows the shell flag on reconnect without a second preview lookup", async () => {
     on("crew-empty");
-    const { container } = render(<CrewSurface tab="inbox" />);
+    render(<CrewSurface tab="inbox" />);
     await screen.findByRole("tab", { name: /^Inbox/ });
     act(() => useConnection.setState({ crewPreview: false }));
-    expect(container).toBeEmptyDOMElement();
+    expect(screen.getByRole("heading", { level: 1, name: "Crew is turned off" })).toBeVisible();
+    expect(screen.queryByRole("tablist")).toBeNull();
     act(() => useConnection.setState({ crewPreview: true }));
     await screen.findByRole("tab", { name: /^Inbox/ });
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/crew/preview"))).toBe(false);

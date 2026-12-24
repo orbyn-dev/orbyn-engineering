@@ -514,3 +514,21 @@ it("keeps issue row buttons, Copy link, and Search issues input at WCAG 24px+ ta
   expect(css).toMatch(/\.iss-clear\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/s);
   expect(css).toMatch(/\.iss-open\s*\{[^}]*min-height:\s*24px;/s);
 });
+
+it("scopes compact rail New issue button styling to direct children and keeps New issue accessible on phone", async () => {
+  const css = readFileSync(join(process.cwd(), "src/features/issues/issues.css"), "utf8");
+  expect(css).toMatch(/\.iss-rail\s+\.iss-ctls\s*>\s*\.btn\s*\{/);
+  expect(css).not.toMatch(/\.iss-rail\s+\.iss-ctls\s+\.btn\s*\{/);
+
+  setViewportWidth(390);
+  setIssuesApi(createIssuesMock());
+  const user = userEvent.setup();
+  render(<IssuesPage />);
+  const trigger = await screen.findByRole("button", { name: "New issue" });
+  expect(trigger).toBeVisible();
+  await user.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: "New issue" });
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Create issue" })).toBeVisible();
+  setViewportWidth(1200);
+});
