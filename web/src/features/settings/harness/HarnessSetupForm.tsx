@@ -1,0 +1,485 @@
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { Eye, EyeOff, KeyRound, X } from "lucide-react";
+import {
+  discoverHarnessModels,
+  type AuthMode,
+  type EndpointUrlMode,
+  type ManagedProviderProfile,
+  type ProviderProtocol,
+  type UpsertProfileSpec,
+} from "../../../api/endpoints/harness";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
+import { NativeButton, StatusPill } from "../../../ui/native";
+import { HarnessAdvancedFields, type HeaderPair } from "./HarnessAdvancedFields";
+import { HarnessModelChecklist } from "./HarnessModelChecklist";
+import {
+  formatHarnessError,
+  getProfileModels,
+  resolveHarnessProfileBrand,
+  uniqueProfileId,
+  type HarnessPreset,
+} from "./harnessPresets";
+import "./orbynHarness.css";
+import "./harnessForm.css";
+
+export interface HarnessSetupFormProps {
+  preset?: HarnessPreset | null;
+  initial?: ManagedProviderProfile | null;
+  existingProfileIds: readonly string[];
+  saving: boolean;
+  isBusy?: boolean;
+  offline: boolean;
+  onSubmit(spec: UpsertProfileSpec): Promise<void>;
+  onReplaceSecret?(profileId: string, apiKey: string): Promise<void>;
+  onRevokeKey?(profile: ManagedProviderProfile): Promise<void>;
+  onCancel(): void;
+}
+
+function pairsFromRecord(record?: Record<string, string>): HeaderPair[] {
+  if (!record) return [];
+  return Object.entries(record).map(([key, value], idx) => ({ id: `hdr-${idx}-${key}`, key, value }));
+}
+
+function recordFromPairs(pairs: readonly HeaderPair[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const pair of pairs) {
+    const k = pair.key.trim();
+    if (k) out[k] = pair.value;
+  }
+  return out;
+}
+
+export function HarnessSetupForm({
+  preset = null,
+  initial = null,
+  existingProfileIds,
+  saving,
+  isBusy = false,
+  offline,
+  onSubmit,
+  onReplaceSecret,
+  onRevokeKey,
+  onCancel,
+}: HarnessSetupFormProps) {
+  const idPrefix = useId();
+  const isEditing = initial !== null;
+  const focusRef = useRef<HTMLInputElement | null>(null);
+  const headerSeqRef = useRef(0);
+
+  const [name, setName] = useState(initial?.name ?? preset?.defaultName ?? "");
+  const [protocol, setProtocol] = useState<ProviderProtocol>(
+    initial?.protocol ?? preset?.protocol ?? "open_ai_chat_completions",
+  );
+  const [urlMode, setUrlMode] = useState<EndpointUrlMode>(initial?.url_mode ?? preset?.url_mode ?? "base_url");
+  const [endpointUrl, setEndpointUrl] = useState(initial?.endpoint_url ?? preset?.endpoint_url ?? "");
+  const [authMode, setAuthMode] = useState<AuthMode>(initial?.auth_mode ?? preset?.auth_mode ?? "bearer_key");
+  const [explicitLocalTrust, setExplicitLocalTrust] = useState(
+    initial?.explicit_local_trust ?? preset?.explicit_local_trust ?? false,
+  );
+  const [apiKey, setApiKey] = useState("");
+  const [showKey, setShowKey] = useState(false);
+  const [replacingKey, setReplacingKey] = useState(false);
+  const [savingSecret, setSavingSecret] = useState(false);
+  const [secretNote, setSecretNote] = useState<string | null>(null);
+  const [credentialRef, setCredentialRef] = useState(
+    initial?.credential_ref && !initial.credential_ref.startsWith("harness:") ? initial.credential_ref : "",
+  );
+  const [modelId, setModelId] = useState(initial?.model_id ?? preset?.defaultModelId ?? "");
+  const [allowedModels, setAllowedModels] = useState<string[]>(() => {
+    if (initial) return getProfileModels(initial);
+    return preset?.defaultModelId ? [preset.defaultModelId] : [];
+  });
+  const [extraHeaders, setExtraHeaders] = useState<HeaderPair[]>(() => pairsFromRecord(initial?.extra_headers));
+  const [maxContextTokens, setMaxContextTokens] = useState(
+    initial?.capabilities.max_context_tokens != null ? String(initial.capabilities.max_context_tokens) : "",
+  );
+
+  const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+  const [discovering, setDiscovering] = useState(false);
+  const [discoverError, setDiscoverError] = useState<string | null>(null);
+  const [discoverUrl, setDiscoverUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    focusRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (replacingKey) focusRef.current?.focus();
+  }, [replacingKey]);
+
+  const actionLocked = saving || savingSecret || isBusy;
+
+  const needsApiKey = authMode !== "none_local_trusted";
+  const hasSavedCredential = Boolean(initial && initial.has_credential === true && !initial.credential_revoked);
+  const brand = initial ? resolveHarnessProfileBrand(initial) : (preset?.brand ?? "custom");
+
+  // Only URL/endpoint/protocol/auth/trust changes invalidate the route binding and bump revision (HARNESS-007).
+  const endpointBindingChanged =
+    isEditing &&
+    (endpointUrl.trim() !== initial.endpoint_url ||
+      protocol !== initial.protocol ||
+      urlMode !== initial.url_mode ||
+      authMode !== initial.auth_mode ||
+      explicitLocalTrust !== initial.explicit_local_trust);
+
+  const handleFetchModels = async () => {
+    setDiscoverError(null);
+    const trimmedUrl = endpointUrl.trim();
+    if (!trimmedUrl) {
+      setDiscoverError("Enter an endpoint URL before fetching models.");
+      return;
+    }
+    setDiscovering(true);
+    try {
+      const trimmedKey = apiKey.trim();
+      const trimmedRef = credentialRef.trim();
+      const result = await discoverHarnessModels({
+        protocol,
+        url_mode: urlMode,
+        endpoint_url: trimmedUrl,
+        auth_mode: authMode,
+        ...(trimmedKey ? { api_key: trimmedKey } : {}),
+        ...(initial ? { profile_id: initial.profile_id } : {}),
+        ...(trimmedRef ? { credential_ref: trimmedRef } : {}),
+        explicit_local_trust: explicitLocalTrust,
+        extra_headers: recordFromPairs(extraHeaders),
+      });
+      setDiscoverUrl(result.models_probe_url);
+      if (result.error) {
+        setDiscoverError(result.error);
+        setDiscoveredModels([]);
+      } else {
+        setDiscoveredModels(result.discovered_models);
+        if (result.discovered_models.length > 0 && !modelId.trim()) {
+          const first = result.discovered_models[0]!;
+          setModelId(first);
+          setAllowedModels((prev) => (prev.includes(first) ? prev : [first, ...prev]));
+        }
+      }
+    } catch (failure) {
+      setDiscoverError(formatHarnessError(failure));
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
+  const handleReplaceSecretNow = async () => {
+    if (saving || savingSecret || offline || isBusy || endpointBindingChanged) return;
+    if (!initial || !onReplaceSecret) return;
+    const trimmedKey = apiKey.trim();
+    if (!trimmedKey) {
+      setError("Enter a new API key to save.");
+      return;
+    }
+    setSavingSecret(true);
+    setError(null);
+    setSecretNote(null);
+    try {
+      await onReplaceSecret(initial.profile_id, trimmedKey);
+      setApiKey("");
+      setReplacingKey(false);
+      setSecretNote("API key saved to OS Keychain.");
+    } catch (failure) {
+      setError(formatHarnessError(failure));
+    } finally {
+      setSavingSecret(false);
+    }
+  };
+
+  const handleInlineRevoke = async () => {
+    if (saving || savingSecret || offline || isBusy || !initial || !onRevokeKey) return;
+    setError(null);
+    setSecretNote(null);
+    try {
+      await onRevokeKey(initial);
+    } catch (failure) {
+      setError(formatHarnessError(failure));
+    }
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (saving || savingSecret || offline || isBusy) return;
+    setError(null);
+    const trimmedName = name.trim();
+    const trimmedUrl = endpointUrl.trim();
+    const trimmedModel = modelId.trim();
+    const trimmedKey = apiKey.trim();
+    const trimmedRef = credentialRef.trim();
+
+    if (!trimmedName) return setError("Enter a provider name.");
+    if (!trimmedUrl) return setError("Enter an endpoint URL.");
+    if (!trimmedModel) return setError("Enter or select a default model ID.");
+    if (trimmedRef && !trimmedRef.includes("/")) {
+      return setError("External credential reference must use <instance>/<KEY> format, or leave it blank.");
+    }
+
+    let parsedContext: number | null | undefined;
+    if (maxContextTokens.trim()) {
+      const value = Number(maxContextTokens.trim());
+      if (!Number.isInteger(value) || value <= 0) {
+        return setError("Max context window must be a positive whole number of tokens.");
+      }
+      parsedContext = value;
+    } else if (isEditing) {
+      parsedContext = null;
+    }
+
+    const enabledModels = [...new Set([trimmedModel, ...allowedModels.map((m) => m.trim()).filter(Boolean)])];
+    const spec: UpsertProfileSpec = {
+      profile_id: initial ? initial.profile_id : uniqueProfileId(trimmedName, existingProfileIds),
+      name: trimmedName,
+      protocol,
+      url_mode: urlMode,
+      endpoint_url: trimmedUrl,
+      auth_mode: authMode,
+      ...(needsApiKey && trimmedRef ? { credential_ref: trimmedRef } : needsApiKey ? {} : { credential_ref: null }),
+      ...(needsApiKey && trimmedKey ? { api_key: trimmedKey } : {}),
+      model_id: trimmedModel,
+      allowed_models: enabledModels,
+      explicit_local_trust: explicitLocalTrust,
+      extra_headers: recordFromPairs(extraHeaders),
+      ...(parsedContext !== undefined ? { max_context_tokens: parsedContext } : {}),
+    };
+
+    try {
+      await onSubmit(spec);
+    } catch (failure) {
+      setError(formatHarnessError(failure));
+    }
+  };
+
+  const addHeaderRow = () => {
+    headerSeqRef.current += 1;
+    setExtraHeaders((prev) => [...prev, { id: `hdr-new-${headerSeqRef.current}`, key: "", value: "" }]);
+  };
+
+  return (
+    <form
+      className={isEditing ? "oh-form oh-form-inline" : "oh-form"}
+      aria-label={isEditing ? `Edit ${initial.name}` : `Connect ${preset?.title ?? "API provider"}`}
+      onSubmit={(event) => void handleSubmit(event)}
+      noValidate
+    >
+      <div className="oh-form-head">
+        <div className="oh-form-head-title">
+          <span className="oh-logo-tile oh-logo-tile-sm" aria-hidden="true">
+            <ProviderLogo provider={brand} size={16} decorative />
+          </span>
+          <h3 className="oh-form-title">
+            {isEditing ? `Edit ${initial.name}` : `Connect ${preset?.title ?? "API provider"}`}
+          </h3>
+        </div>
+        <button
+          type="button"
+          className="oh-icon-btn oh-icon-btn-sm"
+          aria-label="Close form"
+          disabled={actionLocked}
+          onClick={onCancel}
+        >
+          <X size={15} aria-hidden />
+        </button>
+      </div>
+
+      {endpointBindingChanged ? (
+        <p className="oh-warn-note" role="note">
+          Changing the endpoint URL, protocol, or authentication resets verification and bumps the profile revision.
+          Existing sessions stay pinned to the previous revision until rebound.
+        </p>
+      ) : null}
+
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
+      {secretNote ? <p className="oh-discover-note" role="status">{secretNote}</p> : null}
+
+      <div className="oh-form-grid">
+        <div className="oh-field">
+          <label className="oh-field-label" htmlFor={`${idPrefix}-name`}>Provider name</label>
+          <input
+            ref={isEditing || !needsApiKey ? focusRef : undefined}
+            id={`${idPrefix}-name`}
+            className="oh-input"
+            type="text"
+            value={name}
+            disabled={offline || actionLocked}
+            placeholder="e.g. Anthropic"
+            onChange={(event) => setName(event.target.value)}
+            required
+          />
+        </div>
+
+        <div className="oh-field">
+          <label className="oh-field-label" htmlFor={`${idPrefix}-endpoint`}>Endpoint URL</label>
+          <input
+            id={`${idPrefix}-endpoint`}
+            className="oh-input oh-input-mono"
+            type="url"
+            value={endpointUrl}
+            disabled={offline || actionLocked}
+            placeholder={urlMode === "full_route" ? "https://api.openai.com/v1/responses" : "https://api.openai.com/v1"}
+            onChange={(event) => setEndpointUrl(event.target.value)}
+            required
+          />
+        </div>
+
+        {needsApiKey ? (
+          <div className="oh-field oh-field-full">
+            {hasSavedCredential && !replacingKey ? (
+              <>
+                <span className="oh-field-label">API key</span>
+                <div className="oh-key-saved-bar">
+                  <StatusPill tone="done" label="Saved in OS Keychain" />
+                  <div className="oh-key-saved-actions">
+                    <NativeButton
+                      size="sm"
+                      type="button"
+                      disabled={offline || actionLocked}
+                      icon={<KeyRound size={13} aria-hidden />}
+                      onClick={() => {
+                        setReplacingKey(true);
+                        setSecretNote(null);
+                      }}
+                    >
+                      Replace key
+                    </NativeButton>
+                    {initial && onRevokeKey ? (
+                      <NativeButton
+                        size="sm"
+                        variant="ghost"
+                        type="button"
+                        disabled={offline || actionLocked}
+                        onClick={() => void handleInlineRevoke()}
+                      >
+                        Revoke key
+                      </NativeButton>
+                    ) : null}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <label className="oh-field-label" htmlFor={`${idPrefix}-apikey`}>API key</label>
+                <div className="oh-secret-input-row">
+                  <input
+                    ref={!isEditing || replacingKey ? focusRef : undefined}
+                    id={`${idPrefix}-apikey`}
+                    className="oh-input oh-input-mono"
+                    type={showKey ? "text" : "password"}
+                    value={apiKey}
+                    disabled={offline || actionLocked}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={preset?.apiKeyPlaceholder || "Paste API key"}
+                    onChange={(event) => setApiKey(event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="oh-icon-btn"
+                    aria-label={showKey ? "Hide API key" : "Show API key"}
+                    aria-pressed={showKey}
+                    disabled={actionLocked}
+                    onClick={() => setShowKey((prev) => !prev)}
+                  >
+                    {showKey ? <EyeOff size={15} aria-hidden /> : <Eye size={15} aria-hidden />}
+                  </button>
+                  {isEditing && replacingKey && onReplaceSecret ? (
+                    <>
+                      <NativeButton
+                        size="sm"
+                        variant="primary"
+                        type="button"
+                        busy={savingSecret}
+                        disabled={offline || actionLocked || !apiKey.trim() || endpointBindingChanged}
+                        onClick={() => void handleReplaceSecretNow()}
+                      >
+                        Save key
+                      </NativeButton>
+                      <NativeButton
+                        size="sm"
+                        variant="ghost"
+                        type="button"
+                        disabled={actionLocked}
+                        onClick={() => {
+                          setReplacingKey(false);
+                          setApiKey("");
+                        }}
+                      >
+                        Keep existing
+                      </NativeButton>
+                    </>
+                  ) : null}
+                </div>
+                <p className="oh-field-hint">
+                  {isEditing && replacingKey && endpointBindingChanged
+                    ? "Click Save changes below to bind this new key to the updated endpoint."
+                    : "Write-only — stored in your OS Keychain and never echoed back."}
+                </p>
+              </>
+            )}
+          </div>
+        ) : null}
+      </div>
+
+      <HarnessModelChecklist
+        modelId={modelId}
+        allowedModels={allowedModels}
+        discoveredModels={discoveredModels}
+        discovering={discovering}
+        discoverError={discoverError}
+        discoverUrl={discoverUrl}
+        offline={offline || actionLocked}
+        onModelIdChange={setModelId}
+        onAllowedModelsChange={setAllowedModels}
+        onFetchModels={handleFetchModels}
+      />
+
+      <HarnessAdvancedFields
+        idPrefix={idPrefix}
+        protocol={protocol}
+        urlMode={urlMode}
+        authMode={authMode}
+        maxContextTokens={maxContextTokens}
+        credentialRef={credentialRef}
+        explicitLocalTrust={explicitLocalTrust}
+        extraHeaders={extraHeaders}
+        needsApiKey={needsApiKey}
+        offline={offline || actionLocked}
+        onProtocolChange={setProtocol}
+        onUrlModeChange={setUrlMode}
+        onAuthModeChange={(mode) => {
+          setAuthMode(mode);
+          if (mode === "none_local_trusted") {
+            setExplicitLocalTrust(true);
+            setApiKey("");
+            setShowKey(false);
+            setReplacingKey(false);
+          }
+        }}
+        onMaxContextTokensChange={setMaxContextTokens}
+        onCredentialRefChange={setCredentialRef}
+        onExplicitLocalTrustChange={setExplicitLocalTrust}
+        onAddHeader={addHeaderRow}
+        onUpdateHeader={(id, patch) =>
+          setExtraHeaders((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)))
+        }
+        onRemoveHeader={(id) => setExtraHeaders((prev) => prev.filter((row) => row.id !== id))}
+      />
+
+      <div className="oh-form-footer">
+        {!isEditing ? (
+          <p className="oh-field-hint oh-form-footer-note">
+            After saving, run Verify coding tools (1 minimal tool-call ping) to enable file edits and shell commands.
+          </p>
+        ) : null}
+        <div className="oh-form-footer-actions">
+          <NativeButton size="sm" type="button" disabled={actionLocked} onClick={onCancel}>
+            Cancel
+          </NativeButton>
+          <NativeButton size="sm" variant="primary" type="submit" busy={saving} disabled={offline || actionLocked}>
+            {isEditing ? "Save changes" : "Save provider"}
+          </NativeButton>
+        </div>
+      </div>
+    </form>
+  );
+}
