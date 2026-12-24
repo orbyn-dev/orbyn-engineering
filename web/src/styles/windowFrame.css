@@ -49,6 +49,20 @@
 :root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) > .drawer-scrim {
   top: var(--titlebar-h);
 }
+/* Code mode owns one unified 44 px row across every Windows breakpoint (<1160px, >=1160px, <=599px),
+   eliminating both the <1160px squeeze and the >=1160px phantom gap without altering Chat's 56 px thread header. */
+:root[data-window-frame="windows"] .shell[data-ide-integrated="true"]:not([data-settings="true"]) {
+  --titlebar-h: 44px;
+}
+:root[data-window-frame="windows"] .shell[data-nav][data-ide-integrated="true"]:not([data-settings="true"]):is([data-layout="wide"], [data-layout="xwide"]) {
+  padding-top: 0;
+}
+:root[data-window-frame="windows"] .shell[data-nav][data-ide-integrated="true"]:not([data-settings="true"]):is([data-layout="wide"], [data-layout="xwide"]) > .titlebar[data-code="true"] {
+  background: var(--color-surface);
+}
+html.window-translucent[data-window-frame="windows"] .shell[data-nav][data-ide-integrated="true"]:not([data-settings="true"]):is([data-layout="wide"], [data-layout="xwide"]) > .titlebar[data-code="true"] {
+  background: var(--surface-vibrancy-titlebar);
+}
 /* The name sits in the middle of the bar's own row only: in the shared row it would cover the page's title. */
 :root[data-window-frame="windows"] .shell:not([data-layout="wide"], [data-layout="xwide"]) > .titlebar > .titlebar-brand {
   display: none;
@@ -97,6 +111,69 @@
 .titlebar[data-frame="windows"] > .titlebar-end {
   right: 0;
   padding-right: calc(var(--window-controls-w) + 8px);
+}
+/* Unified Code topbar lays out Windows caption buttons inline in flex flow so controls never clip or leave a phantom gap. */
+.titlebar[data-code="true"][data-frame="windows"] {
+  padding: 0 0 0 10px;
+}
+.titlebar[data-code="true"][data-frame="windows"] > .titlebar-end {
+  position: relative;
+  right: auto;
+  padding-right: 0;
+  overflow: visible;
+  gap: 6px;
+}
+.titlebar[data-code="true"][data-frame="windows"] .window-controls {
+  position: static;
+  flex: none;
+}
+@media (max-width: 599px) {
+  .titlebar[data-frame="windows"],
+  .titlebar[data-code="true"][data-frame="windows"] {
+    padding: 0 0 0 8px;
+    gap: 4px;
+    --window-controls-w: 120px;
+  }
+  .titlebar[data-frame="windows"] > .titlebar-end,
+  .titlebar[data-code="true"][data-frame="windows"] > .titlebar-end {
+    position: static;
+    margin-left: auto;
+    padding-right: 0;
+    overflow: visible;
+    gap: 4px;
+  }
+  .titlebar[data-frame="windows"] .window-controls {
+    position: static;
+    flex: none;
+  }
+  .titlebar[data-frame="windows"] .window-control {
+    width: 40px;
+  }
+  .titlebar[data-frame="windows"] .window-menu-trigger {
+    padding: 0 6px;
+    gap: 3px;
+  }
+}
+@media (max-width: 420px) {
+  .titlebar[data-frame="windows"],
+  .titlebar[data-code="true"][data-frame="windows"] {
+    padding: 0 0 0 4px;
+    gap: 2px;
+    --window-controls-w: 102px;
+  }
+  .titlebar[data-code="true"][data-frame="windows"] > .titlebar-end {
+    gap: 2px;
+  }
+  .titlebar[data-frame="windows"] .window-control {
+    width: 34px;
+  }
+  .titlebar[data-code="true"][data-frame="windows"] .window-menu-trigger {
+    padding: 0 4px;
+    font-size: var(--text-caption);
+  }
+  .titlebar[data-code="true"][data-frame="windows"] .code-topbar-back {
+    display: none;
+  }
 }
 .window-menu-trigger {
   display: inline-flex;

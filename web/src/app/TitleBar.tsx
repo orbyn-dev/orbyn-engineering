@@ -1,9 +1,11 @@
 import { ChevronLeft, ChevronRight, Minimize2, PanelLeft, Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import { inDesktopApp, onShellChange, readShellStatus } from "../api/shell";
 import { SyncTitleButton, useSignedInAccount } from "../features/account";
 import { IdeModeSwitch, useIdeMode } from "../features/ide";
+// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
+import { CodeTopBar } from "../features/ide/chrome/CodeTopBar";
 import { attentionRank, EnvironmentIdentity } from "../features/workspace";
 import { useAsync } from "../lib/useAsync";
 import { commandShortcut, formatShortcut, useCommand } from "../product/shell/shortcuts";
@@ -113,11 +115,11 @@ function useWaitingCount(): number {
 
 /** The window's top line: the brand, the page it is on and page-level status. */
 export function TitleBar({ layout, navShown, drawerNav, code = false, settings = false }: { layout: LayoutWidth; navShown: boolean; drawerNav?: boolean; code?: boolean; settings?: boolean }) {
-  const projectName = useIdeMode((state) => state.projectName);
   const phone = layout === "phone";
   const small = layout === "small";
   const useDrawer = drawerNav ?? (small || phone);
   const settingsWide = useMediaQuery("(min-width: 641px)");
+  const narrowIde = useMediaQuery("(max-width: 720px)");
   const frame = useWindowFrame();
   const lights = frame === "lights";
   const controls = frame === "controls";
@@ -149,16 +151,29 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
 
   const trail = useNavHistory();
   const dragLayer = useRef<HTMLDivElement>(null);
-  useDragStrip(dragLayer, !!frame);
+  useDragStrip(dragLayer, Boolean(frame && !code));
   // The integrated bar drags the window where the system bar is gone: macOS traffic lights and Windows controls.
   useEffect(() => (frame && dragLayer.current ? attachBarDrag(dragLayer.current) : undefined), [frame]);
-  // Windows draws a 40 px bar of its own above the sidebar and the page: the root says so, and styles/windowFrame.css follows it.
+  // Native desktop windows apply macOS Effect::Sidebar vibrancy or Windows Mica/Acrylic behind the webview.
   useEffect(() => {
-    if (!controls) return undefined;
+    if (!frame) return undefined;
     const root = document.documentElement;
-    root.dataset.windowFrame = "windows";
-    return () => { delete root.dataset.windowFrame; };
-  }, [controls]);
+    root.classList.add("window-translucent");
+    root.dataset.platform = frame === "lights" ? "macos" : "windows";
+    if (controls) root.dataset.windowFrame = "windows";
+    return () => {
+      root.classList.remove("window-translucent");
+      delete root.dataset.platform;
+      if (controls) delete root.dataset.windowFrame;
+    };
+  }, [frame, controls]);
+  useLayoutEffect(() => {
+    if (!code) return undefined;
+    useIdeMode.getState().setTopBarHosted(true);
+    return () => {
+      useIdeMode.getState().setTopBarHosted(false);
+    };
+  }, [code]);
   const end = useRef<HTMLSpanElement>(null);
   useBarEndWidth(end);
   const toggleNavigation = () => {
@@ -185,20 +200,20 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
   const backTitle = titled("Back", "navigation.back", "mod+[");
   const forwardTitle = titled("Forward", "navigation.forward", "mod+]");
 
-  // One 44px bar in every layout (the v60 frames): it floats over the top of the page, where the page's own header
-  // carries the title, chips and actions on the same centre line, with the sidebar shown or not. Only the phone,
-  // whose sidebar has the page to itself, gives the bar a row of its own, and it holds the buttons alone.
-  const row = phone || (code && !controls);
+  // One 44px bar in every layout: in Chat it floats over the page header (except on phone); in Code it owns the
+  // single unified row across macOS, Windows, Linux and browsers so chrome never stacks or clips window controls.
+  const row = phone || code;
   return (
     <header className="titlebar"
       aria-label="Window bar"
       data-nav={(settings ? shown : shown && !useDrawer) ? "shown" : "hidden"}
       data-bar={row ? "row" : "float"}
+      data-code={code ? "true" : undefined}
       data-lights={lights || undefined}
       data-focus={focusView.active || undefined}
       data-frame={controls ? "windows" : undefined}
     >
-      <div ref={dragLayer} className="titlebar-drag" aria-hidden />
+      <div ref={dragLayer} className="titlebar-drag" data-hot={code && frame ? "" : undefined} aria-hidden />
       {lights ? <span className="titlebar-lights" aria-hidden /> : null}
       {!code && (!settings || settingsWide) ? (
         <>
@@ -235,10 +250,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
       </button>
       </> : null}
       {code ? (
-        <span className="code-project-title" title={projectName ?? "Orbyn Engineering"}>
-          <Logo size={20} />
-          <span>{projectName ?? "Orbyn Engineering"}</span>
-        </span>
+        <CodeTopBar layout={layout} narrow={narrowIde} />
       ) : controls ? (
         <span className="titlebar-brand">
           <Logo size={20} />

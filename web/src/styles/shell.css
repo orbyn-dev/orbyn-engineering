@@ -213,24 +213,132 @@
   outline: none;
 }
 
-.titlebar .code-project-title {
-  display: inline-flex;
-  align-items: center;
+/* Unified draggable Code topbar (single 44px row, zero stacked chrome). */
+.titlebar[data-code="true"] {
   gap: 8px;
-  min-width: 0;
-  max-width: calc(100% - var(--bar-end-w, 0px) - 28px);
-  pointer-events: none;
-  color: var(--color-text);
-  font-weight: 550;
-}
-.code-project-title > span {
-  min-width: 0;
+  padding: 0 10px 0 12px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
-@media (max-width: 500px) {
-  .titlebar[data-frame="windows"] .code-project-title { display: none; }
+.titlebar[data-code="true"][data-lights] {
+  padding-left: 16px;
+}
+.titlebar[data-code="true"] > .titlebar-drag {
+  z-index: 0;
+}
+.titlebar[data-code="true"] > .titlebar-lights {
+  pointer-events: none;
+}
+.titlebar[data-code="true"] > .titlebar-end {
+  position: relative;
+  top: auto;
+  right: auto;
+  z-index: 1;
+  flex: none;
+  margin-left: auto;
+  gap: 6px;
+  pointer-events: none;
+}
+.titlebar[data-code="true"] > .titlebar-end > * {
+  pointer-events: auto;
+}
+
+/* Native macOS Effect::Sidebar vibrancy and Windows Mica/Acrylic translucency. */
+html.window-translucent[data-platform="macos"] body,
+html.window-translucent[data-platform="macos"] .shell,
+html.window-translucent[data-platform="windows"] body,
+html.window-translucent[data-platform="windows"] .shell,
+html.window-translucent .shell[data-ide-integrated="true"] {
+  background: transparent;
+}
+html.window-translucent[data-platform="macos"] .sidebar {
+  background: var(--surface-vibrancy);
+}
+html.window-translucent .titlebar[data-code="true"] {
+  background: var(--surface-vibrancy-titlebar);
+}
+html.window-translucent .shell[data-ide-integrated="true"]:not([data-settings="true"]) .main {
+  background: transparent;
+}
+
+/* Integrated Code + live docked Thread stage (keeps RouteView mounted across Chat <-> Code switches). */
+.shell[data-ide-integrated="true"]:not([data-settings="true"]) .main {
+  overflow: hidden;
+}
+.ide-stage:not([data-ide-active="true"]),
+.ide-stage:not([data-ide-active="true"]) > .ide-stage-panes,
+.ide-stage:not([data-ide-active="true"]) > .ide-stage-panes > .ide-thread-pane,
+.ide-stage:not([data-ide-active="true"]) > .ide-stage-panes > .ide-thread-pane > .ide-thread-body {
+  display: contents;
+}
+.ide-stage[data-ide-active="true"] {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.ide-stage[data-ide-active="true"] > .ide-stage-panes {
+  display: flex;
+  flex-direction: row;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.ide-workspace-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.ide-workspace-pane[hidden] {
+  display: none;
+}
+.ide-dock-splitter {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  margin-inline: -2px;
+  z-index: 2;
+}
+.ide-stage[data-ide-active="true"] .ide-thread-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-width: 300px;
+  max-width: min(560px, 50vw);
+  min-height: 0;
+  background: var(--color-background);
+  border-left: 1px solid var(--color-border);
+  overflow: hidden;
+}
+.ide-stage[data-ide-active="true"] .ide-thread-pane[hidden] {
+  display: none;
+}
+.ide-stage[data-ide-active="true"] .ide-thread-pane[data-drop-active="true"] {
+  box-shadow: inset 0 0 0 1px var(--color-blue);
+}
+.ide-stage[data-ide-active="true"] .ide-thread-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.ide-stage[data-ide-active="true"][data-narrow="true"] .ide-thread-pane {
+  flex: 1 1 0;
+  width: 100% !important;
+  min-width: 0;
+  max-width: 100%;
+  border-left: 0;
 }
 
 .archive-history {

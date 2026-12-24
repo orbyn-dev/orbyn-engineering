@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen, RotateCw, X } from "lucide-react";
 import { api } from "../../api/client";
 import { canSendPersonKey } from "../../api/personKey";
@@ -7,11 +7,20 @@ import type { Project, Thread } from "../../api/types";
 import type { ExplorerWorktrees } from "../../generated/ExplorerWorktrees";
 import { AWAKE, useRefreshOn } from "../../lib/dataRefresh";
 import { isMacClient } from "../../lib/platform";
+import { parseRoute } from "../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { Button, IconButton } from "../../ui/controls";
 import { NativeSelect } from "../../ui/native";
 import { reposApi, useRepos } from "../repos";
 import { codeRoots } from "./api";
+import {
+  formatCheckoutPill,
+  resolveChatContextForCode,
+  type CodeCheckoutOption,
+  type CodeRepoOption,
+  type InheritedChatContext,
+} from "./chrome/chromeTypes";
+import { SessionChromeSync } from "./chrome/SessionChromeSync";
 import {
   errorText,
   pruneProjectSessions,
@@ -69,10 +78,33 @@ export function locate(rows: ExplorerWorktrees["worktrees"], request: OpenCodeLo
   return { row, path };
 }
 
-export function IdeWorkspace() {
+function matchInheritedWorktree(
+  rows: ExplorerWorktrees["worktrees"],
+  context: InheritedChatContext | null,
+) {
+  if (!context) return undefined;
+  if (context.worktreePath) {
+    const want = normalized(context.worktreePath);
+    const byPath = rows.find(row => normalized(row.path) === want);
+    if (byPath) return byPath;
+  }
+  if (context.worktreeName) {
+    const byName = rows.find(row => row.name === context.worktreeName || row.branch === context.worktreeName);
+    if (byName) return byName;
+  }
+  return undefined;
+}
+
+const NOOP = () => undefined;
+
+export function IdeWorkspace({ hosted = false }: { hosted?: boolean } = {}) {
   const allProjects = useWorkspace(state => state.projects.data);
+  const threads = useWorkspace(state => state.threads);
   const projects = useVisibleProjects();
   const request = useIdeMode(s => s.location);
+  const topBarHosted = useIdeMode(s => s.topBarHosted);
+  const inheritedContext = useIdeMode(s => s.inheritedContext);
+  const unifiedTopBar = hosted || topBarHosted;
   const [choice, setChoice] = useState<Selection | null>(() => {
     const stored = previousSelection();
     const loaded = useWorkspace.getState().projects.data;
@@ -95,8 +127,13 @@ export function IdeWorkspace() {
     }
     if (remembered && !validIds.has(remembered.project)) remembered = null;
   }, [allProjects]);
+  const fallbackContext = useMemo(() => {
+    if (request?.project_id || inheritedContext || choice?.project || typeof window === "undefined") return null;
+    return resolveChatContextForCode(parseRoute(window.location.hash), threads);
+  }, [request?.project_id, inheritedContext, choice?.project, threads]);
+  const activeContext = inheritedContext ?? fallbackContext;
   const available = projects ?? [];
-  const projectId = request?.project_id ?? choice?.project;
+  const projectId = request?.project_id ?? activeContext?.projectId ?? choice?.project;
   const project = available.find(item => item.id === projectId);
   // Prevent external Finder / OS file drops from navigating the webview to file:///.
   useEffect(() => {
@@ -133,11 +170,60 @@ export function IdeWorkspace() {
     window.addEventListener("keydown", open);
     return () => window.removeEventListener("keydown", open);
   }, [project]);
+  const launchpadOwnerRef = useRef<symbol | null>(null);
+  if (!launchpadOwnerRef.current) launchpadOwnerRef.current = Symbol("ide-launchpad-chrome");
   useLayoutEffect(() => {
     useIdeMode.setState({ projectName: project?.name ?? null });
-    return () => useIdeMode.setState({ projectName: null });
+    return () => {
+      useIdeMode.setState({ projectName: null });
+    };
   }, [project?.name]);
+  const openFolderPicker = useCallback(() => setPicker(true), []);
+  useLayoutEffect(() => {
+    const owner = launchpadOwnerRef.current!;
+    if (project) {
+      useIdeMode.getState().clearChrome(owner);
+      return undefined;
+    }
+    useIdeMode.getState().setChrome(
+      {
+        projectId: null,
+        projectName: null,
+        projectPath: null,
+        branch: null,
+        isMainWorktree: true,
+        repos: [],
+        checkouts: [],
+        explorerOpen: false,
+        terminalOpen: false,
+        browserReadOnly: !canSendPersonKey(),
+        activeFile: null,
+        switchFolder: openFolderPicker,
+        selectRepo: NOOP,
+        selectCheckout: NOOP,
+        refreshCheckout: NOOP,
+        toggleExplorer: NOOP,
+        toggleTerminal: NOOP,
+        openExplorer: NOOP,
+        openEditor: NOOP,
+        openTerminal: NOOP,
+        openQuickOpen: NOOP,
+        readSelection: () => null,
+      },
+      owner,
+    );
+    return () => {
+      useIdeMode.getState().clearChrome(owner);
+    };
+  }, [project, openFolderPicker]);
+  const rememberSelection = useCallback((next: Selection) => {
+    remembered = next;
+    persist("root", next);
+    folders.set(next.project, next);
+    setChoice(next);
+  }, []);
   function select(id: string) {
+    useIdeMode.getState().clearInheritedContext();
     useIdeMode.setState({ location: request && !request.project_id ? { ...request, project_id: id } : null });
     remembered = folders.get(id) ?? { project: id };
     setChoice(remembered);
@@ -145,9 +231,11 @@ export function IdeWorkspace() {
   }
   return <section className="code-workspace" aria-label="Code workspace" tabIndex={-1}>
     {project ? <ProjectRoot key={project.id} project={project} request={request}
+      inheritedContext={activeContext?.projectId === project.id ? activeContext : null}
+      unifiedTopBar={unifiedTopBar}
       choice={choice?.project === project.id ? choice : { project: project.id }}
-      remember={next => { remembered = next; persist("root", next); folders.set(next.project, next); setChoice(next); }}
-      switchFolder={() => setPicker(true)} />
+      remember={rememberSelection}
+      switchFolder={openFolderPicker} />
       : <>
         {projectId && projects && !project && <p role="alert">This folder is no longer available. Choose another folder.</p>}
         <RootPicker projects={available} select={select} />
@@ -156,16 +244,18 @@ export function IdeWorkspace() {
   </section>;
 }
 
-function ProjectRoot({ project, choice, remember, switchFolder, request }: {
+function ProjectRoot({ project, choice, remember, switchFolder, request, inheritedContext, unifiedTopBar }: {
   project: Project;
   choice: Selection;
   remember(next: Selection): void;
   switchFolder(): void;
   request: OpenCodeLocation | null;
+  inheritedContext: InheritedChatContext | null;
+  unifiedTopBar: boolean;
 }) {
   const { view, reload } = useRepos(project.id);
   const repo = request ? request.repoId : choice.repo;
-  const repos = view?.repositories ?? [];
+  const repos = useMemo(() => view?.repositories ?? [], [view?.repositories]);
   const selected = repos.find(row => row.id === repo);
   const trusted = project.trusted && selected?.trusted !== false;
   const desktopAllowed = canSendPersonKey();
@@ -175,21 +265,23 @@ function ProjectRoot({ project, choice, remember, switchFolder, request }: {
   const rows = data?.repo === repo ? data?.rows : undefined;
   const linkFocus = useLinkFocus(request);
   const located = rows && request ? locate(rows.worktrees, request) : null;
+  const inheritedRow = !request && rows ? matchInheritedWorktree(rows.worktrees, inheritedContext) : undefined;
   const rememberedRow = !request && rows && choice.worktree
     ? rows.worktrees.find(row => row.id === choice.worktree)
     : undefined;
-  const fellBack = Boolean(!request && rows && choice.worktree && !rememberedRow);
+  const fellBack = Boolean(!request && !inheritedRow && rows && choice.worktree && !rememberedRow);
   const active = request
     ? located?.row
     : rows
-      ? choice.worktree
-        ? rememberedRow ?? pickFallbackWorktree(rows.worktrees)
-        : pickDefaultWorktree(rows.worktrees)
+      ? inheritedRow
+        ?? (choice.worktree
+          ? rememberedRow ?? pickFallbackWorktree(rows.worktrees)
+          : pickDefaultWorktree(rows.worktrees))
       : undefined;
   const revision = active?.checkout_revision;
   const noRevisions = active && active.read_only_reason !== "missing" &&
     rows?.worktrees.every(row => !row.checkout_revision);
-  const stale = !request && !fellBack && !!choice.revision && choice.revision !== revision;
+  const stale = !request && !inheritedRow && !fellBack && !!choice.revision && choice.revision !== revision;
   const root = useMemo(() => active && revision
     ? { projectId: project.id, repoId: repo, worktreeId: active.id, revision }
     : null, [active, revision, project.id, repo]);
@@ -256,18 +348,43 @@ function ProjectRoot({ project, choice, remember, switchFolder, request }: {
       const session = sessionFor(root);
       void session.open(located.path, true, linkJump(request, linkFocus.current));
     }
-    if (request || fellBack || !choice.revision || choice.worktree !== root.worktreeId) {
+    if (request || inheritedRow || fellBack || !choice.revision || choice.worktree !== root.worktreeId) {
       remember({ project: project.id, repo, worktree: root.worktreeId, revision: root.revision });
+      if (inheritedRow) useIdeMode.getState().clearInheritedContext();
     }
-  }, [root, rows, request, located, linkFocus, stale, fellBack, choice.revision, choice.worktree, remember, project.id, repo, trusted]);
-  function refreshCheckout() {
+  }, [root, rows, request, located, linkFocus, stale, inheritedRow, fellBack, choice.revision, choice.worktree, remember, project.id, repo, trusted]);
+  const refreshCheckout = useCallback(() => {
     if (root && !stale) sessionFor(root).refresh();
     setRefresh(value => value + 1);
-  }
-  function choose(next: Selection) {
+  }, [root, stale]);
+  const choose = useCallback((next: Selection) => {
+    useIdeMode.getState().clearInheritedContext();
     useIdeMode.setState({ location: null });
     remember(next);
-  }
+  }, [remember]);
+  const selectRepo = useCallback((nextRepo: string | undefined) => {
+    choose({ project: project.id, repo: nextRepo });
+  }, [choose, project.id]);
+  const selectCheckout = useCallback((worktreeId: string) => {
+    choose({ project: project.id, repo, worktree: worktreeId });
+  }, [choose, project.id, repo]);
+  const repoOptions: CodeRepoOption[] = useMemo(
+    () => repos.map(item => ({ id: item.id, name: item.name, disabled: !!item.clone })),
+    [repos],
+  );
+  const checkoutOptions: CodeCheckoutOption[] = useMemo(
+    () =>
+      (rows?.worktrees ?? []).map(row => ({
+        id: row.id,
+        name: row.name,
+        branch: row.branch,
+        path: row.path,
+        isMain: row.is_main,
+        readOnlyReason: row.read_only_reason,
+        disabled: !row.checkout_revision,
+      })),
+    [rows],
+  );
   async function trust() {
     if (!desktopAllowed) return;
     try {
@@ -276,17 +393,92 @@ function ProjectRoot({ project, choice, remember, switchFolder, request }: {
     } catch (error) { setMessage(errorText(error)); }
   }
   const workbenchReady = Boolean(root && active && rows && !stale);
+  const gitActive = Boolean(rows?.git && active && !active.is_subfolder);
+  const activeBranch = gitActive ? active?.branch || active?.head || null : null;
+  const standalonePill = formatCheckoutPill({
+    projectName: project.name,
+    branch: activeBranch,
+    repoName: selected?.name,
+    worktreeName: active?.name,
+    isMainWorktree: active?.is_main ?? true,
+    repoCount: repos.length,
+  });
+  const pendingOwnerRef = useRef<symbol | null>(null);
+  if (!pendingOwnerRef.current) pendingOwnerRef.current = Symbol("ide-pending-chrome");
+  useLayoutEffect(() => {
+    const owner = pendingOwnerRef.current!;
+    if (workbenchReady) {
+      useIdeMode.getState().clearChrome(owner);
+      return undefined;
+    }
+    useIdeMode.getState().setChrome(
+      {
+        projectId: project.id,
+        projectName: project.name,
+        projectPath: project.path,
+        branch: activeBranch,
+        repoId: repo,
+        repoName: selected?.name ?? null,
+        worktreeId: active?.id,
+        worktreeName: active?.name ?? null,
+        isMainWorktree: active?.is_main ?? true,
+        repos: repoOptions,
+        checkouts: checkoutOptions,
+        explorerOpen: false,
+        terminalOpen: false,
+        browserReadOnly: !desktopAllowed,
+        activeFile: null,
+        switchFolder,
+        selectRepo,
+        selectCheckout,
+        refreshCheckout,
+        toggleExplorer: NOOP,
+        toggleTerminal: NOOP,
+        openExplorer: NOOP,
+        openEditor: NOOP,
+        openTerminal: NOOP,
+        openQuickOpen: NOOP,
+        readSelection: () => null,
+      },
+      owner,
+    );
+    return () => {
+      useIdeMode.getState().clearChrome(owner);
+    };
+  }, [
+    workbenchReady,
+    project.id,
+    project.name,
+    project.path,
+    activeBranch,
+    repo,
+    selected?.name,
+    active?.id,
+    active?.name,
+    active?.is_main,
+    repoOptions,
+    checkoutOptions,
+    desktopAllowed,
+    switchFolder,
+    selectRepo,
+    selectCheckout,
+    refreshCheckout,
+  ]);
   return <>
-    <div className="code-title">
-      <Button small tone="quiet" icon={<FolderOpen size={15} />} onClick={switchFolder} title={project.path}>{project.name}</Button>
-      {repos.length > 1 && <NativeSelect aria-label="Repository" value={repo || project.id}
-        options={repos.map(item => ({ label: item.name, value: item.id, disabled: !!item.clone }))}
-        onChange={id => choose({ project: project.id, repo: id === project.id ? undefined : id })} />}
-      {rows && rows.worktrees.length > 1 && <NativeSelect aria-label="Checkout" value={active?.id ?? ""}
-        options={rows.worktrees.map(row => ({ value: row.id, label: row.name, description: [row.branch ?? row.path, row.read_only_reason === "missing" ? "Missing" : row.read_only_reason === "locked" ? "Locked" : ""].filter(Boolean).join(" · "), disabled: !row.checkout_revision }))}
-        onChange={id => choose({ project: project.id, repo, worktree: id })} />}
-      <IconButton label="Refresh checkout" onClick={refreshCheckout}><RotateCw size={14} /></IconButton>
-    </div>
+    {!unifiedTopBar && (
+      <div className="code-title">
+        <Button small tone="quiet" icon={<FolderOpen size={15} />} onClick={switchFolder} title={project.path}>
+          {standalonePill.branch ? `${standalonePill.project} · ${standalonePill.branch}` : standalonePill.project}
+        </Button>
+        {repos.length > 1 && <NativeSelect aria-label="Repository" value={repo || project.id}
+          options={repos.map(item => ({ label: item.name, value: item.id, disabled: !!item.clone }))}
+          onChange={id => selectRepo(id === project.id ? undefined : id)} />}
+        {rows && rows.worktrees.length > 1 && <NativeSelect aria-label="Checkout" value={active?.id ?? ""}
+          options={rows.worktrees.map(row => ({ value: row.id, label: row.name, description: [row.branch ?? row.path, row.read_only_reason === "missing" ? "Missing" : row.read_only_reason === "locked" ? "Locked" : ""].filter(Boolean).join(" · "), disabled: !row.checkout_revision }))}
+          onChange={id => selectCheckout(id)} />}
+        <IconButton label="Refresh checkout" onClick={refreshCheckout}><RotateCw size={14} /></IconButton>
+      </div>
+    )}
     {!trusted ? <div className="code-center"><h2>Trust this folder?</h2>
       <p>{!project.trusted ? project.path : selected?.path}</p>
       <p>{desktopAllowed ? "Trust allows edits and shell commands here." : "Trusting folders requires the Orbyn desktop app."}</p>
@@ -300,8 +492,27 @@ function ProjectRoot({ project, choice, remember, switchFolder, request }: {
           <IconButton label="Dismiss refresh error" onClick={() => setMessage("")}><X size={14} /></IconButton>
         </span>
       </div>}
-      <Workbench key={rootKey(root)} session={sessionFor(root)} row={active} git={rows.git && !active.is_subfolder}
-        refreshed={data?.refresh ?? 0} refreshCheckout={refreshCheckout} />
+      <div className="code-workbench-host">
+        <Workbench key={rootKey(root)} session={sessionFor(root)} row={active} git={gitActive}
+          refreshed={data?.refresh ?? 0} refreshCheckout={refreshCheckout} />
+        <SessionChromeSync
+          projectId={project.id}
+          projectName={project.name}
+          projectPath={project.path}
+          repoId={repo}
+          repoName={selected?.name ?? null}
+          row={active}
+          git={gitActive}
+          repos={repoOptions}
+          checkouts={checkoutOptions}
+          session={sessionFor(root)}
+          browserReadOnly={!desktopAllowed}
+          switchFolder={switchFolder}
+          selectRepo={selectRepo}
+          selectCheckout={selectCheckout}
+          refreshCheckout={refreshCheckout}
+        />
+      </div>
     </>
     : message || (rows && (!root || stale)) ? <div className="code-center">
       <h2>{message || "Checkout unavailable"}</h2>
