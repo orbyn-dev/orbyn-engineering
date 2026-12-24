@@ -14,6 +14,8 @@ fn main() {
         "show_core_log",
         "quit_core",
         "code_quit_guard",
+        "resolve_code_reload",
+        "set_code_menu_state",
         "crew_presence",
         "person_key",
         "pick_folder",

@@ -46,11 +46,18 @@ function pasteInto(target: PasteTarget) {
   useUi.getState().pushToast("Couldn’t paste from the menu. Focus the field and press Ctrl+V.");
 }
 
-const groups = (target: PasteTarget): { heading: string; items: MenuItem[] }[] => [
+const groups = (code: boolean, target: PasteTarget): { heading: string; items: MenuItem[] }[] => [
   {
     heading: "File",
     items: [
       shellItem("New chat", "new-thread"),
+      ...(code ? [
+        shellItem("Open Folder...", "ide-open-folder", "Ctrl+O"),
+        shellItem("Save", "ide-save", "Ctrl+S"),
+        shellItem("Save All", "ide-save-all", "Ctrl+Alt+S"),
+        shellItem("Close Tab", "ide-close-tab", "Ctrl+W"),
+        shellItem("Reveal in File Explorer", "ide-reveal"),
+      ] : []),
       shellItem("Settings...", "settings", "Ctrl+,"),
       shellItem("Check for Updates...", "check-updates"),
       shellItem("Close Window", "close-window"),
@@ -66,6 +73,10 @@ const groups = (target: PasteTarget): { heading: string; items: MenuItem[] }[] =
       { label: "Paste", onSelect: () => pasteInto(target) },
       shellItem("Paste as Text", "paste-text", "Ctrl+Shift+V"),
       pageItem("Select All", "selectAll"),
+      ...(code ? [
+        shellItem("Find", "ide-find", "Ctrl+F"),
+        shellItem("Replace", "ide-replace"),
+      ] : []),
     ],
   },
   {
@@ -74,6 +85,12 @@ const groups = (target: PasteTarget): { heading: string; items: MenuItem[] }[] =
       shellItem("Toggle Sidebar", "toggle-sidebar"),
       shellItem("Toggle Focus View", "toggle-focus"),
       shellItem("Command Palette", "palette"),
+      ...(code ? [
+        shellItem("Toggle Explorer", "ide-toggle-explorer", "Ctrl+B"),
+        shellItem("Toggle Terminal", "ide-toggle-terminal", "Ctrl+J"),
+        shellItem("Toggle Chat", "ide-toggle-chat", "Ctrl+Alt+B"),
+        shellItem("Split Editor", "ide-split-editor", "Ctrl+\\"),
+      ] : []),
       shellItem("Reload", "reload", "Ctrl+R"),
       shellItem("Force Reload", "force-reload", "Ctrl+Shift+R"),
       shellItem("Actual Size", "zoom-reset", "Ctrl+0"),
@@ -82,6 +99,13 @@ const groups = (target: PasteTarget): { heading: string; items: MenuItem[] }[] =
       shellItem("Full Screen", "fullscreen"),
     ],
   },
+  ...(code ? [{
+    heading: "Go",
+    items: [
+      shellItem("Go to File...", "ide-go-to-file", "Ctrl+P"),
+      shellItem("Go to Line...", "ide-go-to-line", "Ctrl+G"),
+    ],
+  }] : []),
   {
     heading: "Window",
     items: [
@@ -92,7 +116,7 @@ const groups = (target: PasteTarget): { heading: string; items: MenuItem[] }[] =
 ];
 
 const codeOmissions = new Set(["New chat", "Toggle Sidebar", "Toggle Focus View", "Command Palette"]);
-const menuItems = (code: boolean, target: PasteTarget): MenuItem[] => groups(target).flatMap(({ heading, items }, group) =>
+const menuItems = (code: boolean, target: PasteTarget): MenuItem[] => groups(code, target).flatMap(({ heading, items }, group) =>
   items.filter(item => !code || !codeOmissions.has(item.label)).map((item, index) => ({
     ...item,
     heading: index === 0 ? heading : undefined,

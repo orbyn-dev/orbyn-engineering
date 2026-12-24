@@ -423,8 +423,8 @@ mod tests {
             allow-live-pill-state allow-live-pill-sync allow-live-pill-toggle \
             allow-menubar-action allow-open-computer-use-grant-companion allow-person-key allow-pick-folder \
             allow-quick-launcher-configure allow-quick-launcher-hide allow-quick-launcher-open \
-            allow-quick-launcher-setup allow-quick-launcher-state allow-quit-core \
-            allow-restart-core allow-reveal-saved-run-page allow-save-run-page \
+            allow-quick-launcher-setup allow-quick-launcher-state allow-quit-core allow-resolve-code-reload \
+            allow-restart-core allow-reveal-saved-run-page allow-save-run-page allow-set-code-menu-state \
             allow-show-core-log allow-snapshot-capture allow-snapshot-configure \
             allow-snapshot-discard allow-snapshot-setup allow-snapshot-state \
             allow-snapshot-take allow-voice-cancel allow-voice-configure-hotkey allow-voice-list-models \
@@ -439,7 +439,7 @@ mod tests {
         let (list, _) = tail.split_once(']').unwrap();
         let handlers: Vec<_> = list.split(',').map(str::trim).collect();
         let expected_handlers: Vec<&str> = "\
-            restart_core show_core_log quit_core window_actions::quit::code_quit_guard \
+            restart_core show_core_log quit_core window_actions::quit::code_quit_guard window_actions::quit::resolve_code_reload menu::set_code_menu_state \
             presence::crew_presence person_key::person_key folder_picker::pick_folder \
             run_page_save::save_run_page run_page_save::reveal_saved_run_page \
             snapshot::snapshot_state snapshot::snapshot_configure snapshot::snapshot_capture \
@@ -555,7 +555,7 @@ mod tests {
                 continue;
             }
             let text = std::fs::read_to_string(&path).unwrap();
-            for permission in "restart-core show-core-log quit-core code-quit-guard restart_core show_core_log quit_core snapshot-state snapshot-configure snapshot-capture snapshot-take snapshot-discard snapshot-setup snapshot_state snapshot_configure snapshot_capture snapshot_take snapshot_discard snapshot_setup quick-launcher-configure quick-launcher-setup quick_launcher_configure quick_launcher_setup".split_whitespace() {
+            for permission in "restart-core show-core-log quit-core code-quit-guard resolve-code-reload set-code-menu-state restart_core show_core_log quit_core resolve_code_reload set_code_menu_state snapshot-state snapshot-configure snapshot-capture snapshot-take snapshot-discard snapshot-setup snapshot_state snapshot_configure snapshot_capture snapshot_take snapshot_discard snapshot_setup quick-launcher-configure quick-launcher-setup quick_launcher_configure quick_launcher_setup".split_whitespace() {
                 assert!(!text.contains(permission), "{} grants {permission}", path.display());
             }
         }
@@ -563,7 +563,7 @@ mod tests {
         // plugin default can grant them silently.
         let build = include_str!("../build.rs");
         for command in "\
-            restart_core show_core_log quit_core code_quit_guard crew_presence person_key \
+            restart_core show_core_log quit_core code_quit_guard resolve_code_reload set_code_menu_state crew_presence person_key \
             pick_folder save_run_page reveal_saved_run_page snapshot_state snapshot_configure \
             snapshot_capture snapshot_take snapshot_discard snapshot_setup quick_launcher_state \
             quick_launcher_configure quick_launcher_setup quick_launcher_open quick_launcher_hide \
