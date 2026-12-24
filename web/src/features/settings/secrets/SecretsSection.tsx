@@ -96,8 +96,8 @@ export function SecretsSection() {
           : "Automatically hides API keys and secrets in terminal output and agent inputs."}
       </p>
       <p className="secrets-providers-note">
-        OS keychain API keys and external CLI credentials live in{" "}
-        <a href={routeHref({ name: "settings", section: "providers" })}>Settings › Providers &amp; Models</a>;
+        OS keychain API keys live in{" "}
+        <a href={routeHref({ name: "settings", section: "harness" })}>Settings › Orbyn Harness</a>;
         use <strong>Vault › API tokens</strong> for reusable project and workflow tokens.
       </p>
       {error ? <SettingsBanner tone="err">{error}</SettingsBanner> : null}

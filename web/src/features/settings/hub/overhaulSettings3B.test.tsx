@@ -54,8 +54,8 @@ describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
     ]);
     for (const [hash, expected] of [
       ["#/settings/appearance", { name: "settings", section: "general" }], ["#/settings/chat", { name: "settings", section: "general" }],
-      ["#/settings/git", { name: "settings", section: "providers" }], ["#/settings/source-control?tab=worktrees", { name: "settings", section: "providers", tab: "worktrees" }],
-      ["#/settings/diffs/constructor", { name: "settings", section: "providers", row: "constructor" }],
+      ["#/settings/git", { name: "settings", section: "providers", tab: "git-prs" }], ["#/settings/source-control?tab=worktrees", { name: "settings", section: "providers", tab: "worktrees" }],
+      ["#/settings/diffs/constructor", { name: "settings", section: "providers", tab: "git-prs", row: "constructor" }],
       ["#/settings/privacy", { name: "settings", section: "secrets" }], ["#/settings/vault", { name: "settings", section: "secrets" }],
       ["#/settings/permissions", { name: "settings", section: "safety" }], ["#/settings/usage", { name: "settings", section: "budgets" }],
       ["#/settings/keybindings", { name: "settings", section: "maintenance" }], ["#/settings/projects", { name: "settings", section: "maintenance" }],

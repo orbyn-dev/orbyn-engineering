@@ -10,6 +10,7 @@ import type { ReadinessStage } from "../../../../generated/ReadinessStage";
 import type { ReadinessStep } from "../../../../generated/ReadinessStep";
 import { useAsync } from "../../../../lib/useAsync";
 import { effortOption } from "../../../../product/state/modelStore";
+import { isOrbynHarnessEngine, ORBYN_HARNESS_ENGINE_ID } from "../../../../product/engines/harnessModel";
 import { sessionUnverified, useEngineCapabilities, useEngineReadiness } from "../../../../product/engines/readiness";
 import { api } from "../../api";
 
@@ -66,6 +67,13 @@ export function familyOf(engine: Pick<EngineStatus, "id" | "instance_of">): stri
   return engine.instance_of ?? engine.id;
 }
 
+/** True for Orbyn's built-in Rust harness, which lives in Settings › Orbyn Harness rather than external CLIs. */
+export function isBuiltinHarness(engine: Pick<EngineStatus, "id" | "instance_of">): boolean {
+  return isOrbynHarnessEngine(familyOf(engine));
+}
+
+export { ORBYN_HARNESS_ENGINE_ID };
+
 export function priorityFamilyOf(engine: Pick<EngineStatus, "id" | "instance_of">): string | null {
   const family = familyOf(engine);
   return PRIORITY_PROVIDERS.some((entry) => entry.id === family) ? family : null;
@@ -97,6 +105,7 @@ const KNOWN_LIMITED_FAMILIES = new Set([
 ]);
 
 export function isCustomAdapter(engine: EngineStatus): boolean {
+  if (isBuiltinHarness(engine)) return false;
   const family = familyOf(engine);
   if (priorityFamilyOf(engine)) return false;
   if (family === "acp" || family === "_local_acp" || engine.id.startsWith("_local_acp")) return true;
