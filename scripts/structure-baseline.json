@@ -43,7 +43,7 @@
     "crates/orbyn-core/src/browser/remote_images.rs": 612,
     "crates/orbyn-core/src/conversation/automations.rs": 844,
     "crates/orbyn-core/src/conversation/photo_conversion.rs": 639,
-    "crates/orbyn-core/src/conversation/renders.rs": 822,
+    "crates/orbyn-core/src/conversation/renders.rs": 816,
     "crates/orbyn-core/src/conversation/runs/checkpoints.rs": 751,
     "crates/orbyn-core/src/conversation/runs/link_scan.rs": 602,
     "crates/orbyn-core/src/conversation/runs/shape.rs": 689,
