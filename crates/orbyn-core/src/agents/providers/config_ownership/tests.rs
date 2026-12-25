@@ -10,7 +10,7 @@ fn edit(key: &str, value: Option<&str>) -> ConfigEdit {
     }
 }
 
-fn codex_plan(dir: &TempDir, orbyn_defaults: &[(&str, &str)]) -> ProfilePlan {
+pub(super) fn codex_plan(dir: &TempDir, orbyn_defaults: &[(&str, &str)]) -> ProfilePlan {
     ProfilePlan {
         engine: "codex".into(),
         connection: None,
@@ -30,7 +30,7 @@ fn codex_plan(dir: &TempDir, orbyn_defaults: &[(&str, &str)]) -> ProfilePlan {
     }
 }
 
-fn claude_plan(dir: &TempDir) -> ProfilePlan {
+pub(super) fn claude_plan(dir: &TempDir) -> ProfilePlan {
     ProfilePlan {
         engine: "claude".into(),
         connection: None,

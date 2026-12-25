@@ -1,57 +1,19 @@
+use super::admin_tests::{config_view as view, edit};
+use super::snapshot::snapshot_file;
 use super::*;
 
 use crate::testing::TempDir;
-use orbyn_contracts::{ConfigEdit, ProviderConfigPreviewRequest};
-
-fn edit(key: &str, value: Option<&str>) -> ConfigEdit {
-    ConfigEdit {
-        key: key.to_owned(),
-        value: value.map(str::to_owned),
-    }
-}
 
 fn codex_plan(dir: &TempDir) -> ProfilePlan {
-    ProfilePlan {
-        engine: "codex".into(),
-        connection: None,
-        kind: AdapterKind::CodexToml,
-        path: dir.path().join("config.toml"),
-        orbyn_defaults: BTreeMap::new(),
-        managed_policy: None,
-        admin: None,
-        shared: false,
-        shared_warning: None,
-        forced_read_only: None,
-        scope_note: None,
-        data_dir: dir.path().join("orbyn-data"),
-    }
+    let mut plan = super::tests::codex_plan(dir, &[]);
+    plan.data_dir = dir.path().join("orbyn-data");
+    plan
 }
 
 fn claude_plan(dir: &TempDir) -> ProfilePlan {
-    ProfilePlan {
-        engine: "claude".into(),
-        connection: None,
-        kind: AdapterKind::ClaudeJson,
-        path: dir.path().join("settings.json"),
-        orbyn_defaults: BTreeMap::new(),
-        managed_policy: Some(dir.path().join("managed-settings.json")),
-        admin: None,
-        shared: false,
-        shared_warning: None,
-        forced_read_only: None,
-        scope_note: None,
-        data_dir: dir.path().join("orbyn-data"),
-    }
-}
-
-fn view(plan: &ProfilePlan) -> ProviderConfigView {
-    plan.preview(&ProviderConfigPreviewRequest {
-        edits: Vec::new(),
-        reset: false,
-        mcp_edits: Vec::new(),
-    })
-    .unwrap()
-    .config
+    let mut plan = super::tests::claude_plan(dir);
+    plan.data_dir = dir.path().join("orbyn-data");
+    plan
 }
 
 fn generation(plan: &ProfilePlan) -> String {
@@ -63,10 +25,6 @@ fn refused(error: CoreError) -> (u16, &'static str) {
         CoreError::Refused { status, code, .. } => (status, code),
         other => panic!("expected a refused error, got {other:?}"),
     }
-}
-
-fn snapshot_file(plan: &ProfilePlan) -> std::path::PathBuf {
-    super::snapshot::snapshot_file(plan)
 }
 
 fn rewrite_snapshot(plan: &ProfilePlan, change: impl FnOnce(&mut serde_json::Map<String, Value>)) {
