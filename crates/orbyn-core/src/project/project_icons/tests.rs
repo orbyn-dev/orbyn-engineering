@@ -36,6 +36,7 @@ fn bytes(image: &ProjectIconImageData) -> Vec<u8> {
 async fn untrusted_project_hints_are_read_without_execution_or_file_changes() {
     let (_dir, core, project, root) = fixture().await;
     let config = br#"{"iconPath":"assets/../logo.svg","scripts":[{"name":"Never","command":"echo unsafe > executed"}]}"#;
+    std::fs::create_dir_all(root.join("assets")).unwrap();
     write(&root, "orbyn.json", config);
     write(&root, "logo.svg", b"<svg>project-file</svg>");
     write(&root, "favicon.svg", b"<svg>automatic</svg>");
