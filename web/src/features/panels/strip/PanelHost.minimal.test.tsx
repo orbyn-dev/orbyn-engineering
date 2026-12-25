@@ -6,7 +6,6 @@ import type { Thread } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
 import { RIGHT_TAB_IDS, fileTabId, useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
-import { useEditorSessions, type EditorSession } from "../editor/editorSessions";
 import { PanelHost } from "../PanelHost";
 
 const thread = { id: "thread-1", engine: "claude" } as Thread;
@@ -83,18 +82,13 @@ it("keeps plusAttention false when .ctx-tabs has clientWidth > 0 and scrollWidth
   const scroll = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
     return this.classList.contains("ctx-tabs") ? 280 : 0;
   });
-  const session: EditorSession = {
-    key: "k-thread-1", threadId: "thread-1", cwd: "", path: "notes.md", tabs: [FILE], text: "edited", saved: "was", line: null, eol: "LF", mixed: false, revision: "r", saving: false, trouble: null,
-  };
   useUi.setState({ panelTabOrder: ["diff", "browser", FILE], panelTabsClosed: [], panelTab: "diff" });
-  useEditorSessions.setState({ sessions: { [session.key]: session } });
   try {
     host();
     const plus = screen.getByRole("button", { name: "Open a tab" });
     expect(plus).not.toHaveAttribute("data-attention");
     expect(plus).not.toHaveAccessibleDescription("Attention needed in open tabs");
   } finally {
-    useEditorSessions.setState({ sessions: {} });
     client.mockRestore();
     scroll.mockRestore();
   }

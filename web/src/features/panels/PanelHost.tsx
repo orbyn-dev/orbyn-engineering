@@ -8,10 +8,7 @@ import { isBotTab, isDynamicTab, isFileTab, isSessionTab, parseBotTab, parseFile
 import { IconButton } from "../../ui/controls";
 import type { ActivitySections } from "./activity/ActivityPanel";
 import { PanelBody } from "./PanelBody";
-import { EditorTitleExtras } from "./editor/EditorTitleExtras";
-import { SaveChangesDialog } from "./editor/SaveChangesDialog";
-import { isDirty, isLocked, saveSession, sessionOfTab, useEditorSessions, type EditorSession } from "./editor/editorSessions";
-import { useFileTabMenu, withFileItems } from "./editor/useFileTabMenu";
+import { useFileTabMenu, withFileItems } from "./files/viewer/useFileTabMenu";
 import { threadPathOf, useExplorer, useFileTabNames } from "../workspace";
 import { useWorkspace } from "../../product/state/workspace";
 import { api } from "../../api/client";
@@ -243,25 +240,6 @@ export function PanelHost({
     },
   });
 
-  const cwd = useWorkspace((state) => state.threads[thread.id]?.cwd ?? "");
-  // Primitive dirty-key selector so typing in an already-dirty file triggers zero PanelHost re-renders.
-  const dirtyKey = useEditorSessions((state) => {
-    let key = "";
-    for (const id of order) {
-      if (!isFileTab(id)) continue;
-      if (isDirty(sessionOfTab(state.sessions, thread.id, cwd, id))) key += `${id}\0`;
-    }
-    return key;
-  });
-  const dirtySet = useMemo(() => {
-    const set = new Set<string>();
-    if (dirtyKey) {
-      for (const id of dirtyKey.split("\0")) if (id) set.add(id);
-    }
-    return set;
-  }, [dirtyKey]);
-  // Read-only previews say so once in their banner and offer Open in Code; drop the duplicate header filename and pill.
-  const lockedTab = useEditorSessions((state) => (tab !== null && isFileTab(tab) ? isLocked(state.locked, thread.id, tab) : false));
   // Closed file tabs leave the order, so this includes every file in the + picker too.
   const folders = useMemo(() => fileTabFolders(order, repoName), [order, repoName]);
   const tabMeta = useCallback((id: RightTab) => {
@@ -272,20 +250,19 @@ export function PanelHost({
     const path = file && "path" in file ? file.path : file?.kind === "attachment" ? file.name : undefined;
     const folder = folders.get(id);
     const label = custom?.label ?? (folder ? `${folder} · ${fallback.label}` : fallback.label);
-    const dirty = dirtySet.has(id);
     const count = id === "devices" && waiting > 0 ? waiting : undefined;
     return {
-      label, title: path, hideIcon: Boolean(folder), icon: fallback.icon, iconNode: custom?.icon, dirty, waiting: count,
-      ariaLabel: dirty ? `${label}, unsaved changes` : count ? `${label}, ${count} request${count === 1 ? "" : "s"} waiting` : label,
+      label, title: path, hideIcon: Boolean(folder), icon: fallback.icon, iconNode: custom?.icon, waiting: count,
+      ariaLabel: count ? `${label}, ${count} request${count === 1 ? "" : "s"} waiting` : label,
     };
-  }, [botTabMeta, repoName, folders, dirtySet, waiting]);
+  }, [botTabMeta, repoName, folders, waiting]);
   const focusTab = useCallback((id: RightTab) => requestAnimationFrame(() => {
     list.current?.querySelector<HTMLElement>(tabItemSelector(id))?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     list.current?.querySelector<HTMLElement>(tabSelector(id))?.focus();
   }), []);
   const attentionIds = useMemo(
-    () => rowIds.filter((id) => id !== tab && ((id === "devices" && waiting > 0) || dirtySet.has(id))),
-    [rowIds, tab, waiting, dirtySet],
+    () => rowIds.filter((id) => id !== tab && id === "devices" && waiting > 0),
+    [rowIds, tab, waiting],
   );
   const plusAttention = useMemo(() => {
     void scrollTick;
@@ -322,30 +299,8 @@ export function PanelHost({
     [rowIds, tab, order, waiting, phone, devices, keymap.data?.rules, gitless, crewPreview, tabMeta, toggle, focusTab, reopenTab, resetTabs],
   );
   const plusButton = usePanelShortcuts(setPlusMenu, mode !== "sheet" && !closing ? onToggleMaximize : null, !closing);
-  // A file with unsaved changes asks before its tab goes, one file at a time: Save, Don't save or Cancel. Closing several asks for each.
-  const [pending, setPending] = useState<{
-    ids: RightTab[]; then(): void; discard: Map<string, string>; scope: string;
-  } | null>(null);
-  const pendingSessions = useEditorSessions((state) => (pending !== null ? state.sessions : null));
-  const scope = JSON.stringify([thread.id, cwd]);
-  const closingScope = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    closingScope.current = scope;
-    setPending(null);
-    return () => { closingScope.current = null; };
-  }, [scope]);
-  const guardClose = useCallback((ids: RightTab[], then: () => void) => {
-    const liveSessions = useEditorSessions.getState().sessions;
-    const liveSession = (id: RightTab) => (isFileTab(id) ? sessionOfTab(liveSessions, thread.id, cwd, id) : undefined);
-    if (ids.some((id) => liveSession(id)?.saving)) {
-      setSaid("A file is saving. Try closing it again after saving finishes.");
-      return;
-    }
-    if (ids.some((id) => isDirty(liveSession(id)))) setPending({ ids, then, discard: new Map(), scope });
-    else then();
-  }, [thread.id, cwd, scope]);
   /** Closes a tab, then moves focus by the shared rule: the neighbouring tab, else the "+", never the page. */
-  const closeNow = useCallback((id: RightTab) => {
+  const closeWithFocus = useCallback((id: RightTab) => {
     const at = rowIds.indexOf(id);
     const neighbour = rowIds[at + 1] ?? rowIds[at - 1];
     const target =
@@ -355,7 +310,6 @@ export function PanelHost({
     back.restore();
     setSaid("Tab closed");
   }, [rowIds, plusButton, closeTab]);
-  const closeWithFocus = useCallback((id: RightTab) => guardClose([id], () => closeNow(id)), [guardClose, closeNow]);
   // One Tab stop: the chosen tab. Arrows move between tabs, Delete closes one, Alt+Shift+Arrow moves it.
   const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const at = tab ? rowIds.indexOf(tab) : -1;
@@ -400,41 +354,18 @@ export function PanelHost({
             { label: "Close tab", icon: <X size={14} aria-hidden />, shortcut: closeKey, onSelect: () => closeWithFocus(tab) },
             ...(rowIds.length > 1
               ? [
-                  { label: "Close other tabs", icon: <X size={14} aria-hidden />, onSelect: () => guardClose(rowIds.filter((one) => one !== tab), () => { closeOthers(tab); setSaid("Other tabs closed"); focusTab(tab); }) },
-                  { label: "Close all tabs", icon: <X size={14} aria-hidden />, onSelect: () => guardClose(rowIds, () => { closeAll(); setSaid("All tabs closed. Nothing is open."); plusButton.current?.focus(); }) },
+                  { label: "Close other tabs", icon: <X size={14} aria-hidden />, onSelect: () => { closeOthers(tab); setSaid("Other tabs closed"); focusTab(tab); } },
+                  { label: "Close all tabs", icon: <X size={14} aria-hidden />, onSelect: () => { closeAll(); setSaid("All tabs closed. Nothing is open."); plusButton.current?.focus(); } },
                 ]
               : []),
           ]
         : []),
       ...maximise.map((item, at) => (at === 0 && rowIds.length > 0 ? { ...item, separatorBefore: true } : item)),
     ];
-  }, [tab, mode, maximized, onToggleMaximize, rowIds, closeKey, closeWithFocus, guardClose, closeOthers, focusTab, closeAll, plusButton]);
+  }, [tab, mode, maximized, onToggleMaximize, rowIds, closeKey, closeWithFocus, closeOthers, focusTab, closeAll, plusButton]);
   // A file's own items come first and the tab's own menu stays whole after them; the tab's repository name (its worktree's folder in the task folder) gives the file menu its absolute path.
   const fileItems = useFileTabMenu(thread.id, tab, () => tab && closeWithFocus(tab), closeKey, target?.kind === "thread" && target.repoId !== undefined ? threadRepos?.find((repo) => repo.repo_id === target.repoId)?.name : undefined);
   const menuItems = withFileItems(fileItems, tabMenuItems);
-  // A discard only covers the text the person saw. Recheck every tab after
-  // each decision so a late save or another edit cannot close a newer buffer.
-  const unconfirmed = (current: Record<string, EditorSession>, discard: Map<string, string>) => {
-    for (const id of pending?.ids ?? []) {
-      if (!isFileTab(id)) continue;
-      const file = sessionOfTab(current, thread.id, cwd, id);
-      if (file && (file.saving || (isDirty(file) && discard.get(file.key) !== file.text))) return file;
-    }
-    return undefined;
-  };
-  const askedSession = pending?.scope === scope && pendingSessions ? unconfirmed(pendingSessions, pending.discard) : undefined;
-  const nextAsked = (discard: Map<string, string>) => {
-    if (!pending || closingScope.current !== pending.scope) return;
-    const state = useEditorSessions.getState();
-    if (unconfirmed(state.sessions, discard)) setPending({ ...pending, discard });
-    else {
-      setPending(null);
-      for (const [key, text] of discard) {
-        if (state.sessions[key]?.text === text) state.drop(key);
-      }
-      pending.then();
-    }
-  };
   return (
     <>
       {mode === "overlay" && !maximized ? <button type="button" className="context-scrim" tabIndex={-1} aria-label="Dismiss side panel" data-closing={closing || undefined} onClick={onReturn} /> : null}
@@ -494,11 +425,9 @@ export function PanelHost({
           </>
         }
       />
-      {tab !== null && isFileTab(tab) ? (
+      {tab !== null && isFileTab(tab) && subtitle ? (
         <div className="ctx-title">
-          {lockedTab ? null : <b title={tabMeta(tab).title}>{tabOf(tab, repoName).label}</b>}
-          {subtitle ? <span className="ctx-sub">{subtitle}</span> : null}
-          {lockedTab ? null : <EditorTitleExtras threadId={thread.id} tabId={tab} onSave={() => { const own = sessionOfTab(useEditorSessions.getState().sessions, thread.id, cwd, tab); return own ? saveSession(own.key) : undefined; }} />}
+          <span className="ctx-sub">{subtitle}</span>
         </div>
       ) : null}
       <Presence>{plusMenu ? <Menu x={plusMenu.x} y={plusMenu.y} label="Open a tab" heading="Open a tab" items={launcher} onClose={() => setPlusMenu(null)} /> : null}</Presence>
@@ -542,21 +471,6 @@ export function PanelHost({
       <span className="sr-only" role="status" aria-live="polite">
         {said}
       </span>
-      {pending && askedSession ? (
-        <SaveChangesDialog
-          key={askedSession.key}
-          path={[askedSession.cwd, askedSession.repoName, askedSession.path].filter(Boolean).join("/")}
-          saving={askedSession.saving}
-          failed={!!askedSession.trouble}
-          onCancel={() => setPending(null)}
-          onDiscard={() => nextAsked(new Map(pending.discard).set(askedSession.key, askedSession.text))}
-          onSave={() => {
-            void saveSession(askedSession.key).then((saved) => {
-              if (saved) nextAsked(pending.discard);
-            });
-          }}
-        />
-      ) : null}
     </aside>
     </>
   );

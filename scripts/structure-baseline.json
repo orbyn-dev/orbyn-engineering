@@ -275,7 +275,7 @@
     "web/src/features/issues/IssueEdit.test.tsx": 676,
     "web/src/features/library/LibraryPanel.test.tsx": 616,
     "web/src/features/onboarding/onboarding.css": 749,
-    "web/src/features/panels/PanelHost.tabs.test.tsx": 1298,
+    "web/src/features/panels/PanelHost.tabs.test.tsx": 1200,
     "web/src/features/panels/diff/DiffPanel.test.tsx": 1057,
     "web/src/features/panels/editor/FileEditor.test.tsx": 734,
     "web/src/features/panels/terminal/TerminalDrawerBody.test.tsx": 932,

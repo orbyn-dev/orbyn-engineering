@@ -8,7 +8,7 @@ import { useUi } from "../../../../product/state/ui";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { Segmented } from "../../../../ui/Segmented";
 import { Button, IconButton } from "../../../../ui/controls";
-import { EditorSurface } from "../../editor/EditorSurface";
+import { ReadOnlyCodeView } from "../viewer/ReadOnlyCodeView";
 import { FilePreview, previewKind, type PreviewKind } from "../../../../product/filePreview";
 import { Markdown, Mermaid } from "../../../content";
 import { IsolatedHtml } from "../OutsideFileViewer";
@@ -204,7 +204,7 @@ export function AttachmentViewer({
           />
         )
       ) : (
-        <EditorSurface path={name} text={data.text} standing="read-only" />
+        <ReadOnlyCodeView path={name} text={data.text} hideHeader />
       )}
     </div>
   );
