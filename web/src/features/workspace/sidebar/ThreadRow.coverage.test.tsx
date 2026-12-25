@@ -7,7 +7,7 @@ import * as crewShell from "../../crew/shell";
 import { installCrewShell } from "../crewShell";
 import type { DropVerb, SidebarSection } from "./groups";
 import type { DelegatedBotSummary } from "./threadBots";
-import { ThreadRow, type RowActions } from "./ThreadRow";
+import { ThreadRow } from "./ThreadRow";
 import { makeLifecycle as lifecycle, makeSidebarProject, makeSidebarThread as baseThread } from "./tests/test-support";
 
 installCrewShell(crewShell);
@@ -64,7 +64,7 @@ const row = (thread: Thread, options: Options = {}) => {
         ledger={options.ledger}
         jumpHint={options.jumpHint}
         bots={options.bots}
-        actions={actions as unknown as RowActions}
+        actions={actions}
       />
     </ul>,
   );
@@ -293,15 +293,34 @@ describe("the thread row pointer and keyboard", () => {
     vi.useFakeTimers();
     const { actions } = row(baseThread());
     const link = screen.getByRole("link");
+    const origMatches = link.matches.bind(link);
+    vi.spyOn(link, "matches").mockImplementation((sel) => (sel === ":focus-visible" ? true : origMatches(sel)));
+
     fireEvent.contextMenu(link, { clientX: 5, clientY: 6 });
     expect(actions.onMenu).toHaveBeenCalledOnce();
+    fireEvent.focus(link);
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
     fireEvent.pointerEnter(link, { pointerType: "mouse" });
     act(() => { vi.advanceTimersByTime(300); });
     expect(screen.getByRole("tooltip")).toBeVisible();
+
     fireEvent.pointerLeave(link);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
     fireEvent.contextMenu(link);
+    fireEvent.focus(link);
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
     fireEvent.keyDown(link, { key: "a" });
+    fireEvent.focus(link);
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(screen.getByRole("tooltip")).toBeVisible();
+
     fireEvent.pointerDown(link);
+    expect(screen.queryByRole("tooltip")).toBeNull();
     expect(actions.onPressStart).toHaveBeenCalled();
   });
 
