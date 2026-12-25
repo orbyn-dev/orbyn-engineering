@@ -377,16 +377,14 @@ async fn goal_clear_still_reaches_engines_with_native_goal_control() {
     });
     let mut caps = capabilities();
     caps.goal_control = true;
-    let f = fixture_steering_for(
-        "codex-goal",
-        "codex",
+    let f = fixture_opts(
         script,
-        "echo updated",
-        Duration::from_secs(30),
-        None,
-        caps,
-        false,
-        None,
+        FixtureOpts {
+            id: "codex-goal".into(),
+            family: "codex".into(),
+            capabilities: caps,
+            ..Default::default()
+        },
     )
     .await;
 
