@@ -422,10 +422,15 @@ pub(super) async fn untracked_diff_hardened(cwd: &Path, path: &str) -> Result<Un
 }
 
 fn synthesized_file_diff(path: &str, patch: String) -> FileDiff {
-    let additions = patch
-        .lines()
-        .filter(|line| line.starts_with('+') && !line.starts_with("+++"))
-        .count() as u32;
+    let mut in_hunk = false;
+    let mut additions = 0u32;
+    for line in patch.lines() {
+        if line.starts_with("@@") {
+            in_hunk = true;
+        } else if in_hunk && line.starts_with('+') {
+            additions = additions.saturating_add(1);
+        }
+    }
     FileDiff {
         path: path.to_owned(),
         status: "added".into(),
