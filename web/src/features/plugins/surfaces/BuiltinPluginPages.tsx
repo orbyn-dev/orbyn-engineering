@@ -11,7 +11,7 @@ import { CodeModeSetting } from "../../codemode";
 import { SnapshotSettingsSection, useSnapshot } from "../../snapshot";
 import { api, deviceTools } from "../api";
 import { usePluginsStore } from "../state/pluginsStore";
-import { PluginDetailChrome } from "../ui/PluginDetailChrome";
+import { PluginDetailChrome, PluginErrorBanner as StoreErrorBanner } from "../ui/PluginDetailChrome";
 import { BrowserProfilesPanel } from "./BrowserProfilesPanel";
 import { BrowserSettingsGroup } from "./BrowserSettingsGroup";
 import { SemStatusPanel } from "./SemStatusPanel";
@@ -40,24 +40,6 @@ function usePluginToggle(
       void togglePlugin(pluginId, next);
     },
   };
-}
-
-function StoreErrorBanner({
-  message,
-  onRetry,
-}: {
-  message?: string | null;
-  onRetry: () => void;
-}) {
-  if (!message) return null;
-  return (
-    <div className="plugins-banner plugins-banner-err" role="alert" data-plugins-error="detail">
-      <span>{message}</span>
-      <Button small onClick={onRetry}>
-        Retry
-      </Button>
-    </div>
-  );
 }
 
 export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
