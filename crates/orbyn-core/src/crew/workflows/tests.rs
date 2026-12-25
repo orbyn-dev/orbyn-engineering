@@ -63,19 +63,39 @@ fn valid_steps() -> Vec<CrewWorkflowStep> {
 fn a_valid_template_passes_and_keeps_its_template_fields() {
     let steps = valid_steps();
     validate_workflow("Bug fix", &steps, &base_plan("patch")).unwrap();
-    assert_eq!(steps[0].role, CrewWorkflowRole::Builder);
-    assert!(!steps[0].review);
-    assert_eq!(steps[1].role, CrewWorkflowRole::Tester);
+    let workflow = CrewWorkflow {
+        id: "wf-valid".into(),
+        project_id: "p-1".into(),
+        name: "Bug fix".into(),
+        version: 1,
+        revision: crew_workflow_revision("Bug fix", &steps),
+        steps,
+        created_at: "now".into(),
+        updated_at: "now".into(),
+    };
+    let plan = plan_from_workflow(&workflow, &base_plan("patch"), None).unwrap();
+    assert_eq!(plan.steps[0].role, Some(CrewWorkflowRole::Builder));
+    assert!(!plan.steps[0].review);
+    assert_eq!(plan.steps[1].role, Some(CrewWorkflowRole::Tester));
     assert_eq!(
-        steps[1].check.as_ref().map(|check| check.kind.as_str()),
+        plan.steps[1]
+            .check
+            .as_ref()
+            .map(|check| check.kind.as_str()),
         Some("project")
     );
-    assert!(steps[2].review);
-    assert_eq!(steps[2].review_kind.as_deref(), Some("independent"));
+    assert!(plan.steps[2].review);
+    assert_eq!(plan.steps[2].review_kind.as_deref(), Some("independent"));
     assert_eq!(
-        steps[0].prompt_template.as_deref(),
-        Some("For {objective}: fix")
+        plan.steps[0].prompt_template.as_deref(),
+        Some("For Correct CSV dates: fix")
     );
+    let summarized = summary(workflow);
+    assert_eq!(summarized.step_count, 3);
+    assert_eq!(summarized.counts.work, 1);
+    assert_eq!(summarized.counts.check, 1);
+    assert_eq!(summarized.counts.review, 1);
+    assert_eq!(summarized.counts.delivery, 0);
 }
 
 #[test]
