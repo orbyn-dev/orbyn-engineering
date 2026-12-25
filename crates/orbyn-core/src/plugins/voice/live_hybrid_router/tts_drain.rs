@@ -1,19 +1,41 @@
 //! Async TTS sentence drain loop, turn arbitration resolution, and queued-run waiting.
 
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{AgUiEvent, RunState};
+use orbyn_contracts::{AgUiEvent, ComputerMode, RunState, VoiceConfig, VoiceRoutingMode};
 use orbyn_voice::live::{LiveTalkerEvent, VoiceTurnNoticeKind};
 use orbyn_voice::{FinalTranscript, VoiceEngineKind as PipelineEngineKind};
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
+#[cfg(test)]
+use super::super::fast_talker::FastTalkerModelClient;
+use super::super::fast_talker::{FastTalkerBrain, FastTalkerOutcome, resolve_fast_talker_client};
+use super::super::live_tools::build_talker_tools;
 use super::super::turn_arbitration::{PriorVoiceTurn, VoiceTurnOutcome};
-use super::{LocalHybridRouter, RoutingThreadGuard, TtsSpeakOptions};
+use super::{
+    LocalHybridRouter, RoutingThreadGuard, SentenceChunker, TTS_QUEUE_CAPACITY, TtsSpeakOptions,
+};
 use crate::app::Core;
 use crate::error::CoreError;
 
 const QUEUED_RECHECK_INTERVAL: Duration = Duration::from_millis(250);
+
+#[derive(Default)]
+pub(super) struct TurnStreamState {
+    pub(super) other_ids: HashSet<String>,
+    pub(super) last_asst_msg_id: Option<String>,
+    pub(super) chunker: SentenceChunker,
+    pub(super) full: String,
+}
+
+impl TurnStreamState {
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+}
 
 pub(super) struct ResolvedVoiceRun {
     pub(super) run_id: String,
@@ -21,7 +43,90 @@ pub(super) struct ResolvedVoiceRun {
 }
 
 impl LocalHybridRouter {
-    pub(super) fn emit_notice(
+    pub(in crate::plugins::voice) fn is_stale(&self, gen_id: u64, tok: &CancellationToken) -> bool {
+        self.cancel.is_stale(gen_id, tok)
+    }
+    pub(in crate::plugins::voice) fn spawn_tts_drain(
+        &self,
+        opts: TtsSpeakOptions,
+        gen_id: u64,
+        tok: CancellationToken,
+    ) -> mpsc::Sender<String> {
+        let (tx, rx) = mpsc::channel::<String>(TTS_QUEUE_CAPACITY);
+        tokio::spawn(self.clone().drain_tts(rx, opts, gen_id, tok));
+        tx
+    }
+    pub(in crate::plugins::voice) async fn send_tts_sentence(
+        &self,
+        tx: &mpsc::Sender<String>,
+        tok: &CancellationToken,
+        sentence: String,
+    ) -> bool {
+        tokio::select! {
+            biased;
+            () = tok.cancelled() => false,
+            res = tx.send(sentence) => res.is_ok(),
+        }
+    }
+    pub(in crate::plugins::voice) fn emit_assistant_text(&self, text: String, is_final: bool) {
+        let _ = self
+            .events_tx
+            .send(LiveTalkerEvent::AssistantText { text, is_final });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn try_fast_companion_turn(
+        &self,
+        core: &Arc<Core>,
+        tid: &str,
+        text: &str,
+        voice_cfg: Option<&VoiceConfig>,
+        opts: TtsSpeakOptions,
+        gen_id: u64,
+        tok: &CancellationToken,
+    ) -> bool {
+        let mode = voice_cfg.map_or(
+            VoiceRoutingMode::FastCompanion,
+            VoiceConfig::effective_routing_mode,
+        );
+        if mode != VoiceRoutingMode::FastCompanion {
+            return false;
+        }
+        let computer_use_enabled = core
+            .computer_use_config()
+            .is_ok_and(|cfg| cfg.enabled && cfg.mode != ComputerMode::Off);
+        let tools = build_talker_tools(computer_use_enabled);
+
+        #[cfg(test)]
+        let client = self
+            .cancel
+            .fast_talker_override()
+            .or_else(|| resolve_fast_talker_client(core, tid, voice_cfg, &tools));
+        #[cfg(not(test))]
+        let client = resolve_fast_talker_client(core, tid, voice_cfg, &tools);
+
+        let Some(client) = client else {
+            return false;
+        };
+        matches!(
+            FastTalkerBrain::run_turn(
+                self,
+                core,
+                tid,
+                text.to_owned(),
+                client,
+                tools,
+                opts,
+                &self.memory,
+                gen_id,
+                tok,
+            )
+            .await,
+            FastTalkerOutcome::Handled
+        )
+    }
+
+    pub(in crate::plugins::voice) fn emit_notice(
         &self,
         gen_id: u64,
         tok: &CancellationToken,
@@ -255,5 +360,16 @@ impl super::LocalHybridCancel {
             .as_ref()
             .and_then(|(_, h)| h.as_ref())
             .is_some_and(|h| !h.is_finished())
+    }
+
+    pub(in crate::plugins::voice) fn set_fast_talker_override(
+        &self,
+        client: Option<Arc<dyn FastTalkerModelClient>>,
+    ) {
+        self.lock().fast_talker_override = client;
+    }
+
+    pub(super) fn fast_talker_override(&self) -> Option<Arc<dyn FastTalkerModelClient>> {
+        self.lock().fast_talker_override.clone()
     }
 }

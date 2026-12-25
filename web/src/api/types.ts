@@ -280,6 +280,7 @@ export type { ComputerHistoryEntry } from "../generated/ComputerHistoryEntry";
 export type { VoiceEngineKind } from "../generated/VoiceEngineKind";
 export type { LiveTalkerProvider } from "../generated/LiveTalkerProvider";
 export type { VoiceInputMode } from "../generated/VoiceInputMode";
+export type { VoiceRoutingMode } from "../generated/VoiceRoutingMode";
 export type { VoiceConfig } from "../generated/VoiceConfig";
 export type { VoiceStatus } from "../generated/VoiceStatus";
 export interface RunningDesktopApp {
