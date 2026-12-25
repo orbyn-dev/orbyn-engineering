@@ -30,7 +30,7 @@ pub(super) fn res_input<'a>(
     }
 }
 
-fn open_core(dir: &std::path::Path) -> Arc<Core> {
+pub(super) fn open_core(dir: &std::path::Path) -> Arc<Core> {
     let mut config = CoreConfig::new(dir.to_owned(), "http://127.0.0.1:1".into());
     config.crew_preview = true;
     config.crew_confine_workers = false;
