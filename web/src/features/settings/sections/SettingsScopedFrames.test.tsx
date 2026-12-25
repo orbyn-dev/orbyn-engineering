@@ -228,7 +228,7 @@ it("s-x-projects-general: a project's Default model, Effort and options and Fall
 it("s-projects-all: All projects renders a clickable list of workspace projects, Base directory, and no stray inheritance icons when nothing is overridden", async () => {
   const user = userEvent.setup();
   render(<SettingsScopeProvider section="projects"><ProjectsSection /></SettingsScopeProvider>);
-  const projectsGroup = await screen.findByRole("heading", { level: 2, name: "Projects" });
+  const projectsGroup = await screen.findByRole("region", { name: "Projects" });
   expect(projectsGroup).toBeVisible();
   expect(await screen.findByRole("textbox", { name: "Base directory" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Choose…" })).toBeVisible();

@@ -37,7 +37,7 @@
   flex-shrink: 0;
 }
 
-@container (max-width: 615px) {
+@container (max-width: 720px) {
   .kb-table .set-tr.h {
     display: none;
   }

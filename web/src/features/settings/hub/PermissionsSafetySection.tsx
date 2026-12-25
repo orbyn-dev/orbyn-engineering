@@ -113,12 +113,28 @@ export function PermissionsSafetySection() {
           <LinkButton small href={routeHref({ name: "plugins", plugin: "snap_shot" })} onClick={go({ name: "plugins", plugin: "snap_shot" })}>Snap Shot</LinkButton>
         </SettingRow>
         {computerUse ? <>
-          <SettingRow title="Auto-pause on pointer movement" description="Pause active desktop automation immediately when you move the mouse or press a key."><ToggleSwitch hideLabel label="Auto-pause on pointer movement" checked={computerUse.pointer_pause} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ pointer_pause: checked })} /></SettingRow>
-          <SettingRow title="Double-Esc panic abort" description="Press Escape twice to abort any active Computer Use sequence."><ToggleSwitch hideLabel label="Double-Esc panic abort" checked={computerUse.double_esc_abort} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ double_esc_abort: checked })} /></SettingRow>
+          <SettingRow
+            title="Auto-pause on pointer movement"
+            description="Pause active desktop automation immediately when you move the mouse or press a key."
+            note={!computerUse.enabled ? "Active when Computer Use is enabled." : undefined}
+            muted={!computerUse.enabled}
+            subordinate
+          >
+            <ToggleSwitch hideLabel label="Auto-pause on pointer movement" checked={computerUse.pointer_pause} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ pointer_pause: checked })} />
+          </SettingRow>
+          <SettingRow
+            title="Double-Esc panic abort"
+            description="Press Escape twice to abort any active Computer Use sequence."
+            note={!computerUse.enabled ? "Active when Computer Use is enabled." : undefined}
+            muted={!computerUse.enabled}
+            subordinate
+          >
+            <ToggleSwitch hideLabel label="Double-Esc panic abort" checked={computerUse.double_esc_abort} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ double_esc_abort: checked })} />
+          </SettingRow>
         </> : null}
         {pluginsError ? <SettingsBanner tone="err">{pluginsError.message}</SettingsBanner> : null}
       </SettingGroup>
-      <SettingGroup title="Protected apps blocklist">
+      <SettingGroup ariaLabel="Protected apps blocklist">
         <SettingRow settingId="safety-protected-apps" title={settingsLabel("safety-protected-apps")} description="Excluded from Snap Shot screen capture (system keychains remain protected; up to 64 apps)." stacked>
           <form className="settings-inline-add" onSubmit={(e) => { e.preventDefault(); addProtectedApp(); }}>
             <input id={inputId} type="text" aria-label="Add protected app" placeholder="e.g. 1Password, com.agilebits.onepassword7" value={newApp} onChange={(e) => setNewApp(e.target.value)} />

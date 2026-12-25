@@ -185,4 +185,19 @@ describe("PermissionsSafetySection", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not save safety settings.");
     expect(usePluginsStore.getState().overview?.computer_use.double_esc_abort).toBe(true);
   });
+
+  it("avoids duplicate Protected apps blocklist heading and mutes subordinate Computer Use toggles when off", async () => {
+    const { container } = render(<PermissionsSafetySection />);
+    const pointerSwitch = await screen.findByRole("switch", { name: "Auto-pause on pointer movement" });
+    const escSwitch = screen.getByRole("switch", { name: "Double-Esc panic abort" });
+
+    expect(pointerSwitch.closest(".setting-line")).toHaveAttribute("data-muted", "true");
+    expect(pointerSwitch.closest(".setting-line")).toHaveAttribute("data-subordinate", "true");
+    expect(escSwitch.closest(".setting-line")).toHaveAttribute("data-muted", "true");
+    expect(escSwitch.closest(".setting-line")).toHaveAttribute("data-subordinate", "true");
+
+    const headings = [...container.querySelectorAll("h2")].map((el) => el.textContent?.trim());
+    expect(headings).not.toContain("Protected apps blocklist");
+    expect(container.querySelector("#safety-protected-apps")).toHaveTextContent("Protected apps blocklist");
+  });
 });
