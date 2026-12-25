@@ -198,7 +198,7 @@ describe("explorer rows", () => {
     expect(fileMention(plain!, null)).toBeNull();
   });
 
-  it("indents a level 13px and leaves a deep row's place to its depth", () => {
+  it("formats a nested path as a breadcrumb trail", () => {
     expect(crumb("a/b/c")).toBe("a › b › c");
   });
 });

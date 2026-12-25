@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project, Thread } from "../../../api/types";
+import type { Thread } from "../../../api/types";
 import type { ThreadLifecycle } from "../../../generated/ThreadLifecycle";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as crewShell from "../../crew/shell";
@@ -8,51 +8,11 @@ import { installCrewShell } from "../crewShell";
 import type { DropVerb, SidebarSection } from "./groups";
 import type { DelegatedBotSummary } from "./threadBots";
 import { ThreadRow, type RowActions } from "./ThreadRow";
+import { makeLifecycle as lifecycle, makeSidebarProject, makeSidebarThread as baseThread } from "./tests/test-support";
 
 installCrewShell(crewShell);
 
-const lifecycle = (patch: Partial<ThreadLifecycle> = {}): ThreadLifecycle => ({
-  pinned_at: null,
-  archived_at: null,
-  settled_at: null,
-  snoozed_until: null,
-  unread: false,
-  auto_settle: null,
-  position: 0,
-  parent_thread_id: null,
-  relation: null,
-  permission_mode: "supervised",
-  ...patch,
-});
-
-const baseThread = (patch: Partial<Thread> = {}): Thread => ({
-  id: "t1",
-  project_id: "p1",
-  title: "Fix login",
-  engine: "claude",
-  model: null,
-  cwd: "/code/alpha",
-  worktree: null,
-  skill_profile: null,
-  active_run: null,
-  last_run_state: null,
-  created_at: "2020-01-01T00:00:00Z",
-  updated_at: "2020-01-01T00:00:00Z",
-  scratch: false,
-  lifecycle: lifecycle(),
-  ...patch,
-});
-
-const project: Project = {
-  id: "p1",
-  name: "Alpha",
-  path: "/code/alpha",
-  trusted: true,
-  is_git: true,
-  created_at: "2026-01-01T00:00:00Z",
-  managed: false,
-  scratch: false,
-};
+const project = makeSidebarProject();
 
 const makeActions = () => ({
   onClick: vi.fn(),
@@ -304,9 +264,7 @@ describe("the thread row in Ledger", () => {
 describe("the thread row pointer and keyboard", () => {
   it("opens the hover card after a delay for a mouse and hides it on leave", () => {
     vi.useFakeTimers();
-    const run = { id: "r1", thread_id: "t1", state: "completed" as const, error: null, started_at: "2026-01-01T00:00:00Z", ended_at: null };
     row(baseThread({ last_run_state: "completed", model: "opus", worktree: { branch: "feat/x" } as never, active_run: null }));
-    void run;
     const link = screen.getByRole("link");
     fireEvent.pointerEnter(link, { pointerType: "mouse" });
     expect(screen.queryByRole("tooltip")).toBeNull();
