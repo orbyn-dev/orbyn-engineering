@@ -155,12 +155,10 @@ impl RunManager {
         &self,
         crew: Option<&crate::Core>,
         thread: &Thread,
-        (kind, prompt, selection, chief_comms_mode): (
-            &RunKind,
-            &str,
-            &[String],
-            orbyn_contracts::ChiefCommsMode,
-        ),
+        kind: &RunKind,
+        prompt: &str,
+        selection: &[String],
+        chief_comms_mode: orbyn_contracts::ChiefCommsMode,
     ) -> (Option<String>, Option<String>) {
         let crew_context = if injects_crew_coordinator(kind) {
             crate::Core::crew_ctx(crew, thread, prompt, selection, chief_comms_mode).await

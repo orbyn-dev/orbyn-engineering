@@ -80,9 +80,7 @@ impl Rig {
     }
 }
 
-fn unix_now() -> i64 {
-    crate::util::unix_now()
-}
+use crate::util::unix_now;
 
 #[tokio::test]
 async fn an_unrestricted_proof_waits_for_a_persons_approval_of_the_exact_change() {
@@ -648,12 +646,6 @@ async fn a_withdraw_is_refused_while_the_merge_is_landing_and_never_errors_after
     assert!(why.contains("landing"), "{why}");
     assert_eq!(r.check().state, EscapeCheckState::Proven);
     assert!(!r.audits().iter().any(|a| a.ends_with("withdraw")));
-    // A forge intent already requested is just as far along.
-    r.w.core
-        .store
-        .set_merge_entry_state(&task, &crate::store::OPEN_MERGE_STATES, "queued", None)
-        .unwrap()
-        .expect_moved();
     // An entry that is already out of the queue: the withdraw succeeds and says so.
     r.w.core
         .store

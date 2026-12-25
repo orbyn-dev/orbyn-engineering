@@ -636,8 +636,6 @@ async fn seed_broken_forge_merge(
     s: &Setup,
     state: &Arc<std::sync::Mutex<crate::crew::tests::forge::merge::RemoteState>>,
 ) {
-    // Seed a previously accepted forge merge whose trusted check now reproduces a regression.
-    // The watch is being tested independently of the merge admission that normally rejects it.
     let entry =
         s.w.core
             .crew_queue_forge_merge(&s.task, &s.target, NOW)

@@ -97,13 +97,6 @@ pub fn pause_rule(profile: Profile, power: PowerState) -> Option<BackgroundPause
     }
 }
 
-/// Whether background work steps aside for the machine's power state. Every profile
-/// pauses while the screen is locked; only Saver also pauses on battery or in low
-/// power, because those are the conditions its slower cadence exists for.
-pub fn paused(profile: Profile, power: PowerState) -> bool {
-    pause_rule(profile, power).is_some()
-}
-
 /// Why a background loop is about to do another pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Wait {
@@ -180,10 +173,11 @@ impl Core {
     /// The state at this moment: the profile can change between passes, and so can
     /// the shell's report of the screen and the power source.
     fn background_paused(&self) -> bool {
-        paused(
+        pause_rule(
             Profile::from_value(&self.background_setting(PROFILE_SETTING)),
             self.shell.power(),
         )
+        .is_some()
     }
 
     /// What a window shows about background work right now: the stored profile and

@@ -146,18 +146,22 @@ impl Core {
         let Ok(Some(brief)) = self.store.crew_brief(&task.id) else {
             return None;
         };
-        let over_time = crate::util::parse_time(&task.created_at).is_some_and(|at| {
-            let downtime = self
-                .store
-                .crew_run(&task.id)
-                .ok()
-                .flatten()
-                .map_or(0, |run| run.downtime_secs);
-            crate::util::unix_now()
-                .saturating_sub(at)
-                .saturating_sub(downtime)
-                > i64::from(brief.budget.minutes) * 60
-        });
+        let over_time = match crate::util::parse_time(&task.created_at) {
+            Some(at) => {
+                let downtime = match self.store.crew_run(&task.id) {
+                    Ok(run) => run.map_or(0, |run| run.downtime_secs),
+                    Err(error) => {
+                        tracing::warn!(%error, task = %task.id, "could not read crew run downtime; not stopping task for time budget");
+                        return None;
+                    }
+                };
+                crate::util::unix_now()
+                    .saturating_sub(at)
+                    .saturating_sub(downtime)
+                    > i64::from(brief.budget.minutes) * 60
+            }
+            None => false,
+        };
         if over_time {
             return Some("The task ran past its time budget.");
         }
@@ -369,5 +373,37 @@ impl Core {
                 None,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::json;
+
+    use crate::crew::tests::support::harness::{Turn, brief, key, world};
+
+    #[tokio::test]
+    async fn spent_budget_returns_none_on_crew_run_store_error() {
+        let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+        let (started, is_err) = w.start(brief(json!({})), key()).await;
+        assert!(!is_err, "{started}");
+        let task_id = started["task"].as_str().unwrap().to_owned();
+        let mut task = w.core.store.crew_task(&task_id).unwrap().unwrap();
+        // Make the task look far past its time budget if downtime were silently treated as 0.
+        task.created_at = "2020-01-01T00:00:00Z".into();
+
+        let db_path = w.core.config.data_dir.join("orbyn.sqlite3");
+        rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .execute_batch("DROP TABLE crew_runs")
+            .unwrap();
+
+        assert_eq!(
+            w.core.spent_budget(&task),
+            None,
+            "crew_run store error must not default downtime to 0 and trip time budget"
+        );
     }
 }

@@ -28,26 +28,16 @@ pub(in crate::crew::tests) async fn setup() -> Setup {
 }
 
 async fn setup_with_rules(rules: &str) -> Setup {
-    setup_with_script(
-        rules,
-        Arc::new(|turn, repo| {
-            std::fs::create_dir_all(repo.join("src")).unwrap();
-            std::fs::write(
-                repo.join("src/feature.txt"),
-                format!("implemented {turn}\n"),
-            )
-            .unwrap();
-            commit_all(repo, "feature");
-            Turn::Report(report("done"))
-        }),
-    )
-    .await
-}
-
-async fn setup_with_script(
-    rules: &str,
-    script: crate::crew::tests::support::harness::Script,
-) -> Setup {
+    let script = Arc::new(|turn, repo: &std::path::Path| {
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::write(
+            repo.join("src/feature.txt"),
+            format!("implemented {turn}\n"),
+        )
+        .unwrap();
+        commit_all(repo, "feature");
+        Turn::Report(report("done"))
+    });
     setup_world(rules, world_forge(script).await).await
 }
 

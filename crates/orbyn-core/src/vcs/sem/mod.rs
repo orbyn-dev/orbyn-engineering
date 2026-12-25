@@ -4,7 +4,7 @@
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use orbyn_contracts::{
     SemCertifyResponse, SemDiffResponse, SemFindResponse, SemImpactResponse, SemStatus,
@@ -51,17 +51,7 @@ impl Core {
         staged: bool,
     ) -> Result<SemDiffResponse> {
         let cwd = self.resolve_sem_checkout(project_id, thread_id)?;
-        self.sem_diff_in(&cwd, range, staged).await
-    }
-
-    /// Runs `sem diff --json` directly inside a validated checkout path.
-    pub async fn sem_diff_in(
-        &self,
-        cwd: &Path,
-        range: Option<&str>,
-        staged: bool,
-    ) -> Result<SemDiffResponse> {
-        sem_diff_in(cwd, range, staged).await
+        sem_diff_in(&cwd, range, staged).await
     }
 
     /// Runs `sem impact --json` for a project or thread checkout.
@@ -75,20 +65,7 @@ impl Core {
         tests_only: bool,
     ) -> Result<SemImpactResponse> {
         let cwd = self.resolve_sem_checkout(project_id, thread_id)?;
-        self.sem_impact_in(&cwd, target, diff_range, file, tests_only)
-            .await
-    }
-
-    /// Runs `sem impact --json` directly inside a validated checkout path.
-    pub async fn sem_impact_in(
-        &self,
-        cwd: &Path,
-        target: Option<&str>,
-        diff_range: Option<&str>,
-        file: Option<&str>,
-        tests_only: bool,
-    ) -> Result<SemImpactResponse> {
-        sem_impact_in(cwd, target, diff_range, file, tests_only).await
+        sem_impact_in(&cwd, target, diff_range, file, tests_only).await
     }
 
     /// Runs `sem certify --json` for a project or thread checkout.
@@ -99,16 +76,7 @@ impl Core {
         range: Option<&str>,
     ) -> Result<SemCertifyResponse> {
         let cwd = self.resolve_sem_checkout(project_id, thread_id)?;
-        self.sem_certify_in(&cwd, range).await
-    }
-
-    /// Runs `sem certify --json` directly inside a validated checkout path.
-    pub async fn sem_certify_in(
-        &self,
-        cwd: &Path,
-        range: Option<&str>,
-    ) -> Result<SemCertifyResponse> {
-        sem_certify_in(cwd, range).await
+        sem_certify_in(&cwd, range).await
     }
 
     /// Runs `sem find --json` for a project or thread checkout.
@@ -121,17 +89,6 @@ impl Core {
         file: Option<&str>,
     ) -> Result<SemFindResponse> {
         let cwd = self.resolve_sem_checkout(project_id, thread_id)?;
-        self.sem_find_in(&cwd, query, mode, file).await
-    }
-
-    /// Runs `sem find --json` directly inside a validated checkout path.
-    pub async fn sem_find_in(
-        &self,
-        cwd: &Path,
-        query: &str,
-        mode: SemFindMode,
-        file: Option<&str>,
-    ) -> Result<SemFindResponse> {
-        sem_find_in(cwd, query, mode, file).await
+        sem_find_in(&cwd, query, mode, file).await
     }
 }

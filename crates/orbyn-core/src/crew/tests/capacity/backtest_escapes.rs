@@ -102,15 +102,7 @@ fn log(rig: &Rig, files: Files) -> EscapeLog {
     EscapeLog::new(rig.w.core.store.clone(), Arc::new(files))
 }
 
-/// The one item a read returned, unpacked by pattern so a test names what it expects instead of counting places. A read
-/// that returns none or several fails here with the items attached.
-fn one<'a, T: std::fmt::Debug>(items: &'a [T], what: &str) -> &'a T {
-    match items {
-        [item] => item,
-        [] => panic!("no {what}: {items:?}"),
-        _ => panic!("{} {what}s where one is expected: {items:?}", items.len()),
-    }
-}
+use super::api::one;
 
 fn lane(name: &str) -> wire::BacktestLaneInput {
     wire::BacktestLaneInput {

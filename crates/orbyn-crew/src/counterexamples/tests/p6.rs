@@ -1,14 +1,10 @@
 use super::*;
 
-fn p6_items() -> Vec<ScenarioItem> {
-    items()
-}
-
 fn inbox_spec() -> ScenarioSpec {
     ScenarioSpec::new(
         "An unsent draft stays after visiting the Inbox",
         FixtureKind::InboxDraftPreservation,
-        p6_items(),
+        items(),
         Rule::Preservation,
         vec![
             ScenarioStep::open(),
@@ -23,7 +19,7 @@ fn chief_spec() -> ScenarioSpec {
     ScenarioSpec::new(
         "A new chat keeps the Chief model and effort",
         FixtureKind::ChiefModelInheritance,
-        p6_items(),
+        items(),
         Rule::Inheritance,
         vec![
             ScenarioStep::open(),

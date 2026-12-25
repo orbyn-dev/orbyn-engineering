@@ -113,33 +113,14 @@ impl Core {
     }
 
     async fn stop_channel_bot_worker(&self, child_thread_id: &str, actor: &str) -> Result<()> {
-        for _ in 0..CHANNEL_STOP_ROUNDS {
-            let thread = match self.store.thread(child_thread_id) {
-                Ok(thread) => thread,
-                Err(CoreError::NotFound(_)) => return Ok(()),
-                Err(error) => return Err(error),
-            };
-            for queued in self.store.list_queue(child_thread_id)? {
-                match self.store.remove_queued(&queued.id) {
-                    Ok(()) | Err(CoreError::NotFound(_)) => {}
-                    Err(error) => return Err(error),
-                }
-            }
-            if thread.active_run.is_some() {
-                self.runs.force_stop(child_thread_id, actor).await?;
-            }
-            let now = match self.store.thread(child_thread_id) {
-                Ok(thread) => thread,
-                Err(CoreError::NotFound(_)) => return Ok(()),
-                Err(error) => return Err(error),
-            };
-            if now.active_run.is_none() && self.store.list_queue(child_thread_id)?.is_empty() {
-                return Ok(());
-            }
-        }
-        Err(CoreError::Internal(
-            "The channel bot's run did not stop.".into(),
-        ))
+        self.stop_thread_worker_by(
+            child_thread_id,
+            CHANNEL_STOP_ROUNDS,
+            true,
+            "The channel bot's run did not stop.",
+            &self.forcing(actor),
+        )
+        .await
     }
 
     /// The live tasks of a lead thread, as the confirm before closing or archiving it lists them. Preview, and a read only.

@@ -351,4 +351,102 @@ impl Served {
         self.call_as("POST", path, Some(body), Some(&self.token), person_key)
             .await
     }
+
+    pub(super) async fn call_person(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        person: bool,
+    ) -> (u16, Value) {
+        self.call_as(
+            method,
+            path,
+            body,
+            Some(&self.token),
+            person.then_some("person-key"),
+        )
+        .await
+    }
+}
+
+pub(super) struct ProviderServed {
+    pub(super) inner: Served,
+    pub(super) provider_home: PathBuf,
+    person_key: &'static str,
+}
+
+impl std::ops::Deref for ProviderServed {
+    type Target = Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+pub(super) fn serve_provider(
+    prefix: &str,
+    remote: bool,
+    stub_programs: bool,
+    create_provider_home: bool,
+) -> ProviderServed {
+    const KEY: &str = "the-key";
+    let folder = TempDir::new(prefix);
+    let dir = folder.path().to_owned();
+    let provider_home = dir.join("provider-home");
+    if create_provider_home {
+        std::fs::create_dir_all(&provider_home).unwrap();
+    }
+    let mut config = CoreConfig::new(dir, "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.engines.known_engine_ids = Some(Vec::new());
+    if stub_programs {
+        config.engines.claude_program = folder
+            .path()
+            .join("no-claude")
+            .to_string_lossy()
+            .into_owned();
+        config.engines.codex_program = folder
+            .path()
+            .join("no-codex")
+            .to_string_lossy()
+            .into_owned();
+    }
+    if create_provider_home {
+        config.provider_home = Some(provider_home.clone());
+    }
+    let memory = Arc::new(orbyn_core::credentials::MemoryBackend::default());
+    let core = Arc::new(Core::open(config).unwrap().with_credentials(
+        orbyn_core::credentials::Credentials::new(memory, orbyn_core::credentials::DEV_SERVICE),
+    ));
+    let inner = serve_with_core(core, folder, person_access(KEY), remote, "token");
+    ProviderServed {
+        inner,
+        provider_home,
+        person_key: KEY,
+    }
+}
+
+impl ProviderServed {
+    pub(super) async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        person: bool,
+    ) -> (u16, Value, String) {
+        self.inner
+            .call_raw(
+                method,
+                path,
+                body,
+                Some("token"),
+                person.then_some(self.person_key),
+                None,
+            )
+            .await
+    }
+
+    pub(super) fn codex_config(&self) -> PathBuf {
+        self.provider_home.join(".codex").join("config.toml")
+    }
 }

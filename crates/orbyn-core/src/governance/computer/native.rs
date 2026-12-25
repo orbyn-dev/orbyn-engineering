@@ -149,7 +149,7 @@ pub(super) async fn resolve_window_target(
     window_id: u64,
 ) -> Result<ResolvedTarget> {
     let win = driver.resolve_window(window_id).await.map_err(map_error)?;
-    let apps = driver.list_apps().await.ok().unwrap_or_default();
+    let apps = driver.list_apps().await.map_err(map_error)?;
     let app = find_app_for_window(&apps, &win);
     let app_id = app
         .map(|a| a.id.clone())

@@ -34,6 +34,7 @@ pub enum OsNativeBridgeEvent {
     Error { message: String },
     NoSpeech,
     Retry { message: String },
+    Eof,
 }
 
 /// Joins two transcript segments with a single space, trimming outer whitespace.
@@ -181,9 +182,7 @@ pub fn f32_to_pcm16_le_bytes(samples: &[f32]) -> Vec<u8> {
 
 /// OS-native speech recognition backend (zero external model footprint).
 ///
-/// - macOS: `SFSpeechRecognizer` streaming bridge via bundled `orbyn-macos-speech`
-///   helper or staged Swift `Speech.framework` script reading 16 kHz mono PCM16 on
-///   stdin and writing JSON lines on stdout.
+/// - macOS: in-process `SFSpeechRecognizer` streaming via Objective-C FFI (`macos_speech_bridge.m`).
 /// - Windows / Linux / other platforms: reports unavailable with an actionable error.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct OsNativeBackend;
@@ -240,6 +239,26 @@ impl OsNativeBackend {
     /// or a specific actionable error message otherwise.
     pub fn availability_error(&self) -> Option<String> {
         self.availability_error_for_locale("en-US")
+    }
+
+    /// Returns the honest active native ASR backend identifier for `locale`
+    /// (`"macos_speech_analyzer"` vs `"macos_sf_speech_recognizer"` on macOS).
+    pub fn active_backend_name(&self, locale: &str) -> &'static str {
+        #[cfg(target_os = "macos")]
+        {
+            let target = self.resolve_locale(locale).unwrap_or(locale);
+            macos_bridge::active_backend_name(target)
+        }
+        #[cfg(windows)]
+        {
+            let _ = locale;
+            "windows_speech_recognizer"
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            let _ = locale;
+            "unsupported"
+        }
     }
 
     /// Returns `None` when OS speech recognition is ready for `locale` on this platform,
@@ -317,6 +336,12 @@ impl VoiceEngine for OsNativeBackend {
                 ))
             })?;
             let stream = macos_bridge::OsNativeStream::spawn(session_id, canonical)?;
+            tracing::debug!(
+                session_id,
+                locale = canonical,
+                backend = stream.active_backend_name(),
+                "started macOS native ASR stream"
+            );
             Ok(Box::new(stream))
         }
 

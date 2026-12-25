@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use orbyn_contracts::{
     HostResources, ProcessResourceHistory, ProcessResourceSample, ProcessResourceSeries,
     RecentRequests, ResourceSample, ServiceEvent, ServiceProcess, TraceDiagnostics,
-    TraceSpanSummary,
 };
 #[cfg(unix)]
 use sysinfo::Signal;
@@ -296,28 +295,8 @@ pub fn host_resources() -> HostResources {
 impl crate::app::Core {
     /// Summarises the local operation timings already on disk; `since` bounds the window.
     pub fn trace_diagnostics(&self, since: Option<Duration>) -> Result<TraceDiagnostics> {
-        let report = super::local_trace::summarize(&self.config.data_dir, since)
-            .map_err(|error| CoreError::Internal(error.to_string()))?;
-        Ok(TraceDiagnostics {
-            span_count: report.span_count,
-            skipped_lines: report.skipped_lines,
-            first_end_ms: report.first_end_ms,
-            last_end_ms: report.last_end_ms,
-            spans: report
-                .spans
-                .into_iter()
-                .map(|span| TraceSpanSummary {
-                    name: span.name,
-                    count: span.count,
-                    per_minute: span.per_minute,
-                    p50_ms: span.p50_ms,
-                    p90_ms: span.p90_ms,
-                    max_ms: span.max_ms,
-                    interrupted: span.interrupted,
-                    failed: span.failed,
-                })
-                .collect(),
-        })
+        super::local_trace::summarize(&self.config.data_dir, since)
+            .map_err(|error| CoreError::Internal(error.to_string()))
     }
 
     /// The newest local operation timings already on disk, newest first.

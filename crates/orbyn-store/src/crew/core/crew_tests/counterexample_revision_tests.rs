@@ -51,39 +51,6 @@ fn accepting_both_rechecks_the_current_scenario_version_and_digest_inside_the_co
 }
 
 #[test]
-fn the_answer_transaction_runs_the_checkout_recheck_before_writing() {
-    let (dir, store) = open();
-    let project = add_project(&store, &dir, "Trusted", true);
-    let record = comparison(&project, "cmp-recheck");
-    store.counterexample_insert_comparison(&record).unwrap();
-    seed_scenario(&store, &project, &record, "active");
-    let recheck = || {
-        Err::<(), CoreError>(CoreError::Stale(
-            "The checkout revision changed after this comparison.".into(),
-        ))
-    };
-    let refused = store.counterexample_answer_comparison_checked(
-        &project,
-        "cmp-recheck",
-        &record.digest,
-        "comparison.accept-both",
-        |row| {
-            row.state = ComparisonState::AcceptedBoth;
-            row.answer = Some(answer(ComparisonChoice::AcceptBoth));
-            Ok(())
-        },
-        None,
-        Some(&recheck),
-    );
-    assert!(matches!(refused, Err(CoreError::Stale(_))), "{refused:?}");
-    let after = store
-        .counterexample_comparison(&project, "cmp-recheck")
-        .unwrap();
-    assert_eq!(after.state, ComparisonState::AwaitingDecision);
-    assert!(after.answer.is_none());
-}
-
-#[test]
 fn every_choice_that_needs_current_evidence_runs_the_recheck_and_writes_nothing_on_refusal() {
     for (id, choice, state, action) in [
         (

@@ -13,7 +13,9 @@ use serde_json::json;
 use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
 
-use super::{NewProject, NewThread, TempDir, stub_core, test_bot, test_profile, wait_until};
+use super::{
+    TempDir, setup_workspace_project_thread, stub_core, test_bot, test_profile, wait_until,
+};
 use crate::agents::driver::{
     EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, ModelCatalog,
     RunHandle, RunSpec,
@@ -126,43 +128,7 @@ async fn world(dir: TempDir, gate: Option<Arc<Notify>>) -> World {
         gate,
     });
     core.engines.register(driver.clone());
-    let root = crate::testing::library(&dir.path().join("library"));
-    core.workspace
-        .setup(orbyn_contracts::WorkspaceSetup {
-            url: None,
-            adopt_path: Some(root.to_string_lossy().into_owned()),
-        })
-        .await
-        .unwrap();
-    let project_dir = dir.path().join("project");
-    std::fs::create_dir_all(&project_dir).unwrap();
-    let project_path = project_dir.to_string_lossy().into_owned();
-    let project = core
-        .store
-        .add_project(NewProject {
-            path: &project_path,
-            name: "project",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    core.store.trust_project(&project.id, "test").unwrap();
-    let thread = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "chief".into(),
-            engine: "finisher".into(),
-            model: None,
-            cwd: project_path,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let (project, thread) = setup_workspace_project_thread(&core, &dir, "chief", "finisher").await;
     core.crew_save_project_profile(
         &project.id,
         test_profile(&project.id, test_bot(BotEffort::Default)),

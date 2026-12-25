@@ -287,15 +287,19 @@ pub(crate) fn safe_paste(
 
     // A restore failure after Ctrl+V was delivered must not turn the paste into an error: the text
     // may already be consumed and a retry would paste twice. Report `restored: false` instead.
-    let restored = clipboard.restore().unwrap_or(false);
     Ok(finish_paste(
         consumed,
-        restored,
+        clipboard.restore(),
         options.paste_read_timeout_ms,
     ))
 }
 
-fn finish_paste(consumed: bool, restored: bool, paste_read_timeout_ms: u64) -> PasteResult {
+fn finish_paste(
+    consumed: bool,
+    restore: Result<bool, ComputerError>,
+    paste_read_timeout_ms: u64,
+) -> PasteResult {
+    let restored = restore.unwrap_or(false);
     if consumed {
         PasteResult::Consumed { restored }
     } else {
@@ -530,27 +534,31 @@ mod tests {
 
     #[test]
     fn restore_failure_keeps_a_consumed_paste_successful_and_unrestored() {
-        let failed: Result<bool, ComputerError> =
-            Err(ComputerError::ClipboardError("clipboard busy".into()));
-        let restored = failed.unwrap_or(false);
-        assert!(!restored);
         assert_eq!(
-            finish_paste(true, restored, 250),
+            finish_paste(
+                true,
+                Err(ComputerError::ClipboardError("clipboard busy".into())),
+                250,
+            ),
             PasteResult::Consumed { restored: false }
         );
         assert_eq!(
-            finish_paste(false, restored, 250),
+            finish_paste(
+                false,
+                Err(ComputerError::ClipboardError("clipboard busy".into())),
+                250,
+            ),
             PasteResult::PasteNotConsumed {
                 restored: false,
                 reason: "focused UIA element value did not change within 250ms after Ctrl+V".into(),
             }
         );
         assert_eq!(
-            finish_paste(true, true, 250),
+            finish_paste(true, Ok(true), 250),
             PasteResult::Consumed { restored: true }
         );
         assert_eq!(
-            finish_paste(true, false, 250),
+            finish_paste(true, Ok(false), 250),
             PasteResult::Consumed { restored: false }
         );
     }

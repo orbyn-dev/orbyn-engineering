@@ -53,8 +53,8 @@ use orbyn_voice::session::VoiceSession;
 use orbyn_voice::tts::{OsNativeTts, TtsEngine};
 use orbyn_voice::vad::{SileroVad, VadDetector};
 use orbyn_voice::{
-    ActiveWindowContext, FinalTranscript, VoiceConfig as PipelineVoiceConfig, VoiceEvent,
-    VoiceTranscriptRouter, resolve_voice_engine,
+    ActiveWindowContext, FallbackTtsEngine, FinalTranscript, VoiceConfig as PipelineVoiceConfig,
+    VoiceEvent, VoiceTranscriptRouter, resolve_voice_engine,
 };
 use tokio::sync::broadcast;
 
@@ -101,9 +101,23 @@ pub struct VoiceService {
 }
 
 impl VoiceService {
-    /// Creates a new [`VoiceService`] rooted at `data_dir/models/voice`.
+    /// Creates a new [`VoiceService`] rooted at `data_dir/models/voice`, automatically upgrading
+    /// local TTS when an optional `kokoro-tts-int8` pack is installed and falling back to [`OsNativeTts`].
     pub fn new(data_dir: &Path) -> Self {
-        Self::new_with_tts(data_dir, Arc::new(OsNativeTts::new(true)))
+        let app_resources_dir = std::env::var_os(APP_RESOURCES_DIR_ENV)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let mut resolver = ModelDirResolver::new(Some(data_dir.join("models").join("voice")));
+        if let Some(dir) = app_resources_dir.as_deref() {
+            resolver = resolver.with_app_resources_dir(dir);
+        }
+        let fallback: Arc<dyn TtsEngine> = Arc::new(OsNativeTts::new(true));
+        let tts: Arc<dyn TtsEngine> = Arc::new(FallbackTtsEngine::discover_local(
+            &resolver,
+            app_resources_dir.as_deref(),
+            fallback,
+        ));
+        Self::new_with_tts(data_dir, tts)
     }
 
     /// Creates a [`VoiceService`] with an explicit [`TtsEngine`] implementation (for tests).

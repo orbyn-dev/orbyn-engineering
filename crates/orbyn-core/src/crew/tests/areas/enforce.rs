@@ -525,7 +525,7 @@ async fn a_person_keeps_the_ceiling_and_the_trail_names_the_audit_row() {
     let before = r.row("src/a", NOW);
     assert_eq!(before.now, wire::AutopilotMode::On);
     let seen = seen(5, 1, Some(NOW));
-    let mut body = choose(&r.project, "src/a", "keep_ceiling", seen.clone());
+    let mut body = choose(&r.project, "src/a", "keep_ceiling", seen);
     body.reason = Some("The revert was one bad deploy.".into());
     let row =
         r.w.core
@@ -702,10 +702,7 @@ async fn a_new_trip_ends_keep_ceiling_and_follow_returns_the_area_to_the_record(
         .record;
     let current = seen(record.merges, record.reverts, Some(NOW));
     r.w.core
-        .autopilot_area_override(
-            &choose(&r.project, "src/a", "off", current.clone()),
-            NOW + DAY,
-        )
+        .autopilot_area_override(&choose(&r.project, "src/a", "off", current), NOW + DAY)
         .await
         .unwrap();
     let again = r.merge(&["src/a"], NOW + 2 * DAY).await;

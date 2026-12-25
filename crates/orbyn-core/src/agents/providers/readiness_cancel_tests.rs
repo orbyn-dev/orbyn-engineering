@@ -123,3 +123,64 @@ async fn cancelled_readiness_probe_releases_in_flight_slot_and_fallback_skips_re
     );
     assert_eq!(published.engine, "gated-readiness");
 }
+
+#[tokio::test]
+async fn engine_readiness_propagates_engine_models_store_errors() {
+    struct DropSettingsOnModels {
+        db_path: std::path::PathBuf,
+    }
+
+    #[async_trait::async_trait]
+    impl EngineDriver for DropSettingsOnModels {
+        fn descriptor(&self) -> EngineDescriptor {
+            EngineDescriptor {
+                id: "drop-settings-readiness".into(),
+                name: "Drop Settings Readiness".into(),
+                tier: EngineTier::Acp,
+                capabilities: EngineCapabilities::default(),
+            }
+        }
+
+        async fn probe(&self) -> EngineProbe {
+            EngineProbe {
+                path: Some("/bin/drop-settings".into()),
+                version: Some("1.0.0".into()),
+                ..Default::default()
+            }
+        }
+
+        async fn models(&self) -> Result<Option<ModelCatalog>> {
+            let conn = rusqlite::Connection::open(&self.db_path).unwrap();
+            conn.execute_batch("DROP TABLE settings").unwrap();
+            Ok(Some(ModelCatalog::engine(vec![
+                models(&["m1"]).models.remove(0),
+            ])))
+        }
+
+        async fn start_run(
+            &self,
+            _: RunSpec,
+            _: tokio::sync::mpsc::Sender<EngineEvent>,
+        ) -> Result<RunHandle> {
+            Err(CoreError::Unsupported("no run".into()))
+        }
+    }
+
+    let dir = crate::testing::TempDir::new();
+    let mut cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+    cfg.engines.lookup_latest = false;
+    cfg.engines.known_engine_ids = Some(Vec::new());
+    let db_path = dir.path().join("orbyn.sqlite3");
+    let core = Core::open(cfg).unwrap();
+    core.engines
+        .register(Arc::new(DropSettingsOnModels { db_path }));
+
+    let err = core
+        .engine_readiness("drop-settings-readiness", true)
+        .await
+        .expect_err("engine_models store error must propagate from engine_readiness");
+    assert!(
+        err.to_string().contains("no such table: settings"),
+        "expected missing settings table store error, got {err:?}"
+    );
+}

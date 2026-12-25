@@ -5,35 +5,17 @@
 use std::collections::BTreeMap;
 
 use orbyn_contracts::{
-    BotEffort, BotFaceShape, CreateThread, CrewBotConfig, CrewBotRole, CrewThreadMode,
-    CrewWorkMode, ProjectCrewProfile, ProjectCrewProfileState, SELECTION_RECORD_VERSION,
-    SelectionRecord,
+    BotEffort, BotFaceShape, CreateThread, CrewBotConfig, CrewBotRole, ProjectCrewProfileState,
+    SELECTION_RECORD_VERSION, SelectionRecord,
 };
 
+use super::direct;
 use super::replay::{arc, lighthouse};
 use super::support::harness::{Turn, World};
 use crate::error::CoreError;
 
 fn save_roster(w: &World, project: &str, roster: Vec<CrewBotConfig>) {
-    let profile = ProjectCrewProfile {
-        project_id: project.to_owned(),
-        state: ProjectCrewProfileState::Ready,
-        stale_reasons: Vec::new(),
-        default_thread_mode: Some(CrewThreadMode::Team),
-        chief_comms_mode: None,
-        work_mode: CrewWorkMode::Isolated,
-        max_parallel_bots: 4,
-        turn_budget: 20,
-        chief_wake_ceiling: None,
-        execution_policy: None,
-        cleanup_worktrees: true,
-        max_depth: 1,
-        checks: Vec::new(),
-        detected_stack: Vec::new(),
-        roster,
-        updated_at: None,
-        bot_sunglasses: Default::default(),
-    };
+    let profile = direct::profile(project, ProjectCrewProfileState::Ready, roster);
     w.core
         .store
         .save_project_crew_profile(&profile, "test")

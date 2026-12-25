@@ -67,21 +67,7 @@ async fn resume(w: &World, token: &str, task: &str) -> (Value, bool) {
     w.call(token, "crew_resume", json!({ "task": task })).await
 }
 
-/// Puts a task's stored times where a test needs them, as a long wait or a restart would leave them.
-fn set_times(w: &World, task: &str, created: i64, updated: i64) {
-    w.core
-        .store
-        .writer_for_test()
-        .execute(
-            "UPDATE crew_tasks SET created_at = ?2, updated_at = ?3 WHERE id = ?1",
-            rusqlite::params![
-                task,
-                crate::util::format_unix(created),
-                crate::util::format_unix(updated)
-            ],
-        )
-        .unwrap();
-}
+use super::resume::set_times;
 
 /// The lead's binding, for the seam the tool leaves open: `crew_resume_with` takes the binding, so a test can drive the one
 /// effect after the state move (the worker's prompt).

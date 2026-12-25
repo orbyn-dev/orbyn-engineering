@@ -8,8 +8,8 @@ use orbyn_contracts::{
 use serde_json::json;
 
 use super::{
-    NewProject, NewThread, TempDir, stub_core, test_bot, test_profile, wait_for_drained_failures,
-    wait_until,
+    NewProject, NewThread, TempDir, add_project_and_thread, setup_workspace_project_thread,
+    stub_core, test_bot, test_profile, wait_for_drained_failures, wait_until,
 };
 use crate::governance::approvals::RunScope;
 use crate::store::Admission;
@@ -21,43 +21,7 @@ async fn crew_delegate_registers_before_dispatch_cleans_up_on_error_and_warns_no
     let core = stub_core(&dir, Vec::new());
     // The delegated prompt must drain into a real (failing) run, and a run needs the
     // library workspace root every other run-start path requires.
-    let library = crate::testing::library(&dir.path().join("library"));
-    core.workspace
-        .setup(WorkspaceSetup {
-            url: None,
-            adopt_path: Some(library.to_string_lossy().into_owned()),
-        })
-        .await
-        .unwrap();
-    let project_dir = dir.path().join("project");
-    std::fs::create_dir_all(&project_dir).unwrap();
-    let project_path = project_dir.to_string_lossy().into_owned();
-    let project = core
-        .store
-        .add_project(NewProject {
-            path: &project_path,
-            name: "project",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    core.store.trust_project(&project.id, "test").unwrap();
-    let parent = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "chief".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: project_path,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let (project, parent) = setup_workspace_project_thread(&core, &dir, "chief", "alpha").await;
     let bot = test_bot(BotEffort::Default);
     core.crew_save_project_profile(&project.id, test_profile(&project.id, bot.clone()))
         .await
@@ -177,35 +141,8 @@ async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults
         .options
         .push(crate::agents::driver::effort_option(["high"], Some("high")));
     let core = stub_core(&dir, vec![chief_model]);
-    let project_dir = dir.path().join("project");
-    std::fs::create_dir_all(&project_dir).unwrap();
-    let project_path = project_dir.to_string_lossy().into_owned();
-    let project = core
-        .store
-        .add_project(NewProject {
-            path: &project_path,
-            name: "project",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    core.store.trust_project(&project.id, "test").unwrap();
-    let thread = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "lead".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: project_path,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let (project, thread) =
+        add_project_and_thread(&core, &dir, "project", "project", false, "lead", "alpha");
 
     let chief_bot = CrewBotConfig {
         id: "chief".into(),

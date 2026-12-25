@@ -310,7 +310,17 @@ fn conflicts(rules: &[KeybindingRule]) -> Vec<KeybindingConflict> {
 }
 
 fn read(path: &Path) -> (Vec<KeybindingRule>, Vec<String>) {
-    std::fs::read_to_string(path).map_or_else(|_| (Vec::new(), Vec::new()), |text| parse(&text))
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse(&text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Vec::new(), Vec::new()),
+        Err(error) => {
+            tracing::warn!(%error, path = %path.display(), "could not read keybindings file");
+            (
+                Vec::new(),
+                vec![format!("Could not read keybindings file: {error}")],
+            )
+        }
+    }
 }
 
 impl Core {

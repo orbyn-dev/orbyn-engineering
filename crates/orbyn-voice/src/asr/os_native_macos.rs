@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use crate::asr::AsrStream;
+use crate::asr::macos_speech_analyzer::{self, MacosSpeechBackendKind};
 use crate::asr::os_native::{
     OsNativeBridgeEvent, TaskRestartPolicy, TranscriptAccumulator, is_recoverable_no_speech_error,
 };
@@ -25,6 +26,7 @@ const EVENT_FINAL: i32 = 1;
 const EVENT_ERROR: i32 = 2;
 const EVENT_NO_SPEECH: i32 = 3;
 const EVENT_RETRY: i32 = 4;
+const EVENT_EOF: i32 = 5;
 
 type SpeechCallback = unsafe extern "C" fn(kind: i32, text: *const c_char, ctx: *mut c_void);
 
@@ -82,6 +84,7 @@ unsafe extern "C" fn speech_event_trampoline(kind: i32, text: *const c_char, ctx
         EVENT_ERROR => OsNativeBridgeEvent::Error { message },
         EVENT_NO_SPEECH => OsNativeBridgeEvent::NoSpeech,
         EVENT_RETRY => OsNativeBridgeEvent::Retry { message },
+        EVENT_EOF => OsNativeBridgeEvent::Eof,
         _ => return,
     };
     let _ = context.tx.send(event);
@@ -106,6 +109,10 @@ pub(super) fn has_speech_framework() -> bool {
     Path::new(SPEECH_FRAMEWORK_PATH).exists()
 }
 
+pub(super) fn active_backend_name(locale: &str) -> &'static str {
+    macos_speech_analyzer::active_backend_name(locale)
+}
+
 pub(super) fn availability_error(locale: &str) -> Option<String> {
     if !has_speech_framework() {
         return Some(
@@ -115,6 +122,9 @@ pub(super) fn availability_error(locale: &str) -> Option<String> {
             }
             .to_string(),
         );
+    }
+    if macos_speech_analyzer::is_available(locale) {
+        return None;
     }
 
     let c_locale = match CString::new(locale) {
@@ -156,6 +166,7 @@ pub(super) fn availability_error(locale: &str) -> Option<String> {
 pub(super) struct OsNativeStream {
     session_id: String,
     locale: String,
+    backend: MacosSpeechBackendKind,
     sequence: u64,
     last_timestamp_ms: u64,
     accumulator: TranscriptAccumulator,
@@ -175,43 +186,30 @@ pub(super) struct OsNativeStream {
 unsafe impl Send for OsNativeStream {}
 
 impl OsNativeStream {
+    pub(super) fn active_backend_name(&self) -> &'static str {
+        self.backend.as_str()
+    }
+
     pub(super) fn spawn(session_id: &str, locale: &str) -> VoiceResult<Self> {
-        let c_locale = CString::new(locale)
-            .map_err(|_| VoiceError::Asr(format!("invalid locale '{locale}'")))?;
         let (tx, rx) = mpsc::channel();
         let cb_ctx_raw = Box::into_raw(Box::new(CallbackContext { tx }));
-        let mut err_buf = [0 as c_char; ERR_BUF_LEN];
-
-        // SAFETY: `c_locale` is valid UTF-8 C string, `speech_event_trampoline` matches the C ABI,
-        // `cb_ctx_raw` stays valid until after `orbyn_macos_speech_destroy` returns, and `err_buf`
-        // has `ERR_BUF_LEN` bytes.
-        let raw_handle = unsafe {
-            orbyn_macos_speech_start(
-                c_locale.as_ptr(),
-                speech_event_trampoline,
-                cb_ctx_raw as *mut c_void,
-                err_buf.as_mut_ptr(),
-                err_buf.len(),
-            )
-        };
-
-        let Some(handle) = NonNull::new(raw_handle) else {
-            // SAFETY: `orbyn_macos_speech_start` failed and retained no reference to `cb_ctx_raw`.
-            unsafe {
-                drop(Box::from_raw(cb_ctx_raw));
+        let (backend, handle) = match macos_speech_analyzer::start_backend_handle(
+            locale,
+            speech_event_trampoline,
+            cb_ctx_raw as *mut c_void,
+            orbyn_macos_speech_start,
+        ) {
+            Ok(pair) => pair,
+            Err(err) => {
+                unsafe { drop(Box::from_raw(cb_ctx_raw)) };
+                return Err(err);
             }
-            let detail = c_err_string(&err_buf);
-            let message = if detail.is_empty() {
-                format!("Failed to start macOS SFSpeechRecognizer for locale '{locale}'.")
-            } else {
-                detail
-            };
-            return Err(VoiceError::Asr(message));
         };
 
         Ok(Self {
             session_id: session_id.to_owned(),
             locale: locale.to_owned(),
+            backend,
             sequence: 0,
             last_timestamp_ms: 0,
             accumulator: TranscriptAccumulator::default(),
@@ -248,7 +246,11 @@ impl OsNativeStream {
                     if let Some(t) = self.accumulator.on_segment_final(&text) {
                         latest = Some((t, true));
                     }
-                    if had_progress {
+                    if self.backend == MacosSpeechBackendKind::SpeechAnalyzer {
+                        if had_progress {
+                            self.restart_policy.on_progress();
+                        }
+                    } else if had_progress {
                         self.restart_policy.on_progress();
                         restart = Some((Duration::ZERO, false));
                     } else {
@@ -291,6 +293,7 @@ impl OsNativeStream {
                     self.destroy_handle();
                     return Err(VoiceError::Asr(message));
                 }
+                OsNativeBridgeEvent::Eof => {}
             }
         }
         if let Some((delay, wake_on_speech)) = restart {
@@ -319,6 +322,7 @@ impl OsNativeStream {
             return Ok(false);
         }
         let mut fresh = Self::spawn(&self.session_id, &self.locale)?;
+        self.backend = fresh.backend;
         self.handle = fresh.handle.take();
         self.cb_ctx = fresh.cb_ctx.take();
         std::mem::swap(&mut self.rx, &mut fresh.rx);
@@ -332,19 +336,17 @@ impl OsNativeStream {
     }
 
     fn push_pcm16(&self, pcm16: &[i16]) -> bool {
-        // SAFETY: `handle` is live and `pcm16` points to `pcm16.len()` valid `i16` samples.
-        self.handle.is_some_and(|h| unsafe {
-            orbyn_macos_speech_push_pcm16(h.as_ptr(), pcm16.as_ptr(), pcm16.len())
+        self.handle.is_some_and(|h| match self.backend {
+            MacosSpeechBackendKind::SpeechAnalyzer => macos_speech_analyzer::push_pcm16(h, pcm16),
+            MacosSpeechBackendKind::SfSpeechRecognizer => unsafe {
+                orbyn_macos_speech_push_pcm16(h.as_ptr(), pcm16.as_ptr(), pcm16.len())
+            },
         })
     }
 
     fn destroy_handle(&mut self) {
-        if let Some(handle) = self.handle.take() {
-            // SAFETY: `handle` was returned by `orbyn_macos_speech_start` and is destroyed once.
-            // `orbyn_macos_speech_destroy` detaches the callback under lock before returning.
-            unsafe {
-                orbyn_macos_speech_destroy(handle.as_ptr());
-            }
+        if let Some(h) = self.handle.take() {
+            macos_speech_analyzer::dispatch(self.backend, h, 2, orbyn_macos_speech_destroy);
         }
         if let Some(ctx) = self.cb_ctx.take() {
             // SAFETY: The ObjC session is detached and destroyed above, so no callback can run.
@@ -372,6 +374,28 @@ impl AsrStream for OsNativeStream {
         }
         self.last_timestamp_ms = timestamp_ms;
         let mut latest = self.drain_events()?;
+        if self.backend == MacosSpeechBackendKind::SpeechAnalyzer {
+            if !self
+                .handle
+                .is_some_and(|h| macos_speech_analyzer::push_pcm(h, samples))
+            {
+                return Err(VoiceError::Asr(
+                    "macOS SpeechAnalyzer rejected audio buffer".into(),
+                ));
+            }
+            latest = self.drain_events()?.or(latest);
+            if let Some((text, is_stable)) = latest {
+                self.sequence += 1;
+                return Ok(Some(PartialTranscript {
+                    session_id: self.session_id.clone(),
+                    sequence: self.sequence,
+                    text,
+                    is_stable,
+                    elapsed_ms: timestamp_ms,
+                }));
+            }
+            return Ok(None);
+        }
         let rms = (samples.iter().map(|&s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
         let speech_energy = rms >= SPEECH_WAKE_RMS;
         let pcm16 = f32_to_pcm16_samples(samples);
@@ -425,11 +449,8 @@ impl AsrStream for OsNativeStream {
         self.cooldown_pcm.clear();
         let _ = self.drain_events()?;
         let mut trailing_final = None;
-        if let Some(handle) = self.handle {
-            // SAFETY: `handle` is live until `destroy_handle` below.
-            unsafe {
-                orbyn_macos_speech_end_audio(handle.as_ptr());
-            }
+        if let Some(h) = self.handle {
+            macos_speech_analyzer::dispatch(self.backend, h, 0, orbyn_macos_speech_end_audio);
             let deadline = Instant::now() + FINISH_TIMEOUT;
             while trailing_final.is_none() {
                 let remaining = deadline.saturating_duration_since(Instant::now());
@@ -440,8 +461,13 @@ impl AsrStream for OsNativeStream {
                     Ok(OsNativeBridgeEvent::Partial { text }) => {
                         let _ = self.accumulator.on_partial(&text);
                     }
+                    Ok(OsNativeBridgeEvent::Final { text })
+                        if self.backend == MacosSpeechBackendKind::SpeechAnalyzer =>
+                    {
+                        let _ = self.accumulator.on_segment_final(&text);
+                    }
                     Ok(OsNativeBridgeEvent::Final { text }) => trailing_final = Some(text),
-                    Ok(OsNativeBridgeEvent::NoSpeech) => break,
+                    Ok(OsNativeBridgeEvent::NoSpeech | OsNativeBridgeEvent::Eof) => break,
                     Ok(OsNativeBridgeEvent::Retry { message }) => {
                         if !self.accumulator.combined().is_empty() {
                             break;
@@ -483,11 +509,8 @@ impl AsrStream for OsNativeStream {
     fn cancel(&mut self) {
         self.cancelled = true;
         self.cooldown_pcm.clear();
-        if let Some(handle) = self.handle {
-            // SAFETY: `handle` is live until `destroy_handle` immediately after.
-            unsafe {
-                orbyn_macos_speech_cancel(handle.as_ptr());
-            }
+        if let Some(h) = self.handle {
+            macos_speech_analyzer::dispatch(self.backend, h, 1, orbyn_macos_speech_cancel);
         }
         self.destroy_handle();
     }
@@ -526,6 +549,7 @@ mod tests {
             speech_event_trampoline(EVENT_NO_SPEECH, std::ptr::null(), ctx as *mut c_void);
             speech_event_trampoline(EVENT_RETRY, retry_txt.as_ptr(), ctx as *mut c_void);
             speech_event_trampoline(EVENT_ERROR, err_txt.as_ptr(), ctx as *mut c_void);
+            speech_event_trampoline(EVENT_EOF, std::ptr::null(), ctx as *mut c_void);
             speech_event_trampoline(EVENT_PARTIAL, partial.as_ptr(), std::ptr::null_mut());
             drop(Box::from_raw(ctx));
         }
@@ -555,6 +579,7 @@ mod tests {
                 message: "permission denied".to_string()
             }
         );
+        assert_eq!(rx.try_recv().unwrap(), OsNativeBridgeEvent::Eof);
     }
 
     #[test]

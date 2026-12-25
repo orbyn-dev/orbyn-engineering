@@ -336,9 +336,7 @@ impl Core {
         let finding = projected
             .as_ref()
             .and_then(|projected| projected.report.as_ref().map(|report| (projected, report)))
-            .and_then(|(projected, report)| {
-                self.propose_counterexample_finding(scenario, projected, report)
-            });
+            .and_then(|(projected, report)| super::finding_from_run(scenario, projected, report));
         let events = finding.as_ref().map(finding_events).unwrap_or_default();
         let finding_for_tx = finding.as_ref().map(|finding| (finding, events));
         let settled = self.store.counterexample_settle_run(

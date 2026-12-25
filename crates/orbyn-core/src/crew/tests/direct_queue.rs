@@ -76,7 +76,7 @@ fn edit(text: &str) -> DirectBotMessageEditRequest {
     }
 }
 
-fn other_thread(w: &World, project: &str, title: &str) -> String {
+pub(super) fn other_thread(w: &World, project: &str, title: &str) -> String {
     crate::crew::fixtures::thread(
         &w.core,
         crate::crew::fixtures::ThreadSeed::new(project, title, "alpha", &w.repo.to_string_lossy()),

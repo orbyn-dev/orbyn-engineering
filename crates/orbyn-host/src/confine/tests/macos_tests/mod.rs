@@ -31,30 +31,7 @@ pub(super) fn setup() -> Setup {
     // Not canonicalised on purpose: `/var/folders/...` is a link to `/private/var`.
     let _guard = RawTempDir::new("orbyn-confine-");
     let data = _guard.0.join("data");
-    for dir in [
-        "runs/mine",
-        "runs/other",
-        "workspace/repo/p",
-        "workspace/lib",
-    ] {
-        std::fs::create_dir_all(data.join(dir)).unwrap();
-    }
-    for (file, text) in [
-        ("orbyn.sqlite3", "store"),
-        ("service.json", "{}"),
-        ("runs/mine/mcp.json", "mine"),
-        ("runs/other/mcp.json", "other"),
-        ("workspace/lib/skill.md", "skill"),
-    ] {
-        std::fs::write(data.join(file), text).unwrap();
-    }
-    let rules = Confinement::new(
-        &data,
-        &data.join("runs/mine"),
-        &[&data.join("workspace/lib")],
-        &[&data.join("workspace/repo/p")],
-    )
-    .unwrap();
+    let rules = super::seed_fixture_data(&data);
     Setup {
         _guard,
         data,

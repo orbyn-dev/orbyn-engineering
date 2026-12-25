@@ -575,7 +575,6 @@ impl<B: GuestDesktopBackend> GuestDesktopCoordinator<B> {
         &self,
         project_id: &str,
         workspace_id: &str,
-        reason: &str,
     ) -> Result<GuestTeardownReceipt, GuestControlError> {
         let (guest_id, generation) = self
             .lock_state()
@@ -585,7 +584,7 @@ impl<B: GuestDesktopBackend> GuestDesktopCoordinator<B> {
         let backend_res = self.backend.teardown(&guest_id);
         let lease_released = self
             .lease_manager
-            .release(workspace_id, project_id, reason)
+            .release(workspace_id, project_id, "teardown")
             .is_ok();
         let overlay_removed = backend_res?;
         Ok(GuestTeardownReceipt {

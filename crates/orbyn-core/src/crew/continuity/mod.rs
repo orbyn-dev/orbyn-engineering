@@ -452,7 +452,7 @@ impl Core {
 
         if let ResumeDecision::UseAuthorizedFallback { ref target, .. } = decision {
             let route = self.recovery_route_for(&target.provider);
-            let checkpoint_id = self.latest_paused_checkpoint(&ctx.project_id, &bot_id);
+            let checkpoint_id = self.latest_paused_checkpoint(&ctx.project_id, &bot_id)?;
             let recovery = json!({
                 "recoveryRoute": {
                     "owner": route.owner.as_str(),
@@ -492,10 +492,10 @@ impl Core {
     /// Newest PausedForOwner checkpoint for a bot, preserved across an authorized fallback.
     /// `list_crew_worker_checkpoints` is newest-first (`ORDER BY updated_at DESC, id DESC`); pick
     /// the maximum explicitly as well so a future ordering change cannot mislabel the audit.
-    fn latest_paused_checkpoint(&self, project_id: &str, bot_id: &str) -> Option<String> {
-        self.store
-            .list_crew_worker_checkpoints(project_id)
-            .ok()?
+    fn latest_paused_checkpoint(&self, project_id: &str, bot_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .store
+            .list_crew_worker_checkpoints(project_id)?
             .into_iter()
             .filter(|checkpoint| {
                 checkpoint.bot_id.eq_ignore_ascii_case(bot_id)
@@ -505,6 +505,6 @@ impl Core {
                 (left.updated_at.as_str(), left.id.as_str())
                     .cmp(&(right.updated_at.as_str(), right.id.as_str()))
             })
-            .map(|checkpoint| checkpoint.id)
+            .map(|checkpoint| checkpoint.id))
     }
 }

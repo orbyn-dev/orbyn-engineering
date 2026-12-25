@@ -3,66 +3,31 @@
 //! the durable status+reason. Visible reason text and statuses never change.
 
 use orbyn_contracts::{
-    BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, CrewWorkMode,
-    DirectBotAction, DirectBotMessage, DirectBotMessageStatus, ProjectCrewProfile,
-    ProjectCrewProfileState,
+    CrewBotRole, DirectBotAction, DirectBotMessageStatus, ProjectCrewProfileState,
 };
 
+use super::direct;
+use super::direct_failure_code::history_row;
 use super::replay::{arc, lighthouse};
 use crate::crew::tests::support::harness::{Turn, World};
 use crate::store::NewDirectBotMessage;
 
-fn builder() -> CrewBotConfig {
-    CrewBotConfig {
-        skill_profile: None,
-        face_style: Default::default(),
-        id: "builder".into(),
-        name: "Builder".into(),
-        role: CrewBotRole::Builder,
-        face_shape: BotFaceShape::Squircle,
-        face_color: "#4F8EF7".into(),
-        provider: "alpha".into(),
-        model: "default".into(),
-        effort: BotEffort::Default,
-        worktree_isolated: false,
-        enabled: true,
-    }
-}
-
 fn save_profile(w: &World, project: &str) {
-    let profile = ProjectCrewProfile {
-        project_id: project.to_owned(),
-        state: ProjectCrewProfileState::Ready,
-        stale_reasons: Vec::new(),
-        default_thread_mode: Some(CrewThreadMode::Team),
-        chief_comms_mode: None,
-        work_mode: CrewWorkMode::Isolated,
-        max_parallel_bots: 1,
-        turn_budget: 20,
-        chief_wake_ceiling: None,
-        execution_policy: None,
-        cleanup_worktrees: true,
-        max_depth: 1,
-        checks: Vec::new(),
-        detected_stack: Vec::new(),
-        roster: vec![builder()],
-        updated_at: None,
-        bot_sunglasses: Default::default(),
-    };
+    let mut profile = direct::profile(
+        project,
+        ProjectCrewProfileState::Ready,
+        vec![direct::bot(
+            "builder",
+            "Builder",
+            CrewBotRole::Builder,
+            true,
+        )],
+    );
+    profile.max_parallel_bots = 1;
     w.core
         .store
         .save_project_crew_profile(&profile, "test")
         .unwrap();
-}
-
-fn history_row(w: &World, id: &str) -> DirectBotMessage {
-    w.core
-        .crew_direct_bot_messages(&w.lead, "builder")
-        .unwrap()
-        .messages
-        .into_iter()
-        .find(|row| row.id == id)
-        .expect("message in history")
 }
 
 #[tokio::test]

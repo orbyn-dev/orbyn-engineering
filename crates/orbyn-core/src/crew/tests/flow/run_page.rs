@@ -32,21 +32,19 @@ fn add_evidence(
     commit: &str,
     proves: &str,
 ) -> String {
-    let mut value = base.clone();
-    value["id"] = json!("");
-    value["check"] = json!(check);
-    value["command"] = json!(command);
-    value["commit"] = json!(commit);
-    value["proves"] = json!(proves);
-    value["does_not_prove"] = json!("Anything else.");
-    value["outcome"] = json!("pass");
-    value["exit_code"] = json!(0);
-    value["duration_ms"] = json!(1);
-    value["id"] = json!(object_id(&value).unwrap());
-    store
-        .add_crew_object(task, &CrewObject::parse(&value).unwrap())
-        .unwrap();
-    value["id"].as_str().unwrap().to_owned()
+    super::run_page_kinds::add_evidence_with(
+        store,
+        task,
+        base,
+        super::run_page_kinds::EvidenceSeed {
+            check,
+            command,
+            commit,
+            proves,
+            outcome: "pass",
+            exit_code: json!(0),
+        },
+    )
 }
 
 /// A later checks gate citing exactly `evidence`, built from a real one.

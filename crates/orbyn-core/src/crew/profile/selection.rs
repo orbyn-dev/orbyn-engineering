@@ -323,18 +323,6 @@ fn finish_selection(
     }
 }
 
-/// The selection a new Chief conversation inherits, with the same project > global > legacy
-/// precedence as a bot run. Bot overrides never touch it, and `resolve_crew_bot_selection` calls
-/// this for every project-scoped resolution (including the new-thread path).
-pub fn new_chat_selection(
-    chief: &CrewBotConfig,
-    project: Option<&SelectionRecord>,
-    global: Option<&SelectionRecord>,
-    catalog: Option<&EngineModels>,
-) -> ResolvedBotSelection {
-    resolve_bot_selection_scoped(chief, project, global, catalog)
-}
-
 /// The settings subject a Crew selection belongs to: `global` for the default roster, or the
 /// project's own profile.
 pub fn crew_selection_subject(project_id: Option<&str>) -> String {
@@ -395,7 +383,7 @@ impl Core {
             // The global view keeps the legacy-rollback agreement rule for its own default-roster bot.
             resolve_bot_selection(bot, global_record.as_ref(), catalog.as_ref())
         } else {
-            new_chat_selection(
+            resolve_bot_selection_scoped(
                 bot,
                 project_record.as_ref(),
                 global_record.as_ref(),

@@ -124,7 +124,11 @@ fn the_pause_truth_table_covers_every_profile_and_power_state() {
             .into_iter()
             .zip(expected)
         {
-            assert_eq!(paused(profile, power), want, "{profile:?} {power:?}");
+            assert_eq!(
+                pause_rule(profile, power).is_some(),
+                want,
+                "{profile:?} {power:?}"
+            );
         }
     }
 }
@@ -207,7 +211,6 @@ fn balanced_and_performance_never_pause_on_battery_or_low_power() {
             },
         ] {
             assert_eq!(pause_rule(profile, power), None, "{profile:?} {power:?}");
-            assert!(!paused(profile, power), "{profile:?} {power:?}");
         }
     }
 }

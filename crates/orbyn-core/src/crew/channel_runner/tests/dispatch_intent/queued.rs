@@ -2,18 +2,19 @@
 
 use super::*;
 
-#[allow(clippy::type_complexity)]
-async fn running_and_queued() -> (
-    TempDir,
-    Arc<Core>,
-    Arc<AtomicUsize>,
-    Arc<Notify>,
-    String,
-    String,
-    McpBinding,
-    String,
-    String,
-) {
+struct QueuedFixture {
+    _dir: TempDir,
+    core: Arc<Core>,
+    starts: Arc<AtomicUsize>,
+    release: Arc<Notify>,
+    project_id: String,
+    thread_id: String,
+    binding: McpBinding,
+    task_a: String,
+    task_b: String,
+}
+
+async fn running_and_queued() -> QueuedFixture {
     let dir = TempDir::new();
     let (core, starts, release) = blocking_core(&dir).await;
     let (project_id, thread_id, binding) =
@@ -41,15 +42,32 @@ async fn running_and_queued() -> (
     assert_eq!(snap.queue_depth, 1, "second task must be queued");
     assert!(snap.queued_task_ids.iter().any(|id| id == &task_b));
     assert_eq!(starts.load(Ordering::SeqCst), 1);
-    (
-        dir, core, starts, release, project_id, thread_id, binding, task_a, task_b,
-    )
+    QueuedFixture {
+        _dir: dir,
+        core,
+        starts,
+        release,
+        project_id,
+        thread_id,
+        binding,
+        task_a,
+        task_b,
+    }
 }
 
 #[tokio::test]
 async fn retransmission_returns_queued_prior_without_enqueueing_again() {
-    let (_dir, core, starts, release, project_id, thread_id, binding, task_a, task_b) =
-        running_and_queued().await;
+    let QueuedFixture {
+        _dir,
+        core,
+        starts,
+        release,
+        project_id,
+        thread_id,
+        binding,
+        task_a,
+        task_b,
+    } = running_and_queued().await;
     let retry = core
         .crew_delegate_tool(
             &binding,
@@ -80,8 +98,17 @@ async fn retransmission_returns_queued_prior_without_enqueueing_again() {
 
 #[tokio::test]
 async fn same_bot_queued_warns_and_new_key_proceeds() {
-    let (_dir, core, starts, release, project_id, thread_id, binding, task_a, task_b) =
-        running_and_queued().await;
+    let QueuedFixture {
+        _dir,
+        core,
+        starts,
+        release,
+        project_id,
+        thread_id,
+        binding,
+        task_a,
+        task_b,
+    } = running_and_queued().await;
     let third = core
         .crew_delegate_tool(
             &binding,

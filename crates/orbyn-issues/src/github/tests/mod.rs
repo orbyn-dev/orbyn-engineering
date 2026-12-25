@@ -434,6 +434,27 @@ fn a_contents_endpoint_escapes_one_segments_url_syntax_and_keeps_its_separators(
     );
 }
 
+#[tokio::test]
+async fn list_rejects_non_array_top_level_json_response() {
+    let fixture = std::sync::Arc::new(|_, _: &std::path::Path, _: &[&str]| {
+        Ok(r#"{"not":"an array"}"#.to_owned())
+    });
+    let dir = orbyn_util::testing::TempDir::new();
+    let reader = GitHub {
+        cwd: dir.path().to_path_buf(),
+    };
+    let err = orbyn_scm::forge::with_crew_fixture(
+        fixture,
+        reader.list_without_counts("acme/app", &IssueQuery::default()),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(err, CoreError::TrackerUnavailable(_)),
+        "expected TrackerUnavailable on non-array JSON, got {err:?}"
+    );
+}
+
 mod activity;
 mod dependency;
 mod linked_checks;

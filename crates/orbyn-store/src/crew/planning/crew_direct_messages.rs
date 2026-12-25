@@ -81,8 +81,7 @@ fn row(row: &Row<'_>) -> rusqlite::Result<DirectBotMessage> {
     let action: String = row.get("action")?;
     let status: String = row.get("status")?;
     let attachments_raw: String = row.get("attachments")?;
-    let attachments: Vec<DirectBotAttachment> =
-        serde_json::from_str(&attachments_raw).unwrap_or_default();
+    let attachments: Vec<DirectBotAttachment> = crate::db::parse_json(12, &attachments_raw)?;
     let status = parse_status(&status)?;
     let reason: Option<String> = row.get("reason")?;
     let reason_code = direct_reason_code(&status, reason.as_deref()).map(str::to_owned);

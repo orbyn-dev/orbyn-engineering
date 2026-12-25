@@ -230,7 +230,7 @@ async fn usage_comes_from_history_alone_and_never_from_credentials() {
     assert_eq!(priced["engines"][0]["models"][0]["estimated_cost"], 10.0);
 }
 
-/// One Claude history with a standard and a fast message, through the real service.
+/// Three Claude session logs scanned through the real service report exact file counts and settle.
 #[tokio::test]
 async fn the_scan_read_reports_files_done_against_the_total_and_settles() {
     let dir = TempDir::new();
@@ -303,7 +303,7 @@ async fn history_service(dir: &TempDir) -> support::Service {
     setup(dir, options, "claude").await.0
 }
 
-async fn put_prices(service: &support::Service, prices: Value) {
+pub(super) async fn put_prices(service: &support::Service, prices: Value) {
     let mut settings = service.json("/api/settings").await;
     settings["model_prices"] = prices;
     let response = service
@@ -327,7 +327,7 @@ fn claude_of(report: &Value) -> Value {
         .clone()
 }
 
-fn engine_of(report: &Value, name: &str) -> Value {
+pub(super) fn engine_of(report: &Value, name: &str) -> Value {
     report["engines"]
         .as_array()
         .unwrap()

@@ -3,6 +3,9 @@
 use orbyn_contracts::IssueReactionCount;
 use reqwest::header::HeaderMap;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use self::query::{IssueQuery, StateFilter};
 
 pub mod frame;
 pub mod host;
@@ -45,4 +48,46 @@ pub(crate) fn group_reaction_counts(rows: &[Value], key: &str) -> Vec<IssueReact
         }
     }
     counts
+}
+
+/// Domain-separated SHA-256 tag binding a page cursor to its scope and query filters.
+pub(crate) fn cursor_tag(
+    domain: &str,
+    scope: &str,
+    query: &IssueQuery,
+    extra: Option<&str>,
+) -> String {
+    let state = match query.state {
+        StateFilter::Open => "open",
+        StateFilter::Closed => "closed",
+        StateFilter::All => "all",
+    };
+    let labels = query.labels.join("\u{1f}");
+    let assignee = format!("{:?}", query.assignee);
+    let limit = query.limit.to_string();
+    // The order is part of the filter: a cursor issued for one order is not accepted for another.
+    let sort = format!("{:?}", query.sort);
+    let mut hash = Sha256::new();
+    for part in [
+        domain,
+        scope,
+        state,
+        &labels,
+        &assignee,
+        &query.text,
+        &sort,
+        &limit,
+    ] {
+        hash.update(part.as_bytes());
+        hash.update([0]);
+    }
+    if let Some(extra) = extra {
+        hash.update(extra.as_bytes());
+        hash.update([0]);
+    }
+    hash.finalize()
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }

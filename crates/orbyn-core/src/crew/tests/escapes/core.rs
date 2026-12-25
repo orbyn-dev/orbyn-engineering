@@ -8,13 +8,13 @@ use crate::crew::tests::areas::support::{DAY, rig};
 use crate::crew::tests::autopilot::watch::NOW;
 use crate::error::CoreError;
 
-fn page() -> Page {
+pub(super) fn page() -> Page {
     Page::new(Some(200), None).unwrap()
 }
 
 /// The one row a read returned, unpacked by pattern so a test never reads a place in the list: a read that returns
 /// none or several fails here with the rows attached.
-fn one<'a, T: std::fmt::Debug>(rows: &'a [T], what: &str) -> &'a T {
+pub(super) fn one<'a, T: std::fmt::Debug>(rows: &'a [T], what: &str) -> &'a T {
     match rows {
         [row] => row,
         [] => panic!("no {what}: {rows:?}"),
@@ -137,7 +137,7 @@ async fn the_log_is_display_only_a_possible_escape_changes_no_area_mode() {
 }
 
 #[tokio::test]
-async fn the_flag_off_and_unknown_ids_answer_not_found_and_a_stored_document_is_read_closed() {
+async fn unknown_ids_answer_not_found_and_a_stored_document_is_read_closed() {
     let rig = rig().await;
     let core = &rig.w.core;
     assert!(matches!(
@@ -169,7 +169,7 @@ fn seen(state: wire::EscapeState) -> wire::EscapeSeen {
     wire::EscapeSeen { state, gap: None }
 }
 
-fn decide(project: &str, state: wire::EscapeState) -> wire::EscapeDecide {
+pub(super) fn decide(project: &str, state: wire::EscapeState) -> wire::EscapeDecide {
     wire::EscapeDecide {
         project: project.to_owned(),
         seen: seen(state),

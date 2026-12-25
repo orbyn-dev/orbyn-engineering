@@ -9,18 +9,33 @@ use crate::error::VoiceResult;
 pub const PLAYBACK_SAMPLE_RATE_HZ: u32 = 24_000;
 const MAX_PLAYBACK_BUFFER_SECS: usize = 15;
 
-/// Streaming PCM16 mono audio output sink supporting instant barge-in flush.
+/// Streaming PCM16 mono audio output sink supporting instant barge-in flush and pause/resume.
 pub trait AudioOutputSink: Send + Sync {
     fn enqueue_pcm16(&self, pcm16_le: &[u8], sample_rate_hz: u32) -> VoiceResult<()>;
+    /// Convenience method for writing 24 kHz mono PCM16 frames directly into the playback sink.
+    fn write_pcm16_24k(&self, pcm16_le: &[u8]) -> VoiceResult<()> {
+        self.enqueue_pcm16(pcm16_le, PLAYBACK_SAMPLE_RATE_HZ)
+    }
     fn clear(&self);
     fn interrupt(&self) {
         self.clear();
+    }
+    fn pause(&self) -> bool {
+        false
+    }
+    fn resume(&self) -> bool {
+        false
+    }
+    fn is_paused(&self) -> bool {
+        false
     }
     fn is_playing(&self) -> bool;
     fn buffered_samples(&self) -> usize;
     fn stop(&self) {
         self.clear();
     }
+    /// Registers a non-blocking callback invoked whenever buffered playback drains or is cleared.
+    fn register_drain_waker(&self, _waker: Arc<dyn Fn() + Send + Sync>) {}
 }
 
 /// Converts little-endian signed 16-bit PCM bytes into mono `f32` samples (`-1.0..=1.0`).
@@ -76,13 +91,38 @@ struct MemorySinkState {
     enqueued_chunks: Vec<(Vec<u8>, u32)>,
     total_bytes_enqueued: usize,
     clear_count: usize,
+    paused: bool,
     stopped: bool,
+}
+
+#[derive(Default)]
+struct DrainWakerSlot(Mutex<Option<Arc<dyn Fn() + Send + Sync>>>);
+impl std::fmt::Debug for DrainWakerSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DrainWakerSlot")
+    }
+}
+impl DrainWakerSlot {
+    fn set(&self, waker: Arc<dyn Fn() + Send + Sync>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker);
+    }
+    fn fire(&self, try_only: bool) {
+        let g = if try_only {
+            self.0.try_lock().ok()
+        } else {
+            self.0.lock().ok()
+        };
+        if let Some(f) = g.and_then(|g| g.clone()) {
+            f();
+        }
+    }
 }
 
 /// Deterministic in-memory [`AudioOutputSink`] for unit and integration tests.
 #[derive(Debug, Default)]
 pub struct MemoryAudioOutputSink {
     state: Mutex<MemorySinkState>,
+    drain_waker: DrainWakerSlot,
 }
 
 impl MemoryAudioOutputSink {
@@ -107,9 +147,21 @@ impl MemoryAudioOutputSink {
         self.lock_state().stopped
     }
     pub fn drain_samples(&self, count: usize) -> Vec<f32> {
-        let mut g = self.lock_state();
-        let take = count.min(g.ring.len());
-        g.ring.drain(..take).collect()
+        let (drained, became_empty) = {
+            let mut g = self.lock_state();
+            let had = !g.ring.is_empty();
+            let take = count.min(g.ring.len());
+            let drained: Vec<f32> = g.ring.drain(..take).collect();
+            let empty = g.ring.is_empty();
+            if empty {
+                g.paused = false;
+            }
+            (drained, had && empty)
+        };
+        if became_empty {
+            self.drain_waker.fire(false);
+        }
+        drained
     }
 }
 
@@ -126,6 +178,9 @@ impl AudioOutputSink for MemoryAudioOutputSink {
         let samples = resample_mono(&pcm16_le_to_f32(pcm16_le), rate, PLAYBACK_SAMPLE_RATE_HZ);
         let max_samples = (PLAYBACK_SAMPLE_RATE_HZ as usize) * MAX_PLAYBACK_BUFFER_SECS;
         let mut g = self.lock_state();
+        if g.ring.is_empty() {
+            g.paused = false;
+        }
         g.enqueued_chunks.push((pcm16_le.to_vec(), rate));
         g.total_bytes_enqueued = g.total_bytes_enqueued.saturating_add(pcm16_le.len());
         for s in samples {
@@ -137,9 +192,31 @@ impl AudioOutputSink for MemoryAudioOutputSink {
         Ok(())
     }
     fn clear(&self) {
+        {
+            let mut g = self.lock_state();
+            g.ring.clear();
+            g.paused = false;
+            g.clear_count += 1;
+        }
+        self.drain_waker.fire(false);
+    }
+    fn pause(&self) -> bool {
         let mut g = self.lock_state();
-        g.ring.clear();
-        g.clear_count += 1;
+        (!g.ring.is_empty() && !g.paused)
+            .then(|| g.paused = true)
+            .is_some()
+    }
+    fn resume(&self) -> bool {
+        let mut g = self.lock_state();
+        if g.ring.is_empty() {
+            g.paused = false;
+            return false;
+        }
+        g.paused.then(|| g.paused = false).is_some()
+    }
+    fn is_paused(&self) -> bool {
+        let g = self.lock_state();
+        !g.ring.is_empty() && g.paused
     }
     fn is_playing(&self) -> bool {
         !self.lock_state().ring.is_empty()
@@ -148,9 +225,16 @@ impl AudioOutputSink for MemoryAudioOutputSink {
         self.lock_state().ring.len()
     }
     fn stop(&self) {
-        let mut g = self.lock_state();
-        g.ring.clear();
-        g.stopped = true;
+        {
+            let mut g = self.lock_state();
+            g.ring.clear();
+            g.paused = false;
+            g.stopped = true;
+        }
+        self.drain_waker.fire(false);
+    }
+    fn register_drain_waker(&self, waker: Arc<dyn Fn() + Send + Sync>) {
+        self.drain_waker.set(waker);
     }
 }
 
@@ -190,6 +274,8 @@ mod cpal_sink {
         stream: Mutex<Option<SendStream>>,
         ring: Arc<Mutex<VecDeque<f32>>>,
         playing: Arc<AtomicBool>,
+        paused: Arc<AtomicBool>,
+        drain_waker: Arc<DrainWakerSlot>,
         device_rate_hz: u32,
         max_ring_samples: usize,
     }
@@ -211,20 +297,27 @@ mod cpal_sink {
                 (device_rate_hz as usize) * 2,
             )));
             let playing = Arc::new(AtomicBool::new(false));
-            let (r, p) = (Arc::clone(&ring), Arc::clone(&playing));
+            let paused = Arc::new(AtomicBool::new(false));
+            let drain_waker = Arc::new(DrainWakerSlot::default());
+            let (r, p, ps, dw) = (
+                Arc::clone(&ring),
+                Arc::clone(&playing),
+                Arc::clone(&paused),
+                Arc::clone(&drain_waker),
+            );
             let err_fn = |err| tracing::warn!(error = %err, "cpal output stream error");
 
             let stream = match fmt {
                 SampleFormat::F32 => device.build_output_stream(
                     &cfg,
-                    move |d: &mut [f32], _| fill_output(&r, &p, channels, d, |s| s),
+                    move |d: &mut [f32], _| fill_output(&r, &p, &ps, &dw, channels, d, |s| s),
                     err_fn,
                     None,
                 ),
                 SampleFormat::I16 => device.build_output_stream(
                     &cfg,
                     move |d: &mut [i16], _| {
-                        fill_output(&r, &p, channels, d, |s| {
+                        fill_output(&r, &p, &ps, &dw, channels, d, |s| {
                             (s.clamp(-1.0, 1.0) * 32_767.0) as i16
                         });
                     },
@@ -234,7 +327,7 @@ mod cpal_sink {
                 SampleFormat::U16 => device.build_output_stream(
                     &cfg,
                     move |d: &mut [u16], _| {
-                        fill_output(&r, &p, channels, d, |s| {
+                        fill_output(&r, &p, &ps, &dw, channels, d, |s| {
                             (((s.clamp(-1.0, 1.0) + 1.0) * 0.5) * u16::MAX as f32) as u16
                         });
                     },
@@ -251,6 +344,8 @@ mod cpal_sink {
                 stream: Mutex::new(Some(SendStream(stream))),
                 ring,
                 playing,
+                paused,
+                drain_waker,
                 device_rate_hz,
                 max_ring_samples,
             })
@@ -260,25 +355,38 @@ mod cpal_sink {
     fn fill_output<T: Copy>(
         ring: &Arc<Mutex<VecDeque<f32>>>,
         playing: &Arc<AtomicBool>,
+        paused: &Arc<AtomicBool>,
+        drain_waker: &Arc<DrainWakerSlot>,
         channels: usize,
         out: &mut [T],
         convert: impl Fn(f32) -> T,
     ) {
         let zero = convert(0.0);
-        let Ok(mut buf) = ring.try_lock() else {
+        if paused.load(Ordering::Acquire) {
             out.fill(zero);
             return;
-        };
-        let mut produced = false;
-        for frame in out.chunks_mut(channels) {
-            if let Some(s) = buf.pop_front() {
-                produced = true;
-                frame.fill(convert(s));
-            } else {
-                frame.fill(zero);
-            }
         }
-        playing.store(produced || !buf.is_empty(), Ordering::Release);
+        let now_playing = {
+            let Ok(mut buf) = ring.try_lock() else {
+                out.fill(zero);
+                return;
+            };
+            let mut produced = false;
+            for frame in out.chunks_mut(channels) {
+                if let Some(s) = buf.pop_front() {
+                    produced = true;
+                    frame.fill(convert(s));
+                } else {
+                    frame.fill(zero);
+                }
+            }
+            produced || !buf.is_empty()
+        };
+        let was_playing = playing.swap(now_playing, Ordering::AcqRel);
+        if was_playing && !now_playing {
+            paused.store(false, Ordering::Release);
+            drain_waker.fire(true);
+        }
     }
 
     impl AudioOutputSink for CpalAudioOutputSink {
@@ -293,6 +401,9 @@ mod cpal_sink {
             };
             let samples = resample_mono(&pcm16_le_to_f32(pcm16_le), rate, self.device_rate_hz);
             if let Ok(mut buf) = self.ring.lock() {
+                if buf.is_empty() {
+                    self.paused.store(false, Ordering::Release);
+                }
                 for s in samples {
                     if buf.len() >= self.max_ring_samples {
                         buf.pop_front();
@@ -307,7 +418,29 @@ mod cpal_sink {
             if let Ok(mut buf) = self.ring.lock() {
                 buf.clear();
             }
+            self.paused.store(false, Ordering::Release);
             self.playing.store(false, Ordering::Release);
+            self.drain_waker.fire(false);
+        }
+        fn pause(&self) -> bool {
+            if !self.playing.load(Ordering::Acquire) || self.paused.swap(true, Ordering::AcqRel) {
+                return false;
+            }
+            if !self.playing.load(Ordering::Acquire) {
+                self.paused.store(false, Ordering::Release);
+                return false;
+            }
+            true
+        }
+        fn resume(&self) -> bool {
+            if !self.playing.load(Ordering::Acquire) {
+                self.paused.store(false, Ordering::Release);
+                return false;
+            }
+            self.paused.swap(false, Ordering::AcqRel)
+        }
+        fn is_paused(&self) -> bool {
+            self.playing.load(Ordering::Acquire) && self.paused.load(Ordering::Acquire)
         }
         fn is_playing(&self) -> bool {
             self.playing.load(Ordering::Acquire)
@@ -320,6 +453,9 @@ mod cpal_sink {
             if let Ok(mut g) = self.stream.lock() {
                 *g = None;
             }
+        }
+        fn register_drain_waker(&self, waker: Arc<dyn Fn() + Send + Sync>) {
+            self.drain_waker.set(waker);
         }
     }
 
@@ -376,5 +512,26 @@ mod tests {
         assert_eq!(sink.clear_count(), 1);
         sink.stop();
         assert!(sink.is_stopped());
+
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let noop = NoopAudioOutputSink;
+        assert!(!noop.pause() && !noop.resume() && !noop.is_paused());
+        let (s2, w) = (MemoryAudioOutputSink::new(), Arc::new(AtomicUsize::new(0)));
+        let wc = w.clone();
+        s2.register_drain_waker(Arc::new(move || _ = wc.fetch_add(1, Ordering::SeqCst)));
+        assert!(!s2.pause() && !s2.resume() && !s2.is_paused());
+        s2.write_pcm16_24k(&f32_to_pcm16_le(&[0.25_f32; 240]))
+            .unwrap();
+        assert!(s2.pause() && s2.is_paused() && s2.is_playing() && !s2.pause());
+        assert!(s2.resume() && !s2.is_paused());
+        assert_eq!(
+            (s2.drain_samples(120).len(), w.load(Ordering::SeqCst)),
+            (120, 0)
+        );
+        assert_eq!(
+            (s2.drain_samples(120).len(), w.load(Ordering::SeqCst)),
+            (120, 1)
+        );
+        assert!(!s2.is_playing() && !s2.is_paused());
     }
 }

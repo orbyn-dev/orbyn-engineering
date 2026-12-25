@@ -117,7 +117,7 @@ pub(crate) fn render_with_budget(
     let shared = shared_facts_section(input.goal, step);
     let gaps = evidence_gaps_section(input, step, &current, &last, &deps);
     let next = next_action_section(input.goal, step);
-    let lookup = fit(LOOKUP, LOOKUP_CAP);
+    let lookup = clip(LOOKUP, LOOKUP_CAP);
 
     let mut shared_section = Some(shared);
     let mut changes_section = Some(changes);
@@ -388,10 +388,6 @@ fn clip(value: &str, max: usize) -> String {
     out
 }
 
-fn fit(value: &str, cap: usize) -> String {
-    clip(value, cap)
-}
-
 fn one_line(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -481,7 +477,7 @@ fn ownership_section(input: &BriefInput<'_>) -> String {
         goal_id,
         step_line,
     );
-    fit(&body, OWNERSHIP_CAP)
+    clip(&body, OWNERSHIP_CAP)
 }
 
 fn allowed_scope_section(input: &BriefInput<'_>) -> String {
@@ -511,7 +507,7 @@ fn allowed_scope_section(input: &BriefInput<'_>) -> String {
     if total > paths.len() {
         body.push_str(&format!(" paths_truncated={}", total - paths.len()));
     }
-    fit(&body, SCOPE_CAP)
+    clip(&body, SCOPE_CAP)
 }
 
 /// Resolve current records at worker launch and render the brief that is appended to the

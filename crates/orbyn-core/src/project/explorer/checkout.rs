@@ -33,10 +33,12 @@ pub(super) fn revision(path: &Path) -> Result<String> {
 }
 
 /// A managed thread works from the parent of its registered checkouts.
-pub(super) fn listed_owner(core: &Core, target: &Target) -> Option<String> {
-    managed::owner(core, target, crate::repos::asked_repo().as_deref())
-        .ok()
-        .flatten()
+pub(super) fn listed_owner(core: &Core, target: &Target) -> Result<Option<String>> {
+    match managed::owner(core, target, crate::repos::asked_repo().as_deref()) {
+        Ok(owner) => Ok(owner),
+        Err(CoreError::NotFound(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn missing() -> CoreError {
@@ -251,5 +253,64 @@ impl CodeCheckout {
             },
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod listed_owner_tests {
+    use super::*;
+    use crate::app::CoreConfig;
+    use crate::source_control::git::WorktreeRecord;
+    use crate::testing::TempDir;
+
+    #[test]
+    fn listed_owner_maps_not_found_to_none_and_propagates_store_errors() {
+        let dir = TempDir::new();
+        let mut cfg = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        cfg.engines.lookup_latest = false;
+        cfg.multi_repo = true;
+        let core = Core::open(cfg).unwrap();
+        let data = crate::util::canonicalize(&core.config.data_dir).unwrap();
+        let worktree = data.join("threads").join("t-1").join("main");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let target = Target {
+            project: orbyn_contracts::Project {
+                id: "p-1".into(),
+                name: "p".into(),
+                project_icon: None,
+                favicon_path: None,
+                metadata_revision: "1".into(),
+                path: dir.path().display().to_string(),
+                trusted: true,
+                is_git: true,
+                created_at: String::new(),
+                managed: false,
+                scratch: false,
+                library: false,
+            },
+            record: WorktreeRecord {
+                path: worktree.clone(),
+                branch: None,
+                revision: String::new(),
+                detached: false,
+                locked: false,
+                prunable: false,
+                bare: false,
+            },
+            id: "w-1".into(),
+            is_main: false,
+            path: worktree,
+            missing: false,
+            member: true,
+            subfolder: false,
+        };
+        // Absent thread returns NotFound from managed::owner -> mapped to Ok(None).
+        assert_eq!(listed_owner(&core, &target).unwrap(), None);
+        // Store failure must propagate instead of silently collapsing to None.
+        core.store
+            .writer_for_test()
+            .execute_batch("DROP TABLE threads")
+            .unwrap();
+        assert!(listed_owner(&core, &target).is_err());
     }
 }

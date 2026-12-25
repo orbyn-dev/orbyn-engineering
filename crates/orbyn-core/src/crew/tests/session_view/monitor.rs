@@ -19,8 +19,6 @@ fn tool_events(prefix: &str, name: &str, args: &str, count: usize) -> Vec<AgUiEv
     let mut events = Vec::new();
     for n in 0..count {
         let id = format!("{prefix}-{n}");
-        let ts = format!("2026-12-16T10:00:0{n}Z");
-        let _ = ts;
         events.push(AgUiEvent::ToolCallStart {
             tool_call_id: id.clone(),
             tool_call_name: name.into(),

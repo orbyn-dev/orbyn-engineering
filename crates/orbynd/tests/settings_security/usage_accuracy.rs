@@ -58,19 +58,11 @@ fn identity(harness: &str, account: &str, request_id: &str, at: &str) -> Request
     }
 }
 
+use super::usage::{engine_of, put_prices};
+
 fn record(store: &Store, identity: &RequestIdentity, provider: Provider, raw: &Value) -> bool {
     let row = ledger_request(identity, provider, raw).expect("usage block parses");
     store.record_usage_request(&row).unwrap()
-}
-
-fn engine_of(report: &Value, name: &str) -> Value {
-    report["engines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["engine"] == name)
-        .unwrap_or_else(|| panic!("no {name} row in {report}"))
-        .clone()
 }
 
 fn model_of(report: &Value, engine: &str, model: &str) -> Value {
@@ -107,20 +99,6 @@ fn cache_hit(model: &Value) -> f64 {
     let read = model["cache_read_tokens"].as_u64().unwrap();
     let write = model["cache_write_tokens"].as_u64().unwrap();
     read as f64 / (input + read + write) as f64
-}
-
-async fn put_prices(service: &support::Service, prices: Value) {
-    let mut settings = service.json("/api/settings").await;
-    settings["model_prices"] = prices;
-    let response = service
-        .client
-        .put(format!("{}/api/settings", service.url))
-        .bearer_auth(&service.token)
-        .json(&settings)
-        .send()
-        .await
-        .unwrap();
-    assert!(response.status().is_success(), "{}", response.status());
 }
 
 fn row_of<'a>(page: &'a Value, request_id: &str) -> &'a Value {

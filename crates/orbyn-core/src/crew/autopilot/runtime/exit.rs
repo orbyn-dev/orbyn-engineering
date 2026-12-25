@@ -226,7 +226,13 @@ impl Core {
     /// One `command_exit` row: the hold (or `null`), the ledger row that let the command through, the redacted command, and
     /// `exit_code` as a number or exactly `unknown`.
     fn exit_row(&self, watch: &Watch, code: Option<i64>) {
-        let needles = self.held_needles(&watch.task_id);
+        let needles = match self.held_needles(&watch.task_id) {
+            Ok(needles) => needles,
+            Err(error) => {
+                tracing::warn!(%error, task = %watch.task_id, "autopilot could not read answer key for command_exit ledger redaction; skipping row");
+                return;
+            }
+        };
         let mut body = json!({
             "hold": watch.hold,
             "row": watch.row,

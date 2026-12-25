@@ -107,19 +107,22 @@ impl<'a> Scrubs<'a> {
         }
     }
 
-    pub(super) fn of(&mut self, task_id: &str) -> Arc<Scrub> {
-        let core = self.core;
-        let person = Arc::clone(&self.person);
-        Arc::clone(self.seen.entry(task_id.to_owned()).or_insert_with(|| {
-            let needles = core
-                .store
-                .crew_answer_key(task_id)
-                .ok()
-                .flatten()
-                .map(|key| key_needles(&key))
-                .unwrap_or_default();
-            Arc::new(Scrub { needles, person })
-        }))
+    pub(super) fn of(&mut self, task_id: &str) -> Result<Arc<Scrub>> {
+        if let Some(existing) = self.seen.get(task_id) {
+            return Ok(Arc::clone(existing));
+        }
+        let needles = self
+            .core
+            .store
+            .crew_answer_key(task_id)?
+            .map(|key| key_needles(&key))
+            .unwrap_or_default();
+        let scrub = Arc::new(Scrub {
+            needles,
+            person: Arc::clone(&self.person),
+        });
+        self.seen.insert(task_id.to_owned(), Arc::clone(&scrub));
+        Ok(scrub)
     }
 }
 

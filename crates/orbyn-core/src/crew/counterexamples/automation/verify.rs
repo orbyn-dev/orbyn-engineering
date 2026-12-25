@@ -258,9 +258,7 @@ impl Core {
                 created_at: started,
                 updated_at: finished,
             };
-            if self.store.counterexample_insert_run(&run).is_err() {
-                return Ok(None);
-            }
+            self.store.counterexample_insert_run(&run)?;
             run_ids.push(run.id);
         }
         let verifier_bot_id = finding

@@ -90,9 +90,13 @@ impl HarnessConnectionsManager {
 
     /// Hydrates revision bindings at daemon startup for all persisted non-revoked
     /// keyed profiles whose stored `connection_binding` still matches `normalized_route`.
-    pub fn hydrate_bound_credentials(&self) -> usize {
-        let Ok(state) = self.load_state() else {
-            return 0;
+    pub fn hydrate_bound_credentials(&self) -> Result<usize, HarnessConnectionError> {
+        let state = match self.load_state() {
+            Ok(state) => state,
+            Err(error) => {
+                tracing::warn!(%error, "failed to load harness connections for startup hydration");
+                return Err(error);
+            }
         };
         let mut hydrated = 0;
         for profile in state.profiles.values() {
@@ -117,7 +121,7 @@ impl HarnessConnectionsManager {
                 hydrated += 1;
             }
         }
-        hydrated
+        Ok(hydrated)
     }
 
     /// Free pre-save `GET /models` discovery (zero metered tokens, zero persistence).

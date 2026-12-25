@@ -10,7 +10,7 @@ use serde_json::json;
 use super::replay::{arc, lighthouse};
 use crate::crew::tests::support::harness::{Turn, World};
 
-fn bot(id: &str, name: &str, role: CrewBotRole, enabled: bool) -> CrewBotConfig {
+pub(super) fn bot(id: &str, name: &str, role: CrewBotRole, enabled: bool) -> CrewBotConfig {
     CrewBotConfig {
         skill_profile: None,
         face_style: Default::default(),
@@ -27,7 +27,7 @@ fn bot(id: &str, name: &str, role: CrewBotRole, enabled: bool) -> CrewBotConfig 
     }
 }
 
-fn profile(
+pub(super) fn profile(
     project_id: &str,
     state: ProjectCrewProfileState,
     roster: Vec<CrewBotConfig>,
@@ -53,7 +53,7 @@ fn profile(
     }
 }
 
-fn request(
+pub(super) fn request(
     project_id: &str,
     client_message_id: &str,
     text: &str,
@@ -86,7 +86,7 @@ fn save_roster(w: &World, project_id: &str, state: ProjectCrewProfileState, buil
         .unwrap();
 }
 
-async fn wait_delivered(w: &World, id: &str) {
+pub(super) async fn wait_delivered(w: &World, id: &str) {
     w.until("the direct message is delivered", |w| {
         w.core
             .store
@@ -97,7 +97,7 @@ async fn wait_delivered(w: &World, id: &str) {
     .await;
 }
 
-async fn wait_turn_ended(w: &World, worker: &str) {
+pub(super) async fn wait_turn_ended(w: &World, worker: &str) {
     w.until("the bot turn ends", |w| {
         w.core.store.thread(worker).unwrap().active_run.is_none()
             && w.core

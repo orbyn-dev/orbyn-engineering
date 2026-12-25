@@ -159,7 +159,7 @@ impl Core {
                 | TrackerKind::AzureDevops
                 | TrackerKind::Forgejo
         ) {
-            for project in self.store.list_projects().unwrap_or_default() {
+            for project in self.store.list_projects()? {
                 if project.scratch || !project.is_git {
                     continue;
                 }

@@ -35,7 +35,7 @@ async fn delegate_title_cleans_paths_and_preserves_notes() {
     assert_eq!(step.evidence.as_deref(), Some(long_prompt));
 
     // Human edits the note; a subsequent re-delegation with the same step_id must preserve it.
-    let mut edited = plan.clone();
+    let mut edited = plan;
     edited.steps[0].evidence = Some("Human edited note".into());
     core.store
         .update_session_plan(

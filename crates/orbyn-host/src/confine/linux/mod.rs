@@ -19,7 +19,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use super::secrets::{account_home, proof_secrets};
+use super::secrets::proof_secrets;
 use super::{Confinement, ResolvedCommand};
 use orbyn_util::error::{CoreError, Result};
 
@@ -103,7 +103,7 @@ pub fn unavailable() -> Option<String> {
 }
 
 pub fn proof_unavailable() -> Option<String> {
-    let secrets = proof_secrets(std::env::var_os("HOME"), account_home());
+    let secrets = proof_secrets(std::env::var_os("HOME"), orbyn_util::util::account_home());
     let abi = landlock_abi();
     let helper = resolve_helper_bin();
     let bwrap = bwrap::bwrap_proof().map(PathBuf::as_path);
@@ -139,7 +139,7 @@ pub fn wrap_proof(confinement: &Confinement, command: &mut ResolvedCommand) -> R
         confinement,
         command,
         std::env::var_os("HOME"),
-        account_home(),
+        orbyn_util::util::account_home(),
     )
 }
 

@@ -28,7 +28,9 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
             if entry.file_type().unwrap().is_dir() {
                 folders.push(path);
             } else {
-                files.insert(path.clone(), std::fs::read(&path).unwrap_or_default());
+                let bytes = std::fs::read(&path)
+                    .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()));
+                files.insert(path, bytes);
             }
         }
     }

@@ -8,6 +8,7 @@ use orbyn_contracts::{ActionKind, AutopilotHeldState as State, StopReason};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use crate::crew::tests::autopilot::approvals::one_event_body;
 use crate::crew::tests::autopilot::support::{
     Scripted, approvers, ask, events, kinds, request, running, scope, second_task,
 };
@@ -18,20 +19,6 @@ use crate::governance::approvals::Verdict;
 use crate::host::presence::PRESENCE_LIFETIME_SECS;
 use crate::testing::run_git;
 use crate::util::unix_now;
-
-/// The body of the one event of `kind` a task recorded: the read filters by kind, so a test names the
-/// event it means instead of reading a place in the list; none or several fails here with the rows.
-fn one_event_body(w: &World, task: &str, kind: &str) -> Value {
-    let rows = events(w, task, kind);
-    match rows.as_slice() {
-        [row] => row.body.clone(),
-        [] => panic!("the task recorded no {kind} event: {rows:?}"),
-        rows => panic!(
-            "{} {kind} events where the test expects one: {rows:?}",
-            rows.len()
-        ),
-    }
-}
 
 /// Plays the desktop shell: sends one line the way the shell does and returns the service's answer.
 pub(in crate::crew::tests) fn shell_says(w: &World, line: &Value, now: i64) -> Value {

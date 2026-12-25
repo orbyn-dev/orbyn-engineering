@@ -268,7 +268,7 @@ async fn an_open_task_withholds_check_text_and_shows_it_once_closed() {
 
 #[tokio::test]
 async fn a_finished_task_carries_its_post_close_check_text_and_withholds_running_siblings_key() {
-    let (key, command, proves) = artifact_key();
+    let (key, command, _) = artifact_key();
     let sibling_secret = format!("echo sibling-secret-{}", std::process::id());
     let mut sibling_key = key.clone();
     sibling_key["checks"][0]["params"]["run"] = json!(sibling_secret.clone());
@@ -310,7 +310,6 @@ async fn a_finished_task_carries_its_post_close_check_text_and_withholds_running
             .contains(&sibling_secret),
         "a closed task still withholds a live sibling's key"
     );
-    let _ = proves;
     let text = serde_json::to_string(&view).unwrap();
     assert!(!text.contains(&sibling_secret));
     assert!(!text.contains("excerpt"));
@@ -326,10 +325,12 @@ async fn a_finished_task_carries_its_post_close_check_text_and_withholds_running
     }
 }
 
-#[tokio::test]
-async fn a_task_with_no_run_answers_no_checks_and_no_checkout() {
-    // A task stored with its brief and key and no run at all: nothing has been checked, so there is no checkout to read.
-    let w = world(true, arc(|_, _| Turn::Silent)).await;
+fn seed_no_run_task(
+    w: &crate::crew::tests::support::harness::World,
+    outcome: &str,
+    protected_paths: serde_json::Value,
+    run_id: &str,
+) -> String {
     let stamper = crate::crew::Stamper {
         crew_id: orbyn_contracts::CrewId::new("crew-1").unwrap(),
         engine: orbyn_contracts::CrewToken::new("claude").unwrap(),
@@ -339,7 +340,7 @@ async fn a_task_with_no_run_answers_no_checks_and_no_checkout() {
     let brief = stamper
         .brief(&json!({
             "kind": "implement",
-            "outcome": "Nothing has run.",
+            "outcome": outcome,
             "inputs": [],
             "files": [{ "path": "src/**", "mode": "write" }],
             "allowed_effects": ["read_repo", "write_leased", "run_checks"],
@@ -351,18 +352,25 @@ async fn a_task_with_no_run_answers_no_checks_and_no_checkout() {
         .answer_key(
             &json!({
                 "checks": [{ "id": "chk-run", "kind": "command", "params": { "run": "true" }, "proves": "It runs." }],
-                "protected_paths": ["tests/**"]
+                "protected_paths": protected_paths
             }),
             &brief.id,
         )
         .unwrap();
-    let task = w
-        .core
+    w.core
         .store
-        .create_crew_task(&brief, &key, "run-none")
-        .unwrap();
+        .create_crew_task(&brief, &key, run_id)
+        .unwrap()
+        .id
+}
 
-    let view = w.core.crew_flow_task_artifacts(&task.id).await.unwrap();
+#[tokio::test]
+async fn a_task_with_no_run_answers_no_checks_and_no_checkout() {
+    // A task stored with its brief and key and no run at all: nothing has been checked, so there is no checkout to read.
+    let w = world(true, arc(|_, _| Turn::Silent)).await;
+    let task_id = seed_no_run_task(&w, "Nothing has run.", json!(["tests/**"]), "run-none");
+
+    let view = w.core.crew_flow_task_artifacts(&task_id).await.unwrap();
     assert!(view.checks.is_empty(), "no check ran");
     assert!(view.diff.is_none());
     assert_eq!(view.diff_absent.as_deref(), Some("no_checkout"));
@@ -582,40 +590,10 @@ async fn artifact_diff_pins_base_to_checked_commit_populates_lease_and_withholds
 async fn artifact_diff_reports_absent_cases_and_truncates_large_diffs() {
     let w = world(true, arc(|_, root| built(root))).await;
     // 1. Task with no run -> no_checkout
-    let stamper = crate::crew::Stamper {
-        crew_id: orbyn_contracts::CrewId::new("crew-1").unwrap(),
-        engine: orbyn_contracts::CrewToken::new("claude").unwrap(),
-        member: orbyn_contracts::CrewMember::new("lead-01").unwrap(),
-        now: orbyn_contracts::CrewTimestamp::new("2026-11-12T10:00:00Z").unwrap(),
-    };
-    let brief = stamper
-        .brief(&json!({
-            "kind": "implement",
-            "outcome": "No run.",
-            "inputs": [],
-            "files": [{ "path": "src/**", "mode": "write" }],
-            "allowed_effects": ["read_repo", "write_leased", "run_checks"],
-            "stop_when": ["Done."],
-            "budget": { "turns": 20, "minutes": 30 }
-        }))
-        .unwrap();
-    let key = stamper
-        .answer_key(
-            &json!({
-                "checks": [{ "id": "chk-run", "kind": "command", "params": { "run": "true" }, "proves": "It runs." }],
-                "protected_paths": []
-            }),
-            &brief.id,
-        )
-        .unwrap();
-    let no_run = w
-        .core
-        .store
-        .create_crew_task(&brief, &key, "run-none-diff")
-        .unwrap();
+    let no_run_id = seed_no_run_task(&w, "No run.", json!([]), "run-none-diff");
     let absent = w
         .core
-        .crew_flow_task_artifacts_diff(&no_run.id)
+        .crew_flow_task_artifacts_diff(&no_run_id)
         .await
         .unwrap();
     assert_eq!(absent.diff_absent.as_deref(), Some("no_checkout"));

@@ -465,7 +465,7 @@ impl Core {
             .collect();
         let mut worktrees = Vec::with_capacity(targets.len());
         for (index, target) in targets.into_iter().enumerate() {
-            let owner = checkout::listed_owner(self, &target);
+            let owner = checkout::listed_owner(self, &target)?;
             let here: Vec<_> = threads
                 .iter()
                 .copied()

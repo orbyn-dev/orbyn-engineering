@@ -101,21 +101,19 @@ pub fn compute_zero_crossing_rate(samples: &[f32]) -> f32 {
     crossings as f32 / (samples.len() - 1) as f32
 }
 
-/// Deterministic RMS-energy VAD with configurable threshold and silence hangover.
+/// Shared speech/silence hangover state machine used by both [`EnergyVad`] and
+/// [`AdaptiveSpeechVad`].
 #[derive(Debug, Clone)]
-pub struct EnergyVad {
-    threshold: f32,
+struct HangoverState {
     silence_hangover_ms: u32,
     in_speech: bool,
     silence_since_ms: Option<u64>,
     energy_tracker: SpeechEnergyTracker,
 }
 
-impl EnergyVad {
-    /// Creates an energy-based VAD with the given RMS threshold and trailing hangover.
-    pub fn new(threshold: f32, silence_hangover_ms: u32) -> Self {
+impl HangoverState {
+    fn new(silence_hangover_ms: u32) -> Self {
         Self {
-            threshold: threshold.max(0.0),
             silence_hangover_ms,
             in_speech: false,
             silence_since_ms: None,
@@ -123,23 +121,28 @@ impl EnergyVad {
         }
     }
 
-    /// Creates an `EnergyVad` from a [`VoiceConfig`].
-    pub fn from_config(config: &VoiceConfig) -> Self {
-        Self::new(config.vad_threshold, config.silence_hangover_ms)
+    fn energy_slope(&self) -> f32 {
+        self.energy_tracker.slope()
     }
-}
 
-impl VadDetector for EnergyVad {
-    fn process_frame(&mut self, pcm_16k: &[f32], timestamp_ms: u64) -> VadDecision {
-        let energy_rms = compute_rms(pcm_16k);
-        let is_loud = energy_rms >= self.threshold;
-        if is_loud {
-            self.energy_tracker.push(energy_rms);
+    fn trailing_silence_ms(&self, timestamp_ms: u64) -> u64 {
+        self.silence_since_ms
+            .map_or(0, |since| timestamp_ms.saturating_sub(since))
+    }
+
+    fn update(
+        &mut self,
+        is_speech: bool,
+        energy_rms: f32,
+        speech_energy: f32,
+        timestamp_ms: u64,
+    ) -> VadDecision {
+        if is_speech {
+            self.energy_tracker.push(speech_energy);
         }
         let slope = self.energy_tracker.slope();
-
         if !self.in_speech {
-            if is_loud {
+            if is_speech {
                 self.in_speech = true;
                 self.silence_since_ms = None;
                 decision(VadState::Speech, energy_rms, true, false, 0, slope)
@@ -148,7 +151,7 @@ impl VadDetector for EnergyVad {
                 let sil = timestamp_ms.saturating_sub(since);
                 decision(VadState::Silence, energy_rms, false, false, sil, slope)
             }
-        } else if is_loud {
+        } else if is_speech {
             self.silence_since_ms = None;
             decision(VadState::Speech, energy_rms, false, false, 0, slope)
         } else {
@@ -170,17 +173,49 @@ impl VadDetector for EnergyVad {
     }
 }
 
+/// Deterministic RMS-energy VAD with configurable threshold and silence hangover.
+#[derive(Debug, Clone)]
+pub struct EnergyVad {
+    threshold: f32,
+    hangover: HangoverState,
+}
+
+impl EnergyVad {
+    /// Creates an energy-based VAD with the given RMS threshold and trailing hangover.
+    pub fn new(threshold: f32, silence_hangover_ms: u32) -> Self {
+        Self {
+            threshold: threshold.max(0.0),
+            hangover: HangoverState::new(silence_hangover_ms),
+        }
+    }
+
+    /// Creates an `EnergyVad` from a [`VoiceConfig`].
+    pub fn from_config(config: &VoiceConfig) -> Self {
+        Self::new(config.vad_threshold, config.silence_hangover_ms)
+    }
+}
+
+impl VadDetector for EnergyVad {
+    fn process_frame(&mut self, pcm_16k: &[f32], timestamp_ms: u64) -> VadDecision {
+        let energy_rms = compute_rms(pcm_16k);
+        let is_loud = energy_rms >= self.threshold;
+        self.hangover
+            .update(is_loud, energy_rms, energy_rms, timestamp_ms)
+    }
+
+    fn reset(&mut self) {
+        self.hangover.reset();
+    }
+}
+
 /// Adaptive speech-band VAD combining an adaptive background noise floor, zero-crossing-rate
 /// bounds, and 300–3400 Hz speech-band energy filtering so steady fan or room noise does not
 /// trigger false speech starts in continuous full-duplex mode.
 #[derive(Debug, Clone)]
 pub struct AdaptiveSpeechVad {
     base_threshold: f32,
-    silence_hangover_ms: u32,
     noise_floor_rms: f32,
-    in_speech: bool,
-    silence_since_ms: Option<u64>,
-    energy_tracker: SpeechEnergyTracker,
+    hangover: HangoverState,
 }
 
 impl AdaptiveSpeechVad {
@@ -189,11 +224,8 @@ impl AdaptiveSpeechVad {
         let base_threshold = threshold.max(0.0);
         Self {
             base_threshold,
-            silence_hangover_ms,
             noise_floor_rms: (base_threshold * 0.25).min(NOISE_FLOOR_MAX),
-            in_speech: false,
-            silence_since_ms: None,
-            energy_tracker: SpeechEnergyTracker::default(),
+            hangover: HangoverState::new(silence_hangover_ms),
         }
     }
 
@@ -204,7 +236,7 @@ impl AdaptiveSpeechVad {
 
     /// Returns the configured turn-end silence hangover window in milliseconds.
     pub fn silence_hangover_ms(&self) -> u32 {
-        self.silence_hangover_ms
+        self.hangover.silence_hangover_ms
     }
 
     /// Returns the current tracked background noise floor RMS.
@@ -214,13 +246,12 @@ impl AdaptiveSpeechVad {
 
     /// Returns the current normalized speech energy trend in `[-1.0, 1.0]`.
     pub fn energy_slope(&self) -> f32 {
-        self.energy_tracker.slope()
+        self.hangover.energy_slope()
     }
 
     /// Returns continuous trailing silence duration at `timestamp_ms` (0 during active speech).
     pub fn trailing_silence_ms(&self, timestamp_ms: u64) -> u64 {
-        self.silence_since_ms
-            .map_or(0, |since| timestamp_ms.saturating_sub(since))
+        self.hangover.trailing_silence_ms(timestamp_ms)
     }
 
     /// Returns the effective speech-band RMS threshold for `aec_mode`.
@@ -297,42 +328,15 @@ impl AdaptiveSpeechVad {
 impl VadDetector for AdaptiveSpeechVad {
     fn process_frame(&mut self, pcm_16k: &[f32], timestamp_ms: u64) -> VadDecision {
         let (is_speech, energy_rms, band_rms) = self.classify_speech(pcm_16k, false);
-        if is_speech {
-            self.energy_tracker.push(band_rms);
-        } else {
+        if !is_speech {
             self.update_noise_floor(band_rms);
         }
-        let slope = self.energy_tracker.slope();
-
-        if !self.in_speech {
-            if is_speech {
-                self.in_speech = true;
-                self.silence_since_ms = None;
-                decision(VadState::Speech, energy_rms, true, false, 0, slope)
-            } else {
-                let since = *self.silence_since_ms.get_or_insert(timestamp_ms);
-                let sil = timestamp_ms.saturating_sub(since);
-                decision(VadState::Silence, energy_rms, false, false, sil, slope)
-            }
-        } else if is_speech {
-            self.silence_since_ms = None;
-            decision(VadState::Speech, energy_rms, false, false, 0, slope)
-        } else {
-            let since = *self.silence_since_ms.get_or_insert(timestamp_ms);
-            let sil = timestamp_ms.saturating_sub(since);
-            if sil >= self.silence_hangover_ms as u64 {
-                self.in_speech = false;
-                decision(VadState::Silence, energy_rms, false, true, sil, slope)
-            } else {
-                decision(VadState::Speech, energy_rms, false, false, sil, slope)
-            }
-        }
+        self.hangover
+            .update(is_speech, energy_rms, band_rms, timestamp_ms)
     }
 
     fn reset(&mut self) {
-        self.in_speech = false;
-        self.silence_since_ms = None;
-        self.energy_tracker.reset();
+        self.hangover.reset();
     }
 }
 
@@ -427,7 +431,7 @@ fn resolve_and_verify_silero(resolver: &ModelDirResolver) -> Option<PathBuf> {
         Err(err) => {
             tracing::warn!(
                 error = %err,
-                "failed to load embedded voice model manifest; falling back to EnergyVad"
+                "failed to load embedded voice model manifest; falling back to AdaptiveSpeechVad"
             );
             return None;
         }
@@ -442,7 +446,7 @@ fn resolve_and_verify_silero(resolver: &ModelDirResolver) -> Option<PathBuf> {
         Err(err) => {
             tracing::warn!(
                 error = %err,
-                "Silero VAD verification failed; falling back to EnergyVad"
+                "Silero VAD verification failed; falling back to AdaptiveSpeechVad"
             );
             None
         }

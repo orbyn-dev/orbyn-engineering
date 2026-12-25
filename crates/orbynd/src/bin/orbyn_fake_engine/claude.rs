@@ -331,22 +331,7 @@ pub(crate) fn claude(args: &[String]) {
 
         stop(1);
 
-        let config: Value = serde_json::from_str(
-            &std::fs::read_to_string(flag("--mcp-config").expect("mcp config")).expect("read"),
-        )
-        .expect("mcp json");
-
-        let url = config["mcpServers"]["orbyn_engineering"]["url"]
-            .as_str()
-            .expect("url")
-            .to_owned();
-
-        mcp_call(
-            &url,
-            1,
-            "initialize",
-            json!({ "protocolVersion": "2025-06-18" }),
-        );
+        let url = init_mcp_server(&flag("--mcp-config").expect("mcp config"));
 
         if has(&prompt, "crash-in-approval") {
             let call = url.clone();
@@ -411,22 +396,7 @@ pub(crate) fn claude(args: &[String]) {
     }
 
     if has(&prompt, "question") {
-        let config: Value = serde_json::from_str(
-            &std::fs::read_to_string(flag("--mcp-config").expect("mcp config")).expect("read"),
-        )
-        .expect("mcp json");
-
-        let url = config["mcpServers"]["orbyn_engineering"]["url"]
-            .as_str()
-            .expect("url")
-            .to_owned();
-
-        mcp_call(
-            &url,
-            1,
-            "initialize",
-            json!({ "protocolVersion": "2025-06-18" }),
-        );
+        let url = init_mcp_server(&flag("--mcp-config").expect("mcp config"));
 
         let (_, reply) = mcp_call(
             &url,
@@ -681,4 +651,20 @@ pub(crate) fn claude(args: &[String]) {
     }
 
     for _ in lines {}
+}
+
+fn init_mcp_server(mcp_config: &str) -> String {
+    let config: Value = serde_json::from_str(&std::fs::read_to_string(mcp_config).expect("read"))
+        .expect("mcp json");
+    let url = config["mcpServers"]["orbyn_engineering"]["url"]
+        .as_str()
+        .expect("url")
+        .to_owned();
+    mcp_call(
+        &url,
+        1,
+        "initialize",
+        json!({ "protocolVersion": "2025-06-18" }),
+    );
+    url
 }

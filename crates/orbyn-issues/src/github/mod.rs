@@ -98,8 +98,10 @@ impl GitHub {
         let listed = listed?;
         let issues = listed
             .as_array()
-            .map(|a| a.iter().filter_map(|v| summary(scope, v)).collect())
-            .unwrap_or_default();
+            .ok_or_else(unreadable)?
+            .iter()
+            .filter_map(|v| summary(scope, v))
+            .collect();
         Ok(ScopeList {
             issues,
             counts: open

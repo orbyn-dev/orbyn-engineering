@@ -280,16 +280,35 @@ impl Store {
 
     /// What an engine last said its slash commands are.
     pub fn engine_commands(&self, engine: &str) -> Result<Vec<(String, String)>> {
-        Ok(self
-            .setting(&format!("engine_commands:{engine}"))?
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default())
+        let Some(text) = self.setting(&format!("engine_commands:{engine}"))? else {
+            return Ok(Vec::new());
+        };
+        serde_json::from_str(&text).map_err(|error| {
+            CoreError::StoredDataDamaged(format!(
+                "corrupted engine commands JSON for '{engine}': {error}"
+            ))
+        })
+    }
+
+    fn engine_commands_or_reset(&self, engine: &str) -> Result<Vec<(String, String)>> {
+        match self.engine_commands(engine) {
+            Ok(known) => Ok(known),
+            Err(CoreError::StoredDataDamaged(error)) => {
+                tracing::warn!(
+                    %engine,
+                    %error,
+                    "resetting damaged engine_commands cache on update"
+                );
+                Ok(Vec::new())
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Keeps a description the engine gave before when this list has none, because
     /// a session's init frame names commands without describing them.
     pub fn set_engine_commands(&self, engine: &str, commands: &[(String, String)]) -> Result<()> {
-        let known = self.engine_commands(engine)?;
+        let known = self.engine_commands_or_reset(engine)?;
         let merged: Vec<(String, String)> = commands
             .iter()
             .map(|(name, description)| {
@@ -309,7 +328,7 @@ impl Store {
     /// Adds what a capability read reports. It runs in an empty folder, so a project's
     /// own commands from a session's list stay, and only a session can remove one.
     pub fn add_engine_commands(&self, engine: &str, commands: &[(String, String)]) -> Result<()> {
-        let mut known = self.engine_commands(engine)?;
+        let mut known = self.engine_commands_or_reset(engine)?;
         for (name, description) in commands {
             match known.iter_mut().find(|(old, _)| old == name) {
                 Some(entry) => entry.1.clone_from(description),
@@ -324,10 +343,14 @@ impl Store {
 
     /// Subagents an engine last said it has.
     pub fn engine_agents(&self, engine: &str) -> Result<Vec<EngineAgent>> {
-        Ok(self
-            .setting(&format!("engine_agents:{engine}"))?
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default())
+        let Some(text) = self.setting(&format!("engine_agents:{engine}"))? else {
+            return Ok(Vec::new());
+        };
+        serde_json::from_str(&text).map_err(|error| {
+            CoreError::StoredDataDamaged(format!(
+                "corrupted engine agents JSON for '{engine}': {error}"
+            ))
+        })
     }
 
     pub fn set_engine_agents(&self, engine: &str, agents: &[EngineAgent]) -> Result<()> {
@@ -375,10 +398,14 @@ impl Store {
 
     /// What was last chosen on an engine.
     pub fn remembered_selection(&self, engine: &str) -> Result<ModelSelection> {
-        Ok(self
-            .setting(&format!("engine_selection:{engine}"))?
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default())
+        let Some(text) = self.setting(&format!("engine_selection:{engine}"))? else {
+            return Ok(ModelSelection::default());
+        };
+        serde_json::from_str(&text).map_err(|error| {
+            CoreError::StoredDataDamaged(format!(
+                "corrupted engine selection JSON for '{engine}': {error}"
+            ))
+        })
     }
 
     pub fn remember_selection(&self, engine: &str, selection: &ModelSelection) -> Result<()> {

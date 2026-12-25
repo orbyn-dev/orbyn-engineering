@@ -372,3 +372,41 @@ fn a_cancelled_finish_records_cancelled_over_a_completed_step() {
     assert_eq!(logs, vec!["x".to_owned()]);
     assert!(!truncated);
 }
+
+#[tokio::test]
+async fn code_resume_and_replay_propagate_store_errors_instead_of_fake_lost() {
+    let dir = crate::testing::TempDir::new();
+    let mut cfg = crate::app::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    cfg.engines.lookup_latest = false;
+    let core = Arc::new(crate::app::Core::open(cfg).unwrap());
+    core.store
+        .writer_for_test()
+        .execute_batch("DROP TABLE code_runs")
+        .unwrap();
+    let (_msg, is_error) = core.code_resume_without_live("r-1", "t-1");
+    assert!(
+        is_error,
+        "resume store error must surface with is_error=true"
+    );
+
+    let binding = crate::tools::mcp::McpBinding {
+        scope: crate::governance::approvals::RunScope {
+            run_id: "run-1".into(),
+            thread_id: "t-1".into(),
+            project_id: "p-1".into(),
+            engine: "claude".into(),
+            family: "claude".into(),
+            write_scope: None,
+            mode: orbyn_contracts::PermissionMode::Supervised,
+        },
+        permission_prompt: false,
+        skills: Vec::new(),
+    };
+    let Err((_, is_error)) = core.code_replay(&binding, "r-1", "1 + 1").await else {
+        panic!("expected store error from code_replay");
+    };
+    assert!(
+        is_error,
+        "replay store error must surface with is_error=true"
+    );
+}

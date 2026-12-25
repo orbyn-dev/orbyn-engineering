@@ -1,6 +1,47 @@
 //! A tracker host as a person types it: https only, nothing a request could be steered with.
 
+use std::sync::OnceLock;
+
 use orbyn_util::error::{CoreError, Result};
+use reqwest::{Client, Url, redirect};
+
+const MAX_REDIRECTS: usize = 3;
+
+pub(crate) fn same_origin(a: &Url, b: &Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str() == b.host_str()
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
+/// No proxy, no referer and no redirect to another origin: the token header would follow it.
+pub(crate) fn build_client(https_only: bool, unavailable: fn() -> CoreError) -> Result<Client> {
+    Client::builder()
+        .https_only(https_only)
+        .no_proxy()
+        .referer(false)
+        .redirect(redirect::Policy::custom(|attempt| {
+            let same = attempt
+                .previous()
+                .first()
+                .is_some_and(|first| same_origin(first, attempt.url()));
+            if same && attempt.previous().len() <= MAX_REDIRECTS {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
+        .build()
+        .map_err(|_| unavailable())
+}
+
+pub(crate) fn shared_client(unavailable: fn() -> CoreError) -> Result<Client> {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = build_client(true, unavailable)?;
+    Ok(CLIENT.get_or_init(|| client).clone())
+}
 
 fn refuse(why: &str) -> CoreError {
     CoreError::Invalid(format!("That host is not allowed: {why}."))

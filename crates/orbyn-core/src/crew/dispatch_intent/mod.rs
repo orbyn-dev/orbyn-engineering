@@ -101,7 +101,7 @@ fn role_slug(role: CrewBotRole) -> &'static str {
 
 fn canonical(value: &Value) -> String {
     orbyn_contracts::canonical_json(value)
-        .unwrap_or_else(|_| serde_json::to_string(value).unwrap_or_default())
+        .expect("dispatch intent canonical JSON inputs never contain floats")
 }
 
 /// Inputs to the deterministic canonical dispatch key (`schema: 1`).
@@ -221,3 +221,14 @@ mod reservation;
 
 pub(crate) use overlap::*;
 pub(crate) use reservation::existing_or_recover_dispatch;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "dispatch intent canonical JSON inputs never contain floats")]
+    fn canonical_fails_fast_on_float_values() {
+        let _ = canonical(&json!({ "ratio": 1.5 }));
+    }
+}

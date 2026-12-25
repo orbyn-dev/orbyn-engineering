@@ -40,7 +40,6 @@ pub struct WakeBatch {
     pending_tasks: HashSet<String>,
     outcomes: Vec<BotWakeOutcome>,
     parent_ended: bool,
-    parent_cancelled_or_failed: bool,
 }
 
 /// Readiness of one goal step: whether it can be claimed now (no current attempt, not already
@@ -211,7 +210,6 @@ impl ChannelWakeCoordinator {
                     pending_tasks,
                     outcomes: persisted.outcomes,
                     parent_ended: persisted.parent_ended,
-                    parent_cancelled_or_failed: persisted.parent_cancelled_or_failed,
                 },
             );
         }
@@ -264,7 +262,7 @@ impl ChannelWakeCoordinator {
                     pending_tasks,
                     outcomes,
                     parent_ended: batch.parent_ended,
-                    parent_cancelled_or_failed: batch.parent_cancelled_or_failed,
+                    parent_cancelled_or_failed: false,
                 }
             })
             .collect();
@@ -305,7 +303,6 @@ impl ChannelWakeCoordinator {
             pending_tasks: HashSet::new(),
             outcomes: Vec::new(),
             parent_ended: false,
-            parent_cancelled_or_failed: false,
         });
         batch.pending_tasks.insert(task_id.to_owned());
         self.task_to_batch.insert(
@@ -511,7 +508,6 @@ impl ChannelWakeCoordinator {
                 pending_tasks: HashSet::new(),
                 outcomes,
                 parent_ended: true,
-                parent_cancelled_or_failed: false,
             },
             partial: true,
         })
@@ -546,7 +542,7 @@ impl ChannelWakeCoordinator {
             return None;
         }
         let batch = self.batches.get(&key)?;
-        if batch.parent_cancelled_or_failed || batch.outcomes.is_empty() {
+        if batch.outcomes.is_empty() {
             self.batches.remove(&key);
             return None;
         }

@@ -6,40 +6,13 @@ use orbyn_contracts::AgUiEvent;
 use serde_json::{Value, json};
 
 use crate::crew::bus::deliver::Target;
-use crate::crew::tests::bus::support::{Duo, duo};
+use crate::crew::tests::bus::support::{Duo, delivered_to, duo, one};
 use crate::crew::tests::support::harness::{brief, key};
 
 const NEEDLE: &str = "orbyn-late-needle-9";
 
 fn alive(text: &str) -> bool {
     text.contains(NEEDLE)
-}
-
-/// The one row a read returned, unpacked by pattern so a test never reads a place in the list: a read that returns
-/// none or several fails here with the rows attached.
-fn one<'a, T: std::fmt::Debug>(rows: &'a [T], what: &str) -> &'a T {
-    match rows {
-        [row] => row,
-        [] => panic!("no {what}: {rows:?}"),
-        _ => panic!("{} {what}s where one is expected: {rows:?}", rows.len()),
-    }
-}
-
-/// The delivery row a post to one member answers with, found by the recipient it names: one post answers one row per
-/// target, so a second row or a row for another member is a bug, not a place a test may read.
-fn delivered_to<'a>(sent: &'a Value, to: &str) -> &'a Value {
-    let delivered = sent["delivered"]
-        .as_array()
-        .expect("a post answers with its delivery rows");
-    assert_eq!(
-        delivered.len(),
-        1,
-        "one post to one member answers one delivery row: {sent}"
-    );
-    delivered
-        .iter()
-        .find(|row| row["to"].as_str() == Some(to))
-        .unwrap_or_else(|| panic!("no delivery to {to}: {sent}"))
 }
 
 /// A third task whose check command holds `NEEDLE`, so the crew's keys now cover it.
@@ -244,8 +217,8 @@ async fn text_stored_before_a_key_is_checked_again_when_it_leaves() {
         )
         .await;
     assert_eq!(delivered_to(&for_a, &d.ma)["mode"], "held");
-    let (held_one, _) = d.call(&d.ta, "crew_post", Duo::fact(&d.mb, &body)).await;
-    let (held_two, _) = d
+    let _ = d.call(&d.ta, "crew_post", Duo::fact(&d.mb, &body)).await;
+    let _ = d
         .call(
             &d.ta,
             "crew_post",
@@ -329,7 +302,6 @@ async fn text_stored_before_a_key_is_checked_again_when_it_leaves() {
         inbox.contains("withheld") && !alive(&inbox),
         "the tool result leaked"
     );
-    let _ = (held_one, held_two);
 
     // The board read refuses a worker the fact; the lead still reads it.
     assert_eq!(

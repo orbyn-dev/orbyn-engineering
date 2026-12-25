@@ -162,7 +162,7 @@ impl Core {
                     }
                     (id.to_owned(), live)
                 }
-                None => return (self.code_resume_without_live(id, thread), false),
+                None => return self.code_resume_without_live(id, thread),
             },
             (Some(code), resume) => {
                 if code.len() > MAX_SOURCE_BYTES {
@@ -209,22 +209,20 @@ impl Core {
     }
 
     /// A resume of a run that is not in memory: a finished one answers from its record, any other is lost.
-    fn code_resume_without_live(&self, run_id: &str, thread: &str) -> String {
-        let stored = self
-            .store
-            .code_run(run_id)
-            .ok()
-            .flatten()
-            .filter(|run| run.thread_id == thread);
+    fn code_resume_without_live(&self, run_id: &str, thread: &str) -> (String, bool) {
+        let stored = match self.store.code_run(run_id) {
+            Ok(run) => run.filter(|run| run.thread_id == thread),
+            Err(error) => return (error.public_message(), true),
+        };
         let Some(run) = stored else {
-            return reply::lost(run_id, LOST).to_string();
+            return (reply::lost(run_id, LOST).to_string(), false);
         };
         let error: Value = run
             .error
             .as_deref()
             .and_then(|text| serde_json::from_str(text).ok())
             .unwrap_or(Value::Null);
-        match run.status.as_str() {
+        let text = match run.status.as_str() {
             "completed" => {
                 let result = run
                     .result
@@ -248,7 +246,8 @@ impl Core {
                 "status": "error", "runId": run_id, "error": error, "logs": run.logs, "truncated": run.truncated })
             .to_string(),
             _ => reply::lost(run_id, LOST).to_string(),
-        }
+        };
+        (text, false)
     }
 
     async fn code_start_new(
@@ -300,12 +299,10 @@ impl Core {
                 true,
             ));
         }
-        let stored = self
-            .store
-            .code_run(run_id)
-            .ok()
-            .flatten()
-            .filter(|run| run.thread_id == *thread);
+        let stored = match self.store.code_run(run_id) {
+            Ok(run) => run.filter(|run| run.thread_id == *thread),
+            Err(error) => return Err((error.public_message(), true)),
+        };
         let Some(run) = stored else {
             return Err((reply::lost(run_id, LOST).to_string(), false));
         };

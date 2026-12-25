@@ -1,8 +1,6 @@
 //! The capacity routes over HTTP: the two reads answer a local caller and are hidden with the flag off; the two writes also
 //! refuse a remote viewer and a request with no token. Rules and storage are tested in `orbyn-core`.
 
-use std::ops::Deref;
-
 use orbyn_core::crew::changes::changes_crew_state;
 use orbyn_core::crew::fixtures;
 use serde_json::{Value, json};
@@ -14,60 +12,16 @@ use crate::http::access::Access;
 const SETTINGS: &str = "/api/crew/capacity/settings";
 const TASK: &str = "/api/crew/capacity/tasks/t-1";
 
-struct Served {
-    inner: fixture::Served,
-}
-
-impl Deref for Served {
-    type Target = fixture::Served;
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-async fn serve(name: &str, preview: bool, remote: bool) -> Served {
-    serve_with(name, preview, remote, fixture::default_access()).await
-}
-
-/// As [`serve`], with the caller's access: a test of a `Person` route gives it a person key and no development override.
-async fn serve_with(name: &str, preview: bool, remote: bool, access: Access) -> Served {
-    let inner =
-        fixture::serve_crew_with(&format!("orbynd-capacity-{name}"), preview, remote, access);
-    Served { inner }
-}
-
-impl Served {
-    async fn call(
-        &self,
-        method: &str,
-        path: &str,
-        body: Option<Value>,
-        token: bool,
-    ) -> (u16, Value) {
-        self.inner
-            .call_as(method, path, body, token.then_some("token"), None)
-            .await
-    }
-
-    /// A POST with the service token, and the person key when one is given: what an engine and the desktop shell send.
-    async fn post(&self, path: &str, body: Value, token: bool, key: Option<&str>) -> (u16, Value) {
-        self.inner
-            .call_as("POST", path, Some(body), token.then_some("token"), key)
-            .await
-    }
+fn serve(name: &str, preview: bool, remote: bool) -> fixture::Served {
+    fixture::serve_crew(&format!("orbynd-capacity-{name}"), preview, remote)
 }
 
 #[tokio::test]
 async fn a_person_saves_settings_and_reads_them_back() {
-    let app = serve("flow", true, false).await;
+    let app = serve("flow", true, false);
     let project = fixtures::add_project(&app.core, app.dir.join("project").to_str().unwrap());
     let (status, state) = app
-        .call(
-            "GET",
-            &format!("/api/crew/capacity?project={project}"),
-            None,
-            true,
-        )
+        .get(&format!("/api/crew/capacity?project={project}"))
         .await;
     assert_eq!(
         (status, &state["pause_enabled"], &state["limit"]),
@@ -75,22 +29,20 @@ async fn a_person_saves_settings_and_reads_them_back() {
     );
     let body =
         json!({ "project": project, "limit": 4, "sampling": "one_in_four", "pause_enabled": true });
-    let (status, saved) = app.call("POST", SETTINGS, Some(body), true).await;
+    let (status, saved) = app.post_json(SETTINGS, body).await;
     assert_eq!(
         (status, &saved["limit"], &saved["pause_enabled"]),
         (200, &json!(4), &json!(true))
     );
     let (status, _) = app
-        .call("POST", SETTINGS, Some(json!({ "project": project, "limit": 0, "sampling": "off", "pause_enabled": false })), true)
+        .post_json(
+            SETTINGS,
+            json!({ "project": project, "limit": 0, "sampling": "off", "pause_enabled": false }),
+        )
         .await;
     assert_eq!(status, 400);
     let (status, cover) = app
-        .call(
-            "GET",
-            &format!("/api/crew/capacity/coverage?project={project}"),
-            None,
-            true,
-        )
+        .get(&format!("/api/crew/capacity/coverage?project={project}"))
         .await;
     assert_eq!((status, &cover["merges"]), (200, &json!(0)));
     assert!(cover["began_unix"].is_null());
@@ -98,10 +50,10 @@ async fn a_person_saves_settings_and_reads_them_back() {
 
 #[tokio::test]
 async fn the_state_read_lists_the_held_starts_and_stays_a_read() {
-    let app = serve("held", true, false).await;
+    let app = serve("held", true, false);
     let project = fixtures::add_project(&app.core, app.dir.join("project").to_str().unwrap());
     let path = format!("/api/crew/capacity?project={project}");
-    let (status, state) = app.call("GET", &path, None, true).await;
+    let (status, state) = app.get(&path).await;
     assert_eq!((status, &state["held"]), (200, &json!([])));
     fixtures::held_start(
         &app.core,
@@ -119,7 +71,7 @@ async fn the_state_read_lists_the_held_starts_and_stays_a_read() {
         (11, 8, 200),
         None,
     );
-    let (status, state) = app.call("GET", &path, None, true).await;
+    let (status, state) = app.get(&path).await;
     assert_eq!(status, 200);
     let held = state["held"].as_array().unwrap();
     assert_eq!(held.len(), 2);
@@ -153,27 +105,21 @@ async fn the_state_read_lists_the_held_starts_and_stays_a_read() {
 
 #[tokio::test]
 async fn the_area_coverage_read_returns_files_and_validates_query() {
-    let app = serve("area-cover", true, false).await;
+    let app = serve("area-cover", true, false);
     let project = fixtures::add_project(&app.core, app.dir.join("project").to_str().unwrap());
     let (status, body) = app
-        .call(
-            "GET",
-            &format!("/api/crew/capacity/coverage/area?project={project}&area=web/auth"),
-            None,
-            true,
-        )
+        .get(&format!(
+            "/api/crew/capacity/coverage/area?project={project}&area=web/auth"
+        ))
         .await;
     assert_eq!(
         (status, &body["area"], &body["files"]),
         (200, &json!("web/auth"), &json!([]))
     );
     let (bad_status, _) = app
-        .call(
-            "GET",
-            &format!("/api/crew/capacity/coverage/area?project={project}&area=../secret"),
-            None,
-            true,
-        )
+        .get(&format!(
+            "/api/crew/capacity/coverage/area?project={project}&area=../secret"
+        ))
         .await;
     assert_eq!(bad_status, 400);
 }
@@ -191,13 +137,12 @@ async fn the_capacity_writes_need_the_person_key_and_store_nothing_without_it() 
     assert!(!changes_crew_state("/api/crew/capacity/coverage/area"));
 
     // No development override: this launch's person key is the only way in, as in the build a person uses.
-    let app = serve_with(
-        "capacity-key",
+    let app = fixture::serve_crew_with(
+        "orbynd-capacity-capacity-key",
         true,
         false,
         Access::new("token", vec![], None).with_person_key(Some("the-key")),
-    )
-    .await;
+    );
     let project = fixtures::add_project(&app.core, app.dir.join("project").to_str().unwrap());
     let (task, _) = seed_task(&app.core, "capacity");
     let task_path = format!("/api/crew/capacity/tasks/{task}");
@@ -212,10 +157,12 @@ async fn the_capacity_writes_need_the_person_key_and_store_nothing_without_it() 
         (SETTINGS, settings_body.clone()),
         (task_path.as_str(), task_body.clone()),
     ] {
-        let (status, _) = app.post(path, body.clone(), false, Some("the-key")).await;
+        let (status, _) = app
+            .call_as("POST", path, Some(body.clone()), None, Some("the-key"))
+            .await;
         assert_eq!(status, 401, "{path}: the service token comes first");
         for key in [None, Some("wrong")] {
-            let (status, reply) = app.post(path, body.clone(), true, key).await;
+            let (status, reply) = app.post_json_person(path, body.clone(), key).await;
             assert_eq!(
                 (status, &reply["code"]),
                 (403, &json!("person_required")),
@@ -225,12 +172,7 @@ async fn the_capacity_writes_need_the_person_key_and_store_nothing_without_it() 
     }
     // Every refused call left the stored values alone: no settings saved, and the task as it was.
     let (_, before) = app
-        .call(
-            "GET",
-            &format!("/api/crew/capacity?project={project}"),
-            None,
-            true,
-        )
+        .get(&format!("/api/crew/capacity?project={project}"))
         .await;
     assert_eq!(
         (
@@ -244,7 +186,7 @@ async fn the_capacity_writes_need_the_person_key_and_store_nothing_without_it() 
 
     // With the key, a person's own save and task write work and are stored.
     let (status, saved) = app
-        .post(SETTINGS, settings_body, true, Some("the-key"))
+        .post_json_person(SETTINGS, settings_body, Some("the-key"))
         .await;
     assert_eq!(
         (
@@ -255,7 +197,9 @@ async fn the_capacity_writes_need_the_person_key_and_store_nothing_without_it() 
         ),
         (200, &json!(true), &json!(4), &json!(true))
     );
-    let (status, answer) = app.post(&task_path, task_body, true, Some("the-key")).await;
+    let (status, answer) = app
+        .post_json_person(&task_path, task_body, Some("the-key"))
+        .await;
     assert_eq!(
         (status, &answer["priority"], &answer["crew_started"]),
         (200, &json!("low"), &json!(true))
@@ -265,13 +209,12 @@ async fn the_capacity_writes_need_the_person_key_and_store_nothing_without_it() 
 
 #[tokio::test]
 async fn window_capacity_snapshot_and_pause_resume_toggle_over_http() {
-    let app = serve_with(
-        "window-capacity",
+    let app = fixture::serve_crew_with(
+        "orbynd-capacity-window-capacity",
         true,
         false,
         Access::new("token", vec![], None).with_person_key(Some("the-key")),
-    )
-    .await;
+    );
     let project = fixtures::add_project(&app.core, app.dir.join("project").to_str().unwrap());
     let snap_path = format!("/api/crew/projects/{project}/window-capacity");
     let pause_path = format!("/api/crew/projects/{project}/window-capacity/pause");
@@ -280,7 +223,7 @@ async fn window_capacity_snapshot_and_pause_resume_toggle_over_http() {
     assert!(changes_crew_state(&pause_path));
 
     // Initial snapshot returns 200 and reports admission open.
-    let (status, snap) = app.call("GET", &snap_path, None, true).await;
+    let (status, snap) = app.get(&snap_path).await;
     assert_eq!(
         (status, &snap["paused"], &snap["pause_reason"]),
         (200, &json!(false), &Value::Null)
@@ -296,36 +239,29 @@ async fn window_capacity_snapshot_and_pause_resume_toggle_over_http() {
 
     // Unknown project fails closed with 404.
     let (missing_status, _) = app
-        .call(
-            "GET",
-            "/api/crew/projects/no-such-project/window-capacity",
-            None,
-            true,
-        )
+        .get("/api/crew/projects/no-such-project/window-capacity")
         .await;
     assert_eq!(missing_status, 404);
 
     // Pause write requires the person key; refusals leave admission open.
     for key in [None, Some("wrong")] {
         let (status, reply) = app
-            .post(
+            .post_json_person(
                 &pause_path,
                 json!({ "paused": true, "reason": "drill" }),
-                true,
                 key,
             )
             .await;
         assert_eq!((status, &reply["code"]), (403, &json!("person_required")));
     }
-    let (_, still_open) = app.call("GET", &snap_path, None, true).await;
+    let (_, still_open) = app.get(&snap_path).await;
     assert_eq!(still_open["paused"], json!(false));
 
     // Invalid multiline reason is rejected with 400.
     let (bad_status, _) = app
-        .post(
+        .post_json_person(
             &pause_path,
             json!({ "paused": true, "reason": "line1\nline2" }),
-            true,
             Some("the-key"),
         )
         .await;
@@ -333,10 +269,9 @@ async fn window_capacity_snapshot_and_pause_resume_toggle_over_http() {
 
     // Person pauses admission with a reason, then resumes cleanly.
     let (status, paused_snap) = app
-        .post(
+        .post_json_person(
             &pause_path,
             json!({ "paused": true, "reason": "operator drill" }),
-            true,
             Some("the-key"),
         )
         .await;
@@ -345,12 +280,7 @@ async fn window_capacity_snapshot_and_pause_resume_toggle_over_http() {
         (200, &json!(true), &json!("operator drill"))
     );
     let (status, resumed_snap) = app
-        .post(
-            &pause_path,
-            json!({ "paused": false }),
-            true,
-            Some("the-key"),
-        )
+        .post_json_person(&pause_path, json!({ "paused": false }), Some("the-key"))
         .await;
     assert_eq!(
         (
@@ -362,15 +292,13 @@ async fn window_capacity_snapshot_and_pause_resume_toggle_over_http() {
     );
 
     // Remote viewer is refused on the pause write.
-    let remote = serve("window-remote", true, true).await;
+    let remote = serve("window-remote", true, true);
     let remote_project =
         fixtures::add_project(&remote.core, remote.dir.join("project").to_str().unwrap());
     let (remote_status, remote_body) = remote
-        .call(
-            "POST",
+        .post_json(
             &format!("/api/crew/projects/{remote_project}/window-capacity/pause"),
-            Some(json!({ "paused": true })),
-            true,
+            json!({ "paused": true }),
         )
         .await;
     assert_eq!(
@@ -382,10 +310,8 @@ async fn window_capacity_snapshot_and_pause_resume_toggle_over_http() {
 #[tokio::test]
 async fn platform_qualification_returns_honest_pilot_matrix() {
     assert!(!changes_crew_state("/api/crew/platform-qualification"));
-    let app = serve("platform-qual", true, false).await;
-    let (status, body) = app
-        .call("GET", "/api/crew/platform-qualification", None, true)
-        .await;
+    let app = serve("platform-qual", true, false);
+    let (status, body) = app.get("/api/crew/platform-qualification").await;
     assert_eq!(status, 200);
     let entries = &body["entries"];
     assert_eq!(
@@ -420,26 +346,17 @@ async fn platform_qualification_returns_honest_pilot_matrix() {
 
 #[tokio::test]
 async fn window_capacity_and_platform_qualification_fail_closed_when_crew_preview_off() {
-    let app = serve("window-preview-off", false, false).await;
+    let app = serve("window-preview-off", false, false);
     let project = fixtures::add_project(&app.core, app.dir.join("project").to_str().unwrap());
     let (snap_status, _) = app
-        .call(
-            "GET",
-            &format!("/api/crew/projects/{project}/window-capacity"),
-            None,
-            true,
-        )
+        .get(&format!("/api/crew/projects/{project}/window-capacity"))
         .await;
     let (pause_status, _) = app
-        .call(
-            "POST",
+        .post_json(
             &format!("/api/crew/projects/{project}/window-capacity/pause"),
-            Some(json!({ "paused": true })),
-            true,
+            json!({ "paused": true }),
         )
         .await;
-    let (qual_status, _) = app
-        .call("GET", "/api/crew/platform-qualification", None, true)
-        .await;
+    let (qual_status, _) = app.get("/api/crew/platform-qualification").await;
     assert_eq!((snap_status, pause_status, qual_status), (404, 404, 404));
 }

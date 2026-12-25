@@ -322,27 +322,11 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_keeps_every_accepted_format_byte_for_byte() {
-        let legacy = b"legacy\0".to_vec();
-        let unicode = utf16_bytes("héllo");
-        let locale = vec![0x09, 0x04, 0x00, 0x00];
-        let entries = vec![
-            (CF_TEXT, legacy.clone()),
-            (CF_UNICODETEXT, unicode.clone()),
-            (CF_OEMTEXT, b"oem\0".to_vec()),
-            (CF_LOCALE, locale.clone()),
-        ];
-        let snapshot = ClipboardSnapshot {
-            entries: entries.clone(),
-        };
-        assert_eq!(snapshot.entries, entries);
-        assert_eq!(snapshot.entries[0], (CF_TEXT, legacy));
-        assert_eq!(snapshot.entries[3], (CF_LOCALE, locale));
-        assert_eq!(snapshot.entries[1], (CF_UNICODETEXT, unicode));
-        assert!(snapshot.entries[1].1.starts_with(&[b'h', 0x00]));
-        assert_eq!(snapshot.entries[1].1.last(), Some(&0));
-        assert!(ClipboardSnapshot::default().is_empty());
-        assert!(ClipboardSnapshot::default().entries.is_empty());
+    fn utf16_bytes_encodes_little_endian_utf16_with_nul_terminator() {
+        assert_eq!(utf16_bytes(""), vec![0x00, 0x00]);
+        assert_eq!(utf16_bytes("hé"), vec![b'h', 0x00, 0xe9, 0x00, 0x00, 0x00]);
+        // U+1F980 encodes as UTF-16 surrogate pair 0xD83E 0xDD80 in little-endian.
+        assert_eq!(utf16_bytes("🦀"), vec![0x3e, 0xd8, 0x80, 0xdd, 0x00, 0x00]);
     }
 
     #[test]

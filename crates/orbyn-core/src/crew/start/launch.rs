@@ -181,7 +181,8 @@ impl Core {
         // stops a task already running.
         self.refuse_spent_turn_budget(brief.crew_id.as_str())?;
         // Before anything is stored, routed or started: a lead whose volume is low on disk starts no worker.
-        self.refuse_low_disk(thread).await?;
+        self.refuse_low_disk_at(std::path::Path::new(&thread.cwd), None)
+            .await?;
         self.crew_start_bus_limits(&bus_lead).await?;
         let now = crate::util::unix_now();
         // Before anything is stored: when no allowed engine is left because the run start would refuse the ones that are, the

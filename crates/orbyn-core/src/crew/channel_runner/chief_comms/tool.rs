@@ -455,16 +455,15 @@ impl Core {
             parsed.kind,
             ChiefMessageKind::Update | ChiefMessageKind::Question
         ) && let Ok(voice_cfg) = self.voice_config()
-            && self.voice.announce_chief_mid_run(
+        {
+            let _ = self.voice.announce_chief_mid_run(
                 Some(&voice_cfg),
                 &binding.scope.thread_id,
                 &binding.scope.run_id,
                 &message_id,
                 parsed.kind,
                 &sanitized_message,
-            )
-        {
-            self.record_chief_comms_spoken(&binding.scope.run_id, &message_id);
+            );
         }
         Ok(tell_user_reply(&message_id, parsed.kind, false))
     }

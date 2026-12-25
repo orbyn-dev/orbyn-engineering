@@ -12,7 +12,7 @@ use crate::crew::tests::support::harness::{KEY_MARKER, Turn, bind};
 
 /// The review task of the one lane a test asks for. A review answer lists its lanes in start order, not in a
 /// fixture's order, and a lane a repo rule adds must not become the lane the test waits on.
-fn one_lane(mut lanes: Vec<String>) -> String {
+pub(super) fn one_lane(mut lanes: Vec<String>) -> String {
     assert_eq!(
         lanes.len(),
         1,
@@ -23,7 +23,7 @@ fn one_lane(mut lanes: Vec<String>) -> String {
 
 /// The status row of the lane called `lane`, found by name: the status orders its lanes by name, so an index is not
 /// the lane the test asked for, and a lane a repo rule adds must not stand in for it.
-fn lane_row<'a>(status: &'a serde_json::Value, lane: &str) -> &'a serde_json::Value {
+pub(super) fn lane_row<'a>(status: &'a serde_json::Value, lane: &str) -> &'a serde_json::Value {
     status["lanes"]
         .as_array()
         .expect("the review status lists its lanes")
@@ -33,7 +33,7 @@ fn lane_row<'a>(status: &'a serde_json::Value, lane: &str) -> &'a serde_json::Va
 }
 
 /// The status row of the finding with this id, found by id so a reordered findings list cannot stand in for it.
-fn finding_row<'a>(status: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+pub(super) fn finding_row<'a>(status: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
     status["findings"]
         .as_array()
         .expect("the review status lists its findings")

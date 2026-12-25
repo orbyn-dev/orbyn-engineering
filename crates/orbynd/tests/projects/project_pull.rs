@@ -90,7 +90,7 @@ async fn a_project_pull_says_whether_it_pulled_or_was_up_to_date() {
 #[tokio::test]
 async fn a_pull_runs_without_the_tracking_ref_and_on_a_branch_with_no_commit() {
     let dir = TempDir::new();
-    let (work, other) = remote_and_clones(&dir);
+    let (work, _other) = remote_and_clones(&dir);
     let service = Service::start(&dir.path().join("data"), Options::default());
 
     // The branch still tracks origin/main but its remote-tracking ref is gone: the pull's own fetch brings it back.
@@ -125,7 +125,6 @@ async fn a_pull_runs_without_the_tracking_ref_and_on_a_branch_with_no_commit() {
         json!({ "status": "pulled", "branch": "main", "upstream": "origin/main" })
     );
     assert!(fresh.join("a.txt").exists());
-    let _ = other;
     service.stop().await;
 }
 

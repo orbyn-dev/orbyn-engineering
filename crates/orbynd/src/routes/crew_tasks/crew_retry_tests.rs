@@ -5,9 +5,10 @@
 use std::ops::Deref;
 
 use orbyn_contracts as wire;
-use orbyn_core::crew::Stamper;
 use serde_json::{Value, json};
 
+use super::crew_cancel_tests::audit_count;
+use super::crew_tasks_tests::seed_task;
 use super::fixture;
 
 struct Served {
@@ -48,48 +49,11 @@ impl Served {
     }
 
     fn task(&self, label: &str) -> String {
-        let stamper = Stamper {
-            crew_id: wire::CrewId::new("crew-1").unwrap(),
-            engine: wire::CrewToken::new("claude").unwrap(),
-            member: wire::CrewMember::new("lead-01").unwrap(),
-            now: wire::CrewTimestamp::new("2026-11-12T10:00:00Z").unwrap(),
-        };
-        let brief = stamper
-            .brief(&json!({
-                "kind": "implement",
-                "outcome": format!("Task {label}."),
-                "inputs": [],
-                "files": [{ "path": "src/**", "mode": "write" }],
-                "allowed_effects": ["read_repo", "write_leased", "run_checks"],
-                "stop_when": ["Done."],
-                "budget": { "turns": 20, "minutes": 30 }
-            }))
-            .unwrap();
-        let key = stamper
-            .answer_key(
-                &json!({
-                    "checks": [{ "id": "chk-run", "kind": "command",
-                        "params": { "run": "echo ok" }, "proves": "It runs." }],
-                    "protected_paths": ["tests/**"]
-                }),
-                &brief.id,
-            )
-            .unwrap();
-        self.core
-            .store
-            .create_crew_task(&brief, &key, &format!("run-{label}"))
-            .unwrap()
-            .id
+        seed_task(&self.core, label).0
     }
 
     fn audit(&self, action: &str) -> usize {
-        self.core
-            .store
-            .list_audit(None, 100)
-            .unwrap()
-            .iter()
-            .filter(|row| row.action == action)
-            .count()
+        audit_count(&self.core, action)
     }
 }
 

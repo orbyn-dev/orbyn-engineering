@@ -259,7 +259,6 @@ async fn a_refused_edit_maps_to_the_contract_error_and_never_its_raw_body() {
     match &error {
         CoreError::TrackerForbidden(message) => {
             assert_eq!(message, "Forgejo refused access to this repository.");
-            assert!(!message.contains("raw-tracker-text") && !message.contains("secret-detail"));
         }
         other => panic!("a 403 is forbidden, got {other:?}"),
     }

@@ -82,7 +82,7 @@ fn one_audit(w: &World, task: &str, action: &str) -> AuditEvent {
     rows.pop().expect("the task's one audit row")
 }
 
-fn set_times(w: &World, task: &str, created: i64, updated: i64) {
+pub(super) fn set_times(w: &World, task: &str, created: i64, updated: i64) {
     w.core
         .store
         .writer_for_test()
@@ -415,7 +415,7 @@ async fn a_restart_on_the_exact_budget_boundary_stops_without_a_resume() {
     assert_eq!(
         (run.resume_count, run.attempts),
         (0, 0),
-        "one resume then a turn were counted"
+        "no resume or turn was counted"
     );
     assert!(run.resumed_at.is_none());
     assert!(audits(&w, &id, "crew.task.resumed").is_empty());

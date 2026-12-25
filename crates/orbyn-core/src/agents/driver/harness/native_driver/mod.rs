@@ -391,7 +391,7 @@ impl EngineDriver for OrbynHarnessDriver {
         let mut input = translate_run_spec(&spec, self.limits.clone());
         input.model = Some(admitted.plan.requested_model.clone());
 
-        let prior = coding::reconcile_prior_run(&self.store, &spec.thread_id, &spec.run_id);
+        let prior = coding::reconcile_prior_run(&self.store, &spec.thread_id, &spec.run_id)?;
         if let Some(notice) = prior.context_notice.as_deref() {
             if !input.context.is_empty() {
                 input.context.push_str("\n\n");

@@ -27,15 +27,11 @@ pub enum StepRiskTier {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewRequirement {
     pub risk_tier: StepRiskTier,
-    /// Minimum number of distinct independent reviewers required.
-    pub min_reviewers: usize,
     /// Reviewer `bot_id` must never match any upstream `"work"` author's `bot_id`.
     pub exclude_work_authors: bool,
     /// High-risk reviews require a distinct `(provider, model)` from upstream work authors
     /// whenever an eligible distinct reviewer exists in the roster.
     pub prefer_distinct_model: bool,
-    /// Never downgrade review requirements when no eligible reviewer exists; escalate instead.
-    pub escalate_when_unavailable: bool,
 }
 
 /// Per-role tool and model permissions for a goal step.
@@ -126,26 +122,15 @@ pub enum ToolPolicyDecision {
 /// Derive the review requirement for a given risk tier.
 pub fn review_requirement(tier: StepRiskTier) -> ReviewRequirement {
     match tier {
-        StepRiskTier::Low => ReviewRequirement {
+        StepRiskTier::Low | StepRiskTier::Standard => ReviewRequirement {
             risk_tier: tier,
-            min_reviewers: 1,
             exclude_work_authors: true,
             prefer_distinct_model: false,
-            escalate_when_unavailable: true,
-        },
-        StepRiskTier::Standard => ReviewRequirement {
-            risk_tier: tier,
-            min_reviewers: 1,
-            exclude_work_authors: true,
-            prefer_distinct_model: false,
-            escalate_when_unavailable: true,
         },
         StepRiskTier::High => ReviewRequirement {
             risk_tier: tier,
-            min_reviewers: 1,
             exclude_work_authors: true,
             prefer_distinct_model: true,
-            escalate_when_unavailable: true,
         },
     }
 }

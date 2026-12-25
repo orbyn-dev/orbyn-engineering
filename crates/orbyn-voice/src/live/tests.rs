@@ -111,14 +111,7 @@ impl LiveFrameTransport for MockTransport {
     }
 }
 
-fn samples_to_pcm16_le(samples: &[f32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(samples.len() * 2);
-    for &sample in samples {
-        let clamped = (sample.clamp(-1.0, 1.0) * 32767.0) as i16;
-        out.extend_from_slice(&clamped.to_le_bytes());
-    }
-    out
-}
+use crate::playback::f32_to_pcm16_le;
 
 fn sample_tools() -> Vec<LiveToolSpec> {
     vec![LiveToolSpec {
@@ -198,7 +191,7 @@ async fn local_hybrid_speaks_barges_in_and_cuts_off_on_stop_phrase() {
     );
 
     // Strong user speech PCM16 triggers automatic barge-in and stops TTS.
-    let loud_speech = samples_to_pcm16_le(&FakeAudioSource::sine_wave_ms(500.0, 0.45, 160));
+    let loud_speech = f32_to_pcm16_le(&FakeAudioSource::sine_wave_ms(500.0, 0.45, 160));
     backend
         .send_audio_pcm16(&loud_speech, 16_000)
         .await
@@ -237,7 +230,7 @@ async fn local_hybrid_speaks_barges_in_and_cuts_off_on_stop_phrase() {
     backend.expire_speaking_for_test();
     assert!(!backend.is_assistant_speaking());
     let floor_before = backend.noise_floor_rms();
-    let hiss = samples_to_pcm16_le(&FakeAudioSource::sine_wave_ms(6500.0, 0.25, 160));
+    let hiss = f32_to_pcm16_le(&FakeAudioSource::sine_wave_ms(6500.0, 0.25, 160));
     for _ in 0..4 {
         backend
             .send_audio_pcm16(&hiss, 16_000)

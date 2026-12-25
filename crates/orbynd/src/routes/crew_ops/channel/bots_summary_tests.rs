@@ -5,7 +5,7 @@ use super::{fixture, serve};
 
 #[tokio::test]
 async fn bots_summary_batches_deduplicates_bounds_and_enforces_gates() {
-    let served = serve(false).await;
+    let served = serve(false);
     let project = fixtures::add_project(&served.core, &served.dir.to_string_lossy());
     let thread_a = fixtures::thread(
         &served.core,
@@ -70,13 +70,13 @@ async fn bots_summary_batches_deduplicates_bounds_and_enforces_gates() {
 
     // Empty / omitted ids returns empty threads map.
     let (status, empty_body) = served
-        .call("GET", "/api/crew/threads/bots-summary", None, false)
+        .call_person("GET", "/api/crew/threads/bots-summary", None, false)
         .await;
     assert_eq!(status, 200, "{empty_body}");
     assert_eq!(empty_body["threads"], json!({}));
 
     let (status, blank_body) = served
-        .call(
+        .call_person(
             "GET",
             "/api/crew/threads/bots-summary?ids=%20,%20",
             None,
@@ -88,7 +88,7 @@ async fn bots_summary_batches_deduplicates_bounds_and_enforces_gates() {
 
     // Multi-thread fetch matches single-thread GET /bots, deduplicates repeated IDs, and handles missing IDs.
     let (_, single_a) = served
-        .call(
+        .call_person(
             "GET",
             &format!("/api/crew/threads/{}/bots", thread_a.id),
             None,
@@ -96,7 +96,7 @@ async fn bots_summary_batches_deduplicates_bounds_and_enforces_gates() {
         )
         .await;
     let (_, single_b) = served
-        .call(
+        .call_person(
             "GET",
             &format!("/api/crew/threads/{}/bots", thread_b.id),
             None,
@@ -107,7 +107,7 @@ async fn bots_summary_batches_deduplicates_bounds_and_enforces_gates() {
         "/api/crew/threads/bots-summary?ids={},{},{},missing-thread",
         thread_a.id, thread_b.id, thread_a.id
     );
-    let (status, summary_body) = served.call("GET", &query, None, false).await;
+    let (status, summary_body) = served.call_person("GET", &query, None, false).await;
     assert_eq!(status, 200, "{summary_body}");
     assert_eq!(summary_body["threads"][&thread_a.id], single_a);
     assert_eq!(summary_body["threads"][&thread_b.id], single_b);
@@ -120,7 +120,7 @@ async fn bots_summary_batches_deduplicates_bounds_and_enforces_gates() {
         .collect::<Vec<_>>()
         .join(",");
     let (status, err_body) = served
-        .call(
+        .call_person(
             "GET",
             &format!("/api/crew/threads/bots-summary?ids={over_limit}"),
             None,
@@ -132,7 +132,6 @@ async fn bots_summary_batches_deduplicates_bounds_and_enforces_gates() {
 
     // Unauthenticated -> 401.
     let (status, _) = served
-        .inner
         .call_as(
             "GET",
             "/api/crew/threads/bots-summary?ids=t1",
@@ -144,9 +143,9 @@ async fn bots_summary_batches_deduplicates_bounds_and_enforces_gates() {
     assert_eq!(status, 401);
 
     // Remote viewer -> 200 (read-only local class).
-    let remote = serve(true).await;
+    let remote = serve(true);
     let (status, remote_body) = remote
-        .call("GET", "/api/crew/threads/bots-summary?ids=t1", None, false)
+        .call_person("GET", "/api/crew/threads/bots-summary?ids=t1", None, false)
         .await;
     assert_eq!(status, 200, "{remote_body}");
 

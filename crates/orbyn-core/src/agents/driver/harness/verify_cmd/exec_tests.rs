@@ -331,3 +331,62 @@ async fn denied_second_invocation_returns_denied_without_executing() {
     assert_eq!(receipts[0].state, StepReceiptState::Completed);
     assert_eq!(receipts[1].state, StepReceiptState::Denied);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn receipt_finalization_failure_returns_unknown_instead_of_passed() {
+    if !probe_verification_confinement().is_supported() {
+        return;
+    }
+    let f = Fixture::new();
+    let started = f.checkout.join("started.flag");
+    let release = f.checkout.join("release.flag");
+    let host = Arc::new(f.host(
+        ScriptedGate::always_approve(),
+        vec![py_profile(
+            "wait-release",
+            "import os, time\nopen('started.tmp', 'w').write('1')\nos.replace('started.tmp', 'started.flag')\ndeadline = time.monotonic() + 4.0\nwhile not os.path.exists('release.flag') and time.monotonic() < deadline: time.sleep(0.01)\nprint('done')\n",
+            5_000,
+            512,
+        )],
+    ));
+
+    let run_host = Arc::clone(&host);
+    let run_id = f.run_id.clone();
+    let thread_id = f.thread_id.clone();
+    let project_id = f.project_id.clone();
+    let checkout = f.checkout.clone();
+    let handle = tokio::spawn(async move {
+        run_host
+            .run_verification(
+                &run_id,
+                &thread_id,
+                &project_id,
+                &checkout,
+                0,
+                "call-finalize-fail",
+                "wait-release",
+                CancellationToken::new(),
+            )
+            .await
+    });
+
+    assert!(
+        wait_for_file(&started, Duration::from_secs(3)).await,
+        "confined verification process did not start"
+    );
+    let conn = rusqlite::Connection::open(f.data_dir.join("orbyn.sqlite3")).unwrap();
+    conn.execute_batch("DROP TABLE harness_step_receipts")
+        .unwrap();
+    std::fs::write(&release, "go").unwrap();
+
+    let outcome = handle.await.expect("join verification task");
+    assert!(
+        matches!(
+            outcome,
+            VerificationOutcome::Unknown { ref reason }
+                if reason.contains("failed to finalize verification step receipt")
+        ),
+        "expected Unknown on receipt finalization failure, got {outcome:?}"
+    );
+}

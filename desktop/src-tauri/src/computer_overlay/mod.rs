@@ -153,9 +153,7 @@ pub fn answer_set_mode(app: &AppHandle, request_id: String, mode: OverlayMode) {
     crate::tell_core(app, answer_line(&request_id, result))
 }
 
-fn require_caller(window: &WebviewWindow) -> Result<(), &'static str> {
-    crate::presence::require_caller(window).map_err(|_| FORBIDDEN)
-}
+use crate::presence::require_product_caller as require_caller;
 
 fn require_state_caller(window: &WebviewWindow) -> Result<(), &'static str> {
     if crate::presence::require_caller(window).is_ok() {

@@ -169,7 +169,7 @@ async fn a_high_risk_diff_waits_for_a_person_under_on_and_merges_once_released()
             .merges
             .is_empty()
     );
-    // Every step is in the ledger, with no secret and no check text.
+    // Every step is recorded in the ledger in order.
     assert_eq!(
         crate::crew::tests::autopilot::support::kinds(&m.w, &id),
         ["merge_queued", "merge_waiting", "merged"]
@@ -667,56 +667,47 @@ async fn the_lanes_owed_must_have_run_unless_a_person_released_it_and_a_release_
 #[tokio::test]
 async fn a_checks_runner_config_a_bare_folder_and_a_glob_are_held_too() {
     use crate::crew::sensitive;
-    let held = |checks: &[&str], paths: &[&str], _tree: &[&str]| {
+    let held = |checks: &[&str], paths: &[&str]| {
         let checks: Vec<String> = checks.iter().map(|c| (*c).to_owned()).collect();
         let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
         !sensitive(&paths, &[], &checks).is_empty()
     };
     // The script a runner calls lives in the runner's config.
-    assert!(held(&["npm test"], &["package.json"], &[]));
-    assert!(held(&["npm test"], &["web/package.json"], &[]));
-    assert!(held(&["make check"], &["Makefile"], &[]));
-    assert!(held(&["make check"], &["rules.mk"], &[]));
-    assert!(held(&["pytest"], &["conftest.py"], &[]));
-    assert!(held(&["python3 -m pytest tests"], &["pyproject.toml"], &[]));
-    assert!(held(&["cargo test"], &[".cargo/config.toml"], &[]));
-    assert!(held(&["cargo test"], &["crates/x/build.rs"], &[]));
-    assert!(held(&["go test ./..."], &["go.mod"], &[]));
-    assert!(held(&["just check"], &["justfile"], &[]));
-    assert!(held(&["vitest run"], &["vitest.config.ts"], &[]));
-    // A bare word is a folder, and a glob is expanded against the tree.
-    assert!(held(&["pytest tests"], &["tests/test_a.py"], &[]));
+    assert!(held(&["npm test"], &["package.json"]));
+    assert!(held(&["npm test"], &["web/package.json"]));
+    assert!(held(&["make check"], &["Makefile"]));
+    assert!(held(&["make check"], &["rules.mk"]));
+    assert!(held(&["pytest"], &["conftest.py"]));
+    assert!(held(&["python3 -m pytest tests"], &["pyproject.toml"]));
+    assert!(held(&["cargo test"], &[".cargo/config.toml"]));
+    assert!(held(&["cargo test"], &["crates/x/build.rs"]));
+    assert!(held(&["go test ./..."], &["go.mod"]));
+    assert!(held(&["just check"], &["justfile"]));
+    assert!(held(&["vitest run"], &["vitest.config.ts"]));
+    // A bare word matches its folder, and a glob matches its pattern.
+    assert!(held(&["pytest tests"], &["tests/test_a.py"]));
     // A new file that matches a glob is held too: the check's loop will run it.
     assert!(held(
         &["shellcheck scripts/*.sh"],
-        &["scripts/brand_new.sh"],
-        &[]
+        &["scripts/brand_new.sh"]
     ));
-    assert!(held(&["eslint src"], &["eslint.config.js"], &[]));
-    assert!(held(&["eslint src"], &[".eslintrc.json"], &[]));
-    assert!(held(&["tsc --noEmit"], &["tsconfig.build.json"], &[]));
-    assert!(held(&["ruff check"], &["ruff.toml"], &[]));
-    assert!(held(&["cargo clippy"], &["clippy.toml"], &[]));
-    assert!(held(&["cargo fmt --check"], &["rustfmt.toml"], &[]));
-    assert!(held(&["golangci-lint run"], &[".golangci.yml"], &[]));
-    assert!(held(&["deno test"], &["deno.json"], &[]));
-    assert!(held(&["pnpm test"], &["pnpm-workspace.yaml"], &[]));
-    assert!(held(&["yarn test"], &[".yarnrc.yml"], &[]));
-    assert!(held(
-        &["shellcheck scripts/*.sh"],
-        &["scripts/a.sh"],
-        &["scripts/a.sh", "scripts/b.sh"]
-    ));
-    assert!(held(&["sh ./scripts/check.sh"], &["scripts/check.sh"], &[]));
+    assert!(held(&["eslint src"], &["eslint.config.js"]));
+    assert!(held(&["eslint src"], &[".eslintrc.json"]));
+    assert!(held(&["tsc --noEmit"], &["tsconfig.build.json"]));
+    assert!(held(&["ruff check"], &["ruff.toml"]));
+    assert!(held(&["cargo clippy"], &["clippy.toml"]));
+    assert!(held(&["cargo fmt --check"], &["rustfmt.toml"]));
+    assert!(held(&["golangci-lint run"], &[".golangci.yml"]));
+    assert!(held(&["deno test"], &["deno.json"]));
+    assert!(held(&["pnpm test"], &["pnpm-workspace.yaml"]));
+    assert!(held(&["yarn test"], &[".yarnrc.yml"]));
+    assert!(held(&["shellcheck scripts/*.sh"], &["scripts/a.sh"]));
+    assert!(held(&["sh ./scripts/check.sh"], &["scripts/check.sh"]));
     // Unrelated work, and a runner the checks do not use, is not held.
-    assert!(!held(&["npm test"], &["src/a.ts", "README.md"], &[]));
-    assert!(!held(&["cargo test"], &["package.json"], &[]));
-    assert!(!held(&["pytest tests"], &["src/a.py"], &[]));
-    assert!(!held(
-        &["shellcheck scripts/*.sh"],
-        &["docs/a.md"],
-        &["scripts/a.sh"]
-    ));
+    assert!(!held(&["npm test"], &["src/a.ts", "README.md"]));
+    assert!(!held(&["cargo test"], &["package.json"]));
+    assert!(!held(&["pytest tests"], &["src/a.py"]));
+    assert!(!held(&["shellcheck scripts/*.sh"], &["docs/a.md"]));
 }
 
 #[test]

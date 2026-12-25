@@ -1,6 +1,5 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use orbyn_contracts::{
@@ -205,39 +204,12 @@ impl Live {
         self.mcp.push_ok(move |spec, tx| f(&core, &t, spec, tx));
     }
 
-    async fn wait<T>(&self, mut check: impl FnMut() -> Option<T>) -> T {
-        let mut rx = self.core.store.subscribe_run_changes();
-        tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                if let Some(val) = check() {
-                    return val;
-                }
-                let _ = rx.changed().await;
-            }
-        })
-        .await
-        .expect("timed out")
-    }
-
     async fn wait_run(&self, id: &str) -> Run {
-        self.wait(|| {
-            let r = self.core.store.run(id).unwrap();
-            r.state.is_terminal().then_some(r)
-        })
-        .await
+        super::e2e_harness::wait_run_terminal(&self.core, id).await
     }
 
     async fn wait_idle(&self, tid: &str, min_runs: i64) -> Run {
-        let s = &self.core.store;
-        self.wait(|| {
-            (s.run_count(tid).unwrap() >= min_runs
-                && s.thread(tid).unwrap().active_run.is_none()
-                && s.list_queue(tid).unwrap().is_empty())
-            .then(|| s.latest_run(tid).unwrap())
-            .flatten()
-            .filter(|r| r.state.is_terminal())
-        })
-        .await
+        super::e2e_harness::wait_thread_idle(&self.core, tid, min_runs).await
     }
 
     async fn run_on(&self, tid: &str, text: &str) -> Run {
@@ -256,16 +228,7 @@ impl Live {
     }
 
     fn custom(&self, tid: &str, name: &str) -> Vec<Value> {
-        self.core
-            .store
-            .events_after(tid, 0, 500)
-            .unwrap()
-            .into_iter()
-            .filter_map(|r| match r.event {
-                AgUiEvent::Custom { name: n, value } if n == name => Some(value),
-                _ => None,
-            })
-            .collect()
+        super::e2e_harness::custom_events(&self.core, tid, name)
     }
 
     fn has_msg(&self, tid: &str, needle: &str) -> bool {

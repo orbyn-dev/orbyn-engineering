@@ -12,15 +12,14 @@
 use axum::Json;
 use axum::Router;
 use axum::extract::State;
-use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::post;
-use orbyn_core::CoreError;
 use orbyn_core::crew::dev_seed_merges::DevSeedMerge;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::http::{ApiFailure, ApiJson, ApiResult, AppState};
+use super::crew_skill_proposals::map_core;
+use crate::http::{ApiJson, ApiResult, AppState};
 
 /// The debug routes whose flag is on. Merged into the `local_only` block of `crew::routes`.
 pub fn routes(proposals: bool, merges: bool) -> Router<AppState> {
@@ -73,18 +72,6 @@ fn default_lessons() -> u32 {
 
 fn default_area() -> String {
     "src/dev-seed".to_owned()
-}
-
-fn invalid(message: &str) -> ApiFailure {
-    ApiFailure::new(StatusCode::BAD_REQUEST, "invalid", message)
-}
-
-/// The contract's `invalid` for a bad count; every other error keeps its status and code (`not_found`).
-fn map_core<T>(result: orbyn_core::Result<T>) -> ApiResult<T> {
-    result.map_err(|error| match error {
-        CoreError::Invalid(message) => invalid(&message),
-        other => other.into(),
-    })
 }
 
 async fn seed_proposal(

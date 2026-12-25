@@ -48,21 +48,7 @@ pub fn resample_to_16k_mono(interleaved: &[f32], channels: usize, from_rate_hz: 
         return mono;
     }
 
-    let out_len = ((mono.len() as u128 * TARGET_SAMPLE_RATE_HZ as u128) / from_rate_hz as u128)
-        .max(1) as usize;
-    let ratio = (from_rate_hz as f64) / (TARGET_SAMPLE_RATE_HZ as f64);
-    let last_idx = mono.len().saturating_sub(1);
-
-    let mut out = Vec::with_capacity(out_len);
-    for i in 0..out_len {
-        let src_pos = (i as f64) * ratio;
-        let idx0 = (src_pos.floor() as usize).min(last_idx);
-        let idx1 = (idx0 + 1).min(last_idx);
-        let frac = (src_pos - idx0 as f64) as f32;
-        let sample = mono[idx0] + (mono[idx1] - mono[idx0]) * frac;
-        out.push(sample.clamp(-1.0, 1.0));
-    }
-    out
+    crate::playback::resample_mono(&mono, from_rate_hz, TARGET_SAMPLE_RATE_HZ)
 }
 
 /// Deterministic in-memory audio source for unit and CI tests.
@@ -133,7 +119,7 @@ impl AudioSource for FakeAudioSource {
             return Ok(None);
         }
         let take = max_samples.max(1).min(self.samples.len() - self.cursor);
-        let timestamp_ms = ((self.cursor as u64) * 1_000) / (self.sample_rate_hz.max(1) as u64);
+        let timestamp_ms = ((self.cursor as u64) * 1_000) / (self.sample_rate_hz as u64);
         let slice = &self.samples[self.cursor..self.cursor + take];
         self.cursor += take;
 
@@ -176,7 +162,6 @@ mod live {
         stream: Option<Stream>,
         ring: Arc<Mutex<VecDeque<f32>>>,
         started_at: Instant,
-        emitted_samples: u64,
         stopped: bool,
     }
 
@@ -281,7 +266,6 @@ mod live {
                 stream: Some(stream),
                 ring,
                 started_at: Instant::now(),
-                emitted_samples: 0,
                 stopped: false,
             })
         }
@@ -323,7 +307,6 @@ mod live {
             }
 
             let timestamp_ms = self.started_at.elapsed().as_millis().min(u64::MAX as u128) as u64;
-            self.emitted_samples = self.emitted_samples.saturating_add(out.len() as u64);
 
             Ok(Some(AudioFrame {
                 samples: out,

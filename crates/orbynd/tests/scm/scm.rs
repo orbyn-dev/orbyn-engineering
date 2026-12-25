@@ -872,9 +872,7 @@ async fn writes_reach_the_forge_with_their_arguments_and_are_audited() {
     let log = f.log();
     for expected in [
         "pr comment 12 --body plain",
-        "commit_id=abc -f path=path=a.rs"
-            .replace("path=path=", "path=")
-            .as_str(),
+        "commit_id=abc -f path=a.rs",
         "repos/{owner}/{repo}/pulls/12/comments/11/replies",
         "repos/{owner}/{repo}/issues/comments/7/reactions -f content=rocket",
         "resolveReviewThread",

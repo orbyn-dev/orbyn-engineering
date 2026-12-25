@@ -406,8 +406,8 @@ fn execute(
             unresolved_n: None,
         };
         store.crew_backtest_save_lane(run_id, &row, &[])?;
-        // Each finding with its fingerprint; a fingerprint seen twice on one pull request is one finding.
-        let mut found: Vec<(PastFinding, String)> = Vec::new();
+        // Each finding; a fingerprint seen twice on one pull request is one finding.
+        let mut found: Vec<PastFinding> = Vec::new();
         let mut seen = BTreeSet::new();
         let mut replayed = BTreeSet::new();
         let mut state = LaneState::Done;
@@ -434,20 +434,18 @@ fn execute(
             replayed.insert(pr.number);
             for finding in replay.findings {
                 if seen.insert((pr.number, finding.fingerprint.clone())) {
-                    let past = PastFinding {
+                    found.push(PastFinding {
                         pr: pr.number,
                         lane: spec.lane.clone(),
                         engine: spec.engine.clone(),
                         model: spec.model.clone(),
-                        fingerprint: finding.fingerprint.clone(),
+                        fingerprint: finding.fingerprint,
                         files: finding.files,
-                    };
-                    found.push((past, finding.fingerprint));
+                    });
                 }
             }
         }
         row.state = state;
-        let past: Vec<PastFinding> = found.iter().map(|(f, _)| f.clone()).collect();
         // A stopped lane is scored on the pull requests it did replay; a failed lane is not scored.
         // A lane stopped before its first replay saw no pull request: it is not scored, which is not zero escapes.
         let scored = measured.is_some()
@@ -482,24 +480,27 @@ fn execute(
                         .count(),
                 ));
             }
-            row.caught_n = Some(rates_caught(&past, &scoped));
+            row.caught_n = Some(rates_caught(&found, &scoped));
         }
         if state == LaneState::Failed {
             failed += 1;
         }
         let stored: Vec<BacktestResultRow> = found
-            .iter()
-            .map(|(f, fp)| BacktestResultRow {
-                lane: f.lane.clone(),
-                engine: f.engine.clone(),
-                pr: f.pr,
-                finding_fp: fp.clone(),
+            .into_iter()
+            .map(|f| {
                 // Without a measured log nothing is known about escapes: not a miss, so never `unmatched`.
-                outcome: if scored && !unresolved_prs.contains(&f.pr) {
-                    outcome_of(f, &scoped)
+                let outcome = if scored && !unresolved_prs.contains(&f.pr) {
+                    outcome_of(&f, &scoped)
                 } else {
                     ResultOutcome::NotMeasured
-                },
+                };
+                BacktestResultRow {
+                    lane: f.lane,
+                    engine: f.engine,
+                    pr: f.pr,
+                    finding_fp: f.fingerprint,
+                    outcome,
+                }
             })
             .collect();
         store.crew_backtest_save_lane(run_id, &row, &stored)?;

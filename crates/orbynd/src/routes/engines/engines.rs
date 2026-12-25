@@ -342,37 +342,6 @@ struct ProviderListWire {
     install_commands: std::collections::BTreeMap<String, String>,
 }
 
-impl From<orbyn_contracts::ProviderList> for ProviderListWire {
-    fn from(list: orbyn_contracts::ProviderList) -> Self {
-        let mut install_commands = std::collections::BTreeMap::new();
-        for &id in orbyn_core::agents::engines::install::INSTALLABLE_IDS {
-            let installed = list.providers.iter().any(|entry| {
-                entry.id == id
-                    && entry.registered
-                    && !entry
-                        .labels
-                        .contains(&orbyn_contracts::ProviderLabel::NotFound)
-                    && !entry
-                        .labels
-                        .contains(&orbyn_contracts::ProviderLabel::CantStart)
-            });
-            if !installed
-                && let Some(command) = orbyn_core::agents::engines::install::install_command(id)
-            {
-                install_commands.insert(id.to_owned(), command);
-            }
-        }
-        Self {
-            providers: list
-                .providers
-                .into_iter()
-                .map(ProviderEntryWire::from)
-                .collect(),
-            install_commands,
-        }
-    }
-}
-
 #[derive(Serialize)]
 struct EngineInstallsWire {
     #[serde(flatten)]
@@ -664,7 +633,15 @@ mod tests {
                 },
             ],
         };
-        let wire = ProviderListWire::from(list.clone());
+        let wire = ProviderListWire {
+            providers: list
+                .providers
+                .iter()
+                .cloned()
+                .map(ProviderEntryWire::from)
+                .collect(),
+            install_commands: std::collections::BTreeMap::new(),
+        };
         let json = serde_json::to_value(&wire).unwrap();
         assert_eq!(
             json["providers"][0]["install_command"].as_str(),
@@ -677,48 +654,49 @@ mod tests {
     }
 
     #[test]
-    fn provider_list_wire_populates_install_commands_for_missing_and_cant_start_entries() {
-        let list = ProviderList {
-            providers: vec![
-                ProviderEntry {
-                    id: "codex".into(),
-                    name: "Codex".into(),
-                    group: ProviderGroup::InUse,
-                    labels: Vec::new(),
-                    note: None,
-                    registered: true,
-                    openable: true,
-                },
-                ProviderEntry {
-                    id: "antigravity".into(),
-                    name: "Antigravity".into(),
-                    group: ProviderGroup::CantStart,
-                    labels: vec![ProviderLabel::CantStart],
-                    note: None,
-                    registered: false,
-                    openable: false,
-                },
-                ProviderEntry {
-                    id: "kiro".into(),
-                    name: "Kiro".into(),
-                    group: ProviderGroup::CantStart,
-                    labels: vec![ProviderLabel::CantStart],
-                    note: None,
-                    registered: true,
-                    openable: false,
-                },
-                ProviderEntry {
-                    id: "opencode".into(),
-                    name: "OpenCode".into(),
-                    group: ProviderGroup::More,
-                    labels: Vec::new(),
-                    note: None,
-                    registered: false,
-                    openable: true,
-                },
-            ],
+    fn provider_entry_wire_populates_install_command_for_missing_and_cant_start_entries() {
+        let providers = vec![
+            ProviderEntry {
+                id: "codex".into(),
+                name: "Codex".into(),
+                group: ProviderGroup::InUse,
+                labels: Vec::new(),
+                note: None,
+                registered: true,
+                openable: true,
+            },
+            ProviderEntry {
+                id: "antigravity".into(),
+                name: "Antigravity".into(),
+                group: ProviderGroup::CantStart,
+                labels: vec![ProviderLabel::CantStart],
+                note: None,
+                registered: false,
+                openable: false,
+            },
+            ProviderEntry {
+                id: "kiro".into(),
+                name: "Kiro".into(),
+                group: ProviderGroup::CantStart,
+                labels: vec![ProviderLabel::CantStart],
+                note: None,
+                registered: true,
+                openable: false,
+            },
+            ProviderEntry {
+                id: "opencode".into(),
+                name: "OpenCode".into(),
+                group: ProviderGroup::More,
+                labels: Vec::new(),
+                note: None,
+                registered: false,
+                openable: true,
+            },
+        ];
+        let wire = ProviderListWire {
+            providers: providers.into_iter().map(ProviderEntryWire::from).collect(),
+            install_commands: std::collections::BTreeMap::new(),
         };
-        let wire = ProviderListWire::from(list);
         let json = serde_json::to_value(&wire).unwrap();
 
         assert!(json["providers"][0].get("install_command").is_none());
@@ -734,15 +712,6 @@ mod tests {
             json["providers"][3]["install_command"].as_str(),
             orbyn_core::agents::engines::install::install_command("opencode").as_deref()
         );
-
-        assert!(json["install_commands"].get("codex").is_none());
-        for id in ["antigravity", "kiro", "pi", "fx", "opencode"] {
-            assert_eq!(
-                json["install_commands"].get(id).and_then(|v| v.as_str()),
-                orbyn_core::agents::engines::install::install_command(id).as_deref(),
-                "{id}: {json}"
-            );
-        }
     }
 
     #[test]

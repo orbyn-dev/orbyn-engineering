@@ -8,11 +8,11 @@ use std::ops::Deref;
 
 use orbyn_contracts as wire;
 use orbyn_core::Core;
-use orbyn_core::crew::Stamper;
 use orbyn_core::crew::fixtures::{self, merge_record};
 use serde_json::{Value, json};
 
 use super::crew::guards;
+use super::crew_tasks_tests::seed_task;
 use super::fixture;
 use orbyn_core::crew::changes::{READS, STATE_CHANGING, changes_crew_state};
 
@@ -120,43 +120,6 @@ async fn second_engine_notices_are_persistent_preview_gated_and_dismissed_only_l
         404
     );
     assert_eq!(off.call("POST", &path, Some(json!({}))).await.0, 404);
-}
-
-/// A task with a stored brief and key, and the text of one of the key's checks.
-fn seed_task(core: &Core, label: &str) -> (String, String) {
-    let stamper = Stamper {
-        crew_id: wire::CrewId::new("crew-1").unwrap(),
-        engine: wire::CrewToken::new("claude").unwrap(),
-        member: wire::CrewMember::new("lead-01").unwrap(),
-        now: wire::CrewTimestamp::new("2026-11-12T10:00:00Z").unwrap(),
-    };
-    let brief = stamper
-        .brief(&json!({
-            "kind": "implement",
-            "outcome": format!("Task {label}."),
-            "inputs": [],
-            "files": [{ "path": "src/**", "mode": "write" }],
-            "allowed_effects": ["read_repo", "write_leased", "run_checks"],
-            "stop_when": ["Done."],
-            "budget": { "turns": 20, "minutes": 30 }
-        }))
-        .unwrap();
-    let key_command = format!("echo key-check-{label}-text");
-    let key = stamper
-        .answer_key(
-            &json!({
-                "checks": [{ "id": "chk-run", "kind": "command", "params": { "run": key_command },
-                    "proves": "It runs." }],
-                "protected_paths": ["tests/**"]
-            }),
-            &brief.id,
-        )
-        .unwrap();
-    let task = core
-        .store
-        .create_crew_task(&brief, &key, &format!("run-{label}"))
-        .unwrap();
-    (task.id, key_command)
 }
 
 #[tokio::test]
@@ -658,7 +621,7 @@ async fn an_answer_to_a_merge_refuses_what_it_should_before_the_core_acts() {
             .contains("merge lead")
     );
     assert!(!stored.comment.unwrap().contains(&secret_label));
-    // A short prefix of the commit the person saw is enough; the answer is recorded.
+    // A short prefix of the commit the person saw is refused; the whole commit is required.
     let (status, _) = app
         .call(
             "POST",

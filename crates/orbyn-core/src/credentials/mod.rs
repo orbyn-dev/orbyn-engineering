@@ -315,48 +315,40 @@ impl Credentials {
 }
 
 impl Credentials {
-    /// Whether a tracker token is saved. Never the token.
-    pub fn tracker_saved(&self, tracker: &str) -> Result<bool, CredentialError> {
-        let account = tracker_account(tracker)?;
-        match self.backend.get(&self.service, &account) {
+    pub(super) fn account_saved(&self, account: &str) -> Result<bool, CredentialError> {
+        match self.backend.get(&self.service, account) {
             Ok(Some(bytes)) => Ok(!bytes.is_empty()),
             Ok(None) => Ok(false),
             Err(failure) => Err(Self::map(failure)),
         }
     }
 
-    /// Saves or replaces a tracker token. The caller drops its copy right after.
-    pub fn tracker_save(&self, tracker: &str, token: &str) -> Result<(), CredentialError> {
-        let account = tracker_account(tracker)?;
-        let token = token.trim();
-        if token.is_empty()
-            || token.len() > MAX_KEY_LEN
-            || token.chars().any(|c| c.is_whitespace() || c.is_control())
+    pub(super) fn account_save(&self, account: &str, value: &str) -> Result<(), CredentialError> {
+        let value = value.trim();
+        if value.is_empty()
+            || value.len() > MAX_KEY_LEN
+            || value.chars().any(|c| c.is_whitespace() || c.is_control())
         {
             return Err(CredentialError::InvalidKey);
         }
         self.backend
-            .set(&self.service, &account, token.as_bytes())
+            .set(&self.service, account, value.as_bytes())
             .map_err(Self::map)
     }
 
-    /// Deletes the token. Fine when there is none.
-    pub fn tracker_remove(&self, tracker: &str) -> Result<(), CredentialError> {
-        let account = tracker_account(tracker)?;
+    pub(super) fn account_remove(&self, account: &str) -> Result<(), CredentialError> {
         self.backend
-            .delete(&self.service, &account)
+            .delete(&self.service, account)
             .map_err(Self::map)
     }
 
-    /// The token for a request to the tracker's own host, and nowhere else.
-    pub fn tracker_token(
+    pub(super) fn account_secret(
         &self,
-        tracker: &str,
+        account: &str,
     ) -> Result<Option<Zeroizing<String>>, CredentialError> {
-        let account = tracker_account(tracker)?;
         match self
             .backend
-            .get(&self.service, &account)
+            .get(&self.service, account)
             .map_err(Self::map)?
         {
             Some(bytes) if !bytes.is_empty() => String::from_utf8(bytes.to_vec())
@@ -364,6 +356,29 @@ impl Credentials {
                 .map_err(|_| CredentialError::Failed),
             _ => Ok(None),
         }
+    }
+
+    /// Whether a tracker token is saved. Never the token.
+    pub fn tracker_saved(&self, tracker: &str) -> Result<bool, CredentialError> {
+        self.account_saved(&tracker_account(tracker)?)
+    }
+
+    /// Saves or replaces a tracker token. The caller drops its copy right after.
+    pub fn tracker_save(&self, tracker: &str, token: &str) -> Result<(), CredentialError> {
+        self.account_save(&tracker_account(tracker)?, token)
+    }
+
+    /// Deletes the token. Fine when there is none.
+    pub fn tracker_remove(&self, tracker: &str) -> Result<(), CredentialError> {
+        self.account_remove(&tracker_account(tracker)?)
+    }
+
+    /// The token for a request to the tracker's own host, and nowhere else.
+    pub fn tracker_token(
+        &self,
+        tracker: &str,
+    ) -> Result<Option<Zeroizing<String>>, CredentialError> {
+        self.account_secret(&tracker_account(tracker)?)
     }
 }
 
@@ -375,12 +390,7 @@ impl Credentials {
 
     /// Whether a Claude router auth token is saved for this instance. Never the token.
     pub fn claude_router_token_saved(&self, instance_id: &str) -> Result<bool, CredentialError> {
-        let account = claude_router_account(instance_id)?;
-        match self.backend.get(&self.service, &account) {
-            Ok(Some(bytes)) => Ok(!bytes.is_empty()),
-            Ok(None) => Ok(false),
-            Err(failure) => Err(Self::map(failure)),
-        }
+        self.account_saved(&claude_router_account(instance_id)?)
     }
 
     /// Saves or replaces a Claude router auth token for this instance.
@@ -389,25 +399,12 @@ impl Credentials {
         instance_id: &str,
         token: &str,
     ) -> Result<(), CredentialError> {
-        let account = claude_router_account(instance_id)?;
-        let token = token.trim();
-        if token.is_empty()
-            || token.len() > MAX_KEY_LEN
-            || token.chars().any(|c| c.is_whitespace() || c.is_control())
-        {
-            return Err(CredentialError::InvalidKey);
-        }
-        self.backend
-            .set(&self.service, &account, token.as_bytes())
-            .map_err(Self::map)
+        self.account_save(&claude_router_account(instance_id)?, token)
     }
 
     /// Deletes the saved Claude router auth token. Fine when there is none.
     pub fn claude_router_token_remove(&self, instance_id: &str) -> Result<(), CredentialError> {
-        let account = claude_router_account(instance_id)?;
-        self.backend
-            .delete(&self.service, &account)
-            .map_err(Self::map)
+        self.account_remove(&claude_router_account(instance_id)?)
     }
 
     /// The Claude router auth token for a child's `ANTHROPIC_AUTH_TOKEN` environment variable,

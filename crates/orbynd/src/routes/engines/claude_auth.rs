@@ -126,7 +126,7 @@ async fn blocking_cred<T: Send + 'static>(
 
 /// Runs a keychain-touching Core call off the async thread. Binding refusals carry their own
 /// status and code through `CoreError`.
-async fn blocking_core<T: Send + 'static>(
+pub(super) async fn blocking_core<T: Send + 'static>(
     work: impl FnOnce() -> orbyn_core::Result<T> + Send + 'static,
 ) -> ApiResult<T> {
     match tokio::task::spawn_blocking(work).await {

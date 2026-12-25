@@ -2,90 +2,14 @@
 //! explicit connection probes, revocation, effective inherited model resolution,
 //! restart persistence, and `Person` vs `Local` route access control.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
+use super::routing_mock::{LoopbackProviderServer, MockReply};
 use crate::support::{Options, Service, TempDir};
-
-struct LoopbackModelServer {
-    addr: std::net::SocketAddr,
-    hits: Arc<AtomicUsize>,
-    stop: CancellationToken,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl LoopbackModelServer {
-    async fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("local addr");
-        let hits = Arc::new(AtomicUsize::new(0));
-        let hits_c = Arc::clone(&hits);
-        let stop = CancellationToken::new();
-        let stop_c = stop.clone();
-        let task = tokio::spawn(async move {
-            loop {
-                let accepted = tokio::select! {
-                    biased;
-                    _ = stop_c.cancelled() => break,
-                    res = listener.accept() => res,
-                };
-                let Ok((mut stream, _)) = accepted else { break };
-                let hits = Arc::clone(&hits_c);
-                tokio::spawn(async move {
-                    let mut buf = vec![0u8; 4096];
-                    let n = stream.read(&mut buf).await.unwrap_or(0);
-                    let req = String::from_utf8_lossy(&buf[..n]);
-                    let mut parts = req.lines().next().unwrap_or("").split_whitespace();
-                    let (m, p) = (parts.next().unwrap_or("GET"), parts.next().unwrap_or("/"));
-                    hits.fetch_add(1, Ordering::SeqCst);
-                    let (st, body) = match (m, p) {
-                        ("GET", "/v1/models") => (
-                            "200 OK",
-                            json!({ "data": [{ "id": "local-discovered-a" }] }).to_string(),
-                        ),
-                        ("POST", "/v1/chat/completions") => (
-                            "200 OK",
-                            json!({
-                                "id": "c1",
-                                "choices": [{ "message": { "role": "assistant", "content": "ok" } }]
-                            })
-                            .to_string(),
-                        ),
-                        _ => ("404 Not Found", "{}".into()),
-                    };
-                    let resp = format!(
-                        "HTTP/1.1 {st}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                    let _ = stream.write_all(resp.as_bytes()).await;
-                });
-            }
-        });
-        Self {
-            addr,
-            hits,
-            stop,
-            task,
-        }
-    }
-
-    fn base_url(&self) -> String {
-        format!("http://127.0.0.1:{}", self.addr.port())
-    }
-}
-
-impl Drop for LoopbackModelServer {
-    fn drop(&mut self) {
-        self.stop.cancel();
-        self.task.abort();
-    }
-}
 
 fn local_payload(id: &str, name: &str, url: &str) -> Value {
     json!({
@@ -157,10 +81,24 @@ async fn get_eff(svc: &Service, query: &str) -> (u16, Value) {
 
 #[tokio::test]
 async fn crud_probe_inheritance_and_restart_persistence() {
-    let server = LoopbackModelServer::start().await;
+    let server =
+        LoopbackProviderServer::start(|_, req| match (req.method.as_str(), req.path.as_str()) {
+            ("GET", "/v1/models") => {
+                MockReply::Json(200, json!({ "data": [{ "id": "local-discovered-a" }] }))
+            }
+            ("POST", "/v1/chat/completions") => MockReply::Json(
+                200,
+                json!({
+                    "id": "c1",
+                    "choices": [{ "message": { "role": "assistant", "content": "ok" } }]
+                }),
+            ),
+            _ => MockReply::Json(404, json!({})),
+        })
+        .await;
     let dir = TempDir::new();
     let svc = Service::start(&dir.path().join("data"), Options::default());
-    let url = server.base_url();
+    let url = server.url("");
 
     let (st, list) = call(&svc, Method::GET, "/api/harness/profiles", None, None).await;
     assert_eq!((st, list["profiles"].clone()), (200, json!([])));
@@ -173,7 +111,7 @@ async fn crud_probe_inheritance_and_restart_persistence() {
     assert_eq!(c["is_local_loopback"], true);
     let p_proj = local_payload("project-local", "Project Local", &url);
     assert_eq!(post_profile(&svc, p_proj, None).await.0, 200);
-    assert_eq!(server.hits.load(Ordering::SeqCst), 0);
+    assert_eq!(server.request_count(), 0);
 
     let body = json!({ "allow_metered_text_probe": false });
     let (st, p) = test_probe(&svc, "global-local", body, None).await;
