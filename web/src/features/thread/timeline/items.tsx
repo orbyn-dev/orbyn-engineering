@@ -77,11 +77,11 @@ function Message({ item, live, quoteToBot }: { item: MessageItem; live: boolean;
       {chief ? <ChiefMessageHeader meta={chief} /> : null}
       {plan ? (
         <>
-          {textAroundPlan(item.text) ? <Markdown text={textAroundPlan(item.text)} renderText={renderBotMentions} /> : null}
+          {textAroundPlan(item.text) ? <Markdown text={textAroundPlan(item.text)} renderText={renderBotMentions} streaming={live && !item.done} /> : null}
           <PlanCard text={plan} />
         </>
       ) : (
-        <Markdown text={item.text} renderText={renderBotMentions} />
+        <Markdown text={item.text} renderText={renderBotMentions} streaming={live && !item.done} />
       )}
       {chief ? <ChiefMessageFooter meta={chief} runId={item.runId} /> : null}
     </>
