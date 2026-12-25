@@ -14,7 +14,6 @@ type Request = {
   changes: ReturnType<typeof pendingCodeChanges>;
   external: ExternalDirtyBuffer[];
 };
-type ReloadRequest = Request & { force: boolean };
 type Reply = "arm" | "show" | "confirm" | "cancel" | "install" | "block" | "resume";
 
 function collectPending() {
@@ -77,7 +76,7 @@ function formatDrafts(changes: Request["changes"], external: ExternalDirtyBuffer
 /** Mounted independently of Chat, Code, Settings and the native host's return screen. */
 export function CodeQuitGuard() {
   const [request, setRequest] = useState<Request>();
-  const [reloadRequest, setReloadRequest] = useState<ReloadRequest>();
+  const [reloadRequest, setReloadRequest] = useState<Request>();
   const [installation, setInstallation] = useState<number>();
   const [reconnect, setReconnect] = useState<Request>();
   const [paused, setPaused] = useState(false);
@@ -138,12 +137,8 @@ export function CodeQuitGuard() {
     const receiveReload = (event: Event) => {
       const detail = (event as CustomEvent<unknown>).detail as { id?: unknown; force?: unknown } | null | undefined;
       const id = detail?.id;
-      const force = detail?.force;
-      if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1 || typeof force !== "boolean") return;
-      if (openReloadId.current === id) {
-        setReloadRequest((current) => current && current.id === id ? { ...current, force: current.force || force } : current);
-        return;
-      }
+      if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1 || typeof detail?.force !== "boolean") return;
+      if (openReloadId.current === id) return;
       if (reloadHandling.current && openReloadId.current === null && inFlightReloadId.current === id) {
         return;
       }
@@ -165,7 +160,7 @@ export function CodeQuitGuard() {
       }
       openReloadId.current = id;
       setError("");
-      setReloadRequest({ id, force, changes, external });
+      setReloadRequest({ id, changes, external });
     };
     const install = (id: number) => {
       // The download can finish long after the Updates page closed. Make the
@@ -426,7 +421,7 @@ export function CodeQuitGuard() {
           reloadHandling.current = false;
         } else {
           setError(reason instanceof Error ? reason.message : "Couldn’t reload. Your remaining edits are still open.");
-          setReloadRequest({ id: reloadRequest.id, force: reloadRequest.force, ...collectPending() });
+          setReloadRequest({ id: reloadRequest.id, ...collectPending() });
         }
       } finally {
         setBusy(false);

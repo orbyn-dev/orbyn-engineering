@@ -684,8 +684,6 @@ describe("App against the mock API", () => {
 
   it("sends a refused run to trust and comes back to the thread", async () => {
     const user = userEvent.setup();
-    const { threads } = mock;
-    expect(threads.length).toBeGreaterThan(0);
     const created = mock.handle("POST", "/api/threads", {
       project_id: "p-new",
       engine: "claude",

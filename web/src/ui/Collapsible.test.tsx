@@ -48,12 +48,16 @@ it("flushes the collapsed grid state before clearing data-collapsed on open and 
 it("settles immediately on close when transitionDuration is 0s (reduced motion)", () => {
   vi.useFakeTimers();
   const originalMatchMedia = window.matchMedia;
-  window.matchMedia = ((query: string) => ({
+  window.matchMedia = (query: string): MediaQueryList => ({
     matches: query === "(prefers-reduced-motion: reduce)",
     media: query,
+    onchange: null,
     addEventListener() {},
     removeEventListener() {},
-  })) as unknown as typeof window.matchMedia;
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => false,
+  });
   try {
     const { container } = render(
       <Collapsible summary="Reduced" defaultOpen>
