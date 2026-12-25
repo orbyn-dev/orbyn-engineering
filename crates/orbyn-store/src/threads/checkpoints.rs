@@ -401,7 +401,7 @@ impl Store {
                 "UPDATE threads SET handoff = ?2, engine_session = NULL WHERE id = ?1",
                 params![thread_id, handoff],
             )?;
-            Ok(())
+            Self::forget_active_session_watermark(tx, thread_id)
         })
     }
 
@@ -420,10 +420,10 @@ impl Store {
         self.commit(|tx, appended| {
             insert_audit(tx, audit)?;
             if let Some(handoff) = handoff {
-                tx.execute(
-                    "UPDATE threads SET handoff = ?2, engine_session = NULL WHERE id = ?1",
-                    params![thread_id, handoff],
-                )?;
+                // A fallback rewind cannot roll back the providers' saved sessions.
+                // Any of them may still contain discarded turns, so invalidate them
+                // with the handoff before an engine switch can resume one.
+                ledger::record_rewind_handoff(tx, thread_id, handoff)?;
             } else if let Some(moved) = session_move {
                 tx.execute(
                     "UPDATE threads SET engine_session = ?2 WHERE id = ?1",
