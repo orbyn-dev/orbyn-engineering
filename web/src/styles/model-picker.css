@@ -19,7 +19,8 @@
 button.composer-control {
   cursor: pointer;
 }
-.composer-control > .provider-logo {
+.composer-control > .provider-logo,
+.composer-control > svg {
   flex: none;
 }
 .composer-control > span:not(.unmanaged-label):not(.engine-glyph) {
@@ -154,19 +155,21 @@ button.composer-control:hover:not(:disabled) {
 }
 .model-chips {
   display: flex;
+  flex-wrap: wrap;
   flex: none;
   gap: 6px;
-  margin-top: -4px;
+  max-height: min(104px, 22dvh);
+  margin-top: -2px;
   padding: 4px 8px 8px;
-  overflow-x: auto;
-  white-space: nowrap;
-  scrollbar-width: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .model-chip {
   display: inline-flex;
   align-items: center;
   flex: none;
   gap: 5px;
+  max-width: 100%;
   height: 26px;
   padding: 0 10px;
   border: 0;
@@ -195,27 +198,18 @@ button.composer-control:hover:not(:disabled) {
   font-weight: 400;
   white-space: nowrap;
 }
-/* The chips continue to the right: the last one is cut by a fade rather than wrapped. */
+/* Provider filter chips wrap cleanly across rows so every provider stays visible without clipping. */
 .model-chips-row {
   position: relative;
   flex: none;
 }
-.model-chips-row[data-more]::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 8px;
-  width: 36px;
-  background: linear-gradient(90deg, transparent, var(--surface-popover));
-  pointer-events: none;
-}
 .model-list {
   position: relative;
-  flex: 0 1 300px;
-  min-height: 140px;
-  height: 300px;
-  max-height: calc(100dvh - 190px);
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 240px;
+  min-height: 0;
+  max-height: 300px;
   border-top: 1px solid var(--color-divider);
 }
 .model-list::before,
@@ -244,7 +238,8 @@ button.composer-control:hover:not(:disabled) {
   opacity: 1;
 }
 .model-rows {
-  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 0 5px 8px;
   overflow-y: auto;
 }
@@ -562,7 +557,7 @@ button.composer-control:hover:not(:disabled) {
 .model-readiness-chev[data-open] { transform: rotate(180deg); }
 .model-readiness-list {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px;
-  max-height: min(44dvh, 22rem); overflow-y: auto; overscroll-behavior: contain; padding-bottom: 2px;
+  max-height: min(180px, 22dvh); overflow-y: auto; overscroll-behavior: contain; padding-bottom: 2px;
 }
 .model-readiness { flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 8px; margin: 0; background: var(--color-sunken); }
 .model-readiness .eh-gap-text { flex: 1 1 11rem; min-width: 0; overflow-wrap: anywhere; }
@@ -573,6 +568,10 @@ button.composer-control:hover:not(:disabled) {
   .model-readiness { align-items: flex-start; }
   .model-readiness .eh-gap-text { flex: 1 1 9.5rem; }
   .model-readiness .eh-gap-end { margin-left: auto; }
+}
+@media (max-height: 450px) {
+  .model-chips { max-height: 72px; }
+  .model-readiness-list { max-height: 76px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .readiness-spin { animation: none; }
