@@ -1,12 +1,13 @@
 import { formatFailureCopy, isErrorBannerMounted, PreparationRetryButton, ResendButton, subscribeErrorBannerState } from "../banners/ThreadBanners";
 import { navigate } from "../../../product/state/route";
+import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { MessageActions } from "../messages/MessageActions";
 import type { CrewQuoteAction } from "../crew/direct/quoteContext";
 import { isHistoricalRecord } from "../crew/AskChief";
 import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
 import { failureWantsResend } from "../prompts/runFailures";
-import { Brain, Check, ChevronRight, Loader2, Clock, FileDiff as FileDiffIcon, OctagonAlert, Square, Terminal, Users } from "lucide-react";
+import { Brain, Check, ChevronRight, Info, Loader2, Clock, FileDiff as FileDiffIcon, OctagonAlert, Square, Terminal, Users } from "lucide-react";
 import { memo, useMemo, useState, useSyncExternalStore } from "react";
 import { clockTime, elapsed } from "../../../lib/format";
 import { useNow } from "../../../lib/useNow";
@@ -70,12 +71,8 @@ function Message({ item, live, quoteToBot }: { item: MessageItem; live: boolean;
   const plan = item.done ? proposedPlanIn(item.text) : null;
   const chief = item.chiefMessage;
   const className = chief ? `msg-assistant chief-msg chief-msg-${chief.kind}` : "msg-assistant";
-  return (
-    <div
-      className={className}
-      data-message-key={item.key}
-      data-chief-message-kind={chief?.kind}
-    >
+  const body = (
+    <>
       {chief ? <ChiefMessageHeader meta={chief} /> : null}
       {plan ? (
         <>
@@ -86,6 +83,15 @@ function Message({ item, live, quoteToBot }: { item: MessageItem; live: boolean;
         <Markdown text={item.text} renderText={renderBotMentions} />
       )}
       {chief ? <ChiefMessageFooter meta={chief} runId={item.runId} /> : null}
+    </>
+  );
+  return (
+    <div
+      className={className}
+      data-message-key={item.key}
+      data-chief-message-kind={chief?.kind}
+    >
+      {chief?.kind === "question" ? <div className="chief-question-card">{body}</div> : body}
       {item.done ? (
         <MessageActions text={item.text} runId={item.runId} role="assistant" at={item.ts} done={item.role === "assistant" && item.done} quoteToBot={quoteToBot} />
       ) : live ? (
@@ -200,11 +206,21 @@ function Activity({ item }: { item: ActivityItem }) {
   );
 }
 
+const FALLBACK_WARNING_RE = /^(.+?)\s+is not available,\s*so this turn runs on\s+(.+?)\.?$/i;
+
+function formatEngineWarning(text: string, engine: string | undefined, labels: Readonly<Record<string, string>>): string {
+  const match = FALLBACK_WARNING_RE.exec(text.trim());
+  if (!match) return text;
+  const labelFor = (modelId: string) => (engine ? labels[`${engine}:${modelId}`] : undefined) || modelId;
+  return `Ran on ${labelFor(match[2]!.trim())} — ${labelFor(match[1]!.trim())} unavailable`;
+}
+
 function Notice({ item }: { item: NoticeItem }) {
   const threadId = useThreadOfTimeline();
   const timestampFormat = useUi((state) => state.timestampFormat);
   const thread = useWorkspace((state) => (threadId ? state.threads[threadId] : undefined));
   const engines = useWorkspace((state) => state.engines.data);
+  const modelLabels = useModelStore((state) => state.labels);
   const bannerMounted = useSyncExternalStore(subscribeErrorBannerState, () => isErrorBannerMounted(threadId, item.key));
   const preparation = item.code === "workspace_preparation_failed" || item.code === "workspace_preparation_unavailable";
   // Preserve the history and provider reason without offering a direct send.
@@ -232,6 +248,14 @@ function Notice({ item }: { item: NoticeItem }) {
     );
   }
   if (item.tone === "warn") return <ChiefWarnNotice item={item} />;
+  if (item.code === "engine_warning" && item.tone === "neutral") {
+    return (
+      <div className="notice-info" role="status" data-notice-kind="engine_warning" data-minimap={item.key}>
+        <Info size={14} aria-hidden />
+        <span>{formatEngineWarning(item.text, thread?.engine, modelLabels)}</span>
+      </div>
+    );
+  }
   if (item.tone === "neutral") return <p className="notice">{item.text}</p>;
   const copy = formatFailureCopy(item, thread?.engine, engines);
   // When ThreadErrorBanner is actively showing this failure above the composer, keep the
