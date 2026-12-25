@@ -417,7 +417,7 @@ async fn live_talker_enforces_voice_computer_use_decoupling_and_keychain_only_ke
     assert!(!status.tools.contains(&"computer_draw".to_owned()));
     assert_eq!(
         status.tools,
-        vec!["delegate_task", "task_status", "stop_task"]
+        vec!["delegate_task", "steer_task", "task_status", "stop_task"]
     );
     assert!(!handle.connected_configs()[0].enable_screen_frames);
 

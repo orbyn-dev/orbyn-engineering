@@ -1,9 +1,12 @@
 //! Full-duplex `LocalHybridBackend` router: routes finalized spoken turns to Chief of Staff,
 //! streams `AssistantText` captions, speaks sentence-chunked TTS, and cancels on barge-in.
 
+#[cfg(test)]
+mod arbitration_tests;
 mod chunker;
 #[cfg(test)]
 mod tests;
+mod tts_drain;
 
 use self::chunker::SentenceChunker;
 
@@ -14,13 +17,13 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use orbyn_contracts::{AgUiEvent, LiveTalkerProvider, RunState, VoiceConfig};
 use orbyn_voice::live::{LiveTalkerConfig, LiveTalkerEvent};
 use orbyn_voice::tts::{TtsEngine, clamp_tts_rate, normalize_locale_hint};
-use orbyn_voice::{FinalTranscript, VoiceEngineKind as PipelineEngineKind};
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::catalog::{normalize_language_to_locale, resolve_provider_voice};
 use super::live::LiveTalkerController;
+use super::turn_arbitration::PriorVoiceTurn;
 use crate::app::Core;
 
 const EVENT_BATCH_LIMIT: u32 = 500;
@@ -69,6 +72,7 @@ struct CancelState {
     active: Option<(CancellationToken, Option<AbortHandle>)>,
     routing_thread: Option<(u64, String)>,
     routed_runs: VecDeque<String>,
+    last_voice_turn: Option<PriorVoiceTurn>,
 }
 
 /// Shared cancellation & run-tracking state bridging [`LiveTalkerController`] controls
@@ -94,9 +98,13 @@ impl LocalHybridCancel {
 
     fn swap_active(&self, next: Option<CancellationToken>) -> (u64, bool) {
         let g = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let clear_prior = next.is_none();
         let prev = {
             let mut st = self.lock();
             st.routing_thread = None;
+            if clear_prior {
+                st.last_voice_turn = None;
+            }
             std::mem::replace(&mut st.active, next.map(|t| (t, None)))
         };
         let had = prev.is_some_and(|(t, a)| {
@@ -111,6 +119,32 @@ impl LocalHybridCancel {
 
     pub(super) fn cancel_active_turn(&self) -> bool {
         self.swap_active(None).1
+    }
+
+    pub(super) fn last_voice_turn(&self) -> Option<PriorVoiceTurn> {
+        self.lock().last_voice_turn.clone()
+    }
+
+    pub(super) fn set_last_voice_turn(&self, gen_id: u64, turn: PriorVoiceTurn) {
+        let mut st = self.lock();
+        if self.generation.load(Ordering::Acquire) == gen_id {
+            st.last_voice_turn = Some(turn);
+        }
+    }
+
+    pub(super) fn clear_last_voice_turn(&self) {
+        self.lock().last_voice_turn = None;
+    }
+
+    pub(super) fn clear_last_voice_turn_if(&self, run_id: &str) {
+        let mut st = self.lock();
+        if st
+            .last_voice_turn
+            .as_ref()
+            .is_some_and(|prior| prior.run_id == run_id)
+        {
+            st.last_voice_turn = None;
+        }
     }
 
     pub(super) fn is_routed_run(&self, thread_id: &str, run_id: &str) -> bool {
@@ -132,7 +166,7 @@ impl LocalHybridCancel {
         }
     }
 
-    fn finish_routing(&self, gen_id: u64, run_id: Option<String>) {
+    pub(super) fn finish_routing(&self, gen_id: u64, run_id: Option<String>) {
         let mut st = self.lock();
         if st
             .routing_thread
@@ -150,8 +184,8 @@ impl LocalHybridCancel {
     }
 }
 
-/// RAII guard clearing `routing_thread` even if `run_turn` is aborted mid-`route_voice_transcript`.
-struct RoutingThreadGuard {
+/// RAII guard clearing `routing_thread` even if `run_turn` is aborted mid-`route_voice_turn`.
+pub(super) struct RoutingThreadGuard {
     cancel: Arc<LocalHybridCancel>,
     gen_id: u64,
 }
@@ -258,7 +292,13 @@ impl LocalHybridRouter {
         }
     }
 
-    fn emit_error(&self, session_id: &str, gen_id: u64, tok: &CancellationToken, message: String) {
+    pub(super) fn emit_error(
+        &self,
+        session_id: &str,
+        gen_id: u64,
+        tok: &CancellationToken,
+        message: String,
+    ) {
         if self.cancel.is_stale(gen_id, tok) {
             return;
         }
@@ -299,14 +339,17 @@ impl LocalHybridRouter {
                 continue;
             }
             match ev.event {
-                AgUiEvent::TextMessageStart { message_id, role }
-                    if !role.eq_ignore_ascii_case("assistant") =>
-                {
-                    st.other_ids.insert(message_id);
+                AgUiEvent::TextMessageStart { message_id, role } => {
+                    if role.eq_ignore_ascii_case("assistant") {
+                        self.cancel.clear_last_voice_turn_if(run_id);
+                    } else {
+                        st.other_ids.insert(message_id);
+                    }
                 }
                 AgUiEvent::TextMessageContent { message_id, delta }
                     if !st.other_ids.contains(&message_id) && !delta.is_empty() =>
                 {
+                    self.cancel.clear_last_voice_turn_if(run_id);
                     let new_msg = st.last_asst_msg_id.as_deref() != Some(message_id.as_str());
                     let sep = new_msg
                         && !st.full.is_empty()
@@ -325,6 +368,7 @@ impl LocalHybridRouter {
                         }
                     }
                 }
+                AgUiEvent::ToolCallStart { .. } => self.cancel.clear_last_voice_turn_if(run_id),
                 AgUiEvent::RunError { message, .. } => return BatchOutcome::Error(message),
                 AgUiEvent::RunFinished { outcome, .. } => {
                     let cancelled =
@@ -343,6 +387,7 @@ impl LocalHybridRouter {
         core: &Core,
         tid: &str,
         run_id: &str,
+        is_steered: bool,
         st: &mut TurnStreamState,
         tts_tx: &mpsc::Sender<String>,
         gen_id: u64,
@@ -351,7 +396,10 @@ impl LocalHybridRouter {
         if self.cancel.is_stale(gen_id, tok) {
             return;
         }
-        if st.full.trim().is_empty()
+        // Skip the full-run stored reply fallback on `Steered` turns so a run finishing with zero
+        // post-steer deltas never replays and re-speaks the already-spoken pre-steer reply.
+        if !is_steered
+            && st.full.trim().is_empty()
             && let Ok(Some(reply)) = core.store.run_assistant_reply(tid, run_id)
             && !reply.trim().is_empty()
         {
@@ -421,22 +469,25 @@ impl LocalHybridRouter {
         let mut wake = core.subscribe_thread_events(&tid);
         let routing_guard = self.cancel.begin_routing(gen_id, &tid);
         let locale = opts.locale.clone().unwrap_or_else(|| "en-US".into());
-        let tx = FinalTranscript {
-            session_id: session_id.clone(),
-            text,
-            duration_ms: 0,
-            engine: PipelineEngineKind::OsNative,
-            locale,
+        let Some(resolved) = self
+            .resolve_turn_run(
+                &core,
+                &tid,
+                &session_id,
+                text,
+                locale,
+                &mut cursor,
+                &mut wake,
+                routing_guard,
+                gen_id,
+                &tok,
+            )
+            .await
+        else {
+            return;
         };
-        let run = match core.route_voice_transcript(&tid, &tx, None).await {
-            Ok(Some(run)) => {
-                self.cancel.finish_routing(gen_id, Some(run.id.clone()));
-                drop(routing_guard);
-                run
-            }
-            Ok(None) => return,
-            Err(err) => return self.emit_error(&session_id, gen_id, &tok, err.to_string()),
-        };
+        let run_id = resolved.run_id;
+        let is_steered = resolved.is_steered;
         if self.cancel.is_stale(gen_id, &tok) {
             return;
         }
@@ -450,7 +501,7 @@ impl LocalHybridRouter {
                 .drain_batch(
                     &core,
                     &tid,
-                    &run.id,
+                    &run_id,
                     &mut cursor,
                     &mut st,
                     &tts_tx,
@@ -461,21 +512,24 @@ impl LocalHybridRouter {
             {
                 BatchOutcome::Continue => continue,
                 BatchOutcome::Stale => return,
-                BatchOutcome::Error(msg) => return self.emit_error(&session_id, gen_id, &tok, msg),
+                BatchOutcome::Error(msg) => {
+                    self.cancel.clear_last_voice_turn_if(&run_id);
+                    return self.emit_error(&session_id, gen_id, &tok, msg);
+                }
                 BatchOutcome::Finished { cancelled } => {
+                    self.cancel.clear_last_voice_turn_if(&run_id);
                     if !cancelled {
-                        self.flush_turn(&core, &tid, &run.id, &mut st, &tts_tx, gen_id, &tok)
-                            .await;
+                        self.flush_turn(
+                            &core, &tid, &run_id, is_steered, &mut st, &tts_tx, gen_id, &tok,
+                        )
+                        .await;
                     }
                     return;
                 }
                 BatchOutcome::Empty => {}
             }
-            if let Ok(latest) = core.store.run(&run.id)
-                && matches!(
-                    latest.state,
-                    RunState::Completed | RunState::Failed | RunState::Cancelled
-                )
+            if let Ok(latest) = core.store.run(&run_id)
+                && latest.state.is_terminal()
             {
                 // Final drain before terminal handling so tail deltas persisted right before
                 // completion/failure are never lost in a poll race.
@@ -484,7 +538,7 @@ impl LocalHybridRouter {
                         .drain_batch(
                             &core,
                             &tid,
-                            &run.id,
+                            &run_id,
                             &mut cursor,
                             &mut st,
                             &tts_tx,
@@ -496,12 +550,15 @@ impl LocalHybridRouter {
                         BatchOutcome::Continue => continue,
                         BatchOutcome::Stale => return,
                         BatchOutcome::Error(msg) => {
+                            self.cancel.clear_last_voice_turn_if(&run_id);
                             return self.emit_error(&session_id, gen_id, &tok, msg);
                         }
                         BatchOutcome::Finished { cancelled } => {
+                            self.cancel.clear_last_voice_turn_if(&run_id);
                             if !cancelled {
                                 self.flush_turn(
-                                    &core, &tid, &run.id, &mut st, &tts_tx, gen_id, &tok,
+                                    &core, &tid, &run_id, is_steered, &mut st, &tts_tx, gen_id,
+                                    &tok,
                                 )
                                 .await;
                             }
@@ -510,10 +567,13 @@ impl LocalHybridRouter {
                         BatchOutcome::Empty => break,
                     }
                 }
+                self.cancel.clear_last_voice_turn_if(&run_id);
                 match latest.state {
                     RunState::Completed => {
-                        self.flush_turn(&core, &tid, &run.id, &mut st, &tts_tx, gen_id, &tok)
-                            .await;
+                        self.flush_turn(
+                            &core, &tid, &run_id, is_steered, &mut st, &tts_tx, gen_id, &tok,
+                        )
+                        .await;
                     }
                     RunState::Failed => {
                         let msg = latest.error.unwrap_or_else(|| "Run failed.".into());
@@ -527,67 +587,6 @@ impl LocalHybridRouter {
                 biased;
                 () = tok.cancelled() => return,
                 res = wake.changed() => if res.is_err() { return; },
-            }
-        }
-    }
-
-    async fn drain_tts(
-        self,
-        mut rx: mpsc::Receiver<String>,
-        opts: TtsSpeakOptions,
-        gen_id: u64,
-        tok: CancellationToken,
-    ) {
-        while let Some(next) = tokio::select! {
-            biased;
-            () = tok.cancelled() => None,
-            v = rx.recv() => v,
-        } {
-            let text = next.trim().to_owned();
-            if self.cancel.is_stale(gen_id, &tok) {
-                break;
-            }
-            if text.is_empty() || !self.tts.is_available() {
-                continue;
-            }
-            let mut comp_rx = self.tts.subscribe_completion();
-            let (this, o, k) = (self.clone(), opts.clone(), tok.clone());
-            let spoke = tokio::task::spawn_blocking(move || {
-                if this.cancel.is_stale(gen_id, &k) {
-                    return Ok(false);
-                }
-                this.tts.speak_with_options(
-                    &text,
-                    o.locale.as_deref(),
-                    o.rate,
-                    o.voice_name.as_deref(),
-                )?;
-                if this.cancel.is_stale(gen_id, &k) {
-                    let _ = this.tts.stop();
-                    return Ok(false);
-                }
-                Ok::<bool, orbyn_voice::VoiceError>(true)
-            })
-            .await;
-            match spoke {
-                Ok(Ok(true)) => {}
-                Ok(Err(_)) => continue,
-                _ => break,
-            }
-            if self.tts.supports_completion_callbacks()
-                && let Some(ref mut crx) = comp_rx
-            {
-                while self.tts.is_speaking() && !self.cancel.is_stale(gen_id, &tok) {
-                    tokio::select! {
-                        biased;
-                        () = tok.cancelled() => { let _ = self.tts.stop(); return; }
-                        res = crx.changed() => if res.is_err() { break; },
-                    }
-                }
-            }
-            if self.cancel.is_stale(gen_id, &tok) {
-                let _ = self.tts.stop();
-                break;
             }
         }
     }
