@@ -50,7 +50,6 @@ import { useVisibleProjects, useWorkspace } from "../../product/state/workspace"
 import { TitleBar } from "../TitleBar";
 import { chatAddress } from "./navigation/surface";
 import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
-import { useSidebarWidth } from "../../product/shell/sidebarWidth";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy panels barrel into initial boot
 import { useTerminalAttention } from "../../features/panels/terminal/attention/useAttention";
 import { AWAKE, registerRefresh } from "../../lib/dataRefresh";
@@ -207,7 +206,7 @@ export function Shell() {
     };
   }, [integratedIde]);
   const collapsed = useUi((state) => state.sidebarCollapsed);
-  const sidebarWidth = useSidebarWidth();
+  const sidebarWidth = useUi((state) => state.sidebarWidth);
   const settingsWide = useMediaQuery("(min-width: 768px)");
   const behindSettings = useRef<PageRoute>({ name: "home" });
   const main = useRef<HTMLElement>(null);

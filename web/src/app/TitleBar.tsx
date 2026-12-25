@@ -24,7 +24,7 @@ import { useUi } from "../product/state/ui";
 import { useWaitingThreadIds } from "../product/state/waitingThreads";
 import { useWorkspace } from "../product/state/workspace";
 import { useFocusView } from "../product/shell/focusView";
-import { goBack, goForward, useNavHistory } from "./navHistory";
+import { useNavHistory } from "./navHistory";
 import { attachBarDrag } from "./barDrag";
 import { WindowControls } from "./WindowControls";
 import { WindowMenu } from "./WindowMenu";
@@ -324,10 +324,10 @@ export function TitleBar({ layout, navShown, drawerNav, drawerOpen = false, code
         </button>
       ) : null}
       {!code && !phone ? <>
-      <button type="button" className="tbi" aria-label="Back" title={backTitle} aria-disabled={!trail.back} data-dim={!trail.back || undefined} inert={drawerOpen} onClick={() => trail.back && goBack()}>
+      <button type="button" className="tbi" aria-label="Back" title={backTitle} aria-disabled={!trail.back} data-dim={!trail.back || undefined} inert={drawerOpen} onClick={() => trail.back && window.history.back()}>
         <ChevronLeft size={16} aria-hidden />
       </button>
-      <button type="button" className="tbi" aria-label="Forward" title={forwardTitle} aria-disabled={!trail.forward} data-dim={!trail.forward || undefined} inert={drawerOpen} onClick={() => trail.forward && goForward()}>
+      <button type="button" className="tbi" aria-label="Forward" title={forwardTitle} aria-disabled={!trail.forward} data-dim={!trail.forward || undefined} inert={drawerOpen} onClick={() => trail.forward && window.history.forward()}>
         <ChevronRight size={16} aria-hidden />
       </button>
       </> : null}
