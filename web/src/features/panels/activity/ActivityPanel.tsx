@@ -124,9 +124,9 @@ function ReadGroup({ group, threadId, expanded, toggle }: {
 
 function Filters({ filter, change }: { filter: ActivityFilter; change: (filter: ActivityFilter) => void }) {
   return (
-    <div className="segment" role="radiogroup" aria-label="Activity filter">
+    <div className="activity-filters" role="radiogroup" aria-label="Activity filter">
       {FILTERS.map((id, index) => (
-        <button key={id} type="button" role="radio" tabIndex={filter === id ? 0 : -1} aria-checked={filter === id}
+        <button key={id} type="button" className="activity-chip" role="radio" tabIndex={filter === id ? 0 : -1} aria-checked={filter === id}
           onClick={() => change(id)}
           onKeyDown={(event) => {
             const step = ["ArrowRight", "ArrowDown"].includes(event.key) ? 1 : ["ArrowLeft", "ArrowUp"].includes(event.key) ? -1 : 0;
@@ -341,29 +341,31 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
               <button type="button" aria-pressed={!overview} onClick={() => { setOverview(false); setLimit(BATCH); }}>All events</button>
             </div>
             </div>
-            {overview && <div className="activity-outcome">
-              <strong>{run ? "This run" : "Latest run"} · {status}</strong>
-              {failures > 0 && <>
-                <span>{failureText}</span>
+            <div className="activity-status-line">
+              {overview ? <strong>{run ? "This run" : "Latest run"} · {status}</strong> : null}
+              <span className="activity-summary-inline">
+                <b>{summary.count}</b> {summary.count === 1 ? "tool call" : "tool calls"}{partial ? " loaded" : ""}
+                {summary.span ? <> · <b>{summary.span}</b></> : null}
+                {range ? <> · <span className="activity-range">{range}</span></> : null}
+              </span>
+              {overview && failures > 0 ? <>
+                <span className="activity-failure-text">{failureText}</span>
                 <button type="button" className="btn btn-secondary btn-small" ref={reviewButton} onClick={() => {
                   returnTop.current = root.current?.closest(".tabpanel")?.scrollTop ?? 0;
                   freeze();
                   snapshotFailures();
                 }}>Review failures</button>
-              </>}
-            </div>}
-            <div className="activity-summary">
-              <span><b>{summary.count}</b> {summary.count === 1 ? "tool call" : "tool calls"}{partial ? " loaded" : ""}
-                {range ? ` · ${range}` : null}</span>
-              {summary.span ? <span><b>{summary.span}</b> from first to last call, including gaps</span> : null}
+              </> : null}
             </div>
-            <input type="search" aria-label="Search activity" placeholder="Search activity" value={query}
-              onChange={(event) => { setQuery(event.target.value); setLimit(BATCH); }} />
-            <Filters filter={filter} change={changeFilter} />
+            <div className="activity-filter-bar">
+              <input type="search" aria-label="Search activity" placeholder="Search activity" value={query}
+                onChange={(event) => { setQuery(event.target.value); setLimit(BATCH); }} />
+              <Filters filter={filter} change={changeFilter} />
+            </div>
             {filtered ? <div className="activity-matches">
               <span role="status">{matches}</span>
               <Button small tone="quiet" onClick={() => { changeFilter("all"); setQuery(""); }}>Clear filter</Button>
-            </div> : <span className="timeline-detail">{overview ? "Selected events" : "All events"} · Newest first</span>}
+            </div> : null}
           </div>}
           {incoming > 0 && <button type="button" className="bt activity-live" onClick={() => {
             snapshotFailures();
