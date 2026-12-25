@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
-import type { UsageReport, UsageRequestPage, UsageRequestRow, UsageSessionPage, UsageSessionRow } from "../../api/types";
+import type { UsageReport, UsageRequestPage, UsageRequestRow } from "../../api/types";
 import { codexLimits, createFakeUsageServer, report, type FakeUsageServer } from "./support/fakeUsageServer";
+import { sessionPage, sessionRow } from "./support/usageTestData";
 import { UsagePage } from "./UsagePage";
 
 const today = new Date().toISOString().slice(0, 10);
@@ -75,35 +76,6 @@ const page = (rows: UsageRequestRow[], over: Partial<UsageRequestPage> = {}): Us
   coverage: [],
   ...over,
 });
-
-const sessionRow = (over: Partial<UsageSessionRow> = {}): UsageSessionRow => ({
-  thread_id: "t-chief",
-  project_id: "p",
-  title: "Chief thread",
-  bot: "Chief of Staff",
-  engine: "claude",
-  account: "claude",
-  session: "sess-1",
-  turns: 6,
-  steps: 141,
-  cumulative_tokens: 8_049_685,
-  uncached_input_tokens: 500_000,
-  cache_read_tokens: 6_000_000,
-  cache_write_tokens: 0,
-  output_tokens: 1_500_000,
-  cache_hit: 0.8587,
-  unknown_requests: 0,
-  speed_tokens_per_second: 65,
-  context_used_tokens: 43_520,
-  context_window_tokens: 128_000,
-  context_percent: 34,
-  last_at: at,
-  measured_zero: false,
-  unknown: false,
-  ...over,
-});
-
-const sessionPage = (sessions: UsageSessionRow[], coverage: string[] = []): UsageSessionPage => ({ sessions, coverage });
 
 const card = (label: string) => {
   const node = screen

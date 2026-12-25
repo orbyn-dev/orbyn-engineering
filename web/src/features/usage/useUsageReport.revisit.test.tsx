@@ -4,7 +4,7 @@ import { api } from "../../api/client";
 import type { UsageReport } from "../../api/types";
 import { useUsageReport } from "./useUsageReport";
 
-const report = (scannedAt: string) => ({ host_id: "h", scanned_at: scannedAt, engines: [] }) as unknown as UsageReport;
+const report = (scannedAt: string): UsageReport => ({ host_id: "h", scanned_at: scannedAt, engines: [] });
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {

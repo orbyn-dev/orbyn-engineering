@@ -7,7 +7,7 @@ import type {
 } from "../api";
 import { UsageBilling } from "../UsageBilling";
 import { apiError, createFakeUsageServer, type FakeUsageServer } from "../support/fakeUsageServer";
-import { day, engine, model, usageReport } from "../support/usageTestData";
+import { day, engine, model, orgBig as big, orgUsd as usd, usageReport } from "../support/usageTestData";
 import { defaultProviderLabel } from "../usageModel";
 import { setViewportWidth } from "../../../test-support";
 
@@ -15,8 +15,6 @@ const NOW = Date.parse("2026-12-18T01:00:00Z");
 let server: FakeUsageServer;
 beforeEach(() => { server = createFakeUsageServer(); });
 
-const big = (value: number) => value as unknown as bigint;
-const usd = (amount: number, currency = "USD"): OrgCurrencyAmount => ({ currency, amount });
 const bucket = (tokens: number, costs: OrgCurrencyAmount[] = []): OrgReconciliationBucket => ({ tokens: big(tokens), costs_by_currency: costs });
 const supported = (provider: string, reason: string, endpoints: string[]): OrgBillingProviderSupport => ({ provider, supported: true, status: "supported", reason, api_endpoints: endpoints });
 const unsupported = (provider: string, reason: string): OrgBillingProviderSupport => ({ provider, supported: false, status: "unsupported", reason, api_endpoints: [] });
