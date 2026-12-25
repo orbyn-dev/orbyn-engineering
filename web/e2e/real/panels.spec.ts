@@ -61,7 +61,7 @@ test("each panel scrolls alone, past both ends, with the chat parked mid-way", a
 
   await page.keyboard.press("ControlOrMeta+p");
   await page.getByRole("dialog", { name: "Command palette" }).getByRole("combobox", { name: "Search" }).fill("big.txt");
-  await page.getByRole("dialog", { name: "Command palette" }).getByRole("button", { name: /big\.txt/ }).click();
+  await page.getByRole("dialog", { name: "Command palette" }).getByRole("option", { name: /big\.txt/ }).click();
   await expectChatUntouched(page, page.locator(".ed-ta"));
 
 });
@@ -77,7 +77,7 @@ test("images and binaries open from the raw route, and oversized text opens in f
   const open = async (name: string) => {
     await page.keyboard.press("ControlOrMeta+p");
     await palette.getByRole("combobox", { name: "Search" }).fill(name);
-    await palette.getByRole("button", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
+    await palette.getByRole("option", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
   };
 
   await open("pixel.png");

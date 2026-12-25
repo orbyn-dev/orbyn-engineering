@@ -176,7 +176,7 @@ export function AttachmentViewer({
       ) : data.kind === "image" ? (
         imageUrl ? (
           <div className="file-media">
-            <img src={imageUrl} alt={name} />
+            <img src={imageUrl} alt={name} style={{ aspectRatio: "auto" }} />
           </div>
         ) : null
       ) : data.kind === "too_large" || data.kind === "binary" ? (

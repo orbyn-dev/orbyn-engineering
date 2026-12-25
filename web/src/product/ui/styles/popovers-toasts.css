@@ -57,7 +57,10 @@
 .popup-menu button:focus-visible {
   background: var(--color-selected);
   color: var(--color-text);
-  outline: none;
+}
+.popup-menu button:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
 }
 .popup-menu button[data-destructive] {
   color: var(--color-danger);
@@ -67,9 +70,19 @@
   flex: none;
   width: 14px;
 }
+.popup-menu .menu-value {
+  margin-left: auto;
+  padding-left: 14px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
 .popup-menu .menu-chev {
   margin-left: auto;
   color: var(--color-muted);
+}
+.popup-menu .menu-value + .menu-chev {
+  margin-left: 0;
 }
 .popup-menu .menu-shortcut {
   margin-left: auto;
@@ -215,6 +228,9 @@
 .toast-text { min-width: min(200px, 100%); flex: 1 1 200px; overflow-wrap: anywhere; line-height: 1.4; }
 .toast-action { flex: none; margin-left: auto; max-width: 100%; }
 .toast-close { position: absolute; top: 8px; right: 10px; display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--color-muted); font-size: var(--text-body); line-height: 1; cursor: pointer; }
+.popup-menu .menu-check {
+  margin-left: auto;
+}
 .toast-close:hover { background: var(--color-hover); color: var(--color-text); }
 .toast-failed {
   color: var(--color-danger);

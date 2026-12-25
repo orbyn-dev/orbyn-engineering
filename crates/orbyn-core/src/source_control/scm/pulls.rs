@@ -1,7 +1,7 @@
 //! Reading and linking pull requests for a thread or a project: lists, details, checks, conversation and files.
 
 use super::check_state;
-use super::pull_lists::{list_one, read_all};
+use super::forges::ensure_host_enabled_for;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::redaction::Redactor;
@@ -15,8 +15,8 @@ use crate::source_control::forge::{
 use crate::source_control::git::{git, text};
 use orbyn_contracts::{
     BranchDetail, Project, PullChangeBreakdown, PullCheck, PullConversation, PullDetails,
-    PullDetailsRequest, PullDetailsResponse, PullFile, PullList, PullRequest, PullRequestDetail,
-    PullRevision, PullTimelineEvent, SubmitReview, Thread,
+    PullDetailsRequest, PullDetailsResponse, PullFile, PullList, PullListEntry, PullListFailure,
+    PullRequest, PullRequestDetail, PullRevision, PullTimelineEvent, SubmitReview, Thread,
 };
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -756,4 +756,45 @@ pub(super) fn change_breakdown(files: &[PullFile]) -> PullChangeBreakdown {
         breakdown.deletions += file.deletions;
     }
     breakdown
+}
+
+/// One project's list, read from its forge.
+async fn list_one(
+    cwd: &Path,
+    filter: &PullFilter,
+    disabled: &[String],
+) -> Result<Vec<PullRequest>> {
+    let forge = forge_of(cwd).await?;
+    ensure_host_enabled_for(disabled, forge)?;
+    forge::list_pulls(forge, cwd, filter).await
+}
+
+/// Reads pull requests across trusted projects with bounded concurrency.
+async fn read_all(
+    projects: Vec<Project>,
+    filter: PullFilter,
+    disabled: Vec<String>,
+) -> Result<PullList> {
+    use futures_util::stream::{self, StreamExt};
+    let (filter, disabled) = (&filter, &disabled);
+    let results: Vec<_> = stream::iter(projects)
+        .map(|p| async move { (p.id, list_one(Path::new(&p.path), filter, disabled).await) })
+        .buffered(4)
+        .collect()
+        .await;
+    let (mut pulls, mut failed) = (Vec::new(), Vec::new());
+    for (project_id, outcome) in results {
+        match outcome {
+            Ok(rows) => pulls.extend(rows.into_iter().map(|pull| PullListEntry {
+                project_id: project_id.clone(),
+                pull,
+            })),
+            Err(CoreError::Invalid(ref msg)) if msg == "This project has no origin remote." => {}
+            Err(err) => failed.push(PullListFailure {
+                project_id,
+                message: err.public_message(),
+            }),
+        }
+    }
+    Ok(PullList { pulls, failed })
 }

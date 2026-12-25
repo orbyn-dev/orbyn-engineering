@@ -64,9 +64,10 @@ for (const [width, route, reading] of [
     await expect(controls.first()).toBeVisible();
     const first = route === "appearance/theme-editor" ? page.locator(".settings-crumbs a").first() : title;
     if (width === 1440) {
-      // The wide title or breadcrumb fits beside the floating buttons without an extra row.
+      // Settings stays flush-left with its body below the floating title bar.
       await expect(first).toBeVisible();
-      await expect(page.locator(".settings-main")).toHaveCSS("padding-top", "0px");
+      const titlebarH = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--titlebar-h").trim());
+      await expect(page.locator(".settings-main")).toHaveCSS("padding-top", titlebarH);
     }
     await expect.poll(async () => {
       const rect = await first.boundingBox();

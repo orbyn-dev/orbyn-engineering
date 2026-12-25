@@ -1,4 +1,5 @@
 import { Check, ChevronRight, Copy } from "lucide-react";
+import "../../../styles/rich-content.css";
 import { createContext, memo, useContext, useMemo, useState, type ReactNode } from "react";
 import { useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";

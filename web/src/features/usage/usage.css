@@ -361,7 +361,7 @@
 
 /* Limits: a group per engine, a row per window; a quota window only for Codex (usage-claude-windows*, usage-providers*) */
 .usage-body.limits {
-  width: min(100%, 824px);
+  width: 100%; max-width: none;
   gap: 0;
   padding-top: 0;
 }

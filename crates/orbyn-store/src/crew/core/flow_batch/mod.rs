@@ -13,7 +13,7 @@ use super::{
 };
 use crate::error::{CoreError, Result};
 
-const SQL_IN_CHUNK: usize = 500;
+use super::SQL_IN_CHUNK;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CrewRead {

@@ -287,7 +287,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
                       {isCustom ? (
                         <button type="button" className="pw-link-button" aria-label={`Remove ${model.label}`} disabled={custom.disabled} onClick={() => void custom.remove(model.id)}>Remove</button>
                       ) : (
-                        <ToggleSwitch checked={isShown(model)} onChange={() => toggle(model)} label={`Show ${model.label}`} className="setting-toggle-bare" disabled={visibility.disabled} />
+                        <ToggleSwitch checked={isShown(model)} onChange={() => toggle(model)} label={`Show ${model.label}`} hideLabel disabled={visibility.disabled} />
                       )}
                     </td>
                   </tr>

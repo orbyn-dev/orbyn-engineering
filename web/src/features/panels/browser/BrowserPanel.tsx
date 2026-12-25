@@ -1,4 +1,5 @@
 import { AppWindow, ArrowLeft, ArrowRight, Clock, CloudOff, Crosshair, EyeOff, Hand, Lock, LockOpen, MoreHorizontal, Plus, RotateCw, X } from "lucide-react";
+import "../../../styles/browser.css";
 import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { changePreviewView, clearPreview, clearPreviewConsole, closePreview, listPreviewTabs, navigatePreview, openPreview, popOutPreview, previewRecordingEndpoint, reloadPreview, resizePreview, setPreviewControl, stepPreviewHistory, stopPreview } from "../api";
 import type { PickedElement, PreviewTab } from "../../../api/types";

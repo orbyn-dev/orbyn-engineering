@@ -135,7 +135,7 @@ kbd {
   background: transparent;
   overflow: hidden;
 }
-.browser-bar {
+.browser > .browser-bar {
   display: flex;
   align-items: center;
   gap: 8px;

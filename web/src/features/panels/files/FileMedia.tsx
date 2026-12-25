@@ -60,7 +60,7 @@ export function FileMedia({ kind, threadId, path, repoId }: { kind: MediaKind; t
     case "image":
       return (
         <div className="file-media">
-          <img src={url} alt={name} crossOrigin="anonymous" />
+          <img src={url} alt={name} crossOrigin="anonymous" style={{ aspectRatio: "auto" }} />
         </div>
       );
     case "video":

@@ -114,7 +114,12 @@
   resize: vertical;
   box-shadow: inset 0 1px 2px color-mix(in srgb, var(--color-shadow) 14%, transparent);
 }
-.ide-scm-commit-input:focus { border-color: var(--color-focus); outline: none; }
+.ide-scm-commit-input:focus { border-color: var(--color-focus); }
+.ide-scm-commit-input:focus-visible {
+  border-color: var(--color-focus);
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
 .ide-scm-commit-input:disabled { opacity: 0.6; }
 .ide-scm-composer-actions { display: flex; align-items: center; gap: 6px; }
 .ide-scm-composer-actions > .btn-primary { flex: 1 1 auto; }

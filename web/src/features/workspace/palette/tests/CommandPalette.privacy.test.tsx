@@ -22,21 +22,23 @@ afterEach(() => {
 });
 
 describe("CommandPalette screen-sharing privacy mode", () => {
-  it("exposes aria-pressed on the privacy toggle command and updates state on selection", async () => {
+  it("reflects toggle state in the option label/meta and updates state on selection", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     const { unmount } = render(<CommandPalette start="root" onClose={onClose} />);
 
-    const offBtn = await screen.findByRole("button", { name: /Turn on screen-sharing privacy mode/i });
-    expect(offBtn).toHaveAttribute("aria-pressed", "false");
+    const offOpt = await screen.findByRole("option", { name: /Turn on screen-sharing privacy mode/i });
+    expect(offOpt).not.toHaveAttribute("aria-pressed");
+    expect(offOpt).toHaveTextContent("Off");
 
-    await user.click(offBtn);
+    await user.click(offOpt);
     expect(getScreenSharePrivacy()).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1);
     unmount();
 
     render(<CommandPalette start="root" onClose={onClose} />);
-    const onBtn = await screen.findByRole("button", { name: /Turn off screen-sharing privacy mode/i });
-    expect(onBtn).toHaveAttribute("aria-pressed", "true");
+    const onOpt = await screen.findByRole("option", { name: /Turn off screen-sharing privacy mode/i });
+    expect(onOpt).not.toHaveAttribute("aria-pressed");
+    expect(onOpt).toHaveTextContent("On");
   });
 });

@@ -4,6 +4,7 @@ import type { Thread } from "../../../api/types";
 import {
   arrangeThreads,
   attentionRank,
+  collectDuplicateDisambiguators,
   dropPatch,
   drawnOrder,
   dropVerb,
@@ -322,5 +323,29 @@ describe("drawn order", () => {
     const input = { ...base, sections, ledger: false, folders: null, settled: sections.settled };
     expect(drawnOrder({ ...input, groupOpen: (id) => id !== "settled" }).map((t) => t.id)).toEqual(["x"]);
     expect(drawnOrder(input).map((t) => t.id)).toEqual(["x", "old"]);
+  });
+
+  it("disambiguates colliding titles within a folder while ignoring unique titles and invalid timestamps", () => {
+    const a = thread("a", {}, { title: "Fix login redirect", updated_at: "2026-11-02T10:12:00Z" });
+    const b = thread("b", {}, { title: "Fix login redirect", updated_at: "2026-11-02T10:05:00Z" });
+    const sameMin = thread("c", {}, { title: "Same minute", updated_at: "2026-11-02T10:05:01Z" });
+    const sameMin2 = thread("d", {}, { title: "Same minute", updated_at: "2026-11-02T10:05:25Z" });
+    const identicalA = thread("e1", {}, { title: "Identical", updated_at: "2026-11-02T10:05:01Z", created_at: "2026-11-02T10:00:00Z" });
+    const identicalB = thread("e2", {}, { title: "Identical", updated_at: "2026-11-02T10:05:01Z", created_at: "2026-11-02T10:00:00Z" });
+    const identicalBranchA = thread("eb1", {}, { title: "SameTimesBranch", updated_at: "2026-11-02T10:05:01Z", created_at: "2026-11-02T10:00:00Z" });
+    const identicalBranchB = thread("eb2", {}, { title: "SameTimesBranch", updated_at: "2026-11-02T10:05:01Z", created_at: "2026-11-02T10:00:00Z", worktree: { path: "/wt/fix", branch: "feat/branch-b", base: "main" } });
+    const bad = thread("bad", {}, { title: "Fix login redirect", updated_at: "not-a-timestamp" });
+    const uniq = thread("u", {}, { title: "Unique title", updated_at: "2026-11-02T11:00:00Z" });
+    const map = collectDuplicateDisambiguators([[a, b, sameMin, sameMin2, identicalA, identicalB, identicalBranchA, identicalBranchB, bad, uniq]]);
+    expect(map.get("a")).toBeTruthy();
+    expect(map.get("b")).toBeTruthy();
+    expect(map.get("a")).not.toBe(map.get("b"));
+    expect(map.get("c")).not.toBe(map.get("d"));
+    expect(map.get("c")).not.toMatch(/AM|PM|\(/i);
+    expect(map.get("e1")).not.toBe(map.get("e2"));
+    expect(map.get("eb1")).not.toContain("10:00:00");
+    expect(map.get("eb2")).toContain("feat/branch-b");
+    expect(map.has("bad")).toBe(false);
+    expect(map.has("u")).toBe(false);
   });
 });

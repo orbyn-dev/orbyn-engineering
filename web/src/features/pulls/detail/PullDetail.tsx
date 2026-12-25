@@ -1,6 +1,13 @@
 import { usePullChecks, withCurrentChecks } from "./usePullChecks";
 import { allows, hostLink, hostName, openHostLabel, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { Ellipsis, EllipsisVertical, ExternalLink, X } from "lucide-react";
+import "../../../styles/thread-ask.css";
+import "../../../styles/thread-panels.css";
+import "../../../styles/panels/panel-surface.css";
+import "../../../styles/toolcalls.css";
+import "../../../styles/detailsCard.css";
+import "../../../styles/panelStrip.css";
+import "../../../styles/pages.css";
 import "../pulls.css";
 import "../pullsWorkspace.css";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";

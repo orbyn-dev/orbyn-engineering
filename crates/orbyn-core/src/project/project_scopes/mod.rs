@@ -177,28 +177,21 @@ impl Core {
     ///
     /// One observation spawns Git for every registered project, and a settings screen
     /// asks several preference questions at once, so identical reads made together
-    /// share one observation. Direct reads and mutation fences force a fresh observation.
+    /// share one observation. A completed observation is not kept: every read still
+    /// observes the workspace as it is when the read starts.
     pub async fn project_scope_catalog(
         &self,
         query: &ProjectScopesQuery,
     ) -> Result<ProjectScopeCatalog> {
-        self.read_project_scope(query, true).await
-    }
-
-    /// Settings screens can briefly reuse a catalog until the next store write.
-    pub(crate) async fn read_project_scope(
-        &self,
-        query: &ProjectScopesQuery,
-        refresh: bool,
-    ) -> Result<ProjectScopeCatalog> {
-        let observation = catalog_read_key(query);
-        let key = format!("{}:{observation}", self.store.write_revision());
+        let key = catalog_read_key(query);
         let (store, workspace, query) = (self.store.clone(), self.workspace.clone(), query.clone());
         let scope_git = self.scope_git.clone();
+        #[cfg(test)]
+        let observation_key = key.clone();
         self.project_scope_reads
-            .get(&key, "project-scopes", refresh, move || async move {
+            .get(&key, "project-scopes", false, move || async move {
                 #[cfg(test)]
-                observation_hooks::observe(&observation).await;
+                observation_hooks::observe(&observation_key).await;
                 observe_catalog(store, workspace, scope_git, query).await
             })
             .await

@@ -4,7 +4,7 @@ use orbyn_contracts::{CommitInfo, FileDiff};
 
 use super::diff_parse::{
     diff_between_totals as range_totals, git_untracked_diff, patch_chunk_is_for, split_git_patch,
-    tracked_diff, tracked_diff_at_root, untracked_diff, untracked_diff_attributes,
+    tracked_diff, untracked_diff, untracked_diff_attributes,
 };
 use super::exec::{
     BYTE_EXACT, EMPTY_TREE, SAFE_CONFIG, checkout_root, command, git, git_raw, no_attributes, text,
@@ -205,22 +205,23 @@ pub async fn diff(cwd: &Path, base: Option<&str>) -> Result<Vec<FileDiff>> {
     let root = checkout_root(cwd).await?;
     let cwd = root.as_path();
     let base = base.unwrap_or("HEAD");
-    let mut files = tracked_diff_at_root(cwd, &[base]).await?;
-    let cached = git(
-        cwd,
-        &[
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            "--cached",
-            base,
-        ],
-    )
-    .await?;
+    let cached_args = [
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--cached",
+        base,
+    ];
+    let base_range = [base];
+    let listing_args = ["ls-files", "--others", "--exclude-standard", "-z"];
+    let (mut files, cached, listing) = tokio::try_join!(
+        tracked_diff(cwd, &base_range),
+        git(cwd, &cached_args),
+        git(cwd, &listing_args),
+    )?;
     super::super::hunk_staging::mark(&mut files, &cached, split_git_patch, patch_chunk_is_for);
-    let listing = git(cwd, &["ls-files", "--others", "--exclude-standard", "-z"]).await?;
     let paths: Vec<_> = listing
         .split(|byte| *byte == 0)
         .filter(|p| !p.is_empty())
@@ -240,10 +241,7 @@ pub async fn diff(cwd: &Path, base: Option<&str>) -> Result<Vec<FileDiff>> {
 
 /// Staged changes in the index against HEAD (or the empty tree on an unborn branch).
 pub async fn staged_diff(cwd: &Path) -> Result<Vec<FileDiff>> {
-    let root = checkout_root(cwd).await?;
-    let cwd = root.as_path();
-    let mut files =
-        tracked_diff_at_root(cwd, &["--src-prefix=a/", "--dst-prefix=b/", "--cached"]).await?;
+    let mut files = tracked_diff(cwd, &["--src-prefix=a/", "--dst-prefix=b/", "--cached"]).await?;
     for file in &mut files {
         file.hunk_staging = super::super::hunk_staging::classify(&file.patch, &file.patch);
     }

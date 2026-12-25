@@ -567,29 +567,6 @@
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
-/* The welcome steps sit above home, which fills only the height left under them. */
-.home-stack {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-.home-stack > * {
-  flex: 1 1 0;
-  min-height: 0;
-}
-.home-stack > .welcome-wizard {
-  flex: 1 0 auto;
-}
-.home-stack > .welcome-wizard:not([data-step="0"]) {
-  flex: none;
-  width: 100%;
-}
-/* Centred content never shrinks, so none of it ends up above the scroll start. */
-.home-stack > .no-projects,
-.home-stack > .welcome-page {
-  flex: 1 0 auto;
-  height: auto;
-}
 .activity-failed {
   margin-top: 4px;
   border-radius: 10px;

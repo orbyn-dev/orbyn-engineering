@@ -152,3 +152,53 @@ it.each(["menu", "follow"])("keeps a draft and its conflict choice across layout
   expect(screen.getByLabelText("Title")).toHaveValue("Invoice exports draft");
   expect(mock.handle("GET", path).body).toMatchObject({ revision: 2, plan: { title: "Other version" } });
 });
+
+it("omits plan.title from the subtitle when it matches thread.title (trimmed, case-insensitive) and keeps distinct plan titles", () => {
+  const thread = { id: "t-match", title: "  Explain how the event log resumes  " };
+  const view = render(
+    <SessionFollowTitle
+      thread={thread}
+      summary="explain how the event log resumes · 3/10 · Trace replay from the last recorded event"
+      narrow={false}
+    />,
+  );
+  const matchingBtn = screen.getByRole("button", {
+    name: "Open Session · 3/10 · Trace replay from the last recorded event",
+  });
+  expect(matchingBtn).toHaveTextContent("3/10 · Trace replay from the last recorded event");
+  expect(matchingBtn).not.toHaveTextContent(/explain how the event log resumes/i);
+
+  view.rerender(
+    <SessionFollowTitle
+      thread={thread}
+      summary="Invoice exports · 1/2 · Verify download"
+      narrow={false}
+    />,
+  );
+  const distinctBtn = screen.getByRole("button", {
+    name: "Open Session · Invoice exports · 1/2 · Verify download",
+  });
+  expect(distinctBtn).toHaveTextContent("Invoice exports · 1/2 · Verify download");
+
+  view.rerender(
+    <SessionFollowTitle
+      thread={thread}
+      summary="EXPLAIN HOW THE EVENT LOG RESUMES"
+      narrow={false}
+    />,
+  );
+  const exactMatchBtn = screen.getByRole("button", { name: "Open Session · Session plan" });
+  expect(exactMatchBtn).toHaveTextContent("Session plan");
+
+  view.rerender(
+    <SessionFollowTitle
+      thread={{ id: "t-empty", title: "" }}
+      summary="Invoice exports · 1/2 · Verify download"
+      narrow={false}
+    />,
+  );
+  const emptyTitleBtn = screen.getByRole("button", {
+    name: "Open Session · Invoice exports · 1/2 · Verify download",
+  });
+  expect(emptyTitleBtn).toHaveTextContent("Invoice exports · 1/2 · Verify download");
+});

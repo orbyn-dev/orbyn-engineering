@@ -1,15 +1,28 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use orbyn_contracts::{EngineTier, SlashCommand};
 
 use crate::app::Core;
 use crate::error::Result;
-use crate::tools::antigravity_skills::{self, AntigravitySkill};
-use crate::tools::claude_skills::{self, ClaudeSkill};
-use crate::tools::fx_skills::{self, FxSkill};
-use crate::tools::pi_skills::{self, PiSkill};
+use crate::plugins::cache::{PathStamp, SwrCache, mtimes};
+use crate::tools::{antigravity_skills, claude_skills, fx_skills, pi_skills};
 
 const MAX_COMMAND_FILES: usize = 500;
+#[derive(Clone, PartialEq, Eq)]
+struct SkillKey {
+    family: &'static str,
+    checkout: PathBuf,
+    trusted: bool,
+    data_dir: PathBuf,
+    base: Option<PathBuf>,
+    home: Option<PathBuf>,
+    claude_config: Option<PathBuf>,
+    claude_plugin_cache: Option<PathBuf>,
+    pi_agent_dir: Option<PathBuf>,
+}
+type SkillList = Vec<(String, String)>;
+static SKILL_CACHE: SwrCache<SkillKey, SkillList> = SwrCache::new(Duration::from_secs(5), 64);
 
 impl Core {
     /// What `/` can offer here: the commands Orbyn handles, the commands the
@@ -93,103 +106,145 @@ impl Core {
         Ok(commands)
     }
 
-    pub(super) fn engine_skills(
-        &self,
-        family: &str,
-        checkout: &Path,
-        trusted: bool,
-    ) -> Vec<(String, String)> {
-        let key = (
-            family.to_owned(),
-            checkout.to_path_buf(),
-            trusted,
-            crate::app::discovery::stamps(
-                [
-                    ".gemini/skills",
-                    ".claude/skills",
-                    ".fx/skills",
-                    "skills",
-                    ".pi/skills",
-                    ".agents/skills",
-                ]
-                .into_iter()
-                .filter(|_| trusted)
-                .map(|dir| checkout.join(dir)),
-            ),
-        );
-        self.discovery.skills.read(key, || match family {
-            "antigravity" => self
-                .antigravity_skills(checkout, trusted)
-                .into_iter()
-                .map(|skill| (skill.display_name.unwrap_or(skill.name), skill.description))
-                .collect(),
-            "claude" => self
-                .claude_skills(checkout)
-                .into_iter()
-                .map(|skill| (skill.name, skill.description))
-                .collect(),
-            "fx" => self
-                .fx_skills(checkout, trusted)
-                .into_iter()
-                .map(|skill| (skill.name, skill.description))
-                .collect(),
-            "pi" => self
-                .pi_skills(checkout, trusted)
-                .into_iter()
-                .map(|skill| (skill.name, skill.description))
-                .collect(),
-            _ => Vec::new(),
-        })
-    }
-
-    /// The Claude CLI's own skills for this thread: its config directory, the start
-    /// folder (the checkout) and the library it adds. Discovery reads only; the CLI
-    /// loads them.
-    fn claude_skills(&self, checkout: &Path) -> Vec<ClaudeSkill> {
-        let Ok(base) = self.workspace.root() else {
-            return Vec::new();
+    pub(super) fn engine_skills(&self, family: &str, checkout: &Path, trusted: bool) -> SkillList {
+        let family = match family {
+            "antigravity" => "antigravity",
+            "claude" => "claude",
+            "fx" => "fx",
+            "pi" => "pi",
+            _ => return Vec::new(),
         };
-        let Some(config) = claude_skills::config_dir(&base) else {
-            return Vec::new();
-        };
-        let plugin_cache = std::env::var_os(claude_skills::PLUGIN_CACHE_ENV).map(PathBuf::from);
-        claude_skills::discover(&config, checkout, &base, plugin_cache.as_deref())
-    }
-
-    /// fx's own skills for this thread: `~/.fx/skills`, workspace `.fx/skills`
-    /// and `skills/` (only when `trusted` is true), and compatibility roots.
-    fn fx_skills(&self, checkout: &Path, trusted: bool) -> Vec<FxSkill> {
-        let home = claude_skills::home();
-        fx_skills::discover(home.as_deref(), checkout, trusted)
-    }
-
-    /// Pi's own skills for this thread: `$PI_CODING_AGENT_DIR/skills` (or
-    /// `~/.pi/agent/skills`), `~/.agents/skills`, and — only when `trusted` is true —
-    /// `<checkout>/.pi/skills` and `<checkout>/.agents/skills`.
-    fn pi_skills(&self, checkout: &Path, trusted: bool) -> Vec<PiSkill> {
         let base = self.workspace.root().ok();
-        let agent_dir = pi_skills::agent_dir(base.as_deref());
-        let home = claude_skills::home();
-        pi_skills::discover(agent_dir.as_deref(), home.as_deref(), checkout, trusted)
-    }
-
-    fn antigravity_skills(&self, checkout: &Path, trusted: bool) -> Vec<AntigravitySkill> {
-        let home = claude_skills::home();
-        let managed = self
-            .config
-            .data_dir
-            .join("providers")
-            .join("antigravity")
-            .join(crate::util::sha256_hex(b"antigravity"));
-        let profile = if managed.is_dir() {
-            managed
-        } else if let Some(h) = &home {
-            h.join(".gemini")
-        } else {
-            managed
+        let claude_config = base.as_deref().and_then(claude_skills::config_dir);
+        let claude_plugin_cache = std::env::var_os(claude_skills::PLUGIN_CACHE_ENV)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let key = SkillKey {
+            family,
+            checkout: checkout.to_path_buf(),
+            trusted,
+            data_dir: self.config.data_dir.clone(),
+            home: claude_skills::home(),
+            claude_config,
+            claude_plugin_cache,
+            pi_agent_dir: pi_skills::agent_dir(base.as_deref()),
+            base,
         };
-        antigravity_skills::discover(checkout, home.as_deref(), &profile, trusted, true)
+        SKILL_CACHE.get_or_scan(key, skill_root_stamps, scan_family)
     }
+}
+
+fn scan_family(k: &SkillKey) -> SkillList {
+    let home = k.home.as_deref();
+    let checkout = k.checkout.as_path();
+    match k.family {
+        "antigravity" => {
+            let managed = k
+                .data_dir
+                .join("providers/antigravity")
+                .join(crate::util::sha256_hex(b"antigravity"));
+            let profile = if managed.is_dir() {
+                managed
+            } else {
+                home.map_or(managed, |h| h.join(".gemini"))
+            };
+            antigravity_skills::discover(checkout, home, &profile, k.trusted, true)
+                .into_iter()
+                .map(|s| (s.display_name.unwrap_or(s.name), s.description))
+                .collect()
+        }
+        "claude" => match (k.claude_config.as_deref(), k.base.as_deref()) {
+            (Some(cfg), Some(base)) => {
+                claude_skills::discover(cfg, checkout, base, k.claude_plugin_cache.as_deref())
+                    .into_iter()
+                    .map(|s| (s.name, s.description))
+                    .collect()
+            }
+            _ => Vec::new(),
+        },
+        "fx" => fx_skills::discover(home, checkout, k.trusted)
+            .into_iter()
+            .map(|s| (s.name, s.description))
+            .collect(),
+        "pi" => pi_skills::discover(k.pi_agent_dir.as_deref(), home, checkout, k.trusted)
+            .into_iter()
+            .map(|s| (s.name, s.description))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn skill_root_stamps(k: &SkillKey) -> Vec<Option<PathStamp>> {
+    let co = k.checkout.as_path();
+    let h = |rel: &str| k.home.as_ref().map(|p| p.join(rel));
+    let c = |rel: &str| k.trusted.then(|| co.join(rel));
+    let mut roots: Vec<Option<PathBuf>> = match k.family {
+        "claude" => vec![
+            Some(co.join(".claude/skills")),
+            Some(co.join(".claude/settings.json")),
+            Some(co.join(".claude/settings.local.json")),
+            k.base.as_ref().map(|b| b.join(".claude/skills")),
+            k.claude_config.as_ref().map(|d| d.join("skills")),
+            k.claude_config.as_ref().map(|d| d.join("settings.json")),
+            k.claude_config
+                .as_ref()
+                .map(|d| d.join("plugins/installed_plugins.json")),
+            k.claude_plugin_cache.clone(),
+        ],
+        "fx" => {
+            let mut v = vec![
+                h(".fx/skills"),
+                h(".config/opencode/skills"),
+                h(".codex/skills"),
+                h(".claude/skills"),
+                h(".agents/skills"),
+                h(".claw/skills"),
+            ];
+            for rel in [
+                ".fx/skills",
+                "skills",
+                ".opencode/skills",
+                ".codex/skills",
+                ".claude/skills",
+                ".agents/skills",
+                ".claw/skills",
+            ] {
+                v.push(c(rel));
+            }
+            v
+        }
+        "pi" => vec![
+            k.pi_agent_dir.as_ref().map(|d| d.join("skills")),
+            h(".agents/skills"),
+            c(".pi/skills"),
+            c(".agents/skills"),
+        ],
+        "antigravity" => {
+            let m = k
+                .data_dir
+                .join("providers/antigravity")
+                .join(crate::util::sha256_hex(b"antigravity"));
+            vec![
+                Some(k.data_dir.join("providers/antigravity")),
+                Some(m.join("config/skills")),
+                Some(m.join("config/skills.json")),
+                Some(m.join("config/plugins")),
+                Some(m.join("antigravity-cli/skills")),
+                h(".gemini/config/skills"),
+                h(".gemini/config/skills.json"),
+                h(".gemini/config/plugins"),
+                h(".gemini/antigravity-cli/skills"),
+                h(".gemini/skills"),
+                c(".gemini/skills"),
+                c(".agents/skills"),
+                c(".agent/skills"),
+                c(".agents/skills.json"),
+                c(".agent/skills.json"),
+            ]
+        }
+        _ => Vec::new(),
+    };
+    mtimes(roots.drain(..).flatten())
 }
 
 /// Where this engine keeps custom commands. Target files are only read.
@@ -303,6 +358,28 @@ mod antigravity_tests {
             trusted
                 .iter()
                 .any(|(name, desc)| name == "local-agy" && desc == "Local skill")
+        );
+        let extra = checkout.join(".gemini/skills/b");
+        std::fs::create_dir_all(&extra).unwrap();
+        std::fs::write(extra.join("SKILL.md"), "---\nname: b\n---\n").unwrap();
+        assert!(
+            core.engine_skills("antigravity", &checkout, true)
+                .iter()
+                .any(|(n, _)| n == "b")
+        );
+        let alt = checkout.join("cfg-skill");
+        std::fs::create_dir_all(&alt).unwrap();
+        std::fs::write(alt.join("SKILL.md"), "---\nname: cfg-skill\n---\n").unwrap();
+        std::fs::create_dir_all(checkout.join(".agents")).unwrap();
+        std::fs::write(
+            checkout.join(".agents/skills.json"),
+            r#"{"entries":[{"path":"cfg-skill"}]}"#,
+        )
+        .unwrap();
+        assert!(
+            core.engine_skills("antigravity", &checkout, true)
+                .iter()
+                .any(|(n, _)| n == "cfg-skill")
         );
     }
 }

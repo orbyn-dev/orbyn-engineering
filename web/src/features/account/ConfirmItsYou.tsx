@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import "../../styles/pages.css";
 import { Field } from "../../ui/controls";
 import { NativeButton } from "../../ui/native";
 import { Dialog } from "../../ui/Dialog";

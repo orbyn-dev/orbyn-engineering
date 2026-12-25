@@ -1,4 +1,8 @@
 // Front door: the only module other features and app import from plugins.
+import "../../styles/thread-panels.css";
+import "../../styles/panels/panel-surface.css";
+import "../../styles/panelStrip.css";
+import "../../styles/pages.css";
 export { PluginsPage } from "./PluginsPage";
 export {
   createCompiledPanelRegistry,

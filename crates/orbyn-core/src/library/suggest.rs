@@ -4,7 +4,9 @@
 //! problem line that names the file, the position and a stable word, never the text that was wrong. A suggestion is data: nothing here
 //! runs, renders or inserts it.
 
-use std::path::Path;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 use orbyn_contracts::{
     CopiedSuggestion, CopySuggestion, EnvSetExport, LibraryKind, PromptExport, SuggestedEnvSet,
@@ -20,6 +22,18 @@ use crate::source_control::git::git_hardened_capped;
 use crate::store::{
     EnvSetFields, MAX_ENV_SETS, MAX_PROMPTS, MAX_WORKFLOWS, PromptFields, WorkflowFields,
 };
+
+type SuggestionEntry = ((PathBuf, String), Suggestions);
+static SUGGESTIONS_CACHE: LazyLock<Mutex<VecDeque<SuggestionEntry>>> =
+    LazyLock::new(|| Mutex::new(VecDeque::new()));
+
+async fn head_sha(root: &Path) -> Option<String> {
+    let bytes = git_hardened_capped(root, &["rev-parse", "--verify", "-q", "HEAD"], 128)
+        .await
+        .ok()?;
+    let sha = String::from_utf8_lossy(&bytes).trim().to_owned();
+    (!sha.is_empty()).then_some(sha)
+}
 
 pub(super) const WORKFLOWS: &str = "workflows.json";
 pub(super) const PROMPTS: &str = "prompts.json";
@@ -127,11 +141,11 @@ enum Read {
     Text(String),
 }
 
-/// `.orbyn/<name>` as the HEAD commit holds it. A symlink, a non-file or one over the cap is a problem and is not read.
-async fn committed(root: &Path, name: &str, revision: &str) -> Read {
+/// `.orbyn/<name>` as `treeish` holds it. A symlink, a non-file or one over the cap is a problem and is not read.
+async fn committed(root: &Path, treeish: &str, name: &str) -> Read {
     let path = format!(".orbyn/{name}");
     let Ok(listing) =
-        git_hardened_capped(root, &["ls-tree", "-l", revision, "--", &path], 4096).await
+        git_hardened_capped(root, &["ls-tree", "-l", treeish, "--", &path], 4096).await
     else {
         return Read::Absent;
     };
@@ -178,7 +192,7 @@ impl Core {
 
     /// `GET /api/projects/{id}/library/suggestions`.
     pub async fn library_suggestions(&self, project_id: &str) -> Result<Suggestions> {
-        let answer = Suggestions {
+        let mut answer = Suggestions {
             workflows: Vec::new(),
             prompts: Vec::new(),
             env_sets: Vec::new(),
@@ -187,28 +201,19 @@ impl Core {
         let Some(root) = self.suggestion_root(project_id)? else {
             return Ok(answer);
         };
-        let Ok(head) = git_hardened_capped(&root, &["rev-parse", "--verify", "HEAD"], 128).await
-        else {
+        let Some(sha) = head_sha(&root).await else {
             return Ok(answer);
         };
-        let head = String::from_utf8_lossy(&head).trim().to_owned();
-        if !matches!(head.len(), 40 | 64) || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Ok(answer);
+        let cache_key = (root.clone(), sha.clone());
+        if let Some(cached) = SUGGESTIONS_CACHE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(k, _)| k == &cache_key)
+            .map(|(_, v)| v.clone())
+        {
+            return Ok(cached);
         }
-        let key = crate::util::swr::key(&[project_id, &head]);
-        self.discovery
-            .suggestions
-            .get(&key, "library-suggestions", false, move || async move {
-                Self::read_suggestions(&root, &head, answer).await
-            })
-            .await
-    }
-
-    async fn read_suggestions(
-        root: &Path,
-        head: &str,
-        mut answer: Suggestions,
-    ) -> Result<Suggestions> {
         let problem = |file: &str, index: usize, code: &str| SuggestionProblem {
             file: file.to_owned(),
             index: u32::try_from(index).unwrap_or(u32::MAX),
@@ -216,12 +221,17 @@ impl Core {
         };
         let at = |index: usize| u32::try_from(index).unwrap_or(u32::MAX);
 
-        for (file, key, cap) in [
-            (WORKFLOWS, "workflows", MAX_WORKFLOWS),
-            (PROMPTS, "prompts", MAX_PROMPTS),
-            (ENV_SETS, "env_sets", MAX_ENV_SETS),
+        let (wf_read, pr_read, es_read) = tokio::join!(
+            committed(&root, &sha, WORKFLOWS),
+            committed(&root, &sha, PROMPTS),
+            committed(&root, &sha, ENV_SETS),
+        );
+        for (file, key, cap, read) in [
+            (WORKFLOWS, "workflows", MAX_WORKFLOWS, wf_read),
+            (PROMPTS, "prompts", MAX_PROMPTS, pr_read),
+            (ENV_SETS, "env_sets", MAX_ENV_SETS, es_read),
         ] {
-            let text = match committed(root, file, head).await {
+            let text = match read {
                 Read::Absent => continue,
                 Read::Problem(code) => {
                     answer.problems.push(problem(file, 0, code));
@@ -283,6 +293,13 @@ impl Core {
                 }
             }
         }
+        let mut guard = SUGGESTIONS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if !guard.iter().any(|(k, _)| k == &cache_key) {
+            if guard.len() >= 32 {
+                guard.pop_front();
+            }
+            guard.push_back((cache_key, answer.clone()));
+        }
         Ok(answer)
     }
 
@@ -306,7 +323,7 @@ impl Core {
                 ));
             }
         };
-        let Read::Text(text) = committed(&root, file, "HEAD").await else {
+        let Read::Text(text) = committed(&root, "HEAD", file).await else {
             return Err(CoreError::NotFound("suggestion".into()));
         };
         let entries = file_entries(&text, key)
@@ -360,5 +377,68 @@ impl Core {
             }
         }
         Ok(ids)
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn library_suggestions_cache_hits_and_invalidates_on_head_change() {
+        let dir = crate::testing::TempDir::new();
+        let root = dir.path().join("repo");
+        std::fs::create_dir_all(root.join(".orbyn")).unwrap();
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(&root)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{o:?}");
+        };
+        let commit = |msg: &str, name: &str| {
+            std::fs::write(
+                root.join(".orbyn/workflows.json"),
+                format!(r#"[{{"name":"{name}","command":"echo 1"}}]"#),
+            )
+            .unwrap();
+            git(&["add", "-A"]);
+            git(&["commit", "-q", "-m", msg]);
+        };
+        git(&["init", "-q"]);
+        commit("first", "One");
+        let mut cfg = crate::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        (cfg.engines.lookup_latest, cfg.engines.known_engine_ids) = (false, Some(Vec::new()));
+        let core = Core::open(cfg).unwrap();
+        let p = core
+            .store
+            .add_project(crate::store::NewProject {
+                path: &root.to_string_lossy(),
+                name: "r",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&p.id, "user").unwrap();
+        assert_eq!(
+            core.library_suggestions(&p.id).await.unwrap().workflows[0].name,
+            "One"
+        );
+        let sha1 = head_sha(&root).await.unwrap();
+        assert!(
+            SUGGESTIONS_CACHE
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(k, _)| k == &(p.path.clone().into(), sha1.clone()))
+        );
+        commit("second", "Two");
+        assert_eq!(
+            core.library_suggestions(&p.id).await.unwrap().workflows[0].name,
+            "Two"
+        );
     }
 }

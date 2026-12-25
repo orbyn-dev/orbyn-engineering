@@ -1,5 +1,9 @@
-mod cache;
-pub(in crate::agents::engines) use cache::StatusCache;
+#[path = "latest_swr.rs"]
+mod latest_swr;
+#[cfg(test)]
+#[path = "status_tests.rs"]
+mod status_tests;
+
 use orbyn_contracts::{
     AuthState, EngineCompatibility, EngineInstalls, EngineStartIssueKind, EngineStatus, EngineTier,
     InstallOutcome,
@@ -10,7 +14,7 @@ use super::super::manifest::TestedManifest;
 use super::super::{
     EngineManager, install, lock, maintenance, notice, probe, start_issue, vendor_pages,
 };
-use super::latest_versions::{LookupOptions, ProviderLatestVersions};
+use super::latest_versions::ProviderLatestVersions;
 use crate::agents::driver::{EngineDriver, UpdatePlan};
 use crate::error::{CoreError, Result};
 
@@ -72,9 +76,74 @@ impl EngineManager {
     }
 
     pub async fn statuses(&self, refresh: bool) -> Result<Vec<EngineStatus>> {
-        let mut statuses = self.read_statuses(refresh).await?;
+        let lookup = refresh || self.provider_checks_on();
+        let mut statuses = {
+            let cached = self.statuses.lock().await;
+            if !refresh
+                && latest_swr::is_fresh(&self.native_operations)
+                && let Some(existing) = cached.as_ref()
+            {
+                Some(existing.clone())
+            } else {
+                None
+            }
+        };
+        if statuses.is_none() {
+            let start_gen = latest_swr::probe_gen(&self.native_operations);
+            let drivers = self.all_drivers()?;
+            if lookup
+                && self.config.lookup_latest
+                && let Some(data_dir) = self
+                    .config
+                    .cursor_auth_dir
+                    .as_deref()
+                    .and_then(std::path::Path::parent)
+            {
+                let acp_ids: Vec<String> = drivers
+                    .iter()
+                    .map(|driver| driver.descriptor().id)
+                    .filter(|id| id.starts_with("acp-"))
+                    .collect();
+                if !acp_ids.is_empty() {
+                    crate::agents::acp_registry::spawn_background_update_check(
+                        self.http.clone(),
+                        crate::agents::acp_registry::REGISTRY_URL.to_owned(),
+                        data_dir.to_path_buf(),
+                        acp_ids,
+                    );
+                }
+            }
+            // Probe drivers concurrently outside the mutex so reads and invalidations never block on I/O.
+            let probed = futures_util::future::join_all(
+                drivers
+                    .iter()
+                    .map(|driver| self.probe_status(driver.as_ref(), lookup)),
+            )
+            .await;
+            let mut cached = self.statuses.lock().await;
+            if latest_swr::commit_if_current(&self.native_operations, start_gen) {
+                *cached = Some(probed.clone());
+                statuses = Some(probed);
+            } else if !refresh
+                && latest_swr::is_fresh(&self.native_operations)
+                && let Some(fresh) = cached.as_ref()
+            {
+                statuses = Some(fresh.clone());
+            } else {
+                statuses = Some(probed);
+            }
+        }
+        let mut statuses = statuses.unwrap_or_default();
         let updating = lock(&self.updating);
         for status in &mut statuses {
+            if lookup
+                && self.config.lookup_latest
+                && status.installed
+                && let Some(latest) =
+                    latest_swr::overlay_last_known(&self.native_operations, &status.id)
+            {
+                status.latest = Some(latest);
+            }
             status.updating = updating.contains(&status.id);
             if status.tier == EngineTier::Acp
                 && !(status.id == "cursor"
@@ -121,7 +190,8 @@ impl EngineManager {
 
     /// Drops the cached list so the next read sees a changed engine set.
     pub async fn invalidate(&self) {
-        self.statuses.invalidate();
+        latest_swr::bump_and_clear(&self.native_operations, true);
+        *self.statuses.lock().await = None;
         ProviderLatestVersions::global().clear();
         // An engine added, removed or updated: its old model list no longer holds.
         self.model_reads.invalidate_all();
@@ -140,9 +210,12 @@ impl EngineManager {
     }
 
     /// Synchronous counterpart for credential mutations: drops cached statuses without awaiting
-    /// and bumps the change epoch so subsequent non-refresh reads re-probe.
+    /// and bumps the probe generation so subsequent non-refresh reads re-probe even if locked.
     pub(crate) fn invalidate_statuses_sync(&self) {
-        self.statuses.invalidate();
+        latest_swr::bump_and_clear(&self.native_operations, false);
+        if let Ok(mut cached) = self.statuses.try_lock() {
+            *cached = None;
+        }
         self.model_reads.invalidate_all();
         self.model_reads.announce("models");
         lock(&self.variant_probes).clear();
@@ -196,7 +269,12 @@ impl EngineManager {
         driver: &dyn EngineDriver,
         model: Option<String>,
     ) -> crate::store::RunUsageContext {
-        let cached = self.statuses.get(engine_id);
+        let cached = self
+            .statuses
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|list| list.iter().find(|s| s.id == engine_id).cloned());
         let instance = self
             .instances()
             .ok()
@@ -231,11 +309,7 @@ impl EngineManager {
         driver: &dyn EngineDriver,
         lookup_latest_version: bool,
     ) -> EngineStatus {
-        Self::with_start_issue(
-            self.probe_status(driver, lookup_latest_version, false)
-                .await
-                .0,
-        )
+        Self::with_start_issue(self.probe_status(driver, lookup_latest_version).await)
     }
 
     /// The probe's status with the last start issue, when one is recorded for it. The
@@ -266,8 +340,7 @@ impl EngineManager {
         &self,
         driver: &dyn EngineDriver,
         lookup_latest_version: bool,
-        background: bool,
-    ) -> (EngineStatus, Option<maintenance::LatestVersionSource>) {
+    ) -> EngineStatus {
         let mut descriptor = driver.descriptor();
         let instance = self
             .instances()
@@ -357,41 +430,27 @@ impl EngineManager {
             probe.version =
                 crate::agents::acp_registry::installed_version_for_engine(data_dir, &descriptor.id);
         }
-        let mut deferred = None;
         let latest = if lookup_latest_version {
             match driver.latest_version().await {
                 Some(latest) => Some(latest),
                 None if descriptor.id.starts_with("acp-") => {
                     crate::agents::acp_registry::cached_latest_version(&descriptor.id)
                 }
-                None if self.config.lookup_latest && installed => {
-                    let source = resolved.latest_source.or_else(|| {
+                None if self.config.lookup_latest && installed => resolved
+                    .latest_source
+                    .or_else(|| {
                         driver
                             .npm_package()
                             .map(|pkg| maintenance::LatestVersionSource::Npm(pkg.to_owned()))
-                    });
-                    match source {
-                        Some(source) if background => {
-                            let last = super::latest_versions::cache_key_for(&source)
-                                .and_then(|key| ProviderLatestVersions::global().last_known(&key));
-                            deferred = Some(source);
-                            last
-                        }
-                        Some(source) => {
-                            ProviderLatestVersions::global()
-                                .fetch_latest(
-                                    &self.http,
-                                    &source,
-                                    LookupOptions {
-                                        fresh: false,
-                                        fallback_to_stale: true,
-                                    },
-                                )
-                                .await
-                        }
-                        None => None,
-                    }
-                }
+                    })
+                    .and_then(|source| {
+                        latest_swr::fetch_latest_swr(
+                            &self.http,
+                            &source,
+                            &self.native_operations,
+                            &descriptor.id,
+                        )
+                    }),
                 None => None,
             }
         } else {
@@ -413,37 +472,34 @@ impl EngineManager {
             &descriptor.capabilities.permission_modes,
             descriptor.capabilities.managed,
         );
-        (
-            EngineStatus {
-                crew_role,
-                crew_role_reason,
-                instance_of: instance.as_ref().map(|one| one.driver.clone()),
-                accent: instance.and_then(|one| one.accent),
-                inherited_credentials,
-                endpoint_origin,
-                id: descriptor.id,
-                name: descriptor.name,
-                tier: descriptor.tier,
-                capabilities: descriptor.capabilities,
-                installed,
-                path: probe.path.map(|path| path.to_string_lossy().into_owned()),
-                version: probe.version,
-                auth: probe.auth.unwrap_or(AuthState::Unknown),
-                installer,
-                latest,
-                support,
-                compatibility,
-                update_command: plan.as_ref().map(UpdatePlan::display),
-                manual_hint,
-                sign_in_command: probe.sign_in_command,
-                updating: false,
-                problem: probe.problem,
-                account: probe.account,
-                // A start issue is overlaid when a status is read, never kept with the probe.
-                start_issue: None,
-            },
-            deferred,
-        )
+        EngineStatus {
+            crew_role,
+            crew_role_reason,
+            instance_of: instance.as_ref().map(|one| one.driver.clone()),
+            accent: instance.and_then(|one| one.accent),
+            inherited_credentials,
+            endpoint_origin,
+            id: descriptor.id,
+            name: descriptor.name,
+            tier: descriptor.tier,
+            capabilities: descriptor.capabilities,
+            installed,
+            path: probe.path.map(|path| path.to_string_lossy().into_owned()),
+            version: probe.version,
+            auth: probe.auth.unwrap_or(AuthState::Unknown),
+            installer,
+            latest,
+            support,
+            compatibility,
+            update_command: plan.as_ref().map(UpdatePlan::display),
+            manual_hint,
+            sign_in_command: probe.sign_in_command,
+            updating: false,
+            problem: probe.problem,
+            account: probe.account,
+            // A start issue is overlaid when a status is read, never kept with the probe.
+            start_issue: None,
+        }
     }
 
     /// Keeps an outcome for the provider page. Failing to keep it never fails the work it

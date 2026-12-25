@@ -25,9 +25,11 @@ mod crew_chief_comms;
 mod crew_dispatch_intents;
 #[path = "core/crew_flow.rs"]
 mod crew_flow;
-#[path = "core/flow_batch.rs"]
+#[path = "core/flow_batch/mod.rs"]
 mod flow_batch;
 pub use flow_batch::{CrewFlowBatch, CrewRead, CrewTaskData};
+#[path = "core/crew_flow_batch.rs"]
+mod crew_flow_batch;
 #[cfg(test)]
 #[path = "core/crew_formats_tests.rs"]
 mod crew_formats_tests;
@@ -272,6 +274,7 @@ pub use crew_flow::last_events_sql;
 pub use crew_flow::{
     DELIVERY_WINDOW, LIVE_WORKERS_MAX, LiveWorker, MESSAGE_WINDOW, MemberTimes, SubagentThreadRow,
 };
+pub use crew_flow_batch::SQL_IN_CHUNK;
 pub use crew_guard::ENTRIES_MAX as GUARD_ENTRIES_MAX;
 pub use crew_head_proofs::{HeadProof, ProofOutcome};
 pub use crew_lessons::{CrewLesson, EVIDENCE_MAX, LessonEvidence, NewCrewLesson, UNDO_SECS};

@@ -461,10 +461,10 @@ function CrewProjectSetupForm({
             <span className="ch-crumb-sep" aria-hidden="true">/</span>
             <span className="ch-crumb-project">{projectName}</span>
           </span>
-          <span className="ch-crumb-seg">
+          <div className="ch-crumb-seg">
             <span className="ch-crumb-sep" aria-hidden="true">/</span>
-            <span>Team setup</span>
-          </span>
+            <h1 className="ch-title" data-page-title tabIndex={-1}>Team setup</h1>
+          </div>
         </div>
         <div className="ch-header-actions">
           <NativeButton variant="ghost" size="sm" disabled={saving} onClick={handleCancel}>Cancel</NativeButton>

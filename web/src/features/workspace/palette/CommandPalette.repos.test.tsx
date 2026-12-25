@@ -61,7 +61,7 @@ it("searches the repository the explorer's chip names, and its file opens as tha
   const { asked } = serve();
   chooseRepo("t", OTHER);
   const user = await goToFile("plan");
-  const row = await screen.findByRole("button", { name: "plans/plan.md" });
+  const row = await screen.findByRole("option", { name: "plans/plan.md" });
   // The read names the chosen repository, never the primary one of the same thread.
   await waitFor(() => expect(repoIdAsked(asked)).toContain(OTHER));
   expect(repoIdAsked(asked).some((repoId) => repoId === null)).toBe(false);
@@ -72,7 +72,7 @@ it("searches the repository the explorer's chip names, and its file opens as tha
 it("leaves the read and the tab with no repo_id for the primary repository, as before", async () => {
   const { asked } = serve();
   const user = await goToFile("plan");
-  const row = await screen.findByRole("button", { name: "plans/plan.md" });
+  const row = await screen.findByRole("option", { name: "plans/plan.md" });
   await waitFor(() => expect(searchAsks(asked).length).toBeGreaterThan(0));
   expect(repoIdAsked(asked).every((repoId) => repoId === null)).toBe(true);
   await user.click(row);
@@ -102,7 +102,7 @@ it("searches nothing until the repository list settles, so a pending list never 
   // Settled: the read names the chosen repository, and the row it finds opens as that repository's tab.
   await waitFor(() => expect(repoIdAsked(asked)).toContain(OTHER));
   expect(repoIdAsked(asked).some((repoId) => repoId === null)).toBe(false);
-  expect(await screen.findByRole("button", { name: "plans/plan.md" })).toBeTruthy();
+  expect(await screen.findByRole("option", { name: "plans/plan.md" })).toBeTruthy();
 });
 
 it("opens a row in the repository it was found in when the chip moves on before the list redraws", async () => {
@@ -113,7 +113,7 @@ it("opens a row in the repository it was found in when the chip moves on before 
   const { asked } = serve();
   chooseRepo("t", OTHER);
   await goToFile("plan");
-  const row = await screen.findByRole("button", { name: "plans/plan.md" });
+  const row = await screen.findByRole("option", { name: "plans/plan.md" });
   await waitFor(() => expect(repoIdAsked(asked)).toContain(OTHER));
   act(() => {
     flushSync(() => chooseRepo("t", null));
@@ -136,7 +136,7 @@ it("opens a row in the thread it was found in when browser Back changes the thre
   const user = userEvent.setup();
   render(<Routed />);
   await user.type(await screen.findByRole("combobox"), "plan");
-  const row = await screen.findByRole("button", { name: "plans/plan.md" });
+  const row = await screen.findByRole("option", { name: "plans/plan.md" });
   await waitFor(() => expect(repoIdAsked(asked).length).toBeGreaterThan(0));
   act(() => {
     window.location.hash = "#/threads/u";

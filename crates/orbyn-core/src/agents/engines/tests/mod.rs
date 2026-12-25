@@ -1,7 +1,7 @@
 use super::*;
 use crate::store::{Admission, NewProject, NewThread};
 use crate::testing::TempDir;
-use orbyn_contracts::{EngineStatus, VersionSupport};
+use orbyn_contracts::VersionSupport;
 
 mod claude_cursor_factory;
 mod codex_factory;

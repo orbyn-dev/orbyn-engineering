@@ -163,8 +163,8 @@
 /* Dirty dot morphs smoothly into close X on tab hover or focus. */
 .code-tab-close.icon-btn {
   position: relative;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--radius-5);
 }
 
@@ -245,8 +245,8 @@
   align-items: center;
   gap: 5px;
   flex: none;
-  height: 22px;
-  padding: 0 5px;
+  min-height: 24px;
+  padding: 2px 5px;
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
@@ -309,10 +309,13 @@
   cursor: pointer;
 }
 
-.code-crumb-item:hover:not(:disabled),
+.code-crumb-item:hover:not(:disabled) {
+  background: var(--color-rowHover);
+}
 .code-crumb-item:focus-visible {
   background: var(--color-rowHover);
-  outline: none;
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
 }
 
 .code-crumb-item[data-selected="true"] {

@@ -161,6 +161,7 @@ function LessonRow({ lesson, project, hidden }: { lesson: Lesson; project: strin
       </div>
       <Button
         small
+        aria-label={`Open lesson: ${lesson.text}`}
         onClick={() => navigate({ name: "settings", section: "crew", crewPage: "lesson", id: lesson.id, repo: project })}
       >
         Open

@@ -30,23 +30,6 @@ impl Store {
             .optional()?)
     }
 
-    /// Connector discovery follows the same project order as list_projects.
-    pub fn project_issue_trackers(&self) -> Result<Vec<IssueTrackerBinding>> {
-        let conn = self.reader();
-        let mut stmt = conn.prepare_cached(
-            "SELECT t.tracker, t.scope FROM projects p
-            JOIN project_issue_trackers t ON t.project_id=p.id
-            WHERE p.scratch=0 ORDER BY p.created_at DESC",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(IssueTrackerBinding {
-                tracker: row.get(0)?,
-                scope: row.get(1)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
     /// Stores the binding, replacing a previous one for the project.
     pub fn set_project_issue_tracker(
         &self,

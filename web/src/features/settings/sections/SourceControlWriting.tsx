@@ -107,7 +107,7 @@ export function WritingStyleControl({
             disabled={disabled}
             onChange={(checked) => change({ ...style, follow_templates: checked })}
             label={settingsLabel("source-control-pr-templates")}
-            className="setting-toggle-bare"
+            hideLabel
           />
         )}
       </SettingRow>

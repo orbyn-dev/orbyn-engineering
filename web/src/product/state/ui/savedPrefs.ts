@@ -412,7 +412,10 @@ export function savedPrefs(): Partial<Prefs> {
     workspaceLayout,
     leftBarView,
     explorerOpen,
-    sidebarWidth: saved.sidebarWidth === 224 && !saved.sidebarWidthCustom ? DEFAULT_SIDEBAR_WIDTH : saved.sidebarWidth ?? defaults.sidebarWidth,
+    sidebarWidth:
+      (saved.sidebarWidth === 224 || saved.sidebarWidth === 260) && !saved.sidebarWidthCustom
+        ? DEFAULT_SIDEBAR_WIDTH
+        : saved.sidebarWidth ?? defaults.sidebarWidth,
     sidebarWidthCustom: saved.sidebarWidthCustom === true,
     crewNotificationTriggers: cleanCrewNotificationTriggers(saved.crewNotificationTriggers),
     botAnimations: saved.botAnimations !== false,
