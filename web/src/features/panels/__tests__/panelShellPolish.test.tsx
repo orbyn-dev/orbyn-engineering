@@ -140,7 +140,7 @@ describe("PR 3A right panel de-cluttering and worktree diff honesty", () => {
     expect(within(tablist).getAllByRole("tab")).toHaveLength(2);
   });
 
-  it("merges Line/Semantic toggle into ChangesHeader and shows honest worktree branch pair main -> approval-timeout", async () => {
+  it("merges Line/Semantic toggle into ChangesHeader and hides compare pair in Working tree scope", async () => {
     const mock = installMockFetch();
     const approvalThread = (await (await fetch("/api/threads/t-approval")).json()) as Record<string, unknown>;
     useWorkspace.setState({
@@ -148,9 +148,7 @@ describe("PR 3A right panel de-cluttering and worktree diff honesty", () => {
     });
 
     const { container } = render(<DiffPanel threadId="t-approval" />);
-    const pair = await screen.findByRole("button", { name: "Compare main to approval-timeout" });
-    expect(pair).toHaveTextContent("main");
-    expect(pair).toHaveTextContent("approval-timeout");
+    expect(screen.queryByRole("button", { name: /^Compare / })).toBeNull();
 
     // Line/Semantic toggle is merged inside .ch2 rather than taking a separate .sem-bar row in line mode.
     expect(container.querySelector(".sem-bar")).toBeNull();

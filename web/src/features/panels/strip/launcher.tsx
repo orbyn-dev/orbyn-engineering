@@ -10,17 +10,15 @@ import { LAUNCHER_COMMANDS, PRIMARY_TAB_IDS, RIGHT_TABS, orderChanged } from "./
 
 const SECONDARY_ORDER: readonly BuiltinTab[] = ["activity", "tools"];
 
-/** The Devices row after Review and comments: Beta when enabled, with the service's reason when it is disabled. */
-export function deviceLauncherItem(enabled: boolean, reason: string): MenuItem {
+/** The Devices row after Review and comments: shown only when the service supports Devices. */
+export function deviceLauncherItem(): MenuItem {
   return {
     label: "Devices",
     icon: <Smartphone size={14} aria-hidden />,
-    disabled: !enabled,
-    title: enabled ? "Devices" : reason.slice(0, 160),
+    title: "Devices",
     content: (
       <span className="menu-device-row">
         <span className="menu-device-label">Devices <Pill tone="info">Beta</Pill></span>
-        {enabled ? null : <span className="menu-device-reason">{reason.slice(0, 120)}</span>}
       </span>
     ),
     onSelect: () => {},
@@ -91,11 +89,11 @@ export function buildPanelLauncherItems({
     };
   };
   const devicesItem: MenuItem[] =
-    phone || devices.state === "loading" || devices.state === "failed"
+    phone || devices.state !== "ready" || !devices.enabled
       ? []
       : [
           markOpen("devices", {
-            ...deviceLauncherItem(devices.enabled, devices.reason),
+            ...deviceLauncherItem(),
             onSelect: () => selectOpenOrReopen("devices"),
           }),
         ];

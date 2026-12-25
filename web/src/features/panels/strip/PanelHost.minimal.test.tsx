@@ -60,7 +60,7 @@ it("keeps only Close in the phone sheet strip and returns to the next tab when t
   expect(onReturn).toHaveBeenCalledTimes(1);
 });
 
-it("shows the Open a tab heading and all 8 built-in tabs in the merged order, with Crew before Devices", async () => {
+it("shows the Open a tab heading with built-in tabs, omitting unavailable Devices", async () => {
   mock = installMockFetch();
   mock.reset("crew");
   useConnection.setState({ crewPreview: true });
@@ -70,8 +70,7 @@ it("shows the Open a tab heading and all 8 built-in tabs in the merged order, wi
   const menu = await screen.findByRole("menu", { name: "Open a tab" });
   expect(within(menu).getByText("Open a tab")).toBeInTheDocument();
   const labels = within(menu).getAllByRole("menuitem").map((item) => item.getAttribute("data-label"));
-  expect(labels.slice(0, 8)).toEqual(["Changes", "Terminal", "Browser", "Review", "Activity", "Tools", "Crew", "Devices"]);
-  expect(labels.slice(8)).toEqual(["Session", "Open file…"]);
+  expect(labels).toEqual(["Changes", "Terminal", "Browser", "Review", "Activity", "Tools", "Crew", "Session", "Open file…"]);
 });
 
 it("keeps plusAttention false when .ctx-tabs has clientWidth > 0 and scrollWidth <= clientWidth", () => {
