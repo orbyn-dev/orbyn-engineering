@@ -28,75 +28,110 @@
   color: var(--color-muted);
 }
 
-@media (min-width: 641px) and (max-width: 899px) {
+@media (min-width: 768px) and (max-width: 899px) {
   .settings-head {
     padding: 8px 20px 6px;
   }
-  .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-head {
-    padding-right: 20px;
+  .shell:has(> .titlebar[data-nav="shown"][data-bar="float"]) .settings-page .settings-head {
+    padding-right: max(20px, calc(var(--bar-end-w, 0px) + 14px + 12px));
   }
   .settings-body {
     padding: 6px 20px 76px;
   }
 }
 
-/* Settings · 640px narrow (settings-sidebar-narrow, Pass 643): the synced sidebar becomes the 260px drawer over a scrim,
-   opened from the work area's Open Settings navigation bar. */
-@media (max-width: 640px) {
+/* Settings · <= 767px narrow: replaces the sidebar with a single-tap horizontal scrollable category strip. */
+.settings-narrow-header {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-background);
+}
+.settings-narrow-strip-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  min-width: 0;
+}
+.settings-narrow-back,
+.settings-narrow-search-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--hit);
+  height: var(--hit);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-7);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.settings-narrow-back:hover,
+.settings-narrow-search-btn:hover { background: var(--color-rowHover); color: var(--color-text); }
+.settings-narrow-back:focus-visible,
+.settings-narrow-search-btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.settings-nav-strip {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 4px;
+  scroll-padding-inline-end: 28px;
+  scrollbar-width: none;
+}
+.settings-nav-strip::-webkit-scrollbar { display: none; }
+.settings-nav-strip[data-scroll-right="true"] {
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
+}
+.settings-nav-strip .settings-group-list {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding-right: 24px;
+}
+.settings-nav-strip a {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-7);
+  color: var(--color-textSoft);
+  font-size: var(--text-nav);
+  text-decoration: none;
+  white-space: nowrap;
+  scroll-margin-inline: 4px;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.settings-nav-strip a > svg { flex-shrink: 0; color: var(--color-muted); }
+.settings-nav-strip a:hover { background: var(--color-rowHover); }
+.settings-nav-strip a[aria-current="page"] { background: var(--color-selected); color: var(--color-text); font-weight: 550; }
+.settings-nav-strip a[aria-current="page"] > svg { color: var(--color-text); }
+.settings-nav-strip a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.settings-narrow-search-panel { padding: 0 16px 8px; }
+.settings-narrow-search-panel .settings-search-wrap { margin: 0; }
+
+@media (max-width: 767px) {
   .settings-page {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
   }
-  .settings-narrow-bar {
-    padding-top: calc(var(--titlebar-h) + 8px);
-  }
-  .shell[data-layout="phone"] .settings-narrow-bar {
-    padding-top: 8px;
-  }
-  .settings-page > .settings-side {
-    position: absolute;
-    inset: 0 auto 0 0;
-    z-index: 3;
-    width: var(--sidebar-w, 260px);
-    max-width: 82%;
-    box-shadow: 16px 0 44px var(--color-shadow);
-    visibility: hidden;
-    pointer-events: none;
-  }
-  .shell[data-layout="phone"] .settings-page > .settings-side {
-    padding-top: 8px;
-  }
-  .settings-page[data-nav-open="true"] > .settings-side {
-    visibility: visible;
-    pointer-events: auto;
-  }
-  .settings-page .settings-side .preferences-back {
-    width: 100%;
-    height: 32px;
-    margin: 0;
-    justify-content: flex-start;
-    gap: 6px;
-    padding: 0 6px;
-    border: 0;
-    border-radius: var(--radius-7);
-    font-size: var(--text-meta);
-    font-weight: 400;
-  }
-  .settings-page .settings-side .preferences-back .native-btn-label {
-    flex: 1 1 auto;
-    text-align: left;
-  }
-  .settings-page .settings-side .settings-search { gap: 10px; }
-  .settings-page .settings-side .settings-group {
-    padding: 12px 10px 4px;
-    font-size: var(--text-meta);
-    font-weight: 500;
-    line-height: 17px;
-  }
-  .settings-page .settings-side .settings-group-list:first-child > .settings-group { padding-top: 4px; }
-  .settings-page .settings-side .settings-nav a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+  .settings-page > .settings-side,
   .settings-page > .sidebar-rail-wrap {
     display: none;
+  }
+  .shell:has(> .titlebar[data-bar="float"]) .settings-main {
+    padding-top: var(--titlebar-h);
   }
   .settings-head {
     padding: 12px 16px 4px;
@@ -104,28 +139,46 @@
   .settings-body {
     padding: 6px 16px 76px;
   }
+  .settings-crumbs-back {
+    padding: 12px 16px 0;
+  }
   .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-head {
     padding-right: 16px;
   }
 }
 
-.setting-line[data-muted="true"] .setting-line-text {
+@media (max-width: 640px), (pointer: coarse) {
+  .settings-main .btn,
+  .settings-scope .btn,
+  .settings-crumbs-back a,
+  .settings-clear-search {
+    min-height: var(--hit);
+  }
+  .settings-clear-search {
+    min-width: var(--hit);
+  }
+  .settings-narrow-search-panel .settings-search {
+    height: auto;
+    min-height: var(--hit);
+  }
+  .settings-narrow-search-panel .settings-search input {
+    height: auto;
+    min-height: 36px;
+  }
+}
+
+.setting-line[data-muted="true"] .setting-line-text,
+.setting-line[data-muted="true"] .setting-line-control {
   opacity: 0.55;
+}
+.setting-line[data-subordinate="true"] {
+  padding-left: 16px;
+  border-left: 2px solid var(--color-border);
 }
 
 /* Phase 3B (#4638): Consolidated Settings widgets */
-.settings-hub-block, .settings-shortcuts-summary { display: flex; flex-direction: column; gap: 10px; }
-.settings-shortcuts-summary { gap: 0; }
-.settings-budget-badges { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.settings-hub-block { display: flex; flex-direction: column; gap: 10px; }
 .settings-inline-add { display: flex; align-items: center; gap: 8px; flex: none; width: 100%; }
 .settings-inline-add input { flex: 1; min-width: 0; }
-.settings-budget-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.settings-budget-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; margin-bottom: 10px; border-radius: var(--radius-lg); border: 1px solid var(--color-border); background: var(--color-sunken); }
-.settings-budget-meter { height: 7px; border-radius: 999px; background: var(--color-background); border: 1px solid var(--color-border); overflow: hidden; }
-.settings-budget-meter > i { display: block; height: 100%; border-radius: 999px; background: var(--color-blue); transition: width var(--m-fast) var(--m-io); }
-@media (prefers-reduced-motion: reduce) { .settings-budget-meter > i { transition: none; } }
-.settings-budget-meter > i[data-tone="wait"] { background: var(--color-warn); }
-.settings-budget-meter > i[data-tone="bad"] { background: var(--color-danger); }
 .settings-tag-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .settings-tag-item { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px 3px 10px; border-radius: 999px; border: 1px solid var(--color-border); background: var(--color-sunken); font-size: var(--text-label); color: var(--color-text); }
-.settings-shortcut-cap { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 24px; padding: 0 7px; border-radius: var(--radius-sm); border: 1px solid var(--color-borderStrong); background: var(--color-sunken); font-family: var(--font-mono); font-size: var(--text-label); font-weight: 600; color: var(--color-text); }

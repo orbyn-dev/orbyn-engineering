@@ -3,8 +3,20 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState 
 import type { Project } from "../../../api/types";
 import { routeHref } from "../../../product/state/route";
 import { LinkButton } from "../../../ui/controls";
-import { NativeButton, StatusPill, type NativeSelectOption, type StatusPillTone } from "../../../ui/native";
-import { isWriterBotRole } from "../home/botRole";
+import { NativeButton, NativeSelect, StatusPill, type NativeSelectOption, type StatusPillTone } from "../../../ui/native";
+import {
+  BotFaceStyleButton,
+  normalizeBotSilhouette,
+  resolveBotColor,
+  type BotFaceShape,
+  type BotFaceStyle,
+} from "../bot-faces";
+import {
+  CUSTOM_BOT_ROLE_OPTIONS,
+  isWriterBotRole,
+  toCanonicalBotRole,
+  type CustomBotRole,
+} from "../home/botRole";
 import { useCrewProfileWrites, type CrewRoleConfig, type ProjectCrewProfile } from "../home/crewProfileStore";
 
 /** Shared rows, controls and save feedback for the Crew settings page. */
@@ -233,7 +245,6 @@ export function CrewProjectsSummary({
         </button>
         {firstSetup && firstSetupLabel ? (
           <LinkButton
-            tone={firstSetup.meta.primary ? "primary" : undefined}
             small
             title={firstSetup.project.name}
             href={routeHref({ name: "crew", tab: "setup", repo: firstSetup.project.id })}
@@ -273,4 +284,84 @@ export function CrewSaveFeedback({ projectId, label }: { projectId: string | nul
     </div>;
   }
   return <span role="status" className="crew-setting-desc">{label} · {status.state === "saving" ? "Saving…" : "Saved"}</span>;
+}
+
+export type NewRoleFaceDraft = {
+  faceStyle?: BotFaceStyle;
+  face_shape?: BotFaceShape;
+  face_color?: string;
+} | null;
+
+/** Single "+ Add custom role" trigger that opens a tidy inline role type + avatar creation bar. */
+export function AddCustomRoleControl({
+  defaultFaceStyle,
+  animated,
+  onAdd,
+}: {
+  defaultFaceStyle: BotFaceStyle;
+  animated: boolean;
+  onAdd(roleType: CustomBotRole, face: NewRoleFaceDraft): void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [roleType, setRoleType] = useState<CustomBotRole>("build");
+  const [face, setFace] = useState<NewRoleFaceDraft>(null);
+
+  if (!open) {
+    return (
+      <NativeButton variant="secondary" size="sm" onClick={() => setOpen(true)}>
+        + Add custom role
+      </NativeButton>
+    );
+  }
+  const canonical = toCanonicalBotRole(roleType);
+  const color = resolveBotColor(face?.face_color, canonical);
+  return (
+    <div className="crew-add-role-bar" role="group" aria-label="Add custom role">
+      <BotFaceStyleButton
+        role={canonical}
+        value={face?.faceStyle ?? defaultFaceStyle}
+        shape={normalizeBotSilhouette(face?.face_shape, canonical)}
+        color={color.id ?? color.bg}
+        botName="New role"
+        ariaLabel="Customize avatar for new role"
+        size={24}
+        animated={animated}
+        onChange={(faceStyle) => setFace((prev) => ({ ...prev, faceStyle }))}
+        onAvatarChange={({ face_shape, face_color, faceStyle }) =>
+          setFace({ face_shape, face_color, faceStyle })
+        }
+      />
+      <NativeSelect
+        className="crew-role-type-add"
+        ariaLabel="New role type"
+        options={CUSTOM_BOT_ROLE_OPTIONS}
+        value={roleType}
+        onChange={(value) => {
+          setRoleType(value as CustomBotRole);
+          setFace(null);
+        }}
+      />
+      <NativeButton
+        variant="primary"
+        size="sm"
+        onClick={() => {
+          onAdd(roleType, face);
+          setFace(null);
+          setOpen(false);
+        }}
+      >
+        Add role
+      </NativeButton>
+      <NativeButton
+        variant="ghost"
+        size="sm"
+        onClick={() => {
+          setFace(null);
+          setOpen(false);
+        }}
+      >
+        Cancel
+      </NativeButton>
+    </div>
+  );
 }

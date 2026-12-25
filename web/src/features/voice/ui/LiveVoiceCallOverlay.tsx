@@ -1,11 +1,23 @@
 import { ChevronDown, Hand, Mic, MicOff, PhoneOff, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type JSX } from "react";
-import { BotFace, resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
-import { formatElapsedTimer } from "../../live-pill";
+import type { BotFace, resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
 import { botStateForLiveCall, formatVoiceSpeed, useLiveVoiceCallStore, type LiveCallStatus } from "../state/liveVoiceCallStore";
 import { useVoiceStore } from "../state/voiceStore";
 import { VoicePickerPopover } from "./VoicePickerPopover";
 import "./voiceDuplex.css";
+
+function formatElapsedTimer(totalSeconds: number): string {
+  const safe = Number.isFinite(totalSeconds) && totalSeconds > 0 ? Math.floor(totalSeconds) : 0;
+  const minutes = Math.floor(safe / 60);
+  const seconds = safe % 60;
+  return `${minutes}:${seconds < 10 ? "0" : ""}${seconds}`;
+}
+
+interface CrewOverlayApi {
+  BotFace: typeof BotFace;
+  resolveConfiguredBotAvatar: typeof resolveConfiguredBotAvatar;
+  useCrewProfiles: typeof useCrewProfiles;
+}
 
 export interface LiveVoiceCallOverlayProps {
   threadId?: string;
@@ -31,8 +43,74 @@ function isEditable(target: EventTarget | null): boolean {
 /** Sleek docked Live Voice Call overlay rendered above the composer during an active full-duplex session. */
 export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverlayProps = {}): JSX.Element | null {
   const active = useLiveVoiceCallStore((s) => s.active);
-  const status = useLiveVoiceCallStore((s) => s.status);
   const activeThreadId = useLiveVoiceCallStore((s) => s.threadId);
+  const registerOverlayMount = useLiveVoiceCallStore((s) => s.registerOverlayMount);
+  const visible = active && (!threadId || !activeThreadId || activeThreadId === threadId);
+  const [crew, setCrew] = useState<CrewOverlayApi | null>(null);
+
+  useEffect(() => registerOverlayMount(), [registerOverlayMount]);
+
+  useEffect(() => {
+    if (!visible || crew) return;
+    let live = true;
+    void import("../../crew")
+      .then((mod) => {
+        if (live) {
+          setCrew({
+            BotFace: mod.BotFace,
+            resolveConfiguredBotAvatar: mod.resolveConfiguredBotAvatar,
+            useCrewProfiles: mod.useCrewProfiles,
+          });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [visible, crew]);
+
+  if (!visible) return null;
+  return <LiveVoiceCallOverlayBody threadId={threadId} projectId={projectId} crew={crew} />;
+}
+
+function LiveVoiceAvatar({
+  crew,
+  projectId,
+  threadId,
+  status,
+  micMuted,
+  onColor,
+}: {
+  crew: CrewOverlayApi;
+  projectId?: string;
+  threadId?: string;
+  status: LiveCallStatus;
+  micMuted: boolean;
+  onColor: (hex: string) => void;
+}) {
+  const globalProfile = crew.useCrewProfiles((s) => s.global);
+  const projectProfile = crew.useCrewProfiles((s) => (projectId ? s.projects[projectId] : undefined));
+  const chiefAvatar = crew.resolveConfiguredBotAvatar(globalProfile, projectProfile, "chief_of_staff");
+  useEffect(() => {
+    onColor(chiefAvatar.colorHex);
+  }, [chiefAvatar.colorHex, onColor]);
+  const BotFaceView = crew.BotFace;
+  return (
+    <BotFaceView
+      role="chief_of_staff" faceStyle={chiefAvatar.faceStyle} shape={chiefAvatar.silhouetteShape}
+      color={chiefAvatar.colorHex} phaseSeed={threadId || projectId || "chief-live"}
+      size={48} label="Chief of Staff live call" state={botStateForLiveCall(status, micMuted)}
+    />
+  );
+}
+
+function LiveVoiceCallOverlayBody({
+  threadId,
+  projectId,
+  crew,
+}: LiveVoiceCallOverlayProps & { crew: CrewOverlayApi | null }): JSX.Element {
+  const [accentHex, setAccentHex] = useState("#8b7cf6");
+  const status = useLiveVoiceCallStore((s) => s.status);
   const micMuted = useLiveVoiceCallStore((s) => s.micMuted);
   const startedAt = useLiveVoiceCallStore((s) => s.startedAt);
   const voiceId = useLiveVoiceCallStore((s) => s.voiceId);
@@ -46,29 +124,21 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
   const interrupt = useLiveVoiceCallStore((s) => s.interrupt);
   const stopCall = useLiveVoiceCallStore((s) => s.stopCall);
   const setPickerOpen = useLiveVoiceCallStore((s) => s.setPickerOpen);
-  const registerOverlayMount = useLiveVoiceCallStore((s) => s.registerOverlayMount);
 
   const streamPartial = useVoiceStore((s) => s.partialText);
   const streamFinal = useVoiceStore((s) => s.finalText);
-  const globalProfile = useCrewProfiles((s) => s.global);
-  const projectProfile = useCrewProfiles((s) => (projectId ? s.projects[projectId] : undefined));
-  const chiefAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, "chief_of_staff");
 
   const switcherRef = useRef<HTMLButtonElement>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const visible = active && (!threadId || !activeThreadId || activeThreadId === threadId);
-
-  useEffect(() => registerOverlayMount(), [registerOverlayMount]);
 
   useEffect(() => {
-    if (!visible || startedAt === null) return;
+    if (startedAt === null) return;
     setNowMs(Date.now());
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [visible, startedAt]);
+  }, [startedAt]);
 
   useEffect(() => {
-    if (!visible) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       if (event.key === "Escape") {
@@ -86,9 +156,7 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [visible]);
-
-  if (!visible) return null;
+  }, []);
 
   const elapsedSec = startedAt !== null ? Math.max(0, Math.floor((nowMs - startedAt) / 1000)) : 0;
   const voiceName = catalog.find((entry) => entry.id === voiceId)?.name ?? voiceId;
@@ -106,7 +174,7 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
     <section
       className="lvo-overlay" role="region" aria-label="Live Voice Call" data-testid="live-voice-call-overlay"
       data-voice-overlay="full-duplex" data-call-status={status}
-      style={{ "--lvo-bot-accent": chiefAvatar.colorHex } as CSSProperties}
+      style={{ "--lvo-bot-accent": accentHex } as CSSProperties}
     >
       <div className="lvo-top">
         <span className={`lvo-status-pill lvo-tone-${badge.tone}`} role="status" aria-live="polite">
@@ -118,11 +186,18 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
 
       <div className="lvo-body">
         <div className="lvo-aura" data-active={waveActive ? "true" : "false"}>
-          <BotFace
-            role="chief_of_staff" faceStyle={chiefAvatar.faceStyle} shape={chiefAvatar.silhouetteShape}
-            color={chiefAvatar.colorHex} phaseSeed={threadId || projectId || "chief-live"}
-            size={48} label="Chief of Staff live call" state={botStateForLiveCall(status, micMuted)}
-          />
+          {crew ? (
+            <LiveVoiceAvatar
+              crew={crew}
+              projectId={projectId}
+              threadId={threadId}
+              status={status}
+              micMuted={micMuted}
+              onColor={setAccentHex}
+            />
+          ) : (
+            <span role="img" aria-label="Chief of Staff live call" style={{ width: 48, height: 48, borderRadius: "50%", display: "inline-block", background: "var(--lvo-bot-accent, #8b7cf6)" }} />
+          )}
         </div>
         <div className="lvo-info">
           <div className="lvo-title-row">

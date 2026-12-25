@@ -4,6 +4,7 @@
 //! Reads (`GET`, `Local`):
 //! - `GET /api/crew/settings`
 //! - `GET /api/crew/projects/{id}/profile`
+//! - `GET /api/crew/threads/bots-summary`
 //! - `GET /api/crew/threads/{id}/bots`
 //! - `GET /api/crew/threads/{id}/bots/{bot_id}/messages`
 //! - `GET /api/crew/threads/{id}/channel/stream`
@@ -27,7 +28,7 @@
 //! - `POST /api/crew/threads/{id}/stop-all`
 //! - `PUT /api/crew/threads/{id}/comms-mode`
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::time::Duration;
 
@@ -49,6 +50,10 @@ pub fn reads() -> Router<AppState> {
     Router::new()
         .route("/api/crew/settings", get(get_settings))
         .route("/api/crew/projects/{id}/profile", get(get_project_profile))
+        .route(
+            "/api/crew/threads/bots-summary",
+            get(get_thread_bots_summary),
+        )
         .route("/api/crew/threads/{id}/bots", get(get_thread_bots))
         .route(
             "/api/crew/threads/{id}/bots/{bot_id}/messages",
@@ -150,6 +155,63 @@ async fn probe_project_profile(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_probe_project_profile(&id).await?))
+}
+
+const MAX_BOTS_SUMMARY_IDS: usize = 50;
+const MAX_BOTS_SUMMARY_QUERY_BYTES: usize = 8192;
+
+#[derive(serde::Deserialize)]
+struct BotsSummaryQuery {
+    ids: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct ThreadBotsSummaryResponse {
+    threads: HashMap<String, wire::ThreadBotsResponse>,
+}
+
+async fn get_thread_bots_summary(
+    State(state): State<AppState>,
+    Query(query): Query<BotsSummaryQuery>,
+) -> ApiResult<impl IntoResponse> {
+    let raw = query.ids.as_deref().unwrap_or("");
+    if raw.len() > MAX_BOTS_SUMMARY_QUERY_BYTES {
+        return Err(orbyn_core::CoreError::Invalid("ids query is too large".into()).into());
+    }
+    let mut seen = HashSet::new();
+    let mut ids = Vec::new();
+    for segment in raw.split(',') {
+        let trimmed = segment.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if seen.insert(trimmed) {
+            ids.push(trimmed.to_owned());
+            if ids.len() > MAX_BOTS_SUMMARY_IDS {
+                return Err(orbyn_core::CoreError::Invalid(format!(
+                    "at most {MAX_BOTS_SUMMARY_IDS} thread ids are allowed"
+                ))
+                .into());
+            }
+        }
+    }
+    let core = state.core.clone();
+    let threads = tokio::task::spawn_blocking(move || -> ApiResult<_> {
+        let mut threads = HashMap::with_capacity(ids.len());
+        for id in ids {
+            match core.crew_thread_bots(&id) {
+                Ok(snapshot) => {
+                    threads.insert(id, snapshot);
+                }
+                Err(orbyn_core::CoreError::NotFound(_)) => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Ok(threads)
+    })
+    .await
+    .map_err(|err| orbyn_core::CoreError::Internal(format!("bots summary failed: {err}")))??;
+    Ok(Json(ThreadBotsSummaryResponse { threads }))
 }
 
 async fn get_thread_bots(

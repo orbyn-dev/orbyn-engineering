@@ -71,16 +71,12 @@ describe("one repository on the history read", () => {
     expect(text).toContain("claude’s own unit");
   });
 
-  it("keeps the Open Trust link on the shared 24 px target class", async () => {
+  it("omits retired Open Trust links from the breakdown headings", async () => {
     show();
     await screen.findByText("71%");
-    // Both breakdown tables carry it, and the shared design class is what gives the link its 24 px box.
-    const links = screen.getAllByRole("link", { name: "Open Trust" });
-    expect(links).toHaveLength(2);
-    for (const link of links) {
-      expect(link).toHaveClass("cx-t10r");
-      expect(link).toHaveAttribute("href", "#/crew/team");
-    }
+    expect(screen.getByRole("heading", { level: 3, name: "By engine" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "By area" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open Trust" })).toBeNull();
   });
 
   it("shows Autopilot by area: the mode each area is on now and chronological changes with their reasons", async () => {
@@ -102,6 +98,25 @@ describe("one repository on the history read", () => {
     expect(screen.queryByText(/Earning a higher mode/)).toBeNull();
     expect(screen.queryByText(/Escapes are not measured/)).toBeNull();
     expect(screen.getByRole("link", { name: "Open Autopilot by area" })).toHaveAttribute("href", "#/settings/crew/areas?repo=orbyn-engineering");
+  });
+
+  it("omits the Escaped column from inline Autopilot by area when no row carries escape data", async () => {
+    const base = createCrewDashboardMock();
+    const client: DashboardClient = {
+      ...base,
+      areas: async (project, signal) => {
+        const res = await base.areas!(project, signal);
+        return { ...res, rows: res.rows.map((row) => ({ ...row, record: { ...row.record, escapes: null } })) };
+      },
+    };
+    show({}, client);
+    await screen.findByTestId("mode-changes");
+    const tables = [...document.querySelectorAll<HTMLElement>(".cx-aptb")];
+    const areaTable = tables.find((table) => table.querySelector("[data-area-state]"))!;
+    expect(areaTable).toBeDefined();
+    expect([...areaTable.querySelectorAll(".cx-h")].map((el) => el.textContent)).toEqual(["Area", "Now", "Reverted"]);
+    expect(areaTable.querySelectorAll("[data-area-state] > div")).toHaveLength(12);
+    expect(areaTable.querySelector('[data-area-state="follows"]')?.textContent).not.toContain("Not measured");
   });
 
   it("opens one metric by week and goes back", async () => {

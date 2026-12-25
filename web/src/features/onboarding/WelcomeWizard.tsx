@@ -68,7 +68,7 @@ export function engineReadiness(
         label: "Set up API key",
         tone: "warn",
         next: null,
-        step: "Connect an API key or local model server in Settings › Orbyn Harness.",
+        step: "Connect an API key or local model server in Settings › Providers & Models.",
         actionHref: routeHref({ name: "settings", section: "harness" }),
         actionLabel: "Set up API key",
       };

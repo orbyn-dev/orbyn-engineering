@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { api } from "../api/client";
 import type { TaskRun } from "../api/types";
+import { AWAKE, registerRefresh } from "../lib/dataRefresh";
 import { navigate } from "../product/state/route";
 import { useUi } from "../product/state/ui";
 
@@ -25,8 +26,16 @@ export function useTaskRunNotifications() {
     const going = new Map<string, string>();
     let primed = false;
     let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
+    let inFlight = false;
+    let nextDueAt = Date.now() + FIRST_POLL_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const abort = new AbortController();
+
+    const clearTimer = () => {
+      if (timer === undefined) return;
+      clearTimeout(timer);
+      timer = undefined;
+    };
 
     const announce = (run: TaskRun, name: string) => {
       const failed = run.outcome === "failed" || run.outcome === "refused";
@@ -54,9 +63,27 @@ export function useTaskRunNotifications() {
         if (primed && before !== "over") announce(run, name);
       }
     };
+    const schedule = () => {
+      if (stopped || document.hidden || inFlight) return;
+      const remaining = nextDueAt - Date.now();
+      if (remaining <= 0) {
+        clearTimer();
+        void poll();
+        return;
+      }
+      if (timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        void poll();
+      }, remaining);
+    };
     const poll = async () => {
+      if (stopped || document.hidden || inFlight) return;
+      clearTimer();
+      inFlight = true;
       try {
         const tasks = await api.tasks(abort.signal);
+        if (stopped) return;
         const watched = new Set(going.values());
         for (const task of tasks) {
           const moved = lastRun.get(task.id) !== task.last_run_at;
@@ -66,14 +93,25 @@ export function useTaskRunNotifications() {
         primed = true;
       } catch {
         // The next poll tries again; a service that is down has its own banner.
+      } finally {
+        inFlight = false;
+        nextDueAt = Date.now() + POLL_MS;
+        schedule();
       }
-      if (!stopped) timer = setTimeout(() => void poll(), POLL_MS);
     };
-    timer = setTimeout(() => void poll(), FIRST_POLL_MS);
+    const onVisibility = () => {
+      if (document.hidden) clearTimer();
+      else schedule();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    const stopAwake = registerRefresh((what) => what === AWAKE, schedule);
+    schedule();
     return () => {
       stopped = true;
       abort.abort();
-      clearTimeout(timer);
+      clearTimer();
+      document.removeEventListener("visibilitychange", onVisibility);
+      stopAwake();
     };
   }, [enabled]);
 }

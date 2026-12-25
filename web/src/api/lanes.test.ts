@@ -57,6 +57,14 @@ describe("laneFor", () => {
       "/api/usage?days=30",
       "/api/limits",
       "/api/projects/p1/pulls/12/checks",
+      "/api/crew/threads/bots-summary?ids=t1,t2",
+      "/api/crew/needs-you",
+      "/api/crew/flow/crews",
+      "/api/tasks",
+      "/api/tasks/task-1/runs",
+      "/api/threads/t1/session",
+      "/api/threads/t1/session-plan",
+      "/api/threads/t1/session-plan/history",
     ]) {
       expect(laneFor("GET", path), path).toBe("slow");
     }
@@ -69,6 +77,10 @@ describe("laneFor", () => {
     expect(laneFor("GET", "/api/updates")).toBe("interactive");
     expect(laneFor("GET", "/api/threads?project_id=p1")).toBe("interactive");
     expect(laneFor("GET", "/api/threads/t1")).toBe("interactive");
+    expect(laneFor("GET", "/api/threads/t1/messages")).toBe("interactive");
+    expect(laneFor("GET", "/api/crew/threads/t1/channel/stream")).toBe("interactive");
+    expect(laneFor("POST", "/api/crew/threads/t1/channel/post")).toBe("interactive");
+    expect(laneFor("POST", "/api/tasks/t1/run")).toBe("interactive");
     expect(laneFor("POST", "/api/pulls/details")).toBe("interactive");
     expect(laneFor("POST", "/api/usage/refresh?days=30")).toBe("interactive");
     expect(laneFor("PATCH", "/api/threads/t1")).toBe("interactive");

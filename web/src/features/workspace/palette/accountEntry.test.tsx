@@ -17,8 +17,8 @@ async function open() {
 }
 
 describe("the Account entry in the command palette", () => {
-  it("routes Account searches to the consolidated System & Shortcuts Settings tab", async () => {
+  it("routes Account searches to the consolidated System Settings tab", async () => {
     await open();
-    expect(await screen.findByRole("button", { name: /System & Shortcuts/ })).toBeVisible();
+    expect(await screen.findByRole("option", { name: /System/ })).toBeVisible();
   });
 });

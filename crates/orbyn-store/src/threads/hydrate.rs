@@ -1,0 +1,71 @@
+//! Batched single-query thread hydration helpers (latest run, watch flag, applied profile).
+
+use orbyn_contracts::{ProfileApplication, Run, RunState, Thread};
+use rusqlite::Row;
+
+use super::thread_row;
+use crate::parse_wire;
+
+pub(crate) fn hydrated_select(from_clause: &str) -> String {
+    format!(
+        "SELECT t.id, t.project_id, t.title, t.engine, t.model, t.effort, t.options, t.goal, \
+         t.scratch, t.removed_project_name, t.source, t.imported_at, t.cwd, t.worktree_path, \
+         t.worktree_branch, t.worktree_base, t.skill_profile, t.created_at, t.updated_at, \
+         t.pinned_at, t.archived_at, t.settled_at, t.snoozed_until, t.unread, t.auto_settle, \
+         t.position, t.parent_thread_id, t.relation, t.permission_mode, t.woke_at, \
+         t.limit_message, t.limit_stopped_at, t.limit_resets_at, t.limit_resume_at, t.visited_at, \
+         r.id AS run_id, r.state AS run_state, r.error AS run_error, \
+         r.started_at AS run_started_at, r.ended_at AS run_ended_at, \
+         r.chief_comms_mode AS run_chief_comms_mode, r.chief_silent_handoff AS run_chief_silent_handoff, \
+         (EXISTS (SELECT 1 FROM pull_watches pw WHERE pw.thread_id = t.id) \
+          OR EXISTS (SELECT 1 FROM issue_watches iw WHERE iw.thread_id = t.id)) AS watching, \
+         pa.profile_id AS pa_profile_id, pa.name_at_apply AS pa_name_at_apply, \
+         pa.revision_at_apply AS pa_revision_at_apply, pa.customized AS pa_customized, \
+         pa.applied_at AS pa_applied_at \
+         {from_clause} \
+         LEFT JOIN runs r ON r.id = (SELECT r2.id FROM runs r2 WHERE r2.thread_id = t.id ORDER BY r2.started_at DESC, r2.id DESC LIMIT 1) \
+         LEFT JOIN profile_applications pa ON pa.scope_kind = 'thread' AND pa.scope_id = t.id"
+    )
+}
+
+pub(super) fn hydrated_thread_row(row: &Row<'_>) -> rusqlite::Result<Thread> {
+    let mut thread = thread_row(row)?;
+    if let Some(run_id) = row.get::<_, Option<String>>("run_id")? {
+        let state: RunState = parse_wire(0, row.get::<_, String>("run_state")?)?;
+        let chief_comms_mode = row
+            .get::<_, Option<String>>("run_chief_comms_mode")?
+            .map(|raw| parse_wire(0, raw))
+            .transpose()?;
+        let silent = row
+            .get::<_, Option<i64>>("run_chief_silent_handoff")?
+            .unwrap_or(0)
+            != 0;
+        thread.last_run_state = Some(state);
+        thread.last_run_silent_handoff = silent.then_some(true);
+        if !state.is_terminal() {
+            thread.active_run = Some(Run {
+                id: run_id,
+                thread_id: thread.id.clone(),
+                state,
+                error: row.get("run_error")?,
+                started_at: row.get::<_, String>("run_started_at")?,
+                ended_at: row.get("run_ended_at")?,
+                chief_comms_mode,
+                chief_silent_handoff: silent,
+            });
+        }
+    }
+    if let Some(lifecycle) = thread.lifecycle.as_mut() {
+        lifecycle.watching = row.get::<_, i64>("watching")? != 0;
+    }
+    if let Some(profile_id) = row.get::<_, Option<String>>("pa_profile_id")? {
+        thread.profile_application = Some(ProfileApplication {
+            profile_id,
+            name: row.get("pa_name_at_apply")?,
+            revision: u32::try_from(row.get::<_, i64>("pa_revision_at_apply")?).unwrap_or(u32::MAX),
+            customized: row.get("pa_customized")?,
+            applied_at: row.get("pa_applied_at")?,
+        });
+    }
+    Ok(thread)
+}

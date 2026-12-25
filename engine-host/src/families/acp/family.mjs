@@ -396,6 +396,7 @@ export function acpFamily({
             await Promise.resolve(session.child?.close()).catch(() => {});
           }
           sessions.clear();
+          handlers.clearCaches?.();
         },
       };
     },

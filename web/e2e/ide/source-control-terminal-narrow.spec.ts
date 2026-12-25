@@ -154,7 +154,7 @@ test.describe("IDE Source Control, Terminal chrome, Plain-browser auth honesty, 
 
     const code = codeRegion(page);
     const consoleErrorsBeforeTerminal = health.consoleErrors.length;
-    await code.getByRole("button", { name: "Terminal", exact: true }).click();
+    await codeTopBar(page).getByRole("button", { name: "Toggle Terminal", exact: true }).click();
 
     const pty = code.locator("section.code-pty");
     await expect(pty).toBeVisible();
@@ -166,10 +166,10 @@ test.describe("IDE Source Control, Terminal chrome, Plain-browser auth honesty, 
     expect(headBox).not.toBeNull();
     expect(Math.round(headBox!.height)).toBe(36);
 
-    // Dark theme raised surface background (#18181b).
+    // Dark theme background (#0a0a0a).
     await expect
       .poll(() => pty.evaluate((el) => getComputedStyle(el).backgroundColor))
-      .toBe("rgb(24, 24, 27)");
+      .toBe("rgb(10, 10, 10)");
 
     // Start a mock checkout terminal tab (verify tab strip + zero <select>).
     await pty.getByRole("button", { name: "Start terminal", exact: true }).click();
@@ -203,12 +203,12 @@ test.describe("IDE Source Control, Terminal chrome, Plain-browser auth honesty, 
     const maxBtn = pty.getByRole("button", { name: "Maximize terminal", exact: true });
     await maxBtn.click();
     await expect(pty).toHaveAttribute("data-expanded", "true");
-    await expect.poll(terminalHeight).toBeGreaterThan(heightAfterResize);
+    await expect.poll(async () => (await pty.boundingBox())?.height ?? 0).toBeGreaterThan(heightAfterResize);
 
     await pty.getByRole("button", { name: "Restore terminal", exact: true }).click();
     await expect(pty).not.toHaveAttribute("data-expanded");
 
-    // Switch live to Light theme (#ffffff raised surface) without errors.
+    // Switch live to Light theme (#ffffff background) without errors.
     await switchThemeLive(page, "light");
     await expect
       .poll(() => pty.evaluate((el) => getComputedStyle(el).backgroundColor))
@@ -253,16 +253,11 @@ test.describe("IDE Source Control, Terminal chrome, Plain-browser auth honesty, 
     ).toBeVisible();
     await expect(code.locator(".code-status")).toContainText("Read only");
 
-    // Terminal buttons in both topbar and status bar are disabled with honest tooltip.
-    const statusTermBtn = code.locator(".code-status").getByRole("button", { name: "Terminal" });
-    await expect(statusTermBtn).toBeDisabled();
-    await expect(statusTermBtn).toHaveAttribute(
-      "title",
-      "Terminals require the Orbyn desktop app.",
-    );
-    await expect(
-      codeTopBar(page).getByRole("button", { name: "Toggle Terminal", exact: true }),
-    ).toBeDisabled();
+    // The hosted workspace exposes the terminal toggle only in the top bar.
+    await expect(code.locator(".code-status").getByRole("button", { name: "Terminal" })).toHaveCount(0);
+    const terminal = codeTopBar(page).getByRole("button", { name: "Toggle Terminal", exact: true });
+    await expect(terminal).toBeDisabled();
+    await expect(terminal).toHaveAttribute("title", "Terminals require the Orbyn desktop app.");
 
     // Explorer file mutation controls are disabled, while reading files still works cleanly.
     const explorer = await ensureExplorerOpen(page);

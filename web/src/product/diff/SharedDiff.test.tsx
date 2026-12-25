@@ -1,0 +1,196 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useComposerChips } from "../state/composerChipStore";
+import { useUi } from "../state/ui";
+import { useWorkspace } from "../state/workspace";
+import {
+  DiffPatch,
+  LARGE_DIFF_BYTES,
+  SemDiffModeToggle,
+  buildSemDiffParams,
+  extractHeaderMeta,
+  measurePatch,
+  numberRows,
+  parseDiffLinesSafe,
+  previewSlice,
+  targetEditorLine,
+  type PatchActions,
+} from "./index";
+
+const SAMPLE_PATCH = [
+  "diff --git a/src/app.ts b/src/app.ts",
+  "rename from src/legacy.ts",
+  "similarity index 92%",
+  "new mode 100755",
+  "--- a/src/legacy.ts",
+  "+++ b/src/app.ts",
+  "@@ -1,3 +1,4 @@ export function run()",
+  " const a = 1;",
+  "-const b = 2;",
+  "+const b = 20;",
+  "+const c = 30;",
+  " export { a, b, c };",
+].join("\n");
+
+beforeEach(() => {
+  useUi.setState({ diffLayout: "stacked", diffWrapLines: true });
+  useWorkspace.setState({ threads: {} });
+  useComposerChips.setState({ chips: {}, sent: {} });
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("product/diff shared model & viewer helpers", () => {
+  it("extracts rename, mode, and file header metadata and safely parses headerless/conflict patches", () => {
+    const meta = extractHeaderMeta(SAMPLE_PATCH);
+    expect(meta).toEqual({
+      renameFrom: "src/legacy.ts",
+      similarity: 92,
+      modeNote: "mode 100755",
+      fromFile: "a/src/legacy.ts",
+      toFile: "b/src/app.ts",
+    });
+
+    const fallback = parseDiffLinesSafe("--- a/foo.ts\n+++ b/foo.ts\n-old\n+new\n context\n");
+    expect(fallback.map((line) => line.kind)).toEqual(["meta", "meta", "del", "add", "ctx"]);
+  });
+
+  it("measures and slices oversized patches and resolves deletion rows to the nearest new-file line", () => {
+    const huge = Array.from({ length: 7000 }, (_, i) => `+line_${i}`).join("\n");
+    const stats = measurePatch(huge);
+    expect(stats.exceedsLines).toBe(true);
+    expect(stats.bytes).toBeLessThan(LARGE_DIFF_BYTES);
+    expect(previewSlice(huge).split("\n").length).toBeLessThanOrEqual(1500);
+
+    const rows = numberRows(parseDiffLinesSafe(SAMPLE_PATCH));
+    // Row 2 is "-const b = 2;" (del), immediately followed by "+const b = 20;" at newNo 2.
+    expect(rows[2]?.line.kind).toBe("del");
+    expect(targetEditorLine(rows, 2)).toBe(2);
+    // Row 4 is "+const c = 30;" at newNo 3.
+    expect(targetEditorLine(rows, 4)).toBe(3);
+  });
+});
+
+describe("product/diff DiffPatch parity across Chat right-panel and Code IDE modes", () => {
+  it("supports Unified & Split layouts, review comments, and hunk revert in Chat right-panel mode", () => {
+    const lines = parseDiffLinesSafe(SAMPLE_PATCH);
+    const revert = vi.fn(async () => undefined);
+    const actions: PatchActions = { revertible: true, revert };
+
+    const { container, rerender } = render(
+      <DiffPatch
+        lines={lines}
+        path="src/app.ts"
+        threadId="t-1"
+        origin="worktree"
+        needle=""
+        current={null}
+        full={false}
+        split
+        onShowAll={vi.fn()}
+        actions={actions}
+      />,
+    );
+
+    expect(container.querySelector(".d2")).toHaveAttribute("data-layout", "stacked");
+
+    // Clicking a new-side gutter opens the inline review comment box.
+    const commentBtn = container.querySelector<HTMLButtonElement>('.d2 .gut[aria-label="Comment on line 3"]');
+    expect(commentBtn).not.toBeNull();
+    fireEvent.click(commentBtn!);
+    expect(screen.getByRole("textbox", { name: /Review comment on src\/app\.ts line 3/i })).toBeInTheDocument();
+
+    // Switching to Split layout renders side-by-side pairs.
+    useUi.setState({ diffLayout: "split" });
+    rerender(
+      <DiffPatch
+        lines={lines}
+        path="src/app.ts"
+        threadId="t-1"
+        origin="worktree"
+        needle=""
+        current={null}
+        full={false}
+        split
+        onShowAll={vi.fn()}
+        actions={actions}
+      />,
+    );
+    expect(container.querySelector(".d2")).toHaveAttribute("data-layout", "split");
+    expect(container.querySelectorAll(".sp2").length).toBeGreaterThan(0);
+
+    // Clicking Revert hunk opens confirmation dialog and invokes callback on confirm.
+    fireEvent.click(screen.getByRole("button", { name: "Revert hunk" }));
+    const dialog = screen.getByRole("dialog", { name: "Revert this hunk?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revert hunk" }));
+    expect(revert).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports gutter line jump, suppresses review-comment hotkeys, and unstages hunks in Code IDE mode", () => {
+    const lines = parseDiffLinesSafe(SAMPLE_PATCH);
+    const onJump = vi.fn();
+    const unstage = vi.fn(async () => undefined);
+    const actions: PatchActions = {
+      revertible: false,
+      stagedScope: true,
+      linesEditable: false,
+      unstage,
+    };
+
+    const { container } = render(
+      <DiffPatch
+        lines={lines}
+        path="src/app.ts"
+        threadId="t-1"
+        origin="ide:wt-1:staged"
+        needle=""
+        current={null}
+        full={false}
+        split
+        onShowAll={vi.fn()}
+        actions={actions}
+        reviewComments={false}
+        onGutterLineActivate={onJump}
+      />,
+    );
+
+    // Pressing C or Shift+ArrowDown must never open review comment UI in IDE mode, and SR hint omits C/Shift+Arrow.
+    const patchEl = container.querySelector<HTMLElement>(".d2")!;
+    const hintId = patchEl.getAttribute("aria-describedby")!;
+    expect(document.getElementById(hintId)?.textContent).toBe(
+      "Arrow keys move between lines, Enter or Space on a line number jumps to that line.",
+    );
+    fireEvent.keyDown(patchEl, { key: "ArrowDown" });
+    fireEvent.keyDown(patchEl, { key: "c" });
+    fireEvent.keyDown(patchEl, { key: "ArrowDown", shiftKey: true });
+    expect(screen.queryByRole("textbox", { name: /Review comment/i })).toBeNull();
+    expect(screen.queryByRole("toolbar", { name: "Selection" })).toBeNull();
+
+    // Clicking a jumpable gutter calls onGutterLineActivate with the resolved target line.
+    const jumpBtn = container.querySelector<HTMLButtonElement>('.d2 .gut[aria-label="Jump to line 3"]');
+    expect(jumpBtn).not.toBeNull();
+    fireEvent.click(jumpBtn!);
+    expect(onJump).toHaveBeenCalledWith(4, 3);
+
+    // Unstage hunk button invokes callback directly.
+    fireEvent.click(screen.getByRole("button", { name: "Unstage hunk" }));
+    expect(unstage).toHaveBeenCalledTimes(1);
+  });
+
+  it("provides shared SemDiffModeToggle and scope params builder", () => {
+    const onChange = vi.fn();
+    render(<SemDiffModeToggle mode="line" onChange={onChange} />);
+    expect(screen.getByRole("button", { name: "Line" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Semantic" }));
+    expect(onChange).toHaveBeenCalledWith("semantic");
+
+    expect(buildSemDiffParams("t-1", "worktree", "main", null)).toEqual({ threadId: "t-1" });
+    expect(buildSemDiffParams("t-1", "staged", "main", null)).toEqual({ threadId: "t-1", staged: true });
+    expect(buildSemDiffParams("t-1", "branch", "main", null)).toEqual({ threadId: "t-1", range: "main..HEAD" });
+    expect(buildSemDiffParams("t-1", "commit", "main", "abc123")).toEqual({ threadId: "t-1", range: "abc123^..abc123" });
+  });
+});

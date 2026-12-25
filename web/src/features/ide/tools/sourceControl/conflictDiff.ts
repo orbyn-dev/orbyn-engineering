@@ -1,4 +1,4 @@
-import { utf8Prefix, utf8Size } from "./utf8";
+import { utf8Prefix, utf8Size } from "../../../../lib/utf8";
 
 /**
  * Bounded, never-freeze side-by-side line diff engine for save-conflict resolution (IDE-051).

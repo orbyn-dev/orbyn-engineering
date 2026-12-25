@@ -361,7 +361,7 @@
 
 /* Limits: a group per engine, a row per window; a quota window only for Codex (usage-claude-windows*, usage-providers*) */
 .usage-body.limits {
-  width: min(100%, 824px);
+  width: 100%; max-width: none;
   gap: 0;
   padding-top: 0;
 }
@@ -879,30 +879,30 @@
 @media (max-width: 700px) {
   .usage-reading { padding-inline: 16px; }
   :is(.usage-history, .usage-data) > .usage-callout { margin-inline: 16px; }
-  .usage-tabs {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-inline: 16px;
-    scrollbar-width: none;
+  .usage-tabs { flex-wrap: nowrap; overflow-x: auto; padding-inline: 16px; padding-right: 28px; scroll-padding-inline: 16px; scroll-padding-inline-end: 32px; scroll-snap-type: x proximity; scrollbar-width: none; }
+  .usage-tabs::-webkit-scrollbar { display: none; }
+  .usage-tabs[data-scroll-right="true"] { -webkit-mask-image: linear-gradient(to right, black calc(100% - 28px), transparent 100%); mask-image: linear-gradient(to right, black calc(100% - 28px), transparent 100%); }
+  .usage-tabs button { scroll-snap-align: start; }
+  .usage-disclosure > summary { flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; }
+  .usage-disclosure-chevron { margin-top: 3px; }
+  .usage-disclosure > summary small { flex: 1 0 100%; margin-left: 0; padding-left: 22px; }
+  .usage-filters { padding-inline: 16px; }
+  .usage-reading-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .usage-reading-card b { font-size: var(--text-body); }
+  .usage-data-table th, .usage-data-table td { padding-right: 6px; }
+  .usage-coverage-panel .usage-data-table, .usage-reading .usage-data-table:not(.usage-session-table) { display: block; overflow-x: auto; }
+}
+@media (max-width: 640px) {
+  .usage-spend-caps { gap: 8px; }
+  .usage-spend-head { display: contents; }
+  .usage-spend-figure { order: 1; } .usage-spend-track { order: 2; }
+  .usage-spend-actions {
+    order: 3;
+    flex-wrap: wrap;
   }
-  .usage-filters {
-    padding-inline: 16px;
-  }
-  .usage-reading-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .usage-reading-card b {
-    font-size: var(--text-body);
-  }
-  .usage-data-table th,
-  .usage-data-table td {
-    padding-right: 6px;
-  }
-  .usage-coverage-panel .usage-data-table,
-  .usage-reading .usage-data-table:not(.usage-session-table) {
-    display: block;
-    overflow-x: auto;
-  }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .usage-tabs button, .usage-picker, .usage-page .segment button, .usage-disclosure > summary, .usage-spend-actions .btn, .usage-tab-link, .usage-coverage-toggle { min-height: var(--hit); }
 }
 @media (prefers-reduced-motion: reduce) {
   .usage-reading-card, .usage-callout, .usage-disclosure-chevron { transition: none; }

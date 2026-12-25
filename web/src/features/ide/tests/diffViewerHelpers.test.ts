@@ -5,7 +5,7 @@ import {
   LARGE_DIFF_LINES,
   measurePatch,
   previewSlice,
-} from "../tools/sourceControl/diffViewerHelpers";
+} from "../../../product/diff";
 
 describe("IDE diff size limits", () => {
   it("counts UTF-8 bytes even when a short patch crosses 512 KiB", () => {

@@ -5,7 +5,8 @@ import { QueueScope } from "../../lib/useQueueReturn";
 import { useConnection } from "../../product/state/connection";
 import { useThreadStream } from "../../product/state/threadLogs";
 import { useWorkspace } from "../../product/state/workspace";
-import { useExplorer } from "../../features/workspace";
+// eslint-disable-next-line architecture/boundaries -- direct store subpath avoids pulling explorer/workspace barrels into initial boot
+import { useExplorer } from "../../features/workspace/explorer/store";
 import { DraftPreviewScope, previewFiles, type PreviewScope } from "../../product/state/navigation/filePreview";
 import { isFileTab, parseFileTab, useUi } from "../../product/state/ui";
 import { Empty, Loading, NarrowBack } from "../../product/ui/states";
@@ -100,9 +101,9 @@ export function FilePanelGate({ children, projectId }: { children: ReactNode; pr
 function GateRouteScreen() {
   const crewPreview = useConnection((state) => state.crewPreview);
   useEffect(() => {
-    if (crewPreview) redirect({ name: "crew", tab: "review" });
+    redirect(crewPreview ? { name: "crew", tab: "review" } : { name: "pulls", tab: "gate" });
   }, [crewPreview]);
-  return crewPreview ? <CrewSurface key="review:" tab="review" /> : <GateHistoryPage />;
+  return crewPreview ? <CrewSurface key="review:" tab="review" /> : <GateHistoryPage embeddedInReviews />;
 }
 
 function Home({ needsProject }: { needsProject: boolean }) {
@@ -269,6 +270,14 @@ function ArchiveRoute() {
   );
 }
 
+function UsageRoute() {
+  const route = useRoute();
+  useEffect(() => {
+    if (/^#\/settings\/(?:budgets|usage|usage-budgets)(?:\/|\?|$)/.test(window.location.hash)) redirect({ name: "usage" });
+  }, [route]);
+  return <UsagePage />;
+}
+
 function TasksRoute({ route }: { route: Extract<PageRoute, { name: "tasks" }> }) {
   useEffect(() => {
     if (/^#\/settings\/tasks(?:\/|\?|$)/.test(window.location.hash)) redirect(route);
@@ -290,11 +299,11 @@ function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name:
     case "home":
       return <Home needsProject={needsProject} />;
     case "pulls":
-      return <PullsPage />;
+      return route.tab === "gate" ? <GateHistoryPage embeddedInReviews /> : <PullsPage />;
     case "issues":
       return <IssuesPage />;
     case "usage":
-      return <UsagePage />;
+      return <UsageRoute />;
     case "welcome":
       return <WelcomePage />;
     case "skills":
@@ -325,7 +334,7 @@ function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name:
       // one action). No not-found frame exists in the designs, so nothing new is drawn here.
       return (
         <div className="page page-centered">
-          <Empty title="Page not found">
+          <Empty heading="h1" title="Page not found">
             <LinkButton href={routeHref({ name: "home" })}>Back to workspace</LinkButton>
           </Empty>
         </div>

@@ -30,12 +30,7 @@ pub(super) fn global() -> &'static Arc<PageCheckLimiter> {
 /// Signals shutdown on the process-wide page-check limiter, waking all queued waiters
 /// immediately and rejecting subsequent requests.
 pub fn shutdown() {
-    if let Some(limiter) = GLOBAL_LIMITER.get() {
-        limiter.shutdown();
-    } else {
-        // Ensure a late request arriving during exit also sees shutdown immediately.
-        global().shutdown();
-    }
+    global().shutdown();
 }
 
 /// Admits `request` through the global bounded limiter and executes `job` on a worker thread.
@@ -174,13 +169,6 @@ impl PageCheckLimiter {
         }
         Err(AcquireError::Busy)
     }
-
-    /// Acquires an execution permit, waiting if all active slots are busy and the wait
-    /// queue has capacity.
-    #[allow(dead_code)] // Used by tests and direct blocking callers.
-    pub fn acquire(self: &Arc<Self>) -> Result<PageCheckPermit, AcquireError> {
-        self.reserve()?.wait()
-    }
 }
 
 /// Result of a non-blocking admission check.
@@ -192,32 +180,23 @@ pub enum Reservation {
 }
 
 impl Reservation {
-    /// Waits without a deadline until a permit is available or shutdown occurs.
-    #[allow(dead_code)]
-    pub fn wait(self) -> Result<PageCheckPermit, AcquireError> {
-        match self {
-            Self::Permit(permit) => Ok(permit),
-            Self::Queued(ticket) => ticket.wait_inner(None),
-        }
-    }
-
     /// Waits until a permit is available, shutdown occurs, or `deadline` passes.
     pub fn wait_until(self, deadline: Instant) -> Result<PageCheckPermit, AcquireError> {
         match self {
             Self::Permit(permit) => Ok(permit),
-            Self::Queued(ticket) => ticket.wait_inner(Some(deadline)),
+            Self::Queued(ticket) => ticket.wait_until(deadline),
         }
     }
 }
 
-/// RAII queue ticket. Dropping it before `wait_inner` releases the reserved queue slot.
+/// RAII queue ticket. Dropping it before `wait_until` releases the reserved queue slot.
 pub struct QueuedTicket {
     limiter: Arc<PageCheckLimiter>,
     armed: bool,
 }
 
 impl QueuedTicket {
-    fn wait_inner(mut self, deadline: Option<Instant>) -> Result<PageCheckPermit, AcquireError> {
+    fn wait_until(mut self, deadline: Instant) -> Result<PageCheckPermit, AcquireError> {
         let mut state = self.limiter.lock_state();
         // Ownership of decrementing `state.queued` moves into this loop.
         self.armed = false;
@@ -233,28 +212,17 @@ impl QueuedTicket {
                     limiter: Arc::clone(&self.limiter),
                 });
             }
-            match deadline {
-                Some(limit) => {
-                    let left = limit.saturating_duration_since(Instant::now());
-                    if left.is_zero() {
-                        state.queued = state.queued.saturating_sub(1);
-                        return Err(AcquireError::TimedOut);
-                    }
-                    let (guard, _) = self
-                        .limiter
-                        .cvar
-                        .wait_timeout(state, left)
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    state = guard;
-                }
-                None => {
-                    state = self
-                        .limiter
-                        .cvar
-                        .wait(state)
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                state.queued = state.queued.saturating_sub(1);
+                return Err(AcquireError::TimedOut);
             }
+            let (guard, _) = self
+                .limiter
+                .cvar
+                .wait_timeout(state, left)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state = guard;
         }
     }
 }
@@ -289,6 +257,12 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::time::Duration;
 
+    fn acquire_test(limiter: &Arc<PageCheckLimiter>) -> Result<PageCheckPermit, AcquireError> {
+        limiter
+            .reserve()?
+            .wait_until(Instant::now() + Duration::from_secs(5))
+    }
+
     #[test]
     fn active_executions_never_exceed_max_concurrent_under_burst() {
         let max_concurrent = 3;
@@ -307,7 +281,7 @@ mod tests {
             let start = Arc::clone(&start);
             handles.push(std::thread::spawn(move || {
                 start.wait();
-                let _permit = limiter.acquire().expect("within queue bound");
+                let _permit = acquire_test(&limiter).expect("within queue bound");
                 let now = active.fetch_add(1, Ordering::SeqCst) + 1;
                 peak.fetch_max(now, Ordering::SeqCst);
                 std::thread::sleep(Duration::from_millis(15));
@@ -356,12 +330,14 @@ mod tests {
     #[test]
     fn shutdown_unblocks_queued_waiters_and_rejects_new_acquires() {
         let limiter = PageCheckLimiter::new(1, 4);
-        let held = limiter.acquire().expect("initial permit");
+        let held = acquire_test(&limiter).expect("initial permit");
 
         let mut waiters = Vec::new();
         for _ in 0..3 {
             let reservation = limiter.reserve().expect("queued");
-            waiters.push(std::thread::spawn(move || reservation.wait()));
+            waiters.push(std::thread::spawn(move || {
+                reservation.wait_until(Instant::now() + Duration::from_secs(5))
+            }));
         }
 
         let started = Instant::now();
@@ -375,7 +351,10 @@ mod tests {
             started.elapsed() < Duration::from_secs(1),
             "shutdown must wake queued waiters promptly"
         );
-        assert!(matches!(limiter.acquire(), Err(AcquireError::Shutdown)));
+        assert!(matches!(
+            acquire_test(&limiter),
+            Err(AcquireError::Shutdown)
+        ));
         drop(held);
     }
 
@@ -384,7 +363,7 @@ mod tests {
         let limiter = PageCheckLimiter::new(1, 2);
         let worker_limiter = Arc::clone(&limiter);
         let handle = std::thread::spawn(move || {
-            let _permit = worker_limiter.acquire().expect("permit");
+            let _permit = acquire_test(&worker_limiter).expect("permit");
             panic!("simulated page check panic");
         });
         assert!(handle.join().is_err());
@@ -397,7 +376,7 @@ mod tests {
     #[test]
     fn queued_waiter_respects_deadline_and_frees_queue_slot() {
         let limiter = PageCheckLimiter::new(1, 1);
-        let _held = limiter.acquire().expect("held slot");
+        let _held = acquire_test(&limiter).expect("held slot");
 
         let reservation = limiter.reserve().expect("queued");
         let outcome = reservation.wait_until(Instant::now() + Duration::from_millis(25));

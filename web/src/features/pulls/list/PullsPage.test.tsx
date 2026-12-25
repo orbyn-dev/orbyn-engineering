@@ -264,3 +264,13 @@ it("hides stale open and draft counts in the rail when signed out", async () => 
   expect(document.querySelectorAll(".pulls-rail-pill")).toHaveLength(4);
   expect(document.querySelectorAll(".pulls-rail-pill-count")).toHaveLength(0);
 });
+
+it("navigates to Review gate directly from Pulls Table view", async () => {
+  setViewportWidth(1280);
+  forgetKept();
+  window.location.hash = "#/pulls";
+  render(<PullsPage initialView="table" />);
+  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  fireEvent.click(screen.getByRole("button", { name: "Review gate" }));
+  expect(window.location.hash).toBe("#/pulls?tab=gate");
+});

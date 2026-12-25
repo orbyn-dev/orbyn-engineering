@@ -3,8 +3,7 @@
 //! Plain Rust, compiled on every OS and tested without a JS engine. No request text is ever
 //! interpolated into these scripts except the probe, which `wrap_probe` embeds as a whole
 //! expression (the service's own constant, never page or user text).
-// Until the OS slices call these, the constants and parsers are used by tests only.
-#![allow(dead_code)]
+#![cfg_attr(not(any(target_os = "macos", windows, test)), allow(dead_code))]
 
 use super::PageMeasures;
 

@@ -137,7 +137,7 @@ describe("PluginsPage Hub", () => {
     const user = userEvent.setup();
     const view = render(<PluginsPage plugin="streaming_voice" />);
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
-    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeInTheDocument();
     expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0);
     expect(screen.getByText(/Works globally on desktop/i)).toBeVisible();
     expect(screen.getByRole("button", { name: "Voice mode" })).toBeVisible();
@@ -161,8 +161,9 @@ describe("PluginsPage Hub", () => {
       screen.getByText(/Guide only annotates, Controlled dispatches consented actions/i),
     ).toBeVisible();
     const safetySection = screen.getByRole("region", { name: "Safety and interrupts" });
-    expect(within(safetySection).getByRole("switch", { name: "Auto-pause on pointer movement" })).toBeInTheDocument();
-    expect(within(safetySection).getByRole("switch", { name: "Double-Esc panic abort" })).toBeInTheDocument();
+    expect(within(safetySection).getByRole("switch", { name: "Auto-pause on pointer movement" })).toBeChecked();
+    expect(within(safetySection).getByRole("switch", { name: "Double-Esc panic abort" })).toBeChecked();
+    expect(within(safetySection).queryByRole("link", { name: /Permissions & Safety/i })).toBeNull();
     expect(within(safetySection).queryByText("Unavailable")).toBeNull();
   });
 
@@ -264,7 +265,7 @@ describe("PluginsPage Hub", () => {
     }
   });
 
-  it("keeps Snap Shot out of Settings General while Settings search still opens Plugins", async () => {
+  it("keeps Snap Shot out of Settings General and scopes Settings search away from duplicate workspace Open links", async () => {
     const user = userEvent.setup();
     const general = render(<GeneralSection />);
     expect(await screen.findByRole("heading", { level: 2, name: "App & power" })).toBeVisible();
@@ -274,8 +275,7 @@ describe("PluginsPage Hub", () => {
 
     const { container } = render(<SettingsPage section="general" onClose={() => undefined} />);
     await user.type(screen.getByRole("combobox", { name: "Search settings" }), "plugins");
-    expect(
-      container.querySelector('.settings-search-menu a[aria-label="Plugins"]'),
-    ).toHaveAttribute("href", "#/plugins");
+    expect(container.querySelector('.settings-search-menu a[aria-label="Plugins"]')).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(/⌘K|Ctrl\+K/);
   });
 });

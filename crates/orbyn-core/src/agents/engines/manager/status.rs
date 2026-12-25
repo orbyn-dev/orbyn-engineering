@@ -1,3 +1,9 @@
+#[path = "latest_swr.rs"]
+mod latest_swr;
+#[cfg(test)]
+#[path = "status_tests.rs"]
+mod status_tests;
+
 use orbyn_contracts::{
     AuthState, EngineCompatibility, EngineInstalls, EngineStartIssueKind, EngineStatus, EngineTier,
     InstallOutcome,
@@ -8,7 +14,7 @@ use super::super::manifest::TestedManifest;
 use super::super::{
     EngineManager, install, lock, maintenance, notice, probe, start_issue, vendor_pages,
 };
-use super::latest_versions::{LookupOptions, ProviderLatestVersions};
+use super::latest_versions::ProviderLatestVersions;
 use crate::agents::driver::{EngineDriver, UpdatePlan};
 use crate::error::{CoreError, Result};
 
@@ -70,10 +76,20 @@ impl EngineManager {
     }
 
     pub async fn statuses(&self, refresh: bool) -> Result<Vec<EngineStatus>> {
-        let mut cached = self.statuses.lock().await;
-        if refresh || cached.is_none() {
-            // With provider checks off, only an asked-for refresh looks up the latest version.
-            let lookup = refresh || self.provider_checks_on();
+        let lookup = refresh || self.provider_checks_on();
+        let mut statuses = {
+            let cached = self.statuses.lock().await;
+            if !refresh
+                && latest_swr::is_fresh(&self.native_operations)
+                && let Some(existing) = cached.as_ref()
+            {
+                Some(existing.clone())
+            } else {
+                None
+            }
+        };
+        if statuses.is_none() {
+            let start_gen = latest_swr::probe_gen(&self.native_operations);
             let drivers = self.all_drivers()?;
             if lookup
                 && self.config.lookup_latest
@@ -97,17 +113,37 @@ impl EngineManager {
                     );
                 }
             }
-            let mut statuses = Vec::new();
-            for driver in drivers {
-                // The cache holds what the probe saw: the start issue is overlaid on
-                // every read, so a start that failed since then still shows at once.
-                statuses.push(self.probe_status(driver.as_ref(), lookup).await);
+            // Probe drivers concurrently outside the mutex so reads and invalidations never block on I/O.
+            let probed = futures_util::future::join_all(
+                drivers
+                    .iter()
+                    .map(|driver| self.probe_status(driver.as_ref(), lookup)),
+            )
+            .await;
+            let mut cached = self.statuses.lock().await;
+            if latest_swr::commit_if_current(&self.native_operations, start_gen) {
+                *cached = Some(probed.clone());
+                statuses = Some(probed);
+            } else if !refresh
+                && latest_swr::is_fresh(&self.native_operations)
+                && let Some(fresh) = cached.as_ref()
+            {
+                statuses = Some(fresh.clone());
+            } else {
+                statuses = Some(probed);
             }
-            *cached = Some(statuses);
         }
-        let mut statuses = cached.clone().unwrap_or_default();
+        let mut statuses = statuses.unwrap_or_default();
         let updating = lock(&self.updating);
         for status in &mut statuses {
+            if lookup
+                && self.config.lookup_latest
+                && status.installed
+                && let Some(latest) =
+                    latest_swr::overlay_last_known(&self.native_operations, &status.id)
+            {
+                status.latest = Some(latest);
+            }
             status.updating = updating.contains(&status.id);
             if status.tier == EngineTier::Acp
                 && !(status.id == "cursor"
@@ -154,6 +190,7 @@ impl EngineManager {
 
     /// Drops the cached list so the next read sees a changed engine set.
     pub async fn invalidate(&self) {
+        latest_swr::bump_and_clear(&self.native_operations, true);
         *self.statuses.lock().await = None;
         ProviderLatestVersions::global().clear();
         // An engine added, removed or updated: its old model list no longer holds.
@@ -173,8 +210,9 @@ impl EngineManager {
     }
 
     /// Synchronous counterpart for credential mutations: drops cached statuses without awaiting
-    /// and bumps the change epoch so subsequent non-refresh reads re-probe.
+    /// and bumps the probe generation so subsequent non-refresh reads re-probe even if locked.
     pub(crate) fn invalidate_statuses_sync(&self) {
+        latest_swr::bump_and_clear(&self.native_operations, false);
         if let Ok(mut cached) = self.statuses.try_lock() {
             *cached = None;
         }
@@ -398,28 +436,21 @@ impl EngineManager {
                 None if descriptor.id.starts_with("acp-") => {
                     crate::agents::acp_registry::cached_latest_version(&descriptor.id)
                 }
-                None if self.config.lookup_latest && installed => {
-                    let source = resolved.latest_source.or_else(|| {
+                None if self.config.lookup_latest && installed => resolved
+                    .latest_source
+                    .or_else(|| {
                         driver
                             .npm_package()
                             .map(|pkg| maintenance::LatestVersionSource::Npm(pkg.to_owned()))
-                    });
-                    match source {
-                        Some(source) => {
-                            ProviderLatestVersions::global()
-                                .fetch_latest(
-                                    &self.http,
-                                    &source,
-                                    LookupOptions {
-                                        fresh: false,
-                                        fallback_to_stale: true,
-                                    },
-                                )
-                                .await
-                        }
-                        None => None,
-                    }
-                }
+                    })
+                    .and_then(|source| {
+                        latest_swr::fetch_latest_swr(
+                            &self.http,
+                            &source,
+                            &self.native_operations,
+                            &descriptor.id,
+                        )
+                    }),
                 None => None,
             }
         } else {

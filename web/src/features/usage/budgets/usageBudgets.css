@@ -1,0 +1,91 @@
+/* Inline budget cap editor on #/usage (UX-057). */
+.usage-spend-edit-btn {
+  flex: none;
+}
+
+.usage-spend-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.usage-spend-empty-copy {
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
+
+.usage-spend-editor {
+  order: 4;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(150px, 1fr) auto;
+  gap: 10px 14px;
+  align-items: start;
+}
+
+.usage-spend-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.usage-spend-field > label,
+.usage-spend-field-label {
+  font-size: var(--text-meta);
+  font-weight: 500;
+  color: var(--color-textSoft);
+}
+
+.usage-spend-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+}
+
+.usage-spend-input-wrap:focus-within {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.usage-spend-input-wrap input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-nav);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-spend-input-wrap input:focus-visible {
+  outline: none;
+}
+
+.usage-spend-editor .segmented {
+  align-self: flex-start;
+  min-height: 32px;
+}
+
+@media (max-width: 640px) {
+  .usage-spend-editor {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .usage-spend-edit-btn.native-btn,
+  .usage-spend-input-wrap,
+  .usage-spend-editor .segmented button {
+    min-height: var(--hit);
+  }
+}

@@ -360,18 +360,22 @@ describe("ComputerUsePage running-app picker", () => {
     await user.click(screen.getByRole("button", { name: "Open floating pill" }));
     expect(invoke).toHaveBeenCalledWith("live_pill_show", { options: { mode: "ready" } });
 
-    // 3. Safety & interrupts shows read-only status summary + single-owner link to Settings › Permissions & Safety (no duplicated toggles).
+    // 3. Safety & interrupts exposes editable switches directly on Computer Use and syncs computer_safety_configure on desktop.
     const safetySection = screen.getByRole("region", { name: "Safety and interrupts" });
     expect(within(safetySection).queryByText(/Unavailable/i)).toBeNull();
-    expect(within(safetySection).queryByRole("switch")).toBeNull();
-    expect(within(safetySection).getByText("Auto-pause on pointer movement")).toBeVisible();
-    expect(within(safetySection).getByText("Double-Esc panic abort")).toBeVisible();
-    expect(within(safetySection).getAllByText("On")).toHaveLength(2);
-    expect(
-      within(safetySection).getByRole("link", {
-        name: "Manage safety & panic abort in Settings › Permissions & Safety",
-      }),
-    ).toHaveAttribute("href", "#/settings/safety");
+    const pointerSwitch = within(safetySection).getByRole("switch", { name: "Auto-pause on pointer movement" });
+    const escSwitch = within(safetySection).getByRole("switch", { name: "Double-Esc panic abort" });
+    expect(pointerSwitch).toBeChecked();
+    expect(escSwitch).toBeChecked();
+    expect(within(safetySection).queryByRole("link", { name: /Permissions & Safety/i })).toBeNull();
+
+    await user.click(pointerSwitch);
+    await waitFor(() => expect(usePluginsStore.getState().overview?.computer_use.pointer_pause).toBe(false));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("computer_safety_configure", { pointerPause: false, doubleEscAbort: true }));
+
+    await user.click(escSwitch);
+    await waitFor(() => expect(usePluginsStore.getState().overview?.computer_use.double_esc_abort).toBe(false));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("computer_safety_configure", { pointerPause: false, doubleEscAbort: false }));
 
     // 4. Per-app consent rows show friendly names ("Finder", "Orbyn Engineering"), monogram "O", and icon from runningApps.
     const consentSection = screen.getByRole("region", { name: "Per-app consent" });
@@ -562,14 +566,11 @@ describe("ComputerUsePage running-app picker", () => {
     expect(await within(helperRow).findByTestId("computer-helper-error")).toBeVisible();
     await waitFor(() => expect(within(helperRow).getByText("Stopped")).toBeVisible());
 
-    // Safety & interrupts stays read-only and routes configuration to Settings › Permissions & Safety.
+    // Safety & interrupts exposes editable switches directly on Computer Use without calling Tauri safety configure on mount.
     const safetySection = screen.getByRole("region", { name: "Safety and interrupts" });
-    expect(within(safetySection).queryByRole("switch")).toBeNull();
-    expect(
-      within(safetySection).getByRole("link", {
-        name: "Manage safety & panic abort in Settings › Permissions & Safety",
-      }),
-    ).toHaveAttribute("href", "#/settings/safety");
+    expect(within(safetySection).getByRole("switch", { name: "Auto-pause on pointer movement" })).toBeChecked();
+    expect(within(safetySection).getByRole("switch", { name: "Double-Esc panic abort" })).toBeChecked();
+    expect(within(safetySection).queryByRole("link", { name: /Permissions & Safety/i })).toBeNull();
     expect(invoke).not.toHaveBeenCalledWith("computer_safety_configure", expect.anything());
   });
 

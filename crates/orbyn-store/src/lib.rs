@@ -112,7 +112,8 @@ pub use runs::{
     Admission, CumulativeTokens, HarnessReceiptKey, HarnessReceiptState,
     MAX_HARNESS_RECEIPT_RESULT_BYTES, MAX_USAGE_REQUEST_ROWS, NewHarnessStepIntent,
     NewUsageRequest, Recovery, RunUsageContext, RunUsageTotal, StoredHarnessStepReceipt,
-    StoredUsageRequest, USAGE_REQUEST_RETENTION_DAYS, UsageRequestsIter, WriterRecoveryInput,
+    StoredUsageRequest, USAGE_REQUEST_RETENTION_DAYS, UsageLedgerWrite, UsageRequestsIter,
+    UsageSnapshotWrite, WriterRecoveryInput,
 };
 pub use session_plan::receipt::SoloPlanStamp;
 pub use session_plan::session_plan_prerequisites;
@@ -162,6 +163,8 @@ pub struct Store {
         Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
     /// In-memory-only cache of active decrypted Vault secret needles for automatic redaction.
     pub(crate) vault_needles: governance::vault::VaultRedactionCache,
+    pub(crate) revisions: db::revisions::WriteRevisions,
+    pub(crate) usage_prune_count: std::sync::atomic::AtomicU64,
 }
 
 pub struct NewThread {

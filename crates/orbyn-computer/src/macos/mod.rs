@@ -2,6 +2,7 @@
 //! All CoreFoundation, AppKit, Accessibility, ScreenCaptureKit, CoreGraphics, and Vision FFI runs
 //! inside `tokio::task::spawn_blocking`; no raw OS pointers cross `.await` points.
 
+mod app_icons;
 mod apps;
 mod ax;
 mod capture;

@@ -1,4 +1,5 @@
 /** The words of the trust prompt, one copy for the first-run page and for a repository of a project. */
+import "../../styles/pages.css";
 export const TRUST_TITLE = (name: string) => `Trust ${name}?`;
 export const TRUST_CONFIRM = "Trust folder";
 export const TRUST_DECLINE = "Don’t trust";

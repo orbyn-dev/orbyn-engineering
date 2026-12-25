@@ -563,34 +563,30 @@
   max-width: 100%;
 }
 @media (max-width: 640px), (pointer: coarse) {
-  .ptx {
-    width: 28px;
-    height: 28px;
+  .ptab { height: var(--hit); }
+  .ptab[data-selected] { height: calc(var(--hit) + 1px); }
+  .term-head { min-height: var(--hit); height: auto; gap: 6px 8px; }
+  .term-search { gap: 8px; }
+  .ptx,
+  .padd.icon-btn,
+  .term-head .icon-btn,
+  .term-search .icon-btn {
+    width: var(--hit);
+    height: var(--hit);
+    min-width: var(--hit);
+    min-height: var(--hit);
   }
-  .term-head {
-    gap: 6px 8px;
-  }
-  .term-search {
-    gap: 8px;
-  }
-  .padd.icon-btn::after,
-  .term-head .icon-btn::after,
-  .term-search .icon-btn::after {
-    content: "";
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 32px;
-    height: 32px;
-    transform: translate(-50%, -50%);
-  }
+  .term-head-status .btn { height: auto; }
   .panel-bar,
   .term-dock,
-  .term-dock-acts {
-    gap: 8px;
-  }
+  .term-dock-acts { gap: 8px; }
+  .term-head-status .btn,
   .panel-bar .btn,
-  .term-dock-acts .btn {
-    min-height: var(--hit);
+  .term-dock-acts .btn { min-height: var(--hit); }
+  @container terminal-drawer (max-width: 600px) {
+    .terminal-tab-frame:has(.ptab) { flex: 1 0 calc(100% - var(--hit) - 8px); }
+  }
+  @container (max-width: 440px) {
+    .ptab:not([data-selected]) { flex: 0 0 var(--hit); min-width: var(--hit); }
   }
 }

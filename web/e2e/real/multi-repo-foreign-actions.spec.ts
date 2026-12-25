@@ -338,7 +338,7 @@ test("the primary repository's file tab names it, while an ordinary thread's tab
   await page.keyboard.press("ControlOrMeta+p");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: "Search" }).fill("README.md");
-  await palette.getByRole("button", { name: /README\.md/ }).first().click();
+  await palette.getByRole("option", { name: /README\.md/ }).first().click();
   await expect(page.getByRole("tab", { name: "README.md", exact: true })).toBeVisible();
   await expect(page.locator(".ctx-title b")).toHaveText("README.md");
   await expect(page.locator(".files-viewer").getByRole("heading", { name: "Repo" })).toBeVisible();

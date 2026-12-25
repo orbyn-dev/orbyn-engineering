@@ -523,7 +523,7 @@ describe("App against the mock API", () => {
     expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
     await user.keyboard("{Control>}k{/Control}");
     const palette = await screen.findByRole("dialog", { name: "Search chats" });
-    await user.click(within(palette).getByRole("button", { name: "Welcome" }));
+    await user.click(within(palette).getByRole("option", { name: "Welcome" }));
     expect(await screen.findByRole("region", { name: "Projects" })).toBeInTheDocument();
     expect(window.location.hash).toBe("#/welcome");
   });
@@ -631,7 +631,7 @@ describe("App against the mock API", () => {
     mock.reset("offline");
     const user = userEvent.setup();
     render(<App />);
-    expect(await screen.findByText("Can't reach Orbyn")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Can't reach Orbyn" })).toBeInTheDocument();
     mock.reset("default");
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("navigation", { name: "Workspace" })).toBeInTheDocument();

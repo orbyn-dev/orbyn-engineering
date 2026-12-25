@@ -13,7 +13,7 @@ import { FallbackModel, ProjectModelDefaults } from "../../projects/ProjectModel
 import { useSettingsScope } from "../../rows/SettingsScopeContext";
 import { useProvidersInUse } from "../ProviderTable";
 import {
-  ORBYN_HARNESS_ENGINE_ID, PRIORITY_PROVIDERS, authRequired, authText, baseEngineFor, defaultModelSummary, familyOf,
+  ORBYN_HARNESS_ENGINE_ID, PRIORITY_PROVIDERS, authText, baseEngineFor, defaultModelSummary, familyOf,
   isBuiltinHarness, isCustomAdapter, priorityFamilyOf, readinessStatus, setupFailure, useReadiness,
   type ProviderOpenOptions,
 } from "./providerWorkspaceData";
@@ -29,6 +29,9 @@ function runtimeCell(engine: EngineStatus | null, record: ReturnType<typeof useR
   return engine.version ?? record?.runtime.version ?? "—";
 }
 
+const isSignedOut = (engine: EngineStatus) =>
+  engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out";
+
 function accountLines(engine: EngineStatus | null, record: ReturnType<typeof useReadiness>["record"], allEngines: readonly EngineStatus[], instances: readonly ProviderInstanceRecord[], limited: boolean): string[] {
   if (!engine) return ["—"];
   if (limited) return ["Declared only"];
@@ -37,17 +40,17 @@ function accountLines(engine: EngineStatus | null, record: ReturnType<typeof use
   if (instanceEngines.length > 0) {
     const lines: string[] = [];
     const includeBase = family === "deepseek" || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
-    if (includeBase) lines.push(authText(engine, record));
+    if (includeBase) lines.push(isSignedOut(engine) ? "—" : authText(engine, record));
     for (const instance of instanceEngines) {
       const stored = instances.find((entry) => entry.id === instance.id);
       const name = stored?.name ?? instance.id;
       if (family === "opencode") lines.push(`${name} · ${stored?.server_url ? "compatible endpoint" : "native login"}`);
-      else lines.push(instance.account ? `${name} · ${instance.account}` : authText(instance, null));
+      else lines.push(instance.account ? `${name} · ${instance.account}` : isSignedOut(instance) ? `${name} · —` : authText(instance, null));
     }
     return lines;
   }
-  if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out") {
-    return [authRequired(engine)];
+  if (isSignedOut(engine)) {
+    return ["—"];
   }
   if (engine.auth === "unknown") return [record?.account ? `Signed in · ${record.account}` : "Sign-in unknown"];
   if (engine.auth === "not_applicable") return ["Sign-in not required"];
@@ -70,7 +73,7 @@ function defaultModelCell({ engine, models, limited, status, canModels }: {
   }
   const failingCell = () => ({
     main: "—",
-    small: status.failing === "Authenticated" ? authRequired(engine) : "Not ready",
+    small: status.failing === "Authenticated" ? "" : "Not ready",
   });
   if (status.failing && !canModels) return failingCell();
   if (models && models.models.length > 0) return defaultModelSummary(engine, models);
@@ -163,7 +166,7 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
         {limited && record ? <small className="pw-cell-note">Limited support</small> : null}
       </td>
       <td role="cell" data-label="Account">{account.map((line, index) => <span key={index} className="pw-account-line" title={line}>{line}</span>)}</td>
-      <td role="cell" data-label="Default model"><b>{model.main}</b><small>{model.small}</small></td>
+      <td role="cell" data-label="Default model"><b>{model.main}</b>{model.small ? <small>{model.small}</small> : null}</td>
       <td role="cell" data-label="In use">
         {engine ? (
           <ToggleSwitch
@@ -171,7 +174,7 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
             onChange={(checked) => void inUse.set(engine.id, checked)}
             label={`Use ${engine.name}`}
             disabled={inUse.blocked || setup !== null}
-            className="setting-toggle-bare"
+            hideLabel
           />
         ) : "—"}
       </td>

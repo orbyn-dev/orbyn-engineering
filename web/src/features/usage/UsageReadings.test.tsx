@@ -355,17 +355,16 @@ it("account billing keeps a provider statement separate or says not connected", 
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
-  expect(card("Account billing")).toHaveTextContent("$5.00");
-  expect(screen.getByText(/Grok Build \(Cursor\) account statement/)).toBeVisible();
+  const billingTable = screen.getByRole("table", { name: "Billing sources" });
+  expect(within(billingTable).getByRole("row", { name: /Grok Build \(Cursor\) account statement/ })).toHaveTextContent("$5.00");
+  expect(within(billingTable).getByRole("row", { name: /Local measured requests/ })).toHaveTextContent("$0.0020");
+  expect(screen.getByText(/Provider and organization statements are shown separately and never added to local estimates\./)).toBeVisible();
   await userEvent.click(screen.getByText("About account billing"));
-  expect(screen.getByText("Never add a provider statement to local estimates")).toBeVisible();
   expect(screen.getByText("What is authorized")).toBeVisible();
   // Organization rows do not exist while reporting is not connected: the old present-tense
   // claim is gone and the sentence is conditional on a connection that is not here.
   expect(screen.queryByText("Unmatched external use and delayed data stay in their own rows.")).toBeNull();
   expect(screen.getByText(/When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here\./)).toBeVisible();
-  // The local estimate is still its own row and is not added to the provider statement.
-  expect(card("Local measured")).toHaveTextContent("$0.0020");
 });
 
 it("account billing says not connected when no provider statement exists", async () => {
@@ -374,8 +373,9 @@ it("account billing says not connected when no provider statement exists", async
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
-  expect(card("Account billing")).toHaveTextContent("Not connected");
-  expect(await screen.findByRole("row", { name: /Organization reporting.*Not connected/ })).toBeVisible();
+  const billingTable = screen.getByRole("table", { name: "Billing sources" });
+  expect(within(billingTable).getByRole("row", { name: /Account statement/ })).toHaveTextContent("Not connected");
+  expect(await within(billingTable).findByRole("row", { name: /Organization reporting.*Not connected/ })).toBeVisible();
   expect(screen.queryByText(/Account billing is the provider’s own reported charges/)).toBeNull();
   // No organization rows exist, so no present-tense claim that unmatched/delayed rows are shown.
   await userEvent.click(screen.getByText("About account billing"));

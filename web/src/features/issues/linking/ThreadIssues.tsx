@@ -124,7 +124,7 @@ function IssueLine({
           </button>
         </span>
       </div>
-      <div className="iss-dtitle" title={issue.title} onClick={onOpen}>{issue.title}</div>
+      <button type="button" className="iss-dtitle" title={issue.title} onClick={onOpen}>{issue.title}</button>
     </div>
   );
 }

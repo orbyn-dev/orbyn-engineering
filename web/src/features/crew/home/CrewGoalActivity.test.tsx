@@ -383,6 +383,12 @@ describe("Crew goal history", () => {
     expect(css).toMatch(/\.ch-pv-list\s+\.ch-pv-row-btn\s*\{[^}]*min-height:\s*24px;/s);
   });
 
+  it("sizes the goal status column uniformly to fit Unknown evidence and uses non-negative disclosure summary margins", () => {
+    const css = readFileSync(join(process.cwd(), "src/features/crew/home/crewGoal.css"), "utf8");
+    expect(css).toMatch(/\.cg-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1\.2fr\)\s+minmax\(0,\s*2fr\)\s+9rem;/s);
+    expect(css).not.toMatch(/\.cg-disc-sum\s*\{[^}]*margin:\s*0\s+-\d+/s);
+  });
+
   it("keeps goal Stop disabled across remount and sends at most one controlCrewGoal stop request", async () => {
     const user = userEvent.setup();
     let resolve!: (next: typeof goal) => void;

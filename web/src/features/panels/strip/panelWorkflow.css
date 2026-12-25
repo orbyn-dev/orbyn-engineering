@@ -20,25 +20,6 @@
 .context .term-head .ptab[data-selected]::after {
   opacity: 1;
 }
-.context .ctx-more {
-  display: inline-flex;
-  justify-content: center;
-  align-items: center;
-  width: 44px;
-  gap: 2px;
-  font-size: var(--text-meta);
-  font-variant-numeric: tabular-nums;
-}
-.context .ctx-more[data-attention]::before {
-  content: "";
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-warn);
-}
 .panel-menu-row {
   display: flex;
   flex: 1;
@@ -181,7 +162,7 @@
    final width, clipped by the thread layout, including on a mid-flight reversal. */
 @media (prefers-reduced-motion: no-preference) {
   :root[data-panel-motion="on"]:not([data-workspace="reading"]) .context[data-mode="docked"][data-moves]:not([data-maximized]) {
-    --dock-offset: calc(-1 * min(var(--panel-request), 60vw, 100% - 368px));
+    --dock-offset: calc(-1 * min(var(--panel-request), 60vw, 100% - 360px));
     translate: none;
     opacity: 1;
     transition: margin-right var(--panel-duration) ease-in-out;

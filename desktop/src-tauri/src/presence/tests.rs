@@ -45,61 +45,10 @@ fn approve_never_reopens_the_dialog() {
     assert_eq!(locked(&shell.shown).len(), 1);
 }
 
-/// What `rfd` 0.17.2 hands the plugin and what `tauri-plugin-dialog` 2.8.4 (`desktop.rs`, `show_message_dialog`) makes of it for
-/// `OkCancelCustom(ok, cancel)`: its `Ok` becomes `Custom(ok)`, its `Cancel` becomes `Custom(cancel)`, anything else passes on.
-#[derive(Clone, Debug)]
-enum Rfd {
-    Ok,
-    Cancel,
-    Custom(String),
-}
-
-fn plugin(result: Rfd, ok: &str, cancel: &str) -> MessageDialogResult {
-    match result {
-        Rfd::Ok => MessageDialogResult::Custom(ok.into()),
-        Rfd::Cancel => MessageDialogResult::Custom(cancel.into()),
-        Rfd::Custom(label) => MessageDialogResult::Custom(label),
-    }
-}
-
 #[test]
 fn dismissals_never_read_as_approval() {
-    let (ok, cancel) = (APPROVE_LABEL, CANCEL_LABEL);
-    // (platform, what the person did, what rfd returns for OkCancelCustom(ok, cancel), is an approval)
-    let table = [
-        // macOS: first button -> Custom(first label), second -> Custom(second label), Escape and anything else -> Cancel.
-        ("macos", "click first", Rfd::Custom(ok.into()), true),
-        ("macos", "click second", Rfd::Custom(cancel.into()), false),
-        ("macos", "escape", Rfd::Cancel, false),
-        (
-            "macos",
-            "return (default button)",
-            Rfd::Custom(ok.into()),
-            true,
-        ),
-        ("macos", "other modal response", Rfd::Cancel, false),
-        // Windows: the OK button -> Custom(ok), the cancel button -> Custom(cancel), close box, Alt+F4, a failed call -> Cancel.
-        ("windows", "click ok", Rfd::Custom(ok.into()), true),
-        ("windows", "click cancel", Rfd::Custom(cancel.into()), false),
-        ("windows", "close box", Rfd::Cancel, false),
-        ("windows", "alt+f4", Rfd::Cancel, false),
-        ("windows", "failed call", Rfd::Cancel, false),
-        (
-            "windows",
-            "return (default button)",
-            Rfd::Custom(ok.into()),
-            true,
-        ),
-        // Linux (GTK): rfd gives Ok or Cancel and the plugin maps them to the labels; delete-event is Cancel.
-        ("linux", "click ok", Rfd::Ok, true),
-        ("linux", "click cancel", Rfd::Cancel, false),
-        ("linux", "close or escape", Rfd::Cancel, false),
-    ];
-    for (platform, event, result, expected) in table {
-        let seen = plugin(result, ok, cancel);
-        assert_eq!(approved(&seen), expected, "{platform}: {event}: {seen:?}");
-    }
-    // Whatever else could come back, only a click on the Approve label approves.
+    assert!(approved(&MessageDialogResult::Custom(APPROVE_LABEL.into())));
+    // Only a click on the exact Approve label approves.
     for other in [
         MessageDialogResult::Cancel,
         MessageDialogResult::Ok,

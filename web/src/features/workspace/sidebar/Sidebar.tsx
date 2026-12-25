@@ -1,4 +1,7 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import "./styles/sidebar-layout.css";
+import "./styles/sidebar-groups.css";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import type { Thread } from "../../../api/types";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import { useDraftStore } from "../../../product/state/draftStore";
@@ -14,6 +17,7 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import { ProjectImageActivity } from "../../../product/ui/badges";
 import {
   arrangeThreads,
+  collectDuplicateDisambiguators,
   dropVerb,
   emptyProjectsOf,
   filterActiveSections,
@@ -30,27 +34,32 @@ import {
 } from "./groups";
 import { trackPress } from "./pressGesture";
 import { ProjectFilter } from "../palette/ProjectFilter";
-import {
-  deleteThreads,
-  dismissWoke,
-  settleThreads,
-  unpinThreads,
-  unsettleThreads,
-  wakeThreads,
-} from "./threadActions";
+import { deleteThreads, dismissWoke, settleThreads, unpinThreads, unsettleThreads, wakeThreads } from "./threadActions";
 import { bulkMenuItems, CustomSnoozeDialog, RenameThreadDialog, snoozeChildren, threadMenuItems } from "./threadMenu";
 import { ThreadRow, type RowActions } from "./ThreadRow";
 import { useDrawnOrder } from "./drawnOrder";
 import { DragBoundary, DraftRow, DropPlaceholder, EmptyProjectRow, FolderHeader, Group } from "./listRows";
 import { SidebarFoot, SidebarNav, SidebarProjectsHeader, SidebarRail, SidebarTopBar, SlimSidebar } from "./SidebarChrome";
 import { dropTargetAt, finishDrop, mentionInComposer, sameTarget, sweepVerbs, threadIdAt, type DragState } from "./dragDrop";
-import { DeleteThreadsDialog } from "./DeleteThreadsDialog";
 import { folderMenuItems } from "./folderMenu";
 import { handleTreeKey } from "./treeKeys";
 import { useJumpHeld, useSelectionDismiss, useSidebarCatalog, useStableActions } from "./sidebarHooks";
+import { ensureTranscriptHost, useBotSessionFocusedThreadId } from "../crewShell";
 import { excludeNestedSubagents, useSyncFocusedBot, useThreadBots } from "./threadBots";
 
+const DeleteThreadsDialog = lazy(() =>
+  import("./DeleteThreadsDialog").then((module) => ({ default: module.DeleteThreadsDialog })),
+);
+
 const SETTLED_PAGE = 10;
+const EMPTY_THREADS: Record<string, Thread> = {};
+
+const filterThreadsByProject = (threads: Record<string, Thread>, filter: readonly string[]) => {
+  if (filter.length === 0) return threads;
+  const next: Record<string, Thread> = {};
+  for (const [id, thread] of Object.entries(threads)) if (filter.includes(thread.project_id)) next[id] = thread;
+  return next;
+};
 
 interface MenuState {
   x: number;
@@ -78,19 +87,18 @@ export const Sidebar = memo(function Sidebar({ route, inert = false }: SidebarPr
 function ChatSidebar({ route, inert }: SidebarProps) {
   const waitingTerminals = useWaitingThreadIds();
   const jumpHeld = useJumpHeld();
-  const projects = useWorkspace((state) => state.projects);
+  const projectsData = useWorkspace((state) => state.projects.data);
+  const projectsError = useWorkspace((state) => state.projects.error);
   const visibleProjects = useVisibleProjects();
   const setPalette = useUi((state) => state.setPalette);
-  const threads = useWorkspace((state) => state.threads);
+  const projectFilter = useUi((state) => state.projectFilter);
+  const threads = useWorkspace(useShallow((state) => filterThreadsByProject(state.threads, projectFilter)));
   const putThread = useWorkspace((state) => state.putThread);
   const refreshAll = useWorkspace((state) => state.refreshAll);
   const threadsLoaded = useWorkspace((state) => Object.values(state.threadIds).some((ids) => ids.data));
-  const threadError = useWorkspace(
-    (state) => Object.values(state.threadIds).find((ids) => ids.error && !ids.data)?.error,
-  );
+  const threadError = useWorkspace((state) => Object.values(state.threadIds).find((ids) => ids.error && !ids.data)?.error);
   const toggleGroup = useUi((state) => state.toggleGroup);
   const closedGroups = useUi((state) => state.groups);
-  const projectFilter = useUi((state) => state.projectFilter);
   const projectFolders = useUi((state) => state.projectFolders);
   const multilineRows = useUi((state) => state.multilineRows);
   const workspaceLayout = useUi((state) => state.workspaceLayout);
@@ -109,8 +117,11 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const [anchorId, setAnchorId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const renamingThread = renaming ? threads[renaming] : undefined;
+  const renamingThread = useWorkspace((state) => (renaming ? state.threads[renaming] : undefined));
   const [menu, setMenu] = useState<MenuState | null>(null);
+  useEffect(() => {
+    if (menu) void ensureTranscriptHost();
+  }, [menu]);
   const [snoozing, setSnoozing] = useState<Thread[] | null>(null);
   const [deleting, setDeletingState] = useState<Thread[] | null>(null);
   const setDeleting = (threads: Thread[]) => {
@@ -135,7 +146,9 @@ function ChatSidebar({ route, inert }: SidebarProps) {
     return projectFilter.length === 0 ? all : all.filter((thread) => projectFilter.includes(thread.project_id));
   }, [threads, projectFilter]);
   const threadBots = useThreadBots(scoped, crewPreview);
-  useSyncFocusedBot(threads, threadsLoaded);
+  const focusedId = useBotSessionFocusedThreadId();
+  const hasFocused = useWorkspace((state) => Boolean(focusedId && state.threads[focusedId]));
+  useSyncFocusedBot(useMemo(() => (focusedId && hasFocused ? { [focusedId]: {} as Thread } : EMPTY_THREADS), [focusedId, hasFocused]), threadsLoaded);
 
   // Sectioning reads the clock, so an expired snooze returns on its own; memoized, a keystroke
   // no longer sorts every thread again.
@@ -328,11 +341,14 @@ function ChatSidebar({ route, inert }: SidebarProps) {
     },
   });
 
-  const onTreeKey = (event: React.KeyboardEvent) => handleTreeKey(event, { tree, threads, setRenaming, actions });
+  const onTreeKey = (event: React.KeyboardEvent) => handleTreeKey(event, { tree, threads: useWorkspace.getState().threads, setRenaming, actions });
 
   const foldersView = projectFolders && !ledger;
-  const settledRows = shown.settled.slice(0, Math.max(settledVisible, 1));
-  const ledgerGroups = ledger ? ledgerGroupsOf(shown.active, waitingTerminals) : [];
+  const settledRows = useMemo(() => shown.settled.slice(0, Math.max(settledVisible, 1)), [shown.settled, settledVisible]);
+  const ledgerGroups = useMemo(
+    () => (ledger ? ledgerGroupsOf(shown.active, waitingTerminals) : []),
+    [ledger, shown.active, waitingTerminals],
+  );
   const { folders, strays } = useMemo(() => {
     if (!foldersView) return { folders: [], strays: [] };
     const all = foldersOf(
@@ -364,6 +380,18 @@ function ChatSidebar({ route, inert }: SidebarProps) {
       .map((thread, at) => [thread.id, at + 1]),
   );
   const drawnIdSet = new Set(orderedRef.current.map((thread) => thread.id));
+  const disambiguators = useMemo(() => {
+    const groups: (readonly Thread[])[] = [shown.pinned, settledRows, shown.snoozed];
+    if (ledger) {
+      for (const group of ledgerGroups) groups.push(group.rows);
+    } else if (foldersView) {
+      for (const folder of folders) groups.push(folder.threads);
+      groups.push(strays);
+    } else {
+      groups.push(shown.active);
+    }
+    return collectDuplicateDisambiguators(groups);
+  }, [shown.pinned, settledRows, shown.snoozed, shown.active, ledger, ledgerGroups, foldersView, folders, strays]);
   const drawnIds = orderedRef.current.map((thread) => thread.id).join("\n");
   useEffect(() => {
     useDrawnOrder.getState().set(drawnIds ? drawnIds.split("\n") : []);
@@ -407,6 +435,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
         ledger={ledger}
         verb={verb}
         actions={actions}
+        disambiguator={disambiguators.get(thread.id) ?? null}
         bots={bots}
       />
     );
@@ -472,11 +501,11 @@ function ChatSidebar({ route, inert }: SidebarProps) {
         filterSlot={<ProjectFilter projects={list} />}
       />
         <div className="sidebar-scroll" ref={tree} onKeyDown={onTreeKey} data-dragging={dragging || undefined}>
-          {projects.error && !projects.data ? (
-            <ErrorState compact title="Couldn't load projects" failure={projects.error} onRetry={() => void refreshAll()} />
+          {projectsError && !projectsData ? (
+            <ErrorState compact title="Couldn't load projects" failure={projectsError} onRetry={() => void refreshAll()} />
           ) : threadError && !threadsLoaded ? (
             <ErrorState compact title="Couldn't load threads" failure={threadError} onRetry={() => void refreshAll()} />
-          ) : !projects.data || (list.length > 0 && !threadsLoaded) ? (
+          ) : !projectsData || (list.length > 0 && !threadsLoaded) ? (
             <Loading label="Loading threads" rows={5} />
           ) : (
             <>
@@ -556,7 +585,9 @@ function ChatSidebar({ route, inert }: SidebarProps) {
       {renamingThread ? <RenameThreadDialog thread={renamingThread} onClose={() => setRenaming(null)} /> : null}
       {snoozing ? <CustomSnoozeDialog threads={snoozing} onClose={() => setSnoozing(null)} /> : null}
       {deleting ? (
-        <DeleteThreadsDialog key={deleting.map((thread) => thread.id).join(",")} threads={deleting} onClose={() => setDeletingState(null)} />
+        <Suspense fallback={null}>
+          <DeleteThreadsDialog key={deleting.map((thread) => thread.id).join(",")} threads={deleting} onClose={() => setDeletingState(null)} />
+        </Suspense>
       ) : null}
     </nav>
   );

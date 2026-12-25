@@ -9,9 +9,8 @@ import { botTabId, useUi } from "../../../../product/state/ui";
 import type { BackgroundTaskState } from "../../../../product/timeline/types";
 import { IconButton } from "../../../../ui/controls";
 import { api } from "../../../../api/client";
-import { AWAKE, topics } from "../../../../lib/dataRefresh";
 import { useAsync } from "../../../../lib/useAsync";
-import { onSessionPlanChanged, readSessionPlan } from "../../api";
+import { useSharedSessionPlan } from "../../session-plan/threadSessionStore";
 import { SessionPlanDialog } from "../../session-plan/SessionPlanDialog";
 import { QuestionList } from "../questions/QuestionList";
 import { questionCountSummary, questionOutlineOf } from "../questions/questionOutline";
@@ -47,7 +46,7 @@ import { TaskSection } from "./TaskSection";
 import { todoStateOf } from "../todos/ToDoDock";
 import { sessionStatsOf, sessionStatsStateOf } from "./progress/sessionProgress";
 import { SessionStatsGrid } from "./progress/SessionStatsGrid";
-import { useThreadSessionView } from "./useThreadSessionView";
+import { usePendingTaskFocus, useThreadSessionView } from "./useThreadSessionView";
 import {
   formatOverlapDuration,
   summarizeSessionParallelism,
@@ -218,6 +217,7 @@ export function SessionPanel({
       if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "center" });
     });
   }, []);
+  usePendingTaskFocus(thread.id, view, taskIds, refreshing, refresh, openQuestionTask);
   const contextRecord = view?.context ?? null;
   const sessionStats = sessionStatsOf(view?.stats);
   const sessionStatsState = sessionStatsStateOf(sessionStats);
@@ -247,24 +247,13 @@ export function SessionPanel({
     ),
   );
   const solo = view !== null && !team;
-  const planRead = useAsync(
-    "session-panel-plan:" + thread.id,
-    (signal) => readSessionPlan(thread.id, signal),
-    { enabled: solo, refreshOn: topics(AWAKE, "session-plan:" + thread.id) },
-  );
-  const reloadPlan = planRead.reloadNow;
-  useEffect(() => {
-    if (!solo) return;
-    return onSessionPlanChanged((id) => {
-      if (id === thread.id) void reloadPlan();
-    });
-  }, [solo, thread.id, reloadPlan]);
+  const planRead = useSharedSessionPlan(thread.id, { enabled: solo });
   const diffRead = useAsync(
     "session-panel-diff:" + thread.id,
     (signal) => api.diff(thread.id, signal),
     { enabled: solo },
   );
-  const plan = planRead.status === "ready" ? planRead.data.plan : null;
+  const plan = planRead.status === "ready" ? (planRead.data?.plan ?? null) : null;
   const planSteps = plan?.steps ?? [];
   const changedFiles = useMemo(
     () => (diffRead.status === "ready" ? changedFileRowsOf(diffRead.data) : []),
@@ -274,7 +263,7 @@ export function SessionPanel({
   const showSessionStats = sessionStatsState === "recorded" || sessionStatsState === "measured_zero";
   const questionRows = questionOutline.rows.length;
   return (
-    <aside className="crew-session-panel" role="complementary" aria-label="Session panel">
+    <section className="crew-session-panel">
       <div className="crew-sp-bar">
         {!solo || planSteps.length === 0 ? (
           <button
@@ -452,7 +441,7 @@ export function SessionPanel({
                 ) : null}
                 {parallelSummary.activeExecutingCount > 0 ? (
                   <small className="crew-sp-stop-scope" data-stop-scope="explicit">
-                    Stop scope: open a worker’s conversation to stop one worker only, or use Stop all in the thread header to stop the parallel run ({parallelSummary.activeExecutingCount} active).
+                    Stop all below · open a worker to stop one.
                   </small>
                 ) : null}
               </div>
@@ -588,6 +577,6 @@ export function SessionPanel({
         ) : null}
       </div>
       {planOpen ? <SessionPlanDialog key={thread.id} threadId={thread.id} bots={bots} onClose={() => setPlanOpen(false)} /> : null}
-    </aside>
+    </section>
   );
 }

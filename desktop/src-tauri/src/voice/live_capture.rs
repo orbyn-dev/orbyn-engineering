@@ -12,8 +12,8 @@ use orbyn_contracts::LiveTalkerProvider;
 use orbyn_voice::asr::os_native::{TaskRestartPolicy, is_recoverable_no_speech_error};
 use orbyn_voice::{
     AdaptiveSpeechVad, AecMode, AsrStream, AudioSource, TURN_END_SILENCE_DEFAULT_MS, VadDetector,
-    VadState, VoiceEngine, VoiceEngineKind, clamp_turn_end_silence_ms, f32_to_pcm16_le,
-    open_default_live_input, resolve_voice_engine,
+    VadState, VoiceEngine, VoiceEngineKind, VoiceResult, clamp_turn_end_silence_ms,
+    f32_to_pcm16_le, open_default_live_input, resolve_voice_engine,
 };
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
@@ -179,13 +179,16 @@ pub(super) struct LiveCaptureLoopParams {
 fn finish_turn(
     stream: &mut Option<Box<dyn AsrStream>>,
     transport: &dyn LiveDaemonTransport,
-) -> Option<PostOutcome> {
-    let ftx = stream.take()?.finish().ok()?;
+) -> VoiceResult<Option<PostOutcome>> {
+    let Some(mut active) = stream.take() else {
+        return Ok(None);
+    };
+    let ftx = active.finish()?;
     let text = ftx.text.trim();
-    (!text.is_empty()).then(|| {
+    Ok((!text.is_empty()).then(|| {
         let body = json!({ "text": text, "is_final": true }).to_string();
         transport.post_json("/api/voice/live/transcript", &body)
-    })
+    }))
 }
 
 pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
@@ -334,14 +337,33 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
         if dec.speech_ended && speech_seen {
             (speech_seen, speech_frames, barge_sent) = (false, 0, false);
             vad.reset();
-            match finish_turn(&mut stream, p.transport.as_ref()) {
-                Some(PostOutcome::Ok) => policy.on_progress(),
-                Some(PostOutcome::SessionEnded) => break,
-                Some(PostOutcome::TransientError) | None => {}
-            }
+            let cd = match finish_turn(&mut stream, p.transport.as_ref()) {
+                Ok(Some(PostOutcome::Ok)) => {
+                    policy.on_progress();
+                    Duration::ZERO
+                }
+                Ok(Some(PostOutcome::SessionEnded)) => break,
+                Ok(Some(PostOutcome::TransientError) | None) => Duration::ZERO,
+                Err(err) => {
+                    let msg = err.to_string();
+                    tracing::warn!(
+                        target: "voice::live_capture",
+                        error = %msg,
+                        "ASR stream finish failed at end of turn"
+                    );
+                    if is_recoverable_no_speech_error(&msg) {
+                        policy.on_no_speech()
+                    } else if let Ok(w) = policy.on_transient_failure(&msg) {
+                        w
+                    } else {
+                        notify_fatal_stop = true;
+                        break;
+                    }
+                }
+            };
             last_partial.clear();
             last_at = None;
-            stream = reopen_asr(asr_eng.as_deref(), &p, &mut policy, Duration::ZERO);
+            stream = reopen_asr(asr_eng.as_deref(), &p, &mut policy, cd);
             if stream.is_none() {
                 notify_fatal_stop = !p.stop.stopped();
                 break;
@@ -359,7 +381,13 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
         && !p.muted.load(Ordering::Acquire)
         && speech_seen
     {
-        let _ = finish_turn(&mut stream, p.transport.as_ref());
+        if let Err(err) = finish_turn(&mut stream, p.transport.as_ref()) {
+            tracing::warn!(
+                target: "voice::live_capture",
+                error = %err,
+                "ASR stream finish failed on capture exit"
+            );
+        }
     } else if let Some(mut active) = stream.take() {
         active.cancel();
     }
@@ -477,7 +505,7 @@ pub(super) fn start_live_capture_blocking(
                     turn_end_silence_ms,
                     source,
                     asr,
-                    transport: Arc::new(HttpDaemonTransport(endpoint)),
+                    transport: Arc::new(HttpDaemonTransport::new(endpoint)),
                     stop: Arc::clone(&stop),
                     muted: Arc::clone(&muted),
                     assistant_speaking: Arc::clone(&assistant_speaking),

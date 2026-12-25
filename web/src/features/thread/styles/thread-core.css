@@ -114,20 +114,12 @@
   flex: none;
   min-width: 0;
 }
-.topbar-access-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.thread-main > .topbar .git-trigger {
+  max-width: min(22ch, 200px);
+  min-width: 0;
+}
+.thread-main > .topbar .git-trigger > svg {
   flex: none;
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-  background: var(--color-sunken);
-  color: var(--color-textSoft);
-  font-size: 11.5px;
-  font-weight: 500;
-  white-space: nowrap;
 }
 .topbar-project {
   color: var(--color-muted);
@@ -170,20 +162,6 @@
   max-width: none;
   color: var(--color-text);
 }
-.topbar-branch {
-  flex: 0 1 auto;
-  min-height: 24px;
-  height: 24px;
-  max-width: min(22ch, 200px);
-  min-width: 5ch;
-  padding: 0 8px;
-  border-radius: var(--radius-sm);
-  background: var(--color-chip);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--color-muted);
-  overflow: hidden;
-}
 .thread-main > .topbar .session-follow-title[data-follow] {
   min-width: min(14ch, 100%);
 }
@@ -192,31 +170,26 @@
   line-height: 24px;
   margin-block: -3px;
 }
-@container (max-width: 760px) {
-  .thread-main > .topbar[data-topbar-budget="4"] {
+@container (max-width: 720px) {
+  .thread-main > .topbar {
     gap: 8px;
-    padding: 0 10px 0 14px;
   }
-  .thread-main > .topbar[data-topbar-budget="4"] .topbar-access-pill {
+  .thread-main > .topbar .crumbs h1,
+  .thread-main > .topbar .session-follow-title[data-follow] {
+    min-width: 0;
+  }
+  .thread-main > .topbar .topbar-project,
+  .thread-main > .topbar .crumb-slash {
     display: none;
   }
-  .thread-main > .topbar[data-topbar-budget="4"] .topbar-project {
-    max-width: min(16ch, 24%);
+  .thread-main > .topbar .git-trigger {
+    max-width: min(14ch, 120px);
   }
 }
 @container (max-width: 620px) {
   .thread-main > .topbar .session-follow {
     display: none;
   }
-}
-@container (max-width: 540px) {
-  .thread-main > .topbar[data-topbar-budget="4"] .topbar-project,
-  .thread-main > .topbar[data-topbar-budget="4"] .crumb-slash {
-    display: none;
-  }
-}
-.topbar-branch > svg {
-  flex: none;
 }
 .topbar-branch-name {
   min-width: 0;
@@ -278,6 +251,16 @@
 }
 .item {
   min-width: 0;
+}
+.transcript-wrap:has(> .jump)::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 56px;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(to bottom, transparent, var(--color-background) 85%);
 }
 .transcript-wrap .jump {
   position: absolute;

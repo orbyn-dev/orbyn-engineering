@@ -185,7 +185,11 @@ export function delegatedWorkReplyText(status: DelegatedWorkStatus): string {
   switch (status.state) {
     case "open": {
       const segments = delegatedWorkSegments(status.counts);
-      return segments.length > 0 ? "Last reply finished · Work still open — " + segments.join(" · ") : "Last reply finished · Work still open — counts not reported";
+      if (segments.length === 0) return "Last reply finished · Work still open — counts not reported";
+      const summary = segments.length > 3
+        ? `${segments.slice(0, 2).join(" · ")} · +${segments.length - 2} more`
+        : segments.join(" · ");
+      return "Last reply finished · Work still open — " + summary;
     }
     case "complete": return "Last reply finished · All delegated work finished and verified";
     case "none": return "Last reply finished · No delegated work";

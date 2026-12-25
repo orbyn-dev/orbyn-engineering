@@ -192,22 +192,6 @@ pub fn shortcut_conflict_message(chord: &Chord, platform: &str) -> String {
     format!("Global shortcut {label} is held by another app — choose a new key in Settings.")
 }
 
-pub fn compute_state(
-    settings: &QuickLauncherSettings,
-    registered: bool,
-    message: Option<String>,
-    supported: bool,
-    platform: &'static str,
-) -> QuickLauncherState {
-    QuickLauncherState {
-        supported,
-        platform,
-        shortcut: settings.quick_launcher_shortcut.clone(),
-        shortcut_registered: registered,
-        shortcut_message: message,
-    }
-}
-
 /// Records whether the requested shortcut registered while keeping any rolled-back live slot.
 fn record_shortcut_result(
     reg: &mut Registration,
@@ -247,13 +231,13 @@ impl QuickLauncher {
             .lock()
             .map(|guard| (guard.registered, guard.message.clone()))
             .unwrap_or((false, None));
-        compute_state(
-            &settings,
-            registered,
-            message,
-            platform_supported(),
-            current_platform(),
-        )
+        QuickLauncherState {
+            supported: platform_supported(),
+            platform: current_platform(),
+            shortcut: settings.quick_launcher_shortcut,
+            shortcut_registered: registered,
+            shortcut_message: message,
+        }
     }
 
     pub fn configure(
@@ -327,13 +311,7 @@ fn emit_state_changed(app: &AppHandle) {
     }
 }
 
-fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-}
+use crate::presence::valid_id;
 
 /// Destroys overlay windows on service restart so the next open reloads from the fresh service URL/token.
 pub fn destroy_overlay_windows(app: &AppHandle) -> Result<(), String> {

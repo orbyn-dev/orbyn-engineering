@@ -63,34 +63,59 @@ const MAX_NAME_BYTES: usize = 255;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FileStamp {
     is_dir: bool,
-    len: u64,
+    len: Option<u64>,
     modified: Option<SystemTime>,
+    #[cfg(unix)]
+    unix_meta: ((i64, i64), u32),
+}
+
+fn is_racy_dir(modified: Option<SystemTime>, now: SystemTime) -> bool {
+    modified
+        .and_then(|m| now.duration_since(m).ok())
+        .is_none_or(|age| age < std::time::Duration::from_secs(2))
+}
+
+fn dir_count(path: &Path) -> Option<u64> {
+    Some(std::fs::read_dir(path).ok()?.filter_map(Result::ok).count() as u64)
 }
 
 fn stamp(path: &Path) -> Option<FileStamp> {
     let metadata = std::fs::metadata(path).ok()?;
     let is_dir = metadata.is_dir();
-    let len = if is_dir {
-        std::fs::read_dir(path).ok()?.filter_map(Result::ok).count() as u64
+    let modified = metadata.modified().ok();
+    let len = if !is_dir {
+        Some(metadata.len())
+    } else if is_racy_dir(modified, SystemTime::now()) {
+        Some(dir_count(path)?)
     } else {
-        metadata.len()
+        None
+    };
+    #[cfg(unix)]
+    let unix_meta = {
+        use std::os::unix::fs::MetadataExt;
+        ((metadata.ctime(), metadata.ctime_nsec()), metadata.mode())
     };
     Some(FileStamp {
         is_dir,
         len,
-        modified: metadata.modified().ok(),
+        modified,
+        #[cfg(unix)]
+        unix_meta,
     })
 }
 
 fn stamp_matches(path: &Path, expected: Option<FileStamp>) -> bool {
-    let Some(expected) = expected else {
+    // A filesystem without modification times cannot prove a file is unchanged.
+    let Some(expected) = expected.filter(|e| e.modified.is_some()) else {
         return false;
     };
-    // A filesystem without modification times cannot prove a file is unchanged.
-    if expected.modified.is_none() {
+    let Some(mut cur) = stamp(path) else {
         return false;
+    };
+    if expected.is_dir && cur.is_dir && cur.len.is_none() && expected.len.is_some() {
+        cur.len = dir_count(path);
     }
-    stamp(path) == Some(expected)
+    cur == expected
 }
 
 #[derive(Clone, Debug)]
@@ -98,6 +123,7 @@ pub(super) struct Fingerprint {
     library_root: Option<PathBuf>,
     catalog: Option<(PathBuf, Option<FileStamp>)>,
     library_files: Vec<(PathBuf, Option<FileStamp>)>,
+    local_root_stamp: Option<FileStamp>,
     local_readable: bool,
     local_names: Vec<String>,
     local_files: Vec<(PathBuf, Option<FileStamp>)>,
@@ -120,9 +146,19 @@ impl Fingerprint {
         {
             return false;
         }
-        let (readable, names) = local_names(local);
-        if readable != self.local_readable || names != self.local_names {
-            return false;
+        let local_dir_unchanged = if self.local_root_stamp.is_some() {
+            stamp_matches(local.root(), self.local_root_stamp)
+        } else {
+            self.local_readable
+                && std::fs::symlink_metadata(local.root())
+                    .err()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        if !local_dir_unchanged {
+            let (readable, names) = local_names(local);
+            if readable != self.local_readable || names != self.local_names {
+                return false;
+            }
         }
         self.local_files
             .iter()
@@ -342,6 +378,7 @@ pub(super) fn build(
         library_root: library_root.map(Path::to_path_buf),
         catalog: None,
         library_files: Vec::new(),
+        local_root_stamp: stamp(local.root()),
         local_readable: true,
         local_names: Vec::new(),
         local_files: Vec::new(),
@@ -517,9 +554,7 @@ mod tests {
             bytes: 5,
             reads: 0,
         };
-        let mut omitted = 0;
-        let mut out = Vec::new();
-        let mut stamps = Vec::new();
+        let (mut omitted, mut out, mut stamps) = (0, Vec::new(), Vec::new());
         for name in ["first", "second"] {
             let folder = dir.path().join(name);
             std::fs::create_dir(&folder).unwrap();
@@ -534,10 +569,31 @@ mod tests {
                 &mut budget,
             );
         }
-        assert_eq!(budget.reads, 2);
-        assert_eq!(budget.bytes, 0);
-        assert_eq!(budget.files, 0);
-        assert_eq!(out.len(), 2);
-        assert_eq!(omitted, 2);
+        assert_eq!(
+            (budget.reads, budget.bytes, budget.files, out.len(), omitted),
+            (2, 0, 0, 2, 2)
+        );
+    }
+
+    #[test]
+    fn dir_stamp_uses_mtime_without_read_dir_and_detects_new_entries() {
+        let (dir, now) = (crate::testing::TempDir::new(), SystemTime::now());
+        let sub = dir.path().join("skill");
+        std::fs::create_dir(&sub).unwrap();
+        let initial = stamp(&sub).unwrap();
+        assert!(initial.is_dir && initial.len == Some(0) && stamp_matches(&sub, Some(initial)));
+        std::fs::write(sub.join("extra.md"), "x").unwrap();
+        assert!(!stamp_matches(&sub, Some(initial)));
+        let old = now - std::time::Duration::from_secs(3);
+        assert!(is_racy_dir(Some(now), now) && !is_racy_dir(Some(old), now));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let warm = stamp(&sub).unwrap();
+            std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let changed = stamp_matches(&sub, Some(warm));
+            std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(!changed);
+        }
     }
 }

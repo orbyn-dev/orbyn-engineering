@@ -349,19 +349,24 @@ describe("Chief plan dock mount", () => {
     expect(nonGetCalls()).toHaveLength(0);
   });
 
-  it("shows Save as workflow and Workflows only when a current plan has steps and the thread's project is known", async () => {
+  it("tucks Save as workflow and Workflows inside the expanded To-do dock only when a current plan has steps and the thread's project is known", async () => {
+    const user = userEvent.setup();
     useWorkspace.setState({ threads: { lead: parent } });
     const view = render(<ChiefPlanDock threadId="lead" />);
-    expect(await screen.findByRole("button", { name: "Workflows" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save as workflow" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^To-dos/ })).toBeInTheDocument();
+    const toggle = await screen.findByRole("button", { name: /^To-dos/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Workflows" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save as workflow" })).toBeNull();
+    await user.click(toggle);
     const pill = screen.getByRole("region", { name: "To-dos" });
-    expect(within(pill).queryByRole("button", { name: "Workflows" })).toBeNull();
-    expect(within(pill).queryByRole("button", { name: "Save as workflow" })).toBeNull();
+    expect(within(pill).getByRole("button", { name: "Workflows" })).toBeInTheDocument();
+    expect(within(pill).getByRole("button", { name: "Save as workflow" })).toBeInTheDocument();
     view.unmount();
 
     useWorkspace.setState({ threads: {} });
     render(<ChiefPlanDock threadId="lead" />);
+    const noProjectToggle = await screen.findByRole("button", { name: /^To-dos/ });
+    await user.click(noProjectToggle);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Workflows" })).toBeNull());
     expect(screen.queryByRole("button", { name: "Save as workflow" })).toBeNull();
   });

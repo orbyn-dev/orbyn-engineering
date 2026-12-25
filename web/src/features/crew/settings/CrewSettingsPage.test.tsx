@@ -241,7 +241,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     await user.click(within(table).getByRole("switch", { name: "Enable Builder" }));
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "build")?.enabled).toBe(false);
 
-    await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+    await user.click(screen.getByRole("button", { name: "+ Add custom role" })); await user.click(screen.getByRole("button", { name: "Add role" }));
     expect(within(table).getAllByRole("row").slice(1)).toHaveLength(5);
   });
 
@@ -341,20 +341,20 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const chiefTrigger = screen.getByRole("button", { name: "Model for Chief of Staff" });
     expect(chiefTrigger).toHaveAttribute("data-model", "legacy-display-name");
     await user.click(chiefTrigger);
-    const claudeGroup = within(screen.getByRole("dialog", { name: "Model for Chief of Staff" })).getByRole("group", { name: "Claude SDK" });
+    const claudeGroup = within(screen.getByRole("dialog", { name: "Model for Chief of Staff" })).getByRole("group", { name: "Claude Code" });
     expect(within(claudeGroup).getByRole("option", { name: "legacy-display-name (unrecognized)" })).toHaveAttribute("aria-selected", "true");
     expect(within(claudeGroup).getByRole("option", { name: "Provider default" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
 
     expect(screen.getByRole("button", { name: "Model for Builder" })).toHaveAttribute("data-model", "default");
 
-    await pickModel(user, "Model for Builder", "Claude SDK", "Claude Sonnet 4.6");
+    await pickModel(user, "Model for Builder", "Claude Code", "Claude Sonnet 4.6");
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "build")).toMatchObject({
       provider: "Claude SDK",
       model: "claude-sonnet-4-6",
     });
 
-    await pickModel(user, "Model for Chief of Staff", "Claude SDK", "Claude Opus 4.6");
+    await pickModel(user, "Model for Chief of Staff", "Claude Code", "Claude Opus 4.6");
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "chief")?.model).toBe(
       "claude-opus-4-6",
     );
@@ -594,8 +594,8 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
 
     await user.click(screen.getByRole("button", { name: "Clean up bot worktrees" })); await user.click(screen.getByRole("option", { name: "When task finishes" }));
     await user.click(screen.getByRole("switch", { name: "Enable Builder" }));
-    await user.click(screen.getByRole("button", { name: "New role type" })); await user.click(screen.getByRole("option", { name: "Designer" }));
-    await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+    await user.click(screen.getByRole("button", { name: "+ Add custom role" })); await user.click(screen.getByRole("button", { name: "New role type" })); await user.click(screen.getByRole("option", { name: "Designer" }));
+    await user.click(screen.getByRole("button", { name: "Add role" }));
 
     const webAfterAdd = useCrewProfiles.getState().projects["p-web"];
     expect(webAfterAdd).toMatchObject({
@@ -621,8 +621,8 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const table = screen.getByRole("table", { name: "Default team template" });
     expect(table).not.toHaveAttribute("data-has-removable");
 
-    await user.click(screen.getByRole("button", { name: "New role type" })); await user.click(screen.getByRole("option", { name: "Designer" }));
-    await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+    await user.click(screen.getByRole("button", { name: "+ Add custom role" })); await user.click(screen.getByRole("button", { name: "New role type" })); await user.click(screen.getByRole("option", { name: "Designer" }));
+    await user.click(screen.getByRole("button", { name: "Add role" }));
 
     expect(table).toHaveAttribute("data-has-removable", "true");
     expect(container.querySelector('.crew-role-dot[data-role="design"]')).not.toBeNull();

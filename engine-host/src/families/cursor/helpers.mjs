@@ -7,8 +7,10 @@ import { lstat, readdir, readFile as fsReadFile, realpath, stat } from "node:fs/
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { createTtlCache } from "../shared.mjs";
 
 const execFileAsync = promisify(execFile);
+const GIT_ROOT_TTL_MS = 30_000;
 
 const MAX_ATTACHMENTS = 100;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -230,12 +232,39 @@ export function parseJsonc(text) {
       out += ch;
     }
   }
-  const withoutTrailingCommas = out.replace(/,\s*([}\]])/g, "$1");
+  let withoutTrailingCommas = "";
+  inString = false;
+  escaped = false;
+  for (let i = 0; i < out.length; i++) {
+    const ch = out[i];
+    if (inString) {
+      withoutTrailingCommas += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      withoutTrailingCommas += ch;
+    } else if (ch === ",") {
+      let j = i + 1;
+      while (j < out.length && /\s/.test(out[j])) j += 1;
+      if (out[j] === "}" || out[j] === "]") continue;
+      withoutTrailingCommas += ch;
+    } else {
+      withoutTrailingCommas += ch;
+    }
+  }
   try {
     return JSON.parse(withoutTrailingCommas);
   } catch {
     return null;
   }
+}
+
+function resolveUserHome(homeDir, env) {
+  return homeDir?.trim() || env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
 }
 
 function cursorProjectSlug(projectRoot) {
@@ -268,24 +297,39 @@ function needsWorkspaceExpansion(server) {
   return false;
 }
 
-async function resolveGitRoot(cwd) {
-  try {
-    const { stdout } = await execFileAsync("git", ["rev-parse", "--show-toplevel"], { cwd, timeout: 2000 });
-    const trimmed = stdout.trim();
-    return trimmed || cwd;
-  } catch {
-    return cwd;
-  }
+/** Bounded short-TTL `git rev-parse --show-toplevel` resolver; never caches errors. */
+export function createGitRootResolver({ ttlMs = GIT_ROOT_TTL_MS, maxEntries = 64, now = Date.now, execFileImpl = execFileAsync } = {}) {
+  const cache = createTtlCache({ ttlMs, maxEntries, now });
+  const resolveGitRoot = async (cwd) => {
+    const res = await cache.get(
+      cwd,
+      async () => {
+        try {
+          const { stdout } = await execFileImpl("git", ["rev-parse", "--show-toplevel"], { cwd, timeout: 2000 });
+          const trimmed = stdout.trim();
+          return { root: trimmed || cwd, ok: trimmed !== "" };
+        } catch {
+          return { root: cwd, ok: false };
+        }
+      },
+      { shouldCache: (entry) => entry.ok },
+    );
+    return res.root;
+  };
+  resolveGitRoot.clear = () => cache.clear();
+  return resolveGitRoot;
 }
+
+const defaultGitRoot = createGitRootResolver();
 
 /**
  * Expands `${workspaceFolder}` / `${userHome}` in `.cursor/mcp.json`.
  * Project `.cursor/mcp.json` is ONLY read when `includeProject === true` (Full access).
  */
-export async function loadWorkspaceMcpServers({ cwd, env = process.env, includeProject = false, homeDir } = {}) {
+export async function loadWorkspaceMcpServers({ cwd, env = process.env, includeProject = false, homeDir, resolveGitRoot = defaultGitRoot } = {}) {
   if (!cwd) return {};
   const projectRoot = await resolveGitRoot(cwd);
-  const userHome = homeDir ?? env.HOME?.trim() ?? env.USERPROFILE?.trim() ?? homedir();
+  const userHome = resolveUserHome(homeDir, env);
   const cursorDataDir = env.CURSOR_DATA_DIR?.trim() || path.join(userHome, ".cursor");
 
   const variables = new Map([
@@ -410,7 +454,7 @@ export function parseSkillFrontmatter(contents) {
 
 /** Discovers Cursor skills from project `.cursor/skills`, user `~/.cursor/skills`, and system `~/.cursor/skills-cursor`. */
 export async function discoverCursorSkills({ cwd, env = process.env, homeDir } = {}) {
-  const userHome = homeDir ?? env.HOME?.trim() ?? env.USERPROFILE?.trim() ?? homedir();
+  const userHome = resolveUserHome(homeDir, env);
   const rootsBelow = (base, scope) => [
     { directory: path.join(base, ".cursor", "skills"), scope },
     { directory: path.join(base, ".agents", "skills"), scope },

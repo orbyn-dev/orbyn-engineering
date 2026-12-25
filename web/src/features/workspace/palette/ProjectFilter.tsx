@@ -161,28 +161,34 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
               return (
                 <div
                   key={project?.id ?? "all"}
-                  role="option"
-                  aria-selected={selected}
-                  className="filter-item"
-                  data-active={index === at || undefined}
+                  role="none"
+                  style={{ display: "flex", alignItems: "center", gap: 4 }}
                   onPointerEnter={() => setAt((prev) => (prev === index ? prev : index))}
-                  onClick={(event) => pick(project, event.shiftKey)}
-                  onContextMenu={(event) => {
-                    if (!project) return;
-                    event.preventDefault();
-                    projectSettings();
-                  }}
                 >
-                  <span className="filter-icon">
-                    {selected ? (
-                      <Check size={14} aria-hidden />
-                    ) : project ? (
-                      <ProjectBadge name={project.name} project={project} />
-                    ) : (
-                      <Folder size={16} aria-hidden />
-                    )}
-                  </span>
-                  <span className="filter-name">{project?.name ?? "All projects"}</span>
+                  <div
+                    role="option"
+                    aria-selected={selected}
+                    className="filter-item"
+                    style={{ flex: 1, minWidth: 0 }}
+                    data-active={index === at || undefined}
+                    onClick={(event) => pick(project, event.shiftKey)}
+                    onContextMenu={(event) => {
+                      if (!project) return;
+                      event.preventDefault();
+                      projectSettings();
+                    }}
+                  >
+                    <span className="filter-icon">
+                      {selected ? (
+                        <Check size={14} aria-hidden />
+                      ) : project ? (
+                        <ProjectBadge name={project.name} project={project} />
+                      ) : (
+                        <Folder size={16} aria-hidden />
+                      )}
+                    </span>
+                    <span className="filter-name">{project?.name ?? "All projects"}</span>
+                  </div>
                   {project ? (
                     <button
                       type="button"

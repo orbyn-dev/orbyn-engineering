@@ -8,9 +8,8 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use flate2::{Compression, write::GzEncoder};
-use sha2::{Digest, Sha256};
 
-use crate::http::{ApiFailure, AppState};
+use crate::http::{ApiFailure, AppState, etag};
 
 use super::precompressed;
 
@@ -242,24 +241,36 @@ pub async fn serve(State(state): State<AppState>, request: Request) -> Response 
             index
         }
     };
-    // A sibling the UI build compressed is served as it is: no per-request CPU, and a
-    // better ratio than compressing this request's bytes could reach.
-    let served = precompressed::negotiate(&target, request.headers()).await;
+    let negotiated = precompressed::negotiate(&target, request.headers()).await;
     let (gzip_quality, identity_quality) = encoding_qualities(request.headers());
-    if served.is_none() && gzip_quality == 0 && identity_quality == 0 {
+    if negotiated.is_none() && gzip_quality == 0 && identity_quality == 0 {
         let mut response = StatusCode::NOT_ACCEPTABLE.into_response();
         response
             .headers_mut()
             .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
         return response;
     }
-    let try_gzip = served.is_none()
+    let try_gzip = negotiated.is_none()
         && gzip_quality > 0
         && (identity_quality == 0 || (gzip_quality >= identity_quality && compressible(&target)));
+    let (cc, ct) = (
+        cache_control(target.strip_prefix(root).unwrap_or(&target)),
+        content_type(&target),
+    );
+    let (cache_key, cached) =
+        etag::ui_lookup(&target, negotiated.as_ref(), try_gzip, identity_quality).await;
+    if let Some(hit) = cached
+        .as_ref()
+        .and_then(|h| etag::ui_hit(request.headers(), request.method(), h, ct, cc, CSP))
+    {
+        return hit;
+    }
     #[cfg(test)]
     read_observer::attempted(&target);
-    let loaded = if let Some(served) = served {
-        Ok((served.bytes, Some(served.encoding)))
+    let loaded = if let Some(neg) = negotiated {
+        read_file(&neg.path)
+            .await
+            .map(|bytes| (bytes, Some(neg.encoding)))
     } else if try_gzip {
         #[cfg(test)]
         if COMPRESS_SLOTS.available_permits() == 0 {
@@ -299,21 +310,8 @@ pub async fn serve(State(state): State<AppState>, request: Request) -> Response 
     };
     match loaded {
         Ok((bytes, encoding)) => {
-            let relative = target.strip_prefix(root).unwrap_or(&target);
-            let digest = Sha256::digest(&bytes)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
-            let etag = format!("\"{digest}\"");
-            let matches = request
-                .headers()
-                .get_all(header::IF_NONE_MATCH)
-                .iter()
-                .filter_map(|value| value.to_str().ok())
-                .flat_map(|value| value.split(','))
-                .map(str::trim)
-                .any(|value| value == "*" || value.strip_prefix("W/").unwrap_or(value) == etag);
-            let mut response = if matches {
+            let etag = etag::ui_finish(cache_key, cached, &bytes, encoding);
+            let response = if etag::matches_if_none_match(request.headers(), &etag) {
                 StatusCode::NOT_MODIFIED.into_response()
             } else if request.method() == Method::HEAD {
                 let mut response = StatusCode::OK.into_response();
@@ -326,35 +324,7 @@ pub async fn serve(State(state): State<AppState>, request: Request) -> Response 
             } else {
                 bytes.into_response()
             };
-            let headers = response.headers_mut();
-            headers.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
-            if let Some(encoding) = encoding {
-                headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static(encoding));
-            }
-            if let Ok(value) = HeaderValue::from_str(&etag) {
-                headers.insert(header::ETAG, value);
-            }
-            headers.insert(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static(cache_control(relative)),
-            );
-            headers.insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static(content_type(&target)),
-            );
-            headers.insert(
-                header::CONTENT_SECURITY_POLICY,
-                HeaderValue::from_static(CSP),
-            );
-            headers.insert(
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            );
-            headers.insert(
-                header::REFERRER_POLICY,
-                HeaderValue::from_static("no-referrer"),
-            );
-            response
+            etag::apply_ui_headers(response, ct, cc, CSP, &etag, encoding)
         }
         Err(_) => {
             ApiFailure::new(StatusCode::NOT_FOUND, "no_ui", "No UI is installed.").into_response()
@@ -363,8 +333,9 @@ pub async fn serve(State(state): State<AppState>, request: Request) -> Response 
 }
 
 #[cfg(test)]
-mod read_observer {
+pub(crate) mod read_observer {
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
     use tokio::sync::mpsc::UnboundedSender;
 
@@ -377,6 +348,7 @@ mod read_observer {
     }
 
     pub(super) static HOOK: Mutex<Option<Arc<Hook>>> = Mutex::new(None);
+    pub(crate) static WATCH: Mutex<Option<(PathBuf, Arc<AtomicUsize>)>> = Mutex::new(None);
 
     fn matching(path: &Path) -> Option<Arc<Hook>> {
         HOOK.lock()
@@ -387,6 +359,11 @@ mod read_observer {
     }
 
     pub(super) fn attempted(path: &Path) {
+        if let Some((target, count)) = WATCH.lock().unwrap().as_ref()
+            && path == target
+        {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
         if let Some(hook) = matching(path) {
             let _ = hook.attempts.send(());
         }

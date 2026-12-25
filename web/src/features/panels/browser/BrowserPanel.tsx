@@ -1,4 +1,5 @@
-import { AppWindow, ArrowLeft, ArrowRight, Clock, CloudOff, Crosshair, EyeOff, Hand, Lock, LockOpen, MoreHorizontal, Plus, RotateCw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Clock, CloudOff, Crosshair, EyeOff, Hand, Lock, LockOpen, MoreHorizontal, Plus, RotateCw, X } from "lucide-react";
+import "../../../styles/browser.css";
 import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { changePreviewView, clearPreview, clearPreviewConsole, closePreview, listPreviewTabs, navigatePreview, openPreview, popOutPreview, previewRecordingEndpoint, reloadPreview, resizePreview, setPreviewControl, stepPreviewHistory, stopPreview } from "../api";
 import type { PickedElement, PreviewTab } from "../../../api/types";
@@ -305,7 +306,6 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
       ],
     },
     { label: toolbar ? "Hide device toolbar" : "Show device toolbar", separatorBefore: true, onSelect: () => setToolbar(!toolbar) },
-    ...(!detached ? [{ label: "Float over chat", onSelect: () => useUi.getState().setPreviewFloat({ threadId, tabId: tab.id }) }] : []),
     ...(onMove ? [{ label: onlyTabId ? "Move to Browser panel" : "Move to another panel", onSelect: () => onMove(tab.id) }] : []),
     { label: "Open in separate window", disabled: !inDesktopApp(), onSelect: () => void act(() => popOutPreview(threadId, tab.id)) },
     { label: "Clear cookies", separatorBefore: true, destructive: true, onSelect: () => setConfirming({ kind: "cookies", tabId: tab.id }) },
@@ -398,24 +398,14 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
         <IconButton label="New private tab" onClick={() => startNewTab(true)}>
           <EyeOff size={14} aria-hidden />
         </IconButton></> : null}
-        {active && !detached && inDesktopApp() ? (
-          <span className="browser-popout">
-            <IconButton
-              label="Open in separate window"
-              onClick={() => void act(() => popOutPreview(threadId, active.id))}
-            >
-              <AppWindow size={14} aria-hidden />
-            </IconButton>
-          </span>
-        ) : null}
         {onlyTabId && onMove ? <IconButton label="Close second Browser panel" onClick={() => onMove(onlyTabId)}><X size={14} aria-hidden /></IconButton> : null}
       </div>}
       {waitsForNetwork ? <OfflineNotice onRetry={retryNetwork} /> : <>
       <div className="browser-bar">
-        <IconButton label="Back" disabled={!active?.can_go_back} onClick={() => step(true)}>
+        <IconButton label="Page back" disabled={!active?.can_go_back} onClick={() => step(true)}>
           <ArrowLeft size={14} aria-hidden />
         </IconButton>
-        <IconButton label="Forward" disabled={!active?.can_go_forward} onClick={() => step(false)}>
+        <IconButton label="Page forward" disabled={!active?.can_go_forward} onClick={() => step(false)}>
           <ArrowRight size={14} aria-hidden />
         </IconButton>
         <IconButton label="Reload" disabled={!active} onClick={() => go(shown)}>

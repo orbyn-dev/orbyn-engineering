@@ -2,6 +2,7 @@
    Uses only Orbyn tokens.css custom properties for Light, Dark, and Dim parity. */
 
 .oh-page { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.oh-page[data-harness-embedded="true"] { margin-top: 12px; }
 .oh-lead { margin: 0; font-size: var(--text-small); color: var(--color-muted); line-height: 1.5; }
 .oh-muted { margin: 0; font-size: var(--text-meta); color: var(--color-muted); line-height: 1.45; }
 .oh-mono { font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text); overflow-wrap: anywhere; }

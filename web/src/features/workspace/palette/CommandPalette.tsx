@@ -1,9 +1,14 @@
 import { useLayoutWidth } from "../../../lib/useLayout";
+import "../../../styles/thread-ask.css";
+import "../../../styles/thread-panels.css";
+import "../../../styles/panels/panel-surface.css";
+import "../../../styles/toolcalls.css";
+import "../../../styles/pages.css";
 import { canFocusChat, useFocusView } from "../../../product/shell/focusView";
 import { openProjectOverview } from "../overview/overviewState";
 import { EyeOff, File, FolderPlus, GitPullRequest, LayoutDashboard, ListChecks, MessageSquare, RotateCcw, Search, Settings, Sparkles, SquarePen, SunMoon, TextSearch } from "lucide-react";
 import { useScreenSharePrivacy } from "../../../lib/privacy/screenSharePrivacy";
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../api";
 import { compactAge, dayStamp } from "../../../lib/format";
 import { toFailure } from "../../../lib/useAsync";
@@ -11,7 +16,6 @@ import { useConnection, useConnectionKind } from "../../../product/state/connect
 import { navigate, parseRoute, SETTINGS_SECTIONS, useRoute, type Route } from "../../../product/state/route";
 import { useUi, type PaletteStart } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { reopenWelcome, useWelcomeProgress } from "../../../product/state/welcomeSteps";
 import { ProjectBadge } from "../../../product/ui/badges";
 import { NativeButton } from "../../../ui/native";
 import { AddProjectPalette } from "./AddProjectPalette";
@@ -35,8 +39,6 @@ interface Entry {
   search?: string;
   /** Picking this row counts toward its frecency (threads and pull requests only). */
   track?: boolean;
-  /** Toggle state exposed as aria-pressed for stateful command entries. */
-  pressed?: boolean;
   route:
     | Route
     | "add-project"
@@ -48,7 +50,6 @@ interface Entry {
     | "toggle-privacy"
     | "toggle-theme"
     | "restart-session"
-    | "welcome-steps"
     | { file: string; line: number | null; threadId: string; repoId?: string }
     | { message: string; thread: string };
 }
@@ -62,6 +63,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const [adding, setAdding] = useState(start === "add-draft-project" || start === "add-project" || start === "add-project-url" || start === "add-project-new");
   const [subdialog, setSubdialog] = useState(false);
   const ref = useRef<HTMLDialogElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [picker, setPicker] = useState<"new-in" | "project-overview" | null>(null);
   const pickingProject = picker !== null;
   const projects = useVisibleProjects();
@@ -83,6 +85,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
     if (!dialog) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialog.showModal();
+    searchRef.current?.focus();
     return () => {
       if (dialog.open) dialog.close();
       if (opener?.isConnected) opener.focus({ preventScroll: true });
@@ -92,7 +95,6 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const { found: fileFound, retry: retrySearch } = useCheckoutSearch(start, query);
   const messages = useMessageSearch(query, !searchTitle[start] && !pickingProject);
   const crewPreview = useConnection((state) => state.crewPreview);
-  const welcome = useWelcomeProgress();
   const { pulls, status: pullStatus, retry: retryPulls } = usePullSearch(query, !searchTitle[start] && !pickingProject);
   const plans = usePlanSearch(start === "root" && !adding && !pickingProject && query.trim().length >= 2);
   const [book, setBook] = useState(() => loadFrecency());
@@ -164,7 +166,6 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         group: "Commands",
         label: privacyMode ? "Turn off screen-sharing privacy mode" : "Turn on screen-sharing privacy mode",
         meta: privacyMode ? "On" : "Off",
-        pressed: privacyMode,
         search: "privacy screen share redact hide mask sensitive",
         icon: <EyeOff size={16} aria-hidden />,
         route: "toggle-privacy",
@@ -174,8 +175,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       { key: "new-in", group: "Commands", label: "New chat in...", icon: <SquarePen size={16} aria-hidden />, route: "new-in" },
       ...(projects?.length ? [{ key: "project-overview", group: "Commands", label: "Project overview", icon: <LayoutDashboard size={16} aria-hidden />, route: "project-overview" as const }] : []),
       ...(canSearch ? [{ key: "search-steps", group: "Commands", label: "Search plan steps", icon: <ListChecks size={16} aria-hidden />, route: "search-steps" as const }] : []),
-      { key: "welcome", group: "Commands", label: "Welcome", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
-      { key: "welcome-steps", group: "Commands", label: "Welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
+      { key: "welcome", group: "Commands", label: "Welcome", search: "welcome steps guided setup onboarding", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
       ...optional.commands,
       { key: "add", group: "Commands", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
       ...(parseRoute(window.location.hash).name === "thread"
@@ -187,10 +187,10 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       ...SETTINGS_SECTIONS.map((section) => ({
         key: `settings:${section}`,
         group: "Settings",
-        label: section === "crew" ? "Settings · Crew & Bots" : section === "harness" ? "Settings · Orbyn Harness" : section === "secrets" ? "Settings · Vault" : section === "safety" ? "Settings · Permissions & Safety" : section === "budgets" ? "Settings · Usage & Budgets" : section === "maintenance" ? "Settings · System & Shortcuts" : title(section),
-        ...(section === "crew" ? { meta: "Team defaults and per-project overrides" } : section === "harness" ? { meta: "Built-in coding agent API keys and local models" } : {}),
+        label: section === "crew" ? "Settings · Crew & Bots" : section === "providers" ? "Settings · Providers & Models" : section === "projects" ? "Settings · Projects" : section === "keybindings" ? "Settings · Keybindings" : section === "secrets" ? "Settings · Vault" : section === "safety" ? "Settings · Permissions & Safety" : section === "maintenance" ? "Settings · System" : title(section),
+        ...(section === "crew" ? { meta: "Team defaults and per-project overrides" } : section === "providers" ? { meta: "Default model, Orbyn Harness API keys, and external CLIs" } : {}),
         // The group's own word finds these, so "sett" and "settings" list the Settings pages.
-        search: section === "crew" ? "settings preferences crew bots team" : section === "harness" ? "settings preferences harness orbyn harness api key openai anthropic deepseek gemini openrouter ollama local model custom endpoint" : section === "secrets" ? "settings preferences vault secrets privacy" : section === "safety" ? "settings preferences permissions safety" : section === "budgets" ? "settings preferences usage budgets spend caps" : section === "maintenance" ? "settings preferences system shortcuts keybindings projects account about" : "settings preferences",
+        search: section === "crew" ? "settings preferences crew bots team" : section === "providers" ? "settings preferences providers models engines harness orbyn harness api key openai anthropic deepseek gemini openrouter ollama local model custom endpoint" : section === "projects" ? "settings preferences projects workspaces base directory actions" : section === "keybindings" ? "settings preferences keybindings shortcuts keyboard hotkeys quick launcher" : section === "secrets" ? "settings preferences vault secrets privacy" : section === "safety" ? "settings preferences permissions safety" : section === "maintenance" ? "settings preferences system account cli updates diagnostics about" : "settings preferences",
         icon: <Settings size={16} aria-hidden />,
         route: { name: "settings", section } as Route,
       })),
@@ -217,7 +217,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       route: { name: "thread", id: thread.id },
     }));
     if (!needle && !pickingProject) {
-      return [...recent.slice(0, 8).map((entry) => ({ ...entry, group: "Recent chats" })), ...inProjects.slice(0, 6), ...actions];
+      return [...recent.slice(0, 3).map((entry) => ({ ...entry, group: "Recent chats" })), ...inProjects.slice(0, 2), ...actions];
     }
     const all = pickingProject ? inProjects : [...recent, ...inProjects, ...actions, ...attached];
     const words = needle.split(/\s+/).filter(Boolean);
@@ -290,11 +290,6 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       );
       return;
     }
-    if (entry.route === "welcome-steps") {
-      onClose();
-      reopenWelcome(welcome.next?.at ?? null);
-      return;
-    }
     if (entry.route === "toggle-privacy") {
       const next = togglePrivacyMode();
       useUi.getState().pushToast(next ? "Screen-sharing privacy mode on" : "Screen-sharing privacy mode off");
@@ -348,7 +343,6 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   };
 
   let group = "";
-  const noteAt = entries.some((entry) => entry.group === "Messages") ? entries.findIndex((entry) => entry.group === "Messages") : entries.length;
   return (
     <dialog
       ref={ref}
@@ -378,13 +372,14 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       <div className="palette-search">
         <Search size={16} aria-hidden />
         <input
+          ref={searchRef}
           autoFocus
           role="combobox"
           aria-expanded
           aria-controls="palette-list"
           aria-label="Search"
           aria-activedescendant={entries.length ? "palette-entry-" + Math.min(active, entries.length - 1) : undefined}
-          placeholder={searchTitle[start] ?? (pickingProject ? "Search projects" : "Search chats, projects and commands")}
+          placeholder={searchTitle[start] ?? (pickingProject ? "Search projects" : "Search or jump…")}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -396,43 +391,48 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
           }}
         />
       </div>
-      <div id="palette-list" className="palette-list">
+      <div className="palette-list">
         {fileFound.refused ? <FilesNote message={fileFound.refused.message} threadId={fileFound.scope.threadId} repoId={fileFound.scope.repoId} onRetry={retrySearch} /> : null}
         {plans.loading && <p className="sidebar-empty" role="status">Looking for attached plans…</p>}
         {plans.failed && <div className="palette-note" role="status">Couldn’t read attached plans. <NativeButton size="sm" variant="ghost" onClick={() => void plans.retry()}>Retry plans</NativeButton></div>}
         {entries.length === 0 && !plans.loading && pullStatus === "idle" && !fileFound.refused ? <p className="sidebar-empty">No results</p> : null}
-        {entries.map((entry, at) => {
-          // The pull request line sits after the ranked groups, ahead of the messages.
-          // The note keeps the heading only when the rows above it did not draw the group's own.
-          const note = pullStatus !== "idle" && at === noteAt ? <PullsNote key="pulls-note" status={pullStatus} heading={group !== "Pull requests"} onRetry={retryPulls} /> : null;
-          const heading = entry.group !== group ? entry.group : null;
-          group = entry.group;
-          return (
-            <div key={entry.key}>
-              {note}
-              {heading ? <div className="palette-group">{heading}</div> : null}
-              <button
-                type="button"
-                id={"palette-entry-" + at}
-                aria-label={entry.context ? [entry.label, entry.context, entry.meta].filter(Boolean).join(" ") : undefined}
-                aria-pressed={entry.pressed}
-                data-active={at === Math.min(active, entries.length - 1) || undefined}
-                onMouseEnter={() => setActive((prev) => (prev === at ? prev : at))}
-                onClick={() => choose(entry)}
-              >
-                {entry.icon}
-                {entry.context ? (
-                  <span className="palette-context">
-                    <span className="palette-title">{entry.label}</span>
-                    <small>{entry.context}</small>
-                  </span>
-                ) : <span className="palette-title">{entry.label}</span>}
-                {entry.meta ? <span>{entry.meta}</span> : null}
-              </button>
-            </div>
-          );
-        })}
-        {pullStatus !== "idle" && noteAt >= entries.length ? <PullsNote status={pullStatus} heading={group !== "Pull requests"} onRetry={retryPulls} /> : null}
+        <div
+          id="palette-list"
+          role="listbox"
+          aria-label={searchTitle[start] ?? (pickingProject ? "Projects" : "Search results")}
+        >
+          {entries.map((entry, at) => {
+            const heading = entry.group !== group ? entry.group : null;
+            const isActive = at === Math.min(active, entries.length - 1);
+            group = entry.group;
+            return (
+              <Fragment key={entry.key}>
+                {heading ? <div className="palette-group" role="presentation">{heading}</div> : null}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={isActive}
+                  tabIndex={-1}
+                  id={"palette-entry-" + at}
+                  aria-label={entry.context ? [entry.label, entry.context, entry.meta].filter(Boolean).join(" ") : undefined}
+                  data-active={isActive || undefined}
+                  onMouseEnter={() => setActive((prev) => (prev === at ? prev : at))}
+                  onClick={() => choose(entry)}
+                >
+                  {entry.icon}
+                  {entry.context ? (
+                    <span className="palette-context">
+                      <span className="palette-title">{entry.label}</span>
+                      <small>{entry.context}</small>
+                    </span>
+                  ) : <span className="palette-title">{entry.label}</span>}
+                  {entry.meta ? <span>{entry.meta}</span> : null}
+                </button>
+              </Fragment>
+            );
+          })}
+        </div>
+        {pullStatus !== "idle" ? <PullsNote status={pullStatus} heading={!entries.some((entry) => entry.group === "Pull requests")} onRetry={retryPulls} /> : null}
       </div>
       <footer className="palette-foot">
         <span>

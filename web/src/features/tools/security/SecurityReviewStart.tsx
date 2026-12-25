@@ -51,7 +51,10 @@ export function SecurityReviewStart({
   const untrusted = selectedProject !== null && !selectedProject.trusted;
   const availableFiles = Array.isArray(preview?.available_files) ? preview.available_files : [];
   const selectedFiles = Array.isArray(preview?.selected_files) ? preview.selected_files : [];
-  const omittedFiles = Array.isArray(preview?.omitted_files) ? preview.omitted_files : [];
+  const availableSet = new Set(availableFiles);
+  const omittedFiles = (Array.isArray(preview?.omitted_files) ? preview.omitted_files : []).filter(
+    (item) => !availableSet.has(item.path),
+  );
   const hasSelectedFiles = selectedFiles.length > 0;
   const hasRetentionTerms = typeof preview?.retention_terms === "string" && preview.retention_terms.trim().length > 0;
   const hasSnapshot = typeof preview?.snapshot_digest === "string" && preview.snapshot_digest.length > 0;

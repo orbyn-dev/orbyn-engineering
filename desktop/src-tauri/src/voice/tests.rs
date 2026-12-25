@@ -16,11 +16,7 @@ fn desktop_voice_state_separates_graceful_stop_and_cancel() {
 
     // Starting a session sets listening = true and creates finish + cancel flags.
     let (session_1, finish_1, cancel_1) = state
-        .begin_session(
-            VoiceEngineKind::BuiltinSherpa,
-            VoiceEngineKind::OsNative,
-            None,
-        )
+        .begin_session(VoiceEngineKind::BuiltinSherpa, None)
         .expect("begin session 1");
     assert!(!finish_1.load(Ordering::SeqCst));
     assert!(!cancel_1.load(Ordering::SeqCst));
@@ -29,7 +25,7 @@ fn desktop_voice_state_separates_graceful_stop_and_cancel() {
 
     // Starting a second session cancels the first session cleanly.
     let (session_2, finish_2, cancel_2) = state
-        .begin_session(VoiceEngineKind::OsNative, VoiceEngineKind::OsNative, None)
+        .begin_session(VoiceEngineKind::OsNative, None)
         .expect("begin session 2");
     assert_ne!(session_1, session_2);
     assert!(cancel_1.load(Ordering::SeqCst));
@@ -45,7 +41,7 @@ fn desktop_voice_state_separates_graceful_stop_and_cancel() {
 
     // Explicit cancel sets cancel_flag.
     let (session_3, finish_3, cancel_3) = state
-        .begin_session(VoiceEngineKind::OsNative, VoiceEngineKind::OsNative, None)
+        .begin_session(VoiceEngineKind::OsNative, None)
         .expect("begin session 3");
     let cancel_res = state.cancel_session(None).expect("cancel active session");
     assert!(cancel_res.stopped);
@@ -94,11 +90,7 @@ fn embedded_manifest_lists_expected_model_packs() {
 fn desktop_voice_state_acquires_and_releases_audio_arbiter_leases() {
     let (arb, state) = (AudioArbiter::new(), DesktopVoiceState::default());
     let (s1, _, _) = state
-        .begin_session(
-            VoiceEngineKind::OsNative,
-            VoiceEngineKind::OsNative,
-            Some(&arb),
-        )
+        .begin_session(VoiceEngineKind::OsNative, Some(&arb))
         .unwrap();
     assert_eq!(
         arb.current(),
@@ -107,11 +99,7 @@ fn desktop_voice_state_acquires_and_releases_audio_arbiter_leases() {
         }
     );
     let (s2, _, _) = state
-        .begin_session(
-            VoiceEngineKind::OsNative,
-            VoiceEngineKind::OsNative,
-            Some(&arb),
-        )
+        .begin_session(VoiceEngineKind::OsNative, Some(&arb))
         .unwrap();
     DesktopVoiceState::finish_session(&state.inner, Some(&arb), &s1, None, None);
     assert_eq!(
@@ -123,12 +111,22 @@ fn desktop_voice_state_acquires_and_releases_audio_arbiter_leases() {
     DesktopVoiceState::finish_session(&state.inner, Some(&arb), &s2, None, None);
     assert_eq!(arb.current(), AudioOwner::Idle);
     let _ = state
-        .begin_session(
-            VoiceEngineKind::OsNative,
-            VoiceEngineKind::OsNative,
-            Some(&arb),
-        )
+        .begin_session(VoiceEngineKind::OsNative, Some(&arb))
         .unwrap();
     state.cancel_session(Some(&arb)).unwrap();
     assert_eq!(arb.current(), AudioOwner::Idle);
+}
+
+#[test]
+fn silent_vad_is_suppressed_while_speech_and_transitions_emit() {
+    let mut last = None;
+    let inputs = [false, false, false, true, true, true, false, false, false];
+    let emitted: Vec<bool> = inputs
+        .into_iter()
+        .map(|active| types::should_emit_vad(&mut last, active))
+        .collect();
+    assert_eq!(
+        emitted,
+        vec![true, false, false, true, true, true, true, false, false]
+    );
 }

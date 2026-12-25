@@ -308,7 +308,7 @@ export function GatePanel({ threadId }: { threadId: string }) {
                 Fix Reviewer model
               </Button>
             ) : null}
-            <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+            <Button small tone="quiet" onClick={() => navigate({ name: "pulls", tab: "gate" })}>
               Gate history
             </Button>
           </div>
@@ -444,7 +444,7 @@ export function GatePanel({ threadId }: { threadId: string }) {
       {certificate}
 
       <div className="gate-panel-foot">
-        <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+        <Button small tone="quiet" onClick={() => navigate({ name: "pulls", tab: "gate" })}>
           Gate history
         </Button>
       </div>

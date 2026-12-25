@@ -69,7 +69,6 @@ fn open_outside(app: &AppHandle, label: &str, url: &Url) {
         label,
         |url| app.opener().open_url(url.as_str(), None::<&str>).is_ok(),
         |label| {
-            let app = app.clone();
             let label = label.to_owned();
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || {

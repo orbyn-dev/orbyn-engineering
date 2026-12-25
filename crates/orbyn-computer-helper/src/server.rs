@@ -2,6 +2,9 @@
 
 #![cfg(unix)]
 
+#[path = "server_wire.rs"]
+mod wire;
+
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -10,14 +13,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use orbyn_computer::{
-    DesktopDriver, FrameReadError, HelperErrorKind, HelperEvent, HelperRequest,
-    HelperRequestEnvelope, HelperResponseEnvelope, HelperResult, MAX_HELPER_FRAME_BYTES,
-    encode_ndjson_line, read_bounded_line,
+    DesktopDriver, FrameReadError, HelperErrorKind, HelperRequest, HelperRequestEnvelope,
+    HelperResponseEnvelope, HelperResult, MAX_HELPER_FRAME_BYTES, read_bounded_line,
 };
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
+use wire::{
+    AuthConnectionGuard, EncodedFrame, encode_response_or_fallback, send_bounded, send_reply,
+    spawn_client_event_forwarder,
+};
 
 use crate::dispatch::{SharedState, authenticate_hello, dispatch_authenticated};
 use crate::permissions::PermissionBackend;
@@ -160,6 +166,7 @@ impl HelperServer {
             )
         });
 
+        let (auth_conns_tx, mut auth_conns_rx) = watch::channel(0usize);
         let idle_timeout = self.config.idle_timeout;
         let join_handle = tokio::spawn(async move {
             let mut conn_tasks: Vec<JoinHandle<()>> = Vec::new();
@@ -185,13 +192,28 @@ impl HelperServer {
                             break;
                         }
                     }
+                    changed = auth_conns_rx.changed() => {
+                        if changed.is_ok() {
+                            let active = *auth_conns_rx.borrow_and_update();
+                            idle_deadline = if active == 0 {
+                                idle_timeout.map(|d| tokio::time::Instant::now() + d)
+                            } else {
+                                None
+                            };
+                        }
+                    }
                     _ = idle_sleep => {
-                        if shared.authenticated_connections.load(Ordering::Acquire) == 0 {
+                        if auth_conns_rx.has_changed().unwrap_or(false) {
+                            continue;
+                        }
+                        if *auth_conns_rx.borrow() == 0
+                            && shared.authenticated_connections.load(Ordering::Acquire) == 0
+                        {
                             tracing::info!("helper idle timeout reached; shutting down");
                             let _ = shared.shutdown_tx.send(true);
                             break;
                         }
-                        idle_deadline = idle_timeout.map(|d| tokio::time::Instant::now() + d);
+                        idle_deadline = None;
                     }
                     accepted = bound.listener().accept() => {
                         match accepted {
@@ -205,8 +227,9 @@ impl HelperServer {
                                     continue;
                                 };
                                 let conn_shared = Arc::clone(&shared);
+                                let conn_auth_tx = auth_conns_tx.clone();
                                 conn_tasks.push(tokio::spawn(async move {
-                                    handle_connection(stream, conn_shared, permit).await;
+                                    handle_connection(stream, conn_shared, permit, conn_auth_tx).await;
                                 }));
                             }
                             Err(err) => {
@@ -316,6 +339,7 @@ async fn handle_connection(
     stream: UnixStream,
     shared: Arc<SharedState>,
     _permit: OwnedSemaphorePermit,
+    auth_conns_tx: watch::Sender<usize>,
 ) {
     if let Err(err) = verify_peer_same_uid(&stream) {
         tracing::warn!("rejected helper connection: {err}");
@@ -354,12 +378,10 @@ async fn handle_connection(
             let Some(envelope) = next else {
                 break;
             };
-            let bytes = match encode_ndjson_line(&envelope, max_frame_bytes) {
-                Ok(bytes) => bytes,
-                Err(err) => {
-                    tracing::error!("failed to encode helper response frame: {err}");
-                    continue;
-                }
+            let bytes = match encode_response_or_fallback(envelope, max_frame_bytes) {
+                EncodedFrame::Bytes(bytes) => bytes,
+                EncodedFrame::SkipEvent => continue,
+                EncodedFrame::Fatal => break,
             };
             let write_res = tokio::time::timeout(WRITE_FRAME_TIMEOUT, async {
                 write_half.write_all(&bytes).await?;
@@ -374,7 +396,7 @@ async fn handle_connection(
     });
 
     let mut reader = BufReader::new(read_half);
-    let mut authenticated = false;
+    let mut auth_guard: Option<AuthConnectionGuard> = None;
     let mut failed_auth_attempts = 0usize;
     let auth_deadline = tokio::time::Instant::now() + AUTH_HANDSHAKE_TIMEOUT;
     let mut event_forwarder: Option<JoinHandle<()>> = None;
@@ -384,6 +406,7 @@ async fn handle_connection(
     let mut shutdown_requested = false;
 
     loop {
+        let authenticated = auth_guard.is_some();
         let frame_limit = if authenticated {
             shared.max_frame_bytes
         } else {
@@ -425,6 +448,7 @@ async fn handle_connection(
                             format!("frame exceeded maximum size of {max_bytes} bytes"),
                         ),
                     },
+                    WRITE_FRAME_TIMEOUT,
                 )
                 .await;
                 break;
@@ -451,6 +475,7 @@ async fn handle_connection(
                             format!("malformed request JSON: {err}"),
                         ),
                     },
+                    WRITE_FRAME_TIMEOUT,
                 )
                 .await;
                 if !authenticated {
@@ -465,22 +490,25 @@ async fn handle_connection(
 
         if !authenticated {
             let (result, now_authed) = authenticate_hello(&envelope, &shared.auth_token);
+            if now_authed {
+                auth_guard = Some(AuthConnectionGuard::enter(
+                    Arc::clone(&shared),
+                    auth_conns_tx.clone(),
+                ));
+            }
             if !send_bounded(
                 &out_tx,
                 HelperResponseEnvelope::Response {
                     id: envelope.id,
                     result,
                 },
+                WRITE_FRAME_TIMEOUT,
             )
             .await
             {
                 break;
             }
             if now_authed {
-                authenticated = true;
-                shared
-                    .authenticated_connections
-                    .fetch_add(1, Ordering::AcqRel);
                 event_forwarder = Some(spawn_client_event_forwarder(
                     shared.events_tx.subscribe(),
                     out_tx.clone(),
@@ -514,7 +542,7 @@ async fn handle_connection(
                     handle.abort();
                 }
             }
-            if !send_reply(&urgent_tx, envelope.id, result).await {
+            if !send_reply(&urgent_tx, envelope.id, result, WRITE_FRAME_TIMEOUT).await {
                 break;
             }
             if is_shutdown {
@@ -526,7 +554,7 @@ async fn handle_connection(
         let Ok(rpc_permit) = Arc::clone(&rpc_semaphore).try_acquire_owned() else {
             let err =
                 HelperResult::err(HelperErrorKind::Internal, "too many concurrent helper RPCs");
-            if !send_reply(&urgent_tx, envelope.id, err).await {
+            if !send_reply(&urgent_tx, envelope.id, err, WRITE_FRAME_TIMEOUT).await {
                 break;
             }
             continue;
@@ -535,7 +563,7 @@ async fn handle_connection(
         rpc_tasks.push(tokio::spawn(async move {
             let _rpc_permit = rpc_permit;
             let result = dispatch_authenticated(&envelope, &task_shared).await;
-            let _ = send_reply(&task_tx, envelope.id, result).await;
+            let _ = send_reply(&task_tx, envelope.id, result, WRITE_FRAME_TIMEOUT).await;
         }));
     }
 
@@ -549,50 +577,5 @@ async fn handle_connection(
     if shutdown_requested {
         let _ = shared.shutdown_tx.send(true);
     }
-    if authenticated {
-        shared
-            .authenticated_connections
-            .fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-async fn send_reply(
-    tx: &mpsc::Sender<HelperResponseEnvelope>,
-    id: u64,
-    result: HelperResult,
-) -> bool {
-    send_bounded(tx, HelperResponseEnvelope::Response { id, result }).await
-}
-
-async fn send_bounded(
-    out_tx: &mpsc::Sender<HelperResponseEnvelope>,
-    envelope: HelperResponseEnvelope,
-) -> bool {
-    matches!(
-        tokio::time::timeout(WRITE_FRAME_TIMEOUT, out_tx.send(envelope)).await,
-        Ok(Ok(()))
-    )
-}
-
-fn spawn_client_event_forwarder(
-    mut rx: broadcast::Receiver<HelperEvent>,
-    ev_tx: mpsc::Sender<HelperResponseEnvelope>,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        loop {
-            match rx.recv().await {
-                Ok(event) => match ev_tx.try_send(HelperResponseEnvelope::Event { event }) {
-                    Ok(()) => {}
-                    Err(mpsc::error::TrySendError::Full(_)) => {
-                        tracing::trace!(
-                            "dropping lagged helper event for slow subscriber to preserve RPC replies"
-                        );
-                    }
-                    Err(mpsc::error::TrySendError::Closed(_)) => break,
-                },
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(broadcast::error::RecvError::Closed) => break,
-            }
-        }
-    })
+    drop(auth_guard);
 }

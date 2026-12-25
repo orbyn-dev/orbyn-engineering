@@ -9,6 +9,7 @@ async function probeSdk(family) {
   let timer;
   const timeout = new Promise((resolve) => {
     timer = setTimeout(() => resolve(undefined), SDK_PROBE_MS);
+    timer.unref?.();
   });
   try {
     return await Promise.race([

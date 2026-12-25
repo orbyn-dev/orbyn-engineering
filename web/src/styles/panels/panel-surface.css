@@ -1,0 +1,140 @@
+.terminal-host .xterm {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  background-color: var(--color-background);
+}
+.terminal-host .xterm-viewport {
+  overscroll-behavior: contain;
+  background-color: var(--color-background) !important;
+}
+.side-chat-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+/* The other tabs inset their empty states 16px from the panel edge; Empty itself has no side padding. */
+.side-chat-panel > .empty {
+  padding: 12px 16px;
+}
+.chips {
+  padding-top: 4px;
+}
+.side-chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.side-chat-head {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--color-divider);
+}
+.side-chat .transcript-wrap {
+  flex: 1;
+  min-height: 0;
+}
+.visit-mark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  color: var(--color-primary);
+  font-size: var(--text-meta);
+}
+.visit-mark::after {
+  flex: 1;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.4;
+  content: "";
+}
+.outside-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: none;
+  border-radius: 999px;
+  background: var(--color-sunken);
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.outside-file .file-source {
+  white-space: pre-wrap;
+}
+/* Side panel, design v11: text tabs, flat file rows, small mono hunks, a drawer for the terminal. */
+.tabpanel {
+  padding: 0 6px 10px;
+}
+.tabpanel[data-flush] > .empty,
+.files-viewer > .empty,
+.explorer-file > .empty {
+  padding: 16px;
+}
+.tabpanel[data-flush] > :is(.loading, .error-state),
+.files-viewer > :is(.loading, .error-state),
+.explorer-file > :is(.loading, .error-state) {
+  margin-inline: 12px;
+}
+.tabpanel[data-flush] > .lib {
+  padding: 12px;
+}
+.panel-bar {
+  padding: 0 12px;
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
+.file-tree button {
+  min-height: 26px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-nav);
+}
+.file-source {
+  font-size: var(--text-label);
+  line-height: 1.7;
+}
+.drawer {
+  padding: 0;
+  background: var(--color-background);
+  border-top: 1px solid var(--color-border);
+}
+.terminal-host {
+  padding: 8px 12px;
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}
+.timeline {
+  padding: 4px 8px;
+}
+.activity-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+.activity-summary {
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+/* The thread dims, the draft stays, and sending waits. */
+.thread-stage[data-connection="service-down"] .transcript-wrap {
+  opacity: 0.55;
+}
+.thread-stage[data-connection="service-down"] .composer-lane {
+  opacity: 0.6;
+}

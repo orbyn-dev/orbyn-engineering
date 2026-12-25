@@ -76,7 +76,7 @@ function resolveScopeProject(scope: ReturnType<typeof useSettingsScope>): { proj
   return { projectId: null, label: "All projects" };
 }
 
-export function OrbynHarnessPage() {
+export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = {}) {
   const scope = useSettingsScope();
   const { projectId, label: scopeLabel } = resolveScopeProject(scope);
   const offline = useConnection((state) => state.offline || state.serviceDown);
@@ -325,10 +325,12 @@ export function OrbynHarnessPage() {
   const showAddDrawer = profiles.length === 0 || addingOpen;
 
   return (
-    <div className="oh-page">
-      <p className="oh-lead">
-        Orbyn&apos;s built-in Rust coding agent. Connect API keys or local model servers directly — no external CLI needed.
-      </p>
+    <div className="oh-page" data-harness-embedded={embedded ? "true" : undefined}>
+      {!embedded ? (
+        <p className="oh-lead">
+          Orbyn&apos;s built-in Rust coding agent. Connect API keys or local model servers directly — no external CLI needed.
+        </p>
+      ) : null}
 
       {loadError ? (
         <SettingsBanner
@@ -349,6 +351,7 @@ export function OrbynHarnessPage() {
         loading={loading}
         savingScope={savingScope}
         offline={offline}
+        hideDefaultModel={embedded}
         onSelectDefaultModel={handleSelectDefaultModel}
         onResetProjectOverride={handleResetProjectOverride}
       />

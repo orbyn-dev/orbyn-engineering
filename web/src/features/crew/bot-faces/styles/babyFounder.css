@@ -139,7 +139,8 @@
   height: 5px;
 }
 
-.teammate-row:has(.status-dot.tone-danger) .bf-fail-dot {
+.teammate-row:has(.status-dot.tone-danger) .bf-fail-dot,
+.sidebar-rail-face:has(.sidebar-rail-status.tone-danger) .bf-fail-dot {
   display: none;
 }
 

@@ -644,7 +644,7 @@ input.welcome-radio:checked {
   gap: 12px;
   padding: 8px 6px;
   border-radius: var(--radius-md);
-  cursor: pointer;
+  color: inherit; text-decoration: none; cursor: pointer;
 }
 .welcome-project-row:hover {
   background: var(--color-hover);
@@ -687,32 +687,14 @@ input.welcome-radio:checked {
   font-weight: 500;
 }
 @media (max-width: 640px) {
-  .welcome-page {
-    padding-inline: 16px;
-  }
-  .welcome-agent-row {
-    grid-template-columns: 28px minmax(0, 1fr) auto;
-    gap: 6px 12px;
-  }
-  .welcome-agent-status {
-    grid-column: 2 / -1;
-    grid-row: 2;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    justify-self: start;
-  }
-  .welcome-agent-row .welcome-agent-act {
-    grid-column: 3;
-    grid-row: 1;
-  }
-  .welcome-project-row {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-  }
-  .welcome-project-row > .welcome-quiet:last-child {
-    display: none;
-  }
+  .welcome-page { padding-inline: 16px; }
+  .welcome-agent-row { grid-template-columns: 28px minmax(0, 1fr) auto; gap: 6px 12px; }
+  .welcome-agent-status { grid-column: 2 / -1; grid-row: 2; display: flex; flex-wrap: wrap; gap: 6px; justify-self: start; }
+  .welcome-agent-row .welcome-agent-act { grid-column: 3; grid-row: 1; }
+  .welcome-project-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .welcome-project-row > .welcome-quiet:last-child { display: none; }
 }
+@media (max-width: 640px), (pointer: coarse) { .draft-stage .composer-context dd, .draft-stage .composer-context .context-action, .draft-stage .composer-context dd > span { min-height: 44px; height: auto; } }
 
 /* The last step's import progress: a thin bar over a reading/of-total line, as the welcome-history-importing frame draws it. */
 .welcome-import-prog {

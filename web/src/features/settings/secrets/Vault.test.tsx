@@ -83,4 +83,14 @@ describe("Settings › Vault & Redaction (#4638)", () => {
     await user.click(within(await screen.findByRole("dialog", { name: "Delete Stripe Live Key?" })).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(screen.queryByText("STRIPE_SECRET_KEY")).toBeNull());
   });
+
+  it("renders a flat concise empty state without duplicate Vault heading or 0-count filter strip", async () => {
+    const { container } = render(<VaultSection />);
+    expect(await screen.findByText("No saved secrets yet.")).toBeVisible();
+    expect(container.querySelector("h2.vault-title")).toBeNull();
+    expect(container.querySelector(".vault-card")).toBeNull();
+    expect(screen.queryByRole("tablist", { name: "Vault categories" })).toBeNull();
+    expect(screen.queryByRole("searchbox", { name: "Filter vault items" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Add item" })).toHaveLength(1);
+  });
 });
