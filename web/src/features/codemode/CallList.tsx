@@ -27,7 +27,7 @@ const SAY: Partial<Record<CallStatus, string>> = {
 };
 
 const rowClass = (status: CallStatus): string =>
-  status === "done" ? "cm-ok" : status === "running" ? "cm-run" : status === "waiting" ? "cm-wait" : status === "declined" || status === "expired" ? "cm-declined" : status === "refused" || status === "failed" ? "cm-fail" : "cm-skip";
+  status === "done" ? "cm-ok" : status === "running" ? "cm-run" : status === "waiting" ? "cm-wait" : status === "declined" ? "cm-declined" : status === "failed" ? "cm-fail" : "cm-skip";
 
 /** What a finished call came back with, cut to one line; the whole preview lives in the record, not the page. */
 function Said({ call }: { call: CodeCall }) {

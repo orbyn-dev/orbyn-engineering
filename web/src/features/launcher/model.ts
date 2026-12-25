@@ -139,11 +139,6 @@ export function parsePlanUsageText(text: string): PlanUsageView {
   };
 }
 
-/** Formats plan usage for the popover footer (`"<plan> · <pct>% of weekly limit"` or `"Free / local engines"`). */
-export function formatPlanUsage(overview: LimitsOverview | null | undefined): string {
-  return extractPlanUsage(overview).text;
-}
-
 function resolveProjectName(thread: Thread, projectsById: ReadonlyMap<string, Project>): string {
   if (thread.scratch) return "No project";
   return projectsById.get(thread.project_id)?.name ?? "Unknown project";
