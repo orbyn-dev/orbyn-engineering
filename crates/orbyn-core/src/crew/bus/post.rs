@@ -216,9 +216,11 @@ impl Core {
         let object = CrewObject::Message(message.clone()).to_value();
         refuse_secret(&object)?;
         // H1: what reaches a worker holds nothing of any key in the crew. The lead's own stays
-        // with the lead.
+        // with the lead. Read needles before persisting or inserting into `waiting` so a store
+        // error never leaks an entry in `self.crew.bus.waiting`.
+        let needles = self.crew_key_needles(crew)?;
         if message.to.as_str() != "lead" {
-            refuse_leak(&object, &self.crew_key_needles(crew)?)?;
+            refuse_leak(&object, &needles)?;
         }
 
         let log = self.store.crew_messages_in_crew(crew).map_err(internal)?;
@@ -284,7 +286,6 @@ impl Core {
         {
             waiting.insert(message.id.as_str().to_owned());
         }
-        let needles = self.crew_key_needles(crew)?;
         // H4: a lead message to one member restarts the count of every pair that member is in. The
         // ledger records each pair with its count before, so real runs show whether a routine message
         // re-armed a looping pair.

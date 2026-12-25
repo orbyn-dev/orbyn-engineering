@@ -2,7 +2,18 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { startProject, toggleTerminal, type Service } from "./service";
+import { startProject, type Service } from "./service";
+import {
+  createCodexThread,
+  listTerminalBlocks as listBlocks,
+  openTerminalDrawer as openTerminal,
+  oscEndMark as endMark,
+  oscStartMark as startMark,
+  readyTerminalShell as readyShell,
+  runMarkedCommand as runMarked,
+  terminalBlockOutput as blockOutput,
+  type KeptBlock,
+} from "./service/terminal";
 
 /**
  * G17's hidden-value mark on terminal command blocks and composer chips, against a real orbynd
@@ -37,39 +48,11 @@ let service: Service;
 let projectId = "";
 let threadId = "";
 
-/** The one terminal these serial tests share: the thread's own main shell. */
-const TERMINAL = "main";
 /** Built here, not as literals a secret scanner would flag. */
 const SK_KEY = "sk-" + "abcdefghijklmnopqrstuvwxyz0123";
 const AWS_KEY = "AKIA" + "ABCDEFGHIJKLMNOP";
 
-interface KeptBlock {
-  id: string;
-  command: string | null;
-  ended_at: string | null;
-  hidden_count?: number;
-}
-
-const terminalsPath = (threadId: string) => `/api/threads/${encodeURIComponent(threadId)}/terminals`;
-
-const listBlocks = (service: Service, threadId: string) =>
-  service.api<{ blocks: KeptBlock[] }>("GET", `${terminalsPath(threadId)}/${TERMINAL}/blocks`);
-
-const blockOutput = (service: Service, threadId: string, blockId: string) =>
-  service.api<{ text: string }>(
-    "GET",
-    `${terminalsPath(threadId)}/${TERMINAL}/blocks/${encodeURIComponent(blockId)}/output`,
-  ).then((read) => read.text);
-
-const sendThread = (title: string) =>
-  service.api<{ id: string }>("POST", "/api/threads", {
-    project_id: projectId,
-    engine: "codex",
-    title,
-    model: null,
-    worktree: null,
-    skill_profile: null,
-  });
+const sendThread = (title: string) => createCodexThread(service, projectId, title);
 
 test.beforeAll(async () => {
   ({ service, projectId } = await startProject({ crewPreview: true }));
@@ -79,61 +62,12 @@ test.afterAll(async () => {
 });
 test.beforeEach(({ page }) => page.setViewportSize({ width: 1400, height: 900 }));
 
-/** Opens the thread's terminal drawer and waits for its shell's own input. */
-async function openTerminal(page: Page) {
-  await toggleTerminal(page);
-  await expect(page.locator(".terminal-drawer-body .xterm-helper-textarea").first()).toBeVisible();
-}
-
-/** Types until the shell answers, since a shell still starting can lose what is typed. */
-async function readyShell(page: Page) {
-  const input = page.locator(".terminal-drawer-body .xterm-helper-textarea").first();
-  const line = page.locator(".terminal-drawer-body .xterm-rows > div").filter({ hasText: /^G17_SHELL_READY\s*$/ }).first();
-  await expect(async () => {
-    await input.focus();
-    await page.keyboard.type("echo G17_SHELL_READY\n");
-    await expect(line).toBeVisible({ timeout: 4000 });
-  }).toPass({ timeout: 25_000 });
-}
-
 const WINDOWS = process.platform === "win32";
-
-const startMark = (command: string) => WINDOWS
-  ? `$e=[char]27; $b=[char]7; [Console]::Write("$e]633;E;${command}$b$e]133;C$b")`
-  : `printf '\\033]633;E;${command}\\a\\033]133;C\\a'`;
-
-const endMark = (code: number) => WINDOWS
-  ? `[Console]::Write("$e]133;D;${code}$b")`
-  : `printf '\\033]133;D;${code}\\a'`;
 
 /** Blocks the shell until the test writes `gate` or removes `dir`, so a running block stops cleanly. */
 const waitForGate = (gate: string, dir: string) => WINDOWS
   ? `while ((Test-Path '${dir}') -and -not (Test-Path '${gate}')) { Start-Sleep -Milliseconds 200 }`
   : `while [ ! -e '${gate}' ] && [ -d '${dir}' ]; do sleep 0.2; done`;
-
-/**
- * The one line an integrated shell prints around a command: OSC 633 `E` names the command,
- * OSC 133 `C` starts its output, and OSC 133 `D;<code>` ends it. On Windows both shells write
- * ESC and BEL as `[char]27` and `[char]7`; a POSIX shell keeps the printf form.
- */
-function markedLine(command: string, output: string, code: number): string {
-  if (process.platform === "win32") {
-    return `$e=[char]27; $b=[char]7; [Console]::Write("$e]633;E;${command}$b$e]133;C$b"); Write-Output "${output}"; [Console]::Write("$e]133;D;${code}$b")\n`;
-  }
-  return `printf '\\033]633;E;${command}\\a\\033]133;C\\a'; echo ${output}; printf '\\033]133;D;${code}\\a'\n`;
-}
-
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** Prints the marks a shell integration would, once the shell is known to be reading. */
-async function runMarked(page: Page, command: string, output: string, code: number) {
-  await readyShell(page);
-  const input = page.locator(".terminal-drawer-body .xterm-helper-textarea").first();
-  const line = page.locator(".terminal-drawer-body .xterm-rows > div").filter({ hasText: new RegExp(`^${escaped(output.split(" ")[0] ?? output)}`) }).first();
-  await input.focus();
-  await page.keyboard.type(markedLine(command, output, code));
-  await expect(line).toBeVisible({ timeout: 10_000 });
-}
 
 /** The finished block and its kept text, polled through both of the service's own reads. */
 async function finishedBlock(command: string): Promise<{ block: KeptBlock; text: string }> {

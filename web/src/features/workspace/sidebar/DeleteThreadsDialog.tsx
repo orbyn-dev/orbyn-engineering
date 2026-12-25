@@ -19,7 +19,7 @@ export function DeleteThreadsDialog({ threads, onClose }: { threads: Thread[]; o
     : "Their messages and checkpoints are deleted. Worktree changes stay.";
   return (
     <ConfirmDialog
-      title={threads.length === 1 ? `Delete “${threads[0]?.title ?? "thread"}”?` : `Delete ${threads.length} threads?`}
+      title={threads.length === 1 ? `Delete “${threads[0]?.title ?? "chat"}”?` : `Delete ${threads.length} chats?`}
       confirmLabel="Delete"
       tone="danger"
       onClose={onClose}

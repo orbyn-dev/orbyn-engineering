@@ -10,6 +10,7 @@ import { useWorkspace } from "../../product/state/workspace";
 import { codeRun } from "../../../mock/codemode";
 import { installMockFetch } from "../../test-support";
 import { ApprovalCard } from "../thread/prompts/ApprovalCard";
+import { makeCodeApproval } from "./tests/test-support";
 import { resetCodeRuns } from "./useCodeRun";
 import type { CodeRunRecord } from "./types";
 
@@ -29,19 +30,9 @@ const record = (): CodeRunRecord => codeRun({
   pending: [{ tool: "orbyn_thread_send", call: 5 }],
 });
 
-const base: Approval = {
-  id: "a5",
-  thread_id: "t",
-  run_id: "r",
-  kind: "tool",
-  summary: "Use orbyn_thread_send",
+const base = makeCodeApproval({
   detail: { tool: "orbyn_thread_send", thread_id: "t_52", prompt: "Re-run the failing test and report back." },
-  state: "pending",
-  decided_by: null,
-  decided_at: null,
-  via: null,
-  created_at: "2026-11-21T10:00:42.000Z",
-};
+});
 const withVia = (extra: Partial<Approval> = {}, call = 5): Approval => ({ ...base, ...extra, via: { code_run: "run_7c41e2", call, script_sha256: "3f9a1c0000000000000000000000000000000000000000000000000000000e07" } } as Approval);
 
 let mock: MockApi;

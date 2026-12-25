@@ -41,7 +41,7 @@ mod routing;
 mod scope_hints;
 mod selection_wiring;
 mod session_view;
-mod support;
+pub(in crate::crew) mod support;
 mod update_compaction_handoff;
 mod worker;
 

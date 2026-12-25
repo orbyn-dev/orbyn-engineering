@@ -11,15 +11,8 @@ export interface BotToolCallItem {
   running?: boolean;
 }
 
-/**
- * Structural alias of `DelegatedBotSummary` including the live delegation bridge fields
- * (`worker_thread_id`, `worktree`, `owned_paths`, `context_percent`,
- * `active_tool_calls`, `last_error`, `last_summary`).
- */
-export type DelegatedBotSummaryExt = DelegatedBotSummary;
-
 export interface BotSessionPanelProps {
-  bot: DelegatedBotSummaryExt;
+  bot: DelegatedBotSummary;
   threadId?: string;
   projectId: string;
   worktree?: string | null;

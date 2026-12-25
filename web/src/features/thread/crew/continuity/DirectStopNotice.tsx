@@ -1,9 +1,8 @@
 import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import type { CrewStopCode } from "../../../../generated/CrewStopCode";
-import { formatCount, shortClock } from "../session/sessionFormat";
-import { G4_STOP_COPY, STOP_RELOAD_CAVEAT, STOP_RELOAD_LIVE_CAVEAT, policyView, stopLabelOf } from "../../../crew";
-import { useLiveHumanStop } from "./liveStop";
-import type { WorkerRunRead } from "./RunStateCard";
+import { shortClock } from "../session/sessionFormat";
+import { G4_STOP_COPY, STOP_RELOAD_CAVEAT, STOP_RELOAD_LIVE_CAVEAT, policyView, stopLabelOf, useLiveHumanStop } from "../../../crew";
+import { formatContextPercent, formatWorkerTokens, type WorkerRunRead } from "./RunStateCard";
 
 /** Pass 642 `crew-direct-stopped`: live human-stop label + reload caveat, policy/readings, no auto replacement. */
 export function DirectStopNotice({
@@ -46,14 +45,8 @@ export function DirectStopNotice({
   const stopBody = humanCopy
     ? G4_STOP_COPY
     : `The run ended with ${label.label}; recorded changes, checks and receipts are kept.`;
-  const pct = worker?.context_percent ?? contextPercent ?? null;
-  const context = typeof pct === "number" && Number.isFinite(pct) ? `${Math.min(100, Math.max(0, Math.round(pct)))}%` : "Unknown";
-  const rawTokens = worker?.cumulative_tokens ?? null;
-  let tokens = "Unknown";
-  if (rawTokens !== null) {
-    const value = typeof rawTokens === "bigint" ? Number(rawTokens) : rawTokens;
-    if (Number.isFinite(value) && value >= 0) tokens = `${formatCount(value)} tokens`;
-  }
+  const context = formatContextPercent(worker?.context_percent ?? contextPercent);
+  const tokens = formatWorkerTokens(worker?.cumulative_tokens);
   const lastActivity = shortClock(worker?.last_activity_at) ?? "Unknown";
   const policyLine = pv.known
     ? pv.effective === "continuous"

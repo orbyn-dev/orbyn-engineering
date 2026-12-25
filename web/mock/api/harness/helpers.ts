@@ -134,18 +134,6 @@ export function resolveEndpointUrls(
   };
 }
 
-export function normalizeRoute(protocol: ProviderProtocol, urlMode: EndpointUrlMode, endpointUrl: string): string {
-  return resolveEndpointUrls(protocol, urlMode, endpointUrl).normalizedRoute;
-}
-
-export function modelsProbeUrlFor(
-  protocol: ProviderProtocol,
-  urlMode: EndpointUrlMode,
-  endpointUrl: string,
-): string | null {
-  return resolveEndpointUrls(protocol, urlMode, endpointUrl).modelsProbeUrl;
-}
-
 export function discoverPresetModels(endpointUrl: string, protocol: ProviderProtocol, authMode: AuthMode): string[] {
   const lower = endpointUrl.toLowerCase();
   if (lower.includes("anthropic.com")) {

@@ -1,5 +1,6 @@
-//! Live Talker tool catalog, Chief of Staff async delegation (`delegate_task`, `task_status`,
-//! `stop_task`), and strictly opt-in Computer Use tool gating (`computer_act`, `computer_draw`).
+//! Live Talker tool catalog, Chief of Staff async delegation (`delegate_task`, `steer_task`,
+//! `task_status`, `stop_task`), and strictly opt-in Computer Use tool gating (`computer_act`,
+//! `computer_draw`).
 
 use std::sync::Arc;
 
@@ -13,15 +14,14 @@ use orbyn_voice::live::{
     LiveTurnDetectionMode as VoiceLiveTurnDetectionMode,
     LiveTurnEagerness as VoiceLiveTurnEagerness,
 };
-use orbyn_voice::{FinalTranscript, VoiceEngineKind as PipelineEngineKind};
 use serde_json::{Map, Value, json};
 
 use crate::app::Core;
 use crate::tools::mcp::computer::computer_tool_specs;
-use crate::util::new_id;
 
 use super::catalog::{normalize_language_to_locale, resolve_provider_voice};
 use super::live_computer::{execute_computer_act, execute_computer_draw};
+use super::turn_arbitration::{execute_delegate_task, execute_steer_task};
 use super::types::LiveTalkerStartRequest;
 
 /// Canonical MCP Computer Use action tools whose parameters are unified into Voice `computer_act`.
@@ -75,9 +75,9 @@ fn computer_act_parameters_from_mcp(mcp_specs: &[Value]) -> Value {
 
 /// Builds the Talker tool catalog.
 ///
-/// Core delegation tools (`delegate_task`, `task_status`, `stop_task`) are always registered.
-/// Computer Use tools (`computer_act`, `computer_draw`) are ONLY included when Computer Use
-/// is also enabled, preserving strict Voice ↔ Computer Use decoupling.
+/// Core delegation tools (`delegate_task`, `steer_task`, `task_status`, `stop_task`) are always
+/// registered. Computer Use tools (`computer_act`, `computer_draw`) are ONLY included when
+/// Computer Use is also enabled, preserving strict Voice ↔ Computer Use decoupling.
 pub fn build_talker_tools(computer_use_enabled: bool) -> Vec<LiveToolSpec> {
     let mut tools = vec![
         LiveToolSpec {
@@ -88,6 +88,20 @@ pub fn build_talker_tools(computer_use_enabled: bool) -> Vec<LiveToolSpec> {
                 "type": "object",
                 "properties": {
                     "prompt": { "type": "string", "description": "Task or instruction for Chief of Staff." },
+                    "thread_id": { "type": "string", "description": "Optional target conversation thread id." }
+                },
+                "required": ["prompt"]
+            }),
+            non_blocking: true,
+        },
+        LiveToolSpec {
+            name: "steer_task".to_owned(),
+            description: "Send a follow-up instruction to the active Chief of Staff turn, queueing it cleanly if mid-turn steering is unavailable."
+                .to_owned(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "prompt": { "type": "string", "description": "Follow-up or course correction for Chief of Staff." },
                     "thread_id": { "type": "string", "description": "Optional target conversation thread id." }
                 },
                 "required": ["prompt"]
@@ -216,41 +230,8 @@ pub(super) async fn execute_talker_tool(
     };
 
     match name {
-        "delegate_task" => {
-            let prompt = arguments
-                .get("prompt")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or_default();
-            if prompt.is_empty() {
-                return json!({ "ok": false, "error": "delegate_task requires a non-empty prompt." });
-            }
-            let Some(thread_id) = target_thread else {
-                return json!({ "ok": false, "error": "No target thread_id is active for delegation." });
-            };
-            let transcript = FinalTranscript {
-                session_id: format!("live-{}", new_id()),
-                text: prompt.to_owned(),
-                duration_ms: 0,
-                engine: PipelineEngineKind::OsNative,
-                locale: "en-US".to_owned(),
-            };
-            match core
-                .route_voice_transcript(thread_id, &transcript, None)
-                .await
-            {
-                Ok(Some(run)) => json!({
-                    "ok": true,
-                    "admitted": true,
-                    "thread_id": run.thread_id,
-                    "run_id": run.id,
-                    "state": run.state,
-                    "spoken_summary": "Started working on that in the background.",
-                }),
-                Ok(None) => json!({ "ok": false, "error": "Transcript was empty after routing." }),
-                Err(err) => json!({ "ok": false, "error": err.to_string() }),
-            }
-        }
+        "delegate_task" => execute_delegate_task(core, target_thread, arguments).await,
+        "steer_task" => execute_steer_task(core, target_thread, arguments),
         "task_status" => build_task_status_json(core, target_thread),
         "stop_task" => {
             let Some(thread_id) = target_thread else {
@@ -516,11 +497,13 @@ mod tests {
                 .non_blocking
         };
         assert!(is_non_blocking(&off_tools, "delegate_task"));
+        assert!(is_non_blocking(&off_tools, "steer_task"));
         assert!(!is_non_blocking(&off_tools, "task_status"));
         assert!(!is_non_blocking(&off_tools, "stop_task"));
 
         let on_tools = build_talker_tools(true);
         assert!(is_non_blocking(&on_tools, "delegate_task"));
+        assert!(is_non_blocking(&on_tools, "steer_task"));
         assert!(!is_non_blocking(&on_tools, "task_status"));
         assert!(!is_non_blocking(&on_tools, "stop_task"));
         assert!(is_non_blocking(&on_tools, "computer_act"));

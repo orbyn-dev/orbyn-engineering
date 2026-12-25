@@ -1,21 +1,21 @@
-import { execFileSync } from "node:child_process";
-import {
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import type { AutopilotReviewQueue } from "../../src/generated/AutopilotReviewQueue";
-import type { CrewDashboard } from "../../src/generated/CrewDashboard";
 import type { FlowRunPage } from "../../src/generated/FlowRunPage";
 import type { NeedsYouList } from "../../src/generated/NeedsYouList";
 import type { QuestionRequest } from "../../src/generated/QuestionRequest";
+import {
+  bootCrewWorkerProject,
+  crewCount,
+  crewDashboard,
+  crewNeedsYou,
+  crewReviewQueue,
+  crewTaskRun,
+  git,
+  startCrewWorkerTask,
+  type CrewWorkerHarness,
+} from "./crew/needsYouHarness";
 import { expectNoRawId, expectTitled } from "./needs-you-title";
-import { libraryReady, startService, type Service } from "./service";
+import type { Service } from "./service";
 
 /**
  * M23, a crew WORKER's own question, against the real service and a real browser. The worker is the fake Claude, which asks the
@@ -44,142 +44,36 @@ const HOSTILE = "<img src=x onerror=alert(1)> and **bold** text";
 // The service sends the text with its opening angle bracket escaped; a window draws exactly what it sends, as plain text.
 const HOSTILE_SENT = "&lt;img src=x onerror=alert(1)> and **bold** text";
 
-let root: string;
+let harness: CrewWorkerHarness | undefined;
 let project: string;
 let service: Service;
 let projectId: string;
-const originalTmpdir = process.env.TMPDIR;
 
 test.describe.configure({ mode: "serial" });
 test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-
 test.beforeAll(async () => {
-  process.env.TMPDIR = realpathSync(tmpdir());
-  root = mkdtempSync(join(tmpdir(), "orbyn-m23-ask-"));
-  project = join(root, "project");
-  mkdirSync(project);
-  git(project, "init", "-q", "-b", "main");
-  git(project, "config", "user.email", "test@example.com");
-  git(project, "config", "user.name", "Test");
-  git(project, "config", "commit.gpgsign", "false");
-  writeFileSync(join(project, "base.txt"), "base\n");
-  git(project, "add", ".");
-  git(project, "commit", "-q", "-m", "base");
-
-  service = await startService({
-    crewPreview: true,
-    fakeEngines: true,
-    env: { ORBYN_FAKE_CHECKOUT: project },
-  });
-  for (const name of ["claude", "codex"])
-    mkdirSync(join(service.dataDir, "..", name), { recursive: true });
-  await libraryReady(service);
-  const added = await service.api<{ id: string }>("POST", "/api/projects/add", {
-    path: project,
-  });
-  projectId = added.id;
-  await service.api("POST", `/api/projects/${projectId}/trust`);
-  await service.api("PUT", "/api/crew/autopilot/mode", {
-    scope: "default",
-    mode: "off",
-  });
+  harness = await bootCrewWorkerProject({ prefix: "orbyn-m23-ask-", autopilotMode: "off" });
+  ({ project, service, projectId } = harness);
 });
 
 test.afterAll(async () => {
-  await service?.stop();
-  if (root) rmSync(root, { recursive: true, force: true });
-  if (originalTmpdir === undefined) delete process.env.TMPDIR;
-  else process.env.TMPDIR = originalTmpdir;
+  await harness?.stop();
+  harness = undefined;
 });
 
-interface Started {
-  task: string;
-  crew: string;
-}
-
-/** A lead thread that calls `crew_start` with a worker brief whose check passes, and the task it started. */
-async function startWorker(
-  outcome: string,
-  file: string,
-  /** False when the brief's marker is not the task's name (the one card of a new crew is the task). */
-  titled = true,
-): Promise<Started> {
-  const thread = await service.api<{ id: string }>("POST", "/api/threads", {
-    project_id: projectId,
-    engine: "codex",
-    title: "Crew lead",
+const startWorker = (outcome: string, file: string, titled = true) =>
+  startCrewWorkerTask(service, projectId, {
+    outcome,
+    file,
+    titled,
+    checks: [{ id: "chk-ok", kind: "command", params: { run: "exit 0" }, proves: "The command exits 0." }],
   });
-  const call = {
-    brief: {
-      kind: "implement",
-      outcome,
-      inputs: [],
-      files: [{ path: file, mode: "write" }],
-      allowed_effects: ["read_repo", "write_leased"],
-      stop_when: ["The note is committed."],
-      budget: { turns: 10, minutes: 10 },
-      engine: { id: "claude", model: "default", assigned_by: "lead" },
-    },
-    answer_key: {
-      checks: [
-        {
-          id: "chk-ok",
-          kind: "command",
-          params: { run: "exit 0" },
-          proves: "The command exits 0.",
-        },
-      ],
-      protected_paths: [],
-    },
-  };
-  await service.api("POST", `/api/threads/${thread.id}/runs`, {
-    prompt: `[mcp-call:crew_start]${JSON.stringify(call)}[/mcp-call]`,
-  });
-  await expect
-    .poll(
-      async () =>
-        (
-          await service.api<{ last_run_state: string | null }>(
-            "GET",
-            `/api/threads/${thread.id}`,
-          )
-        ).last_run_state,
-      { timeout: 30_000 },
-    )
-    .toBe("completed");
-  const board = await service.api<{
-    columns: { cards: { id: string; name: string }[] }[];
-  }>("GET", `/api/crew/flow/board?crew=${encodeURIComponent(thread.id)}`);
-  const cards = board.columns.flatMap((column) => column.cards);
-  const card = titled
-    ? cards.find((one) => one.name === outcome)
-    : cards.length === 1
-      ? cards[0]
-      : undefined;
-  expect(card, "the task this lead started is on its board").toBeTruthy();
-  return { task: card!.id, crew: thread.id };
-}
 
-const run = (task: string) =>
-  service.api<FlowRunPage>("GET", `/api/crew/flow/tasks/${task}/run`);
-const needsYou = () => service.api<NeedsYouList>("GET", "/api/crew/needs-you");
-const review = () =>
-  service.api<AutopilotReviewQueue>(
-    "GET",
-    "/api/crew/autopilot/review?limit=50&offset=0",
-  );
-const dashboard = (page: Page) =>
-  page
-    .evaluate(() => -new Date().getTimezoneOffset())
-    .then((offset) =>
-      service.api<CrewDashboard>(
-        "GET",
-        `/api/crew/dashboard?project=${encodeURIComponent(projectId)}&days=60&utc_offset_minutes=${offset}`,
-      ),
-    );
+const run = (task: string) => crewTaskRun<FlowRunPage>(service, task);
+const needsYou = () => crewNeedsYou(service);
+const review = () => crewReviewQueue(service);
+const dashboard = (page: Page) => crewDashboard(service, projectId, page);
 /** Saves the page as a PNG in the folder `ORBYN_E2E_SHOTS` names, when it is set. */
 async function shot(page: Page, name: string) {
   const dir = process.env.ORBYN_E2E_SHOTS;
@@ -189,7 +83,6 @@ const askCard = (page: Page) =>
   page.getByRole("region", { name: "Question from the agent" });
 const bar = (page: Page) =>
   page.getByRole("status").filter({ hasText: "Runs on its own" });
-const crewCount = (page: Page) => page.locator(".fv-nav-count");
 const pending = (thread: string) =>
   service.api<QuestionRequest[]>(
     "GET",

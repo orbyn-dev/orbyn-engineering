@@ -1,7 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
-import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
 import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
 import { ChatSection } from "./ChatSection";
@@ -11,16 +10,6 @@ import { sentEdits, preferenceWrites } from "../rows/preferenceWrites.test-suppo
 beforeEach(() => {
   installMockFetch();
   window.location.hash = "";
-});
-
-it("sets what Enter does while a turn runs from a select", async () => {
-  const user = userEvent.setup();
-  render(<ChatSection />);
-  const select = await screen.findByRole("button", { name: "Enter while running" });
-  expect(screen.getByText("Steer sends it into the turn that is running.")).toBeVisible();
-  await user.click(select);
-  await user.click(screen.getByRole("option", { name: "Steers the running turn" }));
-  expect(useUi.getState().followUpBehavior).toBe("steer");
 });
 
 it("reads and writes New threads start in at the device scope and marks device-only rows in project-scoped Chat & Threads", async () => {

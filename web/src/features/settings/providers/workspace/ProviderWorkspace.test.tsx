@@ -11,9 +11,9 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { wire, wireWrites } from "../../../../wire.test-support";
 import { ProvidersSection } from "../Providers";
+import { makeEngine } from "./tests/test-support";
 import { RuntimeArea } from "./providerRuntimeArea";
-import type { ReadinessRecord } from "./providerWorkspaceData";
-import type { EngineStatus } from "../../../../api/types";
+import type { ProviderReadiness } from "../../../../generated/ProviderReadiness";
 
 /** Settings → Providers against the Phase 3A single-column master list + 3-tab detail design. */
 let mock: MockApi;
@@ -72,8 +72,8 @@ describe("providers index", () => {
     expect(within(row("DeepSeek Harness")).getByText("Connected")).toBeVisible();
     expect(within(row("DeepSeek Harness")).getByText("deepseek-chat")).toBeVisible();
 
-    // Antigravity is installed but signed out: readiness, account and default model stay plain without raw step prefixes.
-    await waitFor(() => expect(within(row("Antigravity")).getAllByText("Sign in required").length).toBeGreaterThan(0));
+    // Antigravity is installed but signed out: readiness shows Sign in required once, while Account and Default model stay quiet.
+    await waitFor(() => expect(within(row("Antigravity")).getAllByText("Sign in required")).toHaveLength(1));
     expect(within(row("Antigravity")).queryByText(/First failing step/)).toBeNull();
 
     // OpenCode lists its accounts and is keyed by account: Work endpoint, Personal native login.
@@ -499,12 +499,19 @@ describe("models, behavior and connections", () => {
 
   it("ready runtime with unknown session_startable hides probe wall in diagnostics, omits failing-step flags and hides sign-in command when signed in", async () => {
     const user = userEvent.setup();
-    const baseEngine = {
-      id: "claude", name: "Claude Code", tier: "native", support: "supported", installed: true,
-      auth: "logged_in", account: "sam@example.com", sign_in_command: "claude auth login",
-      version: "2.1.0", path: "/usr/local/bin/claude",
-    } as unknown as EngineStatus;
-    const record: ReadinessRecord = {
+    const baseEngine = makeEngine({
+      id: "claude",
+      name: "Claude Code",
+      tier: "native",
+      support: "tested",
+      installed: true,
+      auth: "logged_in",
+      account: "sam@example.com",
+      sign_in_command: "claude auth login",
+      version: "2.1.0",
+      path: "/usr/local/bin/claude",
+    });
+    const record: ProviderReadiness = {
       key: "claude:local", engine: "claude", host: "local", account: "sam@example.com",
       evidence: "live", probed_at: "2026-04-01T12:00:00Z", last_good_at: "2026-04-01T12:00:00Z", generation: 1n,
       runtime: { source: "external", version: "2.1.0", path: "/usr/local/bin/claude" },
@@ -522,7 +529,6 @@ describe("models, behavior and connections", () => {
     const noop = () => {};
     const callbacks = {
       onRecheck: noop, onRefreshModels: noop, onSignIn: noop, onLocate: noop,
-      onAddProvider: noop,
     };
 
     const { rerender } = render(

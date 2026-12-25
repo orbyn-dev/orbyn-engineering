@@ -92,7 +92,7 @@ pub(crate) struct RoutedTransport {
 }
 
 impl RoutedTransport {
-    pub(super) fn from_plan(
+    pub(crate) fn from_plan(
         plan: &AdmittedProviderPlan,
         credentials: Arc<dyn HarnessCredentialResolver>,
         tools: Vec<ToolDefinition>,

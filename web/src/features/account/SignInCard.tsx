@@ -5,7 +5,8 @@ import { accountApi } from "./api";
 import { Card, Failure, TextLink } from "./Card";
 import { NETWORK_TEXT, problemOf, type Problem } from "./problem";
 import { retryText } from "./codes";
-import { useAfter, useCountdown, type Wait } from "./useCountdown";
+import { useWaited } from "../../lib/motion";
+import { useCountdown, type Wait } from "./useCountdown";
 
 /** Sign in with an email and password. One message covers a wrong password and an unknown email, on purpose. */
 export function SignInCard({
@@ -25,7 +26,7 @@ export function SignInCard({
   const [wait, setWait] = useState<Wait | null>(null);
   const passwordField = useRef<HTMLInputElement>(null);
   const focusRaf = useRef<number | null>(null);
-  const spinning = useAfter(busy);
+  const spinning = useWaited(busy);
   const left = useCountdown(wait);
   const throttled = left !== null && left > 0;
 

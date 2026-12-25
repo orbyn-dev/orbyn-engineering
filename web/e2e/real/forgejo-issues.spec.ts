@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 import { startProject, type Service } from "./service";
+import { apiFailureMessage } from "./service/trackers";
 import {
   DEFAULT_FORGEJO_ISSUES,
   startForgejoStandIn,
@@ -60,14 +61,7 @@ test.afterAll(async () => {
 /** What the stand-in was asked after `from`, oldest first, as `METHOD path` plus its query and body. */
 const since = (from: number): RecordedForgejoRequest[] => forgejo.requests.slice(from);
 const line = (request: RecordedForgejoRequest) => `${request.method} ${request.path.replace(`/api/v1/repos/${SCOPE}`, "")}`;
-const failure = async (method: string, path: string, body?: unknown) => {
-  try {
-    await service.api(method, path, body);
-    return "";
-  } catch (error) {
-    return (error as Error).message;
-  }
-};
+const failure = (method: string, path: string, body?: unknown) => apiFailureMessage(service, method, path, body);
 
 interface Detail {
   tracker: string;

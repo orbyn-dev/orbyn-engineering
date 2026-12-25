@@ -2,8 +2,9 @@
 // its record, why it moved, the way back, and a person's override. Every figure comes from the areas and thresholds reads.
 import { Info, Folder } from "lucide-react";
 import { useEffect, useState } from "react";
+import { plural } from "../../../../lib/format";
 import { useAsync } from "../../../../lib/useAsync";
-import { navigate, useRoute } from "../../../../product/state/route";
+import { navigate, routeHref, useRoute } from "../../../../product/state/route";
 import { useUi } from "../../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
@@ -13,7 +14,7 @@ import type { AutopilotAreas } from "../../../../generated/AutopilotAreas";
 import type { AutopilotThresholds } from "../../../../generated/AutopilotThresholds";
 import { Button } from "../../../../ui/controls";
 import { crewApi } from "./api";
-import { asOf, clock, frameOf, isLowered, modeName, plural, quiet, recentPromotion, recentRestore, rowView, type RowView } from "./areas";
+import { asOf, clock, frameOf, isLowered, modeName, quiet, recentPromotion, recentRestore, rowView, type RowView } from "./areas";
 import { useAreaOverride } from "./areaOverride";
 import { GUARD_WORKERS } from "./copy";
 import { Chip, Facts } from "./parts";
@@ -192,14 +193,28 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
   return (
     <section className="ap-set ar" aria-labelledby="ar-title" data-frame={override.frame ?? frameOf(rows, hasRestored, hasPromoted)}>
       <header className="ap-set-head">
-        <h2 id="ar-title">Crew › Autopilot by area</h2>
+        <h2 id="ar-title">Autopilot by area</h2>
       </header>
       <p className="ap-lead">
         Autopilot mode is the ceiling for each area (e.g. web/app). Under Full, areas start on On and earn Full after {t.promote_merges || 10} clean merges in {t.promote_window_days || 30} days. Reverts, escapes, or requested changes drop it to On.
       </p>
       <div className="ar-chips">
         <span className="ar-mk"><Folder size={12} aria-hidden />Repo: {project.name}</span>
-        <span className="ar-mk">Repo ceiling: {modeName(areas.ceiling)} · change it in Settings › Crew</span>
+        <span className="ar-mk">
+          Repo ceiling: {modeName(areas.ceiling)} ·{" "}
+          <a
+            className="ar-link"
+            href={routeHref({ name: "settings", section: "crew", repo: project.id })}
+            onClick={(event) => {
+              if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                event.preventDefault();
+                navigate({ name: "settings", section: "crew", repo: project.id });
+              }
+            }}
+          >
+            Crew &amp; Bots
+          </a>
+        </span>
         <span className="ar-mk">Window: {plural(t.window_days, "day")}</span>
       </div>
       <small className="ar-sub">As of {asOf(areas.as_of)}</small>

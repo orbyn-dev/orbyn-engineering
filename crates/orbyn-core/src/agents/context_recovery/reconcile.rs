@@ -450,7 +450,7 @@ pub fn generation_owner(store: &Store, thread_id: &str, generation: &str) -> Opt
         .map(|record| record.owner)
 }
 
-/// Helper for tests and callers that already hold the latest record.
+/// Returns the latest recovery summary recorded for `thread_id`, if any.
 pub fn latest_recovery(store: &Store, thread_id: &str) -> Option<RecoverySummary> {
     latest_record(store, thread_id).map(RecoverySummary::from)
 }

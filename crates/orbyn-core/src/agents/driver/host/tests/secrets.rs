@@ -12,7 +12,7 @@ use crate::credentials::{Credentials, DEV_SERVICE, Failure, SecretBackend};
 pub(super) const KEY: &str = "sk-live-0123456789abcdef";
 
 #[derive(Default)]
-struct Memory(Mutex<HashMap<(String, String), Vec<u8>>>);
+pub(super) struct Memory(Mutex<HashMap<(String, String), Vec<u8>>>);
 
 impl SecretBackend for Memory {
     fn get(&self, service: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Failure> {

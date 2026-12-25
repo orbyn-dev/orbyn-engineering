@@ -18,7 +18,6 @@ export {
   COMPUTER_CONTROL_EVENTS,
   COMPUTER_INTERRUPTED_EVENT,
   COMPUTER_PAUSED_EVENT,
-  resetComputerControlStore,
   useComputerControl,
   useComputerControlStore,
 } from "./useComputerControl";

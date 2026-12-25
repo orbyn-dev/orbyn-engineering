@@ -1,13 +1,10 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { historyOf, maskSecrets, recordCommand, recordExitCode, searchHistory, suggestion, type HistoryEntry } from "./history";
 
 const at = (command: string, n = 0): HistoryEntry => ({ command, ok: true, at: n });
 
 describe("history", () => {
-  beforeEach(() => {
-    for (let i = 0; i < 1; i += 1) recordCommand("reset", "x");
-  });
   it("searches newest first, once per command, case-insensitively", () => {
     const list = [at("git status"), at("npm test"), at("git status"), at("git log")];
     const found = searchHistory(list, "GIT");

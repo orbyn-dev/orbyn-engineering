@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toFailure } from "../../lib/useAsync";
 import { Button } from "../../ui/controls";
 import { rawUrl, type MediaKind } from "../media/media";
@@ -115,8 +115,9 @@ export function FileBytes({ threadId, path, size, as, repoId }: { threadId: stri
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const loaded = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const abortRef = useRef<AbortController | null>(null);
 
-  const loadFrom = async (from: number, signal?: AbortSignal) => {
+  const loadFrom = useCallback(async (from: number, signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
     try {
@@ -134,15 +135,18 @@ export function FileBytes({ threadId, path, size, as, repoId }: { threadId: stri
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  };
+  }, [threadId, path, repoId]);
 
   useEffect(() => {
     const abort = new AbortController();
+    abortRef.current = abort;
     setChunks([]);
     void loadFrom(0, abort.signal);
-    return () => abort.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threadId, path, repoId]);
+    return () => {
+      abort.abort();
+      if (abortRef.current === abort) abortRef.current = null;
+    };
+  }, [loadFrom]);
 
   // A large file is called text without being read, so its first bytes settle it.
   const hex = as === "hex" || chunks[0]?.includes(0) === true;
@@ -173,7 +177,7 @@ export function FileBytes({ threadId, path, size, as, repoId }: { threadId: stri
         </p>
       ) : null}
       {loaded < size ? (
-        <Button small tone="quiet" disabled={loading} onClick={() => void loadFrom(loaded)}>
+        <Button small tone="quiet" disabled={loading} onClick={() => void loadFrom(loaded, abortRef.current?.signal)}>
           Load more
         </Button>
       ) : null}

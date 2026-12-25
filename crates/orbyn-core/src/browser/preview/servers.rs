@@ -91,21 +91,35 @@ pub(super) fn parse_windows_listeners(text: &str) -> Vec<(u32, String, u16)> {
     found
 }
 
-/// `netstat -ano` lines for loopback or wildcard listeners.
+/// `netstat -ano` lines for loopback or wildcard listeners, each port once.
 pub(super) fn parse_netstat(text: &str) -> Vec<(u32, String, u16)> {
-    text.lines()
-        .filter_map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            let [protocol, local, _, state, pid] = fields[..] else {
-                return None;
-            };
-            if protocol != "TCP" || state != "LISTENING" {
-                return None;
-            }
-            let port = local.rsplit(':').next()?.parse().ok()?;
-            Some((pid.parse().ok()?, String::new(), port))
-        })
-        .collect()
+    let mut found: Vec<(u32, String, u16)> = Vec::new();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let [protocol, local, _, state, pid] = fields[..] else {
+            continue;
+        };
+        if protocol != "TCP" || state != "LISTENING" {
+            continue;
+        }
+        let Some((raw_address, port_str)) = local.rsplit_once(':') else {
+            continue;
+        };
+        let address = raw_address
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .unwrap_or(raw_address);
+        if !["127.0.0.1", "::1", "0.0.0.0", "::"].contains(&address) {
+            continue;
+        }
+        let (Ok(port), Ok(pid)) = (port_str.parse::<u16>(), pid.parse::<u32>()) else {
+            continue;
+        };
+        if !found.iter().any(|(_, _, seen)| *seen == port) {
+            found.push((pid, String::new(), port));
+        }
+    }
+    found
 }
 
 /// The folder a process runs in, or `None` where the OS won't say, as for another

@@ -492,10 +492,7 @@ test("respond to a request id the host never asked is ignored", async () => {
 test("a missing pi binary is PiNotFound", async () => {
   const pi = scriptedPi(() => {});
   const h = boot({
-    spawn: () => {
-      queueMicrotask(() => pi.pending && 0);
-      return Object.assign(pi, { exited: Promise.resolve({ code: null, signal: null, error: Object.assign(new Error("spawn pi ENOENT"), { code: "ENOENT" }) }) });
-    },
+    spawn: () => Object.assign(pi, { exited: Promise.resolve({ code: null, signal: null, error: Object.assign(new Error("spawn pi ENOENT"), { code: "ENOENT" }) }) }),
   });
   await h.until((f) => f.type === "hello");
   h.send({ id: 1, type: "init", protocol: 1 });

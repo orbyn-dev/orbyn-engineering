@@ -1,4 +1,4 @@
-import type { JsonValue, WireThreadEvent } from "../../../../api/types";
+import type { JsonValue, Thread, WireThreadEvent } from "../../../../api/types";
 import { isCrewChiefNudgePrompt, isCrewWakePrompt } from "../../../../product/timeline/botResult";
 import { withoutRewound } from "../../../../product/timeline/projection";
 import { callOutcome } from "../../../../product/timeline/toolTrace";
@@ -8,6 +8,20 @@ import type {
 } from "../../../../product/timeline/types";
 
 export type WorkLogFilter = "all" | "scratchpad" | "tools" | "comms" | "failures";
+
+/** Whether a thread is a live primary thread eligible for Chief-of-Staff surfaces. */
+export function isChiefEligibleThread(thread: Thread | null | undefined): boolean {
+  if (!thread) return false;
+  const relation = thread.lifecycle?.relation ?? null;
+  return (
+    thread.imported_at === undefined
+    && !thread.scratch
+    && !thread.project_removed
+    && relation !== "crew"
+    && relation !== "subagent"
+    && relation !== "side"
+  );
+}
 
 export const WORK_LOG_FILTERS: readonly { id: WorkLogFilter; label: string }[] = [
   { id: "all", label: "All" },

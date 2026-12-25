@@ -8,8 +8,7 @@ import { resetProviderSetupState } from "../providers/workspaceSetup.ts";
 import { seedInstanceSecret } from "./routesSettings.ts";
 import { seedInvoicePlan, seedThreadPlan } from "../sessionPlans.ts";
 import { appendMonitoringSample } from "../crew/monitoring.ts";
-import { planRestoreWorkerLog } from "../crew/sessionViewGeneric.ts";
-import { appendPlanEEvents, appendRestoreEvents, appendSkillInventorySample, delegatedWorkExplainLog } from "../crew/sessionViewShared.ts";
+import { appendPlanEEvents, appendRestoreEvents, appendSkillInventorySample, delegatedWorkExplainLog, planRestoreWorkerLog } from "../crew/sessionViewShared.ts";
 import { consentDemoApproval } from "./consentDemo.ts";
 import type { MockContext } from "./state.ts";
 import type { Scenario } from "./types.ts";
@@ -400,6 +399,6 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
       else if (next === "providers-models-favourites-accounts") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { opencode_work: ["atlas-coder-2"], opencode_personal: ["atlas-mini"] } };
       else if (next === "providers-models-favourites-empty") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: {} };
       else if (next === "providers-models-capabilities") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { opencode_work: ["atlas-coder-2"], pi: ["example/atlas-coder-2"] } };
-      if ((MCP_PERMISSIONS_SCENARIOS as readonly string[]).includes(next) && next === "providers-mcp-permissions-claude-no-project") ctx.projects = [];
+      if (next === "providers-mcp-permissions-claude-no-project") ctx.projects = [];
     }
 }

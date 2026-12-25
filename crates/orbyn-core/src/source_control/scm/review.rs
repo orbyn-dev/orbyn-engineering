@@ -29,11 +29,20 @@ impl Core {
             .enforce_checkout_forge_write(cwd, Some(&thread.project_id))
             .await?;
         self.scm_audit(actor, "git.merge", &number.to_string(), Some(id))?;
+        let options = self.resolve_merge_options(&thread.project_id, options)?;
         let outcome =
-            with_optional_forge_auth(auth, forge::merge(forge, cwd, number, options)).await;
+            with_optional_forge_auth(auth, forge::merge(forge, cwd, number, &options)).await;
         self.scm_reads.pull_changed(&thread.project_id, number);
         outcome?;
         self.refresh_pulls(id).await.map(|_| ())
+    }
+
+    fn resolve_merge_options(&self, project_id: &str, options: &MergePull) -> Result<MergePull> {
+        let mut resolved = options.clone();
+        let setting =
+            self.preference("remove_agent_credits_on_merge", Some(project_id))? == json!(true);
+        resolved.strip_credits = strips_credits(&resolved, setting);
+        Ok(resolved)
     }
 
     pub async fn pull_work_items(&self, project_id: &str, number: u64) -> Result<PullWorkItems> {
@@ -280,10 +289,7 @@ impl Core {
         let (project, forge, auth) = self.pull_write_site(project_id).await?;
         let cwd = Path::new(&project.path);
         self.scm_audit(actor, "git.merge", &number.to_string(), None)?;
-        let mut options = options.clone();
-        let setting =
-            self.preference("remove_agent_credits_on_merge", Some(project_id))? == json!(true);
-        options.strip_credits = strips_credits(&options, setting);
+        let options = self.resolve_merge_options(project_id, options)?;
         let outcome =
             with_optional_forge_auth(auth, forge::merge(forge, cwd, number, &options)).await;
         self.scm_reads.pull_changed(project_id, number);

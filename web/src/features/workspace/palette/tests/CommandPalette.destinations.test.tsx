@@ -8,12 +8,12 @@ import { CommandPalette } from "../CommandPalette";
 
 const DESTINATIONS = [
   { label: "Usage", query: "usage", hash: "#/usage" },
-  { label: "Scheduled tasks", query: "scheduled tasks", hash: "#/tasks" },
+  { label: "Scheduled", query: "scheduled tasks", hash: "#/tasks" },
   { label: "Skills", query: "skills", hash: "#/skills" },
   { label: "Memory", query: "memory", hash: "#/memory" },
   { label: "Reviews", query: "reviews", hash: "#/pulls" },
   { label: "Issues", query: "issues", hash: "#/issues" },
-  { label: "Review gate", query: "review gate", hash: "#/gate" },
+  { label: "Review gate", query: "review gate", hash: "#/pulls?tab=gate" },
   { label: "Inspect", query: "inspect artifact", hash: "#/inspect" },
   { label: "Security review", query: "security review", hash: "#/security-review" },
 ] as const;

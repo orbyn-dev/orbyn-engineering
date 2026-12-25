@@ -456,6 +456,15 @@ export function createPluginsMock() {
     if (body.live_provider !== undefined && !isLiveTalkerProvider(body.live_provider)) {
       return err(400, "invalid_input", "Invalid Streaming Voice live_provider.");
     }
+    const routingMode =
+      body.routing_mode === "fast_companion" || body.routing_mode === "direct_thread"
+        ? body.routing_mode
+        : body.routing_mode === undefined ? undefined : null;
+    if (routingMode === null) return err(400, "invalid_input", "Invalid Streaming Voice routing_mode.");
+    const fastModel = typeof body.fast_talker_model === "string" && body.fast_talker_model.trim() ? body.fast_talker_model.trim() : undefined;
+    if (fastModel && (fastModel.length > 128 || fastModel.includes("..") || !/^(?:models\/)?[A-Za-z0-9._:-]+$/.test(fastModel))) {
+      return err(400, "invalid_input", "Invalid Streaming Voice fast_talker_model.");
+    }
     voice = {
       enabled: body.enabled,
       engine: body.engine as VoiceEngineKind,
@@ -465,6 +474,8 @@ export function createPluginsMock() {
       include_active_window_default: body.include_active_window_default,
       mode: (body.mode as VoiceInputMode | undefined) ?? voice.mode,
       live_provider: isLiveTalkerProvider(body.live_provider) ? body.live_provider : voice.live_provider,
+      ...(routingMode ? { routing_mode: routingMode } : {}),
+      ...(fastModel ? { fast_talker_model: fastModel } : {}),
     };
     return { status: 200, body: structuredClone(voice) };
   }

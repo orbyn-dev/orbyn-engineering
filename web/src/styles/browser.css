@@ -17,22 +17,15 @@
 .browser-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
   overflow-x: auto;
 }
 .browser-panel .browser-bar {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
 }
 .browser-panel .browser-bar input {
-  flex: 1;
-  min-width: 0;
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--color-selected);
 }
 .browser-stage {
   position: relative;
@@ -152,7 +145,6 @@
   outline-offset: -2px;
 }
 .browser-note {
-  padding: 24px;
   color: var(--color-muted);
   text-align: center;
 }
@@ -241,7 +233,6 @@
   flex-wrap: wrap;
   gap: 6px;
 }
-.browser-recording-controls { gap: 6px; }
 /* Beside its label, not under it: controls are full width by default. */
 .browser-recording-controls select { width: auto; }
 .browser-recording-controls [role="status"] { color: var(--color-muted); }
@@ -370,7 +361,6 @@ div.browser-bridge-row {
 .browser-panel .browser-bar input {
   height: 30px;
   padding: 0 10px;
-  border-radius: var(--radius-md);
   background: var(--color-sunken);
   color: var(--color-textSoft);
   font-size: var(--text-meta);

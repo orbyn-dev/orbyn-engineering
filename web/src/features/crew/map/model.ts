@@ -390,8 +390,6 @@ export function swimLayout(nodes: FlowNode[], messages: FlowMessage[], now: numb
   let start = 0;
   let end = 0;
   if (first !== null && last !== null) {
-    start = Math.floor(first / step) * step;
-    end = Math.ceil(last / step) * step;
     for (const candidate of TICK_STEPS) {
       step = candidate;
       start = Math.floor(first / step) * step;

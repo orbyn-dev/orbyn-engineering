@@ -1,5 +1,5 @@
 import { ArrowUp, ChevronDown, ListPlus, Plus, Square } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { EngineStatus, ModelInfo, Thread } from "../../../api/types";
 import { isOrbynHarnessEngine, parseHarnessModel } from "../../../product/engines/harnessModel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
@@ -9,7 +9,6 @@ import { useCommand } from "../../../product/shell/shortcuts";
 import type { StashedPrompt } from "../../../product/state/ui";
 import { Presence } from "../../../ui/Presence";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
-import { resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
 import { ComposerDictateButton, ComposerStartVoiceButton } from "../../voice";
 import { ComposerPlusMenu } from "./menu/ComposerPlusMenu";
 import { ContextMeter } from "./view/ComposerExtras";
@@ -94,9 +93,6 @@ export function ComposerBar({
   const stopFocusedRef = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [modelPicker, setModelPicker] = useState<{ anchor: DOMRect; trigger: HTMLElement } | null>(null);
-  const globalProfile = useCrewProfiles((state) => state.global);
-  const projectProfile = useCrewProfiles((state) => (thread.project_id ? state.projects[thread.project_id] : undefined));
-  const chiefAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, "chief_of_staff");
   const unmanaged = isUnmanaged(engine);
   const harnessParsed = isOrbynHarnessEngine(thread.engine) && model ? parseHarnessModel(model) : null;
   const raw = harnessParsed ? harnessParsed.modelName : (model?.label ?? thread.model);
@@ -144,10 +140,7 @@ export function ComposerBar({
         aria-label="Attach files"
         onChange={(event) => upload(event.target.files)}
       />
-      <div
-        className="composer-pill"
-        style={{ "--composer-bot-accent": chiefAvatar.colorHex } as CSSProperties}
-      >
+      <div className="composer-pill">
         {field}
         <div className="composer-pill-row">
           <button

@@ -48,7 +48,22 @@ pub(crate) struct NativeWorkerEnv {
     pub events: mpsc::Sender<EngineEvent>,
 }
 
-struct TempCheckoutGuard(PathBuf);
+#[cfg(test)]
+static LAST_CHECKOUT_THREADS: std::sync::Mutex<(
+    Option<std::thread::ThreadId>,
+    Option<std::thread::ThreadId>,
+)> = std::sync::Mutex::new((None, None));
+
+#[cfg(test)]
+pub(super) fn take_checkout_threads()
+-> (Option<std::thread::ThreadId>, Option<std::thread::ThreadId>) {
+    let mut guard = LAST_CHECKOUT_THREADS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    std::mem::take(&mut *guard)
+}
+
+pub(super) struct TempCheckoutGuard(Option<PathBuf>);
 
 fn clean_seg(s: &str) -> String {
     let out: String = s
@@ -61,6 +76,13 @@ fn clean_seg(s: &str) -> String {
 
 impl TempCheckoutGuard {
     fn prepare(run_dir: &Path, run_id: &str, task_id: &str, src: &Path) -> Result<Self, String> {
+        #[cfg(test)]
+        {
+            LAST_CHECKOUT_THREADS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0 = Some(std::thread::current().id());
+        }
         let base = if !run_dir.as_os_str().is_empty() {
             run_dir.join("crew-workers")
         } else {
@@ -70,15 +92,54 @@ impl TempCheckoutGuard {
         };
         let path = base.join(format!("{}-{}", clean_seg(task_id), new_id()));
         std::fs::create_dir_all(&path).map_err(|e| format!("create checkout: {e}"))?;
-        let guard = Self(path);
-        copy_checkout(src, &guard.0).map_err(|e| format!("populate checkout: {e}"))?;
+        let guard = Self(Some(path.clone()));
+        copy_checkout(src, &path).map_err(|e| format!("populate checkout: {e}"))?;
         Ok(guard)
     }
+
+    pub(super) async fn prepare_async(
+        run_dir: PathBuf,
+        run_id: String,
+        task_id: String,
+        src: PathBuf,
+    ) -> Result<Self, String> {
+        tokio::task::spawn_blocking(move || Self::prepare(&run_dir, &run_id, &task_id, &src))
+            .await
+            .map_err(|e| format!("prepare checkout task: {e}"))?
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        self.0.as_deref().unwrap_or_else(|| Path::new(""))
+    }
+
+    pub(super) async fn cleanup(mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = tokio::task::spawn_blocking(move || remove_temp_checkout(&path)).await;
+        }
+    }
+}
+
+fn remove_temp_checkout(path: &Path) {
+    #[cfg(test)]
+    {
+        LAST_CHECKOUT_THREADS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .1 = Some(std::thread::current().id());
+    }
+    let _ = std::fs::remove_dir_all(path);
 }
 
 impl Drop for TempCheckoutGuard {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let Some(path) = self.0.take() else {
+            return;
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn_blocking(move || remove_temp_checkout(&path));
+        } else {
+            remove_temp_checkout(&path);
+        }
     }
 }
 
@@ -205,18 +266,19 @@ impl CrewWorkerExecutor for NativeCrewWorkerExecutor {
             self.emit(&child_id, "cancelled", ev).await;
             return CrewJobOutcome::Cancelled;
         }
-        let (temp_guard, worker_checkout) = match spec.kind {
+        let (mut temp_guard, worker_checkout) = match spec.kind {
             DelegatedTaskKind::Verify => (None, self.env.parent_checkout.clone()),
             DelegatedTaskKind::Edit | DelegatedTaskKind::ReadOnly => {
-                let r = TempCheckoutGuard::prepare(
-                    &self.env.run_dir,
-                    &ctx.run_id,
-                    &task_id,
-                    &self.env.parent_checkout,
-                );
+                let r = TempCheckoutGuard::prepare_async(
+                    self.env.run_dir.clone(),
+                    ctx.run_id.clone(),
+                    task_id.clone(),
+                    self.env.parent_checkout.clone(),
+                )
+                .await;
                 match r {
                     Ok(g) => {
-                        let p = g.0.clone();
+                        let p = g.path().to_path_buf();
                         (Some(g), p)
                     }
                     Err(e) => return self.fail(&task_id, &child_id, None, e).await,
@@ -304,12 +366,23 @@ impl CrewWorkerExecutor for NativeCrewWorkerExecutor {
             .unwrap_or_default();
         let bases = state.bases.lock().map(|g| g.clone()).unwrap_or_default();
         let rev_mat = if matches!(spec.kind, DelegatedTaskKind::Edit) && !modified.is_empty() {
-            match sync_modified(
-                &worker_checkout,
-                &self.env.parent_checkout,
-                &modified,
-                &bases,
-            ) {
+            let isolated = worker_checkout.clone();
+            let parent = self.env.parent_checkout.clone();
+            let rels = modified.clone();
+            let moved_guard = temp_guard.take();
+            let joined = tokio::task::spawn_blocking(move || {
+                let res = sync_modified(&isolated, &parent, &rels, &bases);
+                (moved_guard, res)
+            })
+            .await;
+            let sync_res = match joined {
+                Ok((g, res)) => {
+                    temp_guard = g;
+                    res
+                }
+                Err(e) => Err(format!("sync checkout task: {e}")),
+            };
+            match sync_res {
                 Ok(m) => {
                     let _ = self
                         .env
@@ -318,7 +391,12 @@ impl CrewWorkerExecutor for NativeCrewWorkerExecutor {
                         .await;
                     m
                 }
-                Err(err) => return self.fail(&task_id, &child_id, usage, err).await,
+                Err(err) => {
+                    if let Some(g) = temp_guard.take() {
+                        g.cleanup().await;
+                    }
+                    return self.fail(&task_id, &child_id, usage, err).await;
+                }
             }
         } else {
             String::new()
@@ -338,7 +416,9 @@ impl CrewWorkerExecutor for NativeCrewWorkerExecutor {
         let spend_usd = ctx.proposal.estimated_cost_usd;
         let done_ev = json!({"child_id": child_id, "task_id": task_id, "status": "completed", "dependencies": ctx.proposal.depends_on, "observed_revision": observed_revision, "spend_usd": spend_usd, "usage": usage, "modified_files": modified, "evidence": evidence});
         self.emit(&child_id, "completed", done_ev).await;
-        drop(temp_guard);
+        if let Some(g) = temp_guard {
+            g.cleanup().await;
+        }
         CrewJobOutcome::Completed {
             observed_revision,
             verified_result: evidence,

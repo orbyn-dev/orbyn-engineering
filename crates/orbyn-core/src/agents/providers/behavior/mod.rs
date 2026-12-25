@@ -230,7 +230,7 @@ impl Core {
             &resolved.unavailable,
             effective_model.as_deref(),
         );
-        let mut notes = resolved.notes.clone();
+        let mut notes = resolved.notes;
         notes.extend(probe_notes);
         let native_policy = self.provider_native_policy(&target.effective, project_id)?;
         if last.is_none() {

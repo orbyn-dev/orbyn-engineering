@@ -6,7 +6,7 @@ import { useConnection } from "../../../../product/state/connection";
 import { PreviewNav } from "../../shared/preview-nav";
 import { LiveEscapes } from "./LiveEscapes";
 import { LiveRouteCounts } from "./LiveRouteCounts";
-import { areaCounts, log, posts, project, row, stubFetch, type Answer, type Call } from "./support";
+import { areaCounts, log, posts, project, row, stubFetch, stubWidth, type Answer, type Call } from "./support";
 
 let calls: Call[] = [];
 let answers: {
@@ -124,21 +124,6 @@ const sixRows = () =>
       decided_by: index < 3 ? "person" : null,
     }),
   );
-
-/** A ResizeObserver that reports one width as soon as an element is watched, as a laid-out browser does. */
-function stubWidth(width: number) {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(private readonly callback: (entries: unknown[]) => void) {}
-      observe() {
-        this.callback([{ contentRect: { width } }]);
-      }
-      disconnect() {}
-      unobserve() {}
-    },
-  );
-}
 
 afterEach(() => {
   vi.unstubAllGlobals();

@@ -37,7 +37,7 @@ describe("Settings › Crew › Review capacity, reached from the app", () => {
     useConnection.setState({ crewPreview: true });
     window.location.hash = "#/settings/crew/capacity";
     render(<SettingsPage section="crew" onClose={() => undefined} />);
-    expect(await screen.findByText("Crew › Review capacity")).toBeVisible();
+    expect(await screen.findByRole("navigation", { name: "Crew settings navigation" })).toHaveTextContent("Crew & Bots/Review capacity");
     expect(await screen.findByText("8 changes")).toBeVisible();
     expect(screen.queryByRole("region", { name: "Review capacity" })).toBeNull();
     // Nothing of Crew was written by opening it.
@@ -51,7 +51,7 @@ describe("Settings › Crew › Review capacity, reached from the app", () => {
     expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0));
     expect(screen.queryByRole("link", { name: "Crew" })).toBeNull();
-    expect(screen.queryByText("Crew › Review capacity")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Crew settings navigation" })).toBeNull();
     expect(crewReads()).toHaveLength(0);
   });
 });

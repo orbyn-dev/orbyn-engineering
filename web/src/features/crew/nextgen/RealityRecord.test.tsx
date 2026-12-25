@@ -88,4 +88,13 @@ describe("RealityRecord controls", () => {
     await waitFor(() => expect(request).toHaveBeenCalledWith("GET", "/api/crew/projects/p1/reality/real-1", undefined, undefined));
     expect(await screen.findByRole("region", { name: "Inspected candidate Candidate A" })).toHaveTextContent("artifact://fresh");
   });
+
+  it("reflects updated run props for the same run id instead of shadowing them with stale inspected state", () => {
+    const write = (action: () => Promise<unknown>) => { void action(); };
+    const { rerender } = render(<RealityRecords projectId="p1" data={{ projectId: "p1", runs: [run("proposed")] }} write={write} busy={false} />);
+    expect(screen.getByText("Comparison running")).toBeVisible();
+    rerender(<RealityRecords projectId="p1" data={{ projectId: "p1", runs: [run("cancelled")] }} write={write} busy={false} />);
+    expect(screen.getByText("Comparison cancelled")).toBeVisible();
+    expect(screen.queryByText("Bind and import Counterexamples measurements")).toBeNull();
+  });
 });

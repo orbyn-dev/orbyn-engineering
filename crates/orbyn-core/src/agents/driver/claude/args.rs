@@ -53,7 +53,8 @@ pub(crate) fn is_prompt_modifier(effort: &str) -> bool {
 /// ultracode toggle); Orbyn never downgrades it to `xhigh`. Prompt-only modifiers
 /// are not native effort settings and are refused by `check_effort` before a run.
 pub(crate) fn normalize_effort(effort: &str) -> Option<&str> {
-    (!is_prompt_modifier(effort)).then_some(effort)
+    let trimmed = effort.trim();
+    (!trimmed.is_empty() && !is_prompt_modifier(trimmed)).then_some(trimmed)
 }
 
 /// Refuses a legacy saved prompt modifier used as an effort setting: it is not
@@ -439,6 +440,10 @@ mod parity_tests {
         assert_eq!(normalize_effort("max"), Some("max"));
         // ultrathink is prompt text, not a native effort setting.
         assert_eq!(normalize_effort("ultrathink"), None);
+        assert_eq!(normalize_effort("  ultrathink  "), None);
+        assert_eq!(normalize_effort(""), None);
+        assert_eq!(normalize_effort("   "), None);
+        assert_eq!(normalize_effort(" high "), Some("high"));
         assert!(is_prompt_modifier("ultrathink"));
         assert!(!is_prompt_modifier("ultracode"));
     }

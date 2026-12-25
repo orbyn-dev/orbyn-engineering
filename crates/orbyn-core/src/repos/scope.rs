@@ -40,12 +40,19 @@ pub(crate) fn repo_asked() -> bool {
 const MAX_FILES: usize = 200;
 
 impl Core {
-    /// The repository a pull request link of this thread belongs to: the one asked for, else the thread's own
-    /// project, which is its primary repository. `scoped_thread` is what checks the repository exists.
+    /// The repository a pull request link of this thread belongs to: the one asked for, else the thread's primary
+    /// repository (`thread_repos[0]` for a multi-repository thread, or the thread's own project for an ordinary
+    /// thread). `scoped_thread` is what checks the repository exists.
     pub fn pull_repo(&self, thread_id: &str) -> Result<String> {
         match wanted() {
             Some(repo_id) => Ok(repo_id),
-            None => Ok(self.store.thread(thread_id)?.project_id),
+            None => {
+                let thread = self.store.thread(thread_id)?;
+                if let Some(first) = self.store.thread_repos(thread_id)?.into_iter().next() {
+                    return Ok(first.repo_id);
+                }
+                Ok(thread.project_id)
+            }
         }
     }
 

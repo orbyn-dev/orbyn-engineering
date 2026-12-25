@@ -7,7 +7,6 @@ import "../../styles/panelTabs.css";
 import "../../styles/panelStrip.css";
 import "../../styles/review.css";
 import "../../styles/explorer.css";
-import "../../styles/editor.css";
 import "../../styles/pages.css";
 import { FolderOpen, RotateCw, X } from "lucide-react";
 import { api } from "../../api/client";

@@ -101,9 +101,9 @@ export function FilePanelGate({ children, projectId }: { children: ReactNode; pr
 function GateRouteScreen() {
   const crewPreview = useConnection((state) => state.crewPreview);
   useEffect(() => {
-    if (crewPreview) redirect({ name: "crew", tab: "review" });
+    redirect(crewPreview ? { name: "crew", tab: "review" } : { name: "pulls", tab: "gate" });
   }, [crewPreview]);
-  return crewPreview ? <CrewSurface key="review:" tab="review" /> : <GateHistoryPage />;
+  return crewPreview ? <CrewSurface key="review:" tab="review" /> : <GateHistoryPage embeddedInReviews />;
 }
 
 function Home({ needsProject }: { needsProject: boolean }) {
@@ -299,7 +299,7 @@ function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name:
     case "home":
       return <Home needsProject={needsProject} />;
     case "pulls":
-      return <PullsPage />;
+      return route.tab === "gate" ? <GateHistoryPage embeddedInReviews /> : <PullsPage />;
     case "issues":
       return <IssuesPage />;
     case "usage":

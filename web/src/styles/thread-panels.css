@@ -332,9 +332,6 @@
   overflow: clip;
   box-shadow: -14px 0 32px var(--color-panelShadow), -1px 0 0 var(--color-borderStrong);
 }
-.context[data-mode="overlay"][data-maximized] {
-  border-left: 0;
-}
 /* The drawer's own row above the tabs: Back to thread at the left, Maximise and Close at the right. */
 .drawer-head {
   display: flex;

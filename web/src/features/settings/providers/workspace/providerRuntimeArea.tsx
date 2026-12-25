@@ -2,9 +2,11 @@
 import { CopyCommand } from "../../../../ui/controls";
 import { NativeButton } from "../../../../ui/native";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
+import type { EngineControlMatrixEntry } from "../../../../generated/EngineControlMatrixEntry";
+import type { ProviderReadiness } from "../../../../generated/ProviderReadiness";
 import {
   STEP_LABELS, authText, displayedActions, familyOf, formatProbeTime, instanceLabel, relativeFrom, shortenHome, stageOf,
-  localServiceHostLabel, useHostOsText, type MatrixEntry, type ReadinessRecord, type StatusTone,
+  localServiceHostLabel, useHostOsText, type StatusTone,
 } from "./providerWorkspaceData";
 import { Callout, Facts, ReadinessSteps, RoleCapabilities, SummaryStrip, TonePill } from "./providerReadinessUi";
 import { UpdateAction } from "../ProviderParts";
@@ -14,14 +16,13 @@ export interface RuntimeCallbacks {
   onRefreshModels(): void;
   onSignIn(): void;
   onLocate(): void;
-  onAddProvider(): void;
 }
 
 export interface RuntimeAreaProps extends RuntimeCallbacks {
   engine: EngineStatus;
-  record: ReadinessRecord | null;
+  record: ProviderReadiness | null;
   models: EngineModels | null;
-  matrix: MatrixEntry | null;
+  matrix: EngineControlMatrixEntry | null;
   checking: boolean;
   error: string | null;
   offline: boolean;
@@ -29,12 +30,12 @@ export interface RuntimeAreaProps extends RuntimeCallbacks {
   status: { label: string; tone: StatusTone; failing?: string };
 }
 
-function runtimeSourceText(record: ReadinessRecord): string {
+function runtimeSourceText(record: ProviderReadiness): string {
   if (record.runtime.source === "external") return "External executable";
   return "Unknown";
 }
 
-function evidenceText(record: ReadinessRecord): string {
+function evidenceText(record: ProviderReadiness): string {
   switch (record.evidence) {
     case "live": return "Live probe";
     case "cached": return "Cached answer";
@@ -43,7 +44,7 @@ function evidenceText(record: ReadinessRecord): string {
   }
 }
 
-function failingLabel(record: ReadinessRecord): string | null {
+function failingLabel(record: ProviderReadiness): string | null {
   const first = record.first_failing_step;
   if (!first) return null;
   const stage = stageOf(record, first);
@@ -53,7 +54,7 @@ function failingLabel(record: ReadinessRecord): string | null {
 
 /** The truthful limited adapter: declared rows only, no controls it does not declare, no cost or usage claims. */
 function LimitedRuntime({ engine, record, matrix }: {
-  engine: EngineStatus; record: ReadinessRecord; matrix: MatrixEntry | null;
+  engine: EngineStatus; record: ProviderReadiness; matrix: EngineControlMatrixEntry | null;
 }) {
   const ready = !record.first_failing_step;
   const localServiceHost = localServiceHostLabel(useHostOsText());

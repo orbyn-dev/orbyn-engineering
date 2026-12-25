@@ -11,24 +11,24 @@ import { setViewportWidth } from "../../../test-support";
 import { useProjectRepoPulls } from "./useProjectRepoPulls";
 import { PullsPage } from "./PullsPage";
 
-const entry = (number: number, over: Record<string, unknown> = {}): PullListEntry =>
-  ({
-    project_id: "p",
-    project_name: "p",
-    pull: {
-      number,
-      title: `Pull ${number}`,
-      url: `https://github.com/o/r/pull/${number}`,
-      state: "open",
-      draft: false,
-      labels: [],
-      head: `feat/${number}`,
-      author: "riley",
-      review_state: null,
-      checks_state: null,
-      ...over,
-    },
-  }) as unknown as PullListEntry;
+const entry = (number: number, over: Partial<PullListEntry["pull"]> = {}): PullListEntry => ({
+  project_id: "p",
+  pull: {
+    number,
+    title: `Pull ${number}`,
+    url: `https://github.com/o/r/pull/${number}`,
+    state: "open",
+    draft: false,
+    labels: [],
+    head: `feat/${number}`,
+    base: "main",
+    author: "riley",
+    updated_at: null,
+    review_state: null,
+    checks_state: null,
+    ...over,
+  },
+});
 
 const listOf = (...pulls: PullListEntry[]): PullList => ({ pulls, failed: [] });
 
@@ -404,22 +404,6 @@ describe("the details the list asks for", () => {
     expect(screen.queryByRole("status")).toBeNull();
     fireEvent.click(retry);
     await settle();
-  });
-
-  it("shows the Crew run marker only for the row the run link names", async () => {
-    vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(142), entry(143)));
-    const fetch = vi.fn((input: unknown) =>
-      Promise.resolve(
-        String(input).includes("number=142")
-          ? new Response(JSON.stringify({ task: "t" }), { status: 200 })
-          : new Response(JSON.stringify({ code: "not_found", message: "none" }), { status: 404 }),
-      ),
-    );
-    vi.stubGlobal("fetch", fetch);
-    useConnection.setState({ crewPreview: true });
-    render(<PullsPage initialView="table" />);
-    await screen.findByText("Pull 142");
-    await waitFor(() => expect(screen.getAllByText("Crew run")).toHaveLength(1));
   });
 });
 

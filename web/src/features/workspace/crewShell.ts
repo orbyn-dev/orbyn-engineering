@@ -78,11 +78,23 @@ const DEFAULT_FALLBACK_AVATAR: ConfiguredBotAvatar = {
   sunglasses: false,
 };
 
+const FALLBACK_CREW_GLOBAL_DEFAULTS: CrewGlobalDefaults = {
+  defaultThreadMode: "team",
+  chiefCommsMode: "standard",
+  autoSetupProjects: true,
+  botAnimations: "subtle",
+  defaultFaceStyle: "mochi",
+  maxParallelBots: 3,
+  turnLimit: 40,
+  worktreeCleanup: "on_archive",
+  roles: [],
+};
+
 const useFallbackCrewProfiles = create<{
   global: CrewGlobalDefaults;
   projects: Record<string, ProjectCrewProfile>;
 }>(() => ({
-  global: { defaultFaceStyle: "mochi", botAnimations: "subtle", roles: [] } as unknown as CrewGlobalDefaults,
+  global: FALLBACK_CREW_GLOBAL_DEFAULTS,
   projects: {},
 }));
 

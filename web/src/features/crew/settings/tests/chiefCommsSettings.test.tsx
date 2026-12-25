@@ -2,35 +2,18 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
-import type { Project } from "../../../../api/types";
-import { useModelStore } from "../../../../product/state/modelStore";
-import { useWorkspace } from "../../../../product/state/workspace";
-import { installMockFetch } from "../../../../test-support";
 import { fromWireGlobalSettings, fromWireProjectProfile, toWireGlobalSettings, toWireProjectProfile } from "../../home/crewProfileCodec";
 import { DEFAULT_CHECKS } from "../../home/crewProfileModel";
 import { sanitizeGlobal, sanitizeProjects } from "../../home/crewProfileSanitize";
-import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles, useCrewProfileWrites } from "../../home/crewProfileStore";
+import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles } from "../../home/crewProfileStore";
 import { CrewSettingsPage } from "../CrewSettingsPage";
+import { makeProject, resetCrewSettingsTest } from "../test-support";
 
 const HELPER_COPY = "Keep Chief's steps in Activity and show only clear updates in chat. Engines without MCP automatically use Standard.";
-const makeProject = (id: string, name: string): Project => ({
-  id, name, path: `/workspace/${name}`, trusted: true, is_git: true, created_at: "2026-01-01T00:00:00Z", managed: false, scratch: false,
-});
 
 let mock: MockApi;
 beforeEach(() => {
-  mock = installMockFetch();
-  mock.reset("crew");
-  useCrewProfileWrites.setState(new Map(), true);
-  useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
-  useCrewProfiles.setState({
-    global: { ...DEFAULT_CREW_GLOBAL, roles: DEFAULT_CREW_GLOBAL.roles.map((role) => ({ ...role })) },
-    projects: {},
-  });
-  useWorkspace.setState({
-    projects: { data: [makeProject("p-atlas", "Atlas")], error: null, loading: false },
-    engines: { data: [], error: null, loading: false },
-  });
+  mock = resetCrewSettingsTest([makeProject("p-atlas", "Atlas")]);
 });
 
 describe("Chief communication settings and codec round-trip", () => {
@@ -73,15 +56,19 @@ describe("Chief communication settings and codec round-trip", () => {
 
     await user.click(screen.getByRole("button", { name: "Applying settings for" }));
     await user.click(screen.getByRole("option", { name: "Atlas" }));
-    expect(screen.getByText("Atlas · Comms only · Inherited (Comms only)")).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
+    expect(screen.getByText(/Inherited \(Comms only\)/)).toBeVisible();
 
-    await user.click(commsTabs().getByRole("tab", { name: "Standard" }));
-    expect(screen.getByText("Atlas · Standard · Project override")).toBeVisible();
+    const projectComms = () => within(screen.getByRole("radiogroup", { name: "Chief communication" }));
+    await user.click(projectComms().getByRole("radio", { name: "Standard" }));
     await user.click(screen.getByRole("switch", { name: "Enable Builder" }));
+    await user.click(screen.getByRole("button", { name: "Save team setup" }));
+    await screen.findByText("Atlas · Saved");
     await waitFor(() => expect(mock.crewChannel.handle("GET", "/api/crew/projects/p-atlas/profile")?.body).toMatchObject({ chief_comms_mode: "standard" }));
 
     await user.click(screen.getByRole("button", { name: "Inherit (Comms only)" }));
-    expect(screen.getByText("Atlas · Comms only · Inherited (Comms only)")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save team setup" }));
+    await screen.findByText("Atlas · Saved");
     await act(async () => {
       expect((await useCrewProfiles.getState().hydrateProject("p-atlas")).chiefCommsMode).toBeNull();
     });

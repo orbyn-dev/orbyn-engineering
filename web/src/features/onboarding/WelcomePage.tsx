@@ -154,11 +154,14 @@ export function WelcomePage() {
         {agentError ? <ErrorState compact title="Couldn’t check agents" failure={agentError} onRetry={() => void refresh()} /> : engines === null ? (
           <p className="welcome-quiet" role="status">Looking for agents…</p>
         ) : (
-          <ul className="welcome-agent-list" aria-label="Agents on this computer">
-            {rows.map((row) => (
-              <AgentRowView key={row.engine.id} row={row} chosen={defaults.engine === row.engine.id} canChoose={defaults.loaded} onUse={use} />
-            ))}
-          </ul>
+          <>
+            {defaults.error ? <ErrorState compact title="Couldn’t load default engine" failure={defaults.error} onRetry={defaults.retry} /> : null}
+            <ul className="welcome-agent-list" aria-label="Agents on this computer">
+              {rows.map((row) => (
+                <AgentRowView key={row.engine.id} row={row} chosen={defaults.engine === row.engine.id} canChoose={defaults.loaded} onUse={use} />
+              ))}
+            </ul>
+          </>
         )}
       </section>
       <WelcomeTrackers />

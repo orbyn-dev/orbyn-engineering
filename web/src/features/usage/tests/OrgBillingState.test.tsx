@@ -1,16 +1,15 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { api, type OrgBillingConnection, type OrgBillingOverview, type OrgBillingProviderSupport, type OrgBillingReconciliationReport, type OrgCurrencyAmount } from "../api";
+import { api, type OrgBillingConnection, type OrgBillingOverview, type OrgBillingProviderSupport, type OrgBillingReconciliationReport } from "../api";
 import { apiError, createFakeUsageServer, deferredResponse, type FakeUsageServer } from "../support/fakeUsageServer";
+import { orgBig as big, orgUsd as usd } from "../support/usageTestData";
 import {
-  connectErrorMessage, formatUtcDate, formatUtcDayWindow, formatUtcTime, orgAttentionMessage, orgMoney, orgProviderLabel, orgStatementCard,
+  connectErrorMessage, formatUtcDate, formatUtcDayWindow, formatUtcTime, orgAttentionMessage, orgMoney, orgProviderLabel,
 } from "../orgBilling/orgBillingFormat";
 import { useOrgBilling } from "../orgBilling/useOrgBilling";
 
 let server: FakeUsageServer;
 beforeEach(() => { server = createFakeUsageServer(); });
-const big = (value: number) => value as unknown as bigint;
-const usd = (amount: number, currency = "USD"): OrgCurrencyAmount => ({ currency, amount });
 const provider = (id: string): OrgBillingProviderSupport => ({ provider: id, supported: true, status: "supported", reason: `${id} org API`, api_endpoints: [`/v1/${id}/usage`] });
 const connected = (over: Partial<OrgBillingConnection> = {}): OrgBillingConnection => ({ provider: "openai", status: "connected", org_id: "org-atlas", label: "Atlas Example Org", ...over });
 const overview = (connections: OrgBillingConnection[] = []): OrgBillingOverview => ({ connections, providers: [provider("openai"), provider("anthropic")] });
@@ -28,7 +27,6 @@ describe("org billing formatting", () => {
     expect(orgProviderLabel("custom")).toBe("Custom");
     expect(orgMoney([])).toBe("—");
     expect(orgMoney([usd(5), usd(2.5, "eur")])).toBe("$5.00 USD · €2.50 EUR");
-    expect(orgStatementCard([usd(5)])).toEqual({ value: "$5.00", note: "USD · org-wide; never added to local estimates" });
     expect(formatUtcDate("2026-12-18T09:12:00Z")).toBe("18 Dec 2026");
     expect(formatUtcTime("2026-12-18T09:12:00Z")).toBe("09:12 UTC");
     expect(formatUtcDayWindow("2026-12-12T00:00:00Z", "2026-12-19T00:00:00Z")).toBe("12–18 Dec 2026");

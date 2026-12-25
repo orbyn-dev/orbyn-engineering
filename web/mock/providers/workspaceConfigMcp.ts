@@ -4,6 +4,7 @@ import type { ConfigMcpEdit } from "../../src/generated/ConfigMcpEdit.ts";
 import type { ConfigMcpView } from "../../src/generated/ConfigMcpView.ts";
 import type { ProviderConfigView } from "../../src/generated/ProviderConfigView.ts";
 import { err, type MockResponse } from "../api/types.ts";
+import { readOnlyRefusal } from "./workspaceConfigOwnership.ts";
 
 export type { ConfigMcpEdit };
 export type McpEditTransport = "stdio" | "http";
@@ -23,11 +24,7 @@ export function mcpLockRefusal(view: McpCapableView): MockResponse | null {
   if (!mcp) return null;
   if (mcp.locked_by) return err(409, "config_locked", "Codex admin requirements lock `mcp_servers`. Orbyn cannot change it here.");
   if (mcp.structured) return err(409, "config_mcp_structured", MCP_STRUCTURED_COPY);
-  if (view.read_only === true) {
-    const reason = view.read_only_reason ?? "This profile is read-only; nothing was written.";
-    return err(409, view.locks_unknown ? "config_locks_unknown" : "config_read_only", reason.endsWith("Nothing was changed.") ? reason : `${reason} Nothing was changed.`);
-  }
-  return null;
+  return readOnlyRefusal(view);
 }
 
 function transportError(name: string, transport: unknown): MockResponse | null {
@@ -40,7 +37,6 @@ function validateConnection(name: string, transport: McpEditTransport | undefine
   const command = present(edit.command) ? edit.command.trim() : undefined;
   const args = present(edit.args) ? edit.args : undefined;
   const url = present(edit.url) ? edit.url.trim() : undefined;
-  if (present(edit.transport) && edit.transport !== transport) return bad(`Choose a transport for MCP server \`${name}\`: stdio or http.`);
   if (transport === "stdio") {
     if (present(edit.url)) return bad(`The stdio MCP server \`${name}\` cannot set a URL.`);
     if (required && (command === undefined || command === "")) return bad(`The stdio MCP server \`${name}\` needs a command.`);

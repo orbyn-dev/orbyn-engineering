@@ -35,7 +35,7 @@ export function thinkingLevelsOf(model) {
 /** True when a Pi model descriptor carries capability metadata for thinking-level validation. */
 const hasThinkingMetadata = (model) => isObject(model) && typeof model.reasoning === "boolean";
 
-/** Picks the richest model descriptor from `selected`, `fallback`, or the cached `models` catalog, then checks `effort`. */
+/** Picks the richest model descriptor from `selected` or the cached `models` catalog, then checks `effort`. */
 export function unsupportedThinkingLevelMessage(selected, effort, { models, requestedModel } = {}) {
   let target = isObject(selected) ? selected : undefined;
   if (!hasThinkingMetadata(target) && Array.isArray(models) && isObject(target)) {
@@ -188,6 +188,16 @@ export const usageOf = (u, contextWindow) => {
     ...(cacheWrite !== undefined ? { cacheWrite } : {}),
     reasoningTokens: num(u, "reasoning"),
     ...(cost !== undefined ? { cost } : {}),
+    ...(contextWindow !== undefined ? { contextWindow } : {}),
+  };
+};
+
+export const compactUsageOf = (data, contextWindow) => {
+  const totalTokens = num(data, "estimatedTokensAfter") ?? num(data, "tokensAfter");
+  if (totalTokens === undefined && contextWindow === undefined) return undefined;
+  return {
+    compacted: true,
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
     ...(contextWindow !== undefined ? { contextWindow } : {}),
   };
 };

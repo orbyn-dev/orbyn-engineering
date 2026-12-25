@@ -139,7 +139,10 @@ describe("the More actions menu", () => {
     const act = vi.fn(async () => undefined);
     const checkout = vi.fn(async () => undefined);
     const items = menu({
-      current: current({ can_change_base: true, maintainer_can_modify: false }),
+      current: current({
+        capabilities: ["draft", "base", "update_branch", "rebase", "maintainer_edits", "delete_branch"],
+        maintainer_can_modify: false,
+      }),
       setEditing,
       setConfirm,
       setChangingBase,

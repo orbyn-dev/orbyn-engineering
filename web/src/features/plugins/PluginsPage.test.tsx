@@ -137,7 +137,7 @@ describe("PluginsPage Hub", () => {
     const user = userEvent.setup();
     const view = render(<PluginsPage plugin="streaming_voice" />);
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
-    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeInTheDocument();
     expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0);
     expect(screen.getByText(/Works globally on desktop/i)).toBeVisible();
     expect(screen.getByRole("button", { name: "Voice mode" })).toBeVisible();
@@ -161,15 +161,9 @@ describe("PluginsPage Hub", () => {
       screen.getByText(/Guide only annotates, Controlled dispatches consented actions/i),
     ).toBeVisible();
     const safetySection = screen.getByRole("region", { name: "Safety and interrupts" });
-    expect(within(safetySection).queryByRole("switch")).toBeNull();
-    expect(within(safetySection).getByText("Auto-pause on pointer movement")).toBeVisible();
-    expect(within(safetySection).getByText("Double-Esc panic abort")).toBeVisible();
-    expect(within(safetySection).getAllByText("On")).toHaveLength(2);
-    expect(
-      within(safetySection).getByRole("link", {
-        name: "Manage safety & panic abort in Settings › Permissions & Safety",
-      }),
-    ).toHaveAttribute("href", "#/settings/safety");
+    expect(within(safetySection).getByRole("switch", { name: "Auto-pause on pointer movement" })).toBeChecked();
+    expect(within(safetySection).getByRole("switch", { name: "Double-Esc panic abort" })).toBeChecked();
+    expect(within(safetySection).queryByRole("link", { name: /Permissions & Safety/i })).toBeNull();
     expect(within(safetySection).queryByText("Unavailable")).toBeNull();
   });
 

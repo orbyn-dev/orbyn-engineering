@@ -261,7 +261,6 @@ export function GatePanel({ threadId }: { threadId: string }) {
       <SemReviewCertificate
         projectId={projectId}
         threadId={threadId}
-        animated={animated}
         compact
         icon={<BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" size={24} halo animated={animated} />}
         onJumpToCaller={(caller) => {
@@ -308,7 +307,7 @@ export function GatePanel({ threadId }: { threadId: string }) {
                 Fix Reviewer model
               </Button>
             ) : null}
-            <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+            <Button small tone="quiet" onClick={() => navigate({ name: "pulls", tab: "gate" })}>
               Gate history
             </Button>
           </div>
@@ -444,7 +443,7 @@ export function GatePanel({ threadId }: { threadId: string }) {
       {certificate}
 
       <div className="gate-panel-foot">
-        <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+        <Button small tone="quiet" onClick={() => navigate({ name: "pulls", tab: "gate" })}>
           Gate history
         </Button>
       </div>

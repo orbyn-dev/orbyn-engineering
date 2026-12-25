@@ -10,7 +10,7 @@ import { useNow } from "../../../lib/useNow";
 import { navigate, routeHref } from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { flowApi } from "../flow/live/api";
-import { useCrewFlag } from "../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../product/state/connection";
 import { mapApi } from "../map/api";
 import { buildCrewSummaryModel, hasCrewToolCall, isActiveTask, pickPrimaryTask, type CrewSummaryWorker } from "./crewSummary";
 import "./crewSummary.css";
@@ -23,27 +23,9 @@ function abortIfCancelled(signal: AbortSignal, error: unknown): void {
   }
 }
 
-async function readMap(crewId: string, signal: AbortSignal): Promise<FlowMap | null> {
+async function readOptional<T>(signal: AbortSignal, load: () => Promise<T>): Promise<T | null> {
   try {
-    return await mapApi.map(crewId, signal);
-  } catch (error) {
-    abortIfCancelled(signal, error);
-    return null;
-  }
-}
-
-async function readTaskDetail(taskId: string, signal: AbortSignal): Promise<FlowTaskDetail | null> {
-  try {
-    return await flowApi.task(taskId, signal);
-  } catch (error) {
-    abortIfCancelled(signal, error);
-    return null;
-  }
-}
-
-async function readRunPage(taskId: string, signal: AbortSignal): Promise<FlowRunPage | null> {
-  try {
-    return await flowApi.run(taskId, signal);
+    return await load();
   } catch (error) {
     abortIfCancelled(signal, error);
     return null;
@@ -111,9 +93,9 @@ export function CrewSummaryCard({
     async (signal) => {
       if (!crewPreview || !primaryTask) return null;
       const [map, detail, runPage] = await Promise.all([
-        readMap(thread.id, signal),
-        readTaskDetail(primaryTask.id, signal),
-        readRunPage(primaryTask.id, signal),
+        readOptional(signal, () => mapApi.map(thread.id, signal)),
+        readOptional(signal, () => flowApi.task(primaryTask.id, signal)),
+        readOptional(signal, () => flowApi.run(primaryTask.id, signal)),
       ]);
       return { map, detail, runPage };
     },

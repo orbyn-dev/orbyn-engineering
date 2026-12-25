@@ -32,6 +32,8 @@ class FakeGh:
         self.pulls = pulls if pulls is not None else []
         self.writes = []
         self.job_pages = []
+        self.run_pages = []
+        self.run_queries = []
 
     def __call__(self, args, stdin=None):
         if args[0] == "repo":
@@ -56,6 +58,8 @@ class FakeGh:
             return json.dumps({"jobs": self.jobs[(page - 1) * per: page * per]})
         if path == "repos/o/r/actions/runs" and method == "GET":
             assert q["branch"] == "main" and q["status"] == "completed"
+            self.run_pages.append(page)
+            self.run_queries.append(query)
             listed = sorted(self.runs.values(), key=lambda r: r["created_at"], reverse=True)
             return json.dumps({"workflow_runs": listed[(page - 1) * per: page * per]})
         if path.startswith("repos/o/r/commits/") and path.endswith("/pulls"):
@@ -313,6 +317,19 @@ class Scale(unittest.TestCase):
         self.assertIn("ci: main red", g.labels)
         g.go(100)
         self.assertEqual(len(g.count("POST", "/labels")), 1)
+
+    def test_newer_red_run_fetches_only_first_page(self):
+        runs = [
+            run("success", rid=1000 + i, created_at=f"2026-11-20T{10 + i // 60:02d}:{i % 60:02d}:00Z")
+            for i in range(250)
+        ]
+        g = FakeGh(runs, issues=[{"number": 7, "state": "open", "body": "x", "title": "CI is red on main"}])
+        code, out = g.go(1249)
+        self.assertEqual(code, 0)
+        self.assertIn("Result: closed", out)
+        self.assertEqual(g.run_pages, [1])
+        self.assertEqual(len(g.run_queries), 1)
+        self.assertEqual(g.run_queries[0].count("per_page="), 1)
 
 
 if __name__ == "__main__":

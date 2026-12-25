@@ -14,14 +14,14 @@ const table = () => screen.findByRole("table", { name: "API key storage" });
 const KEY = "sk-test-KEY-0123456789";
 
 it("draws nothing while the service does not keep a key for the engine (404), and the one request it makes is a plain read", async () => {
-  const fetching = vi.fn(async () => new Response(JSON.stringify({ code: "not_found", message: "This engine does not keep a key." }), { status: 404 }));
+  const fetching = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ code: "not_found", message: "This engine does not keep a key." }), { status: 404 }));
   vi.stubGlobal("fetch", fetching);
   render(<><KeyStorageGroup /><KeyStorageRow engineId="cursor" /></>);
   await waitFor(() => expect(fetching).toHaveBeenCalled());
   await act(async () => { await Promise.resolve(); });
   expect(screen.queryByText("API key storage")).toBeNull();
   expect(screen.queryByText("API key")).toBeNull();
-  for (const call of fetching.mock.calls as unknown as [string, RequestInit][]) expect(call[1].method).toBe("GET");
+  for (const [, init] of fetching.mock.calls) expect(init?.method).toBe("GET");
 });
 
 it("through the real client: shows the service's state, and Remove… shows how many threads it stopped", async () => {

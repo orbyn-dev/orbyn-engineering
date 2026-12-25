@@ -26,10 +26,11 @@ describe("orbyn_code_search", () => {
   });
 
   it("shows text it cannot read as plain text", () => {
-    render(<CodeSearchBlock item={item("x", { query: "q" }, "<b>not json</b>")} ms={null} inspect={null} />);
-    expect(screen.getByText("<b>not json</b>")).toBeInTheDocument();
-    expect(document.querySelector("b")).not.toBeNull();
-    expect(document.querySelector(".cb b")?.closest("pre")).toBeNull();
+    const { container } = render(<CodeSearchBlock item={item("x", { query: "q" }, "<b>not json</b>")} ms={null} inspect={null} />);
+    const pre = container.querySelector("pre.co");
+    expect(pre).not.toBeNull();
+    expect(pre?.textContent).toBe("<b>not json</b>");
+    expect(pre?.querySelector("b")).toBeNull();
   });
 
   it("reads a list of bare strings", () => {

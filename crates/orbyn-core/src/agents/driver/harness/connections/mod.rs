@@ -61,6 +61,10 @@ impl HarnessConnectionsManager {
         }
     }
 
+    pub(crate) fn credentials(&self) -> Arc<dyn HarnessCredentialResolver> {
+        Arc::clone(&self.credentials)
+    }
+
     pub fn list_profiles(&self) -> Result<Vec<ManagedProviderProfile>, HarnessConnectionError> {
         let mut profiles: Vec<ManagedProviderProfile> =
             self.load_state()?.profiles.into_values().collect();

@@ -23,14 +23,13 @@ const families = {
 // The SDK is a dependency. `ORBYN_CURSOR_SDK_MODULE` names another place to load it from (an
 // absolute path to the package's entry file, used by the tests that check a missing SDK); a plain name is imported as usual.
 // Without an override the host loads the folder shipped beside it, else `node_modules` in development (src/sdkLocation.mjs).
-const sdkImport = (override, name) => importSdk(override, name);
 const familyEnabled = (key) => !["0", "false"].includes(process.env[key]);
 // Cursor is enabled by default; set ORBYN_ENGINE_HOST_CURSOR=0 or =false to opt out. The key, if any, is only CURSOR_API_KEY in the environment the core passes at spawn.
 if (familyEnabled("ORBYN_ENGINE_HOST_CURSOR")) {
   families.cursor = cursorFamily({
     probeSdk: () => sdkPresent(process.env.ORBYN_CURSOR_SDK_MODULE, "@cursor/sdk"),
     loadSdk: () =>
-      sdkImport(process.env.ORBYN_CURSOR_SDK_MODULE, "@cursor/sdk").catch((cause) => {
+      importSdk(process.env.ORBYN_CURSOR_SDK_MODULE, "@cursor/sdk").catch((cause) => {
         throw Object.assign(new Error("The Cursor SDK is not available in this build.", { cause }), { kind: "unsupported" });
       }),
   });

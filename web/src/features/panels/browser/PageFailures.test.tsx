@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { PreviewTab } from "../../../api/types";
 import { Toasts } from "../../../product/ui/Toasts";
 import { PageBridge } from "./PageBridge";
 import { PageView } from "./PageView";
+import { FakePreviewSocket as FakeSocket, makePreviewTab } from "./tests/test-support";
 
 /**
  * What the page and its bridge say when something goes wrong (pb-h16-refused-input, browser-float-connecting, x-browser-bridge-failed):
@@ -12,20 +12,7 @@ import { PageView } from "./PageView";
  * and then the service's own words.
  */
 
-class FakeSocket {
-  static last: FakeSocket | null = null;
-  onmessage: ((event: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
-  constructor() { FakeSocket.last = this; }
-  close() {}
-}
-
-const tab = {
-  id: "p", thread_id: "t", url: "https://example.com/", title: "Example",
-  control: "human", recording: false, viewers: 1, width: 1280, height: 800,
-  can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system",
-  mobile: false, private: false, profile: null, opened_by: "person", crashed: false, load: "idle",
-} satisfies PreviewTab;
+const tab = makePreviewTab();
 
 const refusal = (message: string, status = 400) => new Response(JSON.stringify({ code: "refused", message }), { status });
 

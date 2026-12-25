@@ -8,8 +8,6 @@ import {
 } from "../../../crew";
 
 export interface StopRequest {
-  /** Human-facing task/bot label for the error line and tests; the title stays "Stop this task?". */
-  name?: string;
   /** Runs only after the person confirms Stop task. Errors surface inside the dialog. */
   run: () => Promise<unknown> | unknown;
 }

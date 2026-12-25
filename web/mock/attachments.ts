@@ -6,16 +6,24 @@
  * Titles and counts are made up from the name.
  */
 import { ApiFailure } from "../src/api/client.ts";
-import type { ConvertedPhoto, PhotoConversionApi } from "../src/features/thread/composer/photoConversion.ts";
-import type { ImportedTranscript, TranscriptsApi } from "../src/features/thread/composer/transcriptDrop.ts";
+import type { ConvertedPhoto, PhotoConversionApi } from "../src/features/thread/composer/attachments/photoConversion.ts";
+import type { ImportedTranscript, TranscriptsApi } from "../src/features/thread/composer/transcripts/transcriptDrop.ts";
 
 const later = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => {
+    if (signal.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const onAbort = () => {
       clearTimeout(timer);
       reject(new DOMException("Aborted", "AbortError"));
-    });
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
   });
 
 export function createPhotoConversionMock(init: { delayMs?: number } = {}): PhotoConversionApi & { sent: string[] } {

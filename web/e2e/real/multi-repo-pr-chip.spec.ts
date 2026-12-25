@@ -1,8 +1,19 @@
-import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openDetails, startProject, type PullFixture, type Service } from "./service";
+import {
+  linkPull,
+  makeRepo,
+  openPullChipDialog,
+  openThreadPullChip,
+  pullLinks,
+  pullRowFor,
+  pullWatches,
+  trustRepository,
+  type TaskFolder,
+} from "./service/multiRepo";
 
 /**
  * F70 / #2055: the header pull request chip of a thread that works in TWO repositories, against a real
@@ -11,7 +22,7 @@ import { openDetails, startProject, type PullFixture, type Service } from "./ser
  * Setup follows multi-repo-pulls.spec.ts: `startProject({ multiRepo: true, forge })` gives the primary
  * repository and its own bare remote, and a second real repository gets its own bare remote and is
  * registered and trusted through the service's routes. Each test starts its own repo thread, so the
- * three multi-repository tests share no links or watches.
+ * multi-repository tests share no links or watches.
  *
  * The stand-in holds one pull fixture per number, not one per repository: `gh pr view <n>` ignores the
  * working directory. The service, though, stores a link per (thread, repository), so both repositories
@@ -28,7 +39,7 @@ import { openDetails, startProject, type PullFixture, type Service } from "./ser
  * list by its repository (`pullStore.ts` `normalizedRepos` keeps every name, `PullChip.tsx` `Row`
  * prefixes it), and PullChipMultiRepo.test.tsx expects "orbyn-engineering #12 Pull 12". This spec
  * follows the merged UI and the mock test. The unnamed primary row is the ordinary one-repository case,
- * asserted in the last test.
+ * asserted in the one-repository test.
  *
  * Same-number fixtures: the stand-in keeps one pull fixture per number unless a fixture names `repoDir`, the folder
  * of the one checkout it belongs to; `gh pr view` then answers from the fixture of the folder it runs in. The first
@@ -70,66 +81,17 @@ const fixtures: PullFixture[] = [
   },
 ];
 
-interface RepoRow {
-  id: string;
-  name: string;
-  path: string;
-  trusted: boolean;
-}
-interface TaskFolder {
-  root: string;
-  branch: string;
-  repos: { repo_id: string; name: string; branch: string }[];
-}
-interface PullLink {
-  number: number;
-}
-interface PullWatchRow {
-  repo_id: string;
-  number: number;
-}
-
 let service: Service;
 let projectId = "";
 let secondRepoId = "";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-
-/** A real Git repository on main with its own bare origin, beside the fixture project. */
-function makeRepo(parent: string, name: string, remote: string): string {
-  const path = join(parent, name);
-  mkdirSync(path);
-  writeFileSync(join(path, "README.md"), `# ${name}\n`);
-  git(path, "init", "-q", "-b", "main");
-  git(path, "add", ".");
-  git(path, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "First");
-  git(path, "remote", "add", "origin", remote);
-  git(path, "push", "-q", "origin", "main");
-  return path;
-}
-
-/** Registers and trusts one repository of the project through the real routes. */
-async function trustRepository(path: string): Promise<RepoRow> {
-  const view = await service.api<{ repositories: RepoRow[] }>("GET", `/api/projects/${projectId}/repos`);
-  const found = view.repositories.find((row) => row.path === path);
-  const repository = found ?? (await service.api<RepoRow>("POST", `/api/projects/${projectId}/repos/add-folder`, { path }));
-  if (!repository.trusted) await service.api("POST", `/api/projects/${projectId}/repos/${encodeURIComponent(repository.id)}/trust`);
-  return repository;
-}
-
-const repoQuery = (repoId?: string) => (repoId ? `?repo_id=${encodeURIComponent(repoId)}` : "");
-
-const link = (threadId: string, repoId: string | undefined, number: number) =>
-  service.api<void>("POST", `/api/threads/${threadId}/pulls${repoQuery(repoId)}`, { number });
-
-async function links(threadId: string, repoId?: string): Promise<number[]> {
-  const rows = await service.api<PullLink[]>("GET", `/api/threads/${threadId}/pulls${repoQuery(repoId)}`);
-  return rows.map((row) => row.number);
-}
-
-async function watchesOf(threadId: string, repoId?: string): Promise<PullWatchRow[]> {
-  return service.api<PullWatchRow[]>("GET", `/api/threads/${threadId}/watches${repoQuery(repoId)}`);
-}
+const link = (threadId: string, repoId: string | undefined, number: number) => linkPull(service, threadId, repoId, number);
+const links = (threadId: string, repoId?: string) => pullLinks(service, threadId, repoId);
+const watchesOf = (threadId: string, repoId?: string) => pullWatches(service, threadId, repoId);
+const openThread = (page: Page, threadId: string) => openThreadPullChip(page, service.page, threadId, WINDOW);
+const openChip = openPullChipDialog;
+const rowFor = pullRowFor;
 
 /**
  * A fresh thread in the two repositories, with the shared #31 linked in both and #32 linked in the
@@ -158,25 +120,6 @@ async function startMultiThread(): Promise<{ id: string; primary: string; second
   return { id: thread.id, primary: primary.name, second: second.name };
 }
 
-async function openThread(page: Page, threadId: string): Promise<Locator> {
-  await page.setViewportSize(WINDOW);
-  await page.goto(`${service.page}#/threads/${threadId}`);
-  const chip = page.locator(".pr-chip");
-  await expect(chip).toBeVisible({ timeout: 30_000 });
-  return chip;
-}
-
-async function openChip(page: Page, chip: Locator): Promise<Locator> {
-  await chip.click();
-  const dialog = page.getByRole("dialog", { name: "Pull requests" });
-  await expect(dialog).toBeVisible();
-  return dialog;
-}
-
-/** The one `.pr-row` holding the row button with this exact accessible label (the button's parent). */
-const rowFor = (dialog: Locator, label: string) =>
-  dialog.getByRole("button", { name: label, exact: true }).locator("..");
-
 /** The pulls and watches routes of this thread, for the no-repo_id assertion of an ordinary thread. */
 function isPullsOrWatches(pathname: string, threadId: string): boolean {
   const base = `/api/threads/${threadId}`;
@@ -191,8 +134,8 @@ test.beforeAll(async () => {
   const secondRemote = join(run, "github.com/o/second.git");
   mkdirSync(dirname(secondRemote), { recursive: true });
   git(run, "init", "-q", "--bare", "-b", "main", secondRemote);
-  const secondRepo = makeRepo(run, "second-repo", secondRemote);
-  secondRepoId = (await trustRepository(secondRepo)).id;
+  const secondRepo = makeRepo(run, "second-repo", { remote: secondRemote });
+  secondRepoId = (await trustRepository(service, projectId, secondRepo)).id;
 });
 test.afterAll(() => service.stop());
 
@@ -217,7 +160,7 @@ test("the header chip sums both repositories' links and keeps the shared number 
   await expect(dialog.getByRole("button", { name: new RegExp(`#${SHARED_PULL} ${SHARED_TITLE}$`) })).toHaveCount(2);
 
   // Merged #2055 names the primary row too (see the file comment); only an ordinary one-repository
-  // thread has an unnamed row, which the last test asserts.
+  // thread has an unnamed row, which the one-repository test asserts.
   await expect(dialog.getByRole("button", { name: `#${SHARED_PULL} ${SHARED_TITLE}`, exact: true })).toHaveCount(0);
 
   // The service kept two links in the primary and one in the second, so the count cannot come from

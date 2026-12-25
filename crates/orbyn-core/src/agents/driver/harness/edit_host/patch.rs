@@ -212,7 +212,7 @@ pub(super) fn validate_and_prepare_edit(
     if target.bytes.contains(&0) {
         return Err(EditError::Denied("binary files cannot be edited".into()));
     }
-    let current_text = String::from_utf8(target.bytes.clone())
+    let current_text = std::str::from_utf8(&target.bytes)
         .map_err(|_| EditError::Denied("non-UTF-8 files cannot be edited".into()))?;
 
     let current_rev = sha256_hex(&target.bytes);
@@ -244,7 +244,7 @@ pub(super) fn validate_and_prepare_edit(
     }
 
     let resulting_rev = sha256_hex(&updated_bytes);
-    let unified_diff = build_unified_diff(&target.relative_path, &current_text, &updated_text);
+    let unified_diff = build_unified_diff(&target.relative_path, current_text, &updated_text);
     let patch_payload = serde_json::json!({
         "relative_path": target.relative_path,
         "expected_revision": current_rev,

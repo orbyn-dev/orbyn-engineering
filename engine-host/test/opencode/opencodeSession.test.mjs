@@ -195,7 +195,7 @@ test("resume of a session the server does not know fails with session_lost", asy
 
 test("confinement: the server starts under the argv prefix with only the allowlisted environment", async () => {
   process.env.ORBYN_TEST_SECRET = "leak";
-  const { replay, h } = replayHost("interrupt");
+  const { h } = replayHost("interrupt");
   await handshake(h);
   await open(h, {
     confinement: { argvPrefix: ["/usr/bin/sandbox-exec", "-f", "/p.sb", "--"], env: { PATH: "/usr/bin", HOME: "/h", ORBYN_WORKER_ID: "w-1", OPENCODE_SERVER_PASSWORD: "inherited" }, cwd: "/work/wt", writeRoots: ["/work/wt"] },
@@ -216,7 +216,6 @@ test("confinement: the server starts under the argv prefix with only the allowli
   assert.deepEqual(log.event.keys, ["OPENCODE_PASSWORD"]);
   assert.equal(JSON.stringify(h.all).includes(spec.env.OPENCODE_PASSWORD), false, "the server password never reaches a frame");
   assert.equal(h.launches[0].make.headers.Authorization, `Basic ${Buffer.from(`opencode:${spec.env.OPENCODE_PASSWORD}`).toString("base64")}`);
-  assert.ok(replay);
 });
 
 test("without confinement the server starts plainly with the host environment", async () => {
@@ -399,4 +398,97 @@ test("opencode: forwards a full-shape failed compaction and fails the compact ru
   assert.equal(done.result.reason, "failed");
   assert.match(done.error.cause.message, /context overflow/);
   assert.deepEqual(compactionDeltas(h, 5), [started, failed], "the failure follows its start unchanged");
+});
+
+test("opencode: losing a server clears pending approvals for closing sessions", async () => {
+  const queue = new AsyncQueue();
+  queue.push({ type: "server.connected", data: {} });
+  const client = {
+    event: { subscribe: () => queue },
+    server: { info: async () => ({}) },
+    session: {
+      create: async () => ({ id: "ses_oc_1" }),
+      get: async (input) => ({ id: input.sessionID }),
+      prompt: async () => ({ id: "turn_1" }),
+      interrupt: async () => ({ interrupted: true }),
+    },
+    model: { list: async () => ({ data: [] }), default: async () => ({ data: null }) },
+  };
+  const h = boot({ client });
+  await handshake(h);
+  await open(h);
+  queue.push({ type: "shell.created", data: { info: { id: "sh_1", command: "sleep 10", cwd: "/work", metadata: { sessionID: "ses_oc_1" } } } });
+  await settle();
+  h.send({ id: 4, type: "closeSession", sessionId: "s" });
+  assert.equal((await h.next((f) => f.id === 4)).ok, true);
+  queue.push({ type: "permission.asked", data: { id: "perm_1", sessionID: "ses_oc_1", action: "bash" } });
+  const perm = await h.next((f) => f.type === "permission");
+  queue.close();
+  await h.next((f) => f.type === "background" && f.event.type === "ended" && f.event.id === "sh_1");
+  h.send({ id: 5, type: "respond", requestId: perm.requestId, decision: { behavior: "allow" } });
+  assert.equal((await h.next((f) => f.id === 5)).ok, true);
+  assert.ok(
+    h.all.some((f) => f.type === "log" && f.event.type === "lateRespond" && f.event.requestId === perm.requestId),
+    "pending entry should have been cleared on server loss so respond sees lateRespond",
+  );
+});
+
+test("opencode: cancel unrefs and clears its grace timer once the run ends", async () => {
+  const queue = new AsyncQueue();
+  queue.push({ type: "server.connected", data: {} });
+  let triggerInterrupt;
+  const client = {
+    event: { subscribe: () => queue },
+    server: { info: async () => ({}) },
+    session: {
+      create: async () => ({ id: "ses_oc_1" }),
+      get: async (input) => ({ id: input.sessionID }),
+      prompt: async () => ({ id: "turn_1" }),
+      interrupt: async () => {
+        queue.push({ type: "session.execution.interrupted", data: { sessionID: "ses_oc_1" } });
+        triggerInterrupt = true;
+        return { interrupted: true };
+      },
+    },
+    model: { list: async () => ({ data: [] }), default: async () => ({ data: null }) },
+  };
+  const h = boot({ client });
+  await handshake(h);
+  await open(h, { options: { cancelGraceMs: 43_210 } });
+  h.send({ id: 4, type: "send", sessionId: "s", message: "hello" });
+  assert.equal((await h.next((f) => f.id === 4)).ok, true);
+
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  const created = [];
+  const cleared = new Set();
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    const t = origSetTimeout(fn, ms, ...args);
+    if (ms === 43_210) {
+      let unreffed = false;
+      const origUnref = t.unref?.bind(t);
+      t.unref = () => {
+        unreffed = true;
+        return origUnref?.();
+      };
+      created.push({ t, wasUnreffed: () => unreffed });
+    }
+    return t;
+  };
+  globalThis.clearTimeout = (t) => {
+    cleared.add(t);
+    return origClearTimeout(t);
+  };
+  try {
+    h.send({ id: 5, type: "cancel", sendId: 4 });
+    assert.equal((await h.next((f) => f.id === 5)).ok, true);
+    assert.equal(triggerInterrupt, true);
+    assert.equal(created.length, 1);
+    assert.equal(created[0].wasUnreffed(), true, "cancel grace timer should be unref'd");
+    assert.equal(cleared.has(created[0].t), true, "cancel grace timer should be cleared after cancel settles");
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+    for (const item of created) origClearTimeout(item.t);
+  }
 });

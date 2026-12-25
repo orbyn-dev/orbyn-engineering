@@ -83,6 +83,7 @@ impl Default for AccountStatus {
 /// Holds the current status and tells the windows when it changes.
 pub struct StatusHub {
     tx: watch::Sender<AccountStatus>,
+    write: std::sync::Mutex<()>,
     notify: OnceLock<Notify>,
 }
 
@@ -90,6 +91,7 @@ impl Default for StatusHub {
     fn default() -> Self {
         Self {
             tx: watch::channel(AccountStatus::default()).0,
+            write: std::sync::Mutex::new(()),
             notify: OnceLock::new(),
         }
     }
@@ -110,7 +112,35 @@ impl StatusHub {
 
     /// Publishes `next` when it differs, and says so on the event stream. A change in
     /// the conflict count also names `account:conflicts`.
-    pub fn publish(&self, mut next: AccountStatus) {
+    pub fn publish(&self, next: AccountStatus) {
+        let changed = {
+            let guard = self
+                .write
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.publish_locked(&guard, next)
+        };
+        self.emit_notify(changed);
+    }
+
+    pub fn update(&self, change: impl FnOnce(&mut AccountStatus)) {
+        let changed = {
+            let guard = self
+                .write
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut next = self.tx.borrow().clone();
+            change(&mut next);
+            self.publish_locked(&guard, next)
+        };
+        self.emit_notify(changed);
+    }
+
+    fn publish_locked(
+        &self,
+        _guard: &std::sync::MutexGuard<'_, ()>,
+        mut next: AccountStatus,
+    ) -> Option<bool> {
         let previous = self.tx.borrow().clone();
         next.last_synced = match next.state {
             SyncState::SignedOut { .. } => None,
@@ -122,10 +152,17 @@ impl StatusHub {
             _ => previous.last_synced,
         };
         if previous == next {
-            return;
+            return None;
         }
         let conflicts_changed = previous.conflicts != next.conflicts;
         self.tx.send_replace(next);
+        Some(conflicts_changed)
+    }
+
+    fn emit_notify(&self, changed: Option<bool>) {
+        let Some(conflicts_changed) = changed else {
+            return;
+        };
         if let Some(notify) = self.notify.get() {
             notify("account");
             if conflicts_changed {
@@ -133,10 +170,96 @@ impl StatusHub {
             }
         }
     }
+}
 
-    pub fn update(&self, change: impl FnOnce(&mut AccountStatus)) {
-        let mut next = self.current();
-        change(&mut next);
-        self.publish(next);
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Barrier};
+
+    use super::*;
+
+    #[test]
+    fn concurrent_update_and_publish_are_serialized() {
+        for _ in 0..32 {
+            let hub = Arc::new(StatusHub::default());
+            hub.publish(AccountStatus {
+                state: SyncState::Syncing,
+                conflicts: 2,
+                ..Default::default()
+            });
+
+            let barrier = Arc::new(Barrier::new(2));
+            let h1 = Arc::clone(&hub);
+            let b1 = Arc::clone(&barrier);
+            let t1 = std::thread::spawn(move || {
+                b1.wait();
+                h1.update(|s| {
+                    for _ in 0..32 {
+                        std::thread::yield_now();
+                    }
+                    s.conflicts = 0;
+                });
+            });
+
+            let h2 = Arc::clone(&hub);
+            let b2 = Arc::clone(&barrier);
+            let t2 = std::thread::spawn(move || {
+                b2.wait();
+                h2.publish(AccountStatus {
+                    state: SyncState::Online,
+                    conflicts: 2,
+                    ..Default::default()
+                });
+            });
+
+            t1.join().unwrap();
+            t2.join().unwrap();
+
+            // Under either serialized order (update-then-publish or publish-then-update),
+            // the Online transition must never be clobbered back to Syncing.
+            assert_eq!(hub.current().state, SyncState::Online);
+        }
+    }
+
+    #[test]
+    fn concurrent_updates_preserve_both_field_mutations() {
+        for _ in 0..32 {
+            let hub = Arc::new(StatusHub::default());
+            hub.publish(AccountStatus {
+                state: SyncState::Online,
+                conflicts: 3,
+                waiting: 1,
+                ..Default::default()
+            });
+
+            let barrier = Arc::new(Barrier::new(2));
+            let h1 = Arc::clone(&hub);
+            let b1 = Arc::clone(&barrier);
+            let t1 = std::thread::spawn(move || {
+                b1.wait();
+                h1.update(|s| {
+                    for _ in 0..32 {
+                        std::thread::yield_now();
+                    }
+                    s.conflicts = 0;
+                });
+            });
+
+            let h2 = Arc::clone(&hub);
+            let b2 = Arc::clone(&barrier);
+            let t2 = std::thread::spawn(move || {
+                b2.wait();
+                h2.update(|s| {
+                    s.waiting = 7;
+                });
+            });
+
+            t1.join().unwrap();
+            t2.join().unwrap();
+
+            let final_status = hub.current();
+            assert_eq!(final_status.conflicts, 0);
+            assert_eq!(final_status.waiting, 7);
+        }
     }
 }

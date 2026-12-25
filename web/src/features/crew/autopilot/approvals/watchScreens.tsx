@@ -5,7 +5,7 @@ import { useVisibleProjects, useWorkspace } from "../../../../product/state/work
 import { useAsync } from "../../../../lib/useAsync";
 import { Frame } from "../../shared/Frame";
 import { crewApi } from "./api";
-import { useCrewFlag } from "../../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../../product/state/connection";
 import { Chip } from "./parts";
 import { WatchChanges } from "./WatchPanel";
 import type { WatchFrameId } from "./watchNames";

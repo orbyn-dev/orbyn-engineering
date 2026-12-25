@@ -7,6 +7,8 @@ describe("pull topics", () => {
     expect(parsePullTopic("pull:p1:42")).toEqual({ project: "p1", number: 42 });
     expect(parsePullTopic("pull:a:b:7")).toEqual({ project: "a:b", number: 7 });
     expect(parsePullTopic("pull:p1:x")).toBeNull();
+    expect(parsePullTopic("pull:p1:")).toBeNull();
+    expect(parsePullTopic("pull:p1: ")).toBeNull();
     expect(parsePullTopic("pulls")).toBeNull();
     expect(parsePullTopic("pull:3")).toBeNull();
   });

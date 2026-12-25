@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { send, settled, startProject, toggleTerminal, type Service } from "./service";
+import { startProject } from "./service";
+import { openAttentionItems as openItems, waitingConsole } from "./service/terminal";
 
 /**
  * Answering a CLI agent's question from the thread's own attention item (docs/cli-agent-attention.md, "Answer"), against a real
@@ -12,52 +13,6 @@ import { send, settled, startProject, toggleTerminal, type Service } from "./ser
  * service's sentence. Not covered: the secret kind (no echo mode on the fake console), a refusal for control characters or length
  * (checked in the page before it sends; jsdom owns it), a real engine's prompt.
  */
-
-/** The items the service says are waiting in a thread now. */
-async function openItems(service: Service, threadId: string): Promise<Array<Record<string, unknown>>> {
-  return (await service.api<{ items: Array<Record<string, unknown>> }>("GET", `/api/threads/${threadId}/terminal-attention`)).items;
-}
-
-/**
- * Gives the thread a session, opens the engine console on it and types `lines` into it. The fake console echoes each line as
- * `console heard <line>`, which is the last line the service's detector reads. The app is already loaded and moves by hash, as the
- * app's own routes do: a fresh document would start a new attention store and forget the items the other threads announced.
- *
- * The hash is only a request. The window keeps the thread it was showing, or says "Loading thread", until the route renders, and
- * typing into whichever composer is mounted then would give the session to the thread before it. So the composer's field is read
- * by the name it carries for its own thread (`Message <title>`, ComposerField), which waits for this thread's composer to be
- * mounted, and the send types into that field and waits for this thread's own write.
- */
-async function waitingConsole(service: Service, page: Page, threadId: string, lines: readonly string[]) {
-  const { title } = await service.api<{ title: string }>("GET", `/api/threads/${threadId}`);
-  await goTo(page, `#/threads/${threadId}`);
-  await expect(page.getByRole("textbox", { name: `Message ${title}`, exact: true })).toBeVisible({ timeout: 30_000 });
-  await send(page, "hello", { id: threadId, title });
-  await settled(service, threadId);
-  // The Thread menu's Terminal item is a toggle, so open the drawer only when it is closed.
-  await expect(page.getByRole("button", { name: "Thread menu", exact: true })).toBeVisible({ timeout: 30_000 });
-  const drawer = page.locator(".terminal-drawer-body");
-  if (!(await drawer.isVisible())) await toggleTerminal(page);
-  await page.getByRole("button", { name: "Open engine console", exact: true }).click();
-  await expect(page.getByRole("tab", { name: "Claude console" })).toHaveAttribute("aria-selected", "true");
-  await expect(drawer.locator(".xterm-rows > div").filter({ hasText: "fake console on" }).first()).toBeVisible({ timeout: 20_000 });
-  await drawer.locator(".xterm-helper-textarea").first().focus();
-  for (const line of lines) {
-    await page.keyboard.type(`${line}\n`);
-    await expect(drawer.locator(".xterm-rows > div").filter({ hasText: `console heard ${line}` }).first()).toBeVisible();
-  }
-}
-
-/**
- * Moves the window to a thread by its hash, as the app's own routes are read. The assignment is only a request: the route
- * renders after it, so a caller waits for what it needs on the thread it moved to rather than on this call.
- */
-async function goTo(page: Page, hash: string) {
-  await page.evaluate((next) => {
-    location.hash = next;
-  }, hash);
-}
-
 
 const ANSWER = (threadId: string) => (response: { request(): { method(): string }; url(): string }) =>
   response.request().method() === "POST" && new URL(response.url()).pathname.startsWith(`/api/threads/${threadId}/terminals/`) && new URL(response.url()).pathname.endsWith("/answer");

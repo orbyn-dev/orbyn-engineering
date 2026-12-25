@@ -135,7 +135,13 @@ export function createSecretsMock(projects: () => { id: string; name: string }[]
     const context = (input.lines ?? []).slice(0, LIMITS.max_context_lines);
     const lines = context.length >= 10 ? context : ORDINARY;
     const [hit, total] = hidden(regex, lines);
-    const masked = [...sample].map((char, at) => (found.some((span) => at >= span.start && at < span.end) ? "•" : char)).join("");
+    let masked = "";
+    let utf16 = 0;
+    for (const char of sample) {
+      const end = utf16 + char.length;
+      masked += found.some((span) => utf16 < span.end && end > span.start) ? "•" : char;
+      utf16 = end;
+    }
     return { problem: null, matches: found, masked, hidden_chars: hit, total_chars: total, broad: hit * 100 >= total * 90 };
   }
 

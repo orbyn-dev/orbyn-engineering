@@ -567,6 +567,9 @@ impl ComputerGateway {
             return Ok(None);
         };
         let caller = caller.into();
+        for action in &plan.actions {
+            self.check_action_kind_gate(&action.action)?;
+        }
         let needs_active_window = plan
             .actions
             .iter()

@@ -4,6 +4,7 @@ import type { EscapeDetail } from "../../../../generated/EscapeDetail";
 import type { EscapeEventRow } from "../../../../generated/EscapeEventRow";
 import type { EscapeGap } from "../../../../generated/EscapeGap";
 import type { EscapeRow } from "../../../../generated/EscapeRow";
+import { useRoute } from "../../../../product/state/route";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { Button } from "../../../../ui/controls";
 import { Dialog } from "../../../../ui/Dialog";
@@ -278,23 +279,26 @@ function NamedEscape({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const row = read.status === "ready" ? read.data.escape : null;
+  const sending = useRef(false);
   const decide = (kind: "confirm" | "dismiss") => {
-    if (!row) return;
+    if (!row || sending.current) return;
+    sending.current = true;
     setBusy(true);
     setRefused(null);
     const body = { project: row.project, seen: { state: row.state, gap: row.gap } };
     void (kind === "confirm" ? escapeApi.confirm(id, body) : escapeApi.dismiss(id, body))
       .then(() => {
+        sending.current = false;
         setBusy(false);
         void read.reload();
       })
       .catch((error: unknown) => {
+        sending.current = false;
         setBusy(false);
         setRefused(refusalOf(error));
         void read.reload();
       });
   };
-  const sending = useRef(false);
   const setGap = (gap: EscapeGap) => {
     if (!row || sending.current) return;
     sending.current = true;
@@ -377,6 +381,8 @@ function NamedEscape({ id }: { id: string }) {
         return refusalOf(error);
       });
   };
+  const route = useRoute();
+  const inSettings = route.name === "settings";
   if (read.status === "loading") return <Frame sheet live><Loading label="Reading the escape" rows={3} /></Frame>;
   if (read.status === "error")
     return <Frame sheet live><ErrorState title="Can’t read the escape" failure={read.error} onRetry={() => void read.reload()} /></Frame>;
@@ -386,8 +392,12 @@ function NamedEscape({ id }: { id: string }) {
     <Frame live>
       <div className="cx-cwpg">
         <div className="cx-flcr">
-          <span>Dashboard</span>
-          <Ic n="right" sm />
+          {inSettings ? null : (
+            <>
+              <span>Dashboard</span>
+              <Ic n="right" sm />
+            </>
+          )}
           <button type="button" className="cx-linkname" onClick={() => {
             window.location.hash = href({ page: "escapes" });
           }}>

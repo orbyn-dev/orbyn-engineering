@@ -3,7 +3,6 @@ import {
   CreamCap,
   ExpressiveEyes,
   GoldCollarPin,
-  MochiHead,
   PinstripeCollar,
   ReactiveMouth,
   WayfarerShades,
@@ -71,10 +70,6 @@ const CAP_BABY_SHADES: ShadesGeometry = {
   glint: { lx1: 16.5, ly1: 32.5, lx2: 21, ly2: 38, rx1: 38, ry1: 32.5, rx2: 42.5, ry2: 38, strokeWidth: 1.8 },
   rimWidth: 0,
 };
-
-export function renderMochiStyle(ctx: BabyRenderContext) {
-  return <MochiHead {...ctx} />;
-}
 
 export function renderBabyBossStyle(ctx: BabyRenderContext) {
   const { role, state, reaction, color, variant } = ctx;

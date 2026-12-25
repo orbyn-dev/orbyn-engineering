@@ -71,7 +71,7 @@ describe("DesktopApp", () => {
     );
     render(<DesktopApp />);
     expect(await screen.findByText("Installed at /h/.local/bin/orbyn.")).toBeInTheDocument();
-    expect(screen.queryByText(/isn't on your PATH/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/isn't on PATH/)).not.toBeInTheDocument();
   });
 
   it("says nothing about PATH when the shell did not report it", async () => {
@@ -80,7 +80,7 @@ describe("DesktopApp", () => {
     );
     render(<DesktopApp />);
     expect(await screen.findByText("Installed at /h/.local/bin/orbyn.")).toBeInTheDocument();
-    expect(screen.queryByText(/isn't on your PATH/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/isn't on PATH/)).not.toBeInTheDocument();
   });
 
   it("says nothing about PATH for a command that is not installed", async () => {
@@ -89,7 +89,7 @@ describe("DesktopApp", () => {
     );
     render(<DesktopApp />);
     expect(await screen.findByText(/^Not installed/)).toBeInTheDocument();
-    expect(screen.queryByText(/isn't on your PATH/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/isn't on PATH/)).not.toBeInTheDocument();
   });
 
   it("shows no command line row when the shell reports none", async () => {

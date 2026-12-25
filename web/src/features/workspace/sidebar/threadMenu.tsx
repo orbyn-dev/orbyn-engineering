@@ -113,20 +113,20 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
         ]
       : []),
     lifecycle?.pinned_at
-      ? { label: "Unpin thread", icon: icon(PinOff), onSelect: () => void unpinThreads([thread]) }
-      : { label: "Pin thread", icon: icon(Pin), onSelect: () => void pinThreads([thread]) },
+      ? { label: "Unpin chat", icon: icon(PinOff), onSelect: () => void unpinThreads([thread]) }
+      : { label: "Pin chat", icon: icon(Pin), onSelect: () => void pinThreads([thread]) },
     lifecycle?.settled_at
-      ? { label: "Un-settle thread", icon: icon(CircleCheck), onSelect: () => void unsettleThreads([thread]) }
-      : { label: "Settle thread", icon: icon(CircleCheck), onSelect: () => void settleThreads([thread]) },
+      ? { label: "Un-settle chat", icon: icon(CircleCheck), onSelect: () => void unsettleThreads([thread]) }
+      : { label: "Settle chat", icon: icon(CircleCheck), onSelect: () => void settleThreads([thread]) },
     snoozed
-      ? { label: "Wake thread", icon: icon(Clock), onSelect: () => void wakeThreads([thread]) }
+      ? { label: "Wake chat", icon: icon(Clock), onSelect: () => void wakeThreads([thread]) }
       : {
           label: "Snooze",
           icon: icon(Clock),
           children: snoozeChildren([thread], presets, () => input.onCustomSnooze([thread])),
         },
     {
-      label: "Find in thread",
+      label: "Find in chat",
       icon: icon(Search),
       separatorBefore: true,
       onSelect: () => {
@@ -135,7 +135,7 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
         setTimeout(() => runHandlersOrQueue("chat.find"));
       },
     },
-    { label: "Rename thread", icon: icon(Pencil), separatorBefore: true, onSelect: input.onRename },
+    { label: "Rename chat", icon: icon(Pencil), separatorBefore: true, onSelect: input.onRename },
     { label: "Regenerate title", icon: icon(RefreshCw), onSelect: () => void regenerateTitles([thread]) },
     lifecycle?.unread
       ? { label: "Mark read", icon: icon(MailOpen), onSelect: () => void setUnread([thread], false) }
@@ -182,7 +182,7 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
         ...(branch
           ? [{ label: "Branch", icon: icon(GitBranch), onSelect: () => void copyText(branch, "Copied branch") }]
           : []),
-        { label: "Thread ID", icon: icon(Hash), onSelect: () => void copyText(thread.id, "Copied thread ID") },
+        { label: "Chat ID", icon: icon(Hash), onSelect: () => void copyText(thread.id, "Copied chat ID") },
       ],
     },
     {
@@ -208,7 +208,7 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
           },
         ]),
     {
-      label: "Archive thread",
+      label: "Archive chat",
       icon: icon(Archive),
       separatorBefore: true,
       disabled: running,
@@ -272,7 +272,7 @@ export function RenameThreadDialog({ thread, onClose }: { thread: Thread; onClos
   };
   return (
     <Dialog
-      title="Rename thread"
+      title="Rename chat"
       onClose={onClose}
       footer={
         <>
@@ -292,7 +292,7 @@ export function RenameThreadDialog({ thread, onClose }: { thread: Thread; onClos
       >
         <input
           className="dialog-field"
-          aria-label="Thread title"
+          aria-label="Chat title"
           data-dialog-focus
           value={value}
           autoComplete="off"

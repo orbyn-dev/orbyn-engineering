@@ -4,7 +4,7 @@ import type { FileContent } from "../../../api/types";
 import type { ExplorerWorktree } from "../../../generated/ExplorerWorktree";
 import type { FileDiff } from "../../../generated/FileDiff";
 import { useUi } from "../../../product/state/ui";
-import { ROW_HEIGHT_ESTIMATE } from "../../panels/diff/support/patchWindow";
+import { ROW_HEIGHT_ESTIMATE } from "../../../product/diff";
 import { Workbench } from "../Workbench";
 import { pruneProjectSessions, sessionFor, type CodeSession } from "../session/codeSession";
 

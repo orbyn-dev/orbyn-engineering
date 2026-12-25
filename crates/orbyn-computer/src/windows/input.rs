@@ -428,6 +428,9 @@ fn modifier_to_vk(modifier: KeyModifier) -> VIRTUAL_KEY {
 }
 
 fn key_name_to_vk(key: &str) -> Result<VIRTUAL_KEY, ComputerError> {
+    if key == " " {
+        return Ok(VK_SPACE);
+    }
     let lower = key.trim().to_ascii_lowercase();
     match lower.as_str() {
         "enter" | "return" => return Ok(VK_RETURN),
@@ -435,7 +438,7 @@ fn key_name_to_vk(key: &str) -> Result<VIRTUAL_KEY, ComputerError> {
         "escape" | "esc" => return Ok(VK_ESCAPE),
         "backspace" | "back" => return Ok(VK_BACK),
         "delete" | "del" => return Ok(VK_DELETE),
-        "space" | " " => return Ok(VK_SPACE),
+        "space" => return Ok(VK_SPACE),
         "left" | "arrowleft" => return Ok(VK_LEFT),
         "right" | "arrowright" => return Ok(VK_RIGHT),
         "up" | "arrowup" => return Ok(VK_UP),
@@ -567,5 +570,14 @@ mod tests {
             assert_eq!(key.Anonymous.ki.dwExtraInfo, expected);
             assert_eq!(uni.Anonymous.ki.dwExtraInfo, expected);
         }
+    }
+
+    #[test]
+    fn key_name_to_vk_maps_literal_space_and_space_name() {
+        assert_eq!(key_name_to_vk(" ").ok(), Some(VK_SPACE));
+        assert_eq!(key_name_to_vk("space").ok(), Some(VK_SPACE));
+        assert_eq!(key_name_to_vk(" Space ").ok(), Some(VK_SPACE));
+        assert!(key_name_to_vk("").is_err());
+        assert!(key_name_to_vk("   ").is_err());
     }
 }

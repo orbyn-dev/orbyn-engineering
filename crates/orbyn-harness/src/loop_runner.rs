@@ -38,6 +38,14 @@ impl TransportGuard {
         }
     }
 
+    async fn abort_and_reclaim(&mut self) {
+        self.cancel.cancel();
+        if let Some(task) = self.task.take() {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+
     fn take_task(&mut self) -> Option<JoinHandle<Result<(), String>>> {
         self.task.take()
     }
@@ -144,7 +152,7 @@ pub async fn run_turn(
 ///   paired `ToolResult`s into the next step up to `input.limits.max_steps`.
 /// - Emits at most one `HarnessEvent::Finished(...)` terminal event and drops late chunks.
 pub async fn run_turn_with_host(
-    mut input: TurnInput,
+    input: TurnInput,
     transport: Arc<dyn ModelTransport>,
     host: Arc<dyn HostPort>,
     events: mpsc::Sender<HarnessEvent>,
@@ -174,6 +182,7 @@ pub async fn run_turn_with_host(
     };
 
     let max_steps = input.limits.max_steps;
+    let mut input = Arc::new(input);
     let mut final_outcome: Option<TurnOutcome> = None;
 
     for step_num in 1..=max_steps {
@@ -227,7 +236,7 @@ pub async fn run_turn_with_host(
 }
 
 async fn execute_step_tools(
-    input: &mut TurnInput,
+    input: &mut Arc<TurnInput>,
     proposals: Vec<ToolProposal>,
     host: &Arc<dyn HostPort>,
     events: &mpsc::Sender<HarnessEvent>,
@@ -263,7 +272,7 @@ async fn execute_step_tools(
         };
         state.emit(events, cancel, result_event).await?;
 
-        input.tool_results.push(ToolResult {
+        Arc::make_mut(input).tool_results.push(ToolResult {
             call_id: proposal.call_id,
             name: proposal.name,
             arguments: Some(proposal.arguments),
@@ -274,7 +283,7 @@ async fn execute_step_tools(
 }
 
 async fn run_model_step(
-    input: &TurnInput,
+    input: &Arc<TurnInput>,
     step_num: usize,
     transport: Arc<dyn ModelTransport>,
     events: &mpsc::Sender<HarnessEvent>,
@@ -284,11 +293,11 @@ async fn run_model_step(
     let inner_cancel = cancel.child_token();
     let (chunk_tx, mut chunk_rx) =
         mpsc::channel::<ModelChunk>(input.limits.stream_channel_capacity);
-    let transport_input = input.clone();
+    let transport_input = Arc::clone(input);
     let transport_cancel = inner_cancel.clone();
     let transport_task: JoinHandle<Result<(), String>> = tokio::spawn(async move {
         transport
-            .stream_turn(&transport_input, chunk_tx, transport_cancel)
+            .stream_turn(transport_input.as_ref(), chunk_tx, transport_cancel)
             .await
     });
     let mut transport_guard = TransportGuard::new(inner_cancel.clone(), transport_task);
@@ -409,7 +418,11 @@ async fn run_model_step(
     drop(chunk_rx);
 
     if let Some(result) = loop_result {
-        transport_guard.abort();
+        if matches!(&result, StepOutcome::Done(proposals) if !proposals.is_empty()) {
+            transport_guard.abort_and_reclaim().await;
+        } else {
+            transport_guard.abort();
+        }
         return result;
     }
 
@@ -447,5 +460,68 @@ async fn run_model_step(
         }
     } else {
         StepOutcome::Done(proposals)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
+
+    use super::*;
+    use crate::event::TurnLimits;
+
+    struct PtrTrackingTransport(Mutex<Vec<(usize, usize)>>);
+
+    #[async_trait]
+    impl ModelTransport for PtrTrackingTransport {
+        async fn stream_turn(
+            &self,
+            input: &TurnInput,
+            chunks: mpsc::Sender<ModelChunk>,
+            _cancel: CancellationToken,
+        ) -> Result<(), String> {
+            self.0.lock().unwrap().push((
+                input.context.as_ptr() as usize,
+                input.user_prompt.as_ptr() as usize,
+            ));
+            let step = input.tool_results.len();
+            if step < 2 {
+                let _ = chunks
+                    .send(ModelChunk::ToolCall(ToolProposal {
+                        call_id: format!("c-{step}"),
+                        name: "noop".into(),
+                        arguments: serde_json::json!({}),
+                    }))
+                    .await;
+            }
+            let _ = chunks.send(ModelChunk::Complete).await;
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn multi_step_loop_reuses_turn_input_allocations_without_cloning() {
+        let transport = Arc::new(PtrTrackingTransport(Mutex::new(Vec::new())));
+        let (tx, mut rx) = mpsc::channel(32);
+        let input = TurnInput {
+            run_id: "r1".into(),
+            thread_id: "t1".into(),
+            user_prompt: "prompt".repeat(32),
+            context: "ctx".repeat(128),
+            model: None,
+            limits: TurnLimits::default(),
+            tool_results: Vec::new(),
+        };
+        let expected = (
+            input.context.as_ptr() as usize,
+            input.user_prompt.as_ptr() as usize,
+        );
+        run_turn(input, transport.clone(), tx, CancellationToken::new()).await;
+        while rx.recv().await.is_some() {}
+        let seen = transport.0.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert!(seen.iter().all(|&ptrs| ptrs == expected));
     }
 }

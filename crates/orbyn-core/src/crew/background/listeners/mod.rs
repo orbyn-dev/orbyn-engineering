@@ -332,7 +332,12 @@ impl Core {
                     }
                 },
             };
-            for crew in watching {
+            for listed in watching {
+                // Re-read the crew after git/forge I/O so a crew disabled, deleted, or
+                // reconfigured meanwhile is not claimed on a stale row.
+                let Some(crew) = self.fresh_ci_crew(&listed.id, &branch) else {
+                    continue;
+                };
                 let Some(failed) = failed_for(&crew, &checks, &head) else {
                     continue;
                 };
@@ -365,6 +370,30 @@ impl Core {
 }
 
 impl Core {
+    pub(in crate::crew) fn fresh_ci_crew(
+        &self,
+        id: &str,
+        watched_branch: &str,
+    ) -> Option<BackgroundRow> {
+        let crew = match self.background_row(id) {
+            Ok(crew) if crew.enabled && crew.trigger_kind == "ci_failure" => crew,
+            Ok(_) => return None,
+            Err(error) => {
+                tracing::debug!(%error, crew = %id, "a CI crew could not be read again; nothing fired");
+                return None;
+            }
+        };
+        if crew
+            .trigger_settings
+            .get("branch")
+            .and_then(|v| v.as_str())
+            .is_some_and(|configured| configured != watched_branch)
+        {
+            return None;
+        }
+        Some(crew)
+    }
+
     /// Starts one run for a firing whose claim is already kept, and says in one line how it went. A refusal is the
     /// start seam's plain reason (a crew that is off, a run already running, no engine, an untrusted folder, review
     /// capacity, the daily budget) and is never retried by this listener: the claim stays, and the next firing is a

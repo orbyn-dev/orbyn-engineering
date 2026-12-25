@@ -338,11 +338,7 @@ fn pi_record(entry: &Value, stem: &str, line_idx: usize) -> Option<CostedInferen
         .or_else(|| source.get("timestamp"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    let day = timestamp
-        .get(..10)
-        .filter(|day| day.len() == 10)
-        .unwrap_or("unknown")
-        .to_owned();
+    let day = timestamp.get(..10).unwrap_or("unknown").to_owned();
     let fallback_id;
     let id = match text(entry.get("id")) {
         Some(id) => id,

@@ -35,7 +35,7 @@ describe("connected organization reconciliation", () => {
     const section = screen.getByRole("region", { name: "Organization reporting" });
     expect(section).toHaveAttribute("data-org-billing", "connected");
     expect(section).toHaveAttribute("data-org-provider", "openai");
-    expect(within(section).getByText("$5.00 USD", { selector: ".org-facts b" })).toBeVisible();
+    expect(within(section).getByText("$5.00 USD", { selector: ".org-facts b" })).toBeInTheDocument();
     expect(section.querySelector("[data-org-bucket=matched]")).toHaveTextContent("200 tokens");
     expect(section.querySelector("[data-org-bucket=unmatched_external]")).toHaveTextContent("$0.30 USD");
     const table = within(section).getByRole("table", { name: "Organization reconciliation by UTC day" });

@@ -130,3 +130,37 @@ fn silent_vad_is_suppressed_while_speech_and_transitions_emit() {
         vec![true, false, false, true, true, true, true, false, false]
     );
 }
+
+#[test]
+fn begin_session_preempting_live_claims_dictation_lease_before_live_install_can_proceed() {
+    let arb = AudioArbiter::new();
+    let state = DesktopVoiceState::default();
+    let live_lease = arb
+        .acquire_lease(AudioOwner::LiveVoice {
+            session_id: "live-1".into(),
+        })
+        .lease;
+    assert!(arb.is_current(&live_lease));
+
+    let (dict_id, _, _) = state
+        .begin_session_preempting_live(VoiceEngineKind::OsNative, Some(&arb))
+        .unwrap();
+    assert_eq!(
+        arb.current(),
+        AudioOwner::Dictation {
+            session_id: dict_id
+        }
+    );
+    assert!(
+        !arb.is_current(&live_lease),
+        "live capture lease must be invalidated so concurrent install_checked is fenced out"
+    );
+    // A concurrent install_checked holding the old live lease must be rejected.
+    let err = state
+        .live_capture
+        .install_checked(Some(&arb), Some(&live_lease), || {
+            Err("builder must not run when lease is stale".to_owned())
+        })
+        .unwrap_err();
+    assert!(err.contains("preempted"), "{err}");
+}

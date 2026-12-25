@@ -397,12 +397,10 @@ pub(crate) fn tell_core(app: &AppHandle, message: serde_json::Value) {
 fn open_link(app: &AppHandle, url: String) {
     reveal(app);
     let waiting = app.state::<WaitingLinks>();
-    let mut waiting = waiting.0.lock().expect("link queue");
     let state = app.state::<Core>();
-    match state.0.try_lock().as_deref() {
-        Ok(Some(core)) => core.send(&serde_json::json!({ "type": "open_link", "url": url })),
-        _ => waiting.push(url),
-    }
+    links::deliver_or_queue_link(&waiting.0, &state.0, url, |core, url| {
+        core.send(&serde_json::json!({ "type": "open_link", "url": url }));
+    });
 }
 
 fn open_window(app: &AppHandle) -> tauri::Result<()> {

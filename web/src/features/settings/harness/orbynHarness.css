@@ -156,7 +156,7 @@
   font-size: var(--text-caption);
   line-height: 1.35;
 }
-.oh-key-chip[data-kind="ok"] { background: var(--color-greenSoft); color: var(--color-green); border-color: var(--color-border); }
+.oh-key-chip[data-kind="ok"] { background: var(--color-selected); color: var(--color-text); border-color: var(--color-borderStrong); }
 .oh-key-chip[data-kind="warn"] { background: var(--color-warnSoft); color: var(--color-warnText); border-color: var(--color-warnBorder); }
 .oh-key-chip[data-kind="err"] { background: var(--color-dangerSoft); color: var(--color-danger); border-color: var(--color-dangerBorder); }
 

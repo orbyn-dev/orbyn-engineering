@@ -13,7 +13,7 @@ import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import type { DropVerb, SidebarSection } from "./groups";
 import { createLongPress } from "./longPress";
 import { createSwipeReveal } from "./swipeReveal";
-import { threadRunState } from "./RunState";
+import { threadRunState } from "./groups";
 import { getBotSessionFocusStore, resolveConfiguredBotAvatarSafe, useCrewProfilesSafe, useCrewShell, type CrewShell } from "../crewShell";
 import { delegatedSubtitle, deriveChiefState, mapThreadToBotState, type DelegatedBotSummary } from "./threadBots";
 import { useThreadWaiting } from "../../../product/state/waitingThreads";
@@ -183,7 +183,6 @@ export const ThreadRow = memo(function ThreadRow({
   thread,
   section,
   selected,
-  compact: _compact,
   multiline,
   multiSelected,
   focusable,
@@ -211,7 +210,6 @@ export const ThreadRow = memo(function ThreadRow({
   thread: Thread;
   section: SidebarSection;
   selected: boolean;
-  compact: boolean;
   multiline: boolean;
   multiSelected: boolean;
   focusable: boolean;
@@ -329,8 +327,8 @@ export const ThreadRow = memo(function ThreadRow({
               <button
                 type="button"
                 className="row-action"
-                aria-label="Wake thread now"
-                title="Wake thread now"
+                aria-label="Wake chat now"
+                title="Wake chat now"
                 onPointerDown={(event) => actions.onActionPress(event, thread, section)}
                 onClick={(event) => {
                   event.preventDefault();
@@ -343,8 +341,8 @@ export const ThreadRow = memo(function ThreadRow({
               <button
                 type="button"
                 className="row-action"
-                aria-label="Un-settle thread"
-                title="Un-settle thread"
+                aria-label="Un-settle chat"
+                title="Un-settle chat"
                 onPointerDown={(event) => actions.onActionPress(event, thread, section)}
                 onClick={(event) => {
                   event.preventDefault();
@@ -358,7 +356,7 @@ export const ThreadRow = memo(function ThreadRow({
                 <button
                   type="button"
                   className="row-action"
-                  aria-label="Snooze thread"
+                  aria-label="Snooze chat"
                   title="Snooze"
                   onClick={(event) => {
                     event.preventDefault();
@@ -370,7 +368,7 @@ export const ThreadRow = memo(function ThreadRow({
                 <button
                   type="button"
                   className="row-action"
-                  aria-label="Settle thread"
+                  aria-label="Settle chat"
                   title="Settle"
                   onPointerDown={(event) => actions.onActionPress(event, thread, section)}
                   onClick={(event) => {
@@ -393,7 +391,7 @@ export const ThreadRow = memo(function ThreadRow({
       type="button"
       className="row-woke"
       aria-label="Dismiss Woke"
-      title="This thread woke early. Dismiss"
+      title="This chat woke early. Dismiss"
       onClick={(event) => {
         event.preventDefault();
         actions.onDismissWoke(thread);
@@ -409,8 +407,8 @@ export const ThreadRow = memo(function ThreadRow({
     <button
       type="button"
       className="row-pin"
-      aria-label="Unpin thread"
-      title="Unpin thread"
+      aria-label="Unpin chat"
+      title="Unpin chat"
       onClick={(event) => {
         event.preventDefault();
         actions.onUnpin(thread);

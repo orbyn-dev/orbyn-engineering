@@ -11,8 +11,8 @@ import { ConfirmItsYou } from "./ConfirmItsYou";
 import { appLabel } from "./deviceCopy";
 import { DeviceRows, DevicesNote } from "./DeviceRows";
 import { deviceSyncedAt } from "./syncCopy";
-import { useAfter } from "./useCountdown";
-import { useDevices } from "./useDevices";
+import { useWaited } from "../../lib/motion";
+import { useDevices } from "./useAccount";
 
 /** Account › Devices: who is signed in, and Remove for the ones that are not this computer. */
 export function DevicesPage({ view }: { view: AccountView }) {
@@ -26,7 +26,7 @@ export function DevicesPage({ view }: { view: AccountView }) {
   const notice = useRef<HTMLParagraphElement>(null);
   // The row that was removed took the focus with it: the message that says so gets it.
   useEffect(() => { if (removed) notice.current?.focus(); }, [removed]);
-  const skeleton = useAfter(devices.status === "loading");
+  const skeleton = useWaited(devices.status === "loading");
   const failed = devices.status === "error";
   const list = devices.data;
   const syncedAt = deviceSyncedAt(view.sync);

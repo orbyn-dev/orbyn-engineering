@@ -72,7 +72,6 @@ mod macos {
             data.join("orbyn.sqlite3").display()
         );
         let args = [OsString::from("-c"), OsString::from(script)];
-        // SAFETY of the test: the variable is only read by the spawned child.
         let process = spawn_engine_confined(
             &sh,
             &args,

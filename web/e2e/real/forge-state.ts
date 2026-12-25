@@ -1,9 +1,11 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { acquireForgeLock } from "./forge-lock.mjs";
 
-export function readForgeState(path: string): { pulls: { number: number; [field: string]: unknown }[] } & Record<string, unknown> {
+export type DefaultForgeState = { pulls: { number: number; [field: string]: unknown }[] } & Record<string, unknown>;
+
+export function readForgeState<T = DefaultForgeState>(path: string): T {
   const release = acquireForgeLock(path);
-  try { return JSON.parse(readFileSync(path, "utf8")); }
+  try { return JSON.parse(readFileSync(path, "utf8")) as T; }
   finally { release(); }
 }
 

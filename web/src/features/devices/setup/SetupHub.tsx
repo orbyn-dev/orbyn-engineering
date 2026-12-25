@@ -61,8 +61,6 @@ const STEPS: { step: 1 | 2 | 3; label: string }[] = [
 
 const macHost = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.userAgent);
 
-const openLabel = (tool: DeviceTool): string => (tool.state === "ready" ? "Hide steps" : "Show steps");
-
 /**
  * The setup hub (H21): Platform, Tools, Agent access, then a short ready summary. Orbyn installs no toolchain: the
  * vendor's steps are shown and Check again re-reads. The one install is agent-device: its row and state come from
@@ -278,7 +276,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
                       ) : undefined}
                     >
                       {!isAgent && tool.state !== "ready" && tool.steps ? (
-                        <NativeButton size="sm" variant="ghost" onClick={() => setOpenSteps((held) => { const next = new Set(held); if (next.has(tool.id)) next.delete(tool.id); else next.add(tool.id); return next; })}>{openSteps.has(tool.id) ? "Hide steps" : openLabel(tool)}</NativeButton>
+                        <NativeButton size="sm" variant="ghost" onClick={() => setOpenSteps((held) => { const next = new Set(held); if (next.has(tool.id)) next.delete(tool.id); else next.add(tool.id); return next; })}>{openSteps.has(tool.id) ? "Hide steps" : "Show steps"}</NativeButton>
                       ) : null}
                       {isAgent && tool.state !== "ready" && tool.state !== "failed" ? (
                         <NativeButton size="sm" busy={installing} disabled={installing} onClick={() => void installAgent()}>

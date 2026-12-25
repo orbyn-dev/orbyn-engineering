@@ -1,4 +1,5 @@
-import { bridge } from "../../api/bridge";
+import { bridge, invokeBridge as invokeDesktopBridge, listenBridgeEvent } from "../../api/bridge";
+import { isRecord } from "../../lib/storage";
 import type { LivePillApprovalDecision, LivePillMode, LivePillSnapshot } from "./livePillModel";
 
 export const LIVE_PILL_STATE_EVENT = "live-pill://state";
@@ -8,12 +9,6 @@ export const VOICE_TRANSCRIPT_EVENT = "orbyn://voice-transcript";
 export const COMPUTER_PAUSED_EVENT = "computer:paused_by_human";
 export const COMPUTER_INTERRUPTED_EVENT = "computer:interrupted";
 export const COMPUTER_ABORTED_EVENT = "computer:aborted";
-
-type TauriEventBridge = {
-  invoke?: (command: string, args?: Record<string, unknown>) => unknown;
-  transformCallback?: (callback: (event: unknown) => void, once?: boolean) => number;
-  unregisterCallback?: (id: number) => void;
-};
 
 export interface NativeLivePillState {
   visible: boolean;
@@ -47,108 +42,37 @@ export type LivePillActionPayload =
       displayName?: string | null;
     };
 
-function getBridge(): TauriEventBridge | undefined {
-  if (typeof window === "undefined") return undefined;
-  return bridge() as TauriEventBridge | undefined;
+async function invokeTypedBridge<T>(command: string, args?: Record<string, unknown>): Promise<T | null> {
+  const result = await invokeDesktopBridge(command, args);
+  return (result as T) ?? null;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function unwrapEventPayload(message: unknown): unknown {
-  if (isRecord(message) && "payload" in message) {
-    return message.payload;
-  }
-  return message;
-}
-
-async function invokeBridge<T>(command: string, args?: Record<string, unknown>): Promise<T | null> {
-  const internals = getBridge();
+/** Invokes a critical Tauri IPC command, returning `null` when no bridge exists but rethrowing real IPC failures. */
+async function invokeBridgeStrict<T>(command: string, args?: Record<string, unknown>): Promise<T | null> {
+  const internals = bridge();
   if (typeof internals?.invoke !== "function") return null;
   try {
     const result = await Promise.resolve(internals.invoke.call(internals, command, args));
     return (result as T) ?? null;
-  } catch {
-    return null;
+  } catch (error) {
+    console.error(`[live-pill] IPC command "${command}" failed:`, error);
+    throw error;
   }
 }
 
 /** Subscribes to a Tauri event via `window.__TAURI_INTERNALS__` (zero `@tauri-apps/*` imports). */
-export function listenLivePillEvent(
-  eventName: string,
-  handler: (payload: unknown) => void,
-): () => void {
-  const internals = getBridge();
-  const invoke = internals?.invoke;
-  const transform = internals?.transformCallback;
-  if (typeof invoke !== "function" || typeof transform !== "function") {
-    return () => undefined;
-  }
-
-  let disposed = false;
-  let unregistered = false;
-  let resolvedEventId: number | null = null;
-
-  const callbackId = transform.call(internals, (message) => {
-    if (disposed) return;
-    handler(unwrapEventPayload(message));
-  });
-
-  const unregister = () => {
-    if (unregistered) return;
-    unregistered = true;
-    internals?.unregisterCallback?.(callbackId);
-  };
-
-  const detach = (eventId: number) => {
-    void Promise.resolve(
-      invoke.call(internals, "plugin:event|unlisten", { event: eventName, eventId }),
-    )
-      .catch(() => undefined)
-      .finally(unregister);
-  };
-
-  void Promise.resolve(
-    invoke.call(internals, "plugin:event|listen", {
-      event: eventName,
-      target: { kind: "Any" },
-      handler: callbackId,
-    }),
-  )
-    .then((result) => {
-      const eventId = typeof result === "number" ? result : callbackId;
-      if (disposed) {
-        detach(eventId);
-      } else {
-        resolvedEventId = eventId;
-      }
-    })
-    .catch(() => {
-      unregister();
-    });
-
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    if (resolvedEventId !== null) {
-      detach(resolvedEventId);
-    } else {
-      unregister();
-    }
-  };
-}
+export { listenBridgeEvent as listenLivePillEvent };
 
 export function invokeLivePillShow(options?: {
   mode?: LivePillMode;
   width?: number;
   height?: number;
 }): Promise<NativeLivePillState | null> {
-  return invokeBridge<NativeLivePillState>("live_pill_show", options ? { options } : undefined);
+  return invokeTypedBridge<NativeLivePillState>("live_pill_show", options ? { options } : undefined);
 }
 
 export function invokeLivePillHide(): Promise<NativeLivePillState | null> {
-  return invokeBridge<NativeLivePillState>("live_pill_hide");
+  return invokeTypedBridge<NativeLivePillState>("live_pill_hide");
 }
 
 export function invokeLivePillToggle(options?: {
@@ -156,7 +80,7 @@ export function invokeLivePillToggle(options?: {
   width?: number;
   height?: number;
 }): Promise<NativeLivePillState | null> {
-  return invokeBridge<NativeLivePillState>("live_pill_toggle", options ? { options } : undefined);
+  return invokeTypedBridge<NativeLivePillState>("live_pill_toggle", options ? { options } : undefined);
 }
 
 export function invokeLivePillSetBounds(bounds: {
@@ -165,33 +89,33 @@ export function invokeLivePillSetBounds(bounds: {
   width: number;
   height: number;
 }): Promise<NativeLivePillState | null> {
-  return invokeBridge<NativeLivePillState>("live_pill_set_bounds", { bounds });
+  return invokeTypedBridge<NativeLivePillState>("live_pill_set_bounds", { bounds });
 }
 
 export function invokeLivePillState(): Promise<NativeLivePillState | null> {
-  return invokeBridge<NativeLivePillState>("live_pill_state");
+  return invokeTypedBridge<NativeLivePillState>("live_pill_state");
 }
 
 export function startLivePillDrag(): void {
-  void invokeBridge("plugin:window|start_dragging");
+  void invokeDesktopBridge("plugin:window|start_dragging");
 }
 
 /** Routes a typed action strictly from `"live-pill"` to `"main"` via Rust `live_pill_action`. */
 export function emitLivePillAction(action: LivePillActionPayload): Promise<void> {
-  return invokeBridge("live_pill_action", { action }).then(() => undefined);
+  return invokeBridgeStrict("live_pill_action", { action }).then(() => undefined);
 }
 
 /** Pushes a typed state patch strictly from `"main"` to `"live-pill"` via Rust `live_pill_sync`. */
 export function emitLivePillSync(payload: Partial<LivePillSnapshot>): Promise<void> {
-  return invokeBridge("live_pill_sync", { payload }).then(() => undefined);
+  return invokeDesktopBridge("live_pill_sync", { payload }).then(() => undefined);
 }
 
 export function invokePillComputerPanicStop(): Promise<unknown> {
-  return invokeBridge("computer_safety_panic_stop");
+  return invokeBridgeStrict("computer_safety_panic_stop");
 }
 
 export function invokePillComputerSafetyStop(): Promise<unknown> {
-  return invokeBridge("computer_safety_stop");
+  return invokeBridgeStrict("computer_safety_stop");
 }
 
 export interface LivePillEventHandlers {
@@ -209,7 +133,7 @@ export function subscribeLivePillEvents(handlers: LivePillEventHandlers): () => 
   if (handlers.onNativeState) {
     const cb = handlers.onNativeState;
     unsubs.push(
-      listenLivePillEvent(LIVE_PILL_STATE_EVENT, (payload) => {
+      listenBridgeEvent(LIVE_PILL_STATE_EVENT, (payload) => {
         if (isRecord(payload) && typeof payload.visible === "boolean") {
           cb(payload as unknown as NativeLivePillState);
         }
@@ -220,7 +144,7 @@ export function subscribeLivePillEvents(handlers: LivePillEventHandlers): () => 
   if (handlers.onSync) {
     const cb = handlers.onSync;
     unsubs.push(
-      listenLivePillEvent(LIVE_PILL_SYNC_EVENT, (payload) => {
+      listenBridgeEvent(LIVE_PILL_SYNC_EVENT, (payload) => {
         if (isRecord(payload)) {
           cb(payload as Partial<LivePillSnapshot>);
         }
@@ -231,7 +155,7 @@ export function subscribeLivePillEvents(handlers: LivePillEventHandlers): () => 
   if (handlers.onTranscript) {
     const cb = handlers.onTranscript;
     unsubs.push(
-      listenLivePillEvent(VOICE_TRANSCRIPT_EVENT, (payload) => {
+      listenBridgeEvent(VOICE_TRANSCRIPT_EVENT, (payload) => {
         if (!isRecord(payload)) return;
         cb({
           text: typeof payload.text === "string" ? payload.text : "",
@@ -246,7 +170,7 @@ export function subscribeLivePillEvents(handlers: LivePillEventHandlers): () => 
   if (handlers.onPausedByHuman) {
     const cb = handlers.onPausedByHuman;
     unsubs.push(
-      listenLivePillEvent(COMPUTER_PAUSED_EVENT, (payload) => {
+      listenBridgeEvent(COMPUTER_PAUSED_EVENT, (payload) => {
         const message =
           isRecord(payload) && typeof payload.message === "string" ? payload.message : null;
         cb(message);
@@ -256,12 +180,12 @@ export function subscribeLivePillEvents(handlers: LivePillEventHandlers): () => 
 
   if (handlers.onAborted) {
     const cb = handlers.onAborted;
-    unsubs.push(listenLivePillEvent(COMPUTER_ABORTED_EVENT, () => cb()));
+    unsubs.push(listenBridgeEvent(COMPUTER_ABORTED_EVENT, () => cb()));
   }
 
   if (handlers.onInterrupted) {
     const cb = handlers.onInterrupted;
-    unsubs.push(listenLivePillEvent(COMPUTER_INTERRUPTED_EVENT, () => cb()));
+    unsubs.push(listenBridgeEvent(COMPUTER_INTERRUPTED_EVENT, () => cb()));
   }
 
   return () => {

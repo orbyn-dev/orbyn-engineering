@@ -6,15 +6,13 @@ import { SETTINGS, searchSettings, settingSearchId } from "./settingsSearch";
 import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
-import { LEGACY_SETTINGS_HASH_RE, canonicalSettingsSection, navigate, redirect, routeHref, useRoute, type AnySettingsSection, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
+import { LEGACY_SETTINGS_HASH_RE, canonicalSettingsSection, navigate, redirect, routeHref, useRoute, type AnySettingsSection, type SettingsSection } from "../../product/state/route";
 import { isMacClient } from "../../lib/platform";
 import { ArrowLeft, ChevronRight, Search, X } from "lucide-react";
 import { Component, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNarrowPage } from "./useNarrowPage";
-import { SettingsCrumbs } from "./SettingsCrumbs";
 import { SettingsPanelList } from "./nav/SettingsPanelList";
 import { groups } from "./nav/settingsGroups";
-import { SettingsSubPageContext, SUBPAGES } from "./subPage";
 import { SidebarRail } from "../../product/shell/SidebarRail";
 import { useUi } from "../../product/state/ui";
 import { NativeButton } from "../../ui/native";
@@ -59,10 +57,10 @@ export class SettingsPanelBoundary extends Component<
   }
 }
 
-/** Settings fill the main area of the frame: every page under its group heading on the left, the open page on the right. */
-export function SettingsPage({ section, sub = null, unknown, row, onClose }: { section: AnySettingsSection | null; sub?: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
+/** Settings fill the main area of the frame: the 8 top-level sections on the left, the open section on the right. */
+export function SettingsPage({ section, unknown, row, onClose }: { section: AnySettingsSection | null; unknown?: string; row?: string; onClose(): void }) {
   const normalized = section ? canonicalSettingsSection(section) : null;
-  return <SettingsScopeProvider section={normalized ?? "general"}><SettingsPageContent section={normalized} sub={sub} unknown={unknown} row={row} onClose={onClose} /></SettingsScopeProvider>;
+  return <SettingsScopeProvider section={normalized ?? "general"}><SettingsPageContent section={normalized} unknown={unknown} row={row} onClose={onClose} /></SettingsScopeProvider>;
 }
 
 /** The rows an address can name: `general/word-wrap` is the row `chat-word-wrap`. A Map, so a key such as `constructor` finds nothing. */
@@ -81,7 +79,7 @@ const FALLBACK_TARGETS: Readonly<Record<string, string>> = {
 /** A page name from an address, as the note shows it: plain text, shortened. */
 const shown = (name: string) => (name.length > 40 ? `${name.slice(0, 40)}…` : name);
 
-function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }: { section: SettingsSection | null; sub: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
+function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { section: SettingsSection | null; unknown?: string; row?: string; onClose(): void }) {
   const route = useRoute();
   useEffect(() => {
     if (route.name === "settings" && LEGACY_SETTINGS_HASH_RE.test(window.location.hash)) {
@@ -119,8 +117,6 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     : unavailableCrew ? { key: "crew-page", text: "This Crew page is unavailable. Showing its parent page instead." }
     : null;
   const { Component: View } = resolveSettingsSectionPanel(current);
-  // A sub-page belongs to its own page only.
-  const open = sub && SUBPAGES[sub].parent === current ? sub : null;
   const closeNarrowSearch = useCallback((returnFocus = false) => {
     restoreSearchFocus.current = returnFocus;
     setNarrowSearchOpen(false);
@@ -132,7 +128,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   }, [narrow]);
   useEffect(() => {
     setNarrowSearchOpen(false);
-  }, [current, open]);
+  }, [current]);
   useEffect(() => {
     if (!narrow || narrowSearchOpen || !restoreSearchFocus.current) return;
     restoreSearchFocus.current = false;
@@ -182,9 +178,8 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   }, [onClose, narrow, narrowSearchOpen, closeNarrowSearch]);
 
   const term = query.normalize("NFKC").trim().toLocaleLowerCase();
-  const visible = (_entry: SettingsSection) => true;
   const sectionResults = groups.flatMap((group) => group.sections).filter((entry) =>
-    visible(entry) && (groupOf.get(entry)?.toLocaleLowerCase() === term || aliases[entry]?.includes(term) || (!/^prs?$/.test(term) && labels[entry].toLocaleLowerCase().includes(term))));
+    groupOf.get(entry)?.toLocaleLowerCase() === term || aliases[entry]?.includes(term) || (!/^prs?$/.test(term) && labels[entry].toLocaleLowerCase().includes(term)));
   // A shell-changed event reads past any read in flight: that answer may hold the older facts.
   const reloadShell = shell.reloadNow;
   useEffect(() => onShellChange(reloadShell), [reloadShell]);
@@ -294,7 +289,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   useEffect(() => {
     const scroller = ref.current?.querySelector<HTMLElement>(".settings-scroll");
     if (scroller) scroller.scrollTop = 0;
-  }, [current, open]);
+  }, [current]);
 
   const optionProps = (index: number) => ({ id: `${searchMenuId}-opt-${index}`, role: "option" as const, "aria-selected": safeActiveSearchIndex === index, "data-active": safeActiveSearchIndex === index ? "true" : undefined, onPointerEnter: () => setActiveSearchIndex(index) });
 
@@ -378,7 +373,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
               if (event.target instanceof HTMLElement) event.target.scrollIntoView?.({ block: "nearest" });
             }}
           >
-            <SettingsPanelList current={current} visible={visible} labelOf={(entry) => labels[entry]}
+            <SettingsPanelList current={current} labelOf={(entry) => labels[entry]}
               hrefOf={(entry) => routeHref(sectionRoute(entry))}
               onOpen={(entry) => {
                 setQuery("");
@@ -414,7 +409,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
                   }
                 }}
               >
-                <SettingsPanelList current={current} visible={visible} labelOf={(entry) => labels[entry]}
+                <SettingsPanelList current={current} labelOf={(entry) => labels[entry]}
                   hrefOf={(entry) => routeHref(sectionRoute(entry))}
                   onOpen={(entry) => {
                     setQuery("");
@@ -451,9 +446,8 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
           </div>
         ) : null}
         {/* The page owns the only h1; its sections start at h2. */}
-        {open ? <SettingsCrumbs section={current} label={labels[current]} sub={open} narrow={narrow} labelOf={(entry) => labels[entry]} /> : null}
         <header className="settings-head">
-          <h1 className="settings-title" tabIndex={-1} data-page-title>{open ? SUBPAGES[open].label : labels[current]}</h1>
+          <h1 className="settings-title" tabIndex={-1} data-page-title>{labels[current]}</h1>
         </header>
         <div className="settings-scroll">
           <div className="settings-body">
@@ -465,11 +459,9 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             ) : null}
             {SCOPE_LINE_SECTIONS.has(current) ? <ScopeSentence /> : null}
             <SettingRowIds.Provider value={(title) => settingSearchId(current, title)}>
-              <SettingsSubPageContext.Provider value={open}>
-                <SettingsPanelBoundary key={current} section={current}>
-                  <View />
-                </SettingsPanelBoundary>
-              </SettingsSubPageContext.Provider>
+              <SettingsPanelBoundary key={current} section={current}>
+                <View />
+              </SettingsPanelBoundary>
             </SettingRowIds.Provider>
           </div>
         </div>

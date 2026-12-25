@@ -1,6 +1,7 @@
 import type { Project } from "../../../../api/types";
 import type { EscapeLog } from "../../../../generated/EscapeLog";
 import type { AsyncState } from "../../../../lib/useAsync";
+import { useRoute } from "../../../../product/state/route";
 import { CoverageLink } from "../../capacity/live/CoverageLink";
 import { useCrewHref } from "../../shared/nav";
 import { Ic } from "../../shared/parts";
@@ -124,6 +125,7 @@ export function LogHead({
   /** The Coverage link sits on the log only. */
   coverage: boolean;
 }) {
+  const route = useRoute();
   const log = read.status === "ready" ? read.data : null;
   // The links sit before the project chip, so neither moves when the window picker changes.
   const links = coverage ? <CoverageLink project={project} from="escapes" /> : null;
@@ -131,7 +133,7 @@ export function LogHead({
   const windowSeg = log ? <span className="cx-cwseg"><span className="cx-on">Last {log.window_days} days</span></span> : null;
   return (
     <>
-      {variant === "full" ? null : <BackToReview />}
+      {variant === "full" || route.name === "settings" ? null : <BackToReview />}
       <div className="cx-t10hd">
         <b style={variant === "panel" ? { fontSize: "13px" } : undefined}>Escape log</b>
         <span className="cx-rtag cx-lo">This device only</span>

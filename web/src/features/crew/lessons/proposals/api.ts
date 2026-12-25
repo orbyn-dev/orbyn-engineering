@@ -14,8 +14,6 @@ const path = (id: string): string => {
   return `/api/crew/skill-proposals/${encodeURIComponent(id)}`;
 };
 
-const dismissBody = (rev: number): SkillProposalDismiss => ({ rev });
-
 export const skillProposalsApi = {
   /** One repository's proposals. A read, never a write. */
   list: (repo: string, signal?: AbortSignal) =>
@@ -24,5 +22,6 @@ export const skillProposalsApi = {
   approve: (id: string, body: SkillProposalApprove) =>
     request<SkillProposal>("POST", `${path(id)}/approve`, body),
   /** A person dismisses the proposal; the lessons it came from stay as they are. */
-  dismiss: (id: string, rev: number) => request<SkillProposal>("POST", `${path(id)}/dismiss`, dismissBody(rev)),
+  dismiss: (id: string, rev: number) =>
+    request<SkillProposal>("POST", `${path(id)}/dismiss`, { rev } satisfies SkillProposalDismiss),
 };

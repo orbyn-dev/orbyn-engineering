@@ -4,8 +4,15 @@
 
 .cx-lsintro { margin: 0; color: var(--color-muted); font-size: 13px; line-height: 1.5; }
 
-.cx-cwbn.cx-lsbanner { flex-direction: column; align-items: flex-start; gap: 3px; margin: 0; line-height: 1.45; }
-.cx-cwbn.cx-lsbanner b { font-weight: 500; color: var(--color-text); }
+.cx-lsbanner {
+  margin: 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--color-borderStrong);
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.cx-lsbanner b { font-weight: 500; color: var(--color-text); }
 
 .cx-lsfilters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
 .cx-lschip {

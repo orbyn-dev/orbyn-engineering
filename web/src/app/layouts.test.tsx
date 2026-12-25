@@ -569,7 +569,7 @@ describe("the phone's sidebar", () => {
     // The open thread's own row menu is a button, not a link: settling it leaves for the next thread.
     const row = (await within(sidebar()!).findByText("Explain how the event log resumes")).closest("a") as HTMLElement;
     fireEvent.contextMenu(row);
-    await user.click(await screen.findByRole("menuitem", { name: "Settle thread" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Settle chat" }));
     await waitFor(() => expect(sidebar()).not.toBeInTheDocument());
     await waitFor(() => expect(window.location.hash).not.toBe("#/threads/t-done"));
     // Focus follows the new page to its own title, and not to a node the sheet took with it.

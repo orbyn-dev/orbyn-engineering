@@ -190,7 +190,6 @@ it.each([["Open in External Editor"], ["Actions for auth/redirect.ts"]])("%s on 
   const resolve = vi.spyOn(api, "resolveThreadPath");
   useUi.setState({ panelTab: "diff", panelTabOrder: ["diff"], toasts: [] } as never);
   render(<DiffPanel threadId="t" />);
-  await screen.findByRole("button", { name: "Repository: app" }).catch(() => undefined);
   await waitFor(() => expect(screen.getAllByText("orbyn-planner").length).toBeGreaterThan(0));
   if (label === "Open in External Editor") await user.click(await screen.findByRole("button", { name: "Open in External Editor" }));
   else { await user.click(await screen.findByRole("button", { name: label })); await user.click(await screen.findByRole("menuitem", { name: "Open in External Editor" })); }

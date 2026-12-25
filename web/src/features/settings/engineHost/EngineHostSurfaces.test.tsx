@@ -5,62 +5,19 @@ import { withoutSharedStream } from "../../../api/streamHub";
 import { createEngineHostMock, hostFixtures } from "../../../../mock/engineHost";
 import { CauseChain } from "./HostParts";
 import { EngineHostBanner, EngineHostCard } from "./HostCard";
-import { EngineHostGroup } from "./HostGroup";
 import { setEngineHostApi, type HostRow } from "../../enginehost";
 
 afterEach(() => { setEngineHostApi(null); vi.unstubAllGlobals(); });
 beforeEach(() => { withoutSharedStream(); });
-const rowOf = (name: string) => screen.getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement;
 
 it("draws nothing, and no error, while the service answers 404 for the engine host", async () => {
   const fetching = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ code: "not_found", message: "No such route." }), { status: 404, headers: { "content-type": "application/json" } }));
   vi.stubGlobal("fetch", fetching);
-  render(<><EngineHostGroup /><EngineHostCard engineId="codex" /><EngineHostBanner engineId="codex" /></>);
+  render(<><EngineHostCard engineId="codex" /><EngineHostBanner engineId="codex" /></>);
   await act(async () => { await Promise.resolve(); });
   expect(screen.queryByText("Engine host")).toBeNull();
-  expect(screen.queryByRole("table", { name: "Engine host" })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(fetching.mock.calls.every(([url, init]) => url === "/api/engine-host" && init!.method === "GET")).toBe(true);
-});
-
-it("lists one row per host with its chip and its line, as the frame does", async () => {
-  setEngineHostApi(createEngineHostMock());
-  render(<EngineHostGroup />);
-  const table = await screen.findByRole("table", { name: "Engine host" });
-  expect(within(table).getAllByRole("row").filter((row) => row.querySelector(".name"))).toHaveLength(6);
-  expect(screen.getByText("Runs each engine family; starts on demand and restarts on crash.")).toBeVisible();
-  expect(within(rowOf("Cursor")).getByText("Running")).toBeVisible();
-  expect(within(rowOf("Cursor")).getByText("One host for every Cursor thread · since 09:30")).toBeVisible();
-  expect(within(rowOf("Codex")).getByText("Restart 3 of 5 · next try in 4 s")).toBeVisible();
-  expect(within(rowOf("Codex")).getByText("Restarting")).toBeVisible();
-  expect(within(rowOf("Pi")).getByText("Version mismatch")).toBeVisible();
-  expect(within(rowOf("Pi")).getByText("The engine host does not match this app version. Host protocol 2, app protocol 1.")).toBeVisible();
-  // Try again is the only action, and only on the family that waits for the person.
-  expect(screen.getAllByRole("button", { name: /try again/i })).toHaveLength(1);
-  expect(within(rowOf("ACP agents")).getByRole("button", { name: "Try again" })).toBeVisible();
-});
-
-it("writes once for one Try again click, however fast the clicks come", async () => {
-  const mock = createEngineHostMock({ delayMs: 20 });
-  setEngineHostApi(mock);
-  const user = userEvent.setup();
-  render(<EngineHostGroup />);
-  const button = await within(await screen.findByRole("table", { name: "Engine host" })).findByRole("button", { name: "Try again" });
-  await user.dblClick(button);
-  await waitFor(() => expect(within(rowOf("ACP agents")).getByText("Starting")).toBeVisible());
-  expect(mock.writes).toEqual(["retry:acp"]);
-  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-});
-
-it("says why a Try again failed on the row and keeps the button", async () => {
-  const mock = createEngineHostMock();
-  mock.retry = async () => { throw new Error("The host binary is missing."); };
-  setEngineHostApi(mock);
-  const user = userEvent.setup();
-  render(<EngineHostGroup />);
-  await user.click(await screen.findByRole("button", { name: "Try again" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("The host binary is missing.");
-  expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
 });
 
 it("shows the running card: version, protocol, SDK and what the host can do", async () => {
@@ -191,12 +148,11 @@ it("engine-new-opencode-serve-stopped: OpenCode serve offers Start when stopped 
     const row: HostRow = { id: "opencode_serve", name: "OpenCode", state, can_retry: state === "crashed" || state === "cant_start" };
     const mock = createEngineHostMock({ hosts: [row] });
     setEngineHostApi(mock);
-    const { unmount } = render(<><EngineHostCard engineId="opencode" /><EngineHostGroup /></>);
-    const restarts = await screen.findAllByRole("button", { name: "Restart" });
-    expect(restarts).toHaveLength(2);
+    const { unmount } = render(<EngineHostCard engineId="opencode" />);
+    const restart = await screen.findByRole("button", { name: "Restart" });
     expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    await user.click(restarts[0]!);
+    await user.click(restart);
     await waitFor(() => expect(mock.writes).toEqual(["retry:opencode_serve"]));
     unmount();
     setEngineHostApi(null);

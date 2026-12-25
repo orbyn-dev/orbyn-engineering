@@ -80,6 +80,15 @@ pub enum LiveTurnEagerness {
 }
 }
 
+wire_enum! {
+#[derive(Default)]
+pub enum VoiceRoutingMode {
+    #[default]
+    FastCompanion,
+    DirectThread,
+}
+}
+
 wire! {
 pub struct VoiceConfig {
     pub enabled: bool,
@@ -113,6 +122,12 @@ pub struct VoiceConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub live_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub routing_mode: Option<VoiceRoutingMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fast_talker_model: Option<String>,
 }
 }
 
@@ -134,6 +149,8 @@ impl Default for VoiceConfig {
             live_turn_detection: None,
             live_turn_eagerness: None,
             live_model: None,
+            routing_mode: None,
+            fast_talker_model: None,
         }
     }
 }
@@ -175,6 +192,19 @@ impl VoiceConfig {
     /// Returns the trimmed explicit Live Talker model override, or `None` when unset or blank.
     pub fn effective_live_model(&self) -> Option<&str> {
         self.live_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    }
+
+    /// Returns the effective voice routing mode (default `FastCompanion`).
+    pub fn effective_routing_mode(&self) -> VoiceRoutingMode {
+        self.routing_mode.unwrap_or_default()
+    }
+
+    /// Returns the trimmed explicit Fast Companion model override, or `None` when unset or blank.
+    pub fn effective_fast_talker_model(&self) -> Option<&str> {
+        self.fast_talker_model
             .as_deref()
             .map(str::trim)
             .filter(|v| !v.is_empty())
@@ -294,17 +324,26 @@ mod tests {
         assert_eq!(cfg.live_turn_detection, None);
         assert_eq!(cfg.live_turn_eagerness, None);
         assert_eq!(cfg.live_model, None);
+        assert_eq!(cfg.routing_mode, None);
+        assert_eq!(cfg.fast_talker_model, None);
         assert_eq!(
             cfg.effective_live_turn_detection(),
             LiveTurnDetectionMode::SemanticVad
         );
         assert_eq!(cfg.effective_live_turn_eagerness(), LiveTurnEagerness::Auto);
         assert_eq!(cfg.effective_live_model(), None);
+        assert_eq!(
+            cfg.effective_routing_mode(),
+            VoiceRoutingMode::FastCompanion
+        );
+        assert_eq!(cfg.effective_fast_talker_model(), None);
 
         let encoded = serde_json::to_string(&cfg).unwrap();
         assert!(!encoded.contains("live_turn_detection"));
         assert!(!encoded.contains("live_turn_eagerness"));
         assert!(!encoded.contains("live_model"));
+        assert!(!encoded.contains("routing_mode"));
+        assert!(!encoded.contains("fast_talker_model"));
     }
 
     #[test]
@@ -325,10 +364,13 @@ mod tests {
             live_turn_detection: Some(LiveTurnDetectionMode::ServerVad),
             live_turn_eagerness: Some(LiveTurnEagerness::High),
             live_model: Some("  gpt-realtime  ".into()),
+            routing_mode: Some(VoiceRoutingMode::DirectThread),
+            fast_talker_model: Some("  gpt-4o-mini  ".into()),
         };
         let encoded = serde_json::to_string(&cfg).unwrap();
         assert!(encoded.contains(r#""live_turn_detection":"server_vad""#));
         assert!(encoded.contains(r#""live_turn_eagerness":"high""#));
+        assert!(encoded.contains(r#""routing_mode":"direct_thread""#));
         let decoded: VoiceConfig = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, cfg);
         assert!((decoded.effective_tts_rate() - 1.25).abs() < f32::EPSILON);
@@ -343,12 +385,19 @@ mod tests {
             LiveTurnEagerness::High
         );
         assert_eq!(decoded.effective_live_model(), Some("gpt-realtime"));
+        assert_eq!(
+            decoded.effective_routing_mode(),
+            VoiceRoutingMode::DirectThread
+        );
+        assert_eq!(decoded.effective_fast_talker_model(), Some("gpt-4o-mini"));
 
         let blank_model = VoiceConfig {
             live_model: Some("   ".into()),
+            fast_talker_model: Some("  \t ".into()),
             ..VoiceConfig::default()
         };
         assert_eq!(blank_model.effective_live_model(), None);
+        assert_eq!(blank_model.effective_fast_talker_model(), None);
 
         assert!((clamp_voice_tts_rate(0.1) - 0.75).abs() < f32::EPSILON);
         assert!((clamp_voice_tts_rate(3.0) - 1.5).abs() < f32::EPSILON);
@@ -410,6 +459,13 @@ mod tests {
             LiveTurnEagerness::Auto
         );
         assert_eq!(pre_v4.effective_live_model(), None);
+        assert_eq!(pre_v4.routing_mode, None);
+        assert_eq!(pre_v4.fast_talker_model, None);
+        assert_eq!(
+            pre_v4.effective_routing_mode(),
+            VoiceRoutingMode::FastCompanion
+        );
+        assert_eq!(pre_v4.effective_fast_talker_model(), None);
 
         let status = VoiceStatus {
             ready: true,
@@ -461,8 +517,19 @@ mod tests {
                 eagerness
             );
         }
+        for (mode, expected) in [
+            (VoiceRoutingMode::FastCompanion, r#""fast_companion""#),
+            (VoiceRoutingMode::DirectThread, r#""direct_thread""#),
+        ] {
+            assert_eq!(serde_json::to_string(&mode).unwrap(), expected);
+            assert_eq!(
+                serde_json::from_str::<VoiceRoutingMode>(expected).unwrap(),
+                mode
+            );
+        }
         assert!(serde_json::from_str::<LiveTurnDetectionMode>(r#""unknown_vad""#).is_err());
         assert!(serde_json::from_str::<LiveTurnEagerness>(r#""extreme""#).is_err());
+        assert!(serde_json::from_str::<VoiceRoutingMode>(r#""unknown_mode""#).is_err());
     }
 
     #[test]

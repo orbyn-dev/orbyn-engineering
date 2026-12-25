@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { refreshEngineReadiness, useEngineReadiness } from "./readiness";
+import { refreshEngineReadiness, resetEngineReadiness404Cache, useEngineReadiness } from "./readiness";
 
 function Probe({ engine }: { engine: string }) {
   const { readiness, error, refresh } = useEngineReadiness(engine);
@@ -35,7 +35,10 @@ const errors = () => screen.getAllByTestId("error").map((node) => node.textConte
 const refreshButtons = () => screen.getAllByRole("button", { name: "refresh" });
 
 describe("useEngineReadiness", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    resetEngineReadiness404Cache();
+    vi.unstubAllGlobals();
+  });
 
   it("shares one read and one refresh asked together, and propagates a single consumer's refresh to every mounted consumer", async () => {
     const pending: Array<(value: Response) => void> = [];
@@ -165,5 +168,22 @@ describe("useEngineReadiness", () => {
       "/api/engines/codex/readiness?refresh=true",
       "/api/engines/codex/readiness?refresh=true",
     ]);
+  });
+
+  it("memoizes a 404 readiness endpoint per engine so remounting does not repeat 404 requests", async () => {
+    resetEngineReadiness404Cache();
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return json({ error: { code: "not_found", message: "Not found" } }, 404);
+    }));
+    const first = render(<Probe engine="gemini" />);
+    await waitFor(() => expect(calls).toEqual(["/api/engines/gemini/readiness"]));
+    first.unmount();
+
+    const second = render(<Probe engine="gemini" />);
+    await act(async () => undefined);
+    expect(calls).toEqual(["/api/engines/gemini/readiness"]);
+    second.unmount();
   });
 });

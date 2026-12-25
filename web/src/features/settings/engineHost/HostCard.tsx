@@ -1,7 +1,8 @@
+import { NativeButton } from "../../../ui/native";
 import { SettingRow } from "../rows/SettingRow";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { type HostRow, useEngineHosts, bannerLine, capabilityLine, notUsedReason, plain, stateLine } from "../../enginehost";
-import { CauseChain, CrashDetails, DetailsToggle, HostChip, TryAgainButton, hasCrashDetails, hostActionLabel, useTryAgain, useToggle } from "./HostParts";
+import { CauseChain, CrashDetails, DetailsToggle, HostChip, hasCrashDetails, hostActionLabel, useTryAgain, useToggle } from "./HostParts";
 
 function useHostRow(engineId: string): { row: HostRow | null; reload(): void } {
   const { hosts, reload } = useEngineHosts();
@@ -37,7 +38,7 @@ export function EngineHostCard({ engineId }: { engineId: string }) {
     <section className="setting-group" role="group" aria-label="Engine host">
       <h2>Engine host</h2>
       <div className="setting-list">
-        <SettingRow title="State" description={stateLine(row)} error={retry.error}>{actionLabel ? <TryAgainButton busy={retry.busy} label={actionLabel} onClick={retry.click} /> : null}<HostChip state={row.state} /></SettingRow>
+        <SettingRow title="State" description={stateLine(row)} error={retry.error}>{actionLabel ? <NativeButton size="sm" busy={retry.busy} onClick={retry.click}>{actionLabel}</NativeButton> : null}<HostChip state={row.state} /></SettingRow>
         {hello || row.state === "version_mismatch" ? (
           <SettingRow title="Host" description={<>{mono(`orbyn-engine-host ${row.host_version ?? ""}`)}{row.protocol != null ? ` · protocol ${row.protocol}` : ""}</>} />
         ) : null}

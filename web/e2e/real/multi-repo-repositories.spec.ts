@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { projectSettingsUrl, startProject, type Service } from "./service";
+import { makeRepo, trustRepository } from "./service/multiRepo";
 
 /**
  * F70 second slice: the Settings › Projects › Repositories writes and layout, through a real `orbynd` with
@@ -80,30 +81,10 @@ if (host === "stalled.test") {
 }
 `;
 
-/** A real Git repository with one commit on main, beside the fixture project. */
-function makeRepo(parent: string, name: string): string {
-  const path = join(parent, name);
-  mkdirSync(path);
-  writeFileSync(join(path, "README.md"), `# ${name}\n`);
-  for (const args of [["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "First"]]) {
-    execFileSync("git", args, { cwd: path, stdio: "ignore" });
-  }
-  return path;
-}
-
 const branchOf = (cwd: string) => execFileSync("git", ["symbolic-ref", "--short", "HEAD"], { cwd }).toString().trim();
 
 /** The local bare remote as an ssh source, named by a folder the stand-in ssh program maps to the real one. */
 const sshSource = (host: string) => `git@${host}:${remoteFolder}`;
-
-/** Registers and trusts one folder of the project through the real routes. */
-async function registerFolder(path: string): Promise<RepoRow> {
-  const view = await service.api<ReposView>("GET", `/api/projects/${projectId}/repos`);
-  const found = view.repositories.find((entry) => entry.path === path);
-  const repository = found ?? (await service.api<RepoRow>("POST", `/api/projects/${projectId}/repos/add-folder`, { path }));
-  if (!repository.trusted) await service.api("POST", `/api/projects/${projectId}/repos/${repository.id}/trust`);
-  return repository;
-}
 
 /** The project's repository list as the service answers it. */
 const repos = () => service.api<ReposView>("GET", `/api/projects/${projectId}/repos`);
@@ -118,7 +99,7 @@ test.beforeAll(async () => {
   const parent = dirname(service.dataDir);
   // A second Git folder, trusted, so the project has two usable repositories and a thread can be started in both.
   secondRepo = makeRepo(parent, "second-repo");
-  const second = await registerFolder(secondRepo);
+  const second = await trustRepository(service, projectId, secondRepo);
   // A plain folder with a file and no Git: Add a folder brings it in untrusted, Trust then offers Set up Git.
   plainFolder = join(parent, "learning-notes");
   mkdirSync(plainFolder);

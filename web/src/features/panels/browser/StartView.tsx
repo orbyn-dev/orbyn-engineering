@@ -1,5 +1,6 @@
 import { Square } from "lucide-react";
-import { listBrowserProfiles, listThreadServers, stopThreadServer } from "../api";
+import { listBrowserProfiles } from "../../../api/endpoints/plugins";
+import { listThreadServers, stopThreadServer } from "../api";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";

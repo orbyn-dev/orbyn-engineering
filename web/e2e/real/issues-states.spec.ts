@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { acquireForgeLock } from "./forge-lock.mjs";
 import { readForgeState } from "./forge-state";
 import { startProject, type Service } from "./service";
+import { noHorizontalOverflow } from "../support/layout";
 
 /**
  * F68: the Issues page states a browser had not observed, against a real `orbynd` with `ORBYN_ISSUES=1` and a stand-in
@@ -31,15 +32,6 @@ const PHONE = { width: 390, height: 844 };
 
 const rows = (page: Page) => page.locator(".iss-rows > li");
 const search = (page: Page) => page.getByRole("search").getByRole("searchbox", { name: "Search issues" });
-
-/** The element and the page have no horizontal overflow: the real answer and the phone layout fit the viewport. */
-async function noHorizontalOverflow(page: Page, selector: string) {
-  const widths = await page.locator(selector).evaluate((element) => ({
-    scroll: element.scrollWidth,
-    client: element.clientWidth,
-  }));
-  expect(widths.scroll).toBeLessThanOrEqual(widths.client);
-}
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize(WINDOW);

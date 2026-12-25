@@ -20,20 +20,20 @@ use crate::agents::driver::harness::credentials::{
 use crate::agents::driver::harness::transport::OpenAiChatTransport;
 
 #[derive(Clone, Debug)]
-struct RecordedReq {
-    method: String,
-    path: String,
-    headers: BTreeMap<String, String>,
-    body: String,
+pub(super) struct RecordedReq {
+    pub(super) method: String,
+    pub(super) path: String,
+    pub(super) headers: BTreeMap<String, String>,
+    pub(super) body: String,
 }
 
-enum MockResp {
+pub(super) enum MockResp {
     Json(u16, Value),
     Redirect(u16, &'static str),
     Sse(&'static [&'static str]),
 }
 
-struct GatewayMock {
+pub(super) struct GatewayMock {
     addr: std::net::SocketAddr,
     reqs: Arc<Mutex<Vec<RecordedReq>>>,
     stop: CancellationToken,
@@ -41,7 +41,9 @@ struct GatewayMock {
 }
 
 impl GatewayMock {
-    async fn start<F: Fn(&RecordedReq) -> MockResp + Send + Sync + 'static>(handler: F) -> Self {
+    pub(super) async fn start<F: Fn(&RecordedReq) -> MockResp + Send + Sync + 'static>(
+        handler: F,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
         let reqs = Arc::new(Mutex::new(Vec::new()));
@@ -79,11 +81,11 @@ impl GatewayMock {
         }
     }
 
-    fn url(&self, path: &str) -> String {
+    pub(super) fn url(&self, path: &str) -> String {
         format!("http://127.0.0.1:{}{path}", self.addr.port())
     }
 
-    fn recorded(&self) -> Vec<RecordedReq> {
+    pub(super) fn recorded(&self) -> Vec<RecordedReq> {
         self.reqs.lock().expect("lock").clone()
     }
 }
@@ -161,7 +163,11 @@ async fn write_http_resp(stream: &mut tokio::net::TcpStream, resp: MockResp) {
     let _ = stream.write_all(&body).await;
 }
 
-fn local_spec(protocol: ProviderProtocol, url: String, model: &str) -> CustomEndpointSpec {
+pub(super) fn local_spec(
+    protocol: ProviderProtocol,
+    url: String,
+    model: &str,
+) -> CustomEndpointSpec {
     CustomEndpointSpec {
         profile_id: "gw-profile".into(),
         name: "Local Gateway".into(),

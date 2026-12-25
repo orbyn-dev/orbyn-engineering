@@ -177,7 +177,7 @@ describe("IDE-P10: DiffViewerPane (shared DiffPatch, line jump, stage-in-place, 
     expect(container.querySelector(".d2")).toHaveAttribute("data-layout", "split");
 
     // Click gutter line 3 ("const c = 4;") -> opens CodeEditor at exact line 3 (never opens chat comment form).
-    const gutterLine3 = container.querySelector<HTMLButtonElement>('.d2 .gut[aria-label="Comment on line 3"]');
+    const gutterLine3 = container.querySelector<HTMLButtonElement>('.d2 .gut[aria-label="Jump to line 3"]');
     expect(gutterLine3).not.toBeNull();
     fireEvent.click(gutterLine3!);
 
@@ -395,7 +395,7 @@ describe("IDE-P10: Native SourceControlTool (git init, branches, detached HEAD, 
     fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
 
     expect(screen.getByText("Not a Git repository")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Initialize Git repository" }));
+    fireEvent.click(screen.getByRole("button", { name: "Initialize Git" }));
 
     await waitFor(() => expect(scmMocks.initProjectGit).toHaveBeenCalledWith(projectId));
     expect(refreshCheckout).toHaveBeenCalledTimes(1);

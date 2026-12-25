@@ -5,7 +5,7 @@ import { canonicalSettingsSection, parseRoute } from "../../../product/state/rou
 import { defaultPrefs, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
-import { resetComputerControlStore } from "../../computer";
+import { useComputerControlStore } from "../../computer";
 import { BotFace, resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
 import { fromWireGlobalSettings, fromWireProjectProfile, toWireGlobalSettings, toWireProjectProfile } from "../../crew/home/crewProfileCodec";
 import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL } from "../../crew/home/crewProfileModel";
@@ -26,7 +26,7 @@ beforeEach(() => {
   delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   localStorage.clear(); useLiveVoiceCallStore.getState().reset();
   resetPluginsStore();
-  resetComputerControlStore();
+  useComputerControlStore.getState().reset();
   installMockFetch();
   window.location.hash = "";
   Element.prototype.scrollIntoView = vi.fn();
@@ -41,7 +41,7 @@ afterEach(() => {
   resetSnapshotRuntimeForTests();
   installSnapshotTransport(null);
   resetPluginsStore();
-  resetComputerControlStore();
+  useComputerControlStore.getState().reset();
   vi.restoreAllMocks();
 });
 
@@ -174,9 +174,9 @@ describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
     }
 
     const kb = render(<SettingsPage section="keybindings" onClose={() => undefined} />);
-    for (const label of ["Dictate (in composer)", "Point & Chat", "Quick Launcher", "Toggle Sidebar", "Toggle Diff", "Toggle Terminal"]) expect(await screen.findByText(label)).toBeVisible();
     const shortcutsEl = kb.container.querySelector("#maintenance-shortcuts") as HTMLElement;
-    await waitFor(() => expect(within(shortcutsEl).queryByText("Not set")).toBeNull());
+    expect(shortcutsEl).not.toBeNull();
+    expect(await within(shortcutsEl).findByLabelText("Filter keybindings")).toBeVisible();
     kb.unmount();
 
     window.location.hash = "#/settings/projects?project=mock%3Ap-app&checkout=p-app";

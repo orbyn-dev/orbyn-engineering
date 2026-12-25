@@ -117,7 +117,7 @@ function NavRow({
   );
 }
 
-export function SidebarNav({ route }: { route: Route; ledger?: boolean }) {
+export function SidebarNav({ route }: { route: Route }) {
   const crew = useConnection((state) => state.crewPreview);
   const inTools = (SIDEBAR_TOOL_ROUTE_NAMES as readonly string[]).includes(route.name);
   const [open, setOpen] = useState(inTools);
@@ -377,7 +377,7 @@ export function SidebarProjectsHeader({
       })),
     },
     {
-      label: "Thread order",
+      label: "Chat order",
       value: threadSortLabel,
       children: SORT_OPTIONS.map((option) => ({
         label: option.label,
@@ -451,10 +451,14 @@ export function SidebarProjectsHeader({
 export function SidebarFoot({ route }: { route: Route }) {
   const current = route.name === "settings" && route.section !== "account";
   const sync = getAccountSync();
+  const visibleProjects = useVisibleProjects();
+  const hasProjects = (visibleProjects?.length ?? 0) > 0;
   return (
     <div className="sidebar-foot">
       <UndoNotice />
-      <NavRow label="Archived chats" icon={<Archive size={16} aria-hidden />} route={{ name: "archive" }} current={route.name === "archive"} />
+      {hasProjects ? (
+        <NavRow label="Archived chats" icon={<Archive size={16} aria-hidden />} route={{ name: "archive" }} current={route.name === "archive"} />
+      ) : null}
       <UpdatePill />
       {sync ? (
         <SyncFootBody sync={sync} current={current} />

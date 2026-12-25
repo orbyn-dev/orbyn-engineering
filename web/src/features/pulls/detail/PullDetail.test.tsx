@@ -332,7 +332,7 @@ describe("one pull request as a page", () => {
   });
 
   it("renders the base branch field only after Change base branch is chosen, when the service allows it", async () => {
-    await show({ ...detail(), can_change_base: true } as never);
+    await show({ ...detail(), capabilities: ["base"] });
     const card = document.querySelector(".pull-status") as HTMLElement;
     expect(card.querySelector("input")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));

@@ -1,36 +1,20 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { MockApi } from "../../../../../mock/api";
-import { useConnection } from "../../../../product/state/connection";
+import { describe, expect, it, vi } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { installMockFetch } from "../../../../test-support";
-import { wireWrites } from "../../../../wire.test-support";
 import { ProvidersSection } from "../Providers";
+import { BehaviorArea } from "./areas/providerBehaviorArea";
+import { ApiFailure, api as settingsApi } from "../../api";
+import * as readiness from "../../../../product/engines/readiness";
+import { useModelStore } from "../../../../product/state/modelStore";
+import { installProvidersMockLifecycle, mutationWrites as writes, openProvider, openWorkspaceTab as openTab } from "./tests/test-support";
 
 /** Account default behavior readback and writes inside Advanced; RoleDefaults and NativePolicySection are retired from provider tabs. */
-let mock: MockApi;
-beforeEach(async () => {
-  mock = installMockFetch();
-  mock.reset("providers");
-  useConnection.setState({ offline: false });
-  useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "Orbyn App" }, { id: "p-two", name: "Second" }] as never, error: null, loading: false } });
-  await useWorkspace.getState().refreshEngines();
+const mock = installProvidersMockLifecycle({
+  onBeforeRefresh: () => {
+    useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "Orbyn App" }, { id: "p-two", name: "Second" }] as never, error: null, loading: false } });
+  },
 });
-afterEach(() => {
-  useConnection.setState({ offline: false });
-});
-
-const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  const table = await screen.findByRole("table", { name: "Providers" });
-  await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
-  return screen.findByRole("heading", { level: 2, name });
-};
-const openTab = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(await screen.findByRole("tab", { name: name === "Behavior" ? "Advanced" : name }));
-  return screen.findByRole("tabpanel");
-};
-const writes = () => wireWrites().filter((call) => !call.path.endsWith("/preferences/query"));
 
 describe("behavior readback and account defaults", () => {
   it("provider-behavior: requested comes from the saved account default, sent/confirmed from the last actual turn; save and clear write the service", async () => {
@@ -171,5 +155,220 @@ describe("behavior readback and account defaults", () => {
     await openTab(user, "Advanced");
     await screen.findByRole("heading", { name: "Account default" });
     expect(screen.queryByRole("switch", { name: "Warm the next turn" })).toBeNull();
+  });
+
+  it("Pi BehaviorArea prefers selected instance base_url over base engine endpoint_origin and reads thinking exclusions from effectiveMatrix", async () => {
+    const basePi = {
+      id: "pi",
+      name: "Pi",
+      available: true,
+      endpoint_origin: "https://base.pi.example",
+      account: null,
+      instance_of: null,
+    } as never;
+    const altPi = {
+      id: "pi-alt",
+      name: "Pi Alt",
+      available: true,
+      endpoint_origin: "https://alt.pi.example",
+      account: "alt",
+      instance_of: "pi",
+    } as never;
+    const altInstance = {
+      id: "pi-alt",
+      engine: "pi",
+      name: "Pi Alt",
+      base_url: "https://custom.alt.example",
+      server_url: null,
+    } as never;
+    const baseMatrix = {
+      engine: "pi",
+      family: "pi",
+      reasoning: { values: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] },
+      controls: [],
+    } as never;
+    const altMatrix = {
+      engine: "pi-alt",
+      family: "pi",
+      reasoning: { values: [{ id: "low", label: "Low" }, { id: "xhigh", label: "Extra high" }] },
+      controls: [],
+    } as never;
+    const prevModels = useModelStore.getState().byEngine;
+    useModelStore.setState((state) => ({
+      ...state,
+      byEngine: {
+        ...state.byEngine,
+        "pi-alt": {
+          engine: "pi-alt",
+          checked_at: "2026-12-01T00:00:00Z",
+          source: "engine",
+          models: [
+            {
+              id: "acme/pi-model",
+              label: "acme/pi-model",
+              options: [{ id: "effort", label: "Reasoning effort", values: [{ id: "low", label: "Low" }] }],
+            },
+          ],
+        } as never,
+      },
+    }));
+    const behaviorSpy = vi.spyOn(settingsApi, "providerBehavior").mockResolvedValue({
+      engine: "pi",
+      account: "pi-alt",
+      model: "acme/pi-model",
+      options: [],
+      selection: { schema_version: 1, provider: "pi", model: "acme/pi-model", options: {} },
+      generation: "g1",
+      layers: [],
+      readback: "none",
+      applies: "next_turn",
+    } as never);
+    const capSpy = vi.spyOn(readiness, "useEngineCapabilities").mockImplementation((id) => ({
+      entry: id === "pi-alt" ? altMatrix : baseMatrix,
+      loading: false,
+      error: null,
+    }));
+    let mounted: ReturnType<typeof render> | null = null;
+    try {
+      mounted = render(
+        <BehaviorArea
+          engine={basePi}
+          engines={[basePi, altPi]}
+          instances={[altInstance]}
+          matrix={baseMatrix}
+          record={null}
+          onOpenModels={() => undefined}
+          onRefreshModels={() => undefined}
+        />,
+      );
+      await screen.findByText("https://custom.alt.example");
+      expect(screen.queryByText("https://base.pi.example")).toBeNull();
+      const table = screen.getByRole("table", { name: "Thinking values per model" });
+      expect((await within(table).findAllByText("Extra high excluded")).length).toBeGreaterThan(0);
+      expect(within(table).queryByText("High excluded")).toBeNull();
+    } finally {
+      mounted?.unmount();
+      useModelStore.setState({ byEngine: prevModels });
+      behaviorSpy.mockRestore();
+      capSpy.mockRestore();
+    }
+  });
+
+  it("reports post-save and stale-generation refresh failures instead of swallowing them", async () => {
+    const engine = { id: "codex", name: "Codex", tier: "native", installed: true, auth: "logged_in", capabilities: {} } as never;
+    const initialView = {
+      engine: "codex",
+      model: "gpt-6-astra",
+      options: [{ id: "model", label: "Model", offered: ["gpt-6-astra"], requested: "gpt-6-astra" }],
+      selection: { schema_version: 1, provider: "codex", model: "gpt-6-astra", options: {} },
+      generation: "g1",
+      layers: [],
+      readback: "none",
+      applies: "next_turn",
+    };
+    const behaviorSpy = vi.spyOn(settingsApi, "providerBehavior")
+      .mockResolvedValueOnce(initialView as never)
+      .mockRejectedValueOnce(new ApiFailure("unavailable", "Behavior refresh offline.", 503))
+      .mockRejectedValueOnce(new ApiFailure("unavailable", "Stale refresh offline.", 503));
+    const saveSpy = vi.spyOn(settingsApi, "setProviderBehavior")
+      .mockResolvedValueOnce({} as never)
+      .mockRejectedValueOnce(new ApiFailure("model_generation_stale", "stale", 409));
+    try {
+      const user = userEvent.setup();
+      render(
+        <BehaviorArea
+          engine={engine}
+          engines={[engine]}
+          instances={[]}
+          matrix={null}
+          record={null}
+          onOpenModels={() => undefined}
+          onRefreshModels={() => undefined}
+        />,
+      );
+      const saveBtn = await screen.findByRole("button", { name: "Save account default" });
+      await user.click(saveBtn);
+      expect(await screen.findByText("Account default updated")).toBeVisible();
+      expect(screen.queryByText("Account default wasn’t saved")).toBeNull();
+      expect(await screen.findByText("Couldn’t refresh behavior view")).toBeVisible();
+      expect(screen.getByText("Behavior refresh offline.")).toBeVisible();
+
+      await user.click(saveBtn);
+      expect(await screen.findByText("Account default wasn’t saved")).toBeVisible();
+      expect(screen.getByText(/refreshing the latest view failed/i)).toBeVisible();
+      expect(screen.queryByText(/The new view is shown/)).toBeNull();
+
+      // Clicking Retry after a stale-generation refresh failure clears both the refresh warning and the stale-refresh error.
+      behaviorSpy.mockResolvedValueOnce({ ...initialView, generation: "g2" } as never);
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(screen.queryByText("Couldn’t refresh behavior view")).toBeNull());
+      expect(screen.queryByText(/refreshing the latest view failed/i)).toBeNull();
+    } finally {
+      behaviorSpy.mockRestore();
+      saveSpy.mockRestore();
+    }
+  });
+
+  it("ignores a late reloadView failure from account A after switching to account B", async () => {
+    const accountA = { id: "codex", name: "Codex A", tier: "native", installed: true, auth: "logged_in", account: "a@example.com", capabilities: {} } as never;
+    const accountB = { id: "codex-b", name: "Codex B", tier: "native", installed: true, auth: "logged_in", account: "b@example.com", instance_of: "codex", capabilities: {} } as never;
+    const viewFor = (model: string, account?: string) => ({
+      engine: "codex",
+      ...(account ? { account } : {}),
+      model,
+      options: [{ id: "model", label: "Model", offered: [model], requested: model }],
+      selection: { schema_version: 1, provider: "codex", model, options: {} },
+      generation: "g1",
+      layers: [],
+      readback: "none",
+      applies: "next_turn",
+    }) as never;
+
+    const deferredA: { reject: ((reason?: unknown) => void) | null } = { reject: null };
+    let reloadASignal: AbortSignal | undefined;
+    let accountACalls = 0;
+    const behaviorSpy = vi.spyOn(settingsApi, "providerBehavior").mockImplementation((_engineId, query, signal) => {
+      if (query?.account === "codex-b") return Promise.resolve(viewFor("gpt-6-b", "codex-b"));
+      accountACalls += 1;
+      if (accountACalls === 1) return Promise.resolve(viewFor("gpt-6-a"));
+      reloadASignal = signal;
+      return new Promise((_, reject) => {
+        deferredA.reject = reject;
+      });
+    });
+    const saveSpy = vi.spyOn(settingsApi, "setProviderBehavior").mockResolvedValueOnce({} as never);
+    try {
+      const user = userEvent.setup();
+      render(
+        <BehaviorArea
+          engine={accountA}
+          engines={[accountA, accountB]}
+          instances={[]}
+          matrix={null}
+          record={null}
+          onOpenModels={() => undefined}
+          onRefreshModels={() => undefined}
+        />,
+      );
+      const saveBtn = await screen.findByRole("button", { name: "Save account default" });
+      await user.click(saveBtn);
+      await waitFor(() => expect(deferredA.reject).not.toBeNull());
+
+      // Switch to Account B while Account A's post-save reloadView is still pending.
+      await user.click(screen.getByRole("button", { name: "Codex B" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Codex B" })).toHaveAttribute("aria-pressed", "true"));
+      expect(reloadASignal?.aborted).toBe(true);
+
+      // Even if Account A's underlying promise rejects late, Account B must not show A's refreshError.
+      deferredA.reject?.(new ApiFailure("unavailable", "Account A reload exploded.", 503));
+      await Promise.resolve();
+      await Promise.resolve();
+      await waitFor(() => expect(screen.getByRole("combobox", { name: "Account default model" })).toHaveValue("gpt-6-b"));
+      expect(screen.queryByText("Couldn’t refresh behavior view")).toBeNull();
+      expect(screen.queryByText("Account A reload exploded.")).toBeNull();
+    } finally {
+      behaviorSpy.mockRestore();
+      saveSpy.mockRestore();
+    }
   });
 });

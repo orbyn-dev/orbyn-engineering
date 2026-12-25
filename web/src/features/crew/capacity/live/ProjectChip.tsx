@@ -4,7 +4,7 @@ import { useVisibleProjects, useWorkspace } from "../../../../product/state/work
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { Menu, type MenuItem } from "../../../../ui/Menu";
 import { Presence } from "../../../../ui/Presence";
-import { useCrewFlag } from "../../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../../product/state/connection";
 import { Frame } from "../../shared/Frame";
 import { Ic } from "../../shared/parts";
 

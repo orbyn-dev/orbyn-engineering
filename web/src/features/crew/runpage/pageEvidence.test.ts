@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { PageDetail } from "../../../generated/PageDetail";
-import { cleanText } from "./runExport";
+import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
+import { cleanText, runPageModel } from "./runExport";
 import { pageEvidence } from "./pageEvidence";
 
 const lines = (page: PageDetail | null | undefined) => pageEvidence(page, cleanText);
@@ -42,5 +43,32 @@ describe("what a page check observed, as lines", () => {
     expect(line).not.toContain("\u0007");
     expect(line).not.toContain("sk-aaaa");
     expect(line!.length).toBeLessThanOrEqual(180);
+  });
+
+  it("formats finding.where using the validated safe-integer line number in runPageModel", () => {
+    const detail: FlowTaskDetail = {
+      crew: "app",
+      row: {
+        id: "t1",
+        name: "Check lines",
+        state: "completed",
+        round: 1,
+        updated_at: "2026-12-16T10:00:00Z",
+        cells: [],
+        waiting_on: null,
+        engine: null,
+      },
+      brief: { purpose: "Verify line sanitization", files: [], budget_turns: 1, budget_minutes: 1 },
+      route: null,
+      findings: [
+        { path: "src/app.ts", line: 1.5, claim: "non-int", lane: "correctness", round: 1, severity: "low", check: "confirmed", status: "open", blocks: false },
+        { path: "src/inf.ts", line: Number.POSITIVE_INFINITY, claim: "inf", lane: "correctness", round: 1, severity: "low", check: "confirmed", status: "open", blocks: false },
+      ],
+      gates: [],
+      merge: null,
+    } as unknown as FlowTaskDetail;
+    const model = runPageModel(detail, "2026-12-16T10:05:00Z");
+    expect(model.findings[0]).toMatchObject({ line: 0, where: "src/app.ts" });
+    expect(model.findings[1]).toMatchObject({ line: 0, where: "src/inf.ts" });
   });
 });

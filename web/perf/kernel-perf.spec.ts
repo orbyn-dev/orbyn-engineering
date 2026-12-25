@@ -3,7 +3,7 @@ import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_ENGINE, startService, type Service } from "../e2e/real/service";
-import { browserTreeMemory, clearResources, daemonRssMb, journey, quietFrames, readResources, round, stats, twoFrames, type Journey, type Stats } from "./harness";
+import { browserTreeMemory, clearResources, daemonRssMb, journey, mean, quietFrames, raw, readResources, round, stats, twoFrames, type Journey } from "./harness";
 import { INBOX_PLAN_MARKER, installInboxInterruption, measureInboxChatWarm, seedWorkerInboxThread, verifyInboxChatRoundTrip, verifyInboxThreadSwitch, type InboxThreadSeed } from "./inboxFixture";
 
 /**
@@ -70,9 +70,10 @@ async function settled(threadId: string) {
   throw new Error(`thread ${threadId} did not settle`);
 }
 
-async function fresh() {
+async function fresh(initScript?: string) {
   const browser = await chromium.launch({ args: ["--in-process-gpu"] });
   const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  if (initScript) await context.addInitScript(initScript);
   const page = await context.newPage();
   page.on("pageerror", (error) => pageErrors.push(error.message));
   const cdp = await context.newCDPSession(page);
@@ -98,23 +99,6 @@ const INIT = `(() => {
   const check = () => { if (!w.__perf.firstUsable && document.querySelector(".sidebar-nav") && document.querySelector("main, [role=main]")) { requestAnimationFrame(() => { w.__perf.firstUsable = performance.now(); }); } };
   new MutationObserver(check).observe(document, { subtree: true, childList: true });
 })();`;
-
-async function freshWithInit() {
-  const browser = await chromium.launch({ args: ["--in-process-gpu"] });
-  const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-  await context.addInitScript(INIT);
-  const page = await context.newPage();
-  page.on("pageerror", (error) => pageErrors.push(error.message));
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("Performance.enable");
-  const heap = async () => {
-    await cdp.send("HeapProfiler.collectGarbage");
-    const { metrics } = await cdp.send("Performance.getMetrics");
-    const metric = (name: string) => metrics.find((m: { name: string }) => m.name === name)?.value ?? 0;
-    return { heap_used_mb: round((await metric("JSHeapUsedSize")) / 2 ** 20), dom_nodes: await metric("Nodes") };
-  };
-  return { browser, context, page, heap };
-}
 
 async function makeThread(title: string, turns: number): Promise<string> {
   const thread = await api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine, model: null, title, worktree: null, skill_profile: null });
@@ -151,7 +135,6 @@ async function seedCrewInbox() {
     const list = await api<{ items: { kind: string; thread_id?: string | null; name?: string }[] }>("GET", "/api/crew/needs-you");
     items = list.items;
     if (items.some((item) => item.kind === "could_not_start")) break;
-    await api("GET", "/api/crew/needs-you");
   }
   return { count: items.length, kinds: [...new Set(items.map((item) => item.kind))], thread_rows: items.filter((item) => item.thread_id).length };
 }
@@ -164,9 +147,6 @@ async function openThread(page: Page, id: string, title: string, checkMarker = t
 async function backHome(page: Page): Promise<Journey> {
   return journey(page, () => page.goBack().then(() => undefined), { selectors: [".home-stack"], pointer: false }, 30_000);
 }
-
-const mean = (journeys: Journey[], key: keyof Journey): Stats => stats(journeys.map((j) => j[key]));
-const raw = (journeys: Journey[]) => ({ page_ms: journeys.map((j) => j.page_ms), wall_ms: journeys.map((j) => j.wall_ms) });
 
 test.beforeAll(async () => {
   test.setTimeout(3_600_000);
@@ -215,7 +195,7 @@ test("cold browser load (warm daemon), warm reload and idle memory", async () =>
   test.setTimeout(900_000);
   const cold: { first: number; lcp: number; cls: number; heap: number; nodes: number; wall: number }[] = [];
   for (let i = 0; i < COLD; i++) {
-    const { browser, page, heap } = await freshWithInit();
+    const { browser, page, heap } = await fresh(INIT);
     try {
       const wall = performance.now();
       await page.goto(service.page);
@@ -231,7 +211,7 @@ test("cold browser load (warm daemon), warm reload and idle memory", async () =>
       await browser.close();
     }
   }
-  const { browser, page } = await freshWithInit();
+  const { browser, page } = await fresh(INIT);
   const warm: { first: number; wall: number }[] = [];
   try {
     await page.goto(service.page);
@@ -246,7 +226,7 @@ test("cold browser load (warm daemon), warm reload and idle memory", async () =>
     await browser.close();
   }
   // True idle window: fresh browser, cold load, quiet 3 s, then daemon/browser memory.
-  const idleBrowser = await freshWithInit();
+  const idleBrowser = await fresh(INIT);
   const idle: Record<string, unknown>[] = [];
   try {
     await idleBrowser.page.goto(service.page);

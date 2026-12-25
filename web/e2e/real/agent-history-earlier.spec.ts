@@ -13,12 +13,11 @@ import { startProject, type Service } from "./service";
  */
 
 let service: Service;
-let projectId = "";
 const SESSION = "5b0c1f4e-2d36-4a8b-9c71-0e5a3b7d4f10";
 const COUNT = 120;
 
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject());
+  ({ service } = await startProject());
 });
 test.afterAll(() => service.stop());
 
@@ -61,7 +60,6 @@ test("Show earlier reads the imported session's pages, and a moved file shows th
   await banner.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("region", { name: "Earlier messages" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("status").filter({ hasText: "couldn’t be read" })).toHaveCount(0);
-  void projectId;
 });
 
 test("a Codex session imported from its rollout file shows its earlier messages in the page", async ({ page }) => {

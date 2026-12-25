@@ -4,18 +4,9 @@ import { ApiFailure } from "../../api/client";
 import { PIXEL_PNG } from "../../../mock/devices";
 import { DeviceView } from "./DeviceView";
 import { setDevicesApi } from "./api";
-import type { ActionResult, ActionType, Device, DeviceAction, DeviceDetail, DeviceList, DevicesApi } from "./contract";
+import type { ActionResult, ActionType, DeviceAction, DeviceDetail } from "./contract";
 import { setDevicesPlannedApi } from "./planned";
-
-const DEVICE: Device = {
-  id: "android:Pixel_8_API_35",
-  name: "Pixel 8",
-  platform: "android",
-  state: "booted",
-  version: "15",
-  foldable: false,
-  orientation: "portrait",
-};
+import { PIXEL_DEVICE as DEVICE, flushLiveTimers as flush, installDeviceApi } from "./tests/test-support";
 
 const answer = (): ActionResult => ({ ok: true, device: DEVICE, image: PIXEL_PNG });
 
@@ -24,38 +15,13 @@ function install(options: {
   act?: (action: DeviceAction) => Promise<ActionResult>;
   detail?: () => Promise<DeviceDetail>;
 } = {}) {
-  const calls: DeviceAction[] = [];
-  const api: DevicesApi = {
-    list: async (): Promise<DeviceList> => ({ devices: [DEVICE], platforms: [] }),
-    detail: async (): Promise<DeviceDetail> => options.detail
-      ? options.detail()
-      : ({ ...DEVICE, actions: options.actions ?? ["screenshot", "frame", "power_off"] }),
-    act: async (id, action) => {
-      if (id !== DEVICE.id) throw new Error("wrong device");
-      calls.push(action);
-      return options.act ? options.act(action) : answer();
-    },
-    tools: async () => ({ tools: [], checked_at: "2026-11-08T10:00:00Z" }),
-    installAgentDevice: async () => ({ state: "done" as const }),
-    start: async () => { throw new Error("not used"); },
-    restart: async () => { throw new Error("not used"); },
-  };
-  setDevicesApi(api);
+  const { api, calls } = installDeviceApi({ ...options, image: PIXEL_PNG, checkId: true });
   return { api, calls };
 }
 
 function renderView() {
   return render(<DeviceView device={DEVICE} onChanged={() => {}} onGone={() => {}} onRestart={() => {}} />);
 }
-
-const flush = async (ms = 0) => {
-  // The stream chains several awaits (detail, visibility, act); a few zero-timer turns flush them all inside act.
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(ms);
-    for (let turn = 0; turn < 3; turn += 1) await vi.advanceTimersByTimeAsync(0);
-    await Promise.resolve();
-  });
-};
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => {

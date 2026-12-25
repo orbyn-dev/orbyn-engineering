@@ -47,13 +47,6 @@ describe("the wide settings panel", () => {
     }
     expect(screen.queryByRole("navigation", { name: "Settings pages" })).toBeNull();
   });
-
-  it("marks the parent page while one of its sub-pages is open", async () => {
-    render(<SettingsPage section="general" sub="theme-editor" onClose={() => undefined} />);
-    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    expect(within(nav).getByRole("link", { current: "page" })).toHaveTextContent("General");
-    expect(within(nav).getAllByRole("link", { current: "page" })).toHaveLength(1);
-  });
 });
 
 describe("the narrow settings horizontal category strip (UX-060)", () => {
@@ -113,7 +106,7 @@ describe("the narrow settings horizontal category strip (UX-060)", () => {
     expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ inline: "nearest", block: "nearest" });
   });
 
-  it("uses the narrow strip + back link at <= 767px and restores the desktop sidebar + breadcrumb from 768px", async () => {
+  it("uses the narrow strip at <= 767px and restores the desktop sidebar from 768px", async () => {
     const pages = readCss("features/settings/styles/settings-extras.css");
     expect(pages).toContain("@media (max-width: 767px)");
     expect(pages).not.toMatch(/@media\s*\(max-width:\s*599px\)/);
@@ -121,13 +114,8 @@ describe("the narrow settings horizontal category strip (UX-060)", () => {
     for (const width of [768, 1024]) {
       setViewportWidth(width);
       observeWidth(width);
-      const { unmount } = render(<SettingsPage section="general" sub="theme-editor" onClose={() => undefined} />);
-      const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
-      expect(within(crumbs).getByRole("link", { name: "Settings" })).toBeVisible();
-      expect(within(crumbs).getByRole("link", { name: "General" })).toBeVisible();
-      expect(within(crumbs).getByText("Theme editor")).toHaveAttribute("aria-current", "page");
-      expect(screen.queryByRole("link", { name: /^Back to/ })).toBeNull();
-      const nav = screen.getByRole("navigation", { name: "Settings sections" });
+      const { unmount } = render(<SettingsPage section="general" onClose={() => undefined} />);
+      const nav = await screen.findByRole("navigation", { name: "Settings sections" });
       expect(nav).toHaveClass("settings-nav");
       unmount();
     }
@@ -135,10 +123,8 @@ describe("the narrow settings horizontal category strip (UX-060)", () => {
     for (const width of [600, 767]) {
       setViewportWidth(width);
       observeWidth(width);
-      const { unmount } = render(<SettingsPage section="general" sub="theme-editor" onClose={() => undefined} />);
-      expect(await screen.findByRole("link", { name: "Back to General" })).toBeVisible();
-      expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
-      const nav = screen.getByRole("navigation", { name: "Settings sections" });
+      const { unmount } = render(<SettingsPage section="general" onClose={() => undefined} />);
+      const nav = await screen.findByRole("navigation", { name: "Settings sections" });
       expect(nav).toHaveClass("settings-nav-strip");
       unmount();
     }

@@ -1,7 +1,7 @@
 import type { UsageReport, UsageRequestPage } from "../../api/types";
-import { usageTotals, type UsageDays, type UsageMetric } from "./usageModel";
+import { usageTotals, type UsageDays } from "./usageModel";
 import { formatHit, readRequestPage, requestEvidence, formatCount } from "./usageReadings";
-import { ReadingTag, UsageDisclosure, type ReadingTone } from "./UsageParts";
+import { ReadingCard, ReadingTag, UsageDisclosure, type ReadingTone } from "./UsageParts";
 import { UsageCoverage } from "./UsageCoverage";
 
 function LayerRow({
@@ -29,16 +29,6 @@ function LayerRow({
   );
 }
 
-function ReadingCard({ label, value, note }: { label: string; value: string; note: string }) {
-  return (
-    <div className="usage-reading-card">
-      <small>{label}</small>
-      <b>{value}</b>
-      <span>{note}</span>
-    </div>
-  );
-}
-
 /**
  * Tokens overview (usage-overview, usage-overview-narrow): measured tokens from request-level
  * evidence with cache reads, reasoning and unknown splits shown honestly, separate from cost,
@@ -58,7 +48,6 @@ export function UsageTokensOverview({
   only: string | null;
   now: number;
   nameOf(engine: string): string;
-  onTab?(tab: UsageMetric): void;
 }) {
   const engines = report.engines.filter((engine) => engine.status !== "no_history" && (!only || engine.engine === only));
   const models = engines.flatMap((engine) => engine.models);

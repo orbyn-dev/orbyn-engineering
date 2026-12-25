@@ -17,7 +17,6 @@ import { ComputerUsePage } from "./ComputerUsePage";
 import {
   COMPILED_PLUGIN_PANELS,
   createCompiledPanelRegistry,
-  resolvePluginDetailPanel,
   resolvePluginPanel,
 } from "./pluginPanelRegistry";
 import { StreamingVoicePage } from "./StreamingVoicePage";
@@ -57,7 +56,6 @@ describe("pluginPanelRegistry", () => {
 
     expect(COMPILED_PLUGIN_PANELS).toHaveLength(11);
     for (const [pluginId, expected] of cases) {
-      expect(resolvePluginDetailPanel(pluginId, null)).toBe(expected);
       expect(resolvePluginPanel(pluginId, null)).toEqual({ Component: expected, source: "id", unavailableReason: null, availability: null });
     }
   });
@@ -73,8 +71,7 @@ describe("pluginPanelRegistry", () => {
 
   it("returns null for unknown plugin IDs, prefixed IDs, and prototype keys", () => {
     for (const id of ["unknown_plugin", "sem_alias", "mcp:github", "constructor", "toString"]) {
-      expect(resolvePluginDetailPanel(id, null)).toBeNull();
-      expect(resolvePluginPanel(id, null).source).toBe("fallback");
+      expect(resolvePluginPanel(id, null)).toEqual({ Component: null, source: "fallback", unavailableReason: null, availability: null });
     }
   });
 

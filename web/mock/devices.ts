@@ -15,8 +15,8 @@ import { ApiFailure } from "../src/api/client.ts";
 import type { DeviceToolRow } from "../src/generated/DeviceToolRow.ts";
 import type { ActionResult, ActionType, Device, DeviceAction, DeviceDetail, DeviceList, DeviceState, DevicesApi, Fold, PlatformStatus } from "../src/features/devices/contract.ts";
 import { createDeviceToolsMock, type DeviceToolsMock } from "./deviceTools.ts";
-export { createAgentDeviceApiMock, createAgentMock } from "./agentDeviceApi.ts";
-export { createDeviceToolsApiMock, createToolsMock, deviceElementsFixture, deviceToolsFixture } from "./deviceToolsApi.ts";
+export { createAgentDeviceApiMock } from "./agentDeviceApi.ts";
+export { createDeviceToolsApiMock, deviceElementsFixture, deviceToolsFixture } from "./deviceToolsApi.ts";
 import type { DeviceAgentState, DeviceLiveFrame, DevicePoint, DevicePointerInput, DeviceTool, DevicesLivePlannedApi, DevicesPlannedApi, InstallProgress, ToolSnapshot, ToolVersions } from "../src/features/devices/planned.ts";
 
 
@@ -102,6 +102,15 @@ export function createDevicesMock(init: { devices?: Device[] | null; platforms?:
     const base: ActionType[] = ["screenshot", "rotate", "button", "power_off"];
     return device.foldable ? [...base, "fold", "unfold", "hinge", "hinge_preset"] : base;
   };
+  const boot = async (id: string, action: "start" | "restart") => {
+    writes.push(`${id}:${action}`);
+    await wait();
+    const device = find(id);
+    if (fail !== null) { const code = fail; fail = null; refuse(code); }
+    const { unresponsive_secs: _a, exit_code: _b, ended_secs_ago: _c, ...rest } = device;
+    devices.set(id, { ...rest, state: "booted" });
+    return devices.get(id)!;
+  };
   return {
     writes,
     deviceTools,
@@ -113,24 +122,8 @@ export function createDevicesMock(init: { devices?: Device[] | null; platforms?:
       await wait();
       return deviceTools.list();
     },
-    async start(id) {
-      writes.push(`${id}:start`);
-      await wait();
-      const device = find(id);
-      if (fail !== null) { const code = fail; fail = null; refuse(code); }
-      const { unresponsive_secs: _a, exit_code: _b, ended_secs_ago: _c, ...rest } = device;
-      devices.set(id, { ...rest, state: "booted" });
-      return devices.get(id)!;
-    },
-    async restart(id) {
-      writes.push(`${id}:restart`);
-      await wait();
-      const device = find(id);
-      if (fail !== null) { const code = fail; fail = null; refuse(code); }
-      const { unresponsive_secs: _a, exit_code: _b, ended_secs_ago: _c, ...rest } = device;
-      devices.set(id, { ...rest, state: "booted" });
-      return devices.get(id)!;
-    },
+    start: (id) => boot(id, "start"),
+    restart: (id) => boot(id, "restart"),
     async installAgentDevice() {
       return deviceTools.install();
     },
@@ -335,19 +328,18 @@ export function createDevicesPlannedMock(init: {
     async install(platform, onProgress: (progress: InstallProgress) => void) {
       this.installs += 1;
       const lines = ["$ orbyn install agent-device"];
-      const emit = (progress: InstallProgress) => onProgress(progress);
-      emit({ state: "installing", done: 0, total: 340, line: "Downloading agent-device-0.9.3.tgz", lines });
+      onProgress({ state: "installing", done: 0, total: 340, line: "Downloading agent-device-0.9.3.tgz", lines });
       await wait();
-      emit({ state: "installing", done: 212, total: 340, line: "Downloading agent-device-0.9.3.tgz", lines });
+      onProgress({ state: "installing", done: 212, total: 340, line: "Downloading agent-device-0.9.3.tgz", lines });
       await wait();
       if (failInstall) {
         failInstall = false;
         lines.push("Error: Connection reset (ECONNRESET)");
-        emit({ state: "failed", done: 212, total: 340, line: "Could not download. The connection dropped at 212 KB.", error: "Connection reset (ECONNRESET)", lines });
+        onProgress({ state: "failed", done: 212, total: 340, line: "Could not download. The connection dropped at 212 KB.", error: "Connection reset (ECONNRESET)", lines });
         throw new ApiFailure("tool_failed", "Could not download. The connection dropped at 212 KB.", 502);
       }
       lines.push("Installed agent-device 0.9.3");
-      emit({ state: "done", done: 340, total: 340, line: "Installed agent-device 0.9.3", lines });
+      onProgress({ state: "done", done: 340, total: 340, line: "Installed agent-device 0.9.3", lines });
       for (const platform of ["ios", "android"] as const) {
         tools.set(platform, (tools.get(platform) ?? []).map((tool) => tool.id === "agent-device" ? { ...tool, state: "ready", version: "0.9.3" } : tool));
       }

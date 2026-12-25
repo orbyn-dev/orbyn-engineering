@@ -190,3 +190,41 @@ fn matches(def: &TriggerDef, crew: &BackgroundRow) -> bool {
             TriggerKind::Manual => matches!(crew.trigger_kind.as_str(), "ci_failure" | "schedule"),
         }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use orbyn_contracts as wire;
+    use serde_json::json;
+
+    use crate::crew::tests::support::harness::{Turn, world};
+
+    #[tokio::test]
+    async fn fresh_ci_crew_skips_disabled_retargeted_or_deleted_rows() {
+        let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+        let project_id = w.core.store.thread(&w.lead).unwrap().project_id;
+        let body: wire::BackgroundCrewCreate = serde_json::from_value(json!({
+            "project_id": project_id,
+            "name": "ci-watch",
+            "template": "fix_failing_ci",
+            "trigger": { "kind": "ci_failure", "branch": "main" },
+            "budget": { "turns": 10, "minutes": 30 },
+            "daily": { "runs": 100, "turns": 1000 },
+            "utc_offset_minutes": 0
+        }))
+        .unwrap();
+        let created = w.core.background_create(&body).await.unwrap();
+        w.core.background_set_enabled(&created.id, true).unwrap();
+
+        assert!(w.core.fresh_ci_crew(&created.id, "main").is_some());
+        assert!(w.core.fresh_ci_crew(&created.id, "release").is_none());
+
+        w.core.background_set_enabled(&created.id, false).unwrap();
+        assert!(w.core.fresh_ci_crew(&created.id, "main").is_none());
+
+        w.core.background_set_enabled(&created.id, true).unwrap();
+        w.core.background_delete(&created.id).unwrap();
+        assert!(w.core.fresh_ci_crew(&created.id, "main").is_none());
+    }
+}

@@ -5,7 +5,9 @@ import { IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 
-export type DiffSource = "worktree" | "staged" | "turn" | "thread" | "branch" | "commit";
+import type { DiffSource } from "../../../product/diff";
+
+export type { DiffSource };
 
 export const DIFF_SOURCES: { id: DiffSource; label: string }[] = [
   { id: "worktree", label: "Working tree" },

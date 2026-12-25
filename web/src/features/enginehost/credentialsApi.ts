@@ -35,7 +35,6 @@ function choiceOf(state: EngineCredentialsState, declined: boolean, optedIn: boo
     case "off": return declined ? "declined" : "not_asked";
     // Opted in with no key: the state a failed key write leaves behind, read from the service so a reload shows it too.
     case "not_saved": return optedIn ? "opted_in_no_key" : "not_asked";
-    default: return "not_asked";
   }
 }
 

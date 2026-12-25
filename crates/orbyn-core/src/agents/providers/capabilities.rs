@@ -382,7 +382,6 @@ const BUILT_IN_NATIVE: &[&str] = &["claude", "codex"];
 
 fn catalog_row(
     id: &str,
-    tier: EngineTier,
     engines: &[EngineStatus],
     registry: &ProviderAdapterRegistry,
 ) -> EngineControlMatrixEntry {
@@ -391,7 +390,7 @@ fn catalog_row(
     {
         return adapter.capabilities(status);
     }
-    declaration(id, Some(tier))
+    declaration(id, None)
 }
 
 /// The capability matrix for the live registry plus every known engine. A known engine is
@@ -408,10 +407,10 @@ pub fn capability_matrix_with_registry(
 ) -> EngineControlMatrix {
     let mut entries: Vec<EngineControlMatrixEntry> = Vec::new();
     for engine in BUILT_IN_NATIVE {
-        entries.push(catalog_row(engine, EngineTier::Native, engines, registry));
+        entries.push(catalog_row(engine, engines, registry));
     }
     for known in KNOWN_ENGINES {
-        entries.push(catalog_row(known.id, EngineTier::Acp, engines, registry));
+        entries.push(catalog_row(known.id, engines, registry));
     }
     for status in engines {
         if entries.iter().any(|entry| entry.engine == status.id) {
@@ -423,8 +422,6 @@ pub fn capability_matrix_with_registry(
         } else {
             let mut row = declaration(family, Some(status.tier));
             row.engine = status.id.clone();
-            row.tested_version = tested_version(family);
-            row.unverified = row.tested_version.is_none();
             row
         };
         entries.push(row);

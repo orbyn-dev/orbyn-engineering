@@ -12,6 +12,7 @@ export {
 export { PluginAliasBanner, type PluginAliasBannerProps } from "./ui/PluginAliasBanner";
 export { BrowserProfilesPanel } from "./surfaces/BrowserProfilesPanel";
 export { SemStatusPanel, type SemStatusPanelProps } from "./surfaces/SemStatusPanel";
+export { listBrowserProfiles } from "../../api/endpoints/plugins";
 export {
   ApiFailure,
   api,
@@ -19,7 +20,6 @@ export {
   createBrowserProfile,
   deleteBrowserProfile,
   deviceTools,
-  listBrowserProfiles,
   renameBrowserProfile,
   semStatus,
 } from "./api";

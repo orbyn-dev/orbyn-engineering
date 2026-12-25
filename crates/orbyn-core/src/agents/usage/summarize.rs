@@ -5,10 +5,10 @@ use orbyn_contracts::{
     ServerSettings, TierUsage, TokenCosts, UsageContribution,
 };
 
+pub(super) use super::pricing::split_total;
 use super::pricing::{self, DEFAULT_CURRENCY};
-pub(super) use super::pricing::{price_for, split_total};
 #[cfg(test)]
-use super::scan::ScanResult;
+use super::scan::ScanOutcome;
 use super::{FIRST_CLASS_PROVIDERS, Tokens};
 
 /// One day's tokens and the priced parts of their cost.
@@ -48,13 +48,13 @@ impl DayAcc {
 
 /// Cost totals separated by currency so different currencies are never added together.
 #[derive(Clone, Default)]
-struct CostBook {
+pub(super) struct CostBook {
     estimated: BTreeMap<String, f64>,
     reported: BTreeMap<String, f64>,
     tokens: BTreeMap<String, u64>,
 }
 
-fn normalize_currency(currency: Option<&str>) -> String {
+pub(super) fn normalize_currency(currency: Option<&str>) -> String {
     currency
         .map(str::trim)
         .filter(|text| !text.is_empty())
@@ -63,7 +63,7 @@ fn normalize_currency(currency: Option<&str>) -> String {
 }
 
 impl CostBook {
-    fn add_estimated(&mut self, cost: Option<f64>, currency: Option<&str>) {
+    pub(super) fn add_estimated(&mut self, cost: Option<f64>, currency: Option<&str>) {
         if let Some(cost) = cost.filter(|cost| cost.is_finite() && *cost >= 0.0) {
             *self
                 .estimated
@@ -72,7 +72,7 @@ impl CostBook {
         }
     }
 
-    fn add_reported(&mut self, cost: Option<f64>, currency: Option<&str>) {
+    pub(super) fn add_reported(&mut self, cost: Option<f64>, currency: Option<&str>) {
         if let Some(cost) = cost.filter(|cost| cost.is_finite() && *cost >= 0.0) {
             *self
                 .reported
@@ -87,7 +87,7 @@ impl CostBook {
         }
     }
 
-    fn one_estimated(&self) -> (Option<f64>, Option<String>) {
+    pub(super) fn one_estimated(&self) -> (Option<f64>, Option<String>) {
         if self.estimated.len() == 1 {
             let (currency, cost) = self.estimated.iter().next().expect("one entry");
             (Some(*cost), Some(currency.clone()))
@@ -96,7 +96,7 @@ impl CostBook {
         }
     }
 
-    fn one_reported(&self) -> (Option<f64>, Option<String>) {
+    pub(super) fn one_reported(&self) -> (Option<f64>, Option<String>) {
         if self.reported.len() == 1 {
             let (currency, cost) = self.reported.iter().next().expect("one entry");
             (Some(*cost), Some(currency.clone()))
@@ -253,14 +253,7 @@ fn single_version(versions: &BTreeSet<String>) -> Option<String> {
     }
 }
 
-fn model_usage_accum(
-    engine: &str,
-    model: String,
-    accum: ModelAcc,
-    settings: &ServerSettings,
-    coverage: &mut Vec<String>,
-) -> ModelUsage {
-    let _ = (engine, settings);
+fn model_usage_accum(model: String, accum: ModelAcc, coverage: &mut Vec<String>) -> ModelUsage {
     let mut tokens = Tokens::default();
     let mut costs = CostBook::default();
     let mut split: BTreeMap<String, TokenCosts> = BTreeMap::new();
@@ -353,10 +346,11 @@ pub(super) fn model_usage(
     };
     for (tier, tokens) in tiers {
         let mut tier_acc = TierAccum::default();
-        let estimated = price_for(settings, engine, &model, &tier, "").and_then(|rate| {
-            pricing::estimate_aggregate(&rate, tokens)
-                .map(|split| (split_total(&split), rate, split))
-        });
+        let estimated =
+            pricing::select_rate(settings, engine, &model, &tier, "").and_then(|rate| {
+                pricing::estimate_aggregate(&rate, tokens)
+                    .map(|split| (split_total(&split), rate, split))
+            });
         let (cost, source, version, split, currency) = match estimated {
             Some((cost, rate, split)) => (
                 Some(cost),
@@ -383,8 +377,7 @@ pub(super) fn model_usage(
         );
         accum.tiers.insert(tier, tier_acc);
     }
-    let _ = engine;
-    model_usage_accum(engine, model, accum, settings, &mut coverage)
+    model_usage_accum(model, accum, &mut coverage)
 }
 
 /// `YYYY-MM-DD` of the first day inside a period of `days`, today included.
@@ -504,7 +497,7 @@ pub(super) fn summarize_entries_with(
         } else if reported.is_some() {
             // A provider-reported charge replaces the rate-card estimate for these tokens.
             (None, None, None, None, None)
-        } else if let Some(rate) = price_for(settings, engine, &model, &tier, &day) {
+        } else if let Some(rate) = pricing::select_rate(settings, engine, &model, &tier, &day) {
             let costs = pricing::estimate_aggregate(&rate, tokens);
             let cost = costs.as_ref().map(split_total);
             long_context_caveat |= rate.long_context_threshold.is_some();
@@ -588,13 +581,7 @@ pub(super) fn summarize_entries_with(
     }
     let mut model_usages: Vec<ModelUsage> = Vec::with_capacity(models.len());
     for (model, accum) in models {
-        model_usages.push(model_usage_accum(
-            engine,
-            model,
-            accum,
-            settings,
-            &mut coverage,
-        ));
+        model_usages.push(model_usage_accum(model, accum, &mut coverage));
     }
     let mut unpriced_tokens = 0u64;
     let mut unknown_tokens = 0u64;
@@ -702,24 +689,25 @@ pub(super) fn summarize_entries_with(
 #[cfg(test)]
 pub(super) fn summarize(
     engine: &str,
-    (status, scanned, skipped, totals, history_path): ScanResult,
+    outcome: &ScanOutcome,
     settings: &ServerSettings,
     since: Option<&str>,
 ) -> EngineUsage {
-    let entries = totals
-        .into_iter()
+    let entries = outcome
+        .totals
+        .iter()
         .map(|((day, model, tier), tokens)| Entry {
-            day,
-            model,
-            tier,
-            tokens,
+            day: day.clone(),
+            model: model.clone(),
+            tier: tier.clone(),
+            tokens: *tokens,
             ..Entry::default()
         });
     let source = Source {
-        status,
-        scanned,
-        skipped,
-        history_path,
+        status: outcome.status.clone(),
+        scanned: outcome.scanned,
+        skipped: outcome.skipped,
+        history_path: outcome.history_path.clone(),
     };
     summarize_entries(engine, source, entries, settings, since)
 }

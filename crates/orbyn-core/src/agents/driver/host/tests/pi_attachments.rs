@@ -7,7 +7,7 @@ use std::sync::Arc;
 use orbyn_contracts::{CustomEngine, EngineTier};
 use serde_json::{Value, json};
 
-use super::{fast, node, standin_family, start};
+use super::{fast, node, pi_spec_in, raw_requests, standin_family, start};
 #[cfg(unix)]
 use crate::agents::driver::EngineDriver;
 use crate::agents::driver::acp::AcpDriver;
@@ -25,19 +25,7 @@ fn pi_driver(rig: &super::Rig) -> HostDriver {
 }
 
 fn pi_spec(prompt: &str) -> RunSpec {
-    let mut run = super::spec(prompt);
-    let dir = std::env::temp_dir().join(format!("orbyn-pi-att-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    run.run_dir = dir;
-    run.mcp_url = None;
-    run
-}
-
-fn raw_requests(rig: &super::Rig) -> Vec<Value> {
-    rig.raw()
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
+    pi_spec_in(prompt, "orbyn-pi-att")
 }
 
 #[tokio::test]

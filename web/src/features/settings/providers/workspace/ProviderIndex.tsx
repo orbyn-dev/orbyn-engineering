@@ -13,7 +13,7 @@ import { FallbackModel, ProjectModelDefaults } from "../../projects/ProjectModel
 import { useSettingsScope } from "../../rows/SettingsScopeContext";
 import { useProvidersInUse } from "../ProviderTable";
 import {
-  ORBYN_HARNESS_ENGINE_ID, PRIORITY_PROVIDERS, authRequired, authText, baseEngineFor, defaultModelSummary, familyOf,
+  ORBYN_HARNESS_ENGINE_ID, PRIORITY_PROVIDERS, authText, baseEngineFor, defaultModelSummary, familyOf,
   isBuiltinHarness, isCustomAdapter, priorityFamilyOf, readinessStatus, setupFailure, useReadiness,
   type ProviderOpenOptions,
 } from "./providerWorkspaceData";
@@ -22,12 +22,13 @@ import type { InstanceStore } from "../ProviderInstances";
 import { LocalCommandRow } from "../instances/LocalCommandRow";
 import type { ProviderInstanceRecord } from "../providerInstanceData";
 
-type Openable = { onOpen(id: string, options?: ProviderOpenOptions): void };
-
 function runtimeCell(engine: EngineStatus | null, record: ReturnType<typeof useReadiness>["record"]): string {
   if (!engine || !engine.installed) return "—";
   return engine.version ?? record?.runtime.version ?? "—";
 }
+
+const isSignedOut = (engine: EngineStatus) =>
+  engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out";
 
 function accountLines(engine: EngineStatus | null, record: ReturnType<typeof useReadiness>["record"], allEngines: readonly EngineStatus[], instances: readonly ProviderInstanceRecord[], limited: boolean): string[] {
   if (!engine) return ["—"];
@@ -37,17 +38,17 @@ function accountLines(engine: EngineStatus | null, record: ReturnType<typeof use
   if (instanceEngines.length > 0) {
     const lines: string[] = [];
     const includeBase = family === "deepseek" || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
-    if (includeBase) lines.push(authText(engine, record));
+    if (includeBase) lines.push(isSignedOut(engine) ? "—" : authText(engine, record));
     for (const instance of instanceEngines) {
       const stored = instances.find((entry) => entry.id === instance.id);
       const name = stored?.name ?? instance.id;
       if (family === "opencode") lines.push(`${name} · ${stored?.server_url ? "compatible endpoint" : "native login"}`);
-      else lines.push(instance.account ? `${name} · ${instance.account}` : authText(instance, null));
+      else lines.push(instance.account ? `${name} · ${instance.account}` : isSignedOut(instance) ? `${name} · —` : authText(instance, null));
     }
     return lines;
   }
-  if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out") {
-    return [authRequired(engine)];
+  if (isSignedOut(engine)) {
+    return ["—"];
   }
   if (engine.auth === "unknown") return [record?.account ? `Signed in · ${record.account}` : "Sign-in unknown"];
   if (engine.auth === "not_applicable") return ["Sign-in not required"];
@@ -70,10 +71,10 @@ function defaultModelCell({ engine, models, limited, status, canModels }: {
   }
   const failingCell = () => ({
     main: "—",
-    small: status.failing === "Authenticated" ? authRequired(engine) : "Not ready",
+    small: status.failing === "Authenticated" ? "" : "Not ready",
   });
   if (status.failing && !canModels) return failingCell();
-  if (models && models.models.length > 0) return defaultModelSummary(engine, models);
+  if (models && models.models.length > 0) return defaultModelSummary(models);
   if (models && models.models.length === 0) {
     return status.failing ? failingCell() : { main: "—", small: "No models" };
   }
@@ -81,7 +82,7 @@ function defaultModelCell({ engine, models, limited, status, canModels }: {
   return { main: "—", small: canModels ? "Models not read yet" : "Not read" };
 }
 
-function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, inUse, limited, onOpen, openable, fallbackNote, offline, epoch }: {
+function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, inUse, limited, onOpen, openable, offline, epoch }: {
   title: string;
   kind: string;
   openId: string;
@@ -92,10 +93,10 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
   inUse: ReturnType<typeof useProvidersInUse>;
   limited: boolean;
   openable: boolean;
-  fallbackNote?: string;
   offline: boolean;
   epoch: number;
-} & Openable) {
+  onOpen(id: string, options?: ProviderOpenOptions): void;
+}) {
   const { record, checking, error } = useReadiness(engine, epoch);
   const setup = setupFailure(record, engine, limited);
   const refreshEngines = useWorkspace((state) => state.refreshEngines);
@@ -142,13 +143,13 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
       <Mark engine={engine ?? { id: title, name: title }} />
       <span className="pw-row-name">
         <b>{title}</b>
-        <small>{engine ? kind : fallbackNote ?? entry?.note ?? "Not set up"}</small>
+        <small>{engine ? kind : entry?.note ?? "Not set up"}</small>
       </span>
     </button>
   ) : (
     <span className="pw-row-static">
       <Mark engine={{ id: entry?.id ?? title, name: title }} />
-      <span className="pw-row-name"><b>{title}</b><small>{fallbackNote ?? entry?.note ?? "External"}</small></span>
+      <span className="pw-row-name"><b>{title}</b><small>{entry?.note ?? "External"}</small></span>
     </span>
   );
   return (
@@ -163,7 +164,7 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
         {limited && record ? <small className="pw-cell-note">Limited support</small> : null}
       </td>
       <td role="cell" data-label="Account">{account.map((line, index) => <span key={index} className="pw-account-line" title={line}>{line}</span>)}</td>
-      <td role="cell" data-label="Default model"><b>{model.main}</b><small>{model.small}</small></td>
+      <td role="cell" data-label="Default model"><b>{model.main}</b>{model.small ? <small>{model.small}</small> : null}</td>
       <td role="cell" data-label="In use">
         {engine ? (
           <ToggleSwitch
@@ -192,7 +193,7 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
   onRecheckAll(): Promise<void>;
   note?: ReactNode;
   footer?: ReactNode;
-} & Openable) {
+}) {
   const scope = useSettingsScope();
   const query = scope?.active ? scope.query : {};
   const defaultsBlocked = Boolean(scope?.loading || scope?.error);

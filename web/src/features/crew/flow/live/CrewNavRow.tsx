@@ -3,7 +3,7 @@ import { routeHref, type Route } from "../../../../product/state/route";
 import { useNeedsYou, type NeedsState } from "../../needsyou/useNeedsYou";
 import { useSharedNeeds } from "../../needsyou/NeedsYouShared";
 import "./flow-live.css";
-import { useCrewFlag } from "./useCrewFlag";
+import { useCrewFlag } from "../../../../product/state/connection";
 
 /** Sidebar Inbox opens the scope the person last chose there; project links live on the folder rows too. */
 export function CrewNavRow({ route, compact = false }: { route: Route; compact?: boolean }) {

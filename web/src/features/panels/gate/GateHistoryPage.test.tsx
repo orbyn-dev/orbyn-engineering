@@ -173,7 +173,7 @@ describe("GateHistoryPage (Pass 551: t-gate-log)", () => {
     const banner = await screen.findByRole("alert");
     expect(banner).toHaveTextContent("Reviewer model is unavailable.");
     expect(within(banner).queryByRole("button", { name: "Open Providers" })).toBeNull();
-    expect(screen.getByText("No review gate runs yet")).toBeVisible();
+    expect(screen.getByText("No review gate runs")).toBeVisible();
   });
 
   it("issues zero requests when readHistory is absent, and fetches live /api/gate/history empty, populated, and retry states by default", async () => {
@@ -187,7 +187,7 @@ describe("GateHistoryPage (Pass 551: t-gate-log)", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(screen.getByText("No review gate runs yet")).toBeVisible();
+    expect(screen.getByText("No review gate runs")).toBeVisible();
     expect(screen.queryByRole("table", { name: "Review gate history" })).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
 
@@ -201,7 +201,7 @@ describe("GateHistoryPage (Pass 551: t-gate-log)", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(screen.getByText("No review gate runs yet")).toBeVisible();
+    expect(screen.getByText("No review gate runs")).toBeVisible();
     expect(fetchMock).not.toHaveBeenCalled();
 
     // 3. Default client fetches GET /api/gate/history: empty response.
@@ -219,7 +219,7 @@ describe("GateHistoryPage (Pass 551: t-gate-log)", () => {
       setGateApi(null);
     });
     await waitFor(() => expect(screen.getByText("Last 7 days")).toBeVisible());
-    expect(screen.getByText("No review gate runs yet")).toBeVisible();
+    expect(screen.getByText("No review gate runs")).toBeVisible();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe("/api/gate/history");
 
@@ -355,7 +355,7 @@ describe("GateHistoryPage (Pass 551: t-gate-log)", () => {
     act(() => {
       setGateApi(null);
     });
-    await waitFor(() => expect(screen.getByText("No review gate runs yet")).toBeVisible());
+    await waitFor(() => expect(screen.getByText("No review gate runs")).toBeVisible());
 
     // Unmount aborts active signal when a new read is in-flight.
     let resolveThird: (value: GateHistorySummary | null) => void = () => {};

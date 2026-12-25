@@ -162,14 +162,23 @@ describe("OutcomeDigestCard", () => {
     expect(screen.getByTestId("outcome-digest-cost")).toHaveTextContent("Per verified0.50 units");
     expect(screen.queryByTestId("outcome-digest-caveats")).not.toBeInTheDocument();
 
-    // 404 fails closed (hidden).
+    // 404 fails closed (hidden) and memoizes per session so remounting does not re-fire 404s.
     const fetcher404 = vi
       .fn()
-      .mockRejectedValueOnce(new ApiFailure("not_found", "Not found", 404));
-    const { container } = render(
+      .mockRejectedValue(new ApiFailure("not_found", "Not found", 404));
+    const first404 = render(
       <OutcomeDigestCard projectId="proj-1" fetcher={fetcher404} />,
     );
-    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    await waitFor(() => expect(first404.container).toBeEmptyDOMElement());
+    expect(fetcher404).toHaveBeenCalledTimes(1);
+    first404.unmount();
+
+    const second404 = render(
+      <OutcomeDigestCard projectId="proj-1" fetcher={fetcher404} />,
+    );
+    await waitFor(() => expect(second404.container).toBeEmptyDOMElement());
+    expect(fetcher404).toHaveBeenCalledTimes(1);
+    second404.unmount();
 
     // Non-404 error shows alert and recovers on Retry.
     const fetcherRetry = vi

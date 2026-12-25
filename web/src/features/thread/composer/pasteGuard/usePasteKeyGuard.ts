@@ -53,7 +53,6 @@ interface PendingPasteSession {
 export interface PasteKeyGuardController {
   hasPending: boolean;
   pendingCandidates: PasteCandidateState[];
-  totalDetected: number;
   destinations: KeychainDestination[];
   destinationsLoading: boolean;
   destinationsError: string | null;
@@ -497,7 +496,6 @@ export function usePasteKeyGuard({
   return {
     hasPending: pendingCandidates.length > 0,
     pendingCandidates,
-    totalDetected: session?.candidates.length ?? 0,
     destinations,
     destinationsLoading,
     destinationsError,
