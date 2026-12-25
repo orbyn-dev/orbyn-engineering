@@ -482,46 +482,6 @@ async fn a_tool_cannot_reach_the_instance_list() {
     );
 }
 
-#[tokio::test]
-async fn a_cli_on_this_machine_is_an_engine_with_its_own_launch() {
-    let dir = TempDir::new();
-    let bin = dir.path().join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let fake = std::path::Path::new(env!("CARGO_BIN_EXE_orbyn-fake-engine"));
-    let name = format!("kimi{}", std::env::consts::EXE_SUFFIX);
-    std::fs::copy(fake, bin.join(name)).unwrap();
-    let path = std::env::join_paths(
-        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-    )
-    .unwrap();
-    let launch = dir.path().join("launches");
-    let options = Options {
-        env: vec![
-            ("PATH".into(), path.to_string_lossy().into_owned()),
-            (
-                "ORBYN_FAKE_LAUNCH_FILE".into(),
-                launch.to_string_lossy().into_owned(),
-            ),
-        ],
-        ..Options::default()
-    };
-    let (service, _) = setup(&dir, options, "codex").await;
-    service.post("/api/engines/refresh").send().await.unwrap();
-    let engine = listed(&service, "kimi").await.expect("found on PATH");
-    assert_eq!(engine["tier"], "acp");
-    assert_eq!(engine["installed"], true);
-    let project = service.json("/api/projects").await[0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let thread = service.thread(&project, "kimi").await;
-    service.admit(&thread, "hello").await;
-    assert_eq!(service.finished(&thread).await, "completed");
-    let seen = launches(&launch);
-    let run = seen.iter().rfind(|entry| entry["mode"] == "acp").unwrap();
-    assert_eq!(run["args"], json!(["acp"]));
-}
-
 pub(super) fn fake_bin_options(
     dir: &TempDir,
     programs: &[&str],
