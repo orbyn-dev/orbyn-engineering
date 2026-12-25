@@ -464,6 +464,21 @@ fn effective_handoff_events_and_handoff_text_filter_clear_rewind_and_cancelled_r
         .finish_run(&r3.id, RunState::Completed, None)
         .unwrap();
 
+    for engine in ["codex", "claude"] {
+        f.store
+            .upsert_provider_session_watermark(&ProviderThreadSessionWatermark {
+                thread_id: f.thread.clone(),
+                engine: engine.into(),
+                engine_session: Some(format!("{engine}-discarded")),
+                last_seen_run_ordinal: 3,
+                last_seen_seq: keep_through + 1,
+                last_used_tokens: None,
+                last_max_tokens: None,
+                auto_compact_threshold: None,
+                updated_at: "2026-12-21T00:00:05Z".into(),
+            })
+            .unwrap();
+    }
     f.store
         .record_rewind(
             &f.thread,
@@ -483,6 +498,13 @@ fn effective_handoff_events_and_handoff_text_filter_clear_rewind_and_cancelled_r
             false,
         )
         .unwrap();
+
+    assert!(
+        f.store
+            .list_provider_session_watermarks(&f.thread)
+            .unwrap()
+            .is_empty()
+    );
 
     // Run 4: cancelled run -> excluded automatically.
     let r4 = admit(&f.store, &f.thread).unwrap();

@@ -206,6 +206,13 @@ impl Store {
             if changed != 1 {
                 return Err(CoreError::StaleOwner);
             }
+            // A fresh retry must not rediscover the rejected session via its watermark.
+            // Keep other providers' history for normal engine switches.
+            tx.execute(
+                "DELETE FROM provider_thread_sessions
+                 WHERE thread_id = ?1 AND engine = (SELECT engine FROM runs WHERE id = ?2)",
+                params![guard.thread_id, run],
+            )?;
             Ok(())
         })
     }

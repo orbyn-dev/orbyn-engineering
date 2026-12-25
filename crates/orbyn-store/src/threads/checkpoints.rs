@@ -421,10 +421,7 @@ impl Store {
         self.commit(|tx, appended| {
             insert_audit(tx, audit)?;
             if let Some(handoff) = handoff {
-                tx.execute(
-                    "UPDATE threads SET handoff = ?2, engine_session = NULL WHERE id = ?1",
-                    params![thread_id, handoff],
-                )?;
+                ledger::record_rewind_handoff(tx, thread_id, handoff)?;
             } else if let Some(moved) = session_move {
                 tx.execute(
                     "UPDATE threads SET engine_session = ?2 WHERE id = ?1",
