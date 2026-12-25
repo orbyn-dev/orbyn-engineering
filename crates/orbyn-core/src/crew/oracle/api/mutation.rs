@@ -86,11 +86,8 @@ impl Core {
             },
         };
 
-        let version = self
-            .probe_oracle_program(&program, project_root, true)
-            .await;
-        let Some(tool_version) = version else {
-            return Ok(OracleRunRecord {
+        let not_installed =
+            |tool_name, builder_engine, builder_family, builder_model, hint| OracleRunRecord {
                 id: new_id(),
                 project_id: project_id.to_owned(),
                 task_id: task_id.to_owned(),
@@ -117,7 +114,19 @@ impl Core {
                 checks: Vec::new(),
                 created_unix: now,
                 finished_unix: None,
-            });
+            };
+
+        let version = self
+            .probe_oracle_program(&program, project_root, true)
+            .await;
+        let Some(tool_version) = version else {
+            return Ok(not_installed(
+                tool_name,
+                builder_engine,
+                builder_family,
+                builder_model,
+                hint,
+            ));
         };
 
         if let Some(hook) = self.crew.oracle.get() {
@@ -181,34 +190,13 @@ impl Core {
         };
 
         let Some(resolved) = find_binary(&program, Some(project_root)) else {
-            return Ok(OracleRunRecord {
-                id: new_id(),
-                project_id: project_id.to_owned(),
-                task_id: task_id.to_owned(),
-                commit_sha: commit_sha.to_owned(),
-                runner_kind: settings.runner_kind,
-                status: "not_installed".to_owned(),
-                tool_name: Some(tool_name),
-                tool_version: None,
-                author_engine: None,
-                author_family: None,
-                author_model: None,
+            return Ok(not_installed(
+                tool_name,
                 builder_engine,
                 builder_family,
                 builder_model,
-                independence: None,
-                made: 0,
-                killed: 0,
-                survived: 0,
-                round: 0,
-                max_rounds: settings.rounds,
-                summary: NOT_INSTALLED_MESSAGE.to_owned(),
-                setup_hint: hint,
-                survivors: Vec::new(),
-                checks: Vec::new(),
-                created_unix: now,
-                finished_unix: None,
-            });
+                hint,
+            ));
         };
         let resolved = std::path::absolute(&resolved).unwrap_or(resolved);
 
