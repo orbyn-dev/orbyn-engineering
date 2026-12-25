@@ -158,6 +158,12 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       }));
     }
     const optional = resolvePaletteCommandContributions({ crewPreview });
+    const shortcuts: Entry[] = [
+      { key: "new", group: "Commands", label: "New chat", icon: <SquarePen size={16} aria-hidden />, route: { name: "new", projectId: null } },
+      { key: "add", group: "Commands", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
+      { key: "welcome", group: "Navigate", label: "Project launcher", icon: <LayoutDashboard size={16} aria-hidden />, route: { name: "welcome" } },
+      ...optional.commands.map((entry) => ({ ...entry, group: "Navigate" })),
+    ];
     const actions: Entry[] = [
       ...(focusAllowed ? [{
         key: "focus", group: "Commands", label: focused ? "Exit Focus view" : "Focus view",
@@ -174,14 +180,10 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         route: "toggle-privacy",
       },
       { key: "theme", group: "Commands", label: "Toggle theme", icon: <SunMoon size={16} aria-hidden />, route: "toggle-theme" },
-      { key: "new", group: "Commands", label: "New chat", icon: <SquarePen size={16} aria-hidden />, route: { name: "new", projectId: null } },
       { key: "new-in", group: "Commands", label: "New chat in...", icon: <SquarePen size={16} aria-hidden />, route: "new-in" },
       ...(projects?.length ? [{ key: "project-overview", group: "Commands", label: "Project overview", icon: <LayoutDashboard size={16} aria-hidden />, route: "project-overview" as const }] : []),
       ...(canSearch ? [{ key: "search-steps", group: "Commands", label: "Search plan steps", icon: <ListChecks size={16} aria-hidden />, route: "search-steps" as const }] : []),
-      { key: "welcome", group: "Commands", label: "Welcome", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
-      { key: "welcome-steps", group: "Commands", label: "Welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
-      ...optional.commands,
-      { key: "add", group: "Commands", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
+      { key: "welcome-steps", group: "Commands", label: "Guided setup", search: "welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
       ...(parseRoute(window.location.hash).name === "thread"
         ? [
             { key: "restart", group: "Commands", label: "Restart agent session", icon: <RotateCcw size={16} aria-hidden />, route: "restart-session" as const },
@@ -221,9 +223,15 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       route: { name: "thread", id: thread.id },
     }));
     if (!needle && !pickingProject) {
-      return [...recent.slice(0, 8).map((entry) => ({ ...entry, group: "Recent chats" })), ...inProjects.slice(0, 6), ...actions];
+      return [
+        ...recent.slice(0, 3).map((entry) => ({ ...entry, group: "Recent chats" })),
+        ...shortcuts,
+        ...inProjects.slice(0, 6),
+        ...recent.slice(3, 8).map((entry) => ({ ...entry, group: "More chats" })),
+        ...actions.map((entry) => entry.group === "Commands" ? { ...entry, group: "More commands" } : entry),
+      ];
     }
-    const all = pickingProject ? inProjects : [...recent, ...inProjects, ...actions, ...attached];
+    const all = pickingProject ? inProjects : [...recent, ...inProjects, ...shortcuts, ...actions, ...attached];
     const words = needle.split(/\s+/).filter(Boolean);
     const found = (entry: Entry) => {
       const text = `${entry.label} ${entry.search ?? ""}`.toLowerCase();
@@ -400,7 +408,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
           }}
         />
       </div>
-      <div className="palette-list">
+      <div className="palette-list" data-landing={start === "root" && !pickingProject && !query.trim() || undefined}>
         {fileFound.refused ? <FilesNote message={fileFound.refused.message} threadId={fileFound.scope.threadId} repoId={fileFound.scope.repoId} onRetry={retrySearch} /> : null}
         {plans.loading && <p className="sidebar-empty" role="status">Looking for attached plans…</p>}
         {plans.failed && <div className="palette-note" role="status">Couldn’t read attached plans. <NativeButton size="sm" variant="ghost" onClick={() => void plans.retry()}>Retry plans</NativeButton></div>}

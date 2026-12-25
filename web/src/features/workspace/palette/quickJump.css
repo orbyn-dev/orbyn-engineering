@@ -19,3 +19,25 @@
 .palette-list button:has(.palette-context) > :is(svg, span:last-child:not(.palette-context)) {
   flex-shrink: 0;
 }
+
+/* Ten whole rows fit between the field and footer. Search results and narrow
+   screens retain wrapping so long paths remain readable. */
+@media (min-width: 600px) {
+  .palette-list[data-landing] {
+    --palette-row: 32px;
+    max-height: calc(8px + 10 * var(--palette-row));
+  }
+  .palette-list[data-landing] :is(.palette-group, button) {
+    height: var(--palette-row);
+    margin-top: 0;
+  }
+  .palette-list[data-landing] .palette-context {
+    padding-block: 0;
+    line-height: 16px;
+  }
+  .palette-list[data-landing] .palette-context small {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}

@@ -68,3 +68,30 @@ test("project names and paths align with chat titles beside their icons", async 
     }
   }
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test(`Quick jump opens with complete rows and visible commands in ${theme}`, async ({ page, browserName }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.addInitScript((theme) => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ theme })), theme);
+    await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+    await expect(page.locator(".transcript")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+k");
+    const palette = page.getByRole("dialog", { name: "Search chats" });
+    await expect(palette).toHaveCSS("width", "560px");
+    await expect(palette).toHaveCSS("border-radius", "14px");
+    for (const label of ["Recent chats", "Commands", "New chat", "Add project", "Navigate", "Project launcher"]) {
+      await expect(palette.getByText(label, { exact: true })).toBeInViewport({ ratio: 1 });
+    }
+    expect(await palette.evaluate((dialog) => {
+      const edge = dialog.querySelector(".palette-foot")!.getBoundingClientRect().top;
+      return Array.from(dialog.querySelectorAll('[role="option"]'), (entry) => entry.getBoundingClientRect())
+        .some(({ top, bottom }) => top < edge - 0.5 && bottom > edge + 0.5);
+    })).toBe(false);
+    if (browserName === "chromium") {
+      await page.emulateMedia({ forcedColors: "active" });
+      await expect(palette).toHaveCSS("border-top-style", "solid");
+      await expect(palette).toHaveCSS("border-top-width", "1px");
+      await expect(palette.locator("[role=option][data-active]")).toHaveCSS("outline-style", "solid");
+    }
+  });
+}
