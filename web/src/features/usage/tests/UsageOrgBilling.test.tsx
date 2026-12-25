@@ -61,7 +61,7 @@ const billingReport = () => usageReport([engine({
   engine: "claude", models: [model({ model: "claude-sonnet-4-5", estimated_cost: 4.8, cost_currency: "USD", costs_by_currency: [{ currency: "USD", tokens: 12200, estimated_cost: 4.8, reported_cost: null }], days: [day(12200, 4.8)] })],
   days: [day(12200, 4.8)], estimated_cost: 4.8, cost_currency: "USD", costs_by_currency: [{ currency: "USD", tokens: 12200, estimated_cost: 4.8, reported_cost: null }],
 })]);
-const renderBilling = () => render(<UsageBilling report={billingReport()} days={30} only={null} now={NOW} nameOf={defaultProviderLabel} onTab={() => undefined} />);
+const renderBilling = () => render(<UsageBilling report={billingReport()} days={30} only={null} now={NOW} nameOf={defaultProviderLabel} />);
 function expectOrgStatus(label: string) {
   const row = screen.getByRole("row", { name: /Organization reporting/ });
   expect(row.textContent?.match(new RegExp(label, "gi"))).toHaveLength(1);

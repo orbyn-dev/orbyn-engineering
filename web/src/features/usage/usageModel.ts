@@ -1,5 +1,7 @@
 import type { DeviceUsageSummary, EngineBilledRead, EngineUsage, ModelUsage } from "../../api/types";
 import type { TokenCosts } from "../../generated/TokenCosts";
+import { readJson, writeJson } from "../../lib/storage";
+import { navigate } from "../../product/state/route";
 
 export type UsageMetric = "tokens" | "cost" | "limits" | "billing" | "session";
 /** Where the Usage page keeps the person's period, reading and environment. */
@@ -397,4 +399,11 @@ export function engineShares(engines: readonly EngineTotals[], metric: "cost" | 
   }));
   const total = values.reduce((sum, entry) => sum + entry.value, 0);
   return values.filter((entry) => entry.value > 0).map((entry) => ({ ...entry, share: total > 0 ? entry.value / total : 0 }));
+}
+
+/** Opens the Usage page on its Session reading (the composer's Usage link). */
+export function openUsageSession(): void {
+  const saved = readJson<Record<string, unknown>>(USAGE_PREFS_KEY) ?? {};
+  writeJson(USAGE_PREFS_KEY, { ...saved, metric: "session" });
+  navigate({ name: "usage" });
 }

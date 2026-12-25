@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
-import type { EngineLimits, LimitsOverview, UsageReport } from "../../api/types";
+import type { LimitsOverview, UsageReport } from "../../api/types";
 import { dataChanged } from "../../api/shell";
 import { COALESCE_MS, startDataRefresh } from "../../lib/dataRefresh";
 import { LIMITS_STALE_MS, engineLimitsKey, limitsAnsweredAt, resetLimitsStore } from "../../lib/limitsStore";
@@ -426,7 +426,7 @@ it("usage-providers-error: says a Codex read failed with no last figure, and Try
 it("keeps the retried engine's answer for the panel and details row that show it", async () => {
   resetLimitsStore();
   server.setLimits(limitsOf([], [{ engine: "codex", reason: "boom" }]))
-    .onEngineLimits(() => ({ engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow()] }) as unknown as EngineLimits);
+    .onEngineLimits(() => ({ engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow()] }));
   setEngines(engine("codex", "Codex"));
   await openLimits();
   await screen.findByText("Couldn\u2019t read the limit.");

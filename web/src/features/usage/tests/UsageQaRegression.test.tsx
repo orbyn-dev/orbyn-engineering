@@ -121,7 +121,7 @@ it("shows an honest error for a wrong-shaped session page instead of crashing", 
 
 it("keeps aggregate cost and token totals when local request detail is empty", () => {
   const report = pricedReport();
-  const common = { days: 30 as const, only: null, now: Date.now(), nameOf: (id: string) => id };
+  const common = { only: null, nameOf: (id: string) => id };
   const requests = { requests: [], total: 0, next_before: null, coverage: [] };
   const view = render(<UsageCostDetails {...common} report={report} requests={requests} />);
   expect(card("Estimated")).toHaveTextContent("$0.0022");
@@ -142,7 +142,7 @@ it("keeps aggregate cost and token totals when local request detail is empty", (
 
 it("UsageCostDetails separates an absent page from a malformed one", async () => {
   const report = pricedReport();
-  const common = { report, days: 30 as const, only: null, now: Date.now(), nameOf: (id: string) => id, onTab: () => undefined };
+  const common = { report, only: null, nameOf: (id: string) => id };
   const malformed = render(<UsageCostDetails {...common} requests={report as unknown as UsageRequestPage} />);
   expect(screen.getByText("Request-level usage could not be read")).toBeVisible();
   expect(card("Estimated")).toHaveTextContent("$0.0022");
