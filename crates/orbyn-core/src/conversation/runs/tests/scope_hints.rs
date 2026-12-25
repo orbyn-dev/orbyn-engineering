@@ -216,13 +216,12 @@ async fn a_mid_run_scope_change_is_not_injected_into_the_running_attempt_and_is_
 #[tokio::test]
 async fn a_warmed_next_turn_still_resolves_and_records_scope_hints_at_actual_start() {
     let seen = Arc::new(Mutex::new(Vec::<RunSpec>::new()));
-    let f = fixture_full(
+    let f = fixture_opts(
         recording(&seen),
-        "echo updated",
-        Duration::from_secs(30),
-        None,
-        capabilities(),
-        true,
+        FixtureOpts {
+            warms: true,
+            ..Default::default()
+        },
     )
     .await;
     f.core

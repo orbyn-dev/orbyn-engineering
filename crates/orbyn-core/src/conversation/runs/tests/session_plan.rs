@@ -338,11 +338,12 @@ fn attach_plan(f: &Fixture) -> SessionPlan {
 async fn a_failed_start_leaves_only_the_prepared_receipt() {
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
-    let f = fixture_with_start_failure(
+    let f = fixture_opts(
         finished(),
-        "echo updated",
-        Duration::from_secs(30),
-        Some((entered.clone(), release.clone())),
+        FixtureOpts {
+            start_failure: Some((entered.clone(), release.clone())),
+            ..Default::default()
+        },
     )
     .await;
     let plan = attach_plan(&f);

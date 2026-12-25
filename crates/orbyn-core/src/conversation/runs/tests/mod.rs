@@ -173,102 +173,53 @@ pub(in crate::conversation::runs) struct Fixture {
     _dir: TempDir,
 }
 
+pub(in crate::conversation::runs) struct FixtureOpts {
+    id: String,
+    family: String,
+    update: String,
+    update_timeout: Duration,
+    start_failure: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
+    capabilities: EngineCapabilities,
+    warms: bool,
+    steer_log: Option<Arc<std::sync::Mutex<Vec<SteerMessage>>>>,
+}
+
+impl Default for FixtureOpts {
+    fn default() -> Self {
+        Self {
+            id: "script".into(),
+            family: "script".into(),
+            update: "echo updated".into(),
+            update_timeout: Duration::from_secs(30),
+            start_failure: None,
+            capabilities: capabilities(),
+            warms: false,
+            steer_log: None,
+        }
+    }
+}
+
 pub(in crate::conversation::runs) async fn fixture(script: Script) -> Fixture {
-    fixture_with(script, "echo updated", Duration::from_secs(30)).await
+    fixture_opts(script, FixtureOpts::default()).await
 }
 
-async fn fixture_with(script: Script, update: &str, update_timeout: Duration) -> Fixture {
-    fixture_with_start_failure(script, update, update_timeout, None).await
-}
-
-async fn fixture_with_start_failure(
-    script: Script,
-    update: &str,
-    update_timeout: Duration,
-    start_failure: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
-) -> Fixture {
-    fixture_full(
-        script,
-        update,
-        update_timeout,
-        start_failure,
-        capabilities(),
-        false,
-    )
-    .await
-}
-
-async fn fixture_full(
-    script: Script,
-    update: &str,
-    update_timeout: Duration,
-    start_failure: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
-    capabilities: EngineCapabilities,
-    warms: bool,
-) -> Fixture {
-    fixture_steering(
-        script,
-        update,
-        update_timeout,
-        start_failure,
-        capabilities,
-        warms,
-        None,
-    )
-    .await
-}
-
-async fn fixture_steering(
-    script: Script,
-    update: &str,
-    update_timeout: Duration,
-    start_failure: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
-    capabilities: EngineCapabilities,
-    warms: bool,
-    steer_log: Option<Arc<std::sync::Mutex<Vec<SteerMessage>>>>,
-) -> Fixture {
-    fixture_steering_for(
-        "script",
-        "script",
-        script,
-        update,
-        update_timeout,
-        start_failure,
-        capabilities,
-        warms,
-        steer_log,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn fixture_steering_for(
-    id: &str,
-    family: &str,
-    script: Script,
-    update: &str,
-    update_timeout: Duration,
-    start_failure: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
-    capabilities: EngineCapabilities,
-    warms: bool,
-    steer_log: Option<Arc<std::sync::Mutex<Vec<SteerMessage>>>>,
-) -> Fixture {
+async fn fixture_opts(script: Script, opts: FixtureOpts) -> Fixture {
     let dir = TempDir::new();
     let root = crate::testing::library(&dir.path().join("library"));
     let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
     config.engines.lookup_latest = false;
-    config.engines.update_timeout = update_timeout;
+    config.engines.update_timeout = opts.update_timeout;
     let core = Core::open(config).unwrap();
     core.engines.register(Arc::new(ScriptDriver {
-        id: id.to_owned(),
-        family: family.to_owned(),
+        id: opts.id.clone(),
+        family: opts.family,
         script,
-        capabilities,
-        warms,
-        update_script: update.to_owned(),
+        capabilities: opts.capabilities,
+        warms: opts.warms,
+        update_script: opts.update,
         probes: Default::default(),
-        start_failure,
-        steer_log,
+        start_failure: opts.start_failure,
+        steer_log: opts.steer_log,
     }));
     core.workspace
         .setup(orbyn_contracts::WorkspaceSetup {
@@ -282,7 +233,7 @@ async fn fixture_steering_for(
     let thread = core
         .create_thread(CreateThread {
             project_id: Some(project.id),
-            engine: id.to_owned(),
+            engine: opts.id,
             model: None,
             title: None,
             worktree: None,
@@ -302,16 +253,13 @@ async fn fixture_steering_for(
 }
 
 async fn fixture_family(id: &str, family: &str, script: Script) -> Fixture {
-    fixture_steering_for(
-        id,
-        family,
+    fixture_opts(
         script,
-        "echo updated",
-        Duration::from_secs(30),
-        None,
-        capabilities(),
-        false,
-        None,
+        FixtureOpts {
+            id: id.into(),
+            family: family.into(),
+            ..Default::default()
+        },
     )
     .await
 }
@@ -322,7 +270,7 @@ struct BoundFixture {
     _dir: TempDir,
 }
 
-/// Like fixture_steering_for, but keeps an Arc<Core> so the run manager can bind the
+/// Like fixture_opts, but keeps an Arc<Core> so the run manager can bind the
 /// Crew group (needed by event-side Crew telemetry such as native skill reads).
 async fn fixture_bound(script: Script, capabilities: EngineCapabilities) -> BoundFixture {
     let dir = TempDir::new();
@@ -475,7 +423,7 @@ async fn request(events: &mpsc::Sender<EngineEvent>) -> Verdict {
     .await
 }
 
-fn finished() -> Script {
+pub(in crate::conversation::runs) fn finished() -> Script {
     Arc::new(|_, events, _| {
         tokio::spawn(async move {
             let _ = events.send(text("hello")).await;
