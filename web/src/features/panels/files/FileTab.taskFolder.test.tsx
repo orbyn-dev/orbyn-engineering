@@ -234,7 +234,7 @@ it("puts a visible Exit Focus control in the title bar and returns focus to the 
   const user = userEvent.setup();
   render(<App />);
   await screen.findByRole("textbox", { name: /^Message/ }, { timeout: 8000 });
-  await user.click(await screen.findByRole("button", { name: "Quick jump" }, { timeout: 8000 }));
+  await user.click(await screen.findByRole("button", { name: "Search chats" }, { timeout: 8000 }));
   await user.click(await screen.findByRole("option", { name: /^Focus view/ }));
   expect(screen.queryByRole("navigation", { name: "Workspace" })).toBeNull();
   expect(screen.getByRole("button", { name: "Exit Focus" })).toBeVisible();
@@ -250,7 +250,7 @@ it("keeps Search reachable from the title bar on a narrow window", async () => {
   window.location.hash = "#/threads/t-done";
   useUi.getState().setPrefs({ welcomeDone: true });
   render(<App />);
-  const search = await screen.findByRole("button", { name: "Quick jump" }, { timeout: 8000 });
+  const search = await screen.findByRole("button", { name: "Search chats" }, { timeout: 8000 });
   expect(search).toBeVisible();
   await userEvent.click(search);
   expect(await screen.findByRole("dialog", { name: "Search chats" })).toBeVisible();

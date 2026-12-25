@@ -435,7 +435,7 @@ test("Focus view restores the chat rail and a narrow drawer returns focus on Esc
   await expect(page.getByRole("button", { name: "Focus view" })).toHaveCount(0);
   await page.getByRole("button", { name: "Show side panel" }).click();
   await expect(panel).toBeVisible();
-  await nav.getByRole("button", { name: "Quick jump" }).click();
+  await nav.getByRole("button", { name: "Search chats" }).click();
   await page.getByRole("option", { name: /^Focus view/ }).click();
   await expect(nav).toHaveCount(0);
   await expect(panel).toBeHidden();

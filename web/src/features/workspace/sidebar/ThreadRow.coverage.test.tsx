@@ -447,19 +447,28 @@ describe("parent thread Chief of Staff identity with delegated bots", () => {
       expectedState: "idle",
       expectedSubtitle: null,
     },
-  ])("keeps Chief of Staff face state and describes delegation only while active for a $label", ({ bot, expectedState, expectedSubtitle, expectedDetail }) => {
+  ])("keeps Chief of Staff face state and single-line row while surfacing active delegation in accessible details and hover card for a $label", ({ bot, expectedState, expectedSubtitle, expectedDetail }) => {
+    vi.useFakeTimers();
     const { container } = row(baseThread(), { bots: [bot] });
     const link = screen.getByRole("link");
+    expect(link.querySelector(".thread-row-name")).toBeNull();
+    expect(link).not.toHaveAttribute("data-has-subtitle");
+    const detailsEl = document.getElementById("thread-row-details-t1");
     if (expectedSubtitle) {
-      expect(link.getAttribute("title")).toContain(expectedSubtitle);
+      expect(detailsEl).toHaveTextContent(expectedSubtitle);
+      expect(link).toHaveAttribute("title", expect.stringContaining(expectedSubtitle));
+      fireEvent.pointerEnter(link, { pointerType: "mouse" });
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(screen.getByRole("tooltip")).toHaveTextContent(expectedSubtitle);
+      fireEvent.pointerLeave(link);
     } else {
-      expect(link.querySelector(".thread-row-name")).toBeNull();
+      expect(detailsEl).not.toHaveTextContent("Builder · Done");
     }
     const face = container.querySelector(".sb-bot-face .bf-root");
     expect(face).toHaveAttribute("data-role", "chief_of_staff");
     expect(face).toHaveAttribute("data-state", expectedState);
     if (expectedDetail) {
-      expect(document.getElementById("thread-row-details-t1")).toHaveTextContent(expectedDetail);
+      expect(detailsEl).toHaveTextContent(expectedDetail);
     }
   });
 
@@ -497,7 +506,7 @@ describe("parent thread Chief of Staff identity with delegated bots", () => {
     expect(phaseB).not.toBe(phaseA);
   });
 
-  it("suppresses redundant Chief of Staff subtitle on ordinary threads and describes the specialist profile", () => {
+  it("suppresses redundant Chief of Staff subtitle on ordinary threads and moves specialist profile to details without stacking a second row", () => {
     const plain = row(baseThread({ id: "t-plain", title: "Fix login redirect", skill_profile: null }));
     expect(plain.container.querySelector(".thread-row-title")).toHaveTextContent("Fix login redirect");
     expect(plain.container.querySelector(".thread-row-name")).toBeNull();
@@ -506,6 +515,7 @@ describe("parent thread Chief of Staff identity with delegated bots", () => {
 
     const specialist = row(baseThread({ id: "t-spec", title: "Audit auth headers", skill_profile: "Security Reviewer" }));
     expect(specialist.container.querySelector(".thread-row-title")).toHaveTextContent("Audit auth headers");
-    expect(specialist.container.querySelector(".thread-row")).toHaveAccessibleDescription(/Security Reviewer/);
+    expect(specialist.container.querySelector(".thread-row-name")).toBeNull();
+    expect(document.getElementById("thread-row-details-t-spec")).toHaveTextContent("Security Reviewer");
   });
 });

@@ -76,7 +76,7 @@ test("Crew Home opens on Team with Activity and Inbox in the workspace sidebar",
   expect(((await listResponse.json()) as { crews: unknown[] }).crews).toEqual([]);
   await expect(page.getByRole("heading", { name: "Project Crew", level: 1 })).toBeVisible({ timeout: PAGE_READY });
   const nav = workspace(page);
-  await expect(nav.getByRole("link", { name: "Crew", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("link", { name: "Team", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(nav.getByRole("link", { name: "Activity", exact: true })).toBeVisible();
   await expect(nav.getByRole("link", { name: /^Inbox/ })).toBeVisible();
   await expect(nav.getByRole("link", { name: /^(Flow|Board|Map|Approvals)$/ })).toHaveCount(0);
@@ -109,7 +109,7 @@ test("legacy Crew hashes redirect to the current workspace destinations", async 
     { hash: "#/crew/flow", expectedHash: /#\/crew\/activity$/, tab: /^Activity/ },
     { hash: "#/crew/approvals", expectedHash: /#\/crew\/inbox$/, tab: /^Inbox/ },
     { hash: "#/crew/board", expectedHash: /#\/crew\/activity$/, tab: /^Activity/ },
-    { hash: "#/crew/trust", expectedHash: /#\/crew\/team$/, tab: /^Crew$/ },
+    { hash: "#/crew/trust", expectedHash: /#\/crew\/team$/, tab: /^Team$/ },
     { hash: "#/crew/map", expectedHash: /#\/crew\/activity$/, tab: /^Activity/ },
     { hash: "#/crew/review", expectedHash: /#\/crew\/activity\?filter=reviewer$/, tab: /^Activity/, reviewerOnly: true },
     { hash: "#/crew/background", expectedHash: /#\/crew\/activity$/, tab: /^Activity/ },

@@ -177,7 +177,7 @@ describe("Settings sidebar styles", () => {
   });
 
   it("reserves toast clearance, lifts toasts with --toast-lift, and hides the narrow rail", () => {
-    expect(rule(pages, ".settings-body")).toMatch(/padding:\s*6px 24px 76px;/);
+    expect(rule(pages, ".settings-body")).toMatch(/padding:\s*6px 32px 76px;/);
     expect(extras).toMatch(/\.settings-body\s*\{\s*padding:\s*6px 16px 76px;/);
     expect(rule(toasts, ".toasts")).toContain("var(--toast-lift, 0px)");
     expect(extras).toMatch(/\.settings-page > \.sidebar-rail-wrap\s*\{\s*display:\s*none;/);

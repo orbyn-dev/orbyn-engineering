@@ -24,13 +24,12 @@
   display: inline-flex;
   justify-content: center;
   align-items: center;
-  width: 44px;
+  min-width: 44px;
   gap: 2px;
   font-size: var(--text-meta);
   font-variant-numeric: tabular-nums;
 }
-.context .ctx-more[data-attention]::before {
-  content: "";
+.context .ctx-more-attn {
   position: absolute;
   top: 2px;
   right: 2px;
@@ -38,6 +37,7 @@
   height: 6px;
   border-radius: 50%;
   background: var(--color-warn);
+  pointer-events: none;
 }
 .panel-menu-row {
   display: flex;

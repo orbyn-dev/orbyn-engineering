@@ -1,7 +1,7 @@
-import { useConnection } from "../../../product/state/connection";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../../../api/types";
+import { useConnection } from "../../../product/state/connection";
 import { DRAFT_KEY, useDraftStore } from "../../../product/state/draftStore";
 import { useUi } from "../../../product/state/ui";
 import {
@@ -232,21 +232,22 @@ describe("FolderHeader", () => {
     expect(onMenu).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the count whether expanded or collapsed and how many threads wait on the person", () => {
-    useConnection.setState({ crewPreview: true });
+  it("shows the count whether expanded or collapsed and gates the Crew inbox link on Crew Preview", () => {
     const open = folder({}, { collapsed: false, count: 5, needs: 2 });
     expect(screen.getByRole("button", { name: /Alpha/ })).toHaveAttribute("aria-expanded", "true");
     expect(open.view.container.querySelector(".group-count")).toHaveTextContent("5");
+    expect(screen.queryByRole("link", { name: "2 waiting on you in Alpha" })).toBeNull();
+    expect(open.view.container.querySelector(".folder-needs .sr-only")).toHaveTextContent("2 waiting on you");
+    expect(open.view.container.querySelector(".folder-needs [aria-hidden]")).toHaveTextContent("2");
     open.view.unmount();
 
+    useConnection.setState({ crewPreview: true });
     const { view } = folder({}, { collapsed: true, count: 5, needs: 2 });
     const toggle = screen.getByRole("button", { name: /Alpha/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("link", { name: "2 waiting on you in Alpha" })).toHaveAttribute("href", "#/crew/inbox?project=p1");
     expect(view.container.querySelector(".folder-needs .sr-only")).toHaveTextContent("2 waiting on you");
     expect(view.container.querySelector(".folder-needs [aria-hidden]")).toHaveTextContent("2");
-    act(() => useConnection.setState({ crewPreview: false }));
-    expect(view.container.querySelector(".folder-needs")).toBeNull();
     expect(view.container.querySelector(".group-count")).toHaveTextContent("5");
   });
 

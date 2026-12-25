@@ -178,7 +178,7 @@ test.describe("quick jump", () => {
   const dialog = (page: Page) => page.getByRole("dialog", { name: "Search chats" });
   const field = (page: Page) => dialog(page).getByRole("combobox", { name: "Search" });
   const open = async (page: Page) => {
-    await page.getByRole("button", { name: "Quick jump", exact: true }).click();
+    await page.getByRole("button", { name: "Search chats", exact: true }).click();
     await expect(dialog(page)).toBeVisible();
     await expect(field(page)).toBeFocused();
   };
@@ -355,28 +355,7 @@ test.describe("jump-number hints", () => {
   });
 });
 
-test("keeps compact chat rows, a raised Quick jump and a full-width Tools disclosure", async ({ page }) => {
-  const workspace = page.getByRole("navigation", { name: "Workspace" });
-  const chat = row(page, "Explain how the event log resumes");
-  await expect(chat).toHaveCSS("height", "28px");
-  await expect(chat).toHaveCSS("border-radius", "6px");
-  const jump = workspace.getByRole("button", { name: "Quick jump" });
-  await expect(jump).toHaveCSS("border-radius", "9px");
-  await expect(jump.locator("kbd")).toHaveCSS("border-top-width", "0px");
-  await expect(jump.locator("kbd")).toHaveCSS("font-family", /JetBrains Mono/);
-  expect(await jump.evaluate((element) => {
-    const probe = document.createElement("span");
-    probe.style.background = "var(--color-raised)";
-    element.append(probe);
-    const match = getComputedStyle(element).backgroundColor === getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    return match;
-  })).toBe(true);
-  const tools = workspace.getByRole("button", { name: "Tools & Apps" });
-  expect(await tools.evaluate((button) => button.clientWidth)).toBe(await workspace.locator(".sidebar-nav").evaluate((nav) => nav.clientWidth));
-});
-
-test("keeps Quick jump on the collapsed rail and returns from Archive to the original chat", async ({ page }) => {
+test("keeps Search chats on the collapsed rail and returns from Archive to the original chat", async ({ page }) => {
   const workspace = page.getByRole("navigation", { name: "Workspace" });
   await expect(workspace).toHaveCSS("width", "224px");
   await workspace.getByRole("link", { name: "Archived chats" }).click();
@@ -387,7 +366,7 @@ test("keeps Quick jump on the collapsed rail and returns from Archive to the ori
   await page.getByRole("button", { name: "Hide sidebar" }).click();
   const shortcuts = page.getByRole("navigation", { name: "Chat shortcuts" });
   await expect(shortcuts).toHaveCSS("width", "56px");
-  const search = shortcuts.getByRole("button", { name: "Quick jump" });
+  const search = shortcuts.getByRole("button", { name: "Search chats" });
   await search.press("Enter");
   await expect(page.getByRole("dialog", { name: "Search chats" })).toBeVisible();
   await page.keyboard.press("Escape");

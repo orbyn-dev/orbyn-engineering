@@ -149,16 +149,16 @@ input.code-input:not([type="checkbox"], [type="radio"]) {
 input.code-input:not([type="checkbox"], [type="radio"]):hover:not(:disabled) {
   border-color: var(--color-borderHover);
 }
-input.code-input:not([type="checkbox"], [type="radio"]):focus {
+input.code-input:not([type="checkbox"]):not([type="radio"]):focus {
   border-color: var(--color-focus);
-  outline: none;
 }
-input.code-input:not([type="checkbox"], [type="radio"]):focus-visible {
+input.code-input:not([type="checkbox"]):not([type="radio"]):focus-visible {
   border-color: var(--color-focus);
   outline: 2px solid var(--color-focus);
   outline-offset: 1px;
 }
-:root[data-input="pointer"] input.code-input:not([type="checkbox"], [type="radio"]):focus-visible {
+:root[data-input="pointer"] input.code-input:not([type="checkbox"]):not([type="radio"]):focus-visible {
+  border-color: var(--color-focus);
   outline: none;
 }
 .code-match { padding-right: 6px; }
@@ -167,6 +167,9 @@ input.code-input:not([type="checkbox"], [type="radio"]):focus-visible {
 .code-area { position: relative; overflow: hidden; }
 .code-tab [role="tab"], .code-status > button:not(.btn) { border: 0; background: transparent; color: inherit; cursor: default; padding: 0; }
 .code-status > button:not(.btn) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   padding: 2px 6px;
   border-radius: var(--radius-xs);
   transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
@@ -296,16 +299,16 @@ input.code-input:not([type="checkbox"], [type="radio"]):focus-visible {
 .code-editor .cm-panel input.cm-textfield:not([type="checkbox"], [type="radio"]):hover {
   border-color: var(--color-borderHover);
 }
-.code-editor .cm-panel input.cm-textfield:not([type="checkbox"], [type="radio"]):focus {
+.code-editor .cm-panel input.cm-textfield:not([type="checkbox"]):not([type="radio"]):focus {
   border-color: var(--color-focus);
-  outline: none;
 }
-.code-editor .cm-panel input.cm-textfield:not([type="checkbox"], [type="radio"]):focus-visible {
+.code-editor .cm-panel input.cm-textfield:not([type="checkbox"]):not([type="radio"]):focus-visible {
   border-color: var(--color-focus);
   outline: 2px solid var(--color-focus);
   outline-offset: 1px;
 }
-:root[data-input="pointer"] .code-editor .cm-panel input.cm-textfield:not([type="checkbox"], [type="radio"]):focus-visible {
+:root[data-input="pointer"] .code-editor .cm-panel input.cm-textfield:not([type="checkbox"]):not([type="radio"]):focus-visible {
+  border-color: var(--color-focus);
   outline: none;
 }
 .code-editor .cm-panel.cm-search button.cm-button,

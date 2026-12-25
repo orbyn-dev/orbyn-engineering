@@ -21,9 +21,8 @@
 }
 
 /* Sidebar */
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .sidebar-top .nav-row {
-  height: 32px;
-  gap: 5px;
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .search-trigger {
+  height: 38px;
 }
 :root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .nav-row {
   height: 36px;
@@ -33,7 +32,7 @@
   height: 36px;
   gap: 10px;
 }
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .nav-row > svg {
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar :is(.nav-row, .search-trigger) > svg {
   width: 18px;
   height: 18px;
 }
@@ -45,7 +44,7 @@
   height: 33px;
   font-size: 14px;
 }
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .group-head {
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar :is(.group-head, .thread-row) {
   min-height: 34px;
 }
 :root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar :is(.thread-row, .thread-row-title) {

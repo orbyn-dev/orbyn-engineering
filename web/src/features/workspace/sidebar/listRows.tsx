@@ -2,8 +2,8 @@ import { ChevronRight, FilePen, Plus, ShieldAlert, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Project } from "../../../api/types";
 import { DRAFT_KEY, hasNewDraft, useDraftStore } from "../../../product/state/draftStore";
-import { routeHref, type Route } from "../../../product/state/route";
 import { useConnection } from "../../../product/state/connection";
+import { routeHref, type Route } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { ProjectBadge } from "../../../product/ui/badges";
 import { deriveProjectIdentity } from "../../../product/projects/projectIdentity";
@@ -177,7 +177,7 @@ export function FolderHeader({
   onMenu(event: React.MouseEvent): void;
 }) {
   const drop = useProjectFileDrop(project);
-  const crew = useConnection((state) => state.crewPreview);
+  const crewPreview = useConnection((state) => state.crewPreview);
   return (
     <li
       className="folder-head"
@@ -204,11 +204,18 @@ export function FolderHeader({
         <span className="folder-name">{label}</span>
         <span className="group-count">{count}</span>
       </button>
-      {crew && needs > 0 ? (
-        <a className="folder-needs" href={routeHref({ name: "crew", tab: "inbox", ...(inboxProject ? { repo: inboxProject } : {}) })} title={inboxProject ? `Open Inbox for ${label}` : "Open Inbox for all projects"}>
-          <span aria-hidden>{needs}</span>
-          <span className="sr-only">{needs} waiting on you in {label}</span>
-        </a>
+      {needs > 0 ? (
+        crewPreview ? (
+          <a className="folder-needs" href={routeHref({ name: "crew", tab: "inbox", ...(inboxProject ? { repo: inboxProject } : {}) })} title={inboxProject ? `Open Inbox for ${label}` : "Open Inbox for all projects"}>
+            <span aria-hidden>{needs}</span>
+            <span className="sr-only">{needs} waiting on you in {label}</span>
+          </a>
+        ) : (
+          <span className="folder-needs" title={`${needs} waiting on you in ${label}`}>
+            <span aria-hidden>{needs}</span>
+            <span className="sr-only">{needs} waiting on you in {label}</span>
+          </span>
+        )
       ) : null}
       <a
         className="icon-btn folder-new"

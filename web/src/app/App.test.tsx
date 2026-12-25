@@ -134,7 +134,7 @@ describe("App against the mock API", () => {
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Workspace" });
     await within(nav).findByText("Upgrade tokio and fix the fallout");
-    await user.click(within(nav).getByRole("button", { name: /^Quick jump$/ }));
+    await user.click(within(nav).getByRole("button", { name: /^Search chats$/ }));
     const palette = await screen.findByRole("dialog", { name: "Search chats" });
     await user.type(within(palette).getByRole("combobox"), "tokio");
     expect(await within(palette).findByText("Upgrade tokio and fix the fallout")).toBeInTheDocument();

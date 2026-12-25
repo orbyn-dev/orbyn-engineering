@@ -424,6 +424,9 @@
   gap: 10px;
 }
 .cm-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   height: auto;
   padding: 1px 4px;
   border: 0;
@@ -451,4 +454,9 @@
 .cb:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .cm-link {
+    min-height: 44px;
+  }
 }

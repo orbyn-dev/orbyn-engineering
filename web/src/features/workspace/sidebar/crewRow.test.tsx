@@ -6,8 +6,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { App } from "../../../app/App";
 import { useConnection } from "../../../product/state/connection";
+import { useAttention } from "../../panels/terminal/attention/store";
+import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { SidebarNav, SlimSidebar } from "./SidebarChrome";
+import { setThreadBotsAdapter } from "./threadBots";
 
 let mock: MockApi;
 beforeEach(() => {
@@ -113,7 +116,7 @@ describe("the Crew row of the left bar", () => {
     const rail = screen.getByRole("navigation", { name: "Chat shortcuts" });
     expect(within(rail).queryByRole("link", { name: /Inbox/ })).toBeNull();
     expect(rail.querySelector(".fv-nav-count")).toBeNull();
-    expect(within(rail).getByRole("button", { name: "Quick jump" })).toBeVisible();
+    expect(within(rail).getByRole("button", { name: "Search chats" })).toBeVisible();
     expect(within(rail).getByRole("link", { name: "New chat" })).toBeVisible();
     expect(within(rail).getByRole("link", { name: "Settings" })).toBeVisible();
     expect(crewCalls().filter(([url]) => String(url).includes("/api/crew/needs-you"))).toHaveLength(0);
@@ -146,5 +149,104 @@ describe("the Crew row of the left bar", () => {
     expect(panel).toHaveAttribute("aria-hidden", "true");
     expect(panel).toHaveAttribute("inert");
     expect(panel.querySelector(".sidebar-ws-list")).not.toBeNull();
+  });
+
+  it("differentiates SlimSidebar shortcuts with distinct monograms and ink/warn/danger status dots only for own run state", async () => {
+    const base = mock.threads[0]!;
+    const mk = (id: string, title: string, updated_at: string, patch: Partial<typeof base> = {}) => ({
+      ...base,
+      id,
+      project_id: "p-rail",
+      title,
+      updated_at,
+      active_run: null,
+      last_run_state: "completed" as const,
+      lifecycle: { ...base.lifecycle!, archived_at: null, relation: null, settled_at: null },
+      ...patch,
+    });
+    const run = mk("r1", "Fix login redirect", "2026-12-20T00:00:04Z", {
+      active_run: { id: "run-1", thread_id: "r1", state: "running", error: null, started_at: "2026-12-20T00:00:04Z", ended_at: null },
+    });
+    const wait = mk("r2", "Fix login redirect", "2026-12-20T00:00:03Z", {
+      active_run: { id: "run-2", thread_id: "r2", state: "awaiting_approval", error: null, started_at: "2026-12-20T00:00:03Z", ended_at: null },
+    });
+    const fail = mk("r3", "Usage cost filters", "2026-12-20T00:00:02Z", { last_run_state: "failed" });
+    const idleWithBot = mk("r4", "Audit auth headers", "2026-12-20T00:00:01Z");
+    useConnection.setState({ crewPreview: true });
+    setThreadBotsAdapter({
+      read: () => ({
+        byThread: new Map([
+          ["r4", [{ id: "b4", parentThreadId: "r4", role: "builder", name: "Builder", state: "working", statusLabel: "Building" }]],
+        ]),
+        unconfiguredProjects: new Set(),
+      }),
+    });
+    useWorkspace.setState({
+      projects: { data: [{ id: "p-rail", name: "App", path: "/app", trusted: true, is_git: true, created_at: "2026-01-01T00:00:00Z", managed: false, scratch: false }], error: null, loading: false },
+      threads: { r1: run, r2: wait, r3: fail, r4: idleWithBot },
+      threadIds: { "p-rail": { data: ["r1", "r2", "r3", "r4"], error: null, loading: false } },
+    });
+    try {
+      render(<SlimSidebar route={{ name: "home" }} />);
+      await act(async () => { await Promise.resolve(); });
+      const rail = screen.getByRole("navigation", { name: "Chat shortcuts" });
+      const links = [...rail.querySelectorAll<HTMLAnchorElement>(".sidebar-rail-face")];
+      expect(links).toHaveLength(4);
+      expect(new Set(links.map((link) => link.querySelector(".sidebar-rail-badge")?.textContent)).size).toBe(4);
+      expect(rail.textContent).not.toMatch(/\d/);
+      expect(links[0]?.querySelector(".sidebar-rail-status")).toHaveClass("tone-running");
+      expect(links[1]?.querySelector(".sidebar-rail-status")).toHaveClass("tone-warn");
+      expect(links[2]?.querySelector(".sidebar-rail-status")).toHaveClass("tone-danger");
+      expect(links[3]?.querySelector(".sidebar-rail-status")).toBeNull();
+      const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
+      expect(css).toMatch(/\.sidebar-slim \.sidebar-rail-status\.tone-running\s*\{\s*background:\s*var\(--color-text\);\s*\}/);
+      const faceCss = readFileSync(join(process.cwd(), "src/features/crew/bot-faces/styles/babyFounder.css"), "utf8");
+      expect(faceCss).toMatch(/\.sidebar-rail-face:has\(\.sidebar-rail-status\.tone-danger\) \.bf-fail-dot/);
+    } finally {
+      setThreadBotsAdapter(null);
+    }
+  });
+
+  it("handles Unicode/numbered titles and terminal-waiting warn dots in SlimSidebar", async () => {
+    const base = mock.threads[0]!;
+    const mk = (id: string, title: string, updated_at: string) => ({
+      ...base,
+      id,
+      project_id: "p-rail",
+      title,
+      updated_at,
+      active_run: null,
+      last_run_state: "completed" as const,
+      lifecycle: { ...base.lifecycle!, archived_at: null, relation: null, settled_at: null },
+    });
+    const t1 = mk("u1", "Fix 1", "2026-12-20T00:00:04Z");
+    const t2 = mk("u2", "Fix 2", "2026-12-20T00:00:03Z");
+    const t3 = mk("u3", "Fix 3", "2026-12-20T00:00:02Z");
+    const t4 = mk("u4", "修复登录", "2026-12-20T00:00:01Z");
+    useWorkspace.setState({
+      projects: { data: [{ id: "p-rail", name: "App", path: "/app", trusted: true, is_git: true, created_at: "2026-01-01T00:00:00Z", managed: false, scratch: false }], error: null, loading: false },
+      threads: { u1: t1, u2: t2, u3: t3, u4: t4 },
+      threadIds: { "p-rail": { data: ["u1", "u2", "u3", "u4"], error: null, loading: false } },
+    });
+    useAttention.getState().reset();
+    useAttention.getState().receive({
+      seq: 1,
+      ts: "2026-12-20T00:00:05Z",
+      thread_id: "u4",
+      event: {
+        type: "CUSTOM",
+        name: "orbyn.terminal_attention",
+        value: { v: 1, op: "waiting", id: "a1", terminal_id: "tm1", terminal_title: "dev", engine: "claude", kind: "yes_no", since: "2026-12-20T00:00:05Z", excerpt: ["Continue?"] },
+      },
+    } as never);
+    try {
+      render(<SlimSidebar route={{ name: "home" }} />);
+      await act(async () => { await Promise.resolve(); });
+      const links = [...screen.getByRole("navigation", { name: "Chat shortcuts" }).querySelectorAll<HTMLAnchorElement>(".sidebar-rail-face")];
+      expect(links.map((l) => l.querySelector(".sidebar-rail-badge")?.textContent)).toEqual(["F1", "F2", "F3", "修复"]);
+      expect(links[3]?.querySelector(".sidebar-rail-status")).toHaveClass("tone-warn");
+    } finally {
+      useAttention.getState().reset();
+    }
   });
 });

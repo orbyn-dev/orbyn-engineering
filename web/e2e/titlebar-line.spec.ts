@@ -240,17 +240,22 @@ for (const [name, prefs] of [["default sidebar", {}], ["narrow sidebar", { sideb
       expect(measured.count.left, "the count stays inside the row").toBeGreaterThanOrEqual(measured.row.left - 0.5);
       expect(measured.plus.right, "the plus stays inside the row").toBeLessThanOrEqual(measured.row.right + 0.5);
     }
-    // The count opens Inbox. Folding still belongs to the project button.
+    // Without Crew Preview, the waiting count is non-link text (no leaked #/crew/inbox href).
+    await expect(head.locator("a.folder-needs")).toHaveCount(0);
+    // Folding still belongs to the project button, and its total stops short of the plus too.
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    // Folded, the row shows its total in the same place: it stops short of the plus too.
     const totals = await head.evaluate((row) => {
       const plus = row.querySelector(".folder-new")!.getBoundingClientRect();
       const total = row.querySelector(".group-count")!.getBoundingClientRect();
       return { plusLeft: plus.left, totalRight: total.right };
     });
     expect(totals.totalRight).toBeLessThanOrEqual(totals.plusLeft);
-    const inbox = head.locator(".folder-needs");
+    // With Crew Preview enabled, the count links directly to Inbox.
+    await page.goto("/__mock/scenario/crew");
+    await page.goto("/#/threads/t-done");
+    const crewHead = page.locator(".folder-head").filter({ has: page.locator(".folder-needs") }).first();
+    const inbox = crewHead.locator("a.folder-needs");
     const destination = await inbox.getAttribute("href");
     expect(destination).toMatch(/^#\/crew\/inbox/);
     await inbox.click();
@@ -386,7 +391,7 @@ test("collapsed shortcuts keep their full column beside an unsaved editor", asyn
   expect(main!.x).toBe(56);
   expect(main!.width).toBe(1544);
   for (const row of await shortcuts.locator(".nav-row").all()) await row.click({ trial: true });
-  const search = shortcuts.getByRole("button", { name: "Quick jump" });
+  const search = shortcuts.getByRole("button", { name: "Search chats" });
   await search.click();
   await expect(page.getByRole("dialog", { name: "Search chats" })).toBeVisible();
   await page.keyboard.press("Escape");

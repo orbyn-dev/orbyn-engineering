@@ -198,6 +198,8 @@ export function PageView({
       tabIndex={0}
       alt={`Page at ${tab.url}`}
       src={`data:image/jpeg;base64,${frame}`}
+      width={tab.width || undefined}
+      height={tab.height || undefined}
       onClick={click}
       onKeyDown={onKey}
       onPaste={onPaste}

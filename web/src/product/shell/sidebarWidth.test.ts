@@ -17,13 +17,13 @@ it("uses the same default on every frame and honors a resized width", async () =
   expect(result.current).toBe(300);
 });
 
-it("keeps an explicit 260px choice on Windows and restores the frame default on reset", async () => {
+it("keeps an explicit 224px choice on Windows and restores the frame default on reset", async () => {
   document.documentElement.dataset.windowFrame = "windows";
   const { result } = renderHook(() => useSidebarWidth());
   expect(result.current).toBe(DEFAULT_SIDEBAR_WIDTH);
 
-  act(() => useUi.getState().setSidebarWidth(260));
-  expect(result.current).toBe(260);
+  act(() => useUi.getState().setSidebarWidth(224));
+  expect(result.current).toBe(224);
 
   act(() => useUi.getState().resetSidebarWidth());
   expect(result.current).toBe(DEFAULT_SIDEBAR_WIDTH);

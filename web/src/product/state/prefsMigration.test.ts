@@ -74,11 +74,6 @@ describe("saved-preference migration", () => {
     expect(ui.getState().foldersNotice).toBe(false);
   });
 
-  it.each([[true, 260], [false, 224]] as const)("respects a custom width when restoring the former default (custom %s)", async (custom, expected) => {
-    put({ sidebarWidth: 260, sidebarWidthCustom: custom });
-    expect((await load()).getState().sidebarWidth).toBe(expected);
-  });
-
   it("keeps partial prefs it does not know about", async () => {
     put({ sidebarCollapsed: true });
     const ui = await load();
@@ -98,6 +93,15 @@ describe("saved-preference migration", () => {
     expect(localStorage.getItem(MARKER)).toBeNull();
     // Storage works again: the migration runs on the next load.
     expect((await load()).getState().sidebarWidth).toBe(224);
+  });
+
+  it("migrates uncustomized 260px default to 224px while keeping an explicit custom 260px", async () => {
+    localStorage.setItem(MARKER, "1");
+    put({ sidebarWidth: 260, sidebarWidthCustom: false });
+    expect((await load()).getState().sidebarWidth).toBe(224);
+
+    put({ sidebarWidth: 260, sidebarWidthCustom: true });
+    expect((await load()).getState().sidebarWidth).toBe(260);
   });
 
   it("survives an old build rewriting the prefs without any marker of its own", async () => {

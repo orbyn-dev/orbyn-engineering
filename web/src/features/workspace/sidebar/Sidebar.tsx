@@ -16,6 +16,7 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import { ProjectImageActivity } from "../../../product/ui/badges";
 import {
   arrangeThreads,
+  collectDuplicateDisambiguators,
   dropVerb,
   emptyProjectsOf,
   filterActiveSections,
@@ -42,7 +43,6 @@ import {
 } from "./threadActions";
 import { bulkMenuItems, CustomSnoozeDialog, RenameThreadDialog, snoozeChildren, threadMenuItems } from "./threadMenu";
 import { ThreadRow, type RowActions } from "./ThreadRow";
-import { duplicateHints } from "./labels/threadLabels";
 import { useDrawnOrder } from "./drawnOrder";
 import { DragBoundary, DraftRow, DropPlaceholder, EmptyProjectRow, FolderHeader, Group } from "./listRows";
 import { SidebarFoot, SidebarNav, SidebarProjectsHeader, SidebarRail, SidebarTopBar, SlimSidebar } from "./SidebarChrome";
@@ -341,8 +341,11 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const onTreeKey = (event: React.KeyboardEvent) => handleTreeKey(event, { tree, threads, setRenaming, actions });
 
   const foldersView = projectFolders && !ledger;
-  const settledRows = shown.settled.slice(0, Math.max(settledVisible, 1));
-  const ledgerGroups = ledger ? ledgerGroupsOf(shown.active, waitingTerminals) : [];
+  const settledRows = useMemo(() => shown.settled.slice(0, Math.max(settledVisible, 1)), [shown.settled, settledVisible]);
+  const ledgerGroups = useMemo(
+    () => (ledger ? ledgerGroupsOf(shown.active, waitingTerminals) : []),
+    [ledger, shown.active, waitingTerminals],
+  );
   const { folders, strays } = useMemo(() => {
     if (!foldersView) return { folders: [], strays: [] };
     const all = foldersOf(
@@ -367,7 +370,6 @@ function ChatSidebar({ route, inert }: SidebarProps) {
     settled: settledRows,
   });
   orderedRef.current = drawn;
-  const hints = duplicateHints(drawn);
   const jumpRank = new Map(
     orderedRef.current
       .filter((thread) => !thread.lifecycle?.settled_at)
@@ -375,6 +377,18 @@ function ChatSidebar({ route, inert }: SidebarProps) {
       .map((thread, at) => [thread.id, at + 1]),
   );
   const drawnIdSet = new Set(orderedRef.current.map((thread) => thread.id));
+  const disambiguators = useMemo(() => {
+    const groups: (readonly Thread[])[] = [shown.pinned, settledRows, shown.snoozed];
+    if (ledger) {
+      for (const group of ledgerGroups) groups.push(group.rows);
+    } else if (foldersView) {
+      for (const folder of folders) groups.push(folder.threads);
+      groups.push(strays);
+    } else {
+      groups.push(shown.active);
+    }
+    return collectDuplicateDisambiguators(groups);
+  }, [shown.pinned, settledRows, shown.snoozed, shown.active, ledger, ledgerGroups, foldersView, folders, strays]);
   const drawnIds = orderedRef.current.map((thread) => thread.id).join("\n");
   useEffect(() => {
     useDrawnOrder.getState().set(drawnIds ? drawnIds.split("\n") : []);
@@ -405,7 +419,6 @@ function ChatSidebar({ route, inert }: SidebarProps) {
         key={thread.id}
         jumpHint={jumpHeld ? jumpRank.get(thread.id) ?? null : null}
         thread={thread}
-        hint={hints.get(thread.id)}
         section={section}
         selected={thread.id === selectedThread}
         compact={compact}
@@ -419,6 +432,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
         ledger={ledger}
         verb={verb}
         actions={actions}
+        disambiguator={disambiguators.get(thread.id) ?? null}
         bots={bots}
       />
     );

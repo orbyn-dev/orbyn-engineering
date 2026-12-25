@@ -328,7 +328,7 @@ describe("quick jump and toolbar layout", () => {
     load([thread("t1", "Fix login"), thread("t2", "Add search")]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    expect(screen.getByRole("button", { name: "Quick jump" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Search chats" })).toBeVisible();
     expect(screen.getByRole("link", { name: "New chat" })).toHaveAttribute("href", "#/new");
     const tools = screen.getByRole("button", { name: "Tools & Apps" });
     expect(tools).toHaveAttribute("aria-expanded", "false");
@@ -344,7 +344,7 @@ describe("quick jump and toolbar layout", () => {
     load([thread("t1", "Fix login")]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: /^Quick jump$/ }));
+    await user.click(screen.getByRole("button", { name: /^Search chats$/ }));
     expect(useUi.getState().palette).toBe("root");
   });
 

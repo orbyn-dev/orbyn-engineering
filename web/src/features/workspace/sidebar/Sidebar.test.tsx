@@ -74,7 +74,9 @@ it("shell-thread-row-actions: every thread row carries Snooze and Settle after i
 it("shell-project-controls: Projects get filter and add buttons, a chosen-icon or swatch per project, a New chat in project plus, and Quick jump", async () => {
   render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
   await flushMicrotasks();
-  expect(screen.getByRole("button", { name: /^Quick jump$/ })).toBeVisible();
+  const searchTrigger = screen.getByRole("button", { name: /^Search chats$/ });
+  expect(searchTrigger).toBeVisible();
+  expect(searchTrigger).toHaveTextContent(/Quick jump/);
   expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
   const tools = screen.getByRole("button", { name: "Filter threads by project" }).closest<HTMLElement>(".sidebar-proj-hd")!;
   expect(within(tools).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
@@ -348,32 +350,13 @@ it("keeps focus on the active filter when showing all conversations again", asyn
 });
 
 
-it("distinguishes equal titles and timestamps in the visible and accessible labels on both rails", async () => {
-  const threads = Object.values(useWorkspace.getState().threads).map((entry) => ({
-    ...entry, title: "Same title", updated_at: "2026-01-01T00:00:00Z", last_run_state: "failed" as const,
-  }));
-  useWorkspace.setState({ threads: Object.fromEntries(threads.map((entry) => [entry.id, entry])) });
-  const view = render(<Sidebar route={{ name: "home" }} />);
-  await flushMicrotasks();
-  for (const index of [1, 2]) {
-    const link = screen.getByRole("link", { name: new RegExp(`Same title .*#${index}`) });
-    expect(link.querySelector(".thread-row-hint")).toHaveTextContent(/\d\d:\d\d #\d/);
-  }
-  view.rerender(<Sidebar route={{ name: "home" }} inert />);
-  await flushMicrotasks();
-  const rail = screen.getByRole("navigation", { name: "Chat shortcuts" });
-  expect(within(rail).getAllByRole("link", { name: /Same title .*#/ })).toHaveLength(2);
-  expect(new Set(Array.from(rail.querySelectorAll(".rail-monogram"), (mark) => mark.textContent)).size).toBe(2);
-  expect(rail.querySelectorAll('.rail-status[data-state="failed"]')).toHaveLength(2);
-});
-
 it("keeps search keyboard-accessible while the expanded tree is inert", async () => {
   const view = render(<Sidebar route={{ name: "home" }} />);
   const tree = view.container.querySelector(".sidebar-scroll")!;
   tree.scrollTop = 80;
   view.rerender(<Sidebar route={{ name: "tasks" }} inert />);
   const rail = screen.getByRole("navigation", { name: "Chat shortcuts" });
-  const search = within(rail).getByRole("button", { name: "Quick jump" });
+  const search = within(rail).getByRole("button", { name: "Search chats" });
   fireEvent.click(search);
   expect(useUi.getState().palette).toBe("root");
   act(() => useUi.getState().setPalette(null));
@@ -477,7 +460,8 @@ it("draws teammate-first rows and labels the flat conversation list Teammates", 
   const link = screen.getByRole("link", { name: /Keep explicit notification choices/ });
   expect(link).toHaveClass("teammate-row");
   expect(link.querySelector(".thread-row-title")).toHaveTextContent("Keep explicit notification choices");
-  expect(link).toHaveAccessibleDescription(/Builder · Building/);
+  expect(link.querySelector(".thread-row-name")).toBeNull();
+  expect(link).toHaveAttribute("title", expect.stringContaining("Builder · Building"));
   expect(link.querySelector(".row-rest time")).not.toBeNull();
   const face = link.querySelector(".sb-bot-face .bf-root");
   expect(face).toHaveAttribute("data-role", "chief_of_staff");
@@ -490,31 +474,39 @@ it("draws teammate-first rows and labels the flat conversation list Teammates", 
   await flushMicrotasks();
   expect(screen.getByText("Teammates")).toBeVisible();
 });
-it("uses thread-title-first sidebar rows, narrow drawer values, zero horizontal overflow and a tokenized bottom fade", () => {
+it("uses single-line 28px/6px sidebar rows, raised Quick jump pill, full-width Tools & Apps trigger, unpadded folder headers, and tokenized bottom fade", () => {
   const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
   const layoutCss = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/styles/sidebar-layout.css"), "utf8");
   const groupsCss = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/styles/sidebar-groups.css"), "utf8");
-  expect(css).toMatch(/\.sidebar \.teammate-row\s*\{[^}]*gap:\s*8px;[^}]*min-height:\s*28px;[^}]*padding:\s*0 8px;[^}]*border-radius:\s*6px;/s);
-  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-body\s*\{[^}]*align-items:\s*center;/s);
-  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-title\s*\{[^}]*font-size:\s*13px;[^}]*font-weight:\s*500;[^}]*white-space:\s*nowrap;/s);
-  expect(css).toMatch(/\.teammate-row\[data-multiline\] \.thread-row-title\s*\{[^}]*white-space:\s*normal;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row\s*\{[^}]*gap:\s*8px;[^}]*min-height:\s*28px;[^}]*padding:\s*4px 8px;[^}]*border-radius:\s*var\(--radius-sm\);/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-body\s*\{[^}]*align-items:\s*baseline;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-title\s*\{[^}]*color:\s*var\(--color-text\);[^}]*font-size:\s*13px;[^}]*font-weight:\s*500;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row\[data-multiline\] \.thread-row-title\s*\{\s*white-space:\s*normal;\s*\}/s);
   expect(css).not.toMatch(/\.sidebar\s+\.thread-row\s*\{/);
   expect(css).not.toMatch(/\.sidebar \.thread-row-title\s*\{/);
+  expect(css).toMatch(/\.sidebar \.nav-row\s*\{\s*flex:\s*none;\s*\}/s);
+  expect(css).toMatch(/\.sidebar-ws-disclosure \.native-disclosure-trigger\s*\{[^}]*flex:\s*1 1 auto;\s*width:\s*100%;/s);
+  expect(css).toMatch(/\.sidebar \.sidebar-actions > button\.nav-row:not\(\.sidebar-search-trigger\)/);
+  expect(css).toMatch(/\.sidebar \.sidebar-top \.sidebar-search-trigger\s*\{[^}]*border-radius:\s*var\(--radius-9\);[^}]*background:\s*var\(--color-raised\);/s);
   expect(css).toMatch(/\.sidebar-slim \.sidebar-new-chat\s*\{\s*order:\s*1;\s*\}/s);
   expect(css).toMatch(/\.sidebar-slim \.sidebar-search-trigger\s*\{\s*order:\s*2;\s*\}/s);
   expect(css).toMatch(/\.shell\[data-nav-mode="drawer"\] \.sidebar\s*\{[^}]*max-width:\s*82%;[^}]*box-shadow:\s*16px 0 48px var\(--color-panelShadow\);/s);
   expect(layoutCss).toMatch(/\.sidebar\s*\{[^}]*overflow-x:\s*hidden;/s);
+  expect(groupsCss).not.toMatch(/\.folder-head(?::hover|:has\(:focus-visible\)|\[data-empty\])\s*\{[^}]*padding-inline-end/s);
+  expect(groupsCss).toMatch(/\.folder-head\s*\{[^}]*padding-inline-end:\s*26px;/s);
+  expect(groupsCss).toMatch(/\.folder-needs\s*\{[^}]*text-decoration:\s*none;/s);
+  expect(css).toMatch(/\.thread-row-disambig\s*\{[^}]*max-width:\s*45%;[^}]*text-overflow:\s*ellipsis;/s);
   expect(groupsCss).toMatch(/\.sidebar-foot::before\s*\{[^}]*background:\s*linear-gradient\(to bottom, transparent, var\(--color-sidebar\)\);/s);
   expect(groupsCss).toMatch(/\.sidebar > \.sidebar-rail-wrap \.sidebar-rail\s*\{[^}]*right:\s*0;[^}]*width:\s*8px;/s);
 });
-it("centers narrow trailing indicators, aligns 2-line row-rest, and tightens nested teammate indent (#4535)", () => {
+it("centers narrow trailing indicators and tightens nested teammate indent (#4535)", () => {
   const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
   expect(css).toMatch(/\.sidebar \.teammate-row\[data-nested\]\s*\{\s*padding-inline-start:\s*14px;\s*\}/s);
   expect(css).toMatch(/\.sidebar \.teammate-row \.row-rest\s*\{[^}]*min-height:\s*16px;[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;/s);
   const narrowBlock = css.match(/@container teammate-row \(max-width: 200px\)\s*\{([\s\S]*?)\n\}/);
   expect(narrowBlock).not.toBeNull();
   const body = narrowBlock![1];
-  expect(body).toMatch(/\.sidebar \.teammate-row\s*\{\s*gap:\s*7px;\s*\}/);
+  expect(body).toMatch(/\.sidebar \.teammate-row\s*\{\s*gap:\s*7px;\s*min-height:\s*28px;\s*padding-block:\s*4px;\s*\}/);
   expect(body).toMatch(/\.sidebar \.teammate-row \.sb-bot-face\s*\{\s*width:\s*20px;\s*height:\s*20px;\s*\}/);
   expect(body).toMatch(/\.sidebar \.teammate-row \.row-trailing\s*\{\s*align-self:\s*center;\s*padding-top:\s*0;\s*\}/);
 });
@@ -543,10 +535,9 @@ it("exposes project grouping, project order, thread order, and wrap long titles 
   expect(useUi.getState().multilineRows).toBe(true);
 
   const groupingTrigger = within(menu).getByRole("menuitem", { name: "Project grouping" });
-  expect(groupingTrigger).toHaveTextContent("Separate");
-  for (const name of ["Project order", "Thread order"]) {
-    expect(within(menu).getByRole("menuitem", { name })).toHaveTextContent("Last user message");
-  }
+  expect(groupingTrigger.querySelector(".menu-value")).toHaveTextContent("Separate");
+  expect(within(menu).getByRole("menuitem", { name: "Project order" }).querySelector(".menu-value")).toHaveTextContent("Last user message");
+  expect(within(menu).getByRole("menuitem", { name: "Thread order" }).querySelector(".menu-value")).toHaveTextContent("Last user message");
   fireEvent.click(groupingTrigger);
   const groupingMenu = screen.getByRole("menu", { name: "Project grouping" });
   const separateRadio = within(groupingMenu).getByRole("menuitemradio", { name: "Separate" });
@@ -554,10 +545,10 @@ it("exposes project grouping, project order, thread order, and wrap long titles 
   expect(separateRadio).toHaveAttribute("aria-checked", "true");
   expect(repoRadio).toHaveAttribute("aria-checked", "false");
   fireEvent.click(repoRadio);
-  expect(groupingTrigger).toHaveTextContent("Repository");
   expect(useUi.getState().projectGrouping).toBe("repository");
-  // Live submenu stays open and reflects the updated checked state immediately without stale snapshot.
+  // Live submenu stays open and reflects the updated checked state and summary value immediately.
   expect(groupingTrigger).toHaveAttribute("aria-expanded", "true");
+  expect(groupingTrigger.querySelector(".menu-value")).toHaveTextContent("Repository");
   expect(within(groupingMenu).getByRole("menuitemradio", { name: "Repository" })).toHaveAttribute("aria-checked", "true");
   expect(within(groupingMenu).getByRole("menuitemradio", { name: "Separate" })).toHaveAttribute("aria-checked", "false");
 
@@ -565,9 +556,29 @@ it("exposes project grouping, project order, thread order, and wrap long titles 
   const projectOrderMenu = screen.getByRole("menu", { name: "Project order" });
   fireEvent.click(within(projectOrderMenu).getByRole("menuitemradio", { name: "Created" }));
   expect(useUi.getState().projectSort).toBe("created_at");
+  expect(within(menu).getByRole("menuitem", { name: "Project order" }).querySelector(".menu-value")).toHaveTextContent("Created");
 
   fireEvent.click(within(menu).getByRole("menuitem", { name: "Thread order" }));
   const threadOrderMenu = screen.getByRole("menu", { name: "Thread order" });
   fireEvent.click(within(threadOrderMenu).getByRole("menuitemradio", { name: "Created" }));
   expect(useUi.getState().threadSort).toBe("created_at");
+  expect(within(menu).getByRole("menuitem", { name: "Thread order" }).querySelector(".menu-value")).toHaveTextContent("Created");
+});
+
+it("disambiguates colliding thread titles within the same folder without suppressing sr-only status or repeating idle age", async () => {
+  const first = { ...thread("dup-a", "Fix login redirect", "frame-sb-p1"), updated_at: "2026-11-02T10:12:00Z" };
+  const second = { ...thread("dup-b", "Fix login redirect", "frame-sb-p1"), updated_at: "2026-11-02T10:05:00Z", last_run_state: "failed" as const };
+  useWorkspace.setState({
+    threadIds: { "frame-sb-p1": { data: [first.id, second.id], error: null, loading: false }, "frame-sb-p2": { data: [], error: null, loading: false } },
+    threads: { [first.id]: first, [second.id]: second },
+  });
+  render(<Sidebar route={{ name: "home" }} />);
+  await flushMicrotasks();
+  const dupLinks = screen.getAllByRole("link", { name: /^Fix login redirect/ });
+  expect(dupLinks).toHaveLength(2);
+  expect(dupLinks[0]).not.toHaveAttribute("aria-label");
+  expect(dupLinks[0]?.querySelector(".row-age")).toBeNull();
+  expect(dupLinks[1]?.querySelector(".status-dot.tone-danger")).not.toBeNull();
+  expect(dupLinks[1]?.querySelector(".sr-only")).toHaveTextContent("Failed");
+  expect(dupLinks[0]?.querySelector(".thread-row-disambig")?.textContent).not.toBe(dupLinks[1]?.querySelector(".thread-row-disambig")?.textContent);
 });

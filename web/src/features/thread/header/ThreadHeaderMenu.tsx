@@ -1,12 +1,17 @@
-import { Archive, ArchiveRestore, Brain, CircleCheck, Clock, Copy, Download, Ellipsis, EyeOff, FileText, Info, ListChecks, MessageSquareOff, Network, Pencil, Shield, SquareTerminal, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Brain, CircleCheck, Clock, CloudUpload, Copy, Download, Ellipsis, EyeOff, FileText, GitBranch, GitCommitHorizontal, GitPullRequest, Info, ListChecks, MessageSquareOff, Network, Pencil, Shield, SquareTerminal, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { setThreadChiefCommsMode, useCrewFlag, useCrewProfiles } from "../../crew";
 import { FamilyPanel } from "../../family";
+import { GitActionDialog, PublishDialog } from "../../panels";
+import { ToolbarPopover, useThreadPullEntry, useThreadPulls } from "../../pulls";
+import { repoLabel, usePickedRepo, useThreadRepos } from "../../repos";
 import { SessionPlanDialog } from "../session-plan/SessionPlanDialog";
 import { api } from "../api";
 import { SCREEN_SHARE_PRIVACY_SHORTCUT, useScreenSharePrivacy } from "../../../lib/privacy/screenSharePrivacy";
 import { useAsync } from "../../../lib/useAsync";
-import { formatShortcut } from "../../../product/shell/shortcuts";
+import { PLANS, type Plan } from "../../../product/git/plans";
+import { chipLabel } from "../../../product/pulls/labels";
+import { formatShortcut, runHandlers } from "../../../product/shell/shortcuts";
 import type { ChiefCommsDowngradeReason } from "../../../generated/ChiefCommsDowngradeReason";
 import type { ChiefCommsMode } from "../../../generated/ChiefCommsMode";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
@@ -23,6 +28,7 @@ import { copyText } from "../../../product/ui/copyText";
 import { RenameThreadDialog, snoozeChildren } from "../../workspace";
 import { startTranscriptExport } from "../transcriptFile/exportAction";
 import { getRememberedThreadMode, subscribeThreadMode } from "../crew/useComposerCrew";
+import { PullList } from "./PullChip";
 
 /** Every thread below this one (side chats, children) and the thread itself. */
 export function familyOf(thread: Thread, threads: Readonly<Record<string, Thread>>): Thread[] {
@@ -46,11 +52,17 @@ export interface ThreadChiefCommsMenuState {
   onRefresh?: () => void;
 }
 
-/** The thread's own menu at the right of its header: Session, Details, Terminal, Memory (when provided), then Settle and Snooze, Rename, Copy folder path, Export transcript, Archive (or Unarchive) and Delete thread. */
+export interface ThreadPhoneMenuActions {
+  branch: string | null;
+  onOpenBranch?: () => void;
+}
+
+/** The thread's own menu at the right of its header: Session, Details, Terminal, Memory (when provided), phone Branch/Git/Pull requests (when provided), then Settle and Snooze, Rename, Copy folder path, Export transcript, Archive (or Unarchive) and Delete thread. */
 export function ThreadHeaderMenu({
   thread,
   bots,
   sessionHint,
+  phoneActions,
   chiefComms,
   onToggleDetails,
   onToggleTerminal,
@@ -59,6 +71,7 @@ export function ThreadHeaderMenu({
   thread: Thread;
   bots?: readonly DelegatedBotSummary[];
   sessionHint?: string | null;
+  phoneActions?: ThreadPhoneMenuActions;
   chiefComms?: ThreadChiefCommsMenuState;
   onToggleDetails?(): void;
   onToggleTerminal?(): void;
@@ -69,6 +82,9 @@ export function ThreadHeaderMenu({
   const [linkedOpen, setLinkedOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [gitPlan, setGitPlan] = useState<Plan | null>(null);
+  const [publishing, setPublishing] = useState(false);
+  const [pullsOpen, setPullsOpen] = useState(false);
   const [commsSaving, setCommsSaving] = useState(false);
   const [localComms, setLocalComms] = useState<ThreadBotsResponse | null>(null);
   const [, setModeVersion] = useState(0);
@@ -84,6 +100,38 @@ export function ThreadHeaderMenu({
   const threadIdRef = useRef(thread.id);
   threadIdRef.current = thread.id;
   const saveSeqRef = useRef(0);
+  const phoneEnabled = Boolean(phoneActions);
+  const phonePullsActive = phoneEnabled && (menu !== null || pullsOpen);
+  const phoneGitActive = menu !== null && phoneEnabled && !thread.active_run;
+  const { repos, settled: reposSettled, reload: reloadRepos } = useThreadRepos(
+    thread.id,
+    0,
+    phoneEnabled && (menu !== null || pullsOpen || gitPlan !== null || publishing),
+  );
+  const choice = usePickedRepo(thread.id, repos, reloadRepos);
+  const branchKey = phoneGitActive
+    ? `git-branches:${thread.id}${choice.repoId === undefined ? "" : `:${choice.repoId}`}`
+    : "git-branches:closed";
+  const branches = useAsync(
+    branchKey,
+    (signal) => api.branches(thread.id, signal, ...(choice.repoId === undefined ? [] : [choice.repoId])),
+    { enabled: phoneGitActive, fresh: true },
+  );
+  const pullEntry = useThreadPullEntry(thread.id);
+  const loadPulls = useThreadPulls((state) => state.load);
+  const retainPulls = useThreadPulls((state) => state.retain);
+  const syncPullRepos = useThreadPulls((state) => state.syncRepos);
+  useEffect(() => {
+    if (!phonePullsActive) return undefined;
+    const release = retainPulls(thread.id);
+    void loadPulls({ id: thread.id, project_id: thread.project_id }, true);
+    return release;
+  }, [phonePullsActive, retainPulls, loadPulls, thread.id, thread.project_id]);
+  useEffect(() => {
+    if (phonePullsActive && reposSettled) {
+      void syncPullRepos({ id: thread.id, project_id: thread.project_id }, repos);
+    }
+  }, [phonePullsActive, reposSettled, repos, syncPullRepos, thread.id, thread.project_id]);
 
   useEffect(() => subscribeThreadMode(() => setModeVersion((v) => v + 1)), []);
 
@@ -197,6 +245,77 @@ export function ThreadHeaderMenu({
         : blockedByMcp
           ? "Requires MCP — this engine automatically uses Standard mode."
           : "Keep Chief's steps in Activity and show only clear updates in chat. Applies on the next turn.";
+    const hasRemote = branches.data?.some((branch) => branch.remote) ?? false;
+    const gitStatusLabel =
+      branches.status === "loading"
+        ? "Checking branches…"
+        : branches.status === "error"
+          ? "Git isn’t available in this repository."
+          : null;
+    const activeRepoName = choice.multi && choice.selected ? repoLabel(choice.selected.name) : null;
+    const gitChildren: MenuItem[] = [
+      ...(choice.multi
+        ? choice.repos.map((repo, idx) => ({
+            label: repoLabel(repo.name),
+            ...(idx === 0 ? { heading: "Act on repository" } : {}),
+            keepOpen: true,
+            radio: true,
+            leadCheck: true,
+            selected: repo.repo_id === choice.selected?.repo_id,
+            ...(repo.trusted ? {} : { shortcut: "Not trusted" }),
+            onSelect: () => choice.choose(repo.repo_id),
+          }))
+        : []),
+      ...(gitStatusLabel ? [{ label: gitStatusLabel, disabled: true, separatorBefore: choice.multi }] : []),
+      ...PLANS.map(({ label, plan: picked, icon: Icon }, idx) => ({
+        label,
+        icon: <Icon size={14} aria-hidden />,
+        disabled: branches.status !== "ready",
+        separatorBefore: idx === 0 && (choice.multi || gitStatusLabel !== null),
+        onSelect: () => setGitPlan(picked),
+      })),
+      {
+        label: "Publish repository",
+        icon: icon(CloudUpload),
+        separatorBefore: true,
+        disabled: branches.status !== "ready" || hasRemote || choice.repoId !== undefined,
+        ...(choice.repoId === undefined ? {} : { title: "Publishing applies to the project's primary repository." }),
+        onSelect: () => setPublishing(true),
+      },
+    ];
+    const linkedPulls = pullEntry.pulls ?? [];
+    const pullHint = linkedPulls.length > 0 ? chipLabel(linkedPulls) : null;
+    const phoneItems: MenuItem[] = phoneActions
+      ? [
+          ...(phoneActions.branch
+            ? [{
+                label: "Branch",
+                icon: icon(GitBranch),
+                disabled: thread.active_run !== null,
+                title: thread.active_run !== null ? "Stop the running work first" : phoneActions.branch,
+                content: <span className="session-follow-menu">Branch<small>{phoneActions.branch}</small></span>,
+                onSelect: () => {
+                  if (phoneActions.onOpenBranch) phoneActions.onOpenBranch();
+                  else runHandlers("composer.branch");
+                },
+              }]
+            : []),
+          ...(!thread.active_run
+            ? [{
+                label: "Git…",
+                icon: icon(GitCommitHorizontal),
+                content: activeRepoName ? <span className="session-follow-menu">Git…<small>{activeRepoName}</small></span> : undefined,
+                children: gitChildren,
+              }]
+            : []),
+          {
+            label: "Pull requests",
+            icon: icon(GitPullRequest),
+            content: pullHint ? <span className="session-follow-menu">Pull requests<small>{pullHint}</small></span> : undefined,
+            onSelect: () => setPullsOpen(true),
+          },
+        ].map((item, at) => (at === 0 ? { ...item, separatorBefore: true } : item))
+      : [];
     const leading: MenuItem[] = [
       { label: sessionLabel, icon: icon(crewPreview ? FileText : ListChecks), onSelect: () => setSession(true),
         content: sessionHint ? <span className="session-follow-menu">{sessionLabel}<small>{sessionHint}</small></span> : undefined },
@@ -225,6 +344,7 @@ export function ThreadHeaderMenu({
         shortcut: privacyShortcut,
         onSelect: () => togglePrivacyMode(),
       },
+      ...phoneItems,
     ];
     return [
       ...leading,
@@ -281,6 +401,43 @@ export function ThreadHeaderMenu({
         <Dialog title="Linked threads" onClose={() => setLinkedOpen(false)}>
           <FamilyPanel thread={thread} />
         </Dialog>
+      ) : null}
+      {gitPlan ? (
+        <GitActionDialog
+          thread={thread}
+          plan={gitPlan}
+          repo={choice.selected ? { id: choice.repoId, name: repoLabel(choice.selected.name) } : undefined}
+          onClose={() => setGitPlan(null)}
+        />
+      ) : null}
+      {publishing ? <PublishDialog thread={thread} onClose={() => setPublishing(false)} /> : null}
+      {pullsOpen && button.current ? (
+        <ToolbarPopover
+          anchor={button.current.querySelector("button") ?? button.current}
+          triggerLabel="Thread menu"
+          label="Pull requests"
+          layout="sheet"
+          width={392}
+          closeNow={!phoneEnabled}
+          onClose={() => setPullsOpen(false)}
+        >
+          {(dismiss) => (
+            <>
+              <div className="pulls-sheet-top" data-sheet-handle>
+                <span className="pulls-grab" aria-hidden />
+                <div className="pulls-sheet-head">
+                  <b>Pull requests</b>
+                  <IconButton label="Close" onClick={dismiss}>
+                    <X size={14} aria-hidden />
+                  </IconButton>
+                </div>
+              </div>
+              <div className="pulls-sheet-body">
+                <PullList thread={thread} sheet keepOpenWhenEmpty focusFirst onOpen={dismiss} />
+              </div>
+            </>
+          )}
+        </ToolbarPopover>
       ) : null}
       {renaming ? <RenameThreadDialog thread={thread} onClose={() => setRenaming(false)} /> : null}
       {deleting ? (

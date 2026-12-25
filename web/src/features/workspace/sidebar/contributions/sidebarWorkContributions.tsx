@@ -20,7 +20,7 @@ export interface SidebarWorkContributionProps {
 
 function WorkNavRow({ label, icon, route, current, badge }: { label: string; icon: ReactNode; route: Route; current: boolean; badge?: ReactNode }) {
   return (
-    <a className="nav-row" data-hub={route.name === "crew" && route.tab === "team" ? "crew" : undefined} href={routeHref(route)} aria-current={current ? "page" : undefined}>
+    <a className="nav-row" href={routeHref(route)} aria-current={current ? "page" : undefined}>
       {icon}
       <span className="nav-row-label">{label}</span>
       {badge ?? null}
@@ -30,21 +30,6 @@ function WorkNavRow({ label, icon, route, current, badge }: { label: string; ico
 
 export const SIDEBAR_WORK_CONTRIBUTIONS: readonly ContributionEntry<SidebarWorkContributionProps>[] = orderContributions(
   validateContributionEntries<ContributionEntry<SidebarWorkContributionProps>>([
-    {
-      id: "work.crew",
-      order: 10,
-      when: ({ crew }) => crew,
-      render: ({ route, inCrew, scope }) => (
-        <>
-          <WorkNavRow label="Crew" icon={<Users size={16} aria-hidden />} route={{ name: "crew", tab: "team", ...scope }} current={route.name === "crew" && route.tab === "team"} />
-          {inCrew ? (
-            <div className="sidebar-ws-list">
-              <WorkNavRow label="Activity" icon={null} route={{ name: "crew", tab: "activity", ...scope }} current={route.name === "gate" || (route.name === "crew" && route.tab === "activity")} />
-            </div>
-          ) : null}
-        </>
-      ),
-    },
     {
       id: "work.reviews",
       order: 20,
@@ -87,20 +72,41 @@ export const SIDEBAR_TOOL_ROUTE_NAMES = [
   "security-review",
 ] as const;
 
-const crewEntries = SIDEBAR_WORK_CONTRIBUTIONS.filter((entry) => entry.id === "work.crew");
-
 export function SidebarCrewLink({ route }: { route: Route }) {
-  return <SidebarWorkLinks route={route} entries={crewEntries} />;
+  const crew = useConnection((state) => state.crewPreview);
+  const sharedProject = useSharedCrewProject();
+  const repo = (route.name === "crew" ? route.repo : null) ?? sharedProject;
+  const scope = useMemo(() => (repo ? { repo } : {}), [repo]);
+  const inCrew = (route.name === "crew" && route.tab !== "inbox") || route.name === "gate";
+  const isActivity = route.name === "gate" || (route.name === "crew" && route.tab === "activity");
+  const crewCurrent = route.name === "crew" && (route.tab === "team" || route.tab === "setup");
+  if (!crew) return null;
+  return (
+    <>
+      <a
+        className="nav-row"
+        data-hub="crew"
+        aria-current={crewCurrent ? "page" : undefined}
+        href={routeHref({ name: "crew", tab: "team", ...scope })}
+      >
+        <Users size={16} aria-hidden />
+        <span className="nav-row-label">Crew</span>
+      </a>
+      {inCrew ? (
+        <div className="sidebar-ws-list">
+          <WorkNavRow label="Activity" icon={null} route={{ name: "crew", tab: "activity", ...scope }} current={isActivity} />
+        </div>
+      ) : null}
+    </>
+  );
 }
 
 export function SidebarWorkLinks({
   route,
   entries = SIDEBAR_WORK_CONTRIBUTIONS,
-  toolsOnly = false,
 }: {
   route: Route;
   entries?: readonly ContributionEntry<SidebarWorkContributionProps>[];
-  toolsOnly?: boolean;
 }) {
   const crew = useConnection((state) => state.crewPreview);
   const sharedProject = useSharedCrewProject();
@@ -109,6 +115,5 @@ export function SidebarWorkLinks({
   const inCrew = (route.name === "crew" && route.tab !== "inbox") || route.name === "gate";
   const props = useMemo<SidebarWorkContributionProps>(() => ({ route, crew, scope, inCrew }), [route, crew, scope, inCrew]);
   const ordered = entries === SIDEBAR_WORK_CONTRIBUTIONS ? entries : orderContributions(validateContributionEntries(entries));
-  const visible = toolsOnly ? ordered.filter((entry) => entry.id !== "work.crew") : ordered;
-  return <>{visible.map((entry) => <ContributionHost key={entry.id} entry={entry} props={props} resetKey={props} />)}</>;
+  return <>{ordered.map((entry) => <ContributionHost key={entry.id} entry={entry} props={props} resetKey={props} />)}</>;
 }

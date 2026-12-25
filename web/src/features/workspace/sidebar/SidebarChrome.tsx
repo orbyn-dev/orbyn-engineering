@@ -1,14 +1,17 @@
 import { isMacClient } from "../../../lib/platform";
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { Activity, Archive, Inbox, LayoutGrid, Plus, Search, Settings, SlidersHorizontal } from "lucide-react";
-import { Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import type { Thread } from "../../../api/types";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
+import { deriveProjectIdentity } from "../../../product/projects/projectIdentity";
 import { routeHref, type Route } from "../../../product/state/route";
 import { SidebarRail } from "../../../product/shell/SidebarRail";
 import { chordToAriaKeyShortcuts, commandShortcutLabel, formatShortcutChord } from "../../../product/shell/shortcutLabels";
 import { FALLBACK_RULES, resolveActiveCommandChord, useShortcuts } from "../../../product/shell/shortcuts";
 import { useUi } from "../../../product/state/ui";
 import { useConnection } from "../../../product/state/connection";
+import { useWaitingThreadIds } from "../../../product/state/waitingThreads";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
@@ -19,8 +22,6 @@ import { SIDEBAR_TOOL_ROUTE_NAMES, SidebarCrewLink, SidebarWorkLinks } from "./c
 import { undoLabel, undoLatest, useUndoNotice } from "./threadUndo";
 import { getAccountSync, resolveConfiguredBotAvatarSafe, useCrewProfilesSafe, useCrewShell, type AccountSyncShell, type CrewShell } from "../crewShell";
 import { deriveChiefState, isCrewSubagentThread, isNestedSubagentThread, useThreadBots } from "./threadBots";
-import { useWaitingThreadIds } from "../../../product/state/waitingThreads";
-import { duplicateHints, railMonograms } from "./labels/threadLabels";
 import "./sidebarRedesign.css";
 
 const LazyCrewNavRow = lazy(() => import("../../crew").then((module) => ({ default: module.CrewNavRow })));
@@ -82,7 +83,7 @@ export function SidebarTopBar({ route, onQuickJump }: { route: Route; onQuickJum
   return (
     <div className="sidebar-actions sidebar-top">
       <button type="button" className="nav-row sidebar-search-trigger" onClick={onQuickJump}
-        aria-label="Quick jump" title={searchLabel ? `Quick jump (${searchLabel})` : "Quick jump"} aria-keyshortcuts={searchAria}>
+        aria-label="Search chats" title={searchLabel ? `Quick jump (${searchLabel})` : "Quick jump"} aria-keyshortcuts={searchAria}>
         <Search size={16} aria-hidden />
         <span className="nav-row-label">Quick jump</span>
         {searchLabel ? <kbd aria-hidden>{searchLabel}</kbd> : null}
@@ -138,7 +139,7 @@ export function SidebarNav({ route }: { route: Route; ledger?: boolean }) {
         className="sidebar-ws-disclosure sidebar-tools-hub"
       >
         <div className="sidebar-ws-list" data-hub="tools-apps">
-          <SidebarWorkLinks route={route} toolsOnly />
+          <SidebarWorkLinks route={route} />
         </div>
       </DisclosureRow>
     </div>
@@ -214,12 +215,55 @@ function SlimChiefFaceBody({
   );
 }
 
+const RAIL_FALLBACK_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+function railMonogram(title: string, used: Set<string>): string {
+  const words = title
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const chars = [...words.join("")].map((c) => c.toUpperCase());
+  const candidates: string[] = [];
+  if (words.length >= 2) {
+    const w0 = [...words[0]!][0]!;
+    const w1 = [...words[1]!][0]!;
+    candidates.push((w0 + w1).toUpperCase());
+    if (words.length >= 3) candidates.push((w0 + [...words[2]!][0]!).toUpperCase());
+  }
+  if (chars.length >= 2) {
+    for (let i = 1; i < chars.length; i += 1) {
+      candidates.push(chars[0]! + chars[i]!);
+    }
+  }
+  const head = chars[0] ?? "C";
+  for (const letter of RAIL_FALLBACK_LETTERS) candidates.push(`${head}${letter}`);
+  for (const candidate of candidates) {
+    if (!used.has(candidate)) {
+      used.add(candidate);
+      return candidate;
+    }
+  }
+  const fallback = `${head}X`;
+  used.add(fallback);
+  return fallback;
+}
+
+function railStatusTone(thread: Thread, terminalWaiting = false): "running" | "warn" | "danger" | null {
+  if (terminalWaiting && thread.active_run?.state !== "awaiting_approval") return "warn";
+  if (thread.active_run) return thread.active_run.state === "awaiting_approval" ? "warn" : "running";
+  if (thread.lifecycle?.limit) return "warn";
+  if (thread.last_run_state === "failed") return "danger";
+  return null;
+}
+
 /** Keep the expanded tree mounted and inert so its scroll and filters survive. */
 export function SlimSidebar({ route }: { route: Route }) {
   const setPalette = useUi((state) => state.setPalette);
   const projectFilter = useUi((state) => state.projectFilter);
   const threads = useWorkspace((state) => state.threads);
   const visibleProjects = useVisibleProjects();
+  const waitingTerminals = useWaitingThreadIds();
   const crewPreview = useConnection((state) => state.crewPreview);
   const globalProfile = useCrewProfilesSafe((state) => state.global);
   const projectProfiles = useCrewProfilesSafe((state) => state.projects);
@@ -231,26 +275,30 @@ export function SlimSidebar({ route }: { route: Route }) {
   }, [threads, visibleProjects, projectFilter]);
   const byThread = useThreadBots(scoped, crewPreview).byThread;
   const recent = useMemo(() => [...scoped].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 4), [scoped]);
-  const waiting = useWaitingThreadIds();
-  const hints = duplicateHints(recent);
-  const marks = railMonograms(recent);
+  const projectColors = useMemo(
+    () => new Map((visibleProjects ?? []).map((project) => [project.id, deriveProjectIdentity(project.name).color])),
+    [visibleProjects],
+  );
+  const usedMonograms = new Set<string>();
   const activeId = route.name === "thread" ? route.id : null;
   return (
     <nav className="sidebar-slim" aria-label="Chat shortcuts">
       <SidebarTopBar route={route} onQuickJump={() => setPalette("root")} />
       <span className="sidebar-rail-sep" aria-hidden />
       <div className="sidebar-rail-bots">
-        {recent.map((thread, index) => {
+        {recent.map((thread) => {
           const bots = byThread.get(thread.id) ?? [];
           const chiefAvatar = resolveConfiguredBotAvatarSafe(globalProfile, projectProfiles[thread.project_id], "chief_of_staff");
-          const state = waiting.has(thread.id) ? "waiting" : deriveChiefState(thread, bots);
-          const label = [thread.title, hints.get(thread.id)].filter(Boolean).join(" ");
+          const state = deriveChiefState(thread, bots);
+          const monogram = railMonogram(thread.title, usedMonograms);
+          const tone = railStatusTone(thread, waitingTerminals.has(thread.id));
+          const projectColor = projectColors.get(thread.project_id);
           return (
             <a key={thread.id} className="sidebar-rail-face" href={routeHref({ name: "thread", id: thread.id })}
-              aria-label={label}
-              aria-description={state === "idle" ? undefined : state}
-              title={label}
-              aria-current={thread.id === activeId ? "page" : undefined}>
+              aria-label={thread.title}
+              title={thread.title}
+              aria-current={thread.id === activeId ? "page" : undefined}
+              style={projectColor ? ({ "--rail-project-tint": `var(--project-color-${projectColor})` } as CSSProperties) : undefined}>
               <SlimChiefFace
                 threadId={thread.id}
                 faceStyle={chiefAvatar.faceStyle}
@@ -260,8 +308,8 @@ export function SlimSidebar({ route }: { route: Route }) {
                 lastRunState={thread.last_run_state}
                 activeRunId={thread.active_run?.id ?? null}
               />
-              <span className="rail-monogram" aria-hidden>{marks[index]}</span>
-              {state !== "idle" ? <span className="rail-status" data-state={state} aria-hidden /> : null}
+              <span className="sidebar-rail-badge" aria-hidden="true">{monogram}</span>
+              {tone ? <span className={`sidebar-rail-status tone-${tone}`} aria-hidden="true" /> : null}
             </a>
           );
         })}
@@ -301,13 +349,14 @@ export function SidebarProjectsHeader({
   const setPrefs = useUi((state) => state.setPrefs);
   const [displayAnchor, setDisplayAnchor] = useState<{ x: number; y: number; trigger?: HTMLElement } | null>(null);
 
-  const displayChoice = (label: string, value: string | undefined) => (
-    <><span>{label}</span><span className="sidebar-menu-value">{value}</span></>
-  );
+  const groupingLabel = GROUPING_OPTIONS.find((option) => option.value === projectGrouping)?.label;
+  const projectSortLabel = SORT_OPTIONS.find((option) => option.value === projectSort)?.label;
+  const threadSortLabel = SORT_OPTIONS.find((option) => option.value === threadSort)?.label;
+
   const displayItems: MenuItem[] = [
     {
       label: "Project grouping",
-      content: displayChoice("Project grouping", GROUPING_OPTIONS.find((option) => option.value === projectGrouping)?.label),
+      value: groupingLabel,
       children: GROUPING_OPTIONS.map((option) => ({
         label: option.label,
         keepOpen: true,
@@ -318,7 +367,7 @@ export function SidebarProjectsHeader({
     },
     {
       label: "Project order",
-      content: displayChoice("Project order", SORT_OPTIONS.find((option) => option.value === projectSort)?.label),
+      value: projectSortLabel,
       children: SORT_OPTIONS.map((option) => ({
         label: option.label,
         keepOpen: true,
@@ -329,7 +378,7 @@ export function SidebarProjectsHeader({
     },
     {
       label: "Thread order",
-      content: displayChoice("Thread order", SORT_OPTIONS.find((option) => option.value === threadSort)?.label),
+      value: threadSortLabel,
       children: SORT_OPTIONS.map((option) => ({
         label: option.label,
         keepOpen: true,

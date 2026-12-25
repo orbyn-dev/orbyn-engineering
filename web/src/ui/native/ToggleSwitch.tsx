@@ -5,6 +5,7 @@ export interface ToggleSwitchProps {
   onChange(checked: boolean): void;
   label: string;
   description?: string;
+  hideLabel?: boolean;
   disabled?: boolean;
   id?: string;
   className?: string;
@@ -15,6 +16,7 @@ export function ToggleSwitch({
   onChange,
   label,
   description,
+  hideLabel = false,
   disabled = false,
   id,
   className,
@@ -33,23 +35,26 @@ export function ToggleSwitch({
 
   return (
     <div className={classes} data-disabled={disabled ? "true" : undefined}>
-      <div className="native-toggle-copy">
-        <label id={labelId} htmlFor={switchId} className="native-toggle-label">
-          {label}
-        </label>
-        {description ? (
-          <span id={descId} className="native-toggle-description">
-            {description}
-          </span>
-        ) : null}
-      </div>
+      {hideLabel ? null : (
+        <div className="native-toggle-copy">
+          <label id={labelId} htmlFor={switchId} className="native-toggle-label">
+            {label}
+          </label>
+          {description ? (
+            <span id={descId} className="native-toggle-description">
+              {description}
+            </span>
+          ) : null}
+        </div>
+      )}
       <button
         id={switchId}
         type="button"
         role="switch"
         aria-checked={checked}
-        aria-labelledby={labelId}
-        aria-describedby={descId}
+        aria-label={hideLabel ? label : undefined}
+        aria-labelledby={hideLabel ? undefined : labelId}
+        aria-describedby={hideLabel ? undefined : descId}
         disabled={disabled}
         className="native-toggle-track"
         data-checked={checked ? "true" : "false"}

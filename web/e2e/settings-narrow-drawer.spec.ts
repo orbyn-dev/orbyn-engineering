@@ -50,7 +50,7 @@ for (const width of [320, 375, 390, 640]) {
       };
     });
     expect(drawn.x).toBe(0);
-    expect(Math.round(drawn.width)).toBe(260);
+    expect(Math.round(drawn.width)).toBe(224);
     expect(drawn.width).toBeLessThanOrEqual(width * 0.82 + 1);
     expect(Math.round(drawn.bottom - drawn.top)).toBeGreaterThanOrEqual(drawn.viewportHeight - 45);
     expect(drawn.rows).toEqual([32]);
@@ -143,5 +143,5 @@ test("the wide panel draws its headings and rows at the designed sizes, and keep
       heading: getComputedStyle(element.querySelector(".settings-group")!).fontSize,
     };
   });
-  expect(drawn).toEqual({ panel: 260, rows: ['{"height":32,"font":"13px"}'], clipped: [], icon: 16, heading: "12px" });
+  expect(drawn).toEqual({ panel: 224, rows: ['{"height":32,"font":"13px"}'], clipped: [], icon: 16, heading: "12px" });
 });

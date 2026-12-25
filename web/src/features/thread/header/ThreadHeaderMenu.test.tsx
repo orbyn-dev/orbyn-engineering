@@ -5,12 +5,16 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { api } from "../../../api/client";
+import { pullsApi } from "../../../api/pulls";
+import { createReposMock } from "../../../../mock/repos";
 import type { Thread } from "../../../api/types";
 import { installMockFetch } from "../../../test-support";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { setThreadChiefCommsMode, useCrewProfiles } from "../../crew";
+import { useThreadPulls } from "../../pulls";
+import { setReposApi } from "../../repos";
 import { clearInitialThreadModes, rememberInitialThreadMode } from "../crew/useComposerCrew";
 import * as actions from "../../workspace/sidebar/threadActions";
 import * as clipboard from "../../../product/ui/copyText";
@@ -465,5 +469,112 @@ describe("Quiet Chief (comms only) toggle in ThreadHeaderMenu", () => {
       useCrewProfiles.setState({ projects: {} });
       useConnection.setState({ crewPreview: false });
     }
+  });
+});
+
+describe("phone header actions in ThreadHeaderMenu", () => {
+  it("surfaces Branch, Git… and Pull requests when phoneActions is passed and opens their flows", async () => {
+    const user = userEvent.setup();
+    const onOpenBranch = vi.fn();
+    vi.spyOn(api, "branches").mockResolvedValue([{ name: "wt/mobile", current: true, remote: true }]);
+    render(<ThreadHeaderMenu thread={base} phoneActions={{ branch: "wt/mobile", onOpenBranch }} />);
+
+    await user.click(screen.getByRole("button", { name: "Thread menu" }));
+    const menu = await screen.findByRole("menu", { name: "Thread menu" });
+    const branchItem = within(menu).getByRole("menuitem", { name: "Branch" });
+    expect(branchItem).toHaveTextContent("wt/mobile");
+    await user.click(branchItem);
+    expect(onOpenBranch).toHaveBeenCalledOnce();
+
+    await user.click(screen.getByRole("button", { name: "Thread menu" }));
+    const reopened = await screen.findByRole("menu", { name: "Thread menu" });
+    const gitItem = within(reopened).getByRole("menuitem", { name: "Git…" });
+    gitItem.focus();
+    await user.keyboard("{ArrowRight}");
+    const gitSub = await screen.findByRole("menu", { name: "Git…" });
+    await waitFor(() => expect(within(gitSub).getByRole("menuitem", { name: "Commit" })).toBeEnabled());
+    await user.click(within(gitSub).getByRole("menuitem", { name: "Commit" }));
+    expect(await screen.findByRole("dialog")).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "Thread menu" }));
+    const prMenu = await screen.findByRole("menu", { name: "Thread menu" });
+    await user.click(within(prMenu).getByRole("menuitem", { name: "Pull requests" }));
+    expect(await screen.findByRole("dialog", { name: "Pull requests" })).toBeVisible();
+  });
+
+  it("shows multi-repo PRs even while active_run is live, keeps focus inside sheet on unlink-last, and releases retained PRs", async () => {
+    const user = userEvent.setup();
+    useThreadPulls.setState({ byThread: {} });
+    setReposApi(createReposMock({
+      threads: {
+        t: [
+          { repo_id: "p", name: "app", branch: "main", added: 0, deleted: 0, trusted: true },
+          { repo_id: "r2", name: "planner", branch: "feat/plan", added: 0, deleted: 0, trusted: true },
+        ],
+      },
+    }));
+    vi.spyOn(pullsApi, "linked").mockImplementation(async (_threadId, _signal, repoId) =>
+      repoId === "r2"
+        ? [{ number: 31, title: "Planner PR", state: "open", draft: false, head: "feat/plan", base: "main", author: "ada", updated_at: null, labels: [], review_state: null, url: "https://github.com/org/planner/pull/31", checks_state: "pass" }]
+        : [],
+    );
+    const unlinkSpy = vi.spyOn(pullsApi, "unlink").mockImplementation(async () => {
+      vi.mocked(pullsApi.linked).mockResolvedValue([]);
+    });
+
+    const running: Thread = {
+      ...base,
+      active_run: { id: "r-1", thread_id: "t", state: "running", error: null, started_at: "", ended_at: null } as unknown as Thread["active_run"],
+    };
+    const view = render(<ThreadHeaderMenu thread={running} phoneActions={{ branch: "main" }} />);
+    await user.click(screen.getByRole("button", { name: "Thread menu" }));
+    const menu = await screen.findByRole("menu", { name: "Thread menu" });
+    expect(within(menu).queryByRole("menuitem", { name: "Git…" })).toBeNull();
+    await user.click(within(menu).getByRole("menuitem", { name: "Pull requests" }));
+
+    const sheet = await screen.findByRole("dialog", { name: "Pull requests" });
+    expect(await within(sheet).findByRole("button", { name: "planner #31 Planner PR" })).toBeVisible();
+    await user.click(within(sheet).getByRole("button", { name: "Unlink #31" }));
+    await waitFor(() => expect(unlinkSpy).toHaveBeenCalledWith("t", 31, "r2"));
+    await waitFor(() => expect(within(sheet).queryByRole("button", { name: "planner #31 Planner PR" })).toBeNull());
+    expect(within(sheet).getByRole("button", { name: /Link a pull request/ })).toHaveFocus();
+
+    view.unmount();
+    await waitFor(() => expect(useThreadPulls.getState().byThread["t"]).toBeUndefined());
+    setReposApi(null);
+  });
+
+  it("shows multi-repo switcher and visible loading/error status inside phone Git… submenu", async () => {
+    const user = userEvent.setup();
+    setReposApi(createReposMock({
+      threads: {
+        t: [
+          { repo_id: "p", name: "app", branch: "main", added: 0, deleted: 0, trusted: true },
+          { repo_id: "r2", name: "planner", branch: "feat/plan", added: 0, deleted: 0, trusted: true },
+        ],
+      },
+    }));
+    let resolveBranches!: (v: { name: string; current: boolean; remote: boolean }[]) => void;
+    const branchSpy = vi.spyOn(api, "branches")
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveBranches = resolve; }))
+      .mockRejectedValueOnce(new Error("no git"));
+
+    render(<ThreadHeaderMenu thread={base} phoneActions={{ branch: "main" }} />);
+    await user.click(screen.getByRole("button", { name: "Thread menu" }));
+    const menu = await screen.findByRole("menu", { name: "Thread menu" });
+    const gitTrigger = await within(menu).findByRole("menuitem", { name: "Git…" });
+    expect(gitTrigger).toHaveTextContent("app");
+    gitTrigger.focus();
+    await user.keyboard("{ArrowRight}");
+
+    const sub = await screen.findByRole("menu", { name: "Git…" });
+    expect(within(sub).getByRole("menuitem", { name: "Checking branches…" })).toBeDisabled();
+    const plannerRadio = within(sub).getByRole("menuitemradio", { name: "planner" });
+    await user.click(plannerRadio);
+    await waitFor(() => expect(branchSpy).toHaveBeenCalledWith("t", expect.any(AbortSignal), "r2"));
+    expect(await within(sub).findByRole("menuitem", { name: "Git isn’t available in this repository." })).toBeDisabled();
+    resolveBranches([]);
+    setReposApi(null);
   });
 });

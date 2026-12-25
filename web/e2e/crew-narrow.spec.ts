@@ -289,8 +289,8 @@ test(`the review coverage facts box stacks its keys above their values at ${NARR
 test("keyboard navigation reaches Crew activity, Inbox and the team", async ({ page }) => {
   await openCrew(page, "#/crew/team", "crew");
   const nav = page.getByRole("navigation", { name: "Workspace" });
-  await expect(nav.getByRole("link", { name: "Team", exact: true })).toHaveCount(0);
   await expect(nav.getByRole("link", { name: "Crew", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("link", { name: "Team", exact: true })).toHaveCount(0);
   const activity = await nav.getByRole("link", { name: "Activity", exact: true }).boundingBox();
   const tools = await nav.getByRole("button", { name: "Tools & Apps", exact: true }).boundingBox();
   const gap = tools!.y - activity!.y - activity!.height;

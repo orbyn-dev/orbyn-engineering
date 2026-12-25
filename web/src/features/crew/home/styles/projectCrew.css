@@ -1,13 +1,15 @@
 /* Work owns destination navigation. Standalone views still need their tab strip. */
 [data-work-rail] .project-crew .ch-tabs { display: none; }
 .project-crew { container: crew / inline-size; }
-.project-crew .ch-header { padding: 8px 28px; }
+.project-crew .ch-header { padding: 8px 32px; }
 .project-crew .ch-title { font-size: var(--text-body); letter-spacing: 0; }
-.project-crew .ch-body, .project-crew .ny-root {
+.project-crew .ch-body-flush > .ch-body,
+.project-crew .ch-body,
+.project-crew .ny-root {
   width: 100%;
-  max-width: 1040px;
-  align-self: center;
-  padding: 24px clamp(16px, 4cqi, 40px) 48px;
+  max-width: none;
+  align-self: stretch;
+  padding: 24px 32px 48px;
 }
 .project-crew .ch-body > * { flex: none; }
 .project-crew .ch-roster { gap: 4px; min-width: 0; }
@@ -39,8 +41,19 @@
   background: transparent;
   padding: 14px 0;
 }
-.project-crew .ny-list, .project-crew .ny-bar { padding-inline: 0; }
+.project-crew .ny-list,
+.project-crew .ny-bar,
+.project-crew .ny-state,
+.project-crew .ny-groups,
+.project-crew .ny-err,
+.project-crew .ny-note { padding-inline: 0; }
 .project-crew .ch-pv-row:focus-within, .project-crew .ny-item:focus-within { background: var(--color-rowHover); }
+@media (max-width: 640px) {
+  .project-crew .ch-header { padding: 8px 16px; }
+  .project-crew .ch-body-flush > .ch-body,
+  .project-crew .ch-body,
+  .project-crew .ny-root { padding: 16px; }
+}
 @container crew (max-width: 760px) {
   .project-crew .ch-bot-card.cr-bot-card {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -54,5 +67,8 @@
     grid-template-areas: "identity" "task" "engine" "actions";
   }
   .project-crew .ch-header { padding: 8px 12px; }
+  .project-crew .ch-body-flush > .ch-body,
+  .project-crew .ch-body,
+  .project-crew .ny-root { padding: 16px 12px 32px; }
   .project-crew .ch-tabs { max-width: 100%; overflow-x: auto; }
 }
