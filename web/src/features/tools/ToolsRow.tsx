@@ -6,7 +6,7 @@ import { useAsync } from "../../lib/useAsync";
 import { engineById, useWorkspace } from "../../product/state/workspace";
 import { useUi } from "../../product/state/ui";
 import { DRow } from "../../product/ui/DetailRows";
-import { NOT_REPORTED_CODE } from "./notReported";
+import { NOT_REPORTED_CODE } from "./toolsModel";
 import { problemLine, summarize } from "./toolsModel";
 
 /**

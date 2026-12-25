@@ -13,7 +13,7 @@ import { Empty } from "../../product/ui/states";
 import { LibraryPanel, useLibraryOffered, type TypeIntoTerminal } from "../library";
 import { CodeRunsList } from "../codemode";
 import { ToolsList } from "./ToolsList";
-import { NOT_REPORTED_CODE } from "./notReported";
+import { NOT_REPORTED_CODE } from "./toolsModel";
 import { GROUP_SHORT, groupOf, summarize } from "./toolsModel";
 import type { EngineTools } from "../../api/types";
 
