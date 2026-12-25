@@ -98,7 +98,6 @@ export function WelcomePage() {
       pushToast(`Couldn't change the engine. ${failure instanceof Error ? failure.message : toFailure(failure).message}`);
     }
   };
-  const projectHref = (id: string, trusted: boolean) => routeHref(trusted ? { name: "new", projectId: id } : { name: "trust", projectId: id, threadId: null });
   return (
     <div className="welcome-page" data-trackers={trackers.rows !== null || undefined}>
       <header>
@@ -126,7 +125,10 @@ export function WelcomePage() {
           <ul className="welcome-project-list">
             {recent.map(({ project, lastAt, threads: count }) => (
               <li key={project.id}>
-                <a className="welcome-project-row" href={projectHref(project.id, project.trusted)}>
+                <a
+                  className="welcome-project-row"
+                  href={routeHref(project.trusted ? { name: "new", projectId: project.id } : { name: "trust", projectId: project.id, threadId: null })}
+                >
                   <ProjectBadge name={project.name} project={project} />
                   <span className="welcome-project-name">
                     <b>{project.name}</b>

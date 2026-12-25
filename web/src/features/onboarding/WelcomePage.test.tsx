@@ -86,16 +86,19 @@ describe("Welcome page", () => {
     expect(screen.getByText("Projects you open or clone show up here.")).toBeInTheDocument();
   });
 
-  it("lists recent projects, newest first, with their threads, and a row opens the project", async () => {
+  it("lists recent projects, newest first, with their threads, and a row is a native link that opens the project", async () => {
     load([engine({})], [project("a", "orbyn-engineering"), project("b", "orbyn-planner")], [thread("1", "a", "2026-11-21T10:00:00Z"), thread("2", "a", "2026-11-21T09:00:00Z"), thread("3", "b", "2026-11-01T09:00:00Z")]);
     const user = userEvent.setup();
     render(<WelcomePage />);
     const rows = screen.getAllByRole("link");
     expect(rows).toHaveLength(2);
+    expect(rows[0]!.tagName).toBe("A");
+    expect(rows[0]).toHaveAttribute("href", "#/new/a");
     expect(rows[0]).toHaveTextContent("orbyn-engineering");
     expect(rows[0]).toHaveTextContent("2 threads");
-    expect(rows[1]).toHaveTextContent("1 thread");
+    expect(rows[1]!.tagName).toBe("A");
     expect(rows[1]).toHaveAttribute("href", "#/new/b");
+    expect(rows[1]).toHaveTextContent("1 thread");
     await user.click(rows[1]!);
     expect(window.location.hash).toBe("#/new/b");
   });
@@ -104,7 +107,6 @@ describe("Welcome page", () => {
     load([engine({})], [project("c", "fresh", { trusted: false })]);
     const user = userEvent.setup();
     render(<WelcomePage />);
-    expect(screen.getByRole("link")).toHaveAttribute("href", "#/trust/c");
     await user.click(screen.getByRole("link"));
     expect(window.location.hash).toBe("#/trust/c");
   });

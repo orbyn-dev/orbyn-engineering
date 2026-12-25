@@ -16,7 +16,6 @@ import { useConnection, useConnectionKind } from "../../../product/state/connect
 import { navigate, parseRoute, SETTINGS_SECTIONS, useRoute, type Route } from "../../../product/state/route";
 import { useUi, type PaletteStart } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { reopenWelcome, useWelcomeProgress } from "../../../product/state/welcomeSteps";
 import { ProjectBadge } from "../../../product/ui/badges";
 import { NativeButton } from "../../../ui/native";
 import { AddProjectPalette } from "./AddProjectPalette";
@@ -51,7 +50,6 @@ interface Entry {
     | "toggle-privacy"
     | "toggle-theme"
     | "restart-session"
-    | "welcome-steps"
     | { file: string; line: number | null; threadId: string; repoId?: string }
     | { message: string; thread: string };
 }
@@ -97,7 +95,6 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const { found: fileFound, retry: retrySearch } = useCheckoutSearch(start, query);
   const messages = useMessageSearch(query, !searchTitle[start] && !pickingProject);
   const crewPreview = useConnection((state) => state.crewPreview);
-  const welcome = useWelcomeProgress();
   const { pulls, status: pullStatus, retry: retryPulls } = usePullSearch(query, !searchTitle[start] && !pickingProject);
   const plans = usePlanSearch(start === "root" && !adding && !pickingProject && query.trim().length >= 2);
   const [book, setBook] = useState(() => loadFrecency());
@@ -158,12 +155,6 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       }));
     }
     const optional = resolvePaletteCommandContributions({ crewPreview });
-    const shortcuts: Entry[] = [
-      { key: "new", group: "Commands", label: "New chat", icon: <SquarePen size={16} aria-hidden />, route: { name: "new", projectId: null } },
-      { key: "add", group: "Commands", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
-      { key: "welcome", group: "Navigate", label: "Project launcher", icon: <LayoutDashboard size={16} aria-hidden />, route: { name: "welcome" } },
-      ...optional.commands.map((entry) => ({ ...entry, group: "Navigate" })),
-    ];
     const actions: Entry[] = [
       ...(focusAllowed ? [{
         key: "focus", group: "Commands", label: focused ? "Exit Focus view" : "Focus view",
@@ -180,10 +171,13 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         route: "toggle-privacy",
       },
       { key: "theme", group: "Commands", label: "Toggle theme", icon: <SunMoon size={16} aria-hidden />, route: "toggle-theme" },
+      { key: "new", group: "Commands", label: "New chat", icon: <SquarePen size={16} aria-hidden />, route: { name: "new", projectId: null } },
       { key: "new-in", group: "Commands", label: "New chat in...", icon: <SquarePen size={16} aria-hidden />, route: "new-in" },
       ...(projects?.length ? [{ key: "project-overview", group: "Commands", label: "Project overview", icon: <LayoutDashboard size={16} aria-hidden />, route: "project-overview" as const }] : []),
       ...(canSearch ? [{ key: "search-steps", group: "Commands", label: "Search plan steps", icon: <ListChecks size={16} aria-hidden />, route: "search-steps" as const }] : []),
-      { key: "welcome-steps", group: "Commands", label: "Guided setup", search: "welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
+      { key: "welcome", group: "Commands", label: "Welcome", search: "welcome steps guided setup onboarding", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
+      ...optional.commands,
+      { key: "add", group: "Commands", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
       ...(parseRoute(window.location.hash).name === "thread"
         ? [
             { key: "restart", group: "Commands", label: "Restart agent session", icon: <RotateCcw size={16} aria-hidden />, route: "restart-session" as const },
@@ -223,15 +217,9 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       route: { name: "thread", id: thread.id },
     }));
     if (!needle && !pickingProject) {
-      return [
-        ...recent.slice(0, 3).map((entry) => ({ ...entry, group: "Recent chats" })),
-        ...shortcuts,
-        ...inProjects.slice(0, 6),
-        ...recent.slice(3, 8).map((entry) => ({ ...entry, group: "More chats" })),
-        ...actions.map((entry) => entry.group === "Commands" ? { ...entry, group: "More commands" } : entry),
-      ];
+      return [...recent.slice(0, 3).map((entry) => ({ ...entry, group: "Recent chats" })), ...inProjects.slice(0, 2), ...actions];
     }
-    const all = pickingProject ? inProjects : [...recent, ...inProjects, ...shortcuts, ...actions, ...attached];
+    const all = pickingProject ? inProjects : [...recent, ...inProjects, ...actions, ...attached];
     const words = needle.split(/\s+/).filter(Boolean);
     const found = (entry: Entry) => {
       const text = `${entry.label} ${entry.search ?? ""}`.toLowerCase();
@@ -300,11 +288,6 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         () => pushToast("The next message starts a fresh agent session"),
         (failure: unknown) => pushToast(`Couldn't restart. ${toFailure(failure).message}`),
       );
-      return;
-    }
-    if (entry.route === "welcome-steps") {
-      onClose();
-      reopenWelcome(welcome.next?.at ?? null);
       return;
     }
     if (entry.route === "toggle-privacy") {
@@ -396,7 +379,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
           aria-controls="palette-list"
           aria-label="Search"
           aria-activedescendant={entries.length ? "palette-entry-" + Math.min(active, entries.length - 1) : undefined}
-          placeholder={searchTitle[start] ?? (pickingProject ? "Search projects" : "Search chats, projects and commands")}
+          placeholder={searchTitle[start] ?? (pickingProject ? "Search projects" : "Search or jump…")}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -408,7 +391,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
           }}
         />
       </div>
-      <div className="palette-list" data-landing={start === "root" && !pickingProject && !query.trim() || undefined}>
+      <div className="palette-list">
         {fileFound.refused ? <FilesNote message={fileFound.refused.message} threadId={fileFound.scope.threadId} repoId={fileFound.scope.repoId} onRetry={retrySearch} /> : null}
         {plans.loading && <p className="sidebar-empty" role="status">Looking for attached plans…</p>}
         {plans.failed && <div className="palette-note" role="status">Couldn’t read attached plans. <NativeButton size="sm" variant="ghost" onClick={() => void plans.retry()}>Retry plans</NativeButton></div>}

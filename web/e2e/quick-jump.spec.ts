@@ -79,7 +79,7 @@ for (const theme of ["light", "dark"] as const) {
     const palette = page.getByRole("dialog", { name: "Search chats" });
     await expect(palette).toHaveCSS("width", "560px");
     await expect(palette).toHaveCSS("border-radius", "14px");
-    for (const label of ["Recent chats", "Commands", "New chat", "Add project", "Navigate", "Project launcher"]) {
+    for (const label of ["Recent chats", "Projects", "Commands", "Focus view"]) {
       await expect(palette.getByText(label, { exact: true })).toBeInViewport({ ratio: 1 });
     }
     expect(await palette.evaluate((dialog) => {
@@ -90,7 +90,7 @@ for (const theme of ["light", "dark"] as const) {
     if (browserName === "chromium") {
       await page.emulateMedia({ forcedColors: "active" });
       await expect(palette).toHaveCSS("border-top-style", "solid");
-      await expect(palette).toHaveCSS("border-top-width", "1px");
+      await expect(palette).toHaveCSS("border-top-width", "2px");
       await expect(palette.locator("[role=option][data-active]")).toHaveCSS("outline-style", "solid");
     }
   });

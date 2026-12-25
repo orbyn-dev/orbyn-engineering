@@ -401,12 +401,20 @@ export function SidebarProjectsHeader({
     <div className="side-label sidebar-proj-hd">
       {filterSlot}
       <span className="side-label-tools sidebar-proj-ctrls">
-        <NativeButton variant="ghost" size="sm" className="icon-btn sidebar-hd-ic" aria-label="Active chats only"
-          aria-pressed={activeOnly} title={activeOnly ? "Show all chats" : "Show active chats only"}
-          onClick={() => onActiveOnlyChange(!activeOnly)} icon={<Activity size={14} aria-hidden />} />
         <NativeButton
-          variant="ghost" size="sm"
-          className="icon-btn sidebar-hd-ic"
+          variant="ghost"
+          size="sm"
+          className="icon-btn"
+          aria-label="Active chats only"
+          aria-pressed={activeOnly}
+          title={activeOnly ? "Show all chats" : "Show active chats only"}
+          onClick={() => onActiveOnlyChange(!activeOnly)}
+          icon={<Activity size={14} aria-hidden />}
+        />
+        <NativeButton
+          variant="ghost"
+          size="sm"
+          className="icon-btn"
           aria-label="Sidebar display options"
           aria-haspopup="menu"
           aria-expanded={displayAnchor !== null}

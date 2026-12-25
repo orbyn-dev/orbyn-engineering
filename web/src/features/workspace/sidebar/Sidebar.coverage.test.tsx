@@ -536,18 +536,13 @@ describe("selecting and acting on threads", () => {
     await waitFor(() => expect(calls("PATCH", "/api/threads/")).toHaveLength(2));
   });
 
-  async function openDeleteDialog() {
+  it("asks before deleting and sends the delete after confirming", async () => {
     load([thread("t1", "Fix login")]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
     fireEvent.contextMenu(link(/Fix login/), { clientX: 4, clientY: 4 });
     await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    await act(() => vi.dynamicImportSettled());
-    return { user, dialog: await screen.findByRole("dialog") };
-  }
-
-  it("asks before deleting and sends the delete after confirming", async () => {
-    const { user, dialog } = await openDeleteDialog();
+    const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("Fix login");
     expect(calls("DELETE", "/api/threads/t1")).toHaveLength(0);
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -555,7 +550,12 @@ describe("selecting and acting on threads", () => {
   });
 
   it("closes the delete dialog on cancel without deleting", async () => {
-    const { user, dialog } = await openDeleteDialog();
+    load([thread("t1", "Fix login")]);
+    const user = userEvent.setup();
+    render(<Sidebar route={home} />);
+    fireEvent.contextMenu(link(/Fix login/), { clientX: 4, clientY: 4 });
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(calls("DELETE", "/api/threads/t1")).toHaveLength(0);
@@ -628,7 +628,8 @@ describe("dragging rows", () => {
 });
 
 describe("the file view", () => {
-  it("shows chats and keeps the explorer out of the sidebar", () => {
+  it("shows chats even with a saved legacy Files preference", () => {
+    localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ leftBarView: "files" }));
     load([thread("t1", "Fix login")]);
     render(<Sidebar route={home} />);
     expect(screen.getByRole("link", { name: /Fix login/ })).toBeVisible();

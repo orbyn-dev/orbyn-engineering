@@ -523,7 +523,7 @@ describe("App against the mock API", () => {
     expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
     await user.keyboard("{Control>}k{/Control}");
     const palette = await screen.findByRole("dialog", { name: "Search chats" });
-    await user.click(within(palette).getByRole("option", { name: "Project launcher" }));
+    await user.click(within(palette).getByRole("option", { name: "Welcome" }));
     expect(await screen.findByRole("region", { name: "Projects" })).toBeInTheDocument();
     expect(window.location.hash).toBe("#/welcome");
   });

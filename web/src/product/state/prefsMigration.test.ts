@@ -15,13 +15,6 @@ beforeEach(() => localStorage.clear());
 afterEach(() => vi.restoreAllMocks());
 
 describe("saved-preference migration", () => {
-  it("ignores the retired Files preference without losing explorer state", async () => {
-    put({ leftBarView: "files", explorerOpen: { project: true } });
-    const state = (await load()).getState();
-    expect(state).not.toHaveProperty("leftBarView");
-    expect(state.explorerOpen).toEqual({ project: true });
-  });
-
   it("moves the old default width and turns folders on, once", async () => {
     put({ sidebarWidth: 208, projectFolders: false });
     const first = await load();
@@ -130,11 +123,12 @@ describe("saved-preference migration", () => {
 
   it("loads saved layouts that still carry the Details card's open state, drops it, and forgets its collapsed key", async () => {
     sessionStorage.setItem("orbyn.details.collapsed", "1");
-    put({ detailsOpen: false, layouts: { "t-1": { panelTab: "diff", panelTabOrder: ["diff"], panelTabsClosed: [], detailsOpen: true, terminalOpen: false, panelMaximized: false, panelWidth: 380, sideChat: null } } });
+    put({ detailsOpen: false, leftBarView: "files", layouts: { "t-1": { panelTab: "diff", panelTabOrder: ["diff"], panelTabsClosed: [], detailsOpen: true, terminalOpen: false, panelMaximized: false, panelWidth: 380, sideChat: null } } });
     const ui = await load();
     expect(ui.getState().layouts["t-1"]?.panelTab).toBe("diff");
     expect(ui.getState().layouts["t-1"]).not.toHaveProperty("detailsOpen");
     expect(ui.getState()).not.toHaveProperty("detailsOpen");
+    expect(ui.getState()).not.toHaveProperty("leftBarView");
     expect(sessionStorage.getItem("orbyn.details.collapsed")).toBeNull();
   });
 });

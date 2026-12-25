@@ -12,7 +12,7 @@ const isLoopback = (host: string) =>
 
 export function SignIn({ onSignedIn }: { onSignedIn(): void }) {
   const [key, setKey] = useState("");
-  const [visible, setVisible] = useState(false);
+  const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const local = isLoopback(window.location.hostname);
@@ -20,7 +20,6 @@ export function SignIn({ onSignedIn }: { onSignedIn(): void }) {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy || !key.trim()) return;
-    setVisible(false);
     setBusy(true);
     setError(null);
     try {
@@ -46,32 +45,33 @@ export function SignIn({ onSignedIn }: { onSignedIn(): void }) {
         </h1>
         <p className="standalone-lede">
           {local
-            ? "Use your launch link or enter the remote service’s access key."
+            ? "Open from the launch link, or enter an access key."
             : "Enter the access key set for this service."}
         </p>
         <Field label="Access key" error={error}>
           {(props) => (
-            <div className="access-key-field">
+            <div className="sign-in-key-field">
               <input
                 {...props}
-                type={visible ? "text" : "password"}
+                type={revealed ? "text" : "password"}
                 autoComplete="current-password"
-                autoCapitalize="none"
-                spellCheck={false}
+                placeholder="Paste access key"
                 value={key}
                 autoFocus
                 disabled={busy}
                 onChange={(event) => { setKey(event.target.value); setError(null); }}
               />
-              <NativeButton
-                variant="ghost"
-                size="sm"
-                aria-label={visible ? "Hide access key" : "Show access key"}
-                aria-controls={props.id}
+              <button
+                type="button"
+                className="icon-btn sign-in-toggle"
+                aria-label={revealed ? "Hide access key" : "Show access key"}
+                aria-pressed={revealed}
+                title={revealed ? "Hide access key" : "Show access key"}
                 disabled={busy}
-                onClick={() => setVisible((shown) => !shown)}
-                icon={visible ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
-              />
+                onClick={() => setRevealed((prev) => !prev)}
+              >
+                {revealed ? <EyeOff size={15} aria-hidden /> : <Eye size={15} aria-hidden />}
+              </button>
             </div>
           )}
         </Field>

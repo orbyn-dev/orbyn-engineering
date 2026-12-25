@@ -194,6 +194,20 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
   min-height: 24px;
   padding: 0;
   border-radius: var(--radius-sm);
+  color: var(--color-muted);
+}
+.sidebar-proj-hd .sidebar-proj-ctrls .icon-btn:hover {
+  background: var(--color-rowHover);
+  color: var(--color-text);
+}
+.sidebar-proj-hd .sidebar-proj-ctrls .icon-btn[aria-pressed="true"],
+.sidebar-proj-hd .sidebar-proj-ctrls .icon-btn[aria-expanded="true"] {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+.sidebar-proj-hd .sidebar-proj-ctrls .icon-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -1px;
 }
 .sidebar-hd-ic:hover {
   background: var(--color-rowHover);

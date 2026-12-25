@@ -69,21 +69,17 @@ it("welcome-reopen: skipping never marks a step done, so a closed welcome still 
   expect(screen.queryByText("Finished steps")).toBeNull();
 });
 
-it("welcome-reopen: Welcome finds only Guided setup and Project launcher opens the page", async () => {
+it("welcome-reopen: the command palette has one canonical Welcome command that opens the welcome page", async () => {
   const user = userEvent.setup();
   seed([engine], [project]);
   const onClose = vi.fn();
   render(<CommandPalette start="root" onClose={onClose} />);
   await user.type(await screen.findByRole("combobox"), "welcome");
-  expect(screen.getAllByRole("option")).toHaveLength(1);
-  await user.click(screen.getByRole("option", { name: "Guided setup" }));
-  expect(useUi.getState().welcomeStep).toBe(4);
+  expect(screen.queryByRole("option", { name: /^Welcome steps/ })).toBeNull();
+  const welcomeOption = await screen.findByRole("option", { name: /^Welcome$/ });
+  expect(welcomeOption).toBeInTheDocument();
+  await user.click(welcomeOption);
   expect(onClose).toHaveBeenCalled();
-  expect(window.location.hash).toBe("#/");
-  window.location.hash = "#/settings/general";
-  render(<CommandPalette start="root" onClose={onClose} />);
-  await user.type((await screen.findAllByRole("combobox")).at(-1)!, "launcher");
-  await user.click((await screen.findAllByRole("option", { name: "Project launcher" })).at(-1)!);
   expect(window.location.hash).toBe("#/welcome");
 });
 
