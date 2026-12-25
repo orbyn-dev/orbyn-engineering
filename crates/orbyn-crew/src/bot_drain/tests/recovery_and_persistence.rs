@@ -343,7 +343,7 @@ fn queue_persistence_delete_errors_propagate_and_roll_back_in_memory_state() {
 
     // Simulate a SQLite failure on crew_bot_queue DELETE.
     store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER fail_queue_delete BEFORE DELETE ON crew_bot_queue
              BEGIN SELECT RAISE(ABORT, 'simulated queue delete failure'); END;",

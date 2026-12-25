@@ -683,7 +683,7 @@ async fn a_crew_is_idle_only_when_it_ran_work_and_nothing_waits_and_nothing_work
     let set = |task: &str, state: &str| {
         d.w.core
             .store
-            .reader()
+            .writer_for_test()
             .execute(
                 "UPDATE crew_tasks SET state = ?2 WHERE id = ?1",
                 rusqlite::params![task, state],

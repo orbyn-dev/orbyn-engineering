@@ -622,7 +622,7 @@ async fn a_refused_start_in_an_untrusted_folder_records_the_code_and_sentence() 
     let id = prepared_template_watch(&w, "Untrusted").await;
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("UPDATE projects SET trusted = 0")
         .unwrap();
 
