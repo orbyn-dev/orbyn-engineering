@@ -99,8 +99,8 @@ export function createVoicePluginMock(
     const cuEnabled = isComputerUseEnabled();
     const provider = liveActive ? liveProvider : voice.live_provider;
     const tools = cuEnabled
-      ? ["delegate_task", "task_status", "stop_task", "computer_act", "computer_draw"]
-      : ["delegate_task", "task_status", "stop_task"];
+      ? ["delegate_task", "steer_task", "task_status", "stop_task", "computer_act", "computer_draw"]
+      : ["delegate_task", "steer_task", "task_status", "stop_task"];
     return {
       active: liveActive,
       session_id: liveSessionId,

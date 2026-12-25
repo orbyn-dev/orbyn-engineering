@@ -324,4 +324,5 @@ export type {
   VoiceStartResponse,
   VoiceStopResponse,
   VoiceTranscriptEvent,
+  VoiceTurnNoticeKind,
 } from "./endpoints/voice";
