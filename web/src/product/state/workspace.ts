@@ -76,7 +76,7 @@ interface WorkspaceState {
   refreshThreads(projectId: string): Promise<void>;
   refreshThread(id: string): Promise<void>;
   /** One global list read supplies every project's threads and the scratch threads; false when it failed. */
-  refreshPolledThreads(projectIds: string[], onFailure?: () => void): Promise<boolean>;
+  refreshPolledThreads(projectIds: string[] | Promise<string[]>, onFailure?: () => void): Promise<boolean>;
   refreshApprovals(): Promise<void>;
   refreshEngines(): Promise<void>;
   /**
@@ -97,8 +97,9 @@ const waiting = { managed: false, updates: false };
 
 /** Newest-request-wins per resource key. */
 const generations = new Map<string, number>();
-const claim = (key: string) => {
-  const next = (generations.get(key) ?? 0) + 1;
+let generation = 0;
+const claim = (key: string, next = ++generation) => {
+  if ((generations.get(key) ?? 0) > next) return () => false;
   generations.set(key, next);
   return () => generations.get(key) === next;
 };
@@ -312,23 +313,24 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     }
   },
   /** One global read supplies the project lists and the scratch threads. */
-  async refreshPolledThreads(projectIds, onFailure) {
-    const current = new Map(projectIds.map((id) => [id, claim(`threads:${id}`)]));
-    const scratchCurrent = claim("scratch");
+  async refreshPolledThreads(catalog, onFailure) {
+    // Reserve the poll's place before either read finishes. A per-project refresh
+    // during the catalog read must still win, even for a newly discovered project.
+    const ticket = ++generation;
+    const scratchCurrent = claim("scratch", ticket);
     const pollGen = beginThreadPoll();
+    const [projectIds, list] = await Promise.all([catalog, api.allThreads().catch(() => null)]);
+    const current = new Map(projectIds.map((id) => [id, claim(`threads:${id}`, ticket)]));
     set((state) => {
       let threadIds = state.threadIds;
       for (const id of projectIds) {
-        if (threadIds[id]?.data) continue;
+        if (threadIds[id]?.data || !current.get(id)?.()) continue;
         if (threadIds === state.threadIds) threadIds = { ...threadIds };
         threadIds[id] = { ...(threadIds[id] ?? idle()), loading: true };
       }
       return threadIds === state.threadIds ? state : { threadIds };
     });
-    let list: Thread[];
-    try {
-      list = await api.allThreads();
-    } catch {
+    if (!list) {
       // Preserve independent project failures and keep scratch on a global-read failure.
       onFailure?.();
       await readProjects(projectIds, async (id) => {
@@ -429,10 +431,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     let pending: Promise<void> | undefined;
     const watch = () => pending ??= get().refreshApprovals();
     if (approvalsToWatch(get().threads, get().approvals)) void watch();
-    await refreshProjects();
-    if (get().projects.error) void watch();
-    const projects = get().projects.data ?? [];
-    const threads = get().refreshPolledThreads(projects.map((p) => p.id), watch);
+    const catalog = refreshProjects().then(() => {
+      if (get().projects.error) void watch();
+      return (get().projects.data ?? []).map((p) => p.id);
+    });
+    const threads = get().refreshPolledThreads(catalog, watch);
     const approvals = threads.then(() => pending ?? (approvalsToWatch(get().threads, get().approvals) ? watch() : undefined));
     await Promise.all([
       threads,

@@ -30,6 +30,8 @@ export type Lane = "slow" | "interactive";
  * behind these would hold back every thread and project refresh.
  */
 const SLOW_READS: readonly RegExp[] = [
+  /^\/api\/(crew|tasks)(\/|$)/,
+  /^\/api\/threads\/[^/]+\/session([/-]|$)/,
   /^\/api\/pulls(\/|$)/,
   /^\/api\/limits(\/|$)/,
   /^\/api\/usage(\/|$)/,
