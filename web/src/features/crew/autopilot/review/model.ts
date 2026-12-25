@@ -175,8 +175,6 @@ export interface WatchEvidence {
 export interface WatchAction {
   label: string;
   primary?: boolean;
-  /** Not built in the app: the frame draws a Planned pill after the label. */
-  planned?: boolean;
 }
 
 export interface WatchData {

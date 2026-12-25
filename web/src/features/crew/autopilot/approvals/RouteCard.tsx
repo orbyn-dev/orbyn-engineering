@@ -12,8 +12,8 @@ import { ErrorState, Loading } from "../../../../product/ui/states";
 import { useAsync } from "../../../../lib/useAsync";
 import { crewApi } from "./api";
 import { GUARD_WORKERS } from "./copy";
+import { clock } from "./ledger";
 import { Chip } from "./parts";
-import { clockOf } from "./routing";
 import { pinnedRefusal, RoutePinnedRefused } from "./RoutePinnedRefused";
 
 const FILE = ".orbyn/crew.json";
@@ -84,7 +84,7 @@ export function RouteClassCard({ view, engines, onCheck, onChooseEngine }: { vie
               <dl className="ap-facts">
                 <div><dt>File</dt><dd>{FILE}</dd></div>
                 <div><dt>Problem</dt><dd>{row.problem}</dd></div>
-                <div><dt>Read</dt><dd>{clockOf(row.at)}</dd></div>
+                <div><dt>Read</dt><dd>{clock(row.at)}</dd></div>
               </dl>
             </section>
             <section className="ap-box">

@@ -31,7 +31,6 @@ const clockOf = (seconds: number) => {
 export { clockOf as clock };
 
 export const modeName = (mode: AutopilotMode) => MODE_COPY[mode].name;
-export { plural };
 
 /** The chip around a mode is quiet when the mode is Off or when the area sits below its ceiling. */
 export const quiet = (mode: AutopilotMode, ceiling: AutopilotMode, now: boolean) => mode === "off" || (now && mode !== ceiling);

@@ -6,7 +6,8 @@ import type { AutopilotSecondEngineNotice } from "../../../generated/AutopilotSe
 import type { AutopilotReviewItem } from "../../../generated/AutopilotReviewItem";
 import type { BackgroundCrew } from "../../../generated/BackgroundCrew";
 import type { BackgroundRun } from "../../../generated/BackgroundRun";
-import { modeName, plural } from "../autopilot/approvals/areas";
+import { plural } from "../../../lib/format";
+import { modeName } from "../autopilot/approvals/areas";
 import { stopOf } from "../autopilot/approvals/ledger";
 import type { ApprovalRow, Risk } from "../autopilot/approvals/model";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
