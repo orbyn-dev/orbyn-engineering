@@ -19,7 +19,6 @@ export interface PanelTabMeta {
 export interface PanelTabItem extends PanelTabMeta {
   id: RightTab;
   domId?: string;
-  badge?: number;
 }
 
 interface SharedTabBarProps {

@@ -6,9 +6,9 @@ import { readingKey } from "./terminalKeys";
 import { forgetPersonKey, personKeyProtocols } from "../api";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { useComposerChips } from "../../../product/state/composerChipStore";
-import { charactersOver, chipId, promptWithChips, terminalSelection } from "../../../product/composer/composerContext";
+import { terminalSelection } from "../../../product/composer/composerContext";
 import { Button } from "../../../ui/controls";
+import { addTerminalChip } from "./terminalChip";
 import { openThreadFileInCode } from "../files/openInEditor";
 import { terminalBrowser } from "./browser/terminalBrowser";
 import { detectLoopbackServerUrls } from "./browser/localhostDetector";
@@ -311,26 +311,19 @@ export function TerminalPanel({
           disabled={selection === null}
           onClick={() => {
             if (!selection) return;
-            const chip = {
-              id: chipId(),
-              kind: "terminal" as const,
-              title: "Terminal selection",
-              output: selection.output,
-              lineStart: selection.lineStart,
-              lineEnd: selection.lineEnd,
-              ...(selection.command === undefined ? {} : { command: selection.command }),
-              ...(selection.exitCode === undefined ? {} : { exitCode: selection.exitCode }),
-            };
-            const chips = useComposerChips.getState().chips[threadId] ?? [];
-            const draft = useUi.getState().drafts[threadId] ?? "";
-            if (charactersOver(promptWithChips(draft, [...chips, chip])) > 0) {
-              useUi
-                .getState()
-                .pushToast("Terminal selection exceeds the message limit. Select a smaller excerpt.");
-              return;
-            }
-            useComposerChips.getState().add(threadId, chip);
-            useUi.getState().pushToast("Selection added to your message");
+            const added = addTerminalChip(
+              threadId,
+              {
+                title: "Terminal selection",
+                output: selection.output,
+                lineStart: selection.lineStart,
+                lineEnd: selection.lineEnd,
+                ...(selection.command === undefined ? {} : { command: selection.command }),
+                ...(selection.exitCode === undefined ? {} : { exitCode: selection.exitCode }),
+              },
+              "Terminal selection exceeds the message limit. Select a smaller excerpt.",
+            );
+            if (added) useUi.getState().pushToast("Selection added to your message");
           }}
         >
           Add selection
