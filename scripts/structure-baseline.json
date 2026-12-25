@@ -319,7 +319,7 @@
     "web/src/features/crew/capacity/live": 16,
     "web/src/features/crew/dashboard": 20,
     "web/src/features/crew/escape/live": 29,
-    "web/src/features/crew/flow": 33,
+    "web/src/features/crew/flow": 18,
     "web/src/features/crew/home": 42,
     "web/src/features/crew/lessons": 22,
     "web/src/features/crew/needsyou": 30,
