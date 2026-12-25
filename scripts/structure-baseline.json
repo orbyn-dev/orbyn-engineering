@@ -134,7 +134,7 @@
     "crates/orbyn-core/src/project/explorer/tests/write.rs": 813,
     "crates/orbyn-core/src/project/outside_files.rs": 646,
     "crates/orbyn-core/src/project/project_file.rs": 682,
-    "crates/orbyn-core/src/project/project_icons.rs": 836,
+    "crates/orbyn-core/src/project/project_icons.rs": 824,
     "crates/orbyn-core/src/project/project_scopes/git_facts/tests.rs": 772,
     "crates/orbyn-core/src/project/project_scopes/tests.rs": 849,
     "crates/orbyn-core/src/project/project_setup.rs": 643,

@@ -164,7 +164,7 @@ impl Workspace {
             #[cfg(test)]
             update_publish_release: tokio::sync::Notify::new(),
             upgrade_wake: tokio::sync::Notify::new(),
-            idle_poll: provision::idle_poll(),
+            idle_poll: provision::IDLE_POLL,
             state: RwLock::new(state),
             moving: Mutex::new(false),
             removing: Mutex::new(Vec::new()),
