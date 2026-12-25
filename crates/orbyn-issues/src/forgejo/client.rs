@@ -6,7 +6,7 @@ use crate::host::{tracker_origin_override, validate_host};
 use crate::query::AssigneeFilter;
 use orbyn_contracts::{IssueActivity, IssueCounts, IssueReactionCount};
 use orbyn_util::error::{CoreError, Result};
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{Client, Method, StatusCode, Url, redirect};
 use serde_json::{Value, json};
 use std::sync::OnceLock;
@@ -32,11 +32,6 @@ impl std::fmt::Debug for Forgejo {
             .field("host", &self.host)
             .finish_non_exhaustive()
     }
-}
-
-/// The header Forgejo reads a personal or OAuth2 token from; the value carries the literal `token ` prefix.
-pub(super) fn token_header() -> HeaderName {
-    HeaderName::from_static("authorization")
 }
 
 pub(super) fn unavailable() -> CoreError {
@@ -148,7 +143,7 @@ impl Forgejo {
             .client
             .request(method, format!("{}{path}", self.host))
             .query(query)
-            .header(token_header(), token)
+            .header(reqwest::header::AUTHORIZATION, token)
             .header(reqwest::header::ACCEPT, "application/json")
             .timeout(self.timeout);
         if let Some(body) = body {
@@ -531,10 +526,7 @@ impl Forgejo {
     }
 }
 
-pub(super) struct Fetched {
-    pub(super) headers: HeaderMap,
-    pub(super) body: Vec<u8>,
-}
+pub(super) use crate::shared::{Fetched, wait_words};
 
 /// A failed status in the service's own words. The tracker's body is never passed on.
 pub(super) fn failure(status: StatusCode, headers: &HeaderMap, what: &str) -> CoreError {
@@ -561,13 +553,4 @@ pub(super) fn retry_after(headers: &HeaderMap) -> Option<u64> {
         .trim()
         .parse::<u64>()
         .ok()
-}
-
-pub(super) fn wait_words(seconds: Option<u64>) -> String {
-    match seconds.map(|s| s.min(24 * 60 * 60)) {
-        None => "in a minute".to_owned(),
-        Some(0 | 1) => "in a second".to_owned(),
-        Some(s) if s < 120 => format!("in {s} seconds"),
-        Some(s) => format!("in {} minutes", s.div_ceil(60)),
-    }
 }
