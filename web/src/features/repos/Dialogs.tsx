@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from "react";
+import "../../styles/toolcalls.css";
+import "../../styles/pages.css";
 import { Field } from "../../ui/controls";
 import { NativeButton } from "../../ui/native";
 import { canSendPersonKey } from "../../api/personKey";

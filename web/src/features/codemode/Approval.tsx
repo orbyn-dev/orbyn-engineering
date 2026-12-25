@@ -1,5 +1,7 @@
 import { Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import "../../styles/thread-ask.css";
+import "../../styles/toolcalls.css";
 import "./codemode.css";
 import type { Approval, JsonValue } from "../../api/types";
 import { clockTime } from "../../lib/format";
