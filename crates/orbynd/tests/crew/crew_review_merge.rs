@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use support::{Options, Service, TempDir, canonical, run_git, setup, text_of};
+use support::{Options, Service, TempDir, canonical, run_git, setup};
 
 const REMOTE: &str = "git@github.com:o/r.git";
 const DIRECTIVE: &str = "[crew-worker:docs/note.md:the note is committed]";
@@ -282,35 +282,9 @@ async fn start_docs_task(service: &Service, lead: &str) -> String {
         "budget": { "turns": 10, "minutes": 10 },
         "engine": { "id": "claude", "model": "default", "assigned_by": "lead" }
     });
-    let answer_key = json!({
-        "checks": [{
-            "id": "chk-ok",
-            "kind": "command",
-            "params": { "run": "exit 0" },
-            "proves": "The command exits 0."
-        }],
-        "protected_paths": []
-    });
-    let call = json!({ "brief": brief, "answer_key": answer_key });
-    service
-        .admit(lead, &format!("[mcp-call:crew_start]{call}[/mcp-call]"))
-        .await;
-    assert_eq!(service.finished(lead).await, "completed");
-    let reply = text_of(&service.all_events(lead).await);
-    assert!(reply.contains("tool error=false"), "{reply}");
-    let started: Value = serde_json::from_str(
-        reply
-            .rsplit("tool error=false ")
-            .next()
-            .expect("the tool reply text")
-            .trim(),
-    )
-    .unwrap_or_else(|error| panic!("the crew_start reply is not JSON ({error}): {reply}"));
+    let (task, started) = super::crew_reassign::start_crew_task(service, lead, brief).await;
     assert_eq!(started["state"], "running", "{started}");
-    started["task"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the crew_start reply names no task: {started}"))
-        .to_owned()
+    task
 }
 
 /// Polls the task's Run page until `state == "passed"` with a commit, returning that page.
