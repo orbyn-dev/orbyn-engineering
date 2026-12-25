@@ -12,7 +12,7 @@ const TABS: readonly { id: CodeNarrowTab; label: string; Icon: typeof Files }[] 
   { id: "explorer", label: "Explorer", Icon: Files },
   { id: "editor", label: "Editor", Icon: FileCode },
   { id: "terminal", label: "Terminal", Icon: SquareTerminal },
-  { id: "thread", label: "Thread", Icon: MessageSquare },
+  { id: "thread", label: "Chat", Icon: MessageSquare },
 ];
 
 export function NarrowIdeTabs({ activeTab, terminalDisabled = false, onSelect }: NarrowIdeTabsProps) {

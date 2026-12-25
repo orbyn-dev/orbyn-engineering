@@ -1,11 +1,10 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { pullsApi } from "../../../api/pulls";
 import { installMockFetch } from "../../../test-support";
 import { setReposApi } from "../../repos";
-import { AddProjectPalette } from "./AddProjectPalette";
+import { openNewProjectDialog as openNew } from "./tests/test-support";
 
 let mock: MockApi;
 
@@ -17,15 +16,6 @@ afterEach(() => {
   setReposApi(null);
   vi.restoreAllMocks();
 });
-
-async function openNew(onClose: () => void = () => undefined) {
-  const user = userEvent.setup();
-  render(<AddProjectPalette onClose={onClose} onSubdialog={() => {}} />);
-  await screen.findByRole("textbox", { name: "Folder path" });
-  await user.click(await screen.findByRole("button", { name: /New project/ }));
-  const dialog = await screen.findByRole("dialog", { name: "New project" });
-  return { user, dialog };
-}
 
 it("draws the Icon row and Create project, withholds the publish row, and still creates the project", async () => {
   // The shared mock answers GitHub signed in, so the publish row would be drawn if publishing were offered.

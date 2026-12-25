@@ -404,7 +404,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["DELETE", "/api/profiles/{id}"],
   ["PUT", "/api/threads/{id}/profile"],
   ["POST", "/api/crew/profile/apply"],
-  // Multi-repository projects (docs/multi-repo.md): the project repository writes. The thread ones are still pending below.
+  // Multi-repository projects (docs/multi-repo.md): the project and thread repository writes.
   ["POST", "/api/projects/{id}/repos/add-folder"],
   ["POST", "/api/projects/{id}/repos/create"],
   ["POST", "/api/projects/{id}/repos/clone"],
@@ -485,16 +485,6 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/voice/tts/stop"],
 ];
 
-/**
- * Person routes of service slices that are not merged: the multi-repository writes of docs/multi-repo.md. They are not in `routes.json` yet, so they cannot be in `PERSON_ROUTES`, which the test
- * holds to that table exactly. They send the key all the same, so the day the service enforces them the page already does.
- * `personKey.test.ts` fails once `routes.json` lists one: move that line into `PERSON_ROUTES` then.
- */
-export const PENDING_PERSON_ROUTES: readonly (readonly [method: string, pattern: string])[] = [
-  // Multi-repository projects (docs/multi-repo.md, PR #923): every write is Person-class. The reads (`GET .../repos`) are not.
-  // Folder scan and `.code-workspace` import (docs/multi-repo.md, "Folder scan"): Person-class although it writes nothing, because it reads a folder the person picked.
-];
-
 /** The service's route pattern as a matcher: each `{name}` is one non-empty path segment. */
 function matcher(pattern: string): RegExp {
   const source = pattern
@@ -504,7 +494,7 @@ function matcher(pattern: string): RegExp {
   return new RegExp(`^${source}$`);
 }
 
-const COMPILED = [...PERSON_ROUTES, ...PENDING_PERSON_ROUTES].map(([method, pattern]) => [method, matcher(pattern)] as const);
+const COMPILED = PERSON_ROUTES.map(([method, pattern]) => [method, matcher(pattern)] as const);
 
 /** Whether a request to this method and path carries the person key. A query string is not part of the route. */
 export function sendsPersonKey(method: string, path: string): boolean {
@@ -540,6 +530,7 @@ export async function readPersonKey(): Promise<string | null> {
   if (cached) return cached;
   if (!canSendPersonKey()) return null;
   const invoke = bridge()?.invoke;
+  // Keep the compile-time __ORBYN_PREVIEWS__ guard here so production builds strip MOCK_KEY (assert-no-mock.mjs).
   if (typeof invoke !== "function") return __ORBYN_PREVIEWS__ ? MOCK_KEY : null;
   let answer: unknown;
   try {

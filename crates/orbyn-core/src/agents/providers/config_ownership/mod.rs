@@ -357,6 +357,25 @@ impl ProfilePlan {
         Ok((raw, snapshot))
     }
 
+    fn plan_mcp(&self, snapshot: &Snapshot, mcp_edits: &[ConfigMcpEdit]) -> Result<mcp::McpPlan> {
+        if mcp_edits.is_empty() {
+            return Ok(mcp::McpPlan {
+                ops: Vec::new(),
+                changes: Vec::new(),
+            });
+        }
+        if self.kind != AdapterKind::CodexToml {
+            return Err(invalid(
+                "Orbyn does not edit MCP servers in this provider's configuration.".to_owned(),
+            ));
+        }
+        locks::check_mcp(snapshot)?;
+        if snapshot.mcp.structured {
+            return Err(locks::mcp_structured());
+        }
+        mcp::plan(&snapshot.mcp, mcp_edits).map_err(invalid)
+    }
+
     pub(crate) fn preview(
         &self,
         request: &ProviderConfigPreviewRequest,
@@ -381,18 +400,7 @@ impl ProfilePlan {
             edits
         };
         locks::check_locks(&snapshot, &edits)?;
-        let mcp_plan = if request.mcp_edits.is_empty() {
-            mcp::McpPlan {
-                ops: Vec::new(),
-                changes: Vec::new(),
-            }
-        } else {
-            locks::check_mcp(&snapshot)?;
-            if snapshot.mcp.structured {
-                return Err(locks::mcp_structured());
-            }
-            mcp::plan(&snapshot.mcp, &request.mcp_edits).map_err(invalid)?
-        };
+        let mcp_plan = self.plan_mcp(&snapshot, &request.mcp_edits)?;
         let changes = changes_for(self, &snapshot, &edits);
         let unchanged = changes.is_empty() && mcp_plan.changes.is_empty();
         Ok(ProviderConfigPreview {
@@ -445,18 +453,7 @@ impl ProfilePlan {
             edits
         };
         locks::check_locks(&snapshot, &edits)?;
-        let mcp_plan = if mcp_edits.is_empty() {
-            mcp::McpPlan {
-                ops: Vec::new(),
-                changes: Vec::new(),
-            }
-        } else {
-            locks::check_mcp(&snapshot)?;
-            if snapshot.mcp.structured {
-                return Err(locks::mcp_structured());
-            }
-            mcp::plan(&snapshot.mcp, mcp_edits).map_err(invalid)?
-        };
+        let mcp_plan = self.plan_mcp(&snapshot, mcp_edits)?;
         let changes = changes_for(self, &snapshot, &edits);
         let mcp_changes = mcp_plan.changes;
         if changes.is_empty() && mcp_changes.is_empty() {

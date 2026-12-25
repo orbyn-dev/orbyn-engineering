@@ -412,7 +412,7 @@ it("never remembers an ack: a workflow that lists a set asks on every run", asyn
   const run = vi.spyOn(mock, "runWorkflow");
   const { user } = await mount(mock);
   for (let turn = 0; turn < 2; turn += 1) {
-    const dialog = await openRun(user, turn === 0 ? "Test one package" : "Test one package");
+    const dialog = await openRun(user, "Test one package");
     await user.click(within(dialog).getByRole("button", { name: "Run" }));
     await user.click(within(await sheet()).getByRole("button", { name: "Run anyway" }));
     await within(dialog).findByText(/Started in a terminal/);

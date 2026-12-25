@@ -2,6 +2,7 @@
 // its record, why it moved, the way back, and a person's override. Every figure comes from the areas and thresholds reads.
 import { Info, Folder } from "lucide-react";
 import { useEffect, useState } from "react";
+import { plural } from "../../../../lib/format";
 import { useAsync } from "../../../../lib/useAsync";
 import { navigate, routeHref, useRoute } from "../../../../product/state/route";
 import { useUi } from "../../../../product/state/ui";
@@ -13,7 +14,7 @@ import type { AutopilotAreas } from "../../../../generated/AutopilotAreas";
 import type { AutopilotThresholds } from "../../../../generated/AutopilotThresholds";
 import { Button } from "../../../../ui/controls";
 import { crewApi } from "./api";
-import { asOf, clock, frameOf, isLowered, modeName, plural, quiet, recentPromotion, recentRestore, rowView, type RowView } from "./areas";
+import { asOf, clock, frameOf, isLowered, modeName, quiet, recentPromotion, recentRestore, rowView, type RowView } from "./areas";
 import { useAreaOverride } from "./areaOverride";
 import { GUARD_WORKERS } from "./copy";
 import { Chip, Facts } from "./parts";

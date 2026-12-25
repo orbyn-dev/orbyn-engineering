@@ -198,24 +198,25 @@ impl Core {
         Ok(known)
     }
 
-    /// A name no other repository of the project uses: a number is appended when taken.
-    fn free_name(&self, project: &orbyn_contracts::Project, wanted: &str) -> Result<String> {
+    /// Names already used by the project's primary folder or any added repository.
+    fn taken_names(&self, project: &orbyn_contracts::Project) -> Result<HashSet<String>> {
         let mut taken: HashSet<String> = self
             .store
             .repos_of(&project.id)?
             .into_iter()
             .map(|r| r.name)
             .collect();
-        taken.insert(
-            Path::new(&project.path)
-                .file_name()
-                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-        );
-        let mut name = wanted.to_owned();
-        let mut n = 2;
+        let primary = Path::new(&project.path).file_name();
+        taken.insert(primary.map_or_else(String::new, |n| n.to_string_lossy().into_owned()));
+        Ok(taken)
+    }
+
+    /// A name no other repository of the project uses: a number is appended when taken.
+    fn free_name(&self, project: &orbyn_contracts::Project, wanted: &str) -> Result<String> {
+        let taken = self.taken_names(project)?;
+        let (mut name, mut n) = (wanted.to_owned(), 2);
         while taken.contains(&name) {
-            name = format!("{wanted}-{n}");
-            n += 1;
+            (name, n) = (format!("{wanted}-{n}"), n + 1);
         }
         Ok(name)
     }
@@ -318,19 +319,18 @@ impl Core {
         let directory = self.clone_directory();
         std::fs::create_dir_all(&directory)?;
         let directory = canonicalize(&directory)?;
-        let mut candidate = self.free_name(project, wanted)?;
-        let mut n = 2;
+        let taken = self.taken_names(project)?;
+        let (mut candidate, mut n) = (wanted.to_owned(), 2);
         loop {
             let path = directory.join(&candidate);
             if path.parent() != Some(directory.as_path()) {
                 return Err(CoreError::Invalid("Choose another repository name.".into()));
             }
-            if std::fs::symlink_metadata(&path).is_err() {
+            if !taken.contains(&candidate) && std::fs::symlink_metadata(&path).is_err() {
                 return Ok((candidate, path));
             }
-            candidate = format!("{wanted}-{n}");
-            n += 1;
-            if n > 1000 {
+            (candidate, n) = (format!("{wanted}-{n}"), n + 1);
+            if n > 1001 {
                 return Err(CoreError::Invalid("Choose another repository name.".into()));
             }
         }

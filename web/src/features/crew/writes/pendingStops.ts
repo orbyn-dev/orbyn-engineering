@@ -14,7 +14,7 @@ let version = 0;
 let channel: BroadcastChannel | null = null;
 let pagehideBound = false;
 
-function hasPending(key: string): boolean {
+export function isPending(key: string): boolean {
   return localPending.has(key) || remotePending.has(key);
 }
 
@@ -115,10 +115,6 @@ export const botAllStopKey = (threadId: string): string => JSON.stringify(["bot-
 export const jobStopKey = (threadId: string, taskId: string): string => JSON.stringify(["job", threadId, taskId]);
 export const goalStopKey = (goalId: string): string => JSON.stringify(["goal", goalId]);
 
-export function isPending(key: string): boolean {
-  return hasPending(key);
-}
-
 export function subscribePendingStops(listener: () => void): () => void {
   ensureChannel();
   listeners.add(listener);
@@ -130,7 +126,7 @@ export function subscribePendingStops(listener: () => void): () => void {
 export function usePendingStop(key: string | null | undefined): boolean {
   return useSyncExternalStore(
     subscribePendingStops,
-    () => (key ? hasPending(key) : false),
+    () => (key ? isPending(key) : false),
     () => false,
   );
 }
@@ -149,7 +145,7 @@ export function usePendingStopsRevision(): number {
  */
 export function runPendingStop<T>(key: string, fn: () => Promise<T> | T): Promise<T> | false {
   ensureChannel();
-  if (!key || hasPending(key)) return false;
+  if (!key || isPending(key)) return false;
   localPending.add(key);
   broadcastStop({ type: "start", key });
   let task: Promise<T>;

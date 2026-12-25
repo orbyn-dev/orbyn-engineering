@@ -261,7 +261,6 @@ export function GatePanel({ threadId }: { threadId: string }) {
       <SemReviewCertificate
         projectId={projectId}
         threadId={threadId}
-        animated={animated}
         compact
         icon={<BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" size={24} halo animated={animated} />}
         onJumpToCaller={(caller) => {

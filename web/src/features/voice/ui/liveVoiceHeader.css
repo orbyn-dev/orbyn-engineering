@@ -48,7 +48,7 @@
   width: 5px;
   height: 5px;
   border-radius: var(--radius-pill);
-  background: var(--color-blueSolid);
+  background: var(--color-text);
   opacity: 0.55;
   transition:
     height var(--m-fast) var(--m-out),

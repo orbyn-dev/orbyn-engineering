@@ -33,7 +33,8 @@ pub const WORKER_NAME_MAX: usize = 80;
 pub const TASK_TITLE_MAX: usize = 120;
 
 /// What the dialog shows about a hold, as the service has it now.
-struct Facts {
+#[derive(Debug)]
+pub(in crate::crew::autopilot) struct Facts {
     hold: String,
     thread: String,
     task: String,
@@ -180,7 +181,11 @@ impl Core {
     }
 
     /// The hold as it stands now, if a person may still approve it.
-    fn presence_facts(&self, hold: &str, now: i64) -> Result<Facts, &'static str> {
+    pub(in crate::crew::autopilot) fn presence_facts(
+        &self,
+        hold: &str,
+        now: i64,
+    ) -> Result<Facts, &'static str> {
         if self.crew_preview_only().is_err() || !self.shell.attached() {
             return Err("unavailable");
         }
@@ -198,6 +203,7 @@ impl Core {
         debug_assert_eq!(held.stage, Stage::Held);
         let Some((_, run)) = self
             .live_worker(&held.thread_id)
+            .map_err(|_| "unavailable")?
             .filter(|(task, _)| task.id == held.task_id)
         else {
             self.held_ended_by_task(hold);

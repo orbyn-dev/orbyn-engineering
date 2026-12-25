@@ -129,7 +129,7 @@ export function useExplorerMenu(
       ...(!target.directory ? [
         {
           id: "outside",
-          label: "Open in an outside editor",
+          label: "Open in editor",
           disabled: !canOpenOutside,
           onSelect: () => { void openInOutsideEditor(session, target.path, files); },
         },

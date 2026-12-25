@@ -20,8 +20,6 @@ export function ownStateName(state: IssueState): string | null {
 /** The two-letter badge of each tracker in the tracker menu, the toolbar button and the Connect rows: fixed, so no two draw the same. */
 export const TRACKER_BADGES: Record<TrackerKind, string> = { github: "GH", gitlab: "GL", forgejo: "FJ", azure_devops: "AZ", linear: "LN" };
 
-export const trackerName = (tracker: TrackerKind): string => TRACKER_NAMES[tracker];
-
 export const isTracker = (value: string): value is TrackerKind => (TRACKER_KINDS as readonly string[]).includes(value);
 
 export const noQuery: IssueQuery = { tracker: null, state: "open", labels: [], assignee: "any", text: "" };
@@ -82,7 +80,7 @@ export function labelCounts(issues: readonly IssueSummary[]): { name: string; co
 }
 
 /** "No issue #9999 in orbyn-dev/orbyn-engineering on GitHub." The reason is what the service did not find. */
-export const notFoundWords = (display: string, ref: { scope: string; tracker: TrackerKind }) => `No issue ${display} in ${ref.scope} on ${trackerName(ref.tracker)}.`;
+export const notFoundWords = (display: string, ref: { scope: string; tracker: TrackerKind }) => `No issue ${display} in ${ref.scope} on ${TRACKER_NAMES[ref.tracker]}.`;
 
 export const refKey = (ref: Pick<IssueRef, "tracker" | "scope" | "key">) => `${ref.tracker}:${ref.scope}:${ref.key}`;
 
@@ -126,7 +124,7 @@ export function trackerStatus(row: TrackerRow): TrackerStatus {
   return "not_connected";
 }
 
-const capped = (text: string, length: number): string => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
+export const capped = (text: string, length: number): string => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
 
 /** The service's reason a tracker is not working, as text, capped. Empty when it gave none. */
 export const trackerDetail = (row: TrackerRow): string => (row.detail ? capped(row.detail, 200) : "");
@@ -197,10 +195,6 @@ export const reasonOf = (failure: unknown, secret?: string): string => {
 /** A key the service gave in a URL or a link must be one plain segment before it is asked for: letters, digits and `. _ : # -`. */
 export const isIssueKey = (key: string): boolean => /^[\w.:#-]{1,64}$/.test(key);
 
-const MARKS = new Map<string, string>([["github", "GH"], ["gitlab", "GL"], ["azure_devops", "AZ"], ["forgejo", "FJ"], ["linear", "LN"]]);
-/** The two letters on a tracker's mark. */
-export const trackerMark = (tracker: TrackerKind): string => MARKS.get(tracker) ?? "";
-
 /** The rows this screen knows how to draw, in the order the design lists them; a tracker the service adds later is not drawn. */
 export function knownTrackers(rows: readonly TrackerRow[]): TrackerRow[] {
   const byKind = new Map(rows.filter((row) => isTracker(row.tracker)).map((row) => [row.tracker, row] as const));
@@ -250,5 +244,3 @@ export const linkedChecksWord = (checks: PullChecks | null | undefined): LinkedC
   const { tone, label } = checksWord(checks, 60);
   return { tone, label };
 };
-
-export const capText = capped;

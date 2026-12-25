@@ -46,9 +46,8 @@ export const useModelStore = create<ModelState>((set, get) => ({
       const known = favouritesOf(current);
       const nextFavorites = read.favorites ?? known ?? [...favorites];
       const nextModels = read.models ?? current.models;
-      // `favorites` is always present on W10's EngineModels; the cast keeps this module compiling before the generated type lands.
       return {
-        byEngine: { ...state.byEngine, [engine]: { ...current, models: nextModels, favorites: nextFavorites } as EngineModels },
+        byEngine: { ...state.byEngine, [engine]: { ...current, models: nextModels, favorites: nextFavorites } },
         labels: rememberModelLabels(state.labels, engine, nextModels),
       };
     });

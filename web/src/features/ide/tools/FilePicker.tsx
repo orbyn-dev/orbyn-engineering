@@ -1,4 +1,4 @@
-import { Fragment, useId, useMemo, useState } from "react";
+import { Fragment, useCallback, useId, useMemo, useState } from "react";
 import { Dialog } from "../../../ui/Dialog";
 import { FileTypeIcon } from "../../content";
 import type { CodeSession } from "../session/codeSession";
@@ -80,14 +80,17 @@ export function FilePicker({
   const { hits, busy, error, truncated } = useMatches(session, commands ? "" : parsed.fileQuery, false);
   const workspacePaths = useWorkspacePaths(session, !commands);
 
-  const openTarget = (path: string, jump?: { line: number; column: number }) => {
-    if (onSelectFile) {
-      onSelectFile(path, jump);
-    } else {
-      void session.open(path, true, jump);
-    }
-    reveal();
-  };
+  const openTarget = useCallback(
+    (path: string, jump?: { line: number; column: number }) => {
+      if (onSelectFile) {
+        onSelectFile(path, jump);
+      } else {
+        void session.open(path, true, jump);
+      }
+      reveal();
+    },
+    [onSelectFile, session, reveal],
+  );
 
   const rows: PickerRow[] = useMemo(() => {
     if (commands) {
@@ -163,8 +166,7 @@ export function FilePicker({
       posLabel,
       run: () => openTarget(path, jump),
     }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- openTarget only captures stable props.
-  }, [commands, query, parsed, hits, workspacePaths, session]);
+  }, [commands, query, parsed, hits, workspacePaths, session, openTarget]);
 
   const activeIndex = rows.length === 0 ? 0 : Math.min(index, rows.length - 1);
   const title = commands ? "Run command" : "Quick open";

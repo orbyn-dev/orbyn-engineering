@@ -1,9 +1,8 @@
 import type { BotFaceStyle, BotReaction, BotRole, BotState } from "../types";
-import type { BabyRenderContext } from "./accessories";
+import { MochiHead, type BabyRenderContext } from "./accessories";
 import {
   renderBabyBossStyle,
   renderCapBabyStyle,
-  renderMochiStyle,
   renderPeekABooStyle,
 } from "./renderCoreStyles";
 import {
@@ -61,7 +60,7 @@ export function renderBabyFounderFace({
       break;
     case "mochi":
     default:
-      content = renderMochiStyle(ctx);
+      content = <MochiHead {...ctx} />;
       break;
   }
 

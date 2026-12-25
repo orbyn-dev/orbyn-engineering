@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
-import { useCrewFlag } from "../../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../../product/state/connection";
 import { Frame } from "../../shared/Frame";
 import type { CrewOrigin } from "../../../../product/state/route";
 import { WindowCapacityDrawer } from "../window/WindowCapacityDrawer";

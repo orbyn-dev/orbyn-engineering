@@ -17,7 +17,6 @@ export function chiefAddressTarget(parentThreadId: string, projectId: string): b
 export interface ChiefDraftInput {
   parentThreadId: string;
   projectId: string;
-  botName: string;
   workerThreadId?: string | null;
   /** What the citation chip says, e.g. "U2 · Builder" or "U2 · Builder · excerpt". */
   citation: string;

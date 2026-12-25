@@ -42,12 +42,6 @@ const acknowledgedCheckpoint = {
 };
 const checkpointSession = {
   ...sessionFixture,
-  environment: {
-    project_name: "Atlas", trusted: true, branch: "main", baseline_head: "e421c7abcdef0123456789",
-    goal_state: "active", execution_host: "local_service", execution_host_os: "macos",
-    runtime_engine: "claude", runtime_name: "Claude Code", runtime_version: "2.1.0", runtime_tier: "native", runtime_installed: true,
-    profile_kind: "native",
-  },
   questions: undefined,
   context: null,
   deliverables: [],
@@ -73,7 +67,6 @@ const checkpointSession = {
   ],
 };
 const checkpointSessionRoute = { route: "**/api/crew/threads/t-approval/session", json: checkpointSession };
-const checkpointBotsRoute = botsRoute;
 
 // --- trusted Code Mode tool groups: W2's GET /api/crew/threads/{id}/tool-groups.
 const toolGroupEvents = [
@@ -129,7 +122,7 @@ export const crewRound15Frames = {
   "crew-checkpoint-request": {
     route: "#/threads/t-approval",
     scenario: "crew",
-    pre: [checkpointSessionRoute, checkpointBotsRoute, workerThreadRoute, { route: "**/api/threads/w-build/events*", events: workerEvents }],
+    pre: [checkpointSessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
     steps: [
       click("button", "Session panel"),
       { do: "scroll", selector: ".crew-sp-scroll", top: 160 },
@@ -141,7 +134,7 @@ export const crewRound15Frames = {
   "crew-checkpoint-notices": {
     route: "#/threads/t-approval",
     scenario: "crew",
-    pre: [checkpointSessionRoute, checkpointBotsRoute, workerThreadRoute, { route: "**/api/threads/w-build/events*", events: workerEvents }],
+    pre: [checkpointSessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
     steps: [click("button", "Session panel"), { do: "scroll", selector: ".crew-sp-scroll", top: 230 }],
     wait: 1400,
   },

@@ -1,15 +1,50 @@
 import { useEffect, type ReactNode } from "react";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { useCrewFlag } from "../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../product/state/connection";
 import { Frame } from "../shared/Frame";
 import { validLessonId } from "./api";
 import { LessonCard } from "./LessonCard";
 import { BackToLessons } from "./LessonParts";
 
-/** The page card these screens draw in, so a state before a project is known is not flush to the corner. */
-function Card({ children }: { children: ReactNode }) {
-  return <Frame sheet live>{children}</Frame>;
+/**
+ * Shared Crew-flag + visible-project gate for lesson detail and add pages: draws nothing while
+ * Crew Preview is off or the named repository is not visible, and renders loading/error/empty
+ * states before handing the resolved project to `render`.
+ */
+export function LessonProjectGate({
+  repo,
+  ready = true,
+  render,
+}: {
+  repo?: string;
+  ready?: boolean;
+  render(project: { id: string; name: string }): ReactNode;
+}) {
+  const on = useCrewFlag();
+  const projects = useVisibleProjects();
+  const failure = useWorkspace((state) => state.projects.error);
+  const refresh = useWorkspace((state) => state.refreshProjects);
+  useEffect(() => {
+    if (on) void refresh();
+  }, [on, refresh]);
+  if (!on || !ready) return null;
+  if (projects === null)
+    return (
+      <Frame sheet live>
+        {failure ? (
+          <>
+            <BackToLessons repo={repo ?? ""} />
+            <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} />
+          </>
+        ) : <Loading label="Reading projects" rows={2} />}
+      </Frame>
+    );
+  // A named repository must be one the person sees; only an address that names none falls back to the first project.
+  const named = repo !== undefined && repo !== "";
+  const project = named ? projects.find((entry) => entry.id === repo) : projects[0];
+  if (!project) return named ? null : <Frame sheet live><Empty title="No project to show" /></Frame>;
+  return <>{render(project)}</>;
 }
 
 /**
@@ -21,32 +56,11 @@ function Card({ children }: { children: ReactNode }) {
  * answers 404 not_found from a service without the lessons routes, and the card draws nothing at all.
  */
 export function LessonCardPage({ id, repo }: { id?: string; repo?: string }) {
-  const on = useCrewFlag();
-  const projects = useVisibleProjects();
-  const failure = useWorkspace((state) => state.projects.error);
-  const refresh = useWorkspace((state) => state.refreshProjects);
-  useEffect(() => {
-    if (on) void refresh();
-  }, [on, refresh]);
-  if (!on) return null;
-  // No id, or one the service refuses: nothing is drawn, and nothing is waited for.
-  if (!id) return null;
-  // The service refuses an id outside its own shape, and the client throws on it: nothing is drawn, and nothing is read.
-  if (!validLessonId(id)) return null;
-  if (projects === null)
-    return (
-      <Card>
-        {failure ? (
-          <>
-            <BackToLessons repo={repo ?? ""} />
-            <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} />
-          </>
-        ) : <Loading label="Reading projects" rows={2} />}
-      </Card>
-    );
-  // A named repository must be one the person sees; only an address that names none falls back to the first project.
-  const named = repo !== undefined && repo !== "";
-  const project = named ? projects.find((entry) => entry.id === repo) : projects[0];
-  if (!project) return named ? null : <Card><Empty title="No project to show" /></Card>;
-  return <LessonCard key={`${project.id}:${id}`} id={id} repo={project.id} name={project.name} />;
+  return (
+    <LessonProjectGate
+      repo={repo}
+      ready={Boolean(id && validLessonId(id))}
+      render={(project) => <LessonCard key={`${project.id}:${id}`} id={id!} repo={project.id} name={project.name} />}
+    />
+  );
 }

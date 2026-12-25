@@ -177,3 +177,42 @@ async fn assert_no_silent_feature_loss_catches_tool_and_usage_regressions() {
         "expected silent_feature_loss_detected error, got: {flag_errs:?}"
     );
 }
+
+#[tokio::test]
+async fn run_turn_collect_drains_more_than_channel_capacity_without_deadlock() {
+    use std::sync::Arc;
+    use tokio_util::sync::CancellationToken;
+
+    use super::fixture::{FixtureResp, FixtureServer};
+    use super::runner::{RecordingHost, run_turn_collect, setup_profile, turn_input};
+    use orbyn_harness::{HostPort, TurnOutcome};
+
+    let mut payload = String::new();
+    for _ in 0..80 {
+        payload.push_str("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"}}]}\n\n");
+    }
+    payload.push_str(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":80,\"total_tokens\":90}}\n\ndata: [DONE]\n\n",
+    );
+    let bytes = payload.into_bytes();
+    let srv = FixtureServer::start(move |_, _| FixtureResp::Sse(vec![bytes.clone()]))
+        .await
+        .expect("fixture server");
+    let (_, _, transport) =
+        setup_profile(ConformanceProfileKind::OpenAiChatCompletions, &srv).expect("setup");
+    let host: Arc<dyn HostPort> = Arc::new(RecordingHost::default());
+
+    let (text, outcome) = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        run_turn_collect(
+            &transport,
+            host,
+            turn_input("high-event-count", "stream 80 deltas"),
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("run_turn_collect must drain channel concurrently and never deadlock");
+    assert_eq!(text.len(), 80);
+    assert_eq!(outcome, Some(TurnOutcome::Completed));
+}

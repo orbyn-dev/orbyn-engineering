@@ -8,7 +8,7 @@ import { IconButton } from "../../../ui/controls";
 import { useEscapeClose } from "../../../ui/useEscapeClose";
 import type { Device } from "../contract";
 import { plain } from "../model";
-import { devicesPlannedApi, usePlannedApiVersion } from "../planned";
+import { usePlannedApiVersion } from "../planned";
 import {
   deviceToolsApi,
   toolsRouteMissing,
@@ -18,7 +18,10 @@ import {
   type PushOutcome,
 } from "../toolsApi";
 import { DeviceToolsPlatforms } from "./DeviceToolsPlatforms";
-import { AccessibilityPane, AppearancePane, LocationPane, PermissionsPane, PushPaneFor, TextPane } from "./ToolsContent";
+import { AccessibilityPane } from "./ToolsAccessibility";
+import { AppearancePane, TextPane } from "./ToolsAppearanceText";
+import { LocationPane, PermissionsPane } from "./ToolsLocationPermissions";
+import { PushPaneFor } from "./ToolsPush";
 import "./tools.css";
 
 export type ToolTab = "appearance" | "text" | "accessibility" | "location" | "permissions" | "push";
@@ -42,9 +45,6 @@ async function readTools(id: string, signal: AbortSignal): Promise<ToolsRead> {
     return { state: await deviceToolsApi().read(id, signal), planned: false };
   } catch (error) {
     if (!toolsRouteMissing(error)) throw error;
-    // Older service: the Planned client is the only fallback. Production answers null, so this draws the unavailable
-    // note (frame device-tools-unavailable) with no control. Its own failure cannot turn the note into an error.
-    try { await devicesPlannedApi().deviceTools(id, signal); } catch { /* the note is the answer */ }
     return { state: null, planned: true };
   }
 }
@@ -61,7 +61,7 @@ const writeMessage = (error: unknown): string => {
  * draws the unavailable note in the drawer; any other read failure says so and offers Try again. Nothing here touches
  * Orbyn's own appearance.
  */
-export function DeviceToolsButton({ device, live }: { device: Device; live: boolean }) {
+export function DeviceToolsButton({ device }: { device: Device }) {
   const [open, setOpen] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [host, setHost] = useState<HTMLElement | null>(null);
@@ -76,9 +76,8 @@ export function DeviceToolsButton({ device, live }: { device: Device; live: bool
     setHost(panel instanceof HTMLElement ? panel : document.body);
   }, [open]);
 
-  const report = useCallback((next: boolean) => setUnavailable(next), []);
   const drawer = open && host
-    ? <DeviceToolsDrawer device={device} live={live} onClose={close} floating={host === document.body} onAvailability={report} />
+    ? <DeviceToolsDrawer device={device} onClose={close} floating={host === document.body} onAvailability={setUnavailable} />
     : null;
 
   return (
@@ -111,8 +110,6 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
   onClose(): void;
   /** The preview and a standalone DeviceView have no `.dev` panel to sit in; the drawer then floats. */
   floating?: boolean;
-  /** The live screen's presence; kept for the frames that pass it, no longer a write gate. */
-  live?: boolean;
   /** Told whether `/api/devices/{id}/tools` returned 404 (unavailable). */
   onAvailability?(unavailable: boolean): void;
 }) {

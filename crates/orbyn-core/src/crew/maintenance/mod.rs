@@ -507,10 +507,10 @@ impl Core {
         ecosystem: Option<&str>,
         revision: &str,
     ) -> Result<Vec<CrewFeatureHealth>> {
+        self.maintenance_access(project_id)?;
         let key = validate_safe_text(dependency_key, MAX_KEY_CHARS, "dependency_key")?;
         let revision = validate_safe_text(revision, MAX_REVISION_CHARS, "revision")?;
         let paths = dependency_manifest_paths(ecosystem);
-        let affected = self.mark_features_at_risk_for_change(project_id, &paths, &[], &[])?;
         let req = orbyn_contracts::RecordObservationRequest {
             kind: orbyn_contracts::AlwaysOnObservationKind::DependencyCompat,
             source_key: key.clone(),
@@ -521,7 +521,22 @@ impl Core {
             evidence_uri: None,
             status: None,
         };
-        self.record_always_on_observation(project_id, req, None)?;
+        let (event, clean_paths, changed) =
+            self.ingest_always_on_observation(project_id, req, None)?;
+        if !changed || event.status != orbyn_contracts::AlwaysOnObservationStatus::Open {
+            return Ok(Vec::new());
+        }
+        let affected = self.mark_features_at_risk_for_change(
+            project_id,
+            &clean_paths,
+            &[],
+            &event.affected_decision_ids,
+        )?;
+        self.route_routines(
+            project_id,
+            orbyn_contracts::RoutineTriggerKind::DependencyUpdate,
+            &revision,
+        )?;
         Ok(affected)
     }
 }

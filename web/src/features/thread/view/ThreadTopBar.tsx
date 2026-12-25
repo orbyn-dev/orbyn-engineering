@@ -23,7 +23,6 @@ import { SessionFollowTitle, useSessionHeader } from "../session/SessionFollow";
 export function TopBar({
   thread,
   project,
-  detailsShown: _detailsShown,
   panelShown,
   focused = false,
   ideIntegrated,
@@ -35,7 +34,6 @@ export function TopBar({
 }: {
   thread: Thread;
   project: Project | null;
-  detailsShown: boolean;
   panelShown: boolean;
   focused?: boolean;
   ideIntegrated?: boolean;
@@ -126,8 +124,8 @@ export function TopBar({
         />
         {isDockedIde && !dockedNarrow ? (
           <IconButton
-            label="Hide Thread pane"
-            title="Hide Thread pane"
+            label="Hide Chat pane"
+            title="Hide Chat pane"
             onClick={() => dockedHeader?.onClose()}
           >
             <X size={14} aria-hidden />

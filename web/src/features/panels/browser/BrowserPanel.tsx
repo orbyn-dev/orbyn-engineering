@@ -98,6 +98,7 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
   const [sizeProblem, setSizeProblem] = useState<string | null>(null);
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [clearedConsoleIds, setClearedConsoleIds] = useState<Record<string, number>>({});
+  const consoleClears = useRef(new Map<string, { confirmed: number; pending: Map<symbol, number> }>());
   /** What is being confirmed, with the tab the menu was opened for: a tab list change must not move it to another tab. */
   const [confirming, setConfirming] = useState<{ kind: ClearKind; tabId: string } | null>(null);
   const [clearing, setClearing] = useState(false);
@@ -127,9 +128,36 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
   const consoleErrorCount = consoleEntries.filter((entry) => entry.level === "error").length;
   const clearConsoleForActive = () => {
     if (!active) return;
+    const tabId = active.id;
     const latestId = consoleEntries.at(-1)?.id ?? 0;
-    if (latestId > 0) setClearedConsoleIds((all) => ({ ...all, [active.id]: latestId }));
-    void clearPreviewConsole(threadId, active.id).then(reload, () => undefined);
+    const key = `${threadId}:${tabId}`;
+    let state = consoleClears.current.get(key);
+    if (!state) {
+      state = { confirmed: 0, pending: new Map() };
+      consoleClears.current.set(key, state);
+    }
+    const token = Symbol();
+    const syncWatermark = () => {
+      const next = Math.max(state.confirmed, ...state.pending.values());
+      setClearedConsoleIds((all) => (all[tabId] === next ? all : { ...all, [tabId]: next }));
+    };
+    if (latestId > 0) {
+      state.pending.set(token, latestId);
+      syncWatermark();
+    }
+    void clearPreviewConsole(threadId, tabId).then(
+      () => {
+        state.pending.delete(token);
+        state.confirmed = Math.max(state.confirmed, latestId);
+        syncWatermark();
+        reload();
+      },
+      (failure: unknown) => {
+        state.pending.delete(token);
+        syncWatermark();
+        pushToast(`Couldn't clear console. ${toFailure(failure).message}`, "failed");
+      },
+    );
   };
 
   const remember = (url: string) => {

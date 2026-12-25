@@ -160,7 +160,7 @@ it("preserves memory-only changes across a service crash and a refused reconnect
 });
 
 it("offers Copy drafts, Download drafts, and Reconnect & reapply drafts without forcing discard", async () => {
-  const writeText = vi.fn(async () => undefined);
+  const writeText = vi.fn(async (_text: string) => undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   const blobs: Blob[] = [];
   const createObjectURL = vi.spyOn(URL, "createObjectURL").mockImplementation((value) => {
@@ -180,7 +180,7 @@ it("offers Copy drafts, Download drafts, and Reconnect & reapply drafts without 
   // Copy drafts copies every open unsaved buffer.
   await choose("Copy drafts");
   expect(writeText).toHaveBeenCalledTimes(1);
-  const copied = (writeText.mock.calls[0] as unknown as [string])[0];
+  const copied = writeText.mock.calls[0]?.[0];
   expect(copied).toContain(".env");
   expect(copied).toContain("branch edit");
   expect(copied).toContain("src/app.ts");

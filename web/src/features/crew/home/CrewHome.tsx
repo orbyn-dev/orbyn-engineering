@@ -15,10 +15,10 @@ import { MergeQueueView } from "../autopilot/review/MergeQueueView";
 import { LiveDashboard } from "../dashboard/LiveDashboard";
 import { RecordDestination } from "../nextgen/ActivityRecords";
 import { EmptyState } from "../autopilot/review/Parts";
+import type { ActivityFilter } from "./crewActivityModel";
 import {
   BackgroundActivityReader,
   CrewActivityTab,
-  type ActivityFilter,
 } from "./CrewActivityTab";
 import { CrewTeamTab } from "./CrewTeamTab";
 import { toCanonicalBotRole } from "./botRole";

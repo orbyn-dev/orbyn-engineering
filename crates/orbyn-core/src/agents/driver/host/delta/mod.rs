@@ -10,6 +10,8 @@ use crate::agents::driver::acp::UpdateMapper;
 
 pub(in crate::agents::driver::host) mod cursor_delta;
 pub(in crate::agents::driver::host) mod muse_delta;
+#[cfg(test)]
+mod muse_delta_tests;
 pub(in crate::agents::driver::host) mod opencode_delta;
 pub(in crate::agents::driver::host) mod pi_delta;
 

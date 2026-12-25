@@ -127,15 +127,48 @@ fn config_matches(path: &str, pattern: &str) -> bool {
     glob_match(pattern, base)
 }
 
+/// Widens `?` and `[..]` character classes into `*` so `glob_match` holds more, never less.
+fn widen_glob(word: &str) -> String {
+    let mut pattern = String::with_capacity(word.len());
+    let mut chars = word.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '?' => pattern.push('*'),
+            '[' => {
+                pattern.push('*');
+                let mut rest = chars.clone();
+                if matches!(rest.peek(), Some('!' | '^')) {
+                    rest.next();
+                }
+                if matches!(rest.peek(), Some(']')) {
+                    rest.next();
+                }
+                if rest.any(|ch| ch == ']') {
+                    if matches!(chars.peek(), Some('!' | '^')) {
+                        chars.next();
+                    }
+                    if matches!(chars.peek(), Some(']')) {
+                        chars.next();
+                    }
+                    for ch in chars.by_ref() {
+                        if ch == ']' {
+                            break;
+                        }
+                    }
+                }
+            }
+            other => pattern.push(other),
+        }
+    }
+    pattern
+}
+
 /// Whether a word of a check command covers `path`: the same file, a folder it names (with or without a trailing slash), or a glob
 /// matched as a pattern.
 fn word_covers(word: &str, path: &str) -> bool {
     if word.contains(['*', '?', '[']) {
         // `*` here matches across folders, so this holds more, never less. `?` and `[..]` are read as `*`.
-        let pattern: String = word
-            .chars()
-            .map(|c| if matches!(c, '?' | '[') { '*' } else { c })
-            .collect();
+        let pattern = widen_glob(word);
         // No test that the file exists: a new file that matches is one the check's loop will run.
         return glob_match(&pattern, path);
     }
@@ -186,5 +219,22 @@ pub fn owed_lanes(risk: crate::crew::autopilot::merge::Risk) -> Vec<String> {
             crate::crew::CODE_LANE.to_owned(),
             crate::crew::SECURITY_LANE.to_owned(),
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::word_covers;
+
+    #[test]
+    fn word_covers_widens_bracket_globs_without_leaving_trailing_bracket() {
+        assert!(word_covers("src/[ab].rs", "src/a.rs"));
+        assert!(word_covers("src/[ab].rs", "src/b.rs"));
+        assert!(word_covers("src/[a-z]_[0-9].rs", "src/x_7.rs"));
+        assert!(word_covers("src/[!a].rs", "src/z.rs"));
+        assert!(word_covers("src/[]a].rs", "src/a.rs"));
+        assert!(!word_covers("src/[ab].rs", "src/a.txt"));
+        // An unclosed `[` still widens without dropping the rest of the pattern.
+        assert!(word_covers("src/[unclosed.rs", "src/xunclosed.rs"));
     }
 }

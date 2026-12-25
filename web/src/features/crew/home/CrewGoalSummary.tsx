@@ -113,7 +113,7 @@ export function CrewGoalSummary({ goal, stale = false }: { goal: CrewGoal; stale
         <div className="cg-dep-card" data-dependency-chain="true">
           <div className="cg-dep-head">
             <b>Dependency chain</b>
-            <span className="cg-role-note">Explicit depends_on prerequisites</span>
+            <span className="cg-role-note">Task prerequisites</span>
           </div>
           {summary.dependencyChains.map((chain, chainIndex) => (
             <div className="cg-dep-chain" key={chain.map((n) => n.id).join("->") + ":" + chainIndex} aria-label="Dependency chain">

@@ -66,8 +66,8 @@ it("shell-thread-row-actions: every thread row carries Snooze and Settle after i
     const actions = row.querySelector(".row-actions")!;
     expect(rest.querySelector("time")).not.toBeNull();
     expect(rest.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(row).getByRole("button", { name: "Snooze thread" })).toHaveAttribute("title", "Snooze");
-    expect(within(row).getByRole("button", { name: "Settle thread" })).toHaveAttribute("title", "Settle");
+    expect(within(row).getByRole("button", { name: "Snooze chat" })).toHaveAttribute("title", "Snooze");
+    expect(within(row).getByRole("button", { name: "Settle chat" })).toHaveAttribute("title", "Settle");
   }
 });
 
@@ -78,9 +78,9 @@ it("shell-project-controls: Projects get filter and add buttons, a chosen-icon o
   expect(searchTrigger).toBeVisible();
   expect(searchTrigger).toHaveTextContent(/Quick jump/);
   expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
-  const tools = screen.getByRole("button", { name: "Filter threads by project" }).closest<HTMLElement>(".sidebar-proj-hd")!;
+  const tools = screen.getByRole("button", { name: "Filter chats by project" }).closest<HTMLElement>(".sidebar-proj-hd")!;
   expect(within(tools).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
-    "Filter threads by project", "Active chats only", "Sidebar display options", "Add project",
+    "Filter chats by project", "Active chats only", "Sidebar display options", "Add project",
   ]);
   const projCtrls = tools.querySelector<HTMLElement>(".sidebar-proj-ctrls")!;
   expect(within(projCtrls).getAllByRole("button").every((button) => button.classList.contains("native-btn") && button.classList.contains("icon-btn"))).toBe(true);
@@ -442,7 +442,7 @@ it("keeps the collapsed rail to recent visible non-side threads with their bot f
     }
   }
 });
-it("draws teammate-first rows and labels the flat conversation list Teammates", async () => {
+it("draws teammate-first rows and labels the flat conversation list Active chats", async () => {
   const row = thread("frame-sb-bot", "Keep explicit notification choices", "frame-sb-p1");
   useWorkspace.setState({
     threadIds: {
@@ -474,7 +474,8 @@ it("draws teammate-first rows and labels the flat conversation list Teammates", 
   useUi.setState({ projectFolders: false });
   render(<Sidebar route={{ name: "home" }} />);
   await flushMicrotasks();
-  expect(screen.getByText("Teammates")).toBeVisible();
+  expect(screen.getByText("Active chats")).toBeVisible();
+  expect(screen.queryByText("Teammates")).toBeNull();
 });
 it("uses single-line 28px/6px sidebar rows, raised Quick jump pill, full-width Tools & Apps trigger, unpadded folder headers, and tokenized bottom fade", () => {
   const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
@@ -513,7 +514,7 @@ it("centers narrow trailing indicators and tightens nested teammate indent (#453
   expect(body).toMatch(/\.sidebar \.teammate-row \.row-trailing\s*\{\s*align-self:\s*center;\s*padding-top:\s*0;\s*\}/);
 });
 
-it("exposes project grouping, project order, thread order, and wrap long titles in the sidebar display menu without a dead working section toggle", async () => {
+it("exposes project grouping, project order, chat order, and wrap long titles in the sidebar display menu without a dead working section toggle", async () => {
   useUi.setState({
     projectGrouping: "separate",
     projectSort: "updated_at",
@@ -539,7 +540,8 @@ it("exposes project grouping, project order, thread order, and wrap long titles 
   const groupingTrigger = within(menu).getByRole("menuitem", { name: "Project grouping" });
   expect(groupingTrigger.querySelector(".menu-value")).toHaveTextContent("Separate");
   expect(within(menu).getByRole("menuitem", { name: "Project order" }).querySelector(".menu-value")).toHaveTextContent("Last user message");
-  expect(within(menu).getByRole("menuitem", { name: "Thread order" }).querySelector(".menu-value")).toHaveTextContent("Last user message");
+  expect(within(menu).getByRole("menuitem", { name: "Chat order" }).querySelector(".menu-value")).toHaveTextContent("Last user message");
+  expect(within(menu).queryByRole("menuitem", { name: "Thread order" })).toBeNull();
   fireEvent.click(groupingTrigger);
   const groupingMenu = screen.getByRole("menu", { name: "Project grouping" });
   const separateRadio = within(groupingMenu).getByRole("menuitemradio", { name: "Separate" });
@@ -560,11 +562,19 @@ it("exposes project grouping, project order, thread order, and wrap long titles 
   expect(useUi.getState().projectSort).toBe("created_at");
   expect(within(menu).getByRole("menuitem", { name: "Project order" }).querySelector(".menu-value")).toHaveTextContent("Created");
 
-  fireEvent.click(within(menu).getByRole("menuitem", { name: "Thread order" }));
-  const threadOrderMenu = screen.getByRole("menu", { name: "Thread order" });
-  fireEvent.click(within(threadOrderMenu).getByRole("menuitemradio", { name: "Created" }));
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Chat order" }));
+  const chatOrderMenu = screen.getByRole("menu", { name: "Chat order" });
+  fireEvent.click(within(chatOrderMenu).getByRole("menuitemradio", { name: "Created" }));
   expect(useUi.getState().threadSort).toBe("created_at");
-  expect(within(menu).getByRole("menuitem", { name: "Thread order" }).querySelector(".menu-value")).toHaveTextContent("Created");
+  expect(within(menu).getByRole("menuitem", { name: "Chat order" }).querySelector(".menu-value")).toHaveTextContent("Created");
+});
+
+it("hides Archived chats in the sticky sidebar footer when the workspace has zero projects (UX-069)", async () => {
+  useWorkspace.setState({ projects: { data: [], error: null, loading: false }, threadIds: {}, threads: {} });
+  render(<Sidebar route={{ name: "home" }} />);
+  await flushMicrotasks();
+  expect(screen.queryByRole("link", { name: "Archived chats" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Settings" })).toBeVisible();
 });
 
 it("disambiguates colliding thread titles within the same folder without suppressing sr-only status or repeating idle age", async () => {

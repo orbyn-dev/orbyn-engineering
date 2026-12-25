@@ -1,5 +1,5 @@
-import { StatusPill, ToggleSwitch } from "../../../ui/native";
-import type { DeviceToolChange, DeviceToolsState, PushOutcome, ToolControl } from "../toolsApi";
+import { StatusPill } from "../../../ui/native";
+import type { DeviceToolChange, DeviceToolsState, PushOutcome } from "../toolsApi";
 
 /** Every pane gets the one read, the one busy guard and whether this page may send a Person write at all. */
 export interface PaneProps {
@@ -14,9 +14,6 @@ export interface PushProps extends PaneProps {
   onSendPush(app: string, payload: string): Promise<PushOutcome>;
 }
 
-/** A control the device did not list is hidden, never disabled (`DeviceToolsState.controls`). */
-export const hasControl = (state: DeviceToolsState, control: ToolControl): boolean => state.controls.includes(control);
-
 /** Every drawer tab draws the same line above its controls: nothing has been seen on a real device yet. */
 export function NotVerified() {
   return (
@@ -24,26 +21,6 @@ export function NotVerified() {
       <StatusPill tone="idle" label="Not verified" />
       <span>Not seen on a real device yet</span>
     </div>
-  );
-}
-
-export function Switch({ label, description, on, disabled, className, onChange }: {
-  label: string;
-  description?: string;
-  on: boolean;
-  disabled?: boolean;
-  className?: string;
-  onChange(on: boolean): void;
-}) {
-  return (
-    <ToggleSwitch
-      checked={on}
-      onChange={onChange}
-      label={label}
-      description={description}
-      disabled={disabled}
-      className={className}
-    />
   );
 }
 

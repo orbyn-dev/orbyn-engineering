@@ -4,17 +4,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../../api/client";
 import * as sse from "../../../api/sse";
 import type { Thread, WireThreadEvent } from "../../../api/types";
+import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as crewFeature from "../../crew";
 import { BotSessionPanel } from "./BotSessionPanel";
-import type { DelegatedBotSummaryExt } from "./botSessionTypes";
-import {
-  clearBotTranscriptCacheForTest,
-  stripDelegationPreamble,
-} from "./useBotSessionTranscript";
+import { parseWorkerPrompt } from "./drawer/workerPromptFormat";
+import { clearBotTranscriptCacheForTest } from "./useBotSessionTranscript";
 
-const ACTIVE_BOT: DelegatedBotSummaryExt = {
+const ACTIVE_BOT: DelegatedBotSummary = {
   thread_id: "thread-main",
   bot_id: "builder",
   bot_name: "Builder",
@@ -27,7 +25,7 @@ const ACTIVE_BOT: DelegatedBotSummaryExt = {
   queue_depth: 1,
 };
 
-const QUEUED_BOT: DelegatedBotSummaryExt = {
+const QUEUED_BOT: DelegatedBotSummary = {
   ...ACTIVE_BOT,
   state: "queued",
   status_label: "Queued",
@@ -35,7 +33,7 @@ const QUEUED_BOT: DelegatedBotSummaryExt = {
   queue_depth: 2,
 };
 
-const DORMANT_BOT: DelegatedBotSummaryExt = {
+const DORMANT_BOT: DelegatedBotSummary = {
   ...ACTIVE_BOT,
   state: "dormant",
   status_label: "Idle",
@@ -193,9 +191,9 @@ describe("Interactive BotSessionPanel", () => {
 
   it("strips internal Crew delegation preamble from user messages and suppresses boilerplate Summary on failure", () => {
     expect(
-      stripDelegationPreamble(
+      parseWorkerPrompt(
         "You are Crew bot **Researcher** (`@research`, role: Researcher) executing delegated task `t-1`.\nExecution depth: 1\n\nTask:\nInspect README",
-      ),
+      ).task,
     ).toBe("Inspect README");
 
     let capturedHandlers: sse.StreamHandlers | null = null;

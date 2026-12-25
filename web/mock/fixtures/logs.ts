@@ -58,15 +58,13 @@ const exited = (id: string, exitCode: number): AgUiEvent => ({ type: "CUSTOM", n
 
 const hundredLines = Array.from({ length: 214 }, (_, at) => `  ✓ e2e/case-${String(at + 1).padStart(2, "0")}.spec.ts ${40 + (at % 9) * 7}ms`).join("\n");
 
-const approvalSnapshot = (approval: Approval): AgUiEvent => ({
+export const approvalEvent = (approval: Approval): AgUiEvent => ({
   type: "ACTIVITY_SNAPSHOT",
   messageId: `approval-${approval.id}`,
   activityType: "approval",
   content: approval as unknown as JsonValue,
   replace: true,
 });
-
-export const approvalEvent = approvalSnapshot;
 
 const longAnswer = `The log is the source of truth. Every run event is stored in \`thread_events\` first, then broadcast, so delivery to a client is only a projection.
 
@@ -275,8 +273,8 @@ export function logs(): Record<string, WireThreadEvent[]> {
           ] },
           replace: true,
         },
-        approvalSnapshot(ap1),
-        approvalSnapshot(ap2),
+        approvalEvent(ap1),
+        approvalEvent(ap2),
       ]),
     ),
     "t-site-approval": sequence(
@@ -284,7 +282,7 @@ export function logs(): Record<string, WireThreadEvent[]> {
         { type: "RUN_STARTED", threadId: "t-site-approval", runId: "r-site" },
         ...user("u1", "Deploy a preview of the pricing page."),
         ...assistant("a1", "The build passed. Publishing the preview needs your approval."),
-        approvalSnapshot(ap3),
+        approvalEvent(ap3),
       ]),
     ),
     "t-done": sequence([
@@ -486,7 +484,7 @@ export function codeModeLog(): WireThreadEvent[] {
   );
 }
 
-const codeModeApprovalSnapshot = (): AgUiEvent => approvalSnapshot(codeModeApproval());
+const codeModeApprovalSnapshot = (): AgUiEvent => approvalEvent(codeModeApproval());
 
 /** MOCK ONLY: the pending approval an inner call of the paused run asked for, with the `via` the backend will add. */
 export function codeModeApproval(): Approval {
@@ -502,5 +500,5 @@ export function codeModeApproval(): Approval {
     decided_at: null,
     created_at: iso(-60),
     via: { code_run: "run_paused", call: 5, script_sha256: "3f9a1c8d2b7e4f60a1b2c3d4e5f60718293a4b5c6d7e8f9012345678901e07" },
-  } as Approval;
+  };
 }

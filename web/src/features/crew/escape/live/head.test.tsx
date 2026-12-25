@@ -1,58 +1,24 @@
 import { render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useWorkspace } from "../../../../product/state/workspace";
-import { useConnection } from "../../../../product/state/connection";
 import { LiveEscapes } from "./LiveEscapes";
-import { log, posts, project, row, stubFetch, type Answer, type Call } from "./support";
+import { log, posts, row, setupEscapeTest, stubFetch, stubWidth, type Call, type EscapeAnswers } from "./support";
 
 /** Crew Designs v87: the Settings link and the Possible tab strip in the header of the escape log and of the possible list, at every width. */
 
 let calls: Call[] = [];
-let answers: {
-  preview: Answer;
-  projects: Answer;
-  log: Answer;
-  logConfirmed: Answer;
-  possible: Answer;
-  detail: Answer;
-  decide: Answer;
-  gap: Answer;
-};
+let answers: EscapeAnswers;
 
 beforeEach(() => {
-  calls = [];
-  useConnection.setState({ crewPreview: true });
-  answers = {
-    preview: { status: 200, body: { enabled: true } },
-    projects: { status: 200, body: [project] },
-    log: { status: 200, body: log() },
-    logConfirmed: { status: 200, body: log() },
+  ({ calls, answers } = setupEscapeTest({
     possible: { status: 200, body: { project: "p-app", as_of: 1, total: 2, rows: [row({ id: "esc-4" }), row({ id: "esc-5" })] } },
     detail: { status: 200, body: { escape: log().rows[0], events: [], truncated: false, check: null } },
     decide: { status: 200, body: log().rows[0] },
     gap: { status: 200, body: log().rows[0] },
-  };
-  useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
-  stubFetch(answers, calls);
+  }));
 });
 afterEach(() => {
   vi.unstubAllGlobals();
 });
-
-/** A ResizeObserver that reports one width as soon as an element is watched, as a laid-out browser does. */
-function stubWidth(width: number) {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(private readonly callback: (entries: unknown[]) => void) {}
-      observe() {
-        this.callback([{ contentRect: { width } }]);
-      }
-      disconnect() {}
-      unobserve() {}
-    },
-  );
-}
 
 const tab = (name: RegExp | string) => screen.getByRole("tab", { name });
 

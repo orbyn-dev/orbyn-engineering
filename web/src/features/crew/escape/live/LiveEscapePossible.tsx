@@ -4,7 +4,7 @@ import { ApiFailure, NETWORK_ERROR } from "../../../../api/client";
 import { useRoute } from "../../../../product/state/route";
 import { Loading } from "../../../../product/ui/states";
 import type { EscapeRow } from "../../../../generated/EscapeRow";
-import { useNarrow } from "../../board/useWidth";
+import { useNarrow } from "../../shared/useWidth";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
 import { Ic } from "../../shared/parts";

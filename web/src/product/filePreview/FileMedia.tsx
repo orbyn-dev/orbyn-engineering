@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toFailure } from "../../lib/useAsync";
 import { Button } from "../../ui/controls";
 import { rawUrl, type MediaKind } from "../media/media";
@@ -117,7 +117,7 @@ export function FileBytes({ threadId, path, size, as, repoId }: { threadId: stri
   const loaded = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
   const abortRef = useRef<AbortController | null>(null);
 
-  const loadFrom = async (from: number, signal?: AbortSignal) => {
+  const loadFrom = useCallback(async (from: number, signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
     try {
@@ -135,7 +135,7 @@ export function FileBytes({ threadId, path, size, as, repoId }: { threadId: stri
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  };
+  }, [threadId, path, repoId]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -146,8 +146,7 @@ export function FileBytes({ threadId, path, size, as, repoId }: { threadId: stri
       abort.abort();
       if (abortRef.current === abort) abortRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threadId, path, repoId]);
+  }, [loadFrom]);
 
   // A large file is called text without being read, so its first bytes settle it.
   const hex = as === "hex" || chunks[0]?.includes(0) === true;

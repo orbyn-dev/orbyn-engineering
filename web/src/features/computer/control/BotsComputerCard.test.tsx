@@ -6,13 +6,13 @@ import { installMockFetch } from "../../../test-support";
 import { BotsComputerCard } from "./BotsComputerCard";
 import { ComputerControlBar } from "./ComputerControlBar";
 import { COMPUTER_PREVIEW_THUMBNAIL_EVENT, COMPUTER_TCC_UPDATED_EVENT } from "./computerTccBridge";
-import { resetComputerControlStore, useComputerControlStore } from "./useComputerControl";
+import { useComputerControlStore } from "./useComputerControl";
 
 const clearBridge = () => { delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; };
 
 describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
-  beforeEach(() => { clearBridge(); resetComputerControlStore(); installMockFetch(); });
-  afterEach(() => { clearBridge(); resetComputerControlStore(); vi.restoreAllMocks(); });
+  beforeEach(() => { clearBridge(); useComputerControlStore.getState().reset(); installMockFetch(); });
+  afterEach(() => { clearBridge(); useComputerControlStore.getState().reset(); vi.restoreAllMocks(); });
 
   it("renders sleeping - - zZz bot thumbnail when Asleep and switches to live 192x120 preview when Awake", () => {
     const { rerender } = render(<BotsComputerCard desktopSupported accessibilityGranted screenRecordingGranted />);

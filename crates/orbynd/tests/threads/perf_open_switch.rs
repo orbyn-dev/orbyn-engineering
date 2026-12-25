@@ -237,14 +237,6 @@ async fn open_a_thread_and_switch_project_on_a_large_store() {
     let mut conn = rusqlite::Connection::open(data.join("orbyn.sqlite3")).unwrap();
     conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;")
         .unwrap();
-    // This fixture writes directly, bypassing Store's connection setup.
-    conn.create_scalar_function(
-        "orbyn_search_lower",
-        1,
-        rusqlite::functions::FunctionFlags::SQLITE_UTF8,
-        |ctx| Ok(ctx.get::<String>(0)?.to_lowercase().replace('\0', " ")),
-    )
-    .unwrap();
     let last = seed_log(&mut conn, &heavy, turns);
     let size: i64 = conn
         .query_row(

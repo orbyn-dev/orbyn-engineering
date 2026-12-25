@@ -189,7 +189,7 @@ export function AddProviderView({
   };
 
   const runInstall = async (key: string, action: () => Promise<unknown>) => {
-    if (installingRef.current.has(key) || installingRef.current.size > 0) return;
+    if (installingRef.current.size > 0) return;
     installingRef.current.add(key);
     setInstallingIds(new Set(installingRef.current));
     setInstallErrors((prev) => {

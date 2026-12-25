@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../test-support";
 import { ApiFailure } from "../client";
 import { queryPreferences, readPreferences, updatePreferences } from "../preferences";
-import { resetSharedReadsForTests } from "../singleFlight";
+import { forgetSharedReads } from "../singleFlight";
 
 const postedQueries = () =>
   vi.mocked(fetch).mock.calls
@@ -10,7 +10,7 @@ const postedQueries = () =>
     .map(([, init]) => JSON.parse(String(init?.body)) as { scope: unknown; keys?: string[] });
 
 afterEach(() => {
-  resetSharedReadsForTests();
+  forgetSharedReads();
   vi.unstubAllGlobals();
 });
 

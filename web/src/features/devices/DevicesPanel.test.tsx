@@ -342,14 +342,6 @@ it("never types a device id: a thread-chosen id outside the list cannot be reach
   expect(screen.queryByRole("textbox")).toBeNull();
 });
 
-it("keeps the controls inside a phone-width panel", async () => {
-  setViewportWidth(320);
-  setDevicesApi(createDevicesMock());
-  render(<DevicesPanel />);
-  await open(/Pixel Fold/);
-  expect(await toolbar()).toBeVisible();
-});
-
 it("guards against two clicks in the same tick: one write, even before the panel redraws", async () => {
   const mock = createDevicesMock({ delayMs: 20 });
   setDevicesApi(mock);
@@ -430,6 +422,7 @@ it("device-fold-narrow: offers Fold, Unfold and Hinge angle in a 320 px panel wi
   const { container } = render(<DevicesPanel />);
   await open(/Pixel Fold/);
   const bar = await toolbar();
+  expect(bar).toBeVisible();
   expect(within(bar).getByRole("button", { name: "Fold" })).toBeEnabled();
   expect(within(bar).getByRole("button", { name: "Hinge angle" })).toBeEnabled();
   expect(screen.getByText("Open · 180°")).toBeVisible();

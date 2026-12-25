@@ -64,5 +64,5 @@ export async function highlightLocal(code: string, lang: string): Promise<Token[
     await core.loadLanguage(grammar.default);
     loaded.add(id);
   }
-  return core.codeToTokensBase(code, { lang: id as never, theme: "orbyn" });
+  return core.codeToTokensBase(code, { lang: id, theme: "orbyn" });
 }

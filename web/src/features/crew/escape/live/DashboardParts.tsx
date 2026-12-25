@@ -2,8 +2,8 @@ import { Fragment, useId, type ReactNode } from "react";
 import type { EscapeReport } from "../../../../generated/EscapeReport";
 import type { EscapeReportRow } from "../../../../generated/EscapeReportRow";
 import { pluralWord } from "../../../../lib/format";
-import { count } from "./model";
-import { barShares, mergesOf, rateCell, weekLabel, type Line } from "./report-model";
+import { count, merges as mergesOf } from "./model";
+import { barShares, rateCell, weekLabel, type Line } from "./report-model";
 
 /** One tile: a label, a big figure with its unit, and what sits under it. */
 export function Tile({ label, figure, unit, children, foot, className = "" }: { label: string; figure: string; unit?: string; children?: ReactNode; foot?: ReactNode; className?: string }) {

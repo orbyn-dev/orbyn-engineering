@@ -1,5 +1,5 @@
 /** Round-28: Codex MCP server editing in Config ownership (W6 Pass 637 ids; names/transports only; write-only fields never rendered after save). */
-const click = (role, name, more = {}) => ({ do: "click", role, name, ...more });
+import { click } from "../crewSessionFrames.mjs";
 const fill = (label, value) => ({ do: "fill", label, value });
 const select = (label, value) => ({ do: "select", label, value });
 const openConfig = [click("button", "Codex"), click("tab", "Config")];

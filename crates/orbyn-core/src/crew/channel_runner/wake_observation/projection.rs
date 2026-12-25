@@ -210,7 +210,7 @@ struct ActiveGather {
     pending_batches: bool,
     live_goal_attempts: bool,
 }
-struct AuthorityGather {
+pub(super) struct AuthorityGather {
     permission_digest: String,
     approvals_digest: String,
 }
@@ -404,7 +404,7 @@ impl Core {
             live_goal_attempts: live,
         })
     }
-    fn gather_authority(
+    pub(super) fn gather_authority(
         &self,
         thread: &Thread,
         target_thread_id: &str,
@@ -431,7 +431,9 @@ impl Core {
                 child_permissions.push(format!("{thread_id}|{}", permission_name(&current)));
             }
             let approvals = self.store.approvals_for_thread(thread_id).ok()?;
-            if approvals.len() >= MAX_APPROVAL_ROWS {
+            if approvals.len() >= MAX_APPROVAL_ROWS
+                || approval_markers.len() + approvals.len() > MAX_APPROVAL_ROWS
+            {
                 return None;
             }
             let team_role = if thread_id == target_thread_id {

@@ -37,7 +37,7 @@ const option = (name: string) => screen.getByRole("option", { name });
 
 /** Opens the filter from its trigger and returns both halves the keyboard and the pointer use. */
 function open() {
-  const trigger = screen.getByRole("button", { name: /^Filter threads by project/ });
+  const trigger = screen.getByRole("button", { name: /^Filter chats by project/ });
   trigger.getBoundingClientRect = () => rect(100, 100);
   fireEvent.click(trigger);
   return { trigger, input: screen.getByRole("searchbox", { name: "Search projects" }) };
@@ -62,19 +62,19 @@ describe("ProjectFilter", () => {
 
   it("names the scoped projects on its trigger and draws up to two badges", () => {
     const { container } = render(<ProjectFilter projects={[alpha, beta]} />);
-    const empty = screen.getByRole("button", { name: "Filter threads by project" });
-    expect(empty).toHaveAttribute("title", "Filter threads by project");
+    const empty = screen.getByRole("button", { name: "Filter chats by project" });
+    expect(empty).toHaveAttribute("title", "Filter chats by project");
     expect(empty).toHaveAttribute("aria-expanded", "false");
     expect(container.querySelector(".filter-stack")).toBeNull();
     expect(container.querySelector(".project-monogram")).toBeNull();
 
     act(() => useUi.setState({ projectFilter: ["p1"] }));
-    const one = screen.getByRole("button", { name: "Filter threads by project: Alpha" });
-    expect(one).toHaveAttribute("title", "Filter threads by project: Alpha");
+    const one = screen.getByRole("button", { name: "Filter chats by project: Alpha" });
+    expect(one).toHaveAttribute("title", "Filter chats by project: Alpha");
     expect(container.querySelectorAll(".project-monogram")).toHaveLength(1);
 
     act(() => useUi.setState({ projectFilter: ["p1", "p2"] }));
-    expect(screen.getByRole("button", { name: "Filter threads by project: Alpha, Beta" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Filter chats by project: Alpha, Beta" })).toBeVisible();
     expect(container.querySelectorAll(".filter-stack .project-monogram")).toHaveLength(2);
   });
 
@@ -142,14 +142,11 @@ describe("ProjectFilter", () => {
     expect(option("Alpha")).toHaveAttribute("aria-selected", "false");
   });
 
-  it.each(["Skills", "Memory"])("opens %s for the highlighted project without changing the filter", (label) => {
+  it("does not duplicate Skills or Memory footer links in the project filter popup (UX-069)", () => {
     render(<ProjectFilter projects={[alpha, beta]} />);
-    const { input } = open();
-    expect(screen.getByRole("button", { name: label })).toBeDisabled();
-    fireEvent.keyDown(input, { key: "ArrowDown" });
-    fireEvent.click(screen.getByRole("button", { name: label }));
-    expect(window.location.hash).toBe("#/" + label.toLowerCase() + "?project=p1");
-    expect(useUi.getState().projectFilter).toEqual([]);
+    open();
+    expect(screen.queryByRole("button", { name: "Skills" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Memory" })).toBeNull();
   });
 
   it("clears the filter from All projects", () => {
@@ -224,7 +221,7 @@ describe("ProjectFilter", () => {
   it("follows its trigger when the window is resized or anything scrolls", () => {
     const projects = [{ id: "p1", name: "alpha", path: "/a" }] as unknown as Project[];
     render(<ProjectFilter projects={projects} />);
-    const trigger = screen.getByRole("button", { name: /Filter threads by project/ });
+    const trigger = screen.getByRole("button", { name: /Filter chats by project/ });
     let bottom = 100;
     trigger.getBoundingClientRect = () => rect(50, bottom);
     fireEvent.click(trigger);

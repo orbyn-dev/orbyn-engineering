@@ -1,19 +1,13 @@
 // Round-17 mock for W2's reusable Crew workflows contract v1: GET list + Person DELETE only.
 // No Person save/use route exists (save/use are Chief-only crew_delegate actions); request bodies are
 // ignored and never stored. Types are generated from W2's Rust contract (aaf943ea5).
-import type { CrewWorkflow } from "../../src/generated/CrewWorkflow.ts";
-import type { CrewWorkflowCheck } from "../../src/generated/CrewWorkflowCheck.ts";
 import type { CrewWorkflowCounts } from "../../src/generated/CrewWorkflowCounts.ts";
-import type { CrewWorkflowRole } from "../../src/generated/CrewWorkflowRole.ts";
 import type { CrewWorkflowStep } from "../../src/generated/CrewWorkflowStep.ts";
-import type { CrewWorkflowStepKind } from "../../src/generated/CrewWorkflowStepKind.ts";
 import type { CrewWorkflowSummary } from "../../src/generated/CrewWorkflowSummary.ts";
 import type { CrewWorkflowsResponse } from "../../src/generated/CrewWorkflowsResponse.ts";
 import type { MockResponse } from "./types.ts";
-export type { CrewWorkflow, CrewWorkflowCheck, CrewWorkflowCounts, CrewWorkflowRole, CrewWorkflowStep, CrewWorkflowStepKind, CrewWorkflowSummary, CrewWorkflowsResponse };
 
 const AT = "2026-12-16T09:15:00Z";
-const step = (input: CrewWorkflowStep): CrewWorkflowStep => input;
 const counts = (steps: CrewWorkflowStep[]): CrewWorkflowCounts => ({
   work: steps.filter((one) => one.kind === "work").length,
   check: steps.filter((one) => one.kind === "check").length,
@@ -25,31 +19,30 @@ const workflow = (id: string, projectId: string, name: string, steps: CrewWorkfl
 });
 
 const BUG_FIX_STEPS: CrewWorkflowStep[] = [
-  step({ id: "step-fix", label: "Reproduce the failing case", kind: "work", role: "builder", depends_on: [], review: false,
-    prompt_template: "Reproduce the failing case for {objective} and record the smallest failure." }),
-  step({ id: "step-check", label: "Run the focused checks", kind: "check", role: "tester", depends_on: ["step-fix"], review: false,
+  { id: "step-fix", label: "Reproduce the failing case", kind: "work", role: "builder", depends_on: [], review: false,
+    prompt_template: "Reproduce the failing case for {objective} and record the smallest failure." },
+  { id: "step-check", label: "Run the focused checks", kind: "check", role: "tester", depends_on: ["step-fix"], review: false,
     check: { kind: "command", commands: ["npm test -- approval"] },
-    prompt_template: "Run the focused checks for {objective} and report each result." }),
-  step({ id: "step-review", label: "Review the fix", kind: "review", role: "reviewer", depends_on: ["step-fix", "step-check"], review: true, review_kind: "independent",
-    prompt_template: "Review the fix for {objective} independently and name any remaining risk." }),
+    prompt_template: "Run the focused checks for {objective} and report each result." },
+  { id: "step-review", label: "Review the fix", kind: "review", role: "reviewer", depends_on: ["step-fix", "step-check"], review: true, review_kind: "independent",
+    prompt_template: "Review the fix for {objective} independently and name any remaining risk." },
 ];
 const RELEASE_STEPS: CrewWorkflowStep[] = [
-  step({ id: "step-notes", label: "Write the release notes", kind: "work", role: "builder", depends_on: [], review: false }),
-  step({ id: "step-checks", label: "Run the release checks", kind: "check", role: "tester", depends_on: ["step-notes"], review: false,
-    check: { kind: "project", commands: [] } }),
-  step({ id: "step-review", label: "Review the release", kind: "review", role: "reviewer", depends_on: ["step-notes", "step-checks"], review: true, review_kind: "independent" }),
-  step({ id: "step-deliver", label: "Open the release PR", kind: "delivery", role: "lead", depends_on: ["step-notes", "step-checks", "step-review"], review: false }),
+  { id: "step-notes", label: "Write the release notes", kind: "work", role: "builder", depends_on: [], review: false },
+  { id: "step-checks", label: "Run the release checks", kind: "check", role: "tester", depends_on: ["step-notes"], review: false,
+    check: { kind: "project", commands: [] } },
+  { id: "step-review", label: "Review the release", kind: "review", role: "reviewer", depends_on: ["step-notes", "step-checks"], review: true, review_kind: "independent" },
+  { id: "step-deliver", label: "Open the release PR", kind: "delivery", role: "lead", depends_on: ["step-notes", "step-checks", "step-review"], review: false },
 ];
 const CHANGELOG_STEPS: CrewWorkflowStep[] = [
-  step({ id: "step-notes", label: "Write the changelog entry", kind: "work", role: "builder", depends_on: [], review: false }),
-  step({ id: "step-check", label: "Check the changelog entry", kind: "check", role: "tester", depends_on: ["step-notes"], review: false,
-    check: { kind: "command", commands: ["npm test -- changelog"] } }),
-  step({ id: "step-review", label: "Review the changelog entry", kind: "review", role: "reviewer", depends_on: ["step-notes", "step-check"], review: true, review_kind: "independent" }),
+  { id: "step-notes", label: "Write the changelog entry", kind: "work", role: "builder", depends_on: [], review: false },
+  { id: "step-check", label: "Check the changelog entry", kind: "check", role: "tester", depends_on: ["step-notes"], review: false,
+    check: { kind: "command", commands: ["npm test -- changelog"] } },
+  { id: "step-review", label: "Review the changelog entry", kind: "review", role: "reviewer", depends_on: ["step-notes", "step-check"], review: true, review_kind: "independent" },
 ];
 
 /** The workflows of a project: p-app has three (none in crew-empty); other known projects are empty. */
 function rowsOf(scenario: string, projectId: string, known: readonly string[]): CrewWorkflowSummary[] | null {
-  if (projectId === "locked") return [];
   if (!known.includes(projectId) && projectId !== "p-app") return null;
   if (projectId !== "p-app") return [];
   if (scenario === "crew-empty") return [];

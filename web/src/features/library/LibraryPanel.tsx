@@ -305,7 +305,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
       )}
       </div>
       {open?.what === "form" ? (
-        <ItemForm kind={open.kind === null ? null : open.kind} item={open.item} library={data}
+        <ItemForm kind={open.kind} item={open.item} library={data}
           onSaved={(name) => { setOpen(null); setTab("personal"); setNotice(`Saved ${plain(name, 40)} to Personal.`); reload(); }}
           onReload={() => { setOpen(null); setNotice("The list is up to date. Open the item again to see what changed."); reload(); }}
           onClose={() => setOpen(null)} />

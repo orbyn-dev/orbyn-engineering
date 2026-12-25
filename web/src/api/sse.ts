@@ -38,7 +38,15 @@ export function followThread(threadId: string, handlers: StreamHandlers): () => 
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let stopTopic: (() => void) | undefined;
 
+  const clearRetryTimer = () => {
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
+  };
+
   const startReconcile = () => {
+    clearRetryTimer();
     if (!handlers.onReconnect) {
       reconnecting = false;
       handlers.onStatus("live");
@@ -50,28 +58,40 @@ export function followThread(threadId: string, handlers: StreamHandlers): () => 
     const token = ++reconcileToken;
     void Promise.resolve()
       .then(() => handlers.onReconnect?.())
-      .catch(() => undefined)
-      .finally(() => {
-        if (stopped || token !== reconcileToken) return;
-        reconciling = false;
-        const pending = buffered;
-        buffered = [];
-        if (pending.length > 0) {
-          const reconciled = handlers.lastSeq();
-          const fresh = pending
-            .filter((event) => event.seq > reconciled)
-            .sort((a, b) => a.seq - b.seq);
-          if (fresh.length > 0) handlers.onEvents(fresh);
-        }
-        handlers.onStatus("live");
-      });
+      .then(
+        () => {
+          if (stopped || token !== reconcileToken) return;
+          reconciling = false;
+          attempt = 0;
+          const pending = buffered;
+          buffered = [];
+          if (pending.length > 0) {
+            const reconciled = handlers.lastSeq();
+            const fresh = pending
+              .filter((event) => event.seq > reconciled)
+              .sort((a, b) => a.seq - b.seq);
+            if (fresh.length > 0) handlers.onEvents(fresh);
+          }
+          handlers.onStatus("live");
+        },
+        (error) => {
+          if (stopped || token !== reconcileToken) return;
+          reconciling = false;
+          reconnecting = true;
+          console.warn("[sse] reconnect reconciliation failed", error);
+          handlers.onStatus("reconnecting");
+          const delay = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)] ?? 8000;
+          attempt += 1;
+          retryTimer = setTimeout(() => {
+            retryTimer = undefined;
+            if (!stopped && reconnecting) startReconcile();
+          }, delay);
+        },
+      );
   };
 
   const connect = () => {
-    if (retryTimer !== undefined) {
-      clearTimeout(retryTimer);
-      retryTimer = undefined;
-    }
+    clearRetryTimer();
     if (stopped || stopTopic) return;
     stopTopic = followTopic(
       `thread:${threadId}`,
@@ -81,7 +101,7 @@ export function followThread(threadId: string, handlers: StreamHandlers): () => 
           const list = events as WireThreadEvent[];
           if (reconnecting && handlers.onReconnect) {
             buffered.push(...list);
-            startReconcile();
+            if (retryTimer === undefined) startReconcile();
             return;
           }
           if (reconciling) {
@@ -93,15 +113,19 @@ export function followThread(threadId: string, handlers: StreamHandlers): () => 
         status: (status) => {
           if (stopped) return;
           if (status === "live") {
-            attempt = 0;
             if (reconnecting) {
-              startReconcile();
+              if (retryTimer === undefined) {
+                attempt = 0;
+                startReconcile();
+              }
               return;
             }
+            attempt = 0;
             if (!reconciling) handlers.onStatus("live");
             return;
           }
           if (status === "down") {
+            clearRetryTimer();
             reconcileToken += 1;
             reconciling = false;
             buffered = [];
@@ -114,6 +138,7 @@ export function followThread(threadId: string, handlers: StreamHandlers): () => 
         closed: (reason) => {
           stopTopic = undefined;
           if (stopped) return;
+          clearRetryTimer();
           reconcileToken += 1;
           reconciling = false;
           buffered = [];
@@ -203,12 +228,12 @@ function followThreadOnItsOwn(threadId: string, handlers: StreamHandlers): () =>
         const events: WireThreadEvent[] = [];
         for (const data of parser.push(value)) {
           try {
-            const parsed = JSON.parse(data) as Record<string, unknown>;
+            const parsed: unknown = JSON.parse(data);
             if (typeof parsed === "object" && parsed !== null && "reason" in parsed && !("event" in parsed)) {
               handlers.onResync?.();
               continue;
             }
-            events.push(parsed as unknown as WireThreadEvent);
+            events.push(parsed as WireThreadEvent);
           } catch {
             // A frame that is not JSON (a comment-like keep-alive) carries nothing.
           }

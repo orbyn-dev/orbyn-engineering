@@ -17,25 +17,60 @@ import {
   type ComposerChip,
 } from "./composerContext";
 
-const chip = (over: Record<string, unknown> & Pick<ComposerChip, "kind">): ComposerChip =>
-  ({
-    id: "c1",
-    path: "src/main.rs",
-    line: 12,
-    excerpt: "let a = 1;",
-    language: "rust",
-    title: "Terminal selection",
-    output: "cargo test\nok",
-    lineStart: 2,
-    lineEnd: 3,
-    comment: "This line is wrong.",
-    url: "http://localhost:5173/",
-    selector: "#save",
-    text: "Clicked save",
-    html: "<button id=\"save\">Save</button>",
-    threadId: "t1",
-    ...over,
-  }) as unknown as ComposerChip;
+type ChipOverride =
+  | ({ kind: "file" } & Partial<Omit<Extract<ComposerChip, { kind: "file" }>, "kind">>)
+  | ({ kind: "terminal" } & Partial<Omit<Extract<ComposerChip, { kind: "terminal" }>, "kind">>)
+  | ({ kind: "review" } & Partial<Omit<Extract<ComposerChip, { kind: "review" }>, "kind">>)
+  | ({ kind: "annotation" } & Partial<Omit<Extract<ComposerChip, { kind: "annotation" }>, "kind">>)
+  | ({ kind: "citation" } & Partial<Omit<Extract<ComposerChip, { kind: "citation" }>, "kind">>);
+
+function chip(over: ChipOverride): ComposerChip {
+  switch (over.kind) {
+    case "file":
+      return {
+        id: "c1",
+        path: "src/main.rs",
+        line: 12,
+        excerpt: "let a = 1;",
+        language: "rust",
+        ...over,
+      };
+    case "terminal":
+      return {
+        id: "c1",
+        title: "Terminal selection",
+        output: "cargo test\nok",
+        lineStart: 2,
+        lineEnd: 3,
+        ...over,
+      };
+    case "review":
+      return {
+        id: "c1",
+        path: "src/main.rs",
+        line: 12,
+        comment: "This line is wrong.",
+        excerpt: "let a = 1;",
+        ...over,
+      };
+    case "annotation":
+      return {
+        id: "c1",
+        url: "http://localhost:5173/",
+        selector: "#save",
+        text: "Clicked save",
+        html: "<button id=\"save\">Save</button>",
+        ...over,
+      };
+    case "citation":
+      return {
+        id: "c1",
+        threadId: "t1",
+        text: "Clicked save",
+        ...over,
+      };
+  }
+}
 
 describe("composer context", () => {
   it("keeps a diff selection's range and its way back to the diff through the clipboard", () => {
@@ -173,7 +208,7 @@ describe("composer context", () => {
   });
 
   it("refetches a pasted file's text from the repository its chip names, and keeps the chip when the read fails", async () => {
-    const pasted = chip({ kind: "file", excerpt: null, language: null, repoId: "planner", repoName: "orbyn-planner" }) as ComposerChip;
+    const pasted = chip({ kind: "file", excerpt: null, language: null, repoId: "planner", repoName: "orbyn-planner" });
     const read = vi.fn(async () => ({ text: "fn main() {}", language: "rust" }));
     const filled = await refillExcerpts([pasted], read);
     expect(filled[0]).toMatchObject({ excerpt: "fn main() {}", language: "rust", repoId: "planner", repoName: "orbyn-planner" });

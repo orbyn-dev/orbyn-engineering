@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { DirectComposer } from "../DirectComposer";
-import { clearDirectStoreForTest, getDirectDraft, getQueueEdit, reloadDirectStoreForTest, setDirectDraft, setQueueEdit } from "../directStore";
+import { DIRECT_DRAFT_STORE_KEY, clearDirectStoreForTest, getDirectDraft, reloadDirectStoreForTest, setDirectDraft } from "../directStore";
 
 const scope = "p1|lead|direct|U2|w2|a2";
 const row = {
@@ -28,7 +28,8 @@ afterEach(() => {
 
 it("never assigns legacy text or another attempt's edit to the active queue row", async () => {
   serve();
-  setQueueEdit("m1", "Legacy");
+  window.localStorage.setItem(DIRECT_DRAFT_STORE_KEY, JSON.stringify({ v: 1, d: {}, f: {}, e: { m1: "Legacy" } }));
+  reloadDirectStoreForTest();
   const view = render(composer());
   const editor = await edit();
   expect(editor).toHaveValue("Original");
@@ -42,7 +43,8 @@ it("never assigns legacy text or another attempt's edit to the active queue row"
   expect(await edit()).toHaveValue("Original");
   next.rerender(composer());
   expect(await edit()).toHaveValue("Attempt two");
-  expect(getQueueEdit("m1")).toBe("Legacy");
+  const persisted = JSON.parse(window.localStorage.getItem(DIRECT_DRAFT_STORE_KEY) ?? "{}") as { e?: Record<string, unknown> };
+  expect(persisted.e?.m1).toBe("Legacy");
 });
 
 it.each([200, 409])("ignores a late %s after a newer edit, even when text changes back", async (status) => {

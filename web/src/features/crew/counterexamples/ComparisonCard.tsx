@@ -29,7 +29,7 @@ import "./counterexamples.css";
 
 const PLAY_MS = 500;
 
-function useReducedMotion(): boolean {
+export function useReducedMotion(): boolean {
   const [reduced, setReduced] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -42,20 +42,32 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
-/** One recorded visible state of a fix: selected row, detail heading, body and enabled actions. */
-function VisibleFrameView({ frame, labels, surface }: { frame: ComparisonFrame; labels: Labels; surface: SurfaceCopy }) {
+/** One recorded visible state: selected row, detail heading, body and enabled actions. */
+export function VisibleFrameView({
+  frame,
+  labels,
+  surface,
+  className = "ce-frame ce-pair-frame",
+  emptyText = "Nothing shown",
+}: {
+  frame: ComparisonFrame;
+  labels: Labels;
+  surface: SurfaceCopy;
+  className?: string;
+  emptyText?: string;
+}) {
   const selected = labelOf(frame.selected, labels);
   const detail = labelOf(frame.detail, labels);
   const body = labelOf(frame.body, labels);
   const mismatchedBody = !!detail && !!body && detail !== body;
   return (
-    <div className="ce-frame ce-pair-frame">
+    <div className={className}>
       <div className="ce-frame-row">
         <span className="ce-frame-label">Selected row</span>
         <b>{selected ?? "None"}</b>
       </div>
       <div className="ce-frame-detail">
-        <div className="ce-frame-head">{detail ?? (frame.loading ? "Loading…" : "Nothing shown")}</div>
+        <div className="ce-frame-head">{detail ?? (frame.loading ? "Loading…" : emptyText)}</div>
         {body ? (
           <p className={`ce-frame-body${mismatchedBody ? " is-mismatch" : ""}`}>{`${surface.body} ${body}`}</p>
         ) : frame.loading ? (

@@ -115,12 +115,13 @@ impl ThreadChannelService {
                 .find(|t| t.task_id == task_id && t.is_builder_root)
                 .ok_or_else(|| CoreError::NotFound(format!("builder task '{task_id}'")))?;
             task.reported = true;
-            rec.builder_reports
-                .entry(task_id.to_owned())
-                .or_insert(BuilderReport {
+            rec.builder_reports.insert(
+                task_id.to_owned(),
+                BuilderReport {
                     child: child_thread_id.to_owned(),
                     finished,
-                });
+                },
+            );
             let all_reported = rec
                 .tasks
                 .iter()

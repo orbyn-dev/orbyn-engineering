@@ -405,7 +405,14 @@ impl Core {
         }
         let (thread, scope) = self.file_scope(thread_id)?;
         let full = inside(&scope, &request.path)?;
-        let current = match std::fs::File::open(&full) {
+        let mut open_options = std::fs::OpenOptions::new();
+        open_options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open_options.custom_flags(libc::O_NONBLOCK);
+        }
+        let current = match open_options.open(&full) {
             Ok(file) => {
                 let meta = file.metadata()?;
                 if !meta.is_file() {

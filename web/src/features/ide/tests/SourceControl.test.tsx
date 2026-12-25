@@ -395,7 +395,7 @@ describe("IDE-P10: Native SourceControlTool (git init, branches, detached HEAD, 
     fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
 
     expect(screen.getByText("Not a Git repository")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Initialize Git repository" }));
+    fireEvent.click(screen.getByRole("button", { name: "Initialize Git" }));
 
     await waitFor(() => expect(scmMocks.initProjectGit).toHaveBeenCalledWith(projectId));
     expect(refreshCheckout).toHaveBeenCalledTimes(1);

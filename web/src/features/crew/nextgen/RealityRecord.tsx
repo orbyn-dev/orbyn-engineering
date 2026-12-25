@@ -16,12 +16,12 @@ const RUN_FIELDS = [
   ["Title", "title"], ["Requirement", "requirement"], ["Base revision", "baseRevision"], ["Fixture digest", "fixtureDigest"],
 ] as const;
 const CANDIDATE_FIELDS = [
-  { count: "1", suffix: "Candidate 1 label", name: "candidateLabel", required: true },
-  { count: "1", suffix: "Candidate 1 branch", name: "candidateBranch", required: true, placeholder: "reality/candidate-a" },
-  { count: "1", suffix: "Candidate 1 worktree path (optional)", name: "candidatePath", required: false },
-  { count: "2", suffix: "Candidate 2 label", name: "candidateLabel", required: true },
-  { count: "2", suffix: "Candidate 2 branch", name: "candidateBranch", required: true, placeholder: "reality/candidate-b" },
-  { count: "2", suffix: "Candidate 2 worktree path (optional)", name: "candidatePath", required: false },
+  { suffix: "Candidate 1 label", name: "candidateLabel", required: true },
+  { suffix: "Candidate 1 branch", name: "candidateBranch", required: true, placeholder: "reality/candidate-a" },
+  { suffix: "Candidate 1 worktree path (optional)", name: "candidatePath", required: false },
+  { suffix: "Candidate 2 label", name: "candidateLabel", required: true },
+  { suffix: "Candidate 2 branch", name: "candidateBranch", required: true, placeholder: "reality/candidate-b" },
+  { suffix: "Candidate 2 worktree path (optional)", name: "candidatePath", required: false },
 ] as const;
 
 function StartRealityForm({ projectId, write, busy }: { projectId: string; write: Write; busy: boolean }): JSX.Element {

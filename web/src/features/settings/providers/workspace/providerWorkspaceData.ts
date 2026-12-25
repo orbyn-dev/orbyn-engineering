@@ -2,7 +2,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
 import { clientPlatform, isMacPlatform } from "../../../../lib/platform";
-import type { EngineControlMatrixEntry } from "../../../../generated/EngineControlMatrixEntry";
 import type { ProviderInstanceBinding } from "../../../../generated/ProviderInstanceBinding";
 import type { ProviderReadiness } from "../../../../generated/ProviderReadiness";
 import type { ReadinessAction } from "../../../../generated/ReadinessAction";
@@ -29,9 +28,6 @@ export function useHostOsText(): string {
 
 export const localServiceOnLabel = (os: string) => `Local service on ${os}`;
 export const localServiceHostLabel = (os: string) => `Local service · ${os}`;
-
-export type ReadinessRecord = ProviderReadiness;
-export type MatrixEntry = EngineControlMatrixEntry;
 
 /** The six priority harnesses the frames list, in order. */
 export const PRIORITY_PROVIDERS = [
@@ -146,7 +142,7 @@ export function relativeFrom(iso: string | null | undefined): string | null {
 }
 
 /** The default model and its reasoning default for the index and account rows. */
-export function defaultModelSummary(_engine: EngineStatus, models: EngineModels | null): { main: string; small: string } {
+export function defaultModelSummary(models: EngineModels | null): { main: string; small: string } {
   if (!models) return { main: "—", small: "Models not read yet" };
   const list = models.models;
   const chosen = list.find((model) => model.is_default) ?? list[0];
@@ -162,7 +158,7 @@ export function authRequired(engine?: EngineStatus | null): string {
   return engine && familyOf(engine) === "deepseek" ? "API key required" : "Sign in required";
 }
 
-export function authText(engine: EngineStatus | null, record: ReadinessRecord | null): string {
+export function authText(engine: EngineStatus | null, record: ProviderReadiness | null): string {
   const account = record?.account ?? engine?.account ?? null;
   const isDeepSeek = engine !== null && familyOf(engine) === "deepseek" && !engine.instance_of;
   switch (engine?.auth) {
@@ -249,11 +245,11 @@ export function useInstanceBinding(id: string | null, endpointKey: string) {
   );
 }
 
-export function stageOf(record: ReadinessRecord | null, step: ReadinessStep): ReadinessStage | null {
+export function stageOf(record: ProviderReadiness | null, step: ReadinessStep): ReadinessStage | null {
   return record?.stages.find((stage) => stage.step === step) ?? null;
 }
 
-export function readinessStagePlan(record: ReadinessRecord | null): ReadinessStage[] {
+export function readinessStagePlan(record: ProviderReadiness | null): ReadinessStage[] {
   return STEP_ORDER.map((step) => stageOf(record, step) ?? { step, status: "not_checked" as const });
 }
 
@@ -267,7 +263,7 @@ export interface ProviderStatus {
 }
 
 /** The status pill and first-failing copy used by the index, the provider head and the shared record. */
-export function readinessStatus(record: ReadinessRecord | null, options: {
+export function readinessStatus(record: ProviderReadiness | null, options: {
   limited: boolean;
   loading?: boolean;
   error?: boolean;
@@ -309,7 +305,7 @@ export function readinessStatus(record: ReadinessRecord | null, options: {
 }
 
 /** Actions shown at the first failing step. Sign in is dropped where the adapter has no login; Locate stays for external adapters. */
-export function displayedActions(record: ReadinessRecord | null, engine: EngineStatus | null, limited: boolean): ReadinessAction[] {
+export function displayedActions(record: ProviderReadiness | null, engine: EngineStatus | null, limited: boolean): ReadinessAction[] {
   if (!record) return ["recheck"];
   const source = record.runtime.source;
   const actions = new Set<ReadinessAction>(record.actions);
@@ -332,7 +328,7 @@ export const SETUP_STEPS: readonly ReadinessStep[] = ["runtime_installed", "runt
 export type SetupAction = "sign_in" | "locate_executable" | "connections";
 
 /** A provider whose first failing readiness step is install/executable/sign-in can be finished elsewhere and recovered by Recheck. */
-export function setupFailure(record: ReadinessRecord | null, engine: EngineStatus | null, limited: boolean): { step: ReadinessStep; action: SetupAction | null } | null {
+export function setupFailure(record: ProviderReadiness | null, engine: EngineStatus | null, limited: boolean): { step: ReadinessStep; action: SetupAction | null } | null {
   if (!record || !engine || limited) return null;
   const step = record.first_failing_step;
   if (!step || !SETUP_STEPS.includes(step)) return null;

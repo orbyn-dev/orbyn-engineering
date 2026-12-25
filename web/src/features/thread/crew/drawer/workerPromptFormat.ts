@@ -143,8 +143,3 @@ export function parseWorkerPrompt(raw: string): ParsedWorkerPrompt {
     rawPrompt: trimmed,
   };
 }
-
-/** Strips internal Crew delegation boilerplate and `<crew-worker-brief>` XML from worker text. */
-export function stripDelegationPreamble(text: string): string {
-  return parseWorkerPrompt(text).task;
-}

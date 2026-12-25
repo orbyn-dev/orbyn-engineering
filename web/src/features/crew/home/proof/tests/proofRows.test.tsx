@@ -338,7 +338,7 @@ describe("S4 proof row surfaces", () => {
   it("Return Briefing keeps the Run proof block separate from the ledger card; only task receipts use Verified outcomes", () => {
     const { container } = render(<ReturnBriefingCard briefing={sampleBriefing} proofRows={rows()} />);
     const proof = screen.getByRole("group", { name: "Run proof" });
-    const ledger = screen.getByText("LLM-free · Ledger only").closest(".cng-card") as HTMLElement;
+    const ledger = screen.getByText("Verified record").closest(".cng-card") as HTMLElement;
     expect(proof.compareDocumentPosition(ledger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(proof).getByText("Verified outcomes")).toBeVisible();
     expect(within(proof).getByText("Stale receipt")).toBeVisible();

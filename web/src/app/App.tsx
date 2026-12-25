@@ -20,17 +20,34 @@ import { migrateLegacyModelPrefsOnce } from "../product/state/modelStore";
 import { useIdeMode } from "../features/ide/ideModeStore";
 import { upgradeToast } from "../product/state/healthToasts";
 
-function DeferredHost({ load }: { load: () => Promise<ComponentType<Record<string, never>>> }) {
+export function DeferredHost({
+  label,
+  load,
+  onError,
+}: {
+  label: string;
+  load: () => Promise<ComponentType<Record<string, never>>>;
+  onError?: (error: unknown) => void;
+}) {
   const [Host, setHost] = useState<ComponentType<Record<string, never>> | null>(null);
   useEffect(() => {
     let live = true;
-    void load()
-      .then((Comp) => { if (live) setHost(() => Comp); })
-      .catch(() => undefined);
+    void load().then(
+      (Comp) => { if (live) setHost(() => Comp); },
+      (error: unknown) => {
+        if (!live) return;
+        console.error(`[DeferredHost] Failed to load ${label}:`, error);
+        onError?.(error);
+      },
+    );
     return () => { live = false; };
-  }, [load]);
+  }, [label, load, onError]);
   return Host ? <Host /> : null;
 }
+
+const onQuitGuardLoadError = () => {
+  useUi.getState().pushToast("Couldn't load the unsaved-changes guard. Reload if closing behaves unexpectedly.");
+};
 
 const loadCodeQuitGuard = () => import("./shell/quit/CodeQuitGuard").then((m) => m.CodeQuitGuard);
 const loadSnapshotRuntime = () => import("../features/snapshot").then((m) => m.SnapshotRuntime);
@@ -175,7 +192,7 @@ export function App() {
   }
   return <>
     {bridge()?.invoke && !auxiliary ? (
-      <DeferredHost load={loadCodeQuitGuard} />
+      <DeferredHost label="CodeQuitGuard" load={loadCodeQuitGuard} onError={onQuitGuardLoadError} />
     ) : null}
     <BootedApp auxiliary={auxiliary} />
   </>;
@@ -372,14 +389,14 @@ function BootedApp({ auxiliary }: { auxiliary: boolean }) {
       }
       return (
         <>
-          <DeferredHost load={loadSnapshotRuntime} />
+          <DeferredHost label="SnapshotRuntime" load={loadSnapshotRuntime} />
           {preview ? (
             <Suspense fallback={null}>
               <PreviewWindow {...preview} />
             </Suspense>
           ) : (
             <>
-              <DeferredHost load={loadLauncherRuntime} />
+              <DeferredHost label="LauncherRuntime" load={loadLauncherRuntime} />
               <Shell />
             </>
           )}

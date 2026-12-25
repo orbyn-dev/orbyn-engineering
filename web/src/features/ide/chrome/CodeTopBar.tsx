@@ -184,9 +184,9 @@ export function CodeTopBar({ layout, narrow = false }: CodeTopBarProps) {
             <button
               type="button"
               className="code-pane-toggle"
-              aria-label="Toggle Thread"
+              aria-label="Toggle Chat"
               aria-pressed={threadOpen}
-              title={`Thread (${threadShortcut})`}
+              title={`Chat (${threadShortcut})`}
               onClick={() => toggleThreadDock()}
             >
               <MessageSquare size={14} aria-hidden />

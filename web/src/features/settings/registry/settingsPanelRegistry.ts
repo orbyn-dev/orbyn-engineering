@@ -43,10 +43,8 @@ export const SETTINGS_PANEL_REGISTRY = createCompiledPanelRegistry<
 
 export interface ResolvedSettingsPanel {
   readonly Component: SettingsPanelComponent;
-  readonly isRegistryBacked: boolean;
 }
 
 export function resolveSettingsSectionPanel(section: SettingsSection): ResolvedSettingsPanel {
-  const Component = SETTINGS_VIEWS[section];
-  return { Component, isRegistryBacked: true };
+  return { Component: SETTINGS_VIEWS[section] };
 }

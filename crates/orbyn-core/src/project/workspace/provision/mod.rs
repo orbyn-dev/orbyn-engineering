@@ -278,7 +278,7 @@ impl Workspace {
 
     async fn upgrade_snapshot_inner(&self, wait: bool) -> Result<bool> {
         let _one_at_a_time = self.upgrading.lock().await;
-        let Some(state) = self.current() else {
+        let Some(mut state) = self.current() else {
             return Ok(false);
         };
         if state.adopted || state.snapshot.is_none() {
@@ -290,9 +290,8 @@ impl Workspace {
             .unwrap_or_else(|| self.default_url.clone());
         let url = match migrate_library_url(&saved) {
             Some(migrated) => {
-                let mut next = state.clone();
-                next.url = Some(migrated.clone());
-                self.save(next)?;
+                state.url = Some(migrated.clone());
+                self.save(state.clone())?;
                 migrated
             }
             None => saved,
@@ -339,6 +338,12 @@ impl Workspace {
             #[cfg(test)]
             self.replacement_ready.notify_one();
             let writer = self.library_access.write().await;
+            if !self
+                .current()
+                .is_some_and(|c| !c.adopted && c.snapshot == state.snapshot && c.root == state.root)
+            {
+                return Ok(false);
+            }
             self.check_replaceable(&state).await?;
             let moving = match self.claim_moving() {
                 Ok(guard) => guard,

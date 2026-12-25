@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiFailure, attachmentBlob, authHeaders, failureFrom, NETWORK_ERROR, request, setSlowRequestHandler, setUnauthorizedHandler } from "./client";
 
 type Call = [string, RequestInit];
+type FetchMock = { mock: { calls: unknown[][] } };
 
 const answer = (status: number, body?: string) => vi.fn(async () => new Response(body ?? null, { status }));
 const json = (status: number, body: unknown) => answer(status, JSON.stringify(body));
-const calls = (fetchMock: ReturnType<typeof vi.fn>) => fetchMock.mock.calls as unknown as Call[];
+const calls = (fetchMock: FetchMock) => fetchMock.mock.calls as unknown as Call[];
 const path = (url: string) => url.replace(/^.*?(?=\/api|\/auth)/, "");
 
 afterEach(() => {
@@ -207,7 +208,7 @@ describe("uploadAttachment", () => {
 });
 
 describe("api calls", () => {
-  const sent = (fetchMock: ReturnType<typeof vi.fn>) =>
+  const sent = (fetchMock: FetchMock) =>
     calls(fetchMock).map(([url, init]) => [init.method, path(url), init.body === undefined ? undefined : JSON.parse(String(init.body))]);
 
   it("encodes ids into the path and the right verb", async () => {
@@ -320,9 +321,9 @@ describe("api calls", () => {
     await api.usage(7);
     await api.refreshUsage(30);
     await api.usageScan();
-    const result = await api.updateSettings((current) => ({ ...current, b: 2 }) as never);
+    const result = await api.updateSettings((current) => ({ ...current, background_update_checks: false }));
     expect(result).toEqual({ merged: true });
-    expect(sent(fetchMock as never).map(([method, url]) => `${method} ${url}`)).toEqual([
+    expect(sent(fetchMock).map(([method, url]) => `${method} ${url}`)).toEqual([
       "GET /api/threads?project_id=p%201",
       "GET /api/search/messages?q=a%20b&limit=20",
       "GET /api/usage?days=7",
@@ -331,7 +332,7 @@ describe("api calls", () => {
       "GET /api/settings",
       "PUT /api/settings",
     ]);
-    expect(JSON.parse(String(calls(fetchMock as never)[6]?.[1].body))).toEqual({ a: 1, b: 2 });
+    expect(JSON.parse(String(calls(fetchMock)[6]?.[1].body))).toEqual({ a: 1, background_update_checks: false });
   });
 
   it("forks a thread for a rewind point, before it, or as a side chat", async () => {

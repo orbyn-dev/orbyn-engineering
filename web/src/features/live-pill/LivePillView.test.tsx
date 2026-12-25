@@ -318,4 +318,109 @@ describe("LivePillView", () => {
     expect(screen.getByTestId("live-pill")).toHaveAttribute("data-mode", "voice");
     expect(screen.getByTestId("live-pill-orb")).toHaveAttribute("data-active", "true");
   });
+
+  it("clears busy approval state and surfaces an error when live_pill_action IPC rejects", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    installMockTauriBridge({
+      onInvoke: (command) => {
+        if (command === "live_pill_action") return Promise.reject(new Error("ipc disconnected"));
+        return undefined;
+      },
+    });
+    render(
+      <LivePillView
+        initialState={{
+          mode: "approval",
+          computerActive: true,
+          pendingApproval: { id: "ap-fail-1", appName: "Figma", actionSummary: "Click Export" },
+        }}
+      />,
+    );
+
+    const allowOnce = screen.getByRole("button", { name: "Allow once" });
+    fireEvent.click(allowOnce);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("Couldn't send decision to Orbyn. Try again.")).toBeInTheDocument();
+    expect(allowOnce).toBeEnabled();
+    expect(errorSpy).toHaveBeenCalledWith('[live-pill] IPC command "live_pill_action" failed:', expect.any(Error));
+    errorSpy.mockRestore();
+  });
+
+  it("shows a visible alert and keeps computer control active when panic-stop IPC rejects", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    installMockTauriBridge({
+      onInvoke: (command) => {
+        if (command === "computer_safety_panic_stop") return Promise.reject(new Error("panic ipc failed"));
+        return undefined;
+      },
+    });
+    render(
+      <LivePillView
+        initialState={{
+          mode: "approval",
+          computerActive: true,
+          computerAppName: "Figma",
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop computer use (Esc×2)" }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toBeVisible();
+    expect(alert).toHaveTextContent("Couldn't send panic stop. Try pressing Esc twice.");
+    expect(screen.getByTestId("live-pill")).toHaveAttribute("data-mode", "approval");
+    expect(screen.getByRole("button", { name: "Stop computer use (Esc×2)" })).toBeInTheDocument();
+    errorSpy.mockRestore();
+  });
+
+  it("ignores stale approval_decide rejections after a newer pendingApproval arrives", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let rejectFirst!: (reason: unknown) => void;
+    const { listeners } = installMockTauriBridge({
+      onInvoke: (command) => {
+        if (command === "live_pill_action") {
+          return new Promise((_resolve, reject) => { rejectFirst = reject; });
+        }
+        return undefined;
+      },
+    });
+    render(
+      <LivePillView
+        initialState={{
+          mode: "approval",
+          computerActive: true,
+          pendingApproval: { id: "ap-old", appName: "Figma", actionSummary: "Click Export" },
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+
+    act(() => {
+      listeners.get("live-pill://sync")?.({
+        payload: {
+          pendingApproval: { id: "ap-new", appName: "Safari", actionSummary: "Submit form" },
+        },
+      });
+    });
+
+    await act(async () => {
+      rejectFirst(new Error("stale ipc failure"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Submit form")).toBeInTheDocument();
+    errorSpy.mockRestore();
+  });
 });

@@ -1,4 +1,9 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
+
+const centreOf = async (locator: Locator) => {
+  const box = await locator.boundingBox();
+  return box ? box.y + box.height / 2 : NaN;
+};
 
 /** The bar's buttons and every page's heading share one centre line, 22px from the top of the window. */
 test("the page heading sits on the title bar's centre line", async ({ page }) => {
@@ -7,21 +12,11 @@ test("the page heading sits on the title bar's centre line", async ({ page }) =>
     await page.goto(`/${hash}`);
     const heading = page.locator(".main h1").first();
     await expect(heading).toBeVisible();
-    const centre = async (selector: string) => {
-      const box = await page.locator(selector).first().boundingBox();
-      return box ? box.y + box.height / 2 : NaN;
-    };
-    const bar = await centre(".titlebar .tbi");
-    const title = await heading.boundingBox();
+    const bar = await centreOf(page.locator(".titlebar .tbi").first());
     expect(bar, hash).toBeCloseTo(22, 0);
-    expect((title?.y ?? 0) + (title?.height ?? 0) / 2, hash).toBeCloseTo(bar, 0);
+    expect(await centreOf(heading), hash).toBeCloseTo(bar, 0);
   }
 });
-
-const centreOf = async (locator: import("@playwright/test").Locator) => {
-  const box = await locator.boundingBox();
-  return box ? box.y + box.height / 2 : NaN;
-};
 
 /** shell-console, and the same thread with the sidebar hidden and in a small window: one bar band, one title. */
 for (const [name, width, hideSidebar] of [["wide", 1280, false], ["sidebar hidden", 1280, true], ["small window", 800, false]] as const) {
@@ -125,7 +120,7 @@ test.describe("a narrow touch sidebar", () => {
     await expect(sidebar).toHaveCSS("width", "180px");
     const add = sidebar.getByRole("button", { name: "Add project", exact: true });
     await add.tap({ trial: true });
-    const scope = sidebar.getByRole("button", { name: "Filter threads by project", exact: true });
+    const scope = sidebar.getByRole("button", { name: "Filter chats by project", exact: true });
     const active = sidebar.getByRole("button", { name: "Active chats only" });
     await scope.tap({ trial: true });
     await active.tap({ trial: true });
@@ -151,8 +146,8 @@ test.describe("a narrow touch sidebar", () => {
     expect(warning!.y).toBeGreaterThanOrEqual(title!.y + title!.height);
     const row = sidebar.locator('[data-thread-item="t-done"]');
     await row.locator(".thread-row-title").click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Pin thread", exact: true }).click();
-    const pin = row.getByRole("button", { name: "Unpin thread" });
+    await page.getByRole("menuitem", { name: "Pin chat", exact: true }).click();
+    const pin = row.getByRole("button", { name: "Unpin chat" });
     await pin.tap({ trial: true });
     const pinnedTitle = await row.locator(".thread-row-title").boundingBox();
     expect((await pin.boundingBox())!.y).toBeGreaterThanOrEqual(pinnedTitle!.y + pinnedTitle!.height);
@@ -276,7 +271,7 @@ test("row actions show on hover and focus only, and leave the Tab order and the 
   await expect(open).toBeVisible();
   // The open row: no strip without hover or focus, and its trailing text is not covered.
   const strip = open.locator(".row-actions");
-  await expect(open.getByRole("button", { name: "Settle thread" })).toBeHidden();
+  await expect(open.getByRole("button", { name: "Settle chat" })).toBeHidden();
   // The status text is there and not covered (the strip is hidden, so nothing paints over it).
   await expect(strip).toBeHidden();
   const rowsWithStatus = page.locator(".thread-row").filter({ has: page.locator(".row-rest", { hasText: /\S/ }) });
@@ -289,12 +284,12 @@ test("row actions show on hover and focus only, and leave the Tab order and the 
   for (let at = 0; at < Math.min(count, 12); at += 1) await expect(all.nth(at)).toBeHidden();
   // Pointer hover shows them, with the tooltips the frames name.
   await open.hover();
-  await expect(open.getByRole("button", { name: "Settle thread" })).toBeVisible();
-  await expect(open.getByRole("button", { name: "Settle thread" })).toHaveAttribute("title", "Settle");
-  await expect(open.getByRole("button", { name: "Snooze thread" })).toHaveAttribute("title", "Snooze");
+  await expect(open.getByRole("button", { name: "Settle chat" })).toBeVisible();
+  await expect(open.getByRole("button", { name: "Settle chat" })).toHaveAttribute("title", "Settle");
+  await expect(open.getByRole("button", { name: "Snooze chat" })).toHaveAttribute("title", "Snooze");
   await expect(strip).toBeVisible();
   await page.mouse.move(700, 400);
-  await expect(open.getByRole("button", { name: "Settle thread" })).toBeHidden();
+  await expect(open.getByRole("button", { name: "Settle chat" })).toBeHidden();
   // Keyboard focus on another row shows its own strip.
   const other = page.locator("li[data-thread-item] .thread-row:not([aria-current=page])").nth(2);
   await other.focus();
@@ -349,7 +344,7 @@ test("Reviews keeps history inside a minimum Mac sidebar and leaves the filter u
   const forward = await page.locator(".titlebar [aria-label=Forward]").boundingBox();
   const side = await page.locator(".sidebar").boundingBox();
   expect(forward!.x + forward!.width).toBeLessThan(side!.x + side!.width);
-  await expect(page.getByRole("group", { name: "Threads grouped by project" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Chats grouped by project" })).toHaveCount(0);
   const search = page.getByLabel("Filter pull requests", { exact: true });
   await search.click();
   await page.getByRole("button", { name: "Hide sidebar" }).click();

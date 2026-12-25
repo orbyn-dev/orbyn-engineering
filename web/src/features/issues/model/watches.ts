@@ -1,5 +1,7 @@
 import { useCallback, useEffect } from "react";
 import { create } from "zustand";
+import type { ApiFailure } from "../../../api/client";
+import { toFailure } from "../../../lib/useAsync";
 import { issuesApi, useApiVersion } from "../api";
 import type { IssueTarget, IssueWatch } from "../contract";
 import { refKey } from "./model";
@@ -7,6 +9,7 @@ import { refKey } from "./model";
 interface Entry {
   watches: IssueWatch[];
   readFrom: number;
+  error: ApiFailure | null;
 }
 
 interface WatchesStore {
@@ -36,14 +39,26 @@ export function loadIssueWatches(threadId: string, version: number, force = fals
     (watches) => {
       if (reads.get(key) !== id) return;
       useWatches.setState((state) => ({
-        byThread: { ...state.byThread, [threadId]: { watches, readFrom: version } },
+        byThread: { ...state.byThread, [threadId]: { watches, readFrom: version, error: null } },
       }));
     },
-    () => {
-      if (reads.get(key) !== id) return;
-      useWatches.setState((state) => ({
-        byThread: { ...state.byThread, [threadId]: state.byThread[threadId] ?? { watches: [], readFrom: version } },
-      }));
+    (failure: unknown) => {
+      if (reads.get(key) !== id) throw failure;
+      const apiFailure = toFailure(failure);
+      useWatches.setState((state) => {
+        const previous = state.byThread[threadId];
+        return {
+          byThread: {
+            ...state.byThread,
+            [threadId]: {
+              watches: previous?.readFrom === version ? previous.watches : EMPTY,
+              readFrom: version,
+              error: apiFailure,
+            },
+          },
+        };
+      });
+      throw failure;
     },
   ).finally(() => {
     if (inflight.get(key) === done) inflight.delete(key);
@@ -55,6 +70,7 @@ export function loadIssueWatches(threadId: string, version: number, force = fals
 /** A thread's active issue watches, with optimistic watch/unwatch toggle. */
 export function useThreadIssueWatches(threadId: string): {
   watches: IssueWatch[];
+  error: ApiFailure | null;
   isWatching(issue: IssueTarget): boolean;
   setWatching(issue: IssueTarget, next: boolean): Promise<void>;
   reload(): Promise<void>;
@@ -62,10 +78,11 @@ export function useThreadIssueWatches(threadId: string): {
   const version = useApiVersion();
   const entry = useWatches((state) => state.byThread[threadId]);
   useEffect(() => {
-    if (!entry || entry.readFrom !== version) void loadIssueWatches(threadId, version);
+    if (!entry || entry.readFrom !== version) void loadIssueWatches(threadId, version).catch(() => undefined);
   }, [threadId, version, entry]);
 
   const watches = entry?.readFrom === version ? entry.watches : EMPTY;
+  const error = entry?.readFrom === version ? entry.error : null;
   const isWatching = useCallback(
     (issue: IssueTarget) => {
       const target = refKey(issue);
@@ -102,7 +119,7 @@ export function useThreadIssueWatches(threadId: string): {
               ]
           : current.filter((watch) => refKey(watch) !== target);
         return {
-          byThread: { ...state.byThread, [threadId]: { watches: updated, readFrom: version } },
+          byThread: { ...state.byThread, [threadId]: { watches: updated, readFrom: version, error: null } },
         };
       });
       try {
@@ -121,7 +138,7 @@ export function useThreadIssueWatches(threadId: string): {
               ? [...base, previousWatch]
               : base;
           return {
-            byThread: { ...state.byThread, [threadId]: { watches: rolled, readFrom: version } },
+            byThread: { ...state.byThread, [threadId]: { watches: rolled, readFrom: version, error: latest?.error ?? null } },
           };
         });
         throw failure;
@@ -131,5 +148,5 @@ export function useThreadIssueWatches(threadId: string): {
   );
 
   const reload = useCallback(() => loadIssueWatches(threadId, version, true), [threadId, version]);
-  return { watches, isWatching, setWatching, reload };
+  return { watches, error, isWatching, setWatching, reload };
 }

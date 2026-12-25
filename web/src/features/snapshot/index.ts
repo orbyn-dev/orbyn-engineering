@@ -19,7 +19,6 @@ export {
   excludedAppProblem,
   fileOfTake,
   isSnapShotSource,
-  shortcutHint,
   shortcutKeys,
   shortcutText,
   snapshotSettingsOf,

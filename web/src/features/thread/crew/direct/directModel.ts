@@ -6,23 +6,14 @@ import type { DirectBotMessageStatus } from "../../../../generated/DirectBotMess
 /** Which route the bot pane's composer is addressed to. */
 export type DirectRecipient = "direct" | "chief";
 
-export type DirectMode = "running" | "queued" | "paused" | "dormant" | "retired";
-
 export type DirectStatus = DirectBotMessageStatus | "error";
 
 export interface DirectModel {
-  mode: DirectMode;
   readOnly: boolean;
   canStop: boolean;
   /** The action Enter runs; null when the bot cannot accept a direct message. */
   primary: DirectBotAction | null;
   primaryLabel: string;
-  /** An explicit second direct action (Queue while running, Send as new message when dormant with a session). */
-  secondary: DirectBotAction | null;
-  secondaryLabel: string | null;
-  placeholder: string;
-  ariaLabel: string;
-  enterHint: string;
   statusLine: string;
 }
 
@@ -33,87 +24,51 @@ export function botDirectModel(name: string, state: BotSessionState, hasSession:
     case "executing":
     case "compacting":
       return {
-        mode: "running",
         readOnly: false,
         canStop: true,
         primary: "steer",
         primaryLabel: "Steer " + name,
-        secondary: "queue",
-        secondaryLabel: "Queue for " + name,
-        placeholder: "Message " + name + " directly…",
-        ariaLabel: "Message " + name,
-        enterHint: "Press Enter to steer " + name + ".",
         statusLine: "Steer now or queue for later.",
       };
     case "queued":
       return {
-        mode: "queued",
         readOnly: false,
         canStop: false,
         primary: "queue",
         primaryLabel: "Queue for " + name,
-        secondary: null,
-        secondaryLabel: null,
-        placeholder: "Message " + name + " directly…",
-        ariaLabel: "Message " + name,
-        enterHint: "Press Enter to queue for " + name + ".",
         statusLine: "Your message goes to the end of the queue.",
       };
     case "paused":
       return {
-        mode: "paused",
         readOnly: false,
         canStop: false,
         primary: "continue",
         primaryLabel: "Continue " + name,
-        secondary: null,
-        secondaryLabel: null,
-        placeholder: "Continue " + name + " with a new message…",
-        ariaLabel: "Continue " + name,
-        enterHint: "Press Enter to continue with " + name + ".",
         statusLine: "Continue resumes this session. A message cannot answer the pending approval.",
       };
     case "retired":
       return {
-        mode: "retired",
         readOnly: true,
         canStop: false,
         primary: null,
         primaryLabel: "Read-only",
-        secondary: null,
-        secondaryLabel: null,
-        placeholder: "This session is read-only",
-        ariaLabel: "Message " + name,
-        enterHint: "",
         statusLine: "Retired · read-only. Viewing starts no run.",
       };
     default:
       if (hasSession) {
         return {
-          mode: "dormant",
           readOnly: false,
           canStop: false,
           primary: "continue",
           primaryLabel: "Continue " + name,
-          secondary: "send",
-          secondaryLabel: "Send as new message",
-          placeholder: "Continue " + name + " with a new message…",
-          ariaLabel: "Continue " + name,
-          enterHint: "Press Enter to continue with " + name + ".",
           statusLine: "Continue resumes this session. It won’t start a replacement attempt.",
         };
       }
       return {
-        mode: "dormant",
         readOnly: false,
         canStop: false,
         primary: "send",
         primaryLabel: "Send to " + name,
-        secondary: null,
-        secondaryLabel: null,
-        placeholder: "Message " + name + " directly…",
-        ariaLabel: "Message " + name,
-        enterHint: "Press Enter to send to " + name + ".",
         statusLine: "Your message starts a new session.",
       };
   }

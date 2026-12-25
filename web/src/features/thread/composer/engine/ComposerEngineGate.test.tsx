@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ApiFailure, NETWORK_ERROR } from "../../../../api/client";
-import type { EngineModels, EngineStatus, Run, Thread } from "../../../../api/types";
+import type { EngineModels, Run, Thread } from "../../../../api/types";
 import { useComposerChips } from "../../../../product/state/composerChipStore";
 import { useModelStore } from "../../../../product/state/modelStore";
 import { useUi } from "../../../../product/state/ui";
@@ -12,21 +12,31 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { setViewportWidth } from "../../../../test-support";
 import { setCursorThreadApi } from "../../../cursorthread";
 import { createCursorThreadMock } from "../../../../../mock/cursorThread";
+import { makeTestEngine, makeTestThread } from "../../tests/threadFixtures";
 import { Composer } from "../Composer";
 import { installComposerTransport, type ComposerTransport } from "../support/composerTransport";
 
-const cursor = {
-  id: "cursor", name: "Cursor", installed: true,
+const cursor = makeTestEngine({
+  id: "cursor",
+  name: "Cursor",
   capabilities: { managed: true, permission_modes: ["no_approvals"], approvals: false, skill_delivery: [] },
-} as unknown as EngineStatus;
-const kiro = {
-  id: "kiro", name: "Kiro", installed: true,
+});
+const kiro = makeTestEngine({
+  id: "kiro",
+  name: "Kiro",
   capabilities: { managed: false, permission_modes: ["no_approvals"], approvals: false, skill_delivery: [] },
-} as unknown as EngineStatus;
-const thread: Thread = {
-  id: "t1", project_id: "p", title: "Thread", engine: "cursor", model: "auto", cwd: "/r", worktree: null, skill_profile: null,
-  scratch: false, active_run: null, last_run_state: null, created_at: "", updated_at: "", lifecycle: { permission_mode: "auto" },
-} as unknown as Thread;
+});
+const thread: Thread = makeTestThread({
+  id: "t1",
+  project_id: "p",
+  title: "Thread",
+  engine: "cursor",
+  model: "auto",
+  cwd: "/r",
+  created_at: "",
+  updated_at: "",
+  lifecycle: { permission_mode: "auto" },
+});
 const catalog: EngineModels = {
   favorites: [],
   engine: "cursor", source: "engine", checked_at: "fixture", error: null, fallback: false,
@@ -297,16 +307,15 @@ describe("another engine Orbyn cannot gate", () => {
 
 describe("an engine that falls back instead", () => {
   it("shows no dimmed rows and no notice", async () => {
-    const claude = {
+    const claude = makeTestEngine({
       id: "claude",
       name: "Claude Code",
-      installed: true,
       capabilities: { managed: true, permission_modes: ["supervised", "auto"], skill_delivery: [] },
-    } as unknown as EngineStatus;
+    });
     useWorkspace.setState({ engines: { data: [claude], error: null, loading: false } });
     render(
       <Composer
-        thread={{ ...thread, engine: "claude", model: null, lifecycle: { permission_mode: "supervised" } } as unknown as Thread}
+        thread={makeTestThread({ ...thread, engine: "claude", model: null, lifecycle: { permission_mode: "supervised" } })}
         engine={claude}
         showContext
       />,

@@ -1,4 +1,4 @@
-import type { EngineStatus, Project, Thread } from "../../../api/types";
+import type { EngineStatus, PermissionMode, Project, Thread } from "../../../api/types";
 
 export function makeTestProject(patch: Partial<Project> = {}): Project {
   return {
@@ -14,29 +14,60 @@ export function makeTestProject(patch: Partial<Project> = {}): Project {
   };
 }
 
-export function makeClaudeEngine(permissionModes: string[] = ["supervised"]): EngineStatus {
+export function makeTestEngine(
+  patch: Partial<Omit<EngineStatus, "capabilities">> & {
+    capabilities?: Partial<EngineStatus["capabilities"]>;
+  } = {},
+): EngineStatus {
+  const { capabilities, ...rest } = patch;
   return {
     id: "claude",
     name: "Claude Code",
-    tier: "managed",
+    tier: "native",
     installed: true,
+    path: null,
+    version: null,
     auth: "logged_in",
+    installer: "unknown",
+    latest: null,
+    support: "tested",
+    update_command: null,
+    manual_hint: null,
+    sign_in_command: null,
+    updating: false,
+    problem: null,
     capabilities: {
-      managed: true,
-      approvals: true,
-      permission_modes: permissionModes,
-      skill_delivery: [],
       streaming: true,
+      approvals: true,
       resume: true,
       mcp: true,
       sandbox: true,
+      managed: true,
+      skill_delivery: [],
       goal_control: false,
       decline_feedback: true,
+      permission_modes: ["supervised"],
+      background_tasks: false,
+      stop_task: false,
+      steer: false,
+      fork: false,
+      revert: false,
+      ...capabilities,
     },
-  } as unknown as EngineStatus;
+    ...rest,
+  };
 }
 
-export function makeTestThread(patch: Partial<Thread> = {}, visitedAt: string | null = null): Thread {
+export function makeClaudeEngine(permissionModes: PermissionMode[] = ["supervised"]): EngineStatus {
+  return makeTestEngine({ capabilities: { permission_modes: permissionModes } });
+}
+
+export function makeTestThread(
+  patch: Partial<Omit<Thread, "lifecycle">> & {
+    lifecycle?: Partial<NonNullable<Thread["lifecycle"]>>;
+  } = {},
+  visitedAt: string | null = null,
+): Thread {
   const { lifecycle, ...rest } = patch;
   return {
     id: "t-conn",

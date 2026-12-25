@@ -6,6 +6,7 @@ import { ApiFailure } from "../../../api/client";
 import type { EngineStatus, PreferenceView, Project, Thread } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as transcriptApi from "./api";
+import { makeTestEngine } from "../tests/threadFixtures";
 import { ImportTranscriptDialog } from "./ImportTranscriptDialog";
 
 vi.mock("./api", async (importOriginal) => {
@@ -25,7 +26,7 @@ const project: Project = {
 };
 
 const engine = (id: string, name: string, over: Partial<EngineStatus> = {}): EngineStatus =>
-  ({ id, name, installed: true, auth: "logged_in", capabilities: {}, ...over }) as unknown as EngineStatus;
+  makeTestEngine({ id, name, capabilities: {}, ...over });
 
 const installEngines = () => {
   useWorkspace.setState({
@@ -40,7 +41,7 @@ const installEngines = () => {
 const preferences = (defaultEngine: string, disabled: string[] = []): PreferenceView[] => [
   { key: "default_engine", value: defaultEngine, default: "", source: "default", project_scoped: true },
   { key: "disabled_engines", value: disabled, default: [], source: "default", project_scoped: true },
-] as unknown as PreferenceView[];
+];
 
 const transcript = (over: Record<string, unknown> = {}) =>
   JSON.stringify({

@@ -7,6 +7,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde_json::{Value, json};
 
 use crate::error::{CoreError, Result};
+use crate::threads::search::{can_use_trigram, fts_trigram_phrase};
 use crate::util::{new_id, now, parse_time, unix_now};
 use crate::{AuditRecord, Store, insert_audit};
 
@@ -16,6 +17,27 @@ pub const MEMORY_UNDO_SECS: i64 = 10;
 pub const RULE_PROPOSAL_SAVED_BY: &str = "crew-rule-proposal";
 
 pub(super) const COLUMNS: &str = "id, title, lesson, why, scope, project_id, saved_by, status, created_at, updated_at, checked_at";
+const LIST_MEMORIES_FTS_SQL: &str = "SELECT m.id, m.title, m.lesson, m.why, m.scope, m.project_id, m.saved_by, m.status, m.created_at, m.updated_at, m.checked_at
+    FROM memories_fts
+    JOIN memories m ON m.rowid = memories_fts.rowid
+    WHERE memories_fts MATCH ?4
+      AND m.deleted_at IS NULL
+      AND LOWER(m.saved_by) != LOWER(?5)
+      AND (?1 IS NULL OR m.scope = ?1)
+      AND (?2 IS NULL OR m.project_id = ?2)
+      AND (?3 IS NULL OR LOWER(m.saved_by) = LOWER(?3))
+    ORDER BY m.updated_at DESC, m.created_at DESC, m.id DESC";
+const LIST_MEMORIES_LIKE_SQL: &str = "SELECT id, title, lesson, why, scope, project_id, saved_by, status, created_at, updated_at, checked_at
+    FROM memories
+    WHERE deleted_at IS NULL
+      AND LOWER(saved_by) != LOWER(?5)
+      AND (?1 IS NULL OR scope = ?1)
+      AND (?2 IS NULL OR project_id = ?2)
+      AND (?3 IS NULL OR LOWER(saved_by) = LOWER(?3))
+      AND (?4 IS NULL OR LOWER(title) LIKE ?4 ESCAPE '\\'
+           OR LOWER(lesson) LIKE ?4 ESCAPE '\\'
+           OR LOWER(why) LIKE ?4 ESCAPE '\\')
+    ORDER BY updated_at DESC, created_at DESC, id DESC";
 
 /// Query filters for `Store::list_memories`.
 #[derive(Clone, Debug, Default)]
@@ -178,46 +200,50 @@ impl Store {
         let scope = filter.scope.map(scope_str);
         let project_id = filter.project_id.as_deref();
         let saved_by = filter.saved_by.as_deref();
-        let query = filter
+        let q_lower = filter
             .q
             .as_deref()
             .map(str::trim)
             .filter(|q| !q.is_empty())
             .map(str::to_lowercase);
-        let q_pattern = query.as_deref().map(escape_like);
-        let phrase = query.as_deref().and_then(crate::db::fts::phrase);
-        // Keep the original SQLite case and escaping semantics on candidates.
-        let source = if phrase.is_some() {
-            "memories NOT INDEXED WHERE rowid IN
-                (SELECT rowid FROM memory_fts WHERE memory_fts MATCH ?6)"
+
+        let mut entries = if let Some(needle) = q_lower.as_deref().filter(|q| can_use_trigram(q)) {
+            let match_expr = fts_trigram_phrase(needle);
+            let mut stmt = reader.prepare_cached(LIST_MEMORIES_FTS_SQL)?;
+            stmt.query_map(
+                params![
+                    scope,
+                    project_id,
+                    saved_by,
+                    match_expr,
+                    RULE_PROPOSAL_SAVED_BY
+                ],
+                memory_row,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?
         } else {
-            "memories WHERE ?6 IS NULL"
-        };
-        let mut stmt = reader.prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM {source}
-               AND deleted_at IS NULL
-               AND LOWER(saved_by) != LOWER(?5)
-               AND (?1 IS NULL OR scope = ?1)
-               AND (?2 IS NULL OR project_id = ?2)
-               AND (?3 IS NULL OR LOWER(saved_by) = LOWER(?3))
-               AND (?4 IS NULL OR LOWER(title) LIKE ?4 ESCAPE '\\'
-                    OR LOWER(lesson) LIKE ?4 ESCAPE '\\'
-                    OR LOWER(why) LIKE ?4 ESCAPE '\\')
-             ORDER BY updated_at DESC, created_at DESC, id DESC"
-        ))?;
-        let entries = stmt
-            .query_map(
+            // SQLite `LOWER()` folds ASCII only; non-ASCII queries filter in Rust below.
+            let q_pattern = q_lower.as_deref().filter(|q| q.is_ascii()).map(escape_like);
+            let mut stmt = reader.prepare_cached(LIST_MEMORIES_LIKE_SQL)?;
+            stmt.query_map(
                 params![
                     scope,
                     project_id,
                     saved_by,
                     q_pattern,
-                    RULE_PROPOSAL_SAVED_BY,
-                    phrase
+                    RULE_PROPOSAL_SAVED_BY
                 ],
                 memory_row,
             )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        if let Some(needle) = q_lower.as_deref() {
+            entries.retain(|entry| {
+                entry.title.to_lowercase().contains(needle)
+                    || entry.lesson.to_lowercase().contains(needle)
+                    || entry.why.to_lowercase().contains(needle)
+            });
+        }
 
         let (pending, total): (i64, i64) = reader.query_row(
             "SELECT

@@ -356,32 +356,6 @@ export function directFailureKey(threadId: string, botId: string): string {
   return threadId + ":" + botId;
 }
 
-/** The persisted in-progress edit for one queued message, or "" when none was kept. */
-export function getQueueEdit(messageId: string): string {
-  load();
-  const value = state.queueEdits[messageId];
-  return typeof value === "string" ? value : "";
-}
-
-/** Keeps an in-progress edit of a queued message on this device until Save or Cancel clears it. */
-export function setQueueEdit(messageId: string, text: string): void {
-  load();
-  if (!keyFits(messageId) || !textFits(text)) return;
-  if ((state.queueEdits[messageId] ?? "") === text) return;
-  if (text) state.queueEdits[messageId] = text;
-  else delete state.queueEdits[messageId];
-  save();
-  emit();
-}
-
-export function clearQueueEdit(messageId: string): void {
-  load();
-  if (!(messageId in state.queueEdits)) return;
-  delete state.queueEdits[messageId];
-  save();
-  emit();
-}
-
 export function useScopedEdits(draftKey: string): ScopedEdit[] {
   const snapshot = () => { load(); return state.queueEdits; };
   const edits = useSyncExternalStore(subscribe, snapshot, snapshot);

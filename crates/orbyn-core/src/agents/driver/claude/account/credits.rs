@@ -140,6 +140,7 @@ pub fn parse_reset_credits(block: &Value, now: OffsetDateTime) -> ResetCredits {
             .get("resets_left")
             .and_then(Value::as_u64)
             .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n > 0)
         else {
             continue;
         };
@@ -170,9 +171,6 @@ pub fn parse_reset_credits(block: &Value, now: OffsetDateTime) -> ResetCredits {
 
     let mut by_kind: HashMap<ResetKind, Vec<&ParsedGrant>> = HashMap::new();
     for grant in &live {
-        if grant.resets_left == 0 {
-            continue;
-        }
         by_kind.entry(grant.kind).or_default().push(grant);
     }
 
@@ -532,5 +530,29 @@ mod tests {
         let server_err = map_claim_outcome(500, None);
         assert_eq!(server_err.outcome, "request_failed");
         assert!(server_err.retryable);
+    }
+
+    #[test]
+    fn exhausted_next_grant_is_excluded_from_next_credit_id() {
+        let now = OffsetDateTime::parse("2026-06-01T12:00:00Z", &Rfc3339).unwrap();
+        let block = json!({
+            "eligible": true,
+            "next_grant_id": "g_exhausted",
+            "grants": [
+                {
+                    "id": "g_exhausted",
+                    "resets_left": 0,
+                    "paused": false,
+                    "usable_now": true,
+                    "ends_at": "2026-06-05T00:00:00Z",
+                    "type": "session"
+                }
+            ]
+        });
+        let parsed = parse_reset_credits(&block, now);
+        assert_eq!(parsed.available_count, 0);
+        assert_eq!(parsed.next_credit_id, None);
+        assert_eq!(parsed.next_expires_at, None);
+        assert!(parsed.options.is_empty());
     }
 }

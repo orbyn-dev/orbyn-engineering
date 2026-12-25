@@ -17,7 +17,7 @@ export interface ClaudeRouterTokenRowProps {
 
 /** Manages the per-instance ANTHROPIC_AUTH_TOKEN stored in the OS keychain. */
 export function ClaudeRouterTokenRow({ engineId, compact = false }: ClaudeRouterTokenRowProps) {
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<boolean | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [token, setToken] = useState("");
@@ -34,6 +34,7 @@ export function ClaudeRouterTokenRow({ engineId, compact = false }: ClaudeRouter
 
   useEffect(() => {
     const controller = new AbortController();
+    setSaved(null);
     setLoaded(false);
     setEditing(false);
     setToken("");
@@ -44,9 +45,10 @@ export function ClaudeRouterTokenRow({ engineId, compact = false }: ClaudeRouter
         setSaved(Boolean(res.saved));
         setLoaded(true);
       })
-      .catch(() => {
+      .catch((failure: unknown) => {
         if (!mountedRef.current || controller.signal.aborted) return;
-        setSaved(false);
+        setSaved(null);
+        setError(toFailure(failure).message);
         setLoaded(true);
       });
     return () => controller.abort();
@@ -90,8 +92,8 @@ export function ClaudeRouterTokenRow({ engineId, compact = false }: ClaudeRouter
 
   const statusPill = (
     <StatusPill
-      tone={saved ? "done" : "idle"}
-      label={saved ? "Saved in keychain" : "Not set"}
+      tone={saved === true ? "done" : loaded && saved === null ? "failed" : "idle"}
+      label={!loaded ? "Checking…" : saved === true ? "Saved in keychain" : saved === false ? "Not set" : "Status unavailable"}
     />
   );
 

@@ -1,5 +1,5 @@
 import "./styles/activityReports.css";
-import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
+import { usageLimitCopy } from "../../../lib/format";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
@@ -24,12 +24,9 @@ import { RunDiagramAction } from "./RunDiagram";
 import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
 import {
   OUTCOME_FOR_STATUS,
-  buildActivityItems,
   type ActivityBot,
   type ActivityFilter,
   type ActivityItem,
-  type ActivityOutcome,
-  type BuildActivityOptions,
 } from "./crewActivityModel";
 import { PLAIN_STATUS, botStateForPlainStatus } from "./crewFormat";
 import { resolveConfiguredBotAvatar } from "./crewProfileModel";
@@ -42,14 +39,6 @@ import { liveBotIdsFromItems, type ActivityRunRow } from "./continuity/activityR
 import { useActivityRunRows } from "./continuity/useActivityRunRows";
 import { liveHumanStopOf, useLiveHumanStopsRevision } from "../shared/liveStop";
 import { useProjectProofRows } from "./proof/useProjectProofRows";
-
-export {
-  buildActivityItems,
-  type ActivityFilter,
-  type ActivityItem,
-  type ActivityOutcome,
-  type BuildActivityOptions,
-};
 
 export function BackgroundActivityReader({
   projectId,
@@ -476,7 +465,6 @@ function CrewActivityContent({
       {project?.is_git && (filter === "all" || filter === "reviewer") ? (
         <SemReviewCertificate
           projectId={project.id}
-          animated={animated}
           icon={<BotFace role="reviewer" faceStyle={reviewerAvatar.faceStyle} shape={reviewerAvatar.silhouetteShape} color={reviewerAvatar.color} sunglasses={reviewerAvatar.sunglasses} phaseSeed="reviewer" size={24} halo animated={animated} />}
         />
       ) : null}

@@ -16,7 +16,7 @@ import { TimelineThread } from "../../timeline/timelineThread";
 import { transcriptFor } from "../../timeline/transcriptRegistry";
 import { ToolCallRow } from "../../trail/ToolTrail";
 import {
-  WORK_LOG_FILTERS, buildWorkLogRuns, filterWorkLogRuns, hasChiefWorkLogData,
+  WORK_LOG_FILTERS, buildWorkLogRuns, filterWorkLogRuns, hasChiefWorkLogData, isChiefEligibleThread,
   type WorkLogEntry, type WorkLogFilter, type WorkLogRunGroup,
 } from "./chiefWorkLogModel";
 import { openChiefActivity } from "./openChiefActivity";
@@ -273,14 +273,10 @@ export function ChiefWorkLogView({ threadId, activeRunId }: { threadId: string; 
 
 /** Quiet 1-click jump row inside SessionPanel to open Chief's Work log without conflating Chief with Workers. */
 export function ChiefWorkLogJumpRow({ thread, team }: { thread: Thread; team: boolean }) {
-  const relation = thread.lifecycle?.relation ?? null;
   const hasWorkLog = useThreadLogs((state) => hasChiefWorkLogData(state.logs[thread.id]));
   const globalProfile = useCrewProfiles((state) => state.global);
   const projectProfile = useCrewProfiles((state) => state.projects[thread.project_id]);
-  const eligible =
-    relation !== "crew" && relation !== "subagent" && relation !== "side"
-    && thread.imported_at === undefined && !thread.scratch && !thread.project_removed;
-  if (!eligible || (!team && !hasWorkLog)) return null;
+  if (!isChiefEligibleThread(thread) || (!team && !hasWorkLog)) return null;
 
   const avatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, "chief_of_staff", "chief");
   return (

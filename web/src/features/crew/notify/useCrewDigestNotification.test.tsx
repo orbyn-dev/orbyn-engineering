@@ -4,6 +4,7 @@ import type { AutopilotDigest } from "../../../generated/AutopilotDigest";
 import type { AutopilotDigestClaim } from "../../../generated/AutopilotDigestClaim";
 import { useConnection } from "../../../product/state/connection";
 import { useUi, type CrewNotificationTriggers } from "../../../product/state/ui";
+import { advance, flush, SentNotification } from "./test-support";
 import {
   CREW_DIGEST_FIRST_POLL_MS,
   CREW_DIGEST_POLL_MS,
@@ -15,16 +16,6 @@ const CLAIM_PATH = "/api/crew/autopilot/digest/claim";
 function Probe() {
   useCrewDigestNotification();
   return null;
-}
-
-/** The system notification the hook makes: the title, the options and the click it installs. */
-class SentNotification {
-  static permission: NotificationPermission = "granted";
-  onclick: (() => void) | null = null;
-  readonly close = vi.fn();
-  constructor(readonly title: string, readonly options?: { body?: string; tag?: string }) {
-    sent.push(this);
-  }
 }
 
 const digest = (waited: number, stillOpen: number): AutopilotDigest => ({
@@ -60,13 +51,13 @@ const ALL_TRIGGERS: CrewNotificationTriggers = {
   dailyDigest: true,
 };
 
-let sent: SentNotification[] = [];
+const sent = SentNotification.sent;
 let replies: Reply[] = [];
 let claimCalls: RequestInit[] = [];
 
 beforeEach(() => {
   vi.useFakeTimers();
-  sent = [];
+  sent.length = 0;
   replies = [];
   claimCalls = [];
   SentNotification.permission = "granted";
@@ -100,20 +91,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-
-/** Settles the claim and state updates a timer callback starts. */
-const flush = () =>
-  act(async () => {
-    for (let step = 0; step < 10; step += 1) await Promise.resolve();
-  });
-
-/** Advances fake time and lets the request it starts finish. */
-const advance = async (ms: number) => {
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(ms);
-  });
-  await flush();
-};
 
 async function open() {
   render(<Probe />);

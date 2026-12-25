@@ -22,7 +22,7 @@ import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useHostLine } from "../../enginehost";
-import { useCompacting } from "../ThreadStates";
+import { useCompacting } from "../useCompacting";
 import { api } from "../api";
 import { useComposerCrew } from "../crew/useComposerCrew";
 import { useCrewGoalEntry } from "../crew/useCrewGoalEntry";
@@ -444,7 +444,6 @@ export function Composer({
             gateCards={gate.cards(() => void send("default", true), () => send("default", true, true))}
             harnessBanner={harness ? <HarnessStatusStrip status={harness.status} loading={harness.loading} /> : null}
             crewSetupBanner={crew.setupBanner}
-            crewReplyBanner={crew.replyBanner}
             pasteReview={pasteGuard.hasPending ? <PasteKeyReview guard={pasteGuard} /> : null}
             secretBanner={
               !pasteGuard.hasPending && visibleSecretFindings.length > 0 ? (

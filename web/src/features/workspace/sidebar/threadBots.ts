@@ -553,7 +553,9 @@ export function useThreadBots(threads: readonly Thread[], crewPreview: boolean):
         (snapshot) => {
           if (!controller.signal.aborted) setOverlayState({ scopeKey, snapshot });
         },
-        () => undefined,
+        (failure: unknown) => {
+          if (!controller.signal.aborted) console.warn("useThreadBots: adapter read failed", failure);
+        },
       );
       return () => controller.abort();
     }
@@ -584,7 +586,9 @@ export function useThreadBots(threads: readonly Thread[], crewPreview: boolean):
       }
       appendFlowCrewBots(byThread, crews, byId, parentIds);
       setOverlayState({ scopeKey, snapshot: { byThread, unconfiguredProjects } });
-    })().catch(() => undefined);
+    })().catch((failure: unknown) => {
+      if (!controller.signal.aborted) console.warn("useThreadBots: live bot load failed", failure);
+    });
     return () => controller.abort();
   }, [requestKey, scopeKey, crewPreview, adapter]);
 

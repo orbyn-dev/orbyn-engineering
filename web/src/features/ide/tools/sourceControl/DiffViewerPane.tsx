@@ -41,7 +41,7 @@ export interface DiffViewerPaneProps {
   session: CodeSession;
   diff: FileDiff;
   diffScope: DiffScope;
-  /** Non-null when the same file also has changes in the opposite scope (partial staging). */
+  /** True when the same file also has changes in the opposite scope (partial staging). */
   otherScopeAvailable: boolean;
   threadId?: string;
   locked: boolean;
@@ -160,7 +160,7 @@ export function DiffViewerPane({
   );
 
   async function toggleFileStage() {
-    if (!canMutate || !canSendPersonKey()) return;
+    if (!canMutate) return;
     const nextStaged = diffScope === "worktree";
     await execMutating(async () => {
       await session.api.stage({ path: diff.path, staged: nextStaged });
@@ -198,7 +198,7 @@ export function DiffViewerPane({
   );
 
   const handleUndoRevert = async () => {
-    if (!undoEntry || !canMutate || !canSendPersonKey()) return;
+    if (!undoEntry || !canMutate) return;
     const snapshot = undoEntry;
     clearTimeout(undoTimerRef.current);
     setUndoEntry(null);

@@ -1,11 +1,10 @@
 import "./ThreadBanners.css";
-import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
 import { useNow } from "../../../lib/useNow";
 import { CircleAlert, Clock, Gauge, Loader2, Minimize2, RotateCcw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { EngineStatus, Thread, UpdateThread } from "../../../api/types";
-import { waitLeft } from "../../../lib/format";
+import { usageLimitCopy, waitLeft } from "../../../lib/format";
 import { topics } from "../../../lib/dataRefresh";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { navigate } from "../../../product/state/route";
@@ -378,7 +377,7 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
       void startDirect().finally(() => { pending.current = false; setRetrying(false); });
       return;
     }
-    void crew.routeChannelPost(text.trim(), false).then((outcome) => (outcome === "blocked" ? undefined : startDirect()))
+    void crew.routeChannelPost(text.trim()).then((outcome) => (outcome === "blocked" ? undefined : startDirect()))
       .finally(() => { pending.current = false; setRetrying(false); });
   };
   const harnessEngine = engines?.find((entry) => entry.id === "orbyn-harness");
@@ -476,7 +475,7 @@ export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: st
       return;
     }
     void crew
-      .routeChannelPost(text.trim(), false)
+      .routeChannelPost(text.trim())
       .then((outcome) => {
         if (outcome === "blocked") return;
         return startDirect();

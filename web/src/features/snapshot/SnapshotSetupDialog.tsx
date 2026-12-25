@@ -4,7 +4,7 @@ import { NativeButton, StatusPill } from "../../ui/native";
 import { useUi } from "../../product/state/ui";
 import { useSnapshot } from "./runtime";
 import { SnapshotDraftChip, SnapshotWorks } from "./SnapshotChip";
-import { shortcutKeys, shortcutText, SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE, SNAPSHOT_SETUP_AVAILABLE } from "./types";
+import { shortcutKeys, shortcutText } from "./types";
 import "./snapshot.css";
 
 const Waiting = () => <span className="snapshot-waiting"><i className="spin" aria-label="Waiting" />Waiting</span>;
@@ -22,11 +22,9 @@ function Row({ title, description, children }: { title: string; description: str
 export function SnapshotSetupDialog() {
   const open = useSnapshot((state) => state.setupOpen);
   const state = useSnapshot((state) => state.state);
-  const focus = useSnapshot((state) => state.setupFocus);
   const waitingFor = useSnapshot((state) => state.waitingFor);
   const worked = useSnapshot((state) => state.testCaptureWorked);
   const testDraft = useSnapshot((state) => state.testDraft);
-  const clearTestDraft = useSnapshot((state) => state.clearTestDraft);
   const removeTestText = useSnapshot((state) => state.removeTestText);
   const discard = useSnapshot((state) => state.discard);
   const action = useSnapshot((state) => state.setupAction);
@@ -34,7 +32,6 @@ export function SnapshotSetupDialog() {
   const close = useSnapshot((state) => state.closeSetup);
   const refresh = useSnapshot((state) => state.refreshState);
   const chord = useUi((user) => user.snapshotShortcut);
-  const setPrefs = useUi((user) => user.setPrefs);
   const platform = state?.platform;
   const screenRecording = state?.permissions.screen_recording ?? false;
   const waitingForScreen = waitingFor === "screen_recording" && !screenRecording;
@@ -54,10 +51,8 @@ export function SnapshotSetupDialog() {
     return () => window.removeEventListener("focus", read);
   }, [open, refresh]);
 
-  if (!SNAPSHOT_SETUP_AVAILABLE || !open || !state || !state.supported) return null;
+  if (!open || !state || !state.supported) return null;
   const mac = state.platform === "macos";
-  const accessibility = state.permissions.accessibility;
-  const waitingForAccess = waitingFor === "accessibility" && !accessibility;
   const keys = shortcutKeys(chord, state.platform);
   const testBlocked = mac && !screenRecording;
 
@@ -67,9 +62,8 @@ export function SnapshotSetupDialog() {
       onClose={close}
       footer={(
         <>
-          {mac && SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE && focus === "accessibility" ? <NativeButton onClick={() => { setPrefs({ snapshotIncludeAccessibility: false }); close(); }}>Turn off the text</NativeButton> : null}
           {mac ? <NativeButton onClick={close}>Not now</NativeButton> : null}
-          {mac ? <NativeButton variant="primary" disabled={waitingForScreen || waitingForAccess} onClick={close}>Done</NativeButton> : <NativeButton variant="primary" onClick={close}>Done</NativeButton>}
+          {mac ? <NativeButton variant="primary" disabled={waitingForScreen} onClick={close}>Done</NativeButton> : <NativeButton variant="primary" onClick={close}>Done</NativeButton>}
         </>
       )}
     >
@@ -91,23 +85,6 @@ export function SnapshotSetupDialog() {
               </>
             )}
           </Row>
-          {SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE ? (
-            <Row
-              title="Accessibility"
-              description={accessibility
-                ? "Granted by macOS"
-                : waitingForAccess
-                  ? "Enable Orbyn in System Settings › Accessibility."
-                  : "Optional — includes window text."}
-            >
-              {accessibility ? <StatusPill tone="done" label="Granted" /> : waitingForAccess ? <Waiting /> : (
-                <>
-                  <StatusPill tone="idle" label="Not granted" />
-                  <NativeButton size="sm" onClick={() => void action("allow_accessibility")}>Allow Accessibility</NativeButton>
-                </>
-              )}
-            </Row>
-          ) : null}
           <Row title="Shortcut" description={state.shortcut_registered ? `${shortcutText(chord, state.platform)} is registered.` : state.shortcut_message ?? "The shortcut is not registered."}>
             <span className="pb-keys">{keys.map((key) => <kbd key={`${key.aria}-${key.label}`}>{key.label}</kbd>)}</span>
             {!state.shortcut_registered ? <NativeButton size="sm" onClick={() => void action("retry_shortcut")}>Try again</NativeButton> : null}
@@ -152,7 +129,6 @@ export function SnapshotSetupDialog() {
           source={testDraft.source}
           onRemove={() => {
             void discard(testDraft.captureId);
-            clearTestDraft();
           }}
           onRemoveText={removeTestText}
         />

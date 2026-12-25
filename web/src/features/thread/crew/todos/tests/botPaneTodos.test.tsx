@@ -4,15 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../../../api/client";
 import * as sse from "../../../../../api/sse";
 import type { Thread, WireThreadEvent } from "../../../../../api/types";
+import type { DelegatedBotSummary } from "../../../../../generated/DelegatedBotSummary";
 import { useConnection } from "../../../../../product/state/connection";
 import { useUi } from "../../../../../product/state/ui";
 import { useWorkspace } from "../../../../../product/state/workspace";
 import { BotSessionPanel } from "../../BotSessionPanel";
-import type { DelegatedBotSummaryExt } from "../../botSessionTypes";
 import { clearBotTranscriptCacheForTest } from "../../useBotSessionTranscript";
 import { clearDirectStoreForTest } from "../../direct/directStore";
 
-const bot: DelegatedBotSummaryExt = {
+const bot: DelegatedBotSummary = {
   thread_id: "thread-main",
   bot_id: "builder",
   bot_name: "Builder",

@@ -113,7 +113,9 @@ fn choice_list(lines: &[&str]) -> bool {
         return false;
     }
     if let Some(header) = first.checked_sub(1).map(|at| lines[at])
-        && (header.ends_with('?') || header.ends_with(':') || prompt_like(header))
+        && (header.ends_with('?')
+            || header.ends_with(':')
+            || prompt_like(&header.to_ascii_lowercase()))
     {
         return true;
     }
@@ -151,4 +153,21 @@ fn starts_with_number(text: &str) -> bool {
     let mut rest = text.chars().skip(digits);
     matches!(rest.next(), Some('.') | Some(')'))
         && rest.next().is_some_and(|char| char.is_whitespace())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choice_list_matches_capitalized_prompt_header_without_punctuation() {
+        assert_eq!(
+            classify_plain("Select an option\n1. Alpha\n2. Beta"),
+            Some(TerminalAttentionKind::Question)
+        );
+        assert_eq!(
+            classify_plain("Provide API Key\n1. Existing\n2. New"),
+            Some(TerminalAttentionKind::Question)
+        );
+    }
 }

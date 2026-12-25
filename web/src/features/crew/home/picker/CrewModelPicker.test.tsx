@@ -9,7 +9,7 @@ import { installMockFetch } from "../../../../test-support";
 import { CrewSettingsPage } from "../../settings/CrewSettingsPage";
 import { CrewProjectSetup } from "../CrewProjectSetup";
 import { effortOptionsForModel, fromWireProvider, toWireProvider } from "../crewProfileCodec";
-import { normalizeProviderName, PROVIDER_MODELS } from "../crewProfileModel";
+import { CREW_PROVIDERS, normalizeProviderName } from "../crewProfileModel";
 import { isAuthoritativeEngineModels, useCrewProfiles } from "../crewProfileStore";
 import { chooseSide, CrewModelPicker, placeFloating } from "./CrewModelPicker";
 
@@ -570,7 +570,7 @@ describe("CrewModelPicker", () => {
   });
 
   it("normalizes and maps Orbyn Harness across crew codec and effort defaults", () => {
-    expect(PROVIDER_MODELS).toHaveProperty("Orbyn Harness");
+    expect(CREW_PROVIDERS).toContain("Orbyn Harness");
     expect(normalizeProviderName("orbyn-harness")).toBe("Orbyn Harness");
     expect(normalizeProviderName("Orbyn Harness")).toBe("Orbyn Harness");
     expect(toWireProvider("Orbyn Harness")).toBe("orbyn-harness");

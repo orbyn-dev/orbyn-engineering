@@ -7,7 +7,7 @@ import type {
 } from "../api";
 import { UsageBilling } from "../UsageBilling";
 import { apiError, createFakeUsageServer, type FakeUsageServer } from "../support/fakeUsageServer";
-import { day, engine, model, usageReport } from "../support/usageTestData";
+import { day, engine, model, orgBig as big, orgUsd as usd, usageReport } from "../support/usageTestData";
 import { defaultProviderLabel } from "../usageModel";
 import { setViewportWidth } from "../../../test-support";
 
@@ -15,8 +15,6 @@ const NOW = Date.parse("2026-12-18T01:00:00Z");
 let server: FakeUsageServer;
 beforeEach(() => { server = createFakeUsageServer(); });
 
-const big = (value: number) => value as unknown as bigint;
-const usd = (amount: number, currency = "USD"): OrgCurrencyAmount => ({ currency, amount });
 const bucket = (tokens: number, costs: OrgCurrencyAmount[] = []): OrgReconciliationBucket => ({ tokens: big(tokens), costs_by_currency: costs });
 const supported = (provider: string, reason: string, endpoints: string[]): OrgBillingProviderSupport => ({ provider, supported: true, status: "supported", reason, api_endpoints: endpoints });
 const unsupported = (provider: string, reason: string): OrgBillingProviderSupport => ({ provider, supported: false, status: "unsupported", reason, api_endpoints: [] });
@@ -63,7 +61,7 @@ const billingReport = () => usageReport([engine({
   engine: "claude", models: [model({ model: "claude-sonnet-4-5", estimated_cost: 4.8, cost_currency: "USD", costs_by_currency: [{ currency: "USD", tokens: 12200, estimated_cost: 4.8, reported_cost: null }], days: [day(12200, 4.8)] })],
   days: [day(12200, 4.8)], estimated_cost: 4.8, cost_currency: "USD", costs_by_currency: [{ currency: "USD", tokens: 12200, estimated_cost: 4.8, reported_cost: null }],
 })]);
-const renderBilling = () => render(<UsageBilling report={billingReport()} days={30} only={null} now={NOW} nameOf={defaultProviderLabel} onTab={() => undefined} />);
+const renderBilling = () => render(<UsageBilling report={billingReport()} days={30} only={null} now={NOW} nameOf={defaultProviderLabel} />);
 function expectOrgStatus(label: string) {
   const row = screen.getByRole("row", { name: /Organization reporting/ });
   expect(row.textContent?.match(new RegExp(label, "gi"))).toHaveLength(1);

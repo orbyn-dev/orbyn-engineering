@@ -48,7 +48,6 @@ describe("settingsPanelRegistry", () => {
       const resolved = resolveSettingsSectionPanel(section);
       expect(resolved).toEqual({
         Component: SETTINGS_VIEWS[section],
-        isRegistryBacked: true,
       });
       expect(SETTINGS_PANEL_REGISTRY.resolveById(section)).toBe(SETTINGS_VIEWS[section]);
     }
@@ -66,7 +65,6 @@ describe("settingsPanelRegistry", () => {
     let failMaintenance = true;
     vi.spyOn(panelRegistry, "resolveSettingsSectionPanel").mockImplementation((section) => ({
       Component: section === "maintenance" && failMaintenance ? BrokenPanel : HealthyPanel,
-      isRegistryBacked: true,
     }));
 
     const view = render(<SettingsPage section="maintenance" onClose={() => undefined} />);

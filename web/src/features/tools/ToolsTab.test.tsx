@@ -1,15 +1,21 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { engineTools } from "../../../mock/fixtures";
-import { api } from "../../api/client";
-import { ApiFailure } from "../../api/client";
+import { engines, engineTools } from "../../../mock/fixtures";
+import { api, ApiFailure } from "../../api/client";
+import type { EngineStatus, EngineTools } from "../../api/types";
+import type { SkillPackStatus } from "../../generated/SkillPackStatus";
 import { useWorkspace } from "../../product/state/workspace";
 import { ToolsTab } from "./ToolsTab";
 
+const testEngines: EngineStatus[] = [
+  ...engines.filter((engine) => engine.id === "claude" || engine.id === "codex"),
+  { ...engines[0]!, id: "opencode", name: "OpenCode" },
+];
+
 beforeEach(() => {
   useWorkspace.setState({
-    engines: { data: [{ id: "claude", name: "Claude Code" }, { id: "codex", name: "Codex" }, { id: "opencode", name: "OpenCode" }] as never, error: null, loading: false },
+    engines: { data: testEngines, error: null, loading: false },
   });
 });
 afterEach(() => vi.restoreAllMocks());
@@ -60,14 +66,14 @@ it("says there is nothing yet before the first run, and still offers Skills", as
 it("shows a skeleton only if the answer takes longer than 400 ms, and an error with Try again", async () => {
   vi.useFakeTimers();
   try {
-    let answer!: (value: never) => void;
-    vi.spyOn(api, "threadTools").mockReturnValueOnce(new Promise((resolve) => (answer = resolve as never)));
+    let answer!: (value: EngineTools) => void;
+    vi.spyOn(api, "threadTools").mockReturnValueOnce(new Promise<EngineTools>((resolve) => { answer = resolve; }));
     const { container } = render(<ToolsTab threadId="t" engine="claude" />);
     await act(() => vi.advanceTimersByTimeAsync(300));
     expect(container.querySelector(".tg-skel")).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(200));
     expect(container.querySelector(".tg-skel")).not.toBeNull();
-    answer(engineTools("claude") as never);
+    answer(engineTools("claude"));
     await act(() => vi.advanceTimersByTimeAsync(10));
     expect(container.querySelector(".tg-skel")).toBeNull();
   } finally {
@@ -125,7 +131,19 @@ it("tools-error: says why and keeps what was read last, dimmed with its time, wh
 
 it("tools-not-reported: says Not reported by the engine, in plain words with no error, for one that lists no tools", async () => {
   vi.spyOn(api, "threadTools").mockRejectedValue(new ApiFailure("unsupported", "This engine does not report its tools.", 422));
-  vi.spyOn(api, "skills").mockResolvedValue({ skills: new Array(39).fill({}) } as never);
+  const skillPack: SkillPackStatus = {
+    version: "1.0.0",
+    digest: "sha256:test",
+    signature_valid: true,
+    source: null,
+    skills: Array.from({ length: 39 }, (_, index) => ({
+      name: `skill-${index}`,
+      category: "general",
+      description: "",
+      enabled: true,
+    })),
+  };
+  vi.spyOn(api, "skills").mockResolvedValue(skillPack);
   render(<ToolsTab threadId="t" engine="opencode" />);
   expect(await screen.findByRole("heading", { name: "Not reported by OpenCode" })).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();

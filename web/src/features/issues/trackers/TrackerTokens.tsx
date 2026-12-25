@@ -6,7 +6,7 @@ import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
 import { StatusPill, type StatusPillTone } from "../../../ui/native";
 import { issuesApi, useTrackers } from "../api";
 import { TRACKER_ADDRESS, TRACKER_NAMES, type TrackerKind, type TrackerRow, type TrackerStatus } from "../contract";
-import { hostFor, knownTrackers, reasonOf, trackerDetail, trackerLine, trackerMark, trackerStatus } from "../model/model";
+import { TRACKER_BADGES, hostFor, knownTrackers, reasonOf, trackerDetail, trackerLine, trackerStatus } from "../model/model";
 import { RepositoryRow } from "./TrackerRepository";
 import "./trackers.css";
 
@@ -125,17 +125,17 @@ function TrackerRowView({ row, replace, refresh }: { row: TrackerRow; replace(ne
   const name = TRACKER_NAMES[row.tracker];
   const status = trackerStatus(row);
   const [step, setStep] = useState<Step | null>(null);
-  const [busy, setBusy] = useState<"saving" | null>(null);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A second click while the first request is in flight is not a second write.
   const pending = useRef(false);
   const needsToken = row.tracker !== "github";
   const holds = status === "saved" || status === "attention";
 
-  const guarded = async (phase: NonNullable<typeof busy>, write: () => Promise<TrackerRow | void>, secret?: string) => {
+  const guarded = async (write: () => Promise<TrackerRow | void>, secret?: string) => {
     if (pending.current) return;
     pending.current = true;
-    setBusy(phase);
+    setSaving(true);
     setError(null);
     try {
       const next = await write();
@@ -146,34 +146,33 @@ function TrackerRowView({ row, replace, refresh }: { row: TrackerRow; replace(ne
       setError(reasonOf(failure, secret));
     } finally {
       pending.current = false;
-      setBusy(null);
+      setSaving(false);
     }
   };
-  const save = (host: string | undefined, token: string, scope?: string) => guarded("saving", () => issuesApi().connect(row.tracker, { ...(host === undefined ? {} : { host }), ...(scope === undefined ? {} : { scope }), token }), token);
+  const save = (host: string | undefined, token: string, scope?: string) => guarded(() => issuesApi().connect(row.tracker, { ...(host === undefined ? {} : { host }), ...(scope === undefined ? {} : { scope }), token }), token);
   // The confirm dialog owns its own busy state and error line: a refused removal keeps it open and the token where it was.
   const remove = async () => {
     if (pending.current) return;
     pending.current = true;
     try { replace(await issuesApi().disconnect(row.tracker)); } finally { pending.current = false; }
   };
-  const retry = () => { refresh(); };
   const close = () => { if (!pending.current) { setStep(null); setError(null); } };
 
-  const idle = busy === null;
+  const idle = !saving;
   return (
     <>
       <div role="row" className="set-tr trk-row" data-tracker={row.tracker}>
-        <span role="cell"><span className="set-mark">{trackerMark(row.tracker)}</span></span>
+        <span role="cell"><span className="set-mark">{TRACKER_BADGES[row.tracker]}</span></span>
         <span role="cell"><span className="name">{name}</span><br /><span className="sub">{trackerLine(row)}</span></span>
-        <span role="cell" className="trk-chip">{busy === "saving" ? <StatusPill tone="working" label="Saving" /> : <StatusChip status={status} />}</span>
+        <span role="cell" className="trk-chip">{saving ? <StatusPill tone="working" label="Saving" /> : <StatusChip status={status} />}</span>
         <span role="cell" className="trk-acts">
           {idle && needsToken && status === "not_connected" ? <Button small onClick={() => setStep("enter")}>Add token…</Button> : null}
-          {idle && status === "attention" ? <Button small tone="quiet" onClick={retry}>Retry</Button> : null}
+          {idle && status === "attention" ? <Button small tone="quiet" onClick={refresh}>Retry</Button> : null}
           {idle && holds ? <Button small tone="quiet" onClick={() => setStep("enter")}>Replace…</Button> : null}
           {idle && (status === "saved" || status === "attention") ? <Button small tone="quiet" onClick={() => setStep("remove")}>Remove…</Button> : null}
         </span>
       </div>
-      {step === "enter" ? <TokenDialog tracker={row.tracker} replacing={holds} address={row.host ?? null} scope={row.scope ?? null} busy={busy === "saving"} error={error} onCancel={close} onSave={save} /> : null}
+      {step === "enter" ? <TokenDialog tracker={row.tracker} replacing={holds} address={row.host ?? null} scope={row.scope ?? null} busy={saving} error={error} onCancel={close} onSave={save} /> : null}
       {step === "remove" ? (
         <ConfirmDialog title={`Remove ${name}’s token from the keychain?`} tone="danger" cancelFocus onClose={close} confirmLabel="Remove token" onConfirm={remove}>
           <p>Orbyn deletes the token it saved. {name} issues stop showing; linked threads stay.</p>

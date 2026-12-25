@@ -3,7 +3,7 @@ import { useCrewBrief } from "../../../crew";
 import { Button } from "../../../../ui/controls";
 import { useNow } from "../../../../lib/useNow";
 import { useDocumentVisible } from "../perf/visibility";
-import { blocksApi, type BlockTerminal, type CommandBlock, type CommandBlocksApi } from "./blocksContract";
+import { blocksApi, type BlockTerminal, type CommandBlock } from "./blocksContract";
 import { BlockCard, isRunning } from "./BlockCard";
 import { FullscreenStrip } from "./FullscreenStrip";
 
@@ -25,17 +25,14 @@ export interface CommandBlocksProps {
   cleared?: number;
 }
 
+type Load = { status: "loading" } | { status: "error" } | { status: "ready" };
+
 /**
  * The drawer's blocks, one per command. The production client draws nothing until it has blocks, so a shell that emits no marks leaves
  * the terminal exactly as it was. Every key that comes from the service is kept in a Map or Set, never as an object key.
  */
-export function CommandBlocks(props: CommandBlocksProps) {
-  return <Live api={blocksApi()} {...props} />;
-}
-
-type Load = { status: "loading" } | { status: "error" } | { status: "ready" };
-
-function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt, cleared }: CommandBlocksProps & { api: CommandBlocksApi }) {
+export function CommandBlocks({ threadId, terminalId, write, onRunAgainInNewTab, interrupt, cleared }: CommandBlocksProps) {
+  const api = blocksApi();
   const terminal: BlockTerminal = useRefStable(threadId, terminalId);
   // One crews read for this terminal's block list, however many blocks it draws.
   const crew = useCrewBrief(threadId);

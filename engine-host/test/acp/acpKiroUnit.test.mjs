@@ -38,7 +38,7 @@ test("kiro: the process gets the V3 args and session options use Kiro's config i
   const agent = kiroAgent();
   const h = boot({ spawn: agent.spawn });
   await handshake(h);
-  await openKiro(h, agent, { model: "claude-opus-5.5", effort: "low", mode: "spec" });
+  await openKiro(h, { model: "claude-opus-5.5", effort: "low", mode: "spec" });
   assert.deepEqual(agent.state.sessionOptions.args, KIRO_ACP_ARGS);
   assert.deepEqual(
     agent.state.written
@@ -57,7 +57,7 @@ test("kiro: autopilot is always written off and never on, even when the request 
   const agent = kiroAgent();
   const h = boot({ spawn: agent.spawn });
   await handshake(h);
-  await openKiro(h, agent, { model: "claude-haiku-4.5", autopilot: "on" });
+  await openKiro(h, { model: "claude-haiku-4.5", autopilot: "on" });
   const autopilot = agent.state.written.filter(
     (frame) => frame.method === "session/set_config_option" && frame.params.configId === "autopilot",
   );
@@ -108,7 +108,7 @@ test("kiro: a model Kiro has not listed is still written, so the agent can repor
   const agent = kiroAgent({ options: list });
   const h = boot({ spawn: agent.spawn });
   await handshake(h);
-  await openKiro(h, agent, { model: "not-a-kiro-model" });
+  await openKiro(h, { model: "not-a-kiro-model" });
   assert.deepEqual(
     agent.state.written
       .filter((frame) => frame.method === "session/set_config_option")
@@ -121,7 +121,7 @@ test("kiro: /compact uses the advertised extension and ends one completed run", 
   const agent = kiroAgent();
   const h = boot({ spawn: agent.spawn });
   await handshake(h);
-  await openKiro(h, agent);
+  await openKiro(h);
   h.send({ id: 3, type: "send", sessionId: "s", message: "/compact" });
   const accepted = await h.next((frame) => frame.id === 3);
   assert.equal(accepted.ok, true, JSON.stringify(accepted));
@@ -138,7 +138,7 @@ test("kiro: steer uses _session/steer and leaves the prompt running", async () =
   const agent = kiroAgent();
   const h = boot({ spawn: agent.spawn });
   await handshake(h);
-  await openKiro(h, agent);
+  await openKiro(h);
   h.send({ id: 3, type: "send", sessionId: "s", message: "first" });
   await h.next((frame) => frame.id === 3);
   h.send({ id: 4, type: "steer", sendId: 3, messageId: "m-1", text: "steer this" });
@@ -188,7 +188,7 @@ test("kiro: permission frame uses normalized <serverName>::<tool_id> from tracke
   const agent = kiroAgent();
   const h = boot({ spawn: agent.spawn });
   await handshake(h);
-  await openKiro(h, agent);
+  await openKiro(h);
   h.send({ id: 3, type: "send", sessionId: "s", message: "use mcp" });
   await h.next((frame) => frame.id === 3);
 

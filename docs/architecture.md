@@ -3302,19 +3302,8 @@ A message matches when it holds every word, in any order, ignoring case. A searc
 one word of at least three characters, or two in Chinese, Japanese or Korean, which has
 no spaces and packs more into a character. Shorter words still have to match; a query
 with none long enough returns `too_short` and reads nothing. At most 16 words and 200
-characters, 200 hits and the newest 50,000 candidate messages are read, and `truncated` says when
+characters, 200 hits and the newest 50,000 messages are read, and `truncated` says when
 that left something out. Archived threads are searched only when asked.
-
-Migration 164 indexes words of three or more characters with FTS5 trigrams. A
-key table maps each message's composite key to the integer rowid of its lowercase
-search text. Triggers update both in the message transaction. Each persisted
-text update reindexes the whole message, so streaming uses coalesced deltas
-to limit that work. Existing history
-is indexed in the background in transactions of 256 messages, resuming from the
-last committed key after restart. Until that finishes, and for short queries,
-search uses the time index. Rust checks exact matches before returning a hit.
-Memory search uses a separate external-content trigram index over title, lesson
-and why, with the existing literal comparison on candidates.
 
 `GET /api/search/messages/events` is the same search sent as it runs, for a client that
 draws matches while they are found: one `hit` frame per match in the read's newest-first

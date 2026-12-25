@@ -273,9 +273,15 @@ describe("choosing the project and the period", () => {
   it("ignores a remembered choice that is nonsense or names a project that is gone", async () => {
     window.localStorage.setItem("orbyn.crew-dashboard", JSON.stringify({ project: "gone", days: 45 }));
     const client = createCrewDashboardMock();
-    render(<Dashboard projects={SAMPLE_PROJECTS} client={client} />);
+    const view = render(<Dashboard projects={SAMPLE_PROJECTS} client={client} />);
     await waitFor(() => expect(client.reads).toContain("history:orbyn-engineering:60"));
+    view.unmount();
+
     window.localStorage.setItem("orbyn.crew-dashboard", "{{{");
+    const afterBadJson = createCrewDashboardMock();
+    render(<Dashboard projects={SAMPLE_PROJECTS} client={afterBadJson} />);
+    await waitFor(() => expect(afterBadJson.reads).toContain("history:orbyn-engineering:60"));
+    expect(screen.getByRole("radio", { name: "60 days" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("survives browser storage that throws", async () => {

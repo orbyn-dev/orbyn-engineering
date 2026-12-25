@@ -10,8 +10,7 @@ import { ActivityRunRows } from "../ActivityRunRows";
 import { buildActivityRunRows, liveBotIdsFromItems, type ActivityRunInput } from "../activityRunRowsModel";
 import { useActivityRunRows } from "../useActivityRunRows";
 import { ReturnBriefingCard } from "../../../nextgen/ReturnBriefingCard";
-import { clearLiveHumanStopsForTest, markLiveHumanStop } from "../../../shared/liveStop";
-import { liveHumanStopOf } from "../../../../thread/crew/continuity/liveStop";
+import { clearLiveHumanStopsForTest, liveHumanStopOf, markLiveHumanStop } from "../../../shared/liveStop";
 
 const mockRequest = vi.fn();
 const mockBots = vi.fn();
@@ -24,12 +23,12 @@ const continuous = (over: Partial<CrewPolicyRead> = {}): CrewPolicyRead => ({
 });
 const goal = (over: Partial<CrewGoal> = {}): CrewGoal => ({ state: "active", summary: null, ...over } as CrewGoal);
 const worker = (over: Partial<SessionWorker> = {}): SessionWorker => ({ bot_id: "build", bot_name: "Builder", group: "running", status_label: "Working", queue_depth: 0, source: "channel", worker_thread_id: "w", turns_used: 24, ...over });
-const input = (over: Partial<ActivityRunInput> = {}): ActivityRunInput => ({ threadId: "t-1", policy: continuous(), goal: goal(), workers: [worker()], ...over });
+const input = (over: Partial<ActivityRunInput> = {}): ActivityRunInput => ({ threadId: "t-1", goal: goal(), workers: [worker()], ...over });
 
 describe("Activity run rows model (continuous-only)", () => {
   it("never emits turn-budget or fallback rows", () => {
     const rows = buildActivityRunRows("p-app", [
-      input({ policy: continuous({ fallback: true }), workers: [worker({ group: "running", status_label: "Working" })] }),
+      input({ workers: [worker({ group: "running", status_label: "Working" })] }),
     ]);
     expect(rows).toEqual([]);
   });
@@ -146,7 +145,7 @@ describe("Return Briefing run rows", () => {
     const runState = screen.getByRole("group", { name: "Run state" });
     expect(within(runState).getByText("Builder stopped")).toBeVisible();
     expect(within(runState).getByRole("link", { name: "Inspect" })).toHaveAttribute("href", "#/threads/t-1");
-    expect(screen.getByRole("heading", { name: "Return Briefing" })).toBeVisible();
+    expect(screen.getByText("Verified record")).toBeVisible();
     expect(auditA11y(container)).toEqual([]);
   });
 });

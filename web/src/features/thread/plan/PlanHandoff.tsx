@@ -9,7 +9,7 @@ import { Button } from "../../../ui/controls";
 import { NativeSelect } from "../../../ui/native";
 import { StartCrewDialog, useCrewFlag } from "../../crew";
 import { api, readSessionPlan } from "../api";
-import { readAssignments } from "../../../api/planAssignments";
+import { readAssignments } from "../../../api/endpoints/threads";
 
 export interface HandoffReceipt {
   project: string;

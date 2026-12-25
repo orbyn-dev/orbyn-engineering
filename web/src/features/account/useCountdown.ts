@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { followTopic } from "../../api/streamHub";
 import { useNow } from "../../lib/useNow";
-export { useWaited as useAfter } from "../../lib/motion";
 
 /** A wait the service asked for: how long, counted from when the answer arrived. */
 export interface Wait {

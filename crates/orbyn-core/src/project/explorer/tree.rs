@@ -1,5 +1,7 @@
 //! One folder level of a worktree, read lazily.
 
+use std::collections::HashSet;
+
 use orbyn_contracts::{ExplorerChange, ExplorerEntry, ExplorerEntryKind};
 
 use super::guard::Guard;
@@ -131,33 +133,34 @@ pub(super) fn list(
         guard.confirm_dir(handle, &resolved.real)?;
     }
     if let Some(status) = snapshot {
-        for (name, is_dir) in status.deleted_under(dir) {
-            if !wanted(&name) || entries.iter().any(|entry| entry.name == name) {
-                continue;
+        let deleted = status.deleted_under(dir);
+        if !deleted.is_empty() {
+            let existing: HashSet<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+            let mut added: HashSet<String> = HashSet::new();
+            let mut deleted_entries = Vec::new();
+            for (name, is_dir) in deleted {
+                if !wanted(&name) || existing.contains(name.as_str()) || !added.insert(name.clone())
+                {
+                    continue;
+                }
+                deleted_entries.push(ExplorerEntry {
+                    path: child(dir, &name),
+                    name,
+                    kind: if is_dir {
+                        ExplorerEntryKind::Directory
+                    } else {
+                        ExplorerEntryKind::File
+                    },
+                    size: None,
+                    ignored: false,
+                    change: (!is_dir).then_some(ExplorerChange::Deleted),
+                    has_changes: is_dir,
+                });
             }
-            entries.push(ExplorerEntry {
-                path: child(dir, &name),
-                name,
-                kind: if is_dir {
-                    ExplorerEntryKind::Directory
-                } else {
-                    ExplorerEntryKind::File
-                },
-                size: None,
-                ignored: false,
-                change: (!is_dir).then_some(ExplorerChange::Deleted),
-                has_changes: is_dir,
-            });
+            entries.extend(deleted_entries);
         }
     }
-    entries.sort_by(|a, b| {
-        let folder = |entry: &ExplorerEntry| entry.kind != ExplorerEntryKind::Directory;
-        (folder(a), a.name.to_lowercase(), &a.name).cmp(&(
-            folder(b),
-            b.name.to_lowercase(),
-            &b.name,
-        ))
-    });
+    sort_entries(&mut entries);
     let total = u32::try_from(entries.len()).unwrap_or(u32::MAX);
     if entries.len() > TREE_LIMIT {
         entries.truncate(TREE_LIMIT);
@@ -169,6 +172,60 @@ pub(super) fn list(
         total,
         total_at_least: at_least,
     })
+}
+
+fn sort_entries(entries: &mut Vec<ExplorerEntry>) {
+    let mut keyed: Vec<(bool, String, ExplorerEntry)> = std::mem::take(entries)
+        .into_iter()
+        .map(|entry| {
+            let not_dir = entry.kind != ExplorerEntryKind::Directory;
+            let lower = entry.name.to_lowercase();
+            (not_dir, lower, entry)
+        })
+        .collect();
+    keyed.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.name.cmp(&b.2.name))
+    });
+    *entries = keyed.into_iter().map(|(_, _, entry)| entry).collect();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk(name: &str, kind: ExplorerEntryKind) -> ExplorerEntry {
+        ExplorerEntry {
+            name: name.into(),
+            path: name.into(),
+            kind,
+            size: None,
+            ignored: false,
+            change: None,
+            has_changes: false,
+        }
+    }
+
+    #[test]
+    fn sort_entries_orders_dirs_first_case_insensitively_with_exact_tie_break() {
+        let mut entries = vec![
+            mk("beta.rs", ExplorerEntryKind::File),
+            mk("alpha.rs", ExplorerEntryKind::File),
+            mk("Alpha.rs", ExplorerEntryKind::File),
+            mk("zeta", ExplorerEntryKind::Directory),
+            mk("Assets", ExplorerEntryKind::Directory),
+            mk("assets", ExplorerEntryKind::Directory),
+        ];
+        sort_entries(&mut entries);
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Assets", "assets", "zeta", "Alpha.rs", "alpha.rs", "beta.rs"
+            ]
+        );
+    }
 }
 
 impl Core {

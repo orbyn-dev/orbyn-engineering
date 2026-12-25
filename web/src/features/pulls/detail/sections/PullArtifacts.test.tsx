@@ -68,10 +68,31 @@ describe("PullArtifacts helpers", () => {
     });
   });
 
-  it("degrades to an empty array when the artifacts endpoint returns 404", async () => {
-    vi.spyOn(pullsApi, "artifacts").mockRejectedValue(new ApiFailure("not_found", "Not found", 404));
-    const items = await fetchGitHubPullArtifacts("proj-1", 45, new AbortController().signal);
-    expect(items).toEqual([]);
+  it("degrades to an empty array when the artifacts endpoint returns 404, 405, or 501", async () => {
+    const spy = vi.spyOn(pullsApi, "artifacts");
+    spy.mockRejectedValueOnce(new ApiFailure("not_found", "Not found", 404));
+    expect(await fetchGitHubPullArtifacts("proj-1", 45, new AbortController().signal)).toEqual([]);
+
+    spy.mockRejectedValueOnce(new ApiFailure("method_not_allowed", "Method not allowed", 405));
+    expect(await fetchGitHubPullArtifacts("proj-1", 45, new AbortController().signal)).toEqual([]);
+
+    spy.mockRejectedValueOnce(new ApiFailure("unsupported", "Not implemented", 501));
+    expect(await fetchGitHubPullArtifacts("proj-1", 45, new AbortController().signal)).toEqual([]);
+  });
+
+  it("rethrows server, network, and abort errors instead of swallowing them", async () => {
+    const spy = vi.spyOn(pullsApi, "artifacts");
+    const serverFailure = new ApiFailure("internal", "Internal error", 500);
+    spy.mockRejectedValueOnce(serverFailure);
+    await expect(fetchGitHubPullArtifacts("proj-1", 45, new AbortController().signal)).rejects.toBe(serverFailure);
+
+    const networkError = new TypeError("Failed to fetch");
+    spy.mockRejectedValueOnce(networkError);
+    await expect(fetchGitHubPullArtifacts("proj-1", 45, new AbortController().signal)).rejects.toBe(networkError);
+
+    const abortError = new DOMException("Aborted", "AbortError");
+    spy.mockRejectedValueOnce(abortError);
+    await expect(fetchGitHubPullArtifacts("proj-1", 45, new AbortController().signal)).rejects.toBe(abortError);
   });
 });
 
@@ -199,5 +220,48 @@ describe("PullArtifacts component", () => {
     await waitFor(() => {
       expect(container.firstChild).toBeNull();
     });
+  });
+
+  it("logs a warning and renders nothing when the artifact fetch fails unexpectedly", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const failure = new ApiFailure("internal", "Server unavailable", 500);
+    const { container } = render(
+      <PullArtifacts
+        projectId="proj-1"
+        number={4585}
+        pullUrl="https://github.com/acme/orbyn/pull/4585"
+        forge="github"
+        fetcher={async () => {
+          throw failure;
+        }}
+      />,
+    );
+    await waitFor(() => {
+      expect(warn).toHaveBeenCalledWith("PullArtifacts: failed to load CI artifacts", failure);
+    });
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("does not log a warning when the artifact fetch rejects after unmount abort", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let rejectFetch!: (reason: unknown) => void;
+    const { unmount } = render(
+      <PullArtifacts
+        projectId="proj-1"
+        number={4585}
+        pullUrl="https://github.com/acme/orbyn/pull/4585"
+        forge="github"
+        fetcher={() =>
+          new Promise<GitHubArtifact[]>((_, reject) => {
+            rejectFetch = reject;
+          })
+        }
+      />,
+    );
+    unmount();
+    rejectFetch(new DOMException("Aborted", "AbortError"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(warn).not.toHaveBeenCalled();
   });
 });

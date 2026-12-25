@@ -2,12 +2,13 @@
 import { Check, Minus, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
+import type { ProviderReadiness } from "../../../../generated/ProviderReadiness";
 import type { ReadinessStage } from "../../../../generated/ReadinessStage";
 import type { ReadinessStep } from "../../../../generated/ReadinessStep";
 import { ProviderLogo } from "../../../../product/ui/ProviderLogo";
 import { StatusPill, type StatusPillTone } from "../../../../ui/native";
 import {
-  STEP_LABELS, familyOf, readinessStagePlan, shortenHome, stageOf, type ReadinessRecord, type StatusTone,
+  STEP_LABELS, familyOf, readinessStagePlan, shortenHome, stageOf, type StatusTone,
 } from "./providerWorkspaceData";
 
 export const pillTone = (tone: StatusTone): StatusPillTone =>
@@ -64,13 +65,13 @@ const stageWord: Record<ReadinessStage["status"], string> = {
   not_checked: "Not checked",
 };
 
-function executableLabel(engine: EngineStatus, record: ReadinessRecord): string {
+function executableLabel(engine: EngineStatus, record: ProviderReadiness): string {
   if (record.runtime.path) return shortenHome(record.runtime.path);
   return engine.name;
 }
 
 /** A ready stage has no detail from the service; write what the record actually proves, never an integrity claim. */
-function readyDetail(step: ReadinessStep, engine: EngineStatus, record: ReadinessRecord, models: EngineModels | null): string {
+function readyDetail(step: ReadinessStep, engine: EngineStatus, record: ProviderReadiness, models: EngineModels | null): string {
   const version = record.runtime.version ?? engine.version;
   switch (step) {
     case "runtime_installed":
@@ -94,7 +95,7 @@ function readyDetail(step: ReadinessStep, engine: EngineStatus, record: Readines
   }
 }
 
-export function stageDetail(stage: ReadinessStage, engine: EngineStatus, record: ReadinessRecord, models: EngineModels | null): string {
+export function stageDetail(stage: ReadinessStage, engine: EngineStatus, record: ProviderReadiness, models: EngineModels | null): string {
   if (stage.status === "ready") return `Passed · ${readyDetail(stage.step, engine, record, models)}`;
   const detail = stage.detail?.trim();
   if (stage.step === "authenticated" && stage.status === "failed" && familyOf(engine) === "deepseek"
@@ -108,7 +109,7 @@ export function stageDetail(stage: ReadinessStage, engine: EngineStatus, record:
 /** The five ordered readiness steps, first failing step flagged, and the same footer the frames carry. */
 export function ReadinessSteps({ engine, record, models }: {
   engine: EngineStatus;
-  record: ReadinessRecord;
+  record: ProviderReadiness;
   models: EngineModels | null;
 }) {
   const stages = readinessStagePlan(record);
@@ -152,7 +153,7 @@ const ROLE_ITEMS: readonly (readonly [string, RoleKey])[] = [
 /** Role capabilities, labelled individually: a working chat model can still be unsuitable for a role. */
 export function RoleCapabilities({ engine, record, ready, limited }: {
   engine: EngineStatus;
-  record: ReadinessRecord | null;
+  record: ProviderReadiness | null;
   ready: boolean;
   limited: boolean;
 }) {

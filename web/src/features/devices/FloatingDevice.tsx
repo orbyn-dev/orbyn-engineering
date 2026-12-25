@@ -101,7 +101,7 @@ function FloatWindow({ threadId }: { threadId: string }) {
             className="dev-float-dock"
             onClick={() => {
               setPrefs({ devices: { ...devices, active: float.id, float: null } });
-              useUi.getState().reopenPanelTab("devices");
+              useUi.getState().openPanelTab("devices");
             }}
           >
             Dock

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../../test-support";
 import { CommandPalette } from "./CommandPalette";
+import { searchCommandPalette as search } from "./tests/test-support";
 
 const KEY = "orbyn.palette.frecency";
 
@@ -16,13 +17,6 @@ async function firstPull() {
   const first = (await response.json()).pulls[0] as { project_id: string; pull: { title: string; number: number; head: string } };
   const word = first.pull.title.split(/\s+/).find((one) => one.length > 3) ?? first.pull.title;
   return { ...first, word };
-}
-
-async function search(text: string) {
-  const user = userEvent.setup();
-  render(<CommandPalette start="root" onClose={() => undefined} />);
-  await user.type(await screen.findByRole("combobox"), text);
-  return user;
 }
 
 describe("pull requests in the command palette", () => {

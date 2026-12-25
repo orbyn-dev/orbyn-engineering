@@ -1,11 +1,10 @@
 import { useEffect, useRef } from "react";
 import { listThreadScripts, readChatHint } from "../api";
-import { useCommand } from "../../../product/shell/shortcuts";
+import { actionCommand, actionIdFromCommand, useCommand } from "../../../product/shell/shortcuts";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { parseRoute } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useUi } from "../../../product/state/ui";
-import { actionCommand, actionIdFromCommand } from "../../../product/composer/actionCommand";
 import { runProjectAction } from "../../../product/composer/runProjectAction";
 
 function useActionRunner(threadId: string) {

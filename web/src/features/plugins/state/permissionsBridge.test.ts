@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { installMockFetch } from "../../../test-support";
+import { installMockFetch, withTauriBridge as clearBridge } from "../../../test-support";
 import { api } from "../api";
 import {
   PERMISSIONS_UPDATED_EVENT,
@@ -12,10 +12,6 @@ import {
   type PermissionsGuideStatus,
 } from "./permissionsBridge";
 import { resetPluginsStore, usePluginsStore } from "./pluginsStore";
-
-function clearBridge() {
-  delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-}
 
 function installStaleTauriBridge() {
   const callbacks = new Map<number, (event: unknown) => void>();

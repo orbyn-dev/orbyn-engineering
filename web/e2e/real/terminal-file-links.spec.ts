@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { send, settled, startProject, threadIdOf, toggleTerminal, type Service } from "./service";
+import { send, settled, startProject, threadIdOf, type Service } from "./service";
+import { openTerminalDrawer as openTerminal, runInTerminal as run } from "./service/terminal";
 
 /** A workspace path in the terminal opens as a file preview, whatever the Chat setting says. */
 
@@ -30,18 +31,6 @@ function printLine(text: string): string {
   return `printf '%s\\n' "${text.replace(/(["\\$`])/g, "\\$1")}"\n`;
 }
 
-/** Types until the shell answers, since a shell still starting can lose what is typed. */
-async function run(page: Page, command: string, output: RegExp): Promise<Locator> {
-  const input = page.locator(".terminal-drawer-body .xterm-helper-textarea").first();
-  const line = page.locator(".terminal-drawer-body .xterm-rows > div").filter({ hasText: output }).first();
-  await expect(async () => {
-    await input.focus();
-    await page.keyboard.type(command);
-    await expect(line).toBeVisible({ timeout: 4000 });
-  }).toPass({ timeout: 25_000 });
-  return line;
-}
-
 async function clickLine(page: Page, line: Locator, offset: number) {
   const place = await line.boundingBox();
   if (!place) throw new Error("no line");
@@ -50,11 +39,6 @@ async function clickLine(page: Page, line: Locator, offset: number) {
   await page.mouse.move(place.x + offset + 2, y);
   await expect(page.locator(".terminal-drawer-body .xterm-screen")).toHaveClass(/xterm-cursor-pointer/);
   await page.mouse.click(place.x + offset, y);
-}
-
-async function openTerminal(page: Page) {
-  await toggleTerminal(page);
-  await expect(page.locator(".terminal-drawer-body .xterm-helper-textarea").first()).toBeVisible();
 }
 
 test("an absolute file path in the terminal opens a preview tab from a wrapped row", async ({ page }) => {

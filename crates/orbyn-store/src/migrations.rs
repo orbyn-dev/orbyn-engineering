@@ -1,4 +1,5 @@
 //! Ordered, forward-only schema; each entry applies once in `schema_migrations` and never changes.
+
 use super::crew_schema::*;
 use super::store_sql as sql;
 pub const MIGRATIONS: &[(i64, &str)] = &[
@@ -324,7 +325,6 @@ ALTER TABLE projects ADD COLUMN favicon_path TEXT;
 ALTER TABLE projects ADD COLUMN metadata_revision INTEGER NOT NULL DEFAULT 0
     CHECK(typeof(metadata_revision) = 'integer' AND metadata_revision >= 0);
 "#;
-
 // Semantic writer fence: older cleanup writers ignore project Off/Custom and could remove a
 // protected worktree. Preserve all existing values; schema 19 rejects this before opening.
 const WORKTREE_CLEANUP: &str = "SELECT 1;";

@@ -1,12 +1,13 @@
 //! Finding a message across threads. Every word must appear in one message, in any
-//! order, ignoring case. Trigrams narrow the candidates before exact substring checks.
+//! order, ignoring case. Tokens of 3+ chars narrow candidates via the `trigram` FTS5
+//! index (`thread_messages_fts`), falling back to indexed `LIKE` for shorter tokens;
+//! the final word check runs here so any script folds identically.
 
 use orbyn_contracts::{MessageHit, MessageSearch, ThreadMessage};
-use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
+use rusqlite::{OptionalExtension, params_from_iter};
 
 use crate::Store;
-use crate::db::fts;
 use crate::error::{CoreError, Result};
 
 const MIN_WORD: usize = 3;
@@ -85,6 +86,58 @@ fn long_enough(word: &str) -> bool {
         MIN_WORD
     };
     count >= needed
+}
+
+/// True when `token` can be queried via SQLite's `trigram` FTS5 tokenizer without
+/// Unicode case-folding divergence: at least 3 Unicode scalar values, no NUL, and
+/// every character is ASCII or caseless Unicode (covering CJK, kana, hangul, digits,
+/// and punctuation while falling back to Rust `.to_lowercase()` for non-ASCII cased
+/// scripts where SQLite's Unicode 6.1 folder diverges from Rust).
+pub(crate) fn can_use_trigram(token: &str) -> bool {
+    token.chars().count() >= MIN_WORD
+        && token.chars().all(|ch| {
+            !matches!(ch, '\0' | '\u{0307}')
+                && (ch.is_ascii()
+                    || (ch.to_lowercase().eq(std::iter::once(ch))
+                        && ch.to_uppercase().eq(std::iter::once(ch))))
+        })
+}
+
+/// Wraps `token` as a single quoted FTS5 phrase so operators (`AND`, `OR`, `NOT`, `NEAR`)
+/// and punctuation (`-`, `*`, `:`, quotes, parens) are matched literally.
+pub(crate) fn fts_trigram_phrase(token: &str) -> String {
+    let mut out = String::with_capacity(token.len() + 2);
+    out.push('"');
+    for ch in token.chars() {
+        if ch == '"' {
+            out.push('"');
+        }
+        out.push(ch);
+    }
+    out.push('"');
+    out
+}
+
+fn fts_match_query(words: &[String]) -> Option<String> {
+    let mut query = String::new();
+    for word in words.iter().filter(|w| can_use_trigram(w)) {
+        if !query.is_empty() {
+            query.push(' ');
+        }
+        query.push_str(&fts_trigram_phrase(word));
+    }
+    (!query.is_empty()).then_some(query)
+}
+
+fn ensure_thread_exists(conn: &rusqlite::Connection, thread_id: &str) -> Result<()> {
+    let exists: Option<i64> = conn
+        .prepare_cached("SELECT 1 FROM threads WHERE id = ?1")?
+        .query_row([thread_id], |row| row.get(0))
+        .optional()?;
+    if exists.is_none() {
+        return Err(CoreError::NotFound("thread".into()));
+    }
+    Ok(())
 }
 
 /// Escapes `LIKE`'s own characters so a person's `%` is only a `%`.
@@ -170,12 +223,7 @@ impl Store {
     /// A thread's newest messages, in order, whole.
     pub fn thread_messages(&self, thread_id: &str, limit: usize) -> Result<Vec<ThreadMessage>> {
         let conn = self.reader();
-        if !conn
-            .prepare_cached("SELECT 1 FROM threads WHERE id = ?1")?
-            .exists([thread_id])?
-        {
-            return Err(CoreError::NotFound("thread".into()));
-        }
+        ensure_thread_exists(&conn, thread_id)?;
         let mut statement = conn.prepare_cached(
             "SELECT message_id, seq, role, ts, text FROM thread_messages
              WHERE thread_id = ?1
@@ -205,8 +253,8 @@ impl Store {
         thread_id: &str,
         message_id: &str,
     ) -> Result<Option<ThreadMessage>> {
-        self.thread(thread_id)?;
         let conn = self.reader();
+        ensure_thread_exists(&conn, thread_id)?;
         let mut statement = conn.prepare_cached(
             "SELECT message_id, seq, role, ts, text FROM thread_messages
              WHERE thread_id = ?1 AND message_id = ?2 LIMIT 1",
@@ -264,33 +312,36 @@ impl Store {
         }
         let rows = rows.max(1).min(unscanned);
 
-        let conn = self.reader();
-        let phrases = words
-            .iter()
-            .filter_map(|word| fts::phrase(word))
-            .collect::<Vec<_>>();
-        let indexed = !phrases.is_empty() && !fts::pending(&conn)?;
-        let mut values = Vec::<SqlValue>::new();
-        // Drive selective queries from FTS even if SQLite prefers the time
-        // index for ORDER BY ... LIMIT. Both joins are primary-key probes.
-        let source = if indexed {
-            "message_fts CROSS JOIN message_keys k ON k.id = message_fts.rowid
-             CROSS JOIN thread_messages m ON (m.thread_id, m.run_key, m.message_id) =
-                 (k.thread_id, k.run_key, k.message_id)"
+        let fts_match = fts_match_query(&words);
+        let fts_used = fts_match.is_some();
+        let (mut sql, mut values) = if let Some(match_expr) = fts_match {
+            (
+                String::from(
+                    "SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text
+                     FROM thread_messages_fts
+                     JOIN thread_messages_fts_map fm ON fm.fts_id = thread_messages_fts.rowid
+                     JOIN thread_messages m
+                       ON m.thread_id = fm.thread_id
+                      AND m.run_key = fm.run_key
+                      AND m.message_id = fm.message_id
+                     JOIN threads t ON t.id = m.thread_id
+                     WHERE thread_messages_fts MATCH ?
+                       AND (t.archived_at IS NOT NULL) = ?
+                       AND NOT (m.role = 'user' AND LTRIM(m.text, ' ' || char(9) || char(10) || char(13)) LIKE '<crew-chief-nudge%')",
+                ),
+                vec![SqlValue::from(match_expr), SqlValue::from(scope.archived)],
+            )
         } else {
-            "thread_messages m INDEXED BY thread_messages_by_time_seq"
+            (
+                String::from(
+                    "SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text
+                     FROM thread_messages m JOIN threads t ON t.id = m.thread_id
+                     WHERE (t.archived_at IS NOT NULL) = ?
+                       AND NOT (m.role = 'user' AND LTRIM(m.text, ' ' || char(9) || char(10) || char(13)) LIKE '<crew-chief-nudge%')",
+                ),
+                vec![SqlValue::from(scope.archived)],
+            )
         };
-        let mut sql = format!(
-            "SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text
-             FROM {source} JOIN threads t ON t.id = m.thread_id
-             WHERE (t.archived_at IS NOT NULL) = ?
-               AND NOT (m.role = 'user' AND LTRIM(m.text, ' ' || char(9) || char(10) || char(13)) LIKE '<crew-chief-nudge%')",
-        );
-        values.push(scope.archived.into());
-        if indexed {
-            sql.push_str(" AND message_fts MATCH ?");
-            values.push(phrases.join(" AND ").into());
-        }
         if let Some(project) = &scope.project_id {
             sql.push_str(" AND t.project_id = ?");
             values.push(project.clone().into());
@@ -299,10 +350,10 @@ impl Store {
             sql.push_str(" AND m.thread_id = ?");
             values.push(thread.clone().into());
         }
-        for word in words.iter().filter(|word| {
-            (word.is_ascii() || word.chars().all(is_cjk))
-                && (!indexed || word.chars().count() < MIN_WORD)
-        }) {
+        for word in words
+            .iter()
+            .filter(|word| word.is_ascii() && !(fts_used && can_use_trigram(word)))
+        {
             sql.push_str(" AND m.text LIKE ? ESCAPE '\\'");
             values.push(like_pattern(word).into());
         }
@@ -315,7 +366,8 @@ impl Store {
         sql.push_str(" ORDER BY m.ts DESC, m.seq DESC LIMIT ?");
         values.push(SqlValue::from(i64::try_from(rows).unwrap_or(i64::MAX)));
 
-        let mut statement = conn.prepare_cached(&sql)?;
+        let conn = self.reader();
+        let mut statement = conn.prepare(&sql)?;
         let mut read_rows = statement.query(params_from_iter(values))?;
         let mut page = SearchPage {
             hits: Vec::new(),
@@ -391,6 +443,10 @@ impl Store {
 }
 
 #[cfg(test)]
+#[path = "fts/tests.rs"]
+mod fts_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -432,5 +488,66 @@ mod tests {
         let turkish = "İ".repeat(10);
         let lowered = turkish.to_lowercase();
         assert!(!snippet(&turkish, &lowered, &["i".to_owned()]).is_empty());
+    }
+
+    #[test]
+    fn fts_quoting_escapes_operators_and_quotes_and_gates_short_tokens() {
+        assert!(!can_use_trigram("ab"));
+        assert!(!can_use_trigram("登录"));
+        assert!(!can_use_trigram("a\0bc"));
+        assert!(!can_use_trigram(&"İst".to_lowercase()));
+        assert!(!can_use_trigram("აბგ"));
+        assert!(!can_use_trigram("ééi"));
+        assert!(can_use_trigram("abc"));
+        assert!(can_use_trigram("登录页"));
+        assert_eq!(fts_trigram_phrase("AND"), "\"AND\"");
+        assert_eq!(fts_trigram_phrase("a\"b"), "\"a\"\"b\"");
+        assert_eq!(
+            fts_match_query(&["ok".into(), "foo:bar".into(), "not".into()]),
+            Some("\"foo:bar\" \"not\"".into())
+        );
+        assert_eq!(fts_match_query(&["登录".into(), "ok".into()]), None);
+    }
+
+    #[test]
+    fn thread_messages_existence_check_returns_not_found_and_fts_plan_uses_vtab() {
+        let dir = crate::testing::TempDir::new();
+        let store = Store::open(&dir.path().join("search.sqlite3"), "epoch").unwrap();
+        assert!(matches!(
+            store.thread_messages("missing", 10),
+            Err(CoreError::NotFound(_))
+        ));
+        assert!(matches!(
+            store.thread_message("missing", "m1"),
+            Err(CoreError::NotFound(_))
+        ));
+        let conn = store.reader();
+        let mut stmt = conn
+            .prepare(
+                "EXPLAIN QUERY PLAN
+                 SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text
+                 FROM thread_messages_fts
+                 JOIN thread_messages_fts_map fm ON fm.fts_id = thread_messages_fts.rowid
+                 JOIN thread_messages m
+                   ON m.thread_id = fm.thread_id AND m.run_key = fm.run_key AND m.message_id = fm.message_id
+                 JOIN threads t ON t.id = m.thread_id
+                 WHERE thread_messages_fts MATCH '\"needle\"' AND (t.archived_at IS NOT NULL) = 0
+                 ORDER BY m.ts DESC, m.seq DESC LIMIT 50",
+            )
+            .unwrap();
+        let plan: Vec<String> = stmt
+            .query_map([], |r| r.get(3))
+            .unwrap()
+            .map(std::result::Result::unwrap)
+            .collect();
+        let joined = plan.join("\n");
+        assert!(
+            joined.contains("VIRTUAL TABLE INDEX"),
+            "expected FTS5 virtual table index:\n{joined}"
+        );
+        assert!(
+            !joined.contains("SCAN m"),
+            "must not full-scan thread_messages:\n{joined}"
+        );
     }
 }

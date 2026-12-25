@@ -1,22 +1,20 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it, vi } from "vitest";
-import type { EngineStatus } from "../../../api/types";
+import { beforeEach, expect, it } from "vitest";
+import type { JsonValue } from "../../../api/types";
 import { installMockFetch } from "../../../test-support";
 import { InstanceEditor } from "./ProviderInstances";
+import type { ProviderInstanceRecord } from "./providerInstanceData";
+import { makeEngine as engine, makeInstanceStore } from "./workspace/tests/test-support";
 
 /** The provider instance dialog as the Engineer designs draw it (frames s-x-instance-editor, s-x-instance-editor-args, s-x-instance-editor-error). */
 beforeEach(() => {
   installMockFetch();
 });
 
-const engine = (patch: Partial<EngineStatus>): EngineStatus => ({
-  id: "claude", name: "Claude Code", tier: "native", installed: true, path: "/opt/homebrew/bin/claude", version: "2.1.318", auth: "logged_in",
-  latest: null, support: "tested", update_command: null, sign_in_command: null, updating: false, problem: null, capabilities: {}, ...patch,
-} as unknown as EngineStatus);
 const engines = [engine({}), engine({ id: "goose", name: "Goose", tier: "acp", version: "1.4.0", path: "/opt/homebrew/bin/goose" })];
-const store = (instances: { id: string; driver: string; name?: string; program?: string; args?: string[] }[]) =>
-  ({ raw: instances, instances, disabled: false, error: null, conflict: false, save: vi.fn(async () => null), reload: vi.fn() }) as never;
+const store = (instances: ProviderInstanceRecord[]) =>
+  makeInstanceStore({ raw: instances as unknown as JsonValue[], instances });
 
 it("s-x-instance-editor: a Claude instance edits its name, colour, binary path and auto-compact window, with Cancel and Save", async () => {
   const user = userEvent.setup();

@@ -214,7 +214,7 @@ export function ReadOnlyCodeView({
   const bottomPad = virtualized ? Math.max(0, (lines.length - endIndex) * LINE_HEIGHT_PX) : 0;
 
   return (
-    <div className="ed fv-ro">
+    <div className="ed">
       {hideHeader ? null : (
         <FileCrumb
           path={path}

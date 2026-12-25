@@ -1,4 +1,3 @@
-import { isMacClient } from "../../lib/platform";
 import type { SettingsSection } from "../../product/state/route";
 
 export interface SettingSearchItem {
@@ -9,8 +8,6 @@ export interface SettingSearchItem {
   desktopOnly?: boolean;
   /** The row is drawn only on macOS, where its behaviour exists. */
   macosOnly?: boolean;
-  /** The row is drawn only when the client itself is a Mac. */
-  macClientOnly?: boolean;
   availability?: "cli" | "accessibility";
 }
 
@@ -155,7 +152,7 @@ export function searchSettings(query: string, desktop: boolean, available?: Read
   const normalized = words.join(" ");
   // A short initialism must not also match every occurrence of “project” and “provider”.
   const matched = SETTINGS.flatMap((item, index) => {
-    if ((item.desktopOnly && !desktop) || (item.macosOnly && !macos) || (item.macClientOnly && !isMacClient())) return [];
+    if ((item.desktopOnly && !desktop) || (item.macosOnly && !macos)) return [];
     if (item.availability && available && !available.has(item.availability)) return [];
     const title = item.title.normalize("NFKC").toLocaleLowerCase();
     const keywords = (item.keywords ?? "").normalize("NFKC").toLocaleLowerCase();

@@ -13,8 +13,7 @@ export function expectTitled(item: NeedsYouItem, outcome: string): void {
   expect(item.name, `${item.kind} carries a title`).toBeTruthy();
   const name = item.name ?? "";
   expect(name.length).toBeLessThanOrEqual(TITLE_MAX);
-  expect(line.startsWith(name) || name === line).toBe(true);
-  expect(name.length).toBeGreaterThan(0);
+  expect(line.startsWith(name)).toBe(true);
   expect(name).not.toBe(item.id);
   expect(name).not.toContain(item.id);
   expect(name).not.toMatch(/sha256:|^Task /);

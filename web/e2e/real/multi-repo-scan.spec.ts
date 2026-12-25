@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { projectSettingsUrl, startProject, type Service } from "./service";
+import { makeRepo } from "./service/multiRepo";
 
 /**
  * F70 & t3gap-repos-scan-dialog: the Settings › Projects › Repositories scan and `.code-workspace` import dialogs,
@@ -30,17 +30,6 @@ let importRoot = "";
 let importRepo = "";
 let outsideRepo = "";
 let workspaceFile = "";
-
-/** A real Git repository with one commit on main, inside `parent`. */
-function makeRepo(parent: string, name: string): string {
-  const path = join(parent, name);
-  mkdirSync(path);
-  writeFileSync(join(path, "README.md"), `# ${name}\n`);
-  for (const args of [["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "First"]]) {
-    execFileSync("git", args, { cwd: path, stdio: "ignore" });
-  }
-  return path;
-}
 
 interface RepoRow {
   id: string;

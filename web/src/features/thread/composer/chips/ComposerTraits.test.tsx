@@ -5,7 +5,8 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { EngineStatus, ModelInfo, PermissionMode } from "../../../../api/types";
-import { EffortTrigger, offeredModes, oneModeReason, refusalSentence, refusedModes, shownAccess, useTraitsMenu } from "./ComposerTraits";
+import { offeredModes, oneModeReason, refusalSentence, refusedModes, shownAccess } from "../../../../product/composer/access";
+import { EffortTrigger, useTraitsMenu } from "./ComposerTraits";
 
 const withModes = (permission_modes?: PermissionMode[]) =>
   ({ capabilities: { permission_modes } }) as unknown as EngineStatus;

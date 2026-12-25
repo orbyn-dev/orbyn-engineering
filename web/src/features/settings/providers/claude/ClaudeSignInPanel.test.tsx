@@ -257,4 +257,26 @@ describe("ClaudeSignInPanel & ClaudeRouterTokenRow", () => {
       body: undefined,
     });
   });
+
+  it("ClaudeRouterTokenRow surfaces keychain status read failures instead of faking Not set", async () => {
+    const user = userEvent.setup();
+    stubApi((req) => {
+      if (req.method === "GET" && req.url === "/api/engines/claude/router-token") {
+        return jsonResponse({ code: "keychain_unavailable", message: "OS keychain is unavailable." }, 503);
+      }
+      return jsonResponse({ message: `Unhandled ${req.method} ${req.url}` }, 404);
+    });
+
+    render(<ClaudeRouterTokenRow engineId="claude" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("OS keychain is unavailable.");
+    expect(screen.getByText("Status unavailable")).toBeVisible();
+    expect(screen.queryByText("Not set")).toBeNull();
+
+    // Opening and cancelling the token editor must keep the pill on Status unavailable, never Checking….
+    await user.click(screen.getByRole("button", { name: "Set token" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Status unavailable")).toBeVisible();
+    expect(screen.queryByText("Checking…")).toBeNull();
+  });
 });

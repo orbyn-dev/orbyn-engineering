@@ -4,7 +4,6 @@ import type { PullListEntry } from "../../../api/types";
 import {
   activeChips,
   bodyOpensWith,
-  changesNeedYou,
   checksOf,
   checksView,
   conflictWords,
@@ -21,6 +20,7 @@ import {
   takeLabels,
   visiblePulls,
   yourReview,
+  type PullDetails,
   type PullSort,
 } from "./pullModel";
 
@@ -275,10 +275,6 @@ describe("who a review waits on", () => {
     expect(ownPull(pull({ author: null }), ["me"])).toBe(false);
     expect(ownPull(pull({ author: "me" }), [])).toBe(false);
   });
-  it("is amber for changes only on the person's own pull request", () => {
-    expect(changesNeedYou(pull({ author: "me" }), ["me"])).toBe(true);
-    expect(changesNeedYou(pull({ author: "riley" }), ["me"])).toBe(false);
-  });
   it("leaves a word in Reviewers for Approved and Changes, amber only on the person's own pull request", () => {
     expect(reviewersWord(pull({ review_state: "approved" }), ["me"])).toEqual({ label: "Approved", tone: "quiet" });
     expect(reviewersWord(pull({ review_state: "changes_requested", author: "me" }), ["me"])).toEqual({ label: "Changes", tone: "act" });
@@ -305,14 +301,17 @@ describe("bodyOpensWith", () => {
 
 describe("emptyColumns", () => {
   const list = [entry(1), entry(2)];
-  const row = (number: number, over: Record<string, unknown> = {}) => [detailsKey("p", number), { project_id: "p", number, comment_count: 0, requested_reviewers: [], viewer_review_state: "none", ...over }] as const;
-  const map = (...rows: (readonly [string, unknown])[]) => new Map(rows) as unknown as Parameters<typeof emptyColumns>[1];
+  const row = (number: number, over: Partial<PullDetails> = {}): readonly [string, PullDetails] => [
+    detailsKey("p", number),
+    { project_id: "p", number, comment_count: 0, requested_reviewers: [], viewer_review_state: "none", ...over },
+  ];
+  const map = (...rows: (readonly [string, PullDetails])[]) => new Map(rows);
 
   it("leaves out Reviewers and Your review when every row's details are in and none has any", () => {
     expect(emptyColumns(list, map(row(1), row(2)), ["me"])).toEqual({ reviewers: true, review: true });
   });
   it("keeps a column in which any row has data", () => {
-    const reviewers = [{ kind: "user", name: "sam" }];
+    const reviewers: PullDetails["requested_reviewers"] = [{ kind: "user", name: "sam" }];
     expect(emptyColumns(list, map(row(1, { requested_reviewers: reviewers }), row(2)), ["me"])).toEqual({ reviewers: false, review: true });
     expect(emptyColumns(list, map(row(1), row(2, { viewer_review_state: "approved" })), ["me"])).toEqual({ reviewers: true, review: false });
   });

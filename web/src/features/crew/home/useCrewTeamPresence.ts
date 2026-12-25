@@ -407,7 +407,7 @@ export function recentTeamResults(threads: readonly Thread[], bots: BotRead): Ar
     if (!["Done", "Stopped", "Failed"].includes(label)) return [];
     const role = mapWireBotRole(bot.role, bot.bot_id);
     return [{
-      threadId: thread.id, botId: bot.bot_id, role, faceStyle: (isBotFaceStyle(bot.face_style) ? bot.face_style : "mochi") as BotFaceStyle | undefined, workerThreadId: bot.worker_thread_id, name: friendlyBotName(bot.bot_name, role),
+      threadId: thread.id, botId: bot.bot_id, role, faceStyle: isBotFaceStyle(bot.face_style) ? bot.face_style : "mochi", workerThreadId: bot.worker_thread_id, name: friendlyBotName(bot.bot_name, role),
       title: friendlyTaskTitle(thread.title, "Untitled thread"), label, updatedAt: thread.updated_at,
       reason: label === "Failed" ? formatScrubbedError(bot.last_error) : null,
     }];
@@ -546,9 +546,7 @@ export function useCrewTeamPresence(projectId: string | null) {
       stopPolling();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-    // threads are captured through threadsKey; identity changes every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [crewPreview, projectId, threadsKey, connection, refresh, cache]);
+  }, [crewPreview, projectId, threads, connection, refresh, cache]);
 
   return useMemo(() => {
     const current = snapshot.project === projectId ? snapshot : emptySnapshot;

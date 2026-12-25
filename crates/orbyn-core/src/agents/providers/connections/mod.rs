@@ -224,20 +224,27 @@ impl Core {
 
     /// Saved credential names for a connection: instance environment keys and, for Claude,
     /// the router token's `ANTHROPIC_AUTH_TOKEN` alias. Never values.
-    fn saved_aliases(&self, instance_id: &str, claude: bool) -> Vec<String> {
-        let mut aliases = self
+    fn saved_aliases(&self, instance_id: &str, claude: bool) -> Result<Vec<String>> {
+        let status = self
             .instance_secret_keys(instance_id)
-            .map(|status| status.keys)
-            .unwrap_or_default();
-        if claude && self.claude_router_token_saved(instance_id).unwrap_or(false) {
+            .map_err(secret_error)?;
+        if !status.available {
+            return Err(keychain_error(Failure::Unusable));
+        }
+        let mut aliases = status.keys;
+        if claude
+            && self
+                .claude_router_token_saved(instance_id)
+                .map_err(credential_error)?
+        {
             aliases.push(ROUTER_TOKEN_ALIAS.to_owned());
         }
         aliases.sort();
         aliases.dedup();
-        aliases
+        Ok(aliases)
     }
 
-    fn saved_aliases_for(&self, instance: &ProviderInstance) -> Vec<String> {
+    fn saved_aliases_for(&self, instance: &ProviderInstance) -> Result<Vec<String>> {
         self.saved_aliases(&instance.id, instance.driver == "claude")
     }
 
@@ -245,9 +252,9 @@ impl Core {
         &self,
         instance: &ProviderInstance,
         record: Option<BindingRecord>,
+        saved: Vec<String>,
     ) -> ProviderInstanceBinding {
         let current = instance_store::declared_endpoint(instance);
-        let saved = self.saved_aliases_for(instance);
         match record {
             Some(record) => ProviderInstanceBinding {
                 instance_id: instance.id.clone(),
@@ -293,7 +300,8 @@ impl Core {
         let row = self.instance_row().await?;
         let instance = self.find_instance(&row, instance_id)?.clone();
         let record = self.bindings().get(instance_id).map_err(keychain_error)?;
-        Ok(self.binding_view(&instance, record))
+        let saved = self.saved_aliases_for(&instance)?;
+        Ok(self.binding_view(&instance, record, saved))
     }
 
     /// Changes a connection's endpoint and explicitly binds every saved credential to it.
@@ -317,7 +325,7 @@ impl Core {
         let instance = row.instances[index].clone();
         let new_endpoint = validate_endpoint(&instance, &request.endpoint)?;
         let old_endpoint = instance_store::declared_endpoint(&instance);
-        let saved = self.saved_aliases_for(&instance);
+        let saved = self.saved_aliases_for(&instance)?;
         check_requested_aliases(&request.credential_aliases, &saved)?;
         if !saved.is_empty() {
             ensure_requested_covers(&request.credential_aliases, &saved, new_endpoint.as_deref())?;
@@ -360,7 +368,7 @@ impl Core {
             }
         };
         Ok(ProviderInstanceBindingResult {
-            binding: self.binding_view(&updated, record),
+            binding: self.binding_view(&updated, record, saved),
             instance: updated,
         })
     }
@@ -379,7 +387,7 @@ impl Core {
         }
         let instance = self.find_instance(&row, instance_id)?.clone();
         let endpoint = instance_store::declared_endpoint(&instance);
-        let saved = self.saved_aliases_for(&instance);
+        let saved = self.saved_aliases_for(&instance)?;
         check_requested_aliases(&request.credential_aliases, &saved)?;
         if !saved.is_empty() {
             ensure_requested_covers(&request.credential_aliases, &saved, endpoint.as_deref())?;
@@ -387,7 +395,7 @@ impl Core {
         if saved.is_empty() {
             let _ = self.bindings().clear(instance_id);
             return Ok(ProviderInstanceBindingResult {
-                binding: self.binding_view(&instance, None),
+                binding: self.binding_view(&instance, None, saved),
                 instance,
             });
         }
@@ -396,7 +404,7 @@ impl Core {
             .set(instance_id, endpoint.as_deref(), &saved)
             .map_err(keychain_error)?;
         Ok(ProviderInstanceBindingResult {
-            binding: self.binding_view(&instance, Some(record)),
+            binding: self.binding_view(&instance, Some(record), saved),
             instance,
         })
     }
@@ -408,7 +416,7 @@ impl Core {
         let row = self.instance_row().await?;
         let instance = self.find_instance(&row, instance_id)?.clone();
         let current = instance_store::declared_endpoint(&instance);
-        let saved = self.saved_aliases_for(&instance);
+        let saved = self.saved_aliases_for(&instance)?;
         let record = self.bindings().get(instance_id).map_err(keychain_error)?;
         if !saved.is_empty()
             && !saved

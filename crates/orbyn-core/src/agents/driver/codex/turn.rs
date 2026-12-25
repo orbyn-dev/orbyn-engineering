@@ -105,6 +105,8 @@ pub(super) async fn run_protocol(
                 if let Some(turn) = &turn_id {
                     let text = steer.prompt.clone();
                     steer_turn(rpc.clone(), session.clone(), turn.clone(), text, Some((steer, events.clone())));
+                } else {
+                    let _ = events.send(EngineEvent::SteerFailed(steer)).await;
                 }
             }
             message = inbound.recv() => {
