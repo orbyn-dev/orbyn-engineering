@@ -4,14 +4,12 @@
 //! so the removal first refuses when `git status --porcelain --ignored` lists anything.
 //! A worktree with nothing to lose is removed; commits and branches are never touched.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::json;
 
-use super::{Core, CoreError, Result, Target, member, plain, write::finish};
-use crate::source_control::git::{
-    git, git_hardened, primary_checkout, worktree_records_hardened, worktree_root,
-};
+use super::{Core, CoreError, Result, plain, write::finish};
+use crate::source_control::git::{git, git_hardened, primary_checkout, worktree_root};
 use crate::store::AuditRecord;
 
 impl Core {
@@ -40,23 +38,7 @@ impl Core {
                     "This folder is not a Git checkout.".into(),
                 ));
             }
-            if !super::well_formed(id) {
-                return Err(CoreError::NotFound("worktree".into()));
-            }
-            // Fresh membership: a kept list, even an in-flight refresh, is not removal
-            // authority.
-            let path = PathBuf::from(&project.path);
-            let records =
-                super::status::bounded(super::status::DEADLINE, worktree_records_hardened(&path))
-                    .await?;
-            if crate::util::canonicalize(&path).is_ok_and(|now| now != path) {
-                return Err(CoreError::NotFound("worktree".into()));
-            }
-            let target = member::resolve(records, &plain(&path))?
-                .into_iter()
-                .map(|entry| Target::new(&project, entry))
-                .find(|target| target.id == id)
-                .ok_or_else(|| CoreError::NotFound("worktree".into()))?;
+            let target = self.fresh_target(project_id, id).await?;
             if target.is_main {
                 return Err(CoreError::Invalid(
                     "The primary checkout is not a worktree to remove.".into(),

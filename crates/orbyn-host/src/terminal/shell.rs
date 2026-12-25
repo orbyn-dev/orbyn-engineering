@@ -68,7 +68,7 @@ pub fn plain_quoted_invocation(command: &str) -> Option<(String, Vec<String>)> {
     let native = std::path::Path::new(program)
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("com"));
-    if program.is_empty() || !native {
+    if program.is_empty() || !native || program.chars().any(|c| matches!(c, '%' | '\n' | '\r')) {
         return None;
     }
     let tail = &rest[end + 1..];

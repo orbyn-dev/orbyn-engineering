@@ -438,8 +438,8 @@ impl VaultService {
         let ok = self
             .store
             .delete_vault_item(id, &audit(actor, "vault.delete", id, json!({})))?;
-        if ok {
-            let _ = self.sync_redaction_needles();
+        if ok && let Err(error) = self.sync_redaction_needles() {
+            tracing::warn!(%error, "could not refresh redaction needles after vault delete");
         }
         Ok(ok)
     }

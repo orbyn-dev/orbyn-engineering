@@ -76,6 +76,21 @@ fn state_filter(state: Option<&str>) -> Result<Option<wire::EscapeState>> {
     }
 }
 
+pub(super) fn engine_count_wire(
+    engine: &str,
+    tally: &crate::store::EscapeTally,
+    min_merges: u32,
+) -> wire::EscapeEngineCounts {
+    wire::EscapeEngineCounts {
+        engine: redact(engine),
+        merges: tally.merges,
+        possible: tally.possible,
+        confirmed: tally.confirmed,
+        dismissed: tally.dismissed,
+        low_sample: tally.merges < min_merges,
+    }
+}
+
 impl Core {
     /// A project's escape log: counts by engine for the report window (possible, confirmed and dismissed apart; no rate), and one
     /// page of rows, newest found first, optionally of one `state`.
@@ -98,14 +113,7 @@ impl Core {
             .crew_escape_page(project, state, page.limit, page.offset)?;
         let engines: Vec<wire::EscapeEngineCounts> = tallies
             .iter()
-            .map(|(engine, t)| wire::EscapeEngineCounts {
-                engine: redact(engine),
-                merges: t.merges,
-                possible: t.possible,
-                confirmed: t.confirmed,
-                dismissed: t.dismissed,
-                low_sample: t.merges < thresholds.min_merges,
-            })
+            .map(|(engine, t)| engine_count_wire(engine, t, thresholds.min_merges))
             .collect();
         let sum = |f: fn(&crate::store::EscapeTally) -> u32| tallies.values().map(f).sum::<u32>();
         let merges = sum(|t| t.merges);

@@ -183,13 +183,11 @@ impl Core {
             ));
         }
 
-        let Some(worktree) = scope.write_scope.as_ref().map(|w| w.checkout.clone()) else {
+        let Some(write_scope) = scope.write_scope.as_ref() else {
             return Review::Pass;
         };
-        let lease_base = scope
-            .write_scope
-            .as_ref()
-            .map_or_else(|| worktree.clone(), |w| w.engine_cwd.clone());
+        let worktree = write_scope.checkout.clone();
+        let lease_base = write_scope.engine_cwd.clone();
         let write_lease = parse_channel_write_lease(&active_owned_paths);
 
         let ground = Ground::read(self, &worktree, None).await;

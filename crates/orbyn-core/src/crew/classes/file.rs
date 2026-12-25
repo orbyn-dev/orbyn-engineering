@@ -279,6 +279,22 @@ fn entries(raw: &[u8]) -> Option<Vec<Entry>> {
         .collect()
 }
 
+async fn list_entries(
+    root: &Path,
+    base: &str,
+    path: &str,
+) -> std::result::Result<Vec<Entry>, String> {
+    match list(root, base, path).await {
+        Ok(out) => entries(&out).ok_or_else(|| {
+            format!("{RULES_FILE} cannot be read: git listed a name that is not text")
+        }),
+        Err(error) => Err(format!(
+            "{RULES_FILE} cannot be read at the base commit: {}",
+            error.public_message()
+        )),
+    }
+}
+
 /// Reads and parses the file at `base`. Anything but a plain, small, valid file is a problem, except that no `.orbyn` and no
 /// `crew.json` in it is no file.
 pub async fn read_class_file(root: &Path, base: Option<&str>) -> ClassFile {
@@ -293,25 +309,9 @@ pub async fn read_class_file(root: &Path, base: Option<&str>) -> ClassFile {
     let fail = |blob: Option<String>, what: String| ClassFile::broken(Some(base), blob, what);
 
     // `.orbyn` must be a tree or absent. As a symlink in the tree, git would list nothing under it and the file would read as missing.
-    let dir = match list(root, base, ".orbyn").await {
-        Ok(out) => match entries(&out) {
-            Some(found) => found,
-            None => {
-                return fail(
-                    None,
-                    words("cannot be read: git listed a name that is not text"),
-                );
-            }
-        },
-        Err(error) => {
-            return fail(
-                None,
-                words(&format!(
-                    "cannot be read at the base commit: {}",
-                    error.public_message()
-                )),
-            );
-        }
+    let dir = match list_entries(root, base, ".orbyn").await {
+        Ok(found) => found,
+        Err(what) => return fail(None, what),
     };
     match dir.iter().find(|e| e.path == ".orbyn") {
         None => {
@@ -331,25 +331,9 @@ pub async fn read_class_file(root: &Path, base: Option<&str>) -> ClassFile {
             );
         }
     }
-    let file = match list(root, base, RULES_FILE).await {
-        Ok(out) => match entries(&out) {
-            Some(found) => found,
-            None => {
-                return fail(
-                    None,
-                    words("cannot be read: git listed a name that is not text"),
-                );
-            }
-        },
-        Err(error) => {
-            return fail(
-                None,
-                words(&format!(
-                    "cannot be read at the base commit: {}",
-                    error.public_message()
-                )),
-            );
-        }
+    let file = match list_entries(root, base, RULES_FILE).await {
+        Ok(found) => found,
+        Err(what) => return fail(None, what),
     };
     let Some(entry) = file.into_iter().find(|e| e.path == RULES_FILE) else {
         return ClassFile {

@@ -268,14 +268,7 @@ mod tests {
         (core, project.id)
     }
 
-    fn acct(host: &str, account: &str, active: bool, available: bool) -> ForgeHostAccount {
-        ForgeHostAccount {
-            host: host.into(),
-            account: account.into(),
-            active,
-            available,
-        }
-    }
+    use super::super::forge_enforcement::tests::acct;
 
     #[tokio::test]
     async fn project_forge_identity_set_clear_and_rejects_blank_or_stale_origin_id() {

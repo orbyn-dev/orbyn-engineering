@@ -35,8 +35,8 @@ pub use types::{
     LiveAnnouncement, LiveTalkerAudioRequest, LiveTalkerIngestResponse,
     LiveTalkerInterruptResponse, LiveTalkerMuteRequest, LiveTalkerMuteResponse,
     LiveTalkerStartRequest, LiveTalkerStatus, LiveTalkerStopResponse, LiveTalkerTranscriptRequest,
-    TranscriptRouteFn, VoiceStartRequest, VoiceStartResponse, VoiceStopRequest, VoiceStopResponse,
-    VoiceStreamEvent,
+    LiveTalkerTtsPauseResponse, LiveTalkerTtsResumeResponse, TranscriptRouteFn, VoiceStartRequest,
+    VoiceStartResponse, VoiceStopRequest, VoiceStopResponse, VoiceStreamEvent,
 };
 
 use std::path::{Path, PathBuf};
@@ -47,7 +47,7 @@ use orbyn_contracts::{ModelSelection, Run, VoiceConfig, VoiceEngineKind, VoiceSt
 use orbyn_voice::asr::VoiceEngine;
 use orbyn_voice::asr::os_native::OsNativeBackend;
 use orbyn_voice::asr::sherpa::BuiltinSherpaBackend;
-use orbyn_voice::audio::AudioSource;
+use orbyn_voice::audio::{AudioSource, open_default_live_input};
 use orbyn_voice::models::{ModelDirResolver, SHERPA_EN_PACK_ID, VoiceModelManifest};
 use orbyn_voice::session::VoiceSession;
 use orbyn_voice::tts::{OsNativeTts, TtsEngine};
@@ -58,10 +58,7 @@ use orbyn_voice::{
 };
 use tokio::sync::broadcast;
 
-use driver::{
-    MuteAwareTts, contract_engine, open_live_audio, pipeline_engine, spawn_driver,
-    to_pipeline_config,
-};
+use driver::{MuteAwareTts, contract_engine, pipeline_engine, spawn_driver, to_pipeline_config};
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -86,7 +83,6 @@ pub(super) struct VoiceRuntimeState {
 
 pub(super) struct VoiceServiceInner {
     models_dir: PathBuf,
-    legacy_models_dir: PathBuf,
     app_resources_dir: Option<PathBuf>,
     tts: Arc<dyn TtsEngine>,
     tts_muted: Arc<AtomicBool>,
@@ -105,8 +101,7 @@ pub struct VoiceService {
 }
 
 impl VoiceService {
-    /// Creates a new [`VoiceService`] rooted at `data_dir/models/voice`
-    /// (with Phase 0 fallback to `data_dir/voice-models`).
+    /// Creates a new [`VoiceService`] rooted at `data_dir/models/voice`.
     pub fn new(data_dir: &Path) -> Self {
         Self::new_with_tts(data_dir, Arc::new(OsNativeTts::new(true)))
     }
@@ -127,7 +122,6 @@ impl VoiceService {
         Self {
             inner: Arc::new(VoiceServiceInner {
                 models_dir: data_dir.join("models").join("voice"),
-                legacy_models_dir: data_dir.join("voice-models"),
                 app_resources_dir,
                 tts: guarded_tts,
                 tts_muted,
@@ -193,6 +187,11 @@ impl VoiceService {
         req: VoiceStartRequest,
         route_fn: Option<TranscriptRouteFn>,
     ) -> Result<VoiceStartResponse> {
+        if !config.enabled {
+            return Err(CoreError::Invalid(
+                "Streaming Voice is disabled in settings.".into(),
+            ));
+        }
         let locale = req
             .locale
             .as_deref()
@@ -200,22 +199,18 @@ impl VoiceService {
             .filter(|value| !value.is_empty())
             .unwrap_or("en-US");
         let resolver = self.model_dir_resolver();
-        let resolved_engine = if config.enabled {
-            let resolution = resolve_voice_engine(
-                pipeline_engine(config.engine),
-                locale,
-                &resolver,
-                self.inner.app_resources_dir.as_deref(),
-            );
-            if !resolution.ready {
-                return Err(CoreError::Invalid(resolution.error.unwrap_or_else(|| {
-                    "No speech recognition engine is ready.".into()
-                })));
-            }
-            contract_engine(resolution.engine)
-        } else {
-            config.engine
-        };
+        let resolution = resolve_voice_engine(
+            pipeline_engine(config.engine),
+            locale,
+            &resolver,
+            self.inner.app_resources_dir.as_deref(),
+        );
+        if !resolution.ready {
+            return Err(CoreError::Invalid(resolution.error.unwrap_or_else(|| {
+                "No speech recognition engine is ready.".into()
+            })));
+        }
+        let resolved_engine = contract_engine(resolution.engine);
 
         let (session_id, pipeline_cfg, session, rx, ready) = self.prepare_session(config, &req)?;
         let inner = Arc::clone(&self.inner);
@@ -230,7 +225,7 @@ impl VoiceService {
                 VoiceEngineKind::OsNative => Box::new(OsNativeBackend::new()),
             };
             let mut vad = SileroVad::from_config(&pipeline_cfg);
-            let mut audio = open_live_audio()?;
+            let mut audio = open_default_live_input().map_err(|err| err.to_string())?;
             let mut session = session;
             session
                 .run_to_completion(engine.as_ref(), audio.as_mut(), &mut vad)
@@ -442,14 +437,6 @@ impl VoiceService {
     }
 
     fn is_sherpa_model_installed(&self) -> bool {
-        if self
-            .inner
-            .legacy_models_dir
-            .join(SHERPA_MODEL_NAME)
-            .is_dir()
-        {
-            return true;
-        }
         let resolver = self.model_dir_resolver();
         VoiceModelManifest::load_embedded()
             .and_then(|manifest| manifest.resolve_pack(SHERPA_EN_PACK_ID, &resolver))

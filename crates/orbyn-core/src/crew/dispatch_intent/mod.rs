@@ -78,7 +78,7 @@ fn canonical_scope_paths(owned_paths: &[String], target_slug: Option<&str>) -> V
             let prefix = format!("repo/{slug}");
             if normalized == prefix {
                 normalized = "**".to_owned();
-            } else if let Some(rest) = normalized.strip_prefix(&(prefix.clone() + "/")) {
+            } else if let Some(rest) = normalized.strip_prefix(&(prefix + "/")) {
                 normalized = rest.to_owned();
             }
         }

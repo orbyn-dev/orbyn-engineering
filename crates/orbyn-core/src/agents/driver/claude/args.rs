@@ -88,17 +88,7 @@ pub(crate) fn permission_mode_arg(
 
 /// The exact command line for one run. Tests pin this.
 pub fn run_args(spec: &RunSpec, mcp_config: &Path) -> Vec<OsString> {
-    run_args_with_config(spec, mcp_config, None)
-}
-
-/// The exact command line for one run, resolving `disableAutoMode` against an
-/// optional per-instance `CLAUDE_CONFIG_DIR`.
-pub(crate) fn run_args_with_config(
-    spec: &RunSpec,
-    mcp_config: &Path,
-    config_dir: Option<&Path>,
-) -> Vec<OsString> {
-    run_args_with_resume_at(spec, mcp_config, config_dir, None)
+    run_args_with_resume_at(spec, mcp_config, None, None)
 }
 
 /// The command line for one run, with an optional one-shot `--resume-session-at`

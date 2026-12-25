@@ -45,7 +45,7 @@ fn to_u32(n: i64) -> u32 {
     u32::try_from(n.max(0)).unwrap_or(u32::MAX)
 }
 
-fn valid_area(area: &str) -> Result<()> {
+pub(in crate::crew) fn valid_area(area: &str) -> Result<()> {
     if area.is_empty() || area.len() > AREA_MAX || area.chars().any(char::is_control) {
         return Err(CoreError::Invalid("that area is not valid".into()));
     }

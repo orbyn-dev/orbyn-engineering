@@ -44,7 +44,6 @@ use tokio_util::sync::CancellationToken;
 use super::check_paths::{self, Change};
 use super::view::row_wire;
 use crate::app::Core;
-use crate::crew::autopilot::valid_id;
 use crate::error::{CoreError, Result};
 use crate::source_control::git::{git_hardened, git_hardened_capped};
 use crate::store::{EscapeCheckRecord, EscapeRecord};
@@ -262,14 +261,6 @@ pub(crate) async fn escape_check_change(
 }
 
 impl Core {
-    pub(super) fn check_scope(&self, project: &str, id: &str) -> Result<()> {
-        self.crew_preview_only()?;
-        valid_id(project)?;
-        valid_id(id)?;
-        self.store.project(project)?;
-        Ok(())
-    }
-
     pub(super) fn check_escape(&self, project: &str, id: &str) -> Result<EscapeRecord> {
         self.store
             .crew_escape(id)?

@@ -191,11 +191,10 @@ pub(crate) fn runtime_version(runtime: &str) -> Option<String> {
         return None;
     }
     let version = suffix.replace('-', ".");
-    (!version.is_empty()
-        && version
-            .chars()
-            .all(|character| character.is_ascii_digit() || character == '.'))
-    .then_some(version)
+    version
+        .chars()
+        .all(|character| character.is_ascii_digit() || character == '.')
+        .then_some(version)
 }
 
 /// A shutdown AVD's `config.ini` declares a foldable through its posture or hinge

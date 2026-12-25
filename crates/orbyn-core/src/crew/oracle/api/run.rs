@@ -215,40 +215,10 @@ impl Core {
         now: i64,
     ) -> OracleRunRecord {
         match outcome {
-            Ok(gate) => {
+            Ok(gate) if gate.made() > 0 => {
                 let made = gate.made();
                 let killed = gate.killed();
                 let survived = gate.survived();
-                if made == 0 {
-                    return OracleRunRecord {
-                        id: new_id(),
-                        project_id: project_id.to_owned(),
-                        task_id: task_id.to_owned(),
-                        commit_sha: commit_sha.to_owned(),
-                        runner_kind: settings.runner_kind,
-                        status: "not_measured".to_owned(),
-                        tool_name,
-                        tool_version,
-                        author_engine,
-                        author_family,
-                        author_model,
-                        builder_engine,
-                        builder_family,
-                        builder_model,
-                        independence,
-                        made: 0,
-                        killed: 0,
-                        survived: 0,
-                        round: 0,
-                        max_rounds: settings.rounds,
-                        summary: "Not measured: no mutants were generated.".to_owned(),
-                        setup_hint: None,
-                        survivors: Vec::new(),
-                        checks: Vec::new(),
-                        created_unix: now,
-                        finished_unix: None,
-                    };
-                }
                 let status = if killed == 0 { "failed" } else { "passed" };
                 let survivors: Vec<StoredOracleSurvivor> = gate
                     .survivors()
@@ -335,7 +305,7 @@ impl Core {
                 created_unix: now,
                 finished_unix: None,
             },
-            Err(GateStop::NotMeasured(_)) => OracleRunRecord {
+            Ok(_) | Err(GateStop::NotMeasured(_)) => OracleRunRecord {
                 id: new_id(),
                 project_id: project_id.to_owned(),
                 task_id: task_id.to_owned(),

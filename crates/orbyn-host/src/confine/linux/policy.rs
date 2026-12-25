@@ -53,10 +53,18 @@ pub fn target_access(
             access = Access::ReadExec;
         }
     }
-    for rw in std::iter::once(&confinement.run_dir).chain(&confinement.allow_write) {
+    let is_proof = proof_secrets.is_some();
+    for rw in &confinement.allow_write {
         if path.starts_with(rw) {
-            access = Access::ReadWrite;
+            access = if is_proof {
+                Access::ReadOnly
+            } else {
+                Access::ReadWrite
+            };
         }
+    }
+    if path.starts_with(&confinement.run_dir) {
+        access = Access::ReadWrite;
     }
     if let Some(transcripts) = &confinement.transcripts {
         if path.starts_with(&transcripts.root) || path.starts_with(&transcripts.history) {
@@ -66,7 +74,11 @@ pub fn target_access(
             let jsonl = folder.join(format!("{session}.jsonl"));
             let dir = folder.join(session);
             if path.starts_with(&jsonl) || path.starts_with(&dir) {
-                access = Access::ReadWrite;
+                access = if is_proof {
+                    Access::ReadOnly
+                } else {
+                    Access::ReadWrite
+                };
             }
         }
     }
@@ -353,4 +365,69 @@ pub(super) fn is_existing_dir(path: &Path) -> bool {
 
 pub(super) fn is_existing_file(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proof_mode_keeps_allow_write_and_transcript_session_read_only_and_uses_proof_refusal() {
+        let dir = orbyn_util::testing::TempDir::new();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let data = base.join("data");
+        let run_dir = data.join("runs/mine");
+        let checkout = base.join("work/checkout");
+        let secret_dir = base.join("home/.ssh");
+        let projects = base.join("home/.claude/projects");
+        let folder = projects.join(orbyn_util::util::primitives::project_folder_name(
+            &checkout.to_string_lossy(),
+        ));
+        for d in [&run_dir, &checkout, &secret_dir, &folder.join("sess-1")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(folder.join("sess-1.jsonl"), "{}\n").unwrap();
+
+        let rules = Confinement::new(&data, &run_dir, &[], &[&checkout])
+            .unwrap()
+            .with_claude_transcripts(&projects, Some("sess-1"), &checkout)
+            .unwrap();
+        let secrets = [secret_dir];
+
+        assert_eq!(
+            target_access(&rules.run_dir, &rules, Some(&secrets)),
+            Access::ReadWrite
+        );
+        assert_eq!(
+            target_access(&checkout, &rules, Some(&secrets)),
+            Access::ReadOnly
+        );
+        assert_eq!(
+            target_access(&folder.join("sess-1.jsonl"), &rules, Some(&secrets)),
+            Access::ReadOnly
+        );
+        assert_eq!(
+            target_access(&folder.join("sess-1"), &rules, Some(&secrets)),
+            Access::ReadOnly
+        );
+        assert_eq!(target_access(&checkout, &rules, None), Access::ReadWrite);
+        assert_eq!(
+            target_access(&folder.join("sess-1.jsonl"), &rules, None),
+            Access::ReadWrite
+        );
+
+        let mut command = crate::process::resolve("true").expect("true");
+        let err = super::super::wrap_proof_with_probe(
+            &rules,
+            &mut command,
+            secrets.to_vec(),
+            Some(1),
+            Some(Path::new("/bin/true")),
+            None,
+        )
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("escape-check proof"), "{msg}");
+        assert!(!msg.contains("Crew workers"), "{msg}");
+    }
 }

@@ -221,15 +221,11 @@ fn chief_of_staff_write_targets(scope: &RunScope, ask: &ActionAsk) -> CosWriteCh
                     return CosWriteCheck::UnboundedPatch("git apply");
                 }
             }
-            let Some(worktree) = scope.write_scope.as_ref().map(|w| w.checkout.as_path()) else {
+            let Some(write_scope) = scope.write_scope.as_ref() else {
                 return CosWriteCheck::None;
             };
-            let mut cwd = Some(
-                scope
-                    .write_scope
-                    .as_ref()
-                    .map_or_else(|| worktree.to_path_buf(), |w| w.engine_cwd.clone()),
-            );
+            let worktree = write_scope.checkout.as_path();
+            let mut cwd = Some(write_scope.engine_cwd.clone());
             let mut out = Vec::new();
             for cmd in &commands {
                 if matches!(cmd.program.as_str(), "cd" | "pushd" | "chdir" | "popd") {

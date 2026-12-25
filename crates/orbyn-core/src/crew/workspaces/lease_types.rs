@@ -294,15 +294,6 @@ pub(super) fn sanitize_path_segment(
     } else {
         mapped
     };
-    if sanitized.is_empty()
-        || sanitized == "."
-        || sanitized == ".."
-        || is_windows_reserved_name(&sanitized)
-    {
-        return Err(WorkspaceLeaseError::Invalid(format!(
-            "{field} produced an invalid path segment"
-        )));
-    }
     Ok(sanitized)
 }
 

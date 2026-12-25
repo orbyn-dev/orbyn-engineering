@@ -278,8 +278,7 @@ impl Core {
 
         let findings_all = facts.review["findings"]
             .as_array()
-            .cloned()
-            .unwrap_or_default();
+            .map_or(&[][..], Vec::as_slice);
         let added_lanes = self.store.crew_added_lanes(&facts.task.id)?;
         let mut lanes = Vec::new();
         let mut commits = BTreeMap::new();

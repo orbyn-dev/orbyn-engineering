@@ -3,7 +3,7 @@ use orbyn_contracts::CrewFeatureHealth;
 use rusqlite::params;
 use serde_json::json;
 
-use super::{audit, check_trusted, list_features_in_conn};
+use super::{audit, check_trusted_conn, list_features_in_conn};
 use crate::Store;
 use crate::error::Result;
 
@@ -18,7 +18,7 @@ impl Store {
         updated_at: &str,
     ) -> Result<Vec<CrewFeatureHealth>> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             let features = list_features_in_conn(tx, project_id)?;
             audit(
                 tx,

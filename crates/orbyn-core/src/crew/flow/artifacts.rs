@@ -82,9 +82,18 @@ struct PatchChange {
     truncated: bool,
 }
 
+struct ArtifactContext {
+    facts: Facts,
+    scrub: Scrub,
+    building: String,
+    head: Option<String>,
+    head_absent: Option<String>,
+    author: Option<String>,
+    branch: Option<String>,
+}
+
 impl Core {
-    /// One task's checks, the artifacts they named, the change they read and the commit the checkout is on now.
-    pub async fn crew_flow_task_artifacts(&self, id: &str) -> Result<wire::FlowTaskArtifacts> {
+    async fn load_artifact_context(&self, id: &str) -> Result<ArtifactContext> {
         self.crew_preview_only()?;
         valid_id(id)?;
         let task = self
@@ -95,25 +104,39 @@ impl Core {
         let person = self.display_redactor()?;
         let facts = self.flow_facts(task)?;
         let scrub = Scrub::of_run(self, &person, &facts.task.crew_id, &facts.task.id)?;
-        // The task that is building now: the latest fix when a finding sent one, else the task itself. Its rows are the ones
-        // the checks bar counts, and the newest of them is the verification that decided the task.
+        // Latest fix when a finding sent one, else the task itself: its rows are what checks count.
         let building = facts
             .fixes
             .last()
             .map_or_else(|| facts.task.id.clone(), |(fix, _)| fix.fix_task_id.clone());
-        let build_final = facts.fixes.last().is_none_or(|(_, state)| is_final(state));
-        let finished = is_final(&facts.task.state) && build_final;
+        let (head, head_absent) = head_of(&facts).await;
+        let author = facts
+            .run
+            .as_ref()
+            .map(|r| scrub.text(&r.member, MEMBER_MAX));
+        let branch = published_branch(&self.store, &[&building, &facts.task.id], &scrub)?;
+        Ok(ArtifactContext {
+            facts,
+            scrub,
+            building,
+            head,
+            head_absent,
+            author,
+            branch,
+        })
+    }
+
+    /// One task's checks, the artifacts they named, the change they read and the commit the checkout is on now.
+    pub async fn crew_flow_task_artifacts(&self, id: &str) -> Result<wire::FlowTaskArtifacts> {
+        let ctx = self.load_artifact_context(id).await?;
+        let build_final = ctx.facts.fixes.last().is_none_or(|(_, s)| is_final(s));
+        let finished = is_final(&ctx.facts.task.state) && build_final;
         let repros: Vec<(String, String)> = if finished {
             self.store
-                .crew_repros_of(&facts.task.id)?
+                .crew_repros_of(&ctx.facts.task.id)?
                 .iter()
                 .filter_map(|repro| serde_json::from_str::<wire::CrewCheck>(&repro.repro).ok())
-                .map(|check| {
-                    (
-                        check.id.as_str().to_owned(),
-                        check.proves.as_str().to_owned(),
-                    )
-                })
+                .map(|c| (c.id.as_str().to_owned(), c.proves.as_str().to_owned()))
                 .collect()
         } else {
             Vec::new()
@@ -126,35 +149,30 @@ impl Core {
                         && row.proves.as_str() == proves.as_str()
                 })
         };
-        let kinds = self.check_kinds(&building)?;
-        let pruned = self.store.crew_pruned_artifacts(&building)?;
-        let checks: Vec<wire::FlowCheck> = facts
+        let kinds = self.check_kinds(&ctx.building)?;
+        let pruned = self.store.crew_pruned_artifacts(&ctx.building)?;
+        let checks: Vec<wire::FlowCheck> = ctx
+            .facts
             .build_evidence
             .iter()
             .take(CHECKS_MAX)
             .map(|row| {
                 let show_text = finished && !is_repro_or_finding(row);
-                flow_check(row, &building, &kinds, &scrub, show_text, &pruned)
+                flow_check(row, &ctx.building, &kinds, &ctx.scrub, show_text, &pruned)
             })
             .collect();
-        let truncated = facts.build_evidence.len() > CHECKS_MAX;
-        let (diff, diff_absent) = diff_of(&facts, &scrub).await;
-        let (head, head_absent) = head_of(&facts).await;
-        let author = facts
-            .run
-            .as_ref()
-            .map(|run| scrub.text(&run.member, MEMBER_MAX));
-        let branch = published_branch(&self.store, &[&building, &facts.task.id], &scrub)?;
+        let truncated = ctx.facts.build_evidence.len() > CHECKS_MAX;
+        let (diff, diff_absent) = diff_of(&ctx.facts, &ctx.scrub).await;
         Ok(wire::FlowTaskArtifacts {
-            crew: facts.task.crew_id.clone(),
-            task: facts.task.id.clone(),
+            crew: ctx.facts.task.crew_id,
+            task: ctx.facts.task.id,
             checks,
             diff,
             diff_absent,
-            author,
-            branch,
-            head,
-            head_absent,
+            author: ctx.author,
+            branch: ctx.branch,
+            head: ctx.head,
+            head_absent: ctx.head_absent,
             finished,
             truncated,
         })
@@ -166,64 +184,43 @@ impl Core {
         &self,
         id: &str,
     ) -> Result<wire::FlowTaskArtifactDiff> {
-        self.crew_preview_only()?;
-        valid_id(id)?;
-        let task = self
-            .store
-            .crew_task(id)?
-            .filter(|_| self.store.crew_task_is_work(id).unwrap_or(false))
-            .ok_or_else(|| CoreError::NotFound("task".into()))?;
-        let person = self.display_redactor()?;
-        let facts = self.flow_facts(task)?;
-        let scrub = Scrub::of_run(self, &person, &facts.task.crew_id, &facts.task.id)?;
-        let building = facts
-            .fixes
-            .last()
-            .map_or_else(|| facts.task.id.clone(), |(fix, _)| fix.fix_task_id.clone());
-        let checked_commit_raw: Option<String> = facts.build_evidence.iter().rev().find_map(|e| {
-            let commit = e.commit.as_str().trim();
-            (!commit.is_empty()).then(|| commit.to_owned())
-        });
-        let checked_commit = checked_commit_raw.as_deref().map(|c| scrub.text(c, 64));
-        let (checkout, base_raw) = match facts.run.as_ref() {
+        let ctx = self.load_artifact_context(id).await?;
+        let checked_commit_raw: Option<String> =
+            ctx.facts.build_evidence.iter().rev().find_map(|e| {
+                let commit = e.commit.as_str().trim();
+                (!commit.is_empty()).then(|| commit.to_owned())
+            });
+        let checked_commit = checked_commit_raw.as_deref().map(|c| ctx.scrub.text(c, 64));
+        let (checkout, base_raw) = match ctx.facts.run.as_ref() {
             Some(run) => (run.worktree.as_deref(), run.base_commit.as_deref()),
             None => (None, None),
         };
-        let base = base_raw.map(|b| scrub.text(b, 64));
-        let (head, head_absent) = head_of(&facts).await;
-        let author = facts
-            .run
-            .as_ref()
-            .map(|run| scrub.text(&run.member, MEMBER_MAX));
-        let branch = published_branch(&self.store, &[&building, &facts.task.id], &scrub)?;
-        let mut lease = lease_paths(&self.store, &building, &scrub)?;
-        if lease.is_empty() && building != facts.task.id {
-            lease = lease_paths(&self.store, &facts.task.id, &scrub)?;
+        let base = base_raw.map(|b| ctx.scrub.text(b, 64));
+        let mut lease = lease_paths(&self.store, &ctx.building, &ctx.scrub)?;
+        if lease.is_empty() && ctx.building != ctx.facts.task.id {
+            lease = lease_paths(&self.store, &ctx.facts.task.id, &ctx.scrub)?;
         }
-
-        let (patch_change, diff_absent) =
-            pinned_patch_diff(checkout, base_raw, checked_commit_raw.as_deref(), &scrub).await;
+        let (patch_change, diff_absent) = pinned_patch_diff(
+            checkout,
+            base_raw,
+            checked_commit_raw.as_deref(),
+            &ctx.scrub,
+        )
+        .await;
         let (files, files_total, added, removed, truncated) = match patch_change {
-            Some(change) => (
-                change.files,
-                change.total,
-                change.added,
-                change.removed,
-                change.truncated,
-            ),
+            Some(c) => (c.files, c.total, c.added, c.removed, c.truncated),
             None => (Vec::new(), 0, 0, 0, false),
         };
-
         Ok(wire::FlowTaskArtifactDiff {
-            crew: facts.task.crew_id,
-            task: facts.task.id,
+            crew: ctx.facts.task.crew_id,
+            task: ctx.facts.task.id,
             base,
             checked_commit,
-            head,
-            head_absent,
+            head: ctx.head,
+            head_absent: ctx.head_absent,
             diff_absent,
-            author,
-            branch,
+            author: ctx.author,
+            branch: ctx.branch,
             lease,
             files_total,
             added,

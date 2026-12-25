@@ -24,6 +24,9 @@ mod policy_tests;
 #[cfg(test)]
 #[path = "tests/stream_overlay_tests.rs"]
 mod stream_overlay_tests;
+#[cfg(test)]
+#[path = "tests/support.rs"]
+mod test_support;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};

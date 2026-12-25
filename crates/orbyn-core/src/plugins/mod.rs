@@ -84,7 +84,6 @@ impl Core {
                     .enabled;
             }
         }
-        target.always_enableable = true;
         discovery::invalidate_cache();
         Ok(target)
     }

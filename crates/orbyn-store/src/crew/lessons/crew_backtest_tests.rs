@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::{Connection, params};
+use rusqlite::params;
 
 use super::*;
 use crate::testing::TempDir;
@@ -89,21 +89,7 @@ fn migration_49_follows_48_and_applies_on_a_database_with_old_rows() {
     assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
     assert!(versions.contains(&49));
 
-    let dir = TempDir::new();
-    let path = dir.path().join("old.db");
-    let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(
-        "PRAGMA foreign_keys=ON; CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL)",
-    )
-    .unwrap();
-    for (version, sql) in migrations::MIGRATIONS.iter().filter(|(v, _)| *v <= 48) {
-        conn.execute_batch(sql).unwrap();
-        conn.execute(
-            "INSERT INTO schema_migrations VALUES (?1,'fixture')",
-            [version],
-        )
-        .unwrap();
-    }
+    let (_dir, path, conn) = crate::tests::legacy_db_at("old.db", 48, true);
     conn.execute(
         "INSERT INTO projects (id, name, path, trusted, is_git, created_at, managed, scratch)
          VALUES ('old-project', 'old', '/old', 0, 1, 't', 0, 0)",

@@ -148,7 +148,20 @@ impl LiveFrameSession for TungsteniteFrameSession {
 
     async fn close(&self) -> VoiceResult<()> {
         let _ = self.outbound_tx.send(None);
-        self.abort_tasks();
+        let (writer, reader) = match self.tasks.lock() {
+            Ok(mut guard) => (guard.0.take(), guard.1.take()),
+            Err(_) => (None, None),
+        };
+        if let Some(mut writer) = writer
+            && tokio::time::timeout(std::time::Duration::from_millis(500), &mut writer)
+                .await
+                .is_err()
+        {
+            writer.abort();
+        }
+        if let Some(reader) = reader {
+            reader.abort();
+        }
         Ok(())
     }
 }
@@ -279,5 +292,39 @@ mod tests {
         ] {
             assert_eq!(validate_live_ws_url(valid).unwrap(), valid);
         }
+    }
+
+    #[tokio::test]
+    async fn tungstenite_session_close_flushes_websocket_close_frame() {
+        use super::{LiveFrameTransport, TungsteniteWsTransport};
+        use futures_util::StreamExt as _;
+        use tokio::net::TcpListener;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.expect("accept");
+            let mut ws = tokio_tungstenite::accept_async(tcp)
+                .await
+                .expect("handshake");
+            ws.next().await
+        });
+
+        let url = format!("ws://127.0.0.1:{}/live", addr.port());
+        let (session, _rx) = TungsteniteWsTransport
+            .connect(&url, Vec::new())
+            .await
+            .expect("connect");
+        session.close().await.expect("close");
+
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(2), server)
+            .await
+            .expect("server timely")
+            .expect("server join");
+        assert!(
+            matches!(frame, Some(Ok(Message::Close(_)))),
+            "expected graceful WebSocket Close frame, got {frame:?}"
+        );
     }
 }
