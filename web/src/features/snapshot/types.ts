@@ -115,17 +115,6 @@ export interface SnapShotTarget {
   focus?(): void;
 }
 
-export const DEFAULT_SNAPSHOT_SETTINGS: SnapShotSettings = {
-  snapshot_enabled: true,
-  snapshot_shortcut: { kind: "chord", key: " ", mod: false, shift: false, alt: true, ctrl: false },
-  snapshot_include_accessibility: false,
-  snapshot_play_sound: true,
-  snapshot_sound: "soft-pop",
-  snapshot_flash: true,
-  snapshot_animations: true,
-  snapshot_excluded_apps: [],
-};
-
 export const MAX_EXCLUDED_APPS = 64;
 export const MAX_EXCLUDED_APP_LENGTH = 255;
 
@@ -332,8 +321,6 @@ export const BUILT_IN_EXCLUDED_APPS = [
   "Keychain Access",
   "Passwords",
 ] as const;
-
-export const SNAPSHOT_BUTTON_LABEL = "Snap Shot";
 
 /** The design frame ids the preview draws through the mock (docs/match-kit.md). */
 export const SNAPSHOT_FRAMES = [

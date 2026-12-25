@@ -12,7 +12,7 @@ import { ErrorState, NarrowBack } from "../../product/ui/states";
 import { useSkills } from "./skillsStore";
 import { useCrewSkills } from "./crewSkills";
 import { AddedGroup, ProposedGroup } from "./AddedSkillsSection";
-import { PersonalSkillView } from "./PersonalSkillView";
+import { PersonalSkillView, SkillsCrumbs } from "./PersonalSkillView";
 import { SkillsLibraryPanel } from "./library/SkillsLibrary";
 import "./skills.css";
 
@@ -114,32 +114,6 @@ export function SkillsPage({ skill }: { skill?: string }) {
     }
   }, [skill, ready, known, opened]);
 
-  // The phone has no persistent sidebar: keep a way out even while the catalog cannot load.
-  if (phone && !result.data) {
-    return <section className="skills-page" aria-label={skill === undefined ? "Skills" : "Skill"}>
-      <header className="skills-heading">
-        <NarrowBack to={skill === undefined ? undefined : { name: "skills", projectId }} />
-        <h1 tabIndex={-1} data-page-title>{skill ?? "Skills"}</h1>
-      </header>
-      {result.error ? (
-        <div className="skills-content">
-          <ErrorState title="Couldn't load skills" failure={result.error} onRetry={() => void result.reload()} />
-          {skill === undefined ? <SkillsLibraryPanel /> : null}
-        </div>
-      ) : slow ? <div className="skills-loading" role="status" aria-label="Loading skills">
-          {Array.from({ length: 6 }, (_, index) => <div className="skills-placeholder" key={index} />)}
-        </div> : null}
-    </section>;
-  }
-  if (!result.data && !result.error) {
-    return slow ? (
-      <div className="skills-loading" role="status" aria-label="Loading skills">
-        {Array.from({ length: 6 }, (_, index) => (
-          <div className="skills-placeholder" key={index} />
-        ))}
-      </div>
-    ) : null;
-  }
   if (!result.data && result.error) {
     return (
       <section className="skills-page" aria-label={skill === undefined ? "Skills" : "Skill"}>
@@ -156,7 +130,32 @@ export function SkillsPage({ skill }: { skill?: string }) {
       </section>
     );
   }
-  if (!result.data || !entries) return null;
+  // The phone has no persistent sidebar: keep a way out even while the catalog is loading.
+  if (phone && !result.data) {
+    return (
+      <section className="skills-page" aria-label={skill === undefined ? "Skills" : "Skill"}>
+        <header className="skills-heading">
+          <NarrowBack to={skill === undefined ? undefined : { name: "skills", projectId }} />
+          <h1 tabIndex={-1} data-page-title>{skill ?? "Skills"}</h1>
+        </header>
+        {slow ? (
+          <div className="skills-loading" role="status" aria-label="Loading skills">
+            {Array.from({ length: 6 }, (_, index) => <div className="skills-placeholder" key={index} />)}
+          </div>
+        ) : null}
+      </section>
+    );
+  }
+  if (!result.data) {
+    return slow ? (
+      <div className="skills-loading" role="status" aria-label="Loading skills">
+        {Array.from({ length: 6 }, (_, index) => (
+          <div className="skills-placeholder" key={index} />
+        ))}
+      </div>
+    ) : null;
+  }
+  if (!entries) return null;
   const selected = skill === undefined ? undefined : entries.find((entry) => entry.name === skill);
   const query = search.trim().toLowerCase();
   const shown = entries.filter(
@@ -182,20 +181,7 @@ export function SkillsPage({ skill }: { skill?: string }) {
         return (
           <section className="skills-page" aria-label="Skill">
             <header className="skills-heading skills-heading-detail">
-              <nav className="skills-crumbs" aria-label="Breadcrumb">
-                <a
-                  href={routeHref({ name: "skills", projectId })}
-                  onClick={(event) => {
-                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                    event.preventDefault();
-                    navigate({ name: "skills", projectId });
-                  }}
-                >
-                  Skills
-                </a>
-                <span aria-hidden>/</span>
-                <span aria-current="page">{skill}</span>
-              </nav>
+              <SkillsCrumbs current={skill} projectId={projectId} />
               <div className="skills-heading-row">
                 <NarrowBack to={{ name: "skills", projectId }} />
                 <h1 ref={heading} tabIndex={-1} data-page-title>
@@ -211,24 +197,10 @@ export function SkillsPage({ skill }: { skill?: string }) {
       return null;
     }
     const label = selected.category.trim();
-    const backHref = routeHref({ name: "skills", projectId });
     return (
       <section className="skills-page" aria-label="Skill">
         <header className="skills-heading skills-heading-detail">
-          <nav className="skills-crumbs" aria-label="Breadcrumb">
-            <a
-              href={backHref}
-              onClick={(event) => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                event.preventDefault();
-                navigate({ name: "skills", projectId });
-              }}
-            >
-              Skills
-            </a>
-            <span aria-hidden>/</span>
-            <span aria-current="page">{selected.name}</span>
-          </nav>
+          <SkillsCrumbs current={selected.name} projectId={projectId} />
           <div className="skills-heading-row">
             <NarrowBack to={{ name: "skills", projectId }} />
             <h1 ref={heading} tabIndex={-1} data-page-title>

@@ -1,4 +1,5 @@
 import { bridge } from "../../../api/bridge";
+import { isRecord } from "../../../lib/storage";
 import { DOUBLE_ESC_WINDOW_MS } from "../../../product/shell/shortcutLabels";
 
 export { DOUBLE_ESC_WINDOW_MS };
@@ -19,10 +20,6 @@ type TauriBridge = {
   transformCallback?: (callback: (event: unknown) => void, once?: boolean) => number;
   unregisterCallback?: (id: number) => void;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function unwrapEventPayload(message: unknown): unknown {
   return isRecord(message) && "payload" in message ? message.payload : message;

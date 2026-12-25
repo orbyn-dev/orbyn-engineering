@@ -49,8 +49,6 @@ interface SnapshotRuntimeState {
   testCaptureWorked: boolean;
   testDraft: SnapShotDraft | null;
   flashing: boolean;
-  /** What the shell last answered to `snapshot_configure`, so the same settings are not sent twice. */
-  lastSent: string | null;
   start(): Promise<void>;
   refreshState(): Promise<void>;
   configureNow(): Promise<void>;
@@ -168,7 +166,6 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
   testCaptureWorked: false,
   testDraft: null,
   flashing: false,
-  lastSent: null,
 
   async start() {
     if (started) return started;
@@ -349,7 +346,7 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
   async setupAction(action) {
     if (action === "allow_accessibility" && !SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE) return;
     if (action === "allow_screen_recording" && !SNAPSHOT_SETUP_AVAILABLE) return;
-    const { client, state } = get();
+    const { client } = get();
     if (!client) return;
     if (action === "test_capture") {
       await get().testCapture();
@@ -360,11 +357,8 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
       set({ state: answer });
       if (action === "allow_screen_recording") {
         set({ waitingFor: answer.permissions.screen_recording ? null : "screen_recording" });
-      } else if (action === "allow_accessibility") {
-        set({ waitingFor: answer.permissions.accessibility ? null : "accessibility" });
       }
       if (!answer.supported) set({ status: "hidden" });
-      if (state === null) set({ state: answer });
     } catch {
       // The dialog keeps showing the last state it read; nothing is claimed.
     }
@@ -406,12 +400,8 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
       const seq = ++stateSeq;
       try {
         const state = await client.configure(settings);
-        const lastSent = JSON.stringify(settings);
-        if (seq !== stateSeq) {
-          set({ lastSent });
-          return;
-        }
-        set({ state, status: state.supported ? "ready" : "hidden", lastSent });
+        if (seq !== stateSeq) return;
+        set({ state, status: state.supported ? "ready" : "hidden" });
       } catch {
         // The shell keeps what it had; the state still says what it last read.
       }

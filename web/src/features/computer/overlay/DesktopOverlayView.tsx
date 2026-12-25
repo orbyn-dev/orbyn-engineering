@@ -52,9 +52,6 @@ function buildStateFromProps(
   mode: OverlayMode | null | undefined,
 ): OverlayState {
   let state = initialState ?? createEmptyOverlayState(mode ?? null);
-  if (mode !== undefined && initialState === undefined) {
-    state = applyOverlayMode(state, mode);
-  }
   if (commands && commands.length > 0) {
     const now = Date.now();
     for (const cmd of commands) {

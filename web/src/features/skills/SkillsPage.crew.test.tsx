@@ -81,9 +81,9 @@ function stubFetch() {
     }),
   );
 }
-const json = (answer: Answer) => {
-  if (answer === "never") return new Promise<Response>(() => undefined) as unknown as Response;
-  return new Response(answer.body === undefined ? null : JSON.stringify(answer.body), { status: answer.status });
+const json = (answer: Answer): Promise<Response> => {
+  if (answer === "never") return new Promise<Response>(() => undefined);
+  return Promise.resolve(new Response(answer.body === undefined ? null : JSON.stringify(answer.body), { status: answer.status }));
 };
 
 beforeEach(() => {

@@ -4,11 +4,13 @@ import { api } from "../../../api/client";
 import { canSendPersonKey } from "../../../api/personKey";
 import type { AppConsentDecision, AppConsentGrant, Approval, JsonValue } from "../../../api/types";
 import { clockTime } from "../../../lib/format";
+import { isRecord } from "../../../lib/storage";
 import { toFailure } from "../../../lib/useAsync";
 import { useConnectionKind } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { approvalFromContent } from "../../../product/timeline/projection";
+import { readOptionalString as readString, safePreviewDataUrl as safeImageDataUrl } from "../control/computerTccBridge";
 import "./consent.css";
 
 export interface ComputerConsentCardProps {
@@ -35,22 +37,6 @@ const OUTCOMES = {
   denied: { icon: CircleSlash, label: "Declined" },
   expired: { icon: Clock, label: "Expired" },
 } as const;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function readString(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function safeImageDataUrl(value: string | null | undefined): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.startsWith("data:image/") ? trimmed : null;
-}
 
 function parseConsentDetail(detail: JsonValue): ParsedConsentDetail {
   if (!isRecord(detail)) {
