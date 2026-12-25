@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, Star } from "lucide-react";
 import type { EngineStatus, ModelInfo } from "../../../../../api/types";
+import type { EngineControlMatrixEntry } from "../../../../../generated/EngineControlMatrixEntry";
 import type { ProviderInstanceRecord } from "../../providerInstanceData";
 import { toFailure } from "../../../../../lib/useAsync";
 import { arrangeModels, effortOption, favouritesFact, favouritesLimitError, favouritesOf, modelKey, nextModelFavourites, staleFavourites, staleFavouritesFact, useEngineModels, useModelStore } from "../../../../../product/state/modelStore";
@@ -10,14 +11,13 @@ import { NativeButton, StatusPill, ToggleSwitch } from "../../../../../ui/native
 import { Callout, Facts, SummaryStrip } from "../providerReadinessUi";
 import { familyOf, formatProbeTime, instanceLabel, relativeFrom } from "../providerWorkspaceData";
 import { useCustomModels, useModelListPreferences } from "../../ProviderParts";
-import type { MatrixEntry } from "../providerWorkspaceData";
 import { listEngineModelsIncludingHidden } from "../../../api";
 
 export interface ModelsAreaProps {
   engine: EngineStatus;
   engines: readonly EngineStatus[];
   instances: readonly ProviderInstanceRecord[];
-  matrix: MatrixEntry | null;
+  matrix: EngineControlMatrixEntry | null;
   onOpenConnections(): void;
   onOpenBehavior(): void;
 }
@@ -127,12 +127,26 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
   const hiddenModels = hidden.filter((entry) => entry.startsWith(`${account.id}:`));
   const hiddenKey = hiddenModels.join("\n");
   const [hiddenLabels, setHiddenLabels] = useState<readonly ModelInfo[]>([]);
+  const [hiddenLabelsError, setHiddenLabelsError] = useState<string | null>(null);
   useEffect(() => {
-    if (hiddenKey === "") { setHiddenLabels([]); return; }
+    if (hiddenKey === "") {
+      setHiddenLabels([]);
+      setHiddenLabelsError(null);
+      return;
+    }
+    setHiddenLabels([]);
+    setHiddenLabelsError(null);
     const abort = new AbortController();
-    void listEngineModelsIncludingHidden(account.id, abort.signal).then((listing) => {
-      if (!abort.signal.aborted) setHiddenLabels(listing.models);
-    }, () => undefined);
+    void listEngineModelsIncludingHidden(account.id, abort.signal).then(
+      (listing) => {
+        if (!abort.signal.aborted) setHiddenLabels(listing.models);
+      },
+      (failure: unknown) => {
+        if (abort.signal.aborted) return;
+        setHiddenLabels([]);
+        setHiddenLabelsError(toFailure(failure).message);
+      },
+    );
     return () => abort.abort();
   }, [account.id, hiddenKey]);
   const favouriteButton = (id: string, label: string, favorited: boolean) => (
@@ -338,6 +352,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
       {hiddenModels.length > 0 ? (
         <section className="pw-hidden-models" aria-label="Hidden models">
           <h3 className="pw-h">Hidden models</h3>
+          {hiddenLabelsError ? <p className="pw-error" role="alert">Couldn’t read hidden model names: {hiddenLabelsError}</p> : null}
           <div className="pw-table-wrap">
             <table className="pw-table" aria-label={`Hidden models for ${accountName}`}>
               <tbody>

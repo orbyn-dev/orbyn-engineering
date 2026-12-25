@@ -6,9 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkLaunchArgs, parseCompactCommand, piLaunch, recordFramer, resolveModelSlug } from "../../src/families/pi.mjs";
-import { replayPi } from "./replayPi.mjs";
 import { settle as settleMs } from "../support/harness.mjs";
-import { boot, endRun, fixture, idleState, MODEL_STATE, open, piFor, ready, recordedInventory, run, scriptedPi, startRun, synth, user } from "./piHelpers.mjs";
+import { boot, endRun, fixture, idleState, open, piFor, ready, recordedInventory, run, scriptedPi, startRun, synth } from "./piHelpers.mjs";
 
 // ---- launch --------------------------------------------------------------------------------------------------------------
 

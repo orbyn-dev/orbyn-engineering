@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use orbyn_harness::{
-    AdmittedProviderPlan, AuthMode, CustomEndpointError, EndpointUrlMode, ProviderProfile,
-    ProviderProtocol, ProviderValidationError, VerificationState,
+    AuthMode, CustomEndpointError, EndpointUrlMode, ProviderProtocol, ProviderValidationError,
+    VerificationState,
 };
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -412,26 +412,7 @@ async fn keyed_profile_probe_revision_secret_isolation_revocation_and_reset() {
 
     // Revoking propagates to the credential resolver so resolve() returns Revoked.
     mgr.revoke_profile_credential("keyed-1").expect("revoke");
-    let plan = AdmittedProviderPlan::from_profile(
-        &ProviderProfile {
-            profile_id: rev2.profile_id.clone(),
-            revision: rev2.revision,
-            name: rev2.name.clone(),
-            protocol: rev2.protocol,
-            base_url: rev2.normalized_route.clone(),
-            normalized_route: rev2.normalized_route.clone(),
-            auth_mode: rev2.auth_mode,
-            credential_ref: rev2.credential_ref.clone(),
-            model_id: rev2.model_id.clone(),
-            capabilities: rev2.capabilities.clone(),
-            verification: rev2.verification,
-            explicit_local_trust: rev2.explicit_local_trust,
-            extra_headers: rev2.extra_headers.clone(),
-        },
-        &rev2.model_id,
-        0,
-    )
-    .expect("plan");
+    let plan = super::secret_tests::plan_for(&rev2);
     assert_eq!(
         resolver.resolve(&plan).unwrap_err(),
         CredentialError::Revoked

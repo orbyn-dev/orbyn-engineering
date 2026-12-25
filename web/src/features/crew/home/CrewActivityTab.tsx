@@ -1,5 +1,5 @@
 import "./styles/activityReports.css";
-import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
+import { usageLimitCopy } from "../../../lib/format";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
@@ -24,12 +24,9 @@ import { RunDiagramAction } from "./RunDiagram";
 import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
 import {
   OUTCOME_FOR_STATUS,
-  buildActivityItems,
   type ActivityBot,
   type ActivityFilter,
   type ActivityItem,
-  type ActivityOutcome,
-  type BuildActivityOptions,
 } from "./crewActivityModel";
 import { PLAIN_STATUS, botStateForPlainStatus } from "./crewFormat";
 import { resolveConfiguredBotAvatar } from "./crewProfileModel";
@@ -42,14 +39,6 @@ import { liveBotIdsFromItems, type ActivityRunRow } from "./continuity/activityR
 import { useActivityRunRows } from "./continuity/useActivityRunRows";
 import { liveHumanStopOf, useLiveHumanStopsRevision } from "../shared/liveStop";
 import { useProjectProofRows } from "./proof/useProjectProofRows";
-
-export {
-  buildActivityItems,
-  type ActivityFilter,
-  type ActivityItem,
-  type ActivityOutcome,
-  type BuildActivityOptions,
-};
 
 export function BackgroundActivityReader({
   projectId,
@@ -415,6 +404,18 @@ function CrewActivityContent({
     );
   }
 
+  const requestedGoal = route.name === "crew" && route.tab === "activity" ? route.goal : undefined;
+  const projectRecordsBlock = project?.trusted && filter === "all" && !remote ? (
+    <ActivityRecords key={`activity-${project.id}`} projectId={project.id} onOpenDestination={openRecord} onOpenerReady={restoreOpener} />
+  ) : null;
+  const goalActivityBlock = filter === "all" && project ? (
+    <CrewGoalActivity
+      projectId={project.id}
+      goals={activityData.goals}
+      requested={requestedGoal}
+    />
+  ) : null;
+
   return (
     <div className="ch-body" ref={bodyRef}>
       {renderBgReader && project ? (
@@ -441,21 +442,13 @@ function CrewActivityContent({
       {filter === "watches" ? <BackgroundTab /> : null}
       {filter === "watches" ? null : <>
 
-      {project?.trusted && filter === "all" && !remote && (
-        <ActivityRecords key={`activity-${project.id}`} projectId={project.id} onOpenDestination={openRecord} onOpenerReady={restoreOpener} />
-      )}
+      {requestedGoal ? goalActivityBlock : projectRecordsBlock}
       {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={`steps-${project.id}`} project={project.id} />}
       {filter === "all" && !remote ? <ActivityProofRows rows={proofRows} /> : null}
       {filter === "all" && !remote && project ? <ActivityRunRows rows={runRows} /> : null}
-      {filter === "all" && project && (
-        <CrewGoalActivity
-          projectId={project.id}
-          goals={activityData.goals}
-          requested={route.name === "crew" && route.tab === "activity" ? route.goal : undefined}
-        />
-      )}
+      {requestedGoal ? projectRecordsBlock : goalActivityBlock}
 
-      {filter === "reviewer" || reviewerItems.length > 0 ? (
+      {filter === "reviewer" || finishedCount + blockedCount + attentionCount > 0 ? (
         <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
           <div className="ch-ledger-head">
             <BotFace role="reviewer" faceStyle={reviewerAvatar.faceStyle} shape={reviewerAvatar.silhouetteShape} color={reviewerAvatar.color} sunglasses={reviewerAvatar.sunglasses} phaseSeed="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
@@ -472,7 +465,6 @@ function CrewActivityContent({
       {project?.is_git && (filter === "all" || filter === "reviewer") ? (
         <SemReviewCertificate
           projectId={project.id}
-          animated={animated}
           icon={<BotFace role="reviewer" faceStyle={reviewerAvatar.faceStyle} shape={reviewerAvatar.silhouetteShape} color={reviewerAvatar.color} sunglasses={reviewerAvatar.sunglasses} phaseSeed="reviewer" size={24} halo animated={animated} />}
         />
       ) : null}

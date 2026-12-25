@@ -3,6 +3,7 @@
 use orbyn_contracts::{
     AppConsentGrant, ComputerMode, ComputerUseConfig, LiveTalkerProvider, LiveTurnDetectionMode,
     LiveTurnEagerness, UpsertAppConsentGrantRequest, VoiceConfig, VoiceEngineKind, VoiceInputMode,
+    VoiceRoutingMode,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde_json::Value;
@@ -13,6 +14,8 @@ use crate::{AuditRecord, Store, insert_audit, parse_json, parse_wire, wire_name}
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod voice_tests;
 
 const COMPUTER_USE_PLUGIN_ID: &str = "computer_use";
 const STREAMING_VOICE_PLUGIN_ID: &str = "streaming_voice";
@@ -187,6 +190,18 @@ fn voice_from_row(row: StoredPluginState) -> VoiceConfig {
         live_model: row
             .config_json
             .get("live_model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+        routing_mode: row
+            .config_json
+            .get("routing_mode")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<VoiceRoutingMode>(value).ok()),
+        fast_talker_model: row
+            .config_json
+            .get("fast_talker_model")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|value| !value.is_empty())

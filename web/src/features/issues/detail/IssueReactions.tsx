@@ -5,11 +5,11 @@ import { canSendPersonKey } from "../../../api/personKey";
 import { useUi } from "../../../product/state/ui";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
-import { issuesApi, markNotOffered, useReactRefused } from "../api";
+import { issuesApi, markNotOffered, useRefused } from "../api";
 import type { IssueDetail, IssueReaction } from "../contract";
 import { routeAbsent } from "../model/edit";
 import type { IssueWriter } from "./IssueEdit";
-import { capText, reasonOf } from "../model/model";
+import { capped, reasonOf } from "../model/model";
 
 /** The eight the react route takes, in issue-write-reactions' order and words. Azure DevOps has six and refuses the other two. */
 const REACTIONS: { value: IssueReaction; label: string }[] = [
@@ -30,7 +30,7 @@ const KNOWN: Record<string, string> = {
 
 /** The tracker's own word for a reaction (`THUMBS_UP`) mapped to the name every tracker's word means; an unknown one keeps its word. */
 function reactionWord(content: string): string {
-  return KNOWN[content.toLowerCase().replace(/[^a-z]/g, "")] ?? capText(content, 40);
+  return KNOWN[content.toLowerCase().replace(/[^a-z]/g, "")] ?? capped(content, 40);
 }
 
 /**
@@ -43,7 +43,7 @@ function reactionWord(content: string): string {
  * control rather than offer one that cannot work. A first "no such route" hides the bar for the life of the client.
  */
 export function ReactionBar({ issue, write, writing }: { issue: IssueDetail; write: IssueWriter; writing: boolean }) {
-  const refused = useReactRefused();
+  const refused = useRefused("react");
   const pushToast = useUi((state) => state.pushToast);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const sending = useRef(false);

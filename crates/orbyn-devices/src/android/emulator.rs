@@ -7,7 +7,7 @@
 //! for is `crashed`, with the exit code (a signal is 128 plus its number; unknown after a core restart) kept in
 //! memory for ten minutes. Nothing here runs a command except the fixed `ps` start-time read on a host without `/proc`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -144,6 +144,7 @@ impl Default for Timing {
 #[derive(Default)]
 struct State {
     owned: HashMap<String, Owned>,
+    adopted: HashSet<String>,
     crashed: HashMap<String, Crash>,
 }
 
@@ -243,6 +244,7 @@ impl Emulators {
         };
         let mut state = self.lock();
         state.crashed.remove(avd);
+        state.adopted.remove(avd);
         state.owned.insert(avd.to_owned(), owned.clone());
         self.write_sidecar(&owned);
         owned
@@ -303,6 +305,7 @@ impl Emulators {
         }
         let expected = owned.expected_stop;
         state.owned.remove(avd);
+        state.adopted.remove(avd);
         // A zero exit is the person closing the emulator, not a crash.
         if !expected && exit_code != Some(0) {
             state.crashed.insert(
@@ -341,9 +344,40 @@ impl Emulators {
         self.inner.ops.signal(owned.pid, signal)
     }
 
-    pub(crate) async fn wait_gone(&self, avd: &str, within: Duration) -> bool {
+    /// Reaps an adopted emulator once its OS process has exited (`start_time(pid)` is `None`).
+    /// When `reap_on_reuse` is true (after we already signalled the verified process), a changed
+    /// `Some(other)` start time is also reaped; before signalling, a changed start time indicates
+    /// PID reuse and is left un-reaped so callers fail closed as timeout without signalling.
+    fn reap_adopted_if_gone(&self, avd: &str, reap_on_reuse: bool) {
+        let probe = {
+            let state = self.lock();
+            if !state.adopted.contains(avd) {
+                return;
+            }
+            state.owned.get(avd).cloned()
+        };
+        if let Some(owned) = probe {
+            let current = self.inner.ops.start_time(owned.pid);
+            let exited = owned.start_time.is_none() || current.is_none();
+            let reused = current.is_some() && current != owned.start_time;
+            if exited || (reap_on_reuse && reused) {
+                self.finish(avd, owned.pid, None);
+            }
+        }
+    }
+
+    async fn wait_gone(
+        &self,
+        avd: &str,
+        within: Duration,
+        probe_adopted: bool,
+        reap_on_reuse: bool,
+    ) -> bool {
         let deadline = tokio::time::Instant::now() + within;
         loop {
+            if probe_adopted {
+                self.reap_adopted_if_gone(avd, reap_on_reuse);
+            }
             if !self.is_running(avd) {
                 return true;
             }
@@ -358,14 +392,17 @@ impl Emulators {
     /// signal only goes to a pid whose start time still matches. `true` when the child is gone.
     pub(crate) async fn end_owned(&self, avd: &str) -> bool {
         let timing = self.inner.timing;
-        if self.wait_gone(avd, timing.stop_wait).await {
+        if self.wait_gone(avd, timing.stop_wait, true, false).await {
             return true;
         }
+        let mut signalled = false;
         for signal in [Signal::Term, Signal::Kill] {
             if !self.signal_owned(avd, signal) {
+                self.reap_adopted_if_gone(avd, signalled);
                 return !self.is_running(avd);
             }
-            if self.wait_gone(avd, timing.signal_wait).await {
+            signalled = true;
+            if self.wait_gone(avd, timing.signal_wait, true, true).await {
                 return true;
             }
         }
@@ -410,6 +447,7 @@ impl Emulators {
                     continue;
                 }
                 state.owned.insert(owned.avd.clone(), owned.clone());
+                state.adopted.insert(owned.avd.clone());
             }
             self.watch_pid(owned);
         }

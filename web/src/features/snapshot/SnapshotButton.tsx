@@ -1,6 +1,6 @@
 import { Scan } from "lucide-react";
 import { NativeButton } from "../../ui/native";
-import { shortcutHint, type SnapShotShortcut } from "./types";
+import { shortcutText, type SnapShotShortcut } from "./types";
 import "./snapshot.css";
 
 /**
@@ -23,7 +23,7 @@ export function SnapshotButton({
   /** Draws as a composer + menu row instead of a bar icon button. */
   menu?: boolean;
 }) {
-  const hint = shortcutHint(shortcut, platform);
+  const hint = shortcutText(shortcut, platform);
   if (menu) {
     return (
       <button

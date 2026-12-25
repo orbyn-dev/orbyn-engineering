@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
 import type { AutopilotHeld } from "../../../../generated/AutopilotHeld";
 import { useConnection } from "../../../../product/state/connection";
@@ -16,6 +16,10 @@ beforeEach(() => {
   useConnection.setState({ remote: false });
   invoke.mockReset();
   invoke.mockImplementation(async () => randomNonce());
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 const calls = (part: string) => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes(part));
@@ -261,6 +265,30 @@ describe("useHeldCommands.approve", () => {
       });
       expect(result.current.control(row).error).toBe("Can’t reach the Orbyn service. Nothing was changed. The request is still held.");
       expect(result.current.control(row).refused).toBe(false);
+    });
+
+    it("does not fall into approveOnce recovery when verifyOnApprove pre-check fails with NETWORK_ERROR", async () => {
+      mock.reset("crew-held");
+      await inApp(true, invoke);
+      const onAnswered = vi.fn();
+      const { result } = renderHook(() => useHeldCommands(onAnswered, true));
+      await waitFor(() => expect(result.current.rows.length).toBeGreaterThan(0));
+      const row = result.current.rows.find((one) => one.id === "hold-orders")!;
+      let heldFails = 0;
+      const real = fetch;
+      vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+        if (String(input).endsWith("/approvals/held")) {
+          heldFails += 1;
+          throw new TypeError("Failed to fetch");
+        }
+        return real(input, init);
+      }));
+      await act(async () => {
+        await result.current.approve("hold-orders", gesture());
+      });
+      expect(calls("/approve-once")).toHaveLength(0);
+      expect(heldFails).toBe(1);
+      expect(result.current.control(row).error).toBe("Can’t reach the Orbyn service. Nothing was changed. The request is still held.");
     });
   });
 });

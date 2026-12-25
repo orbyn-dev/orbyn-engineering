@@ -8,12 +8,63 @@
 use orbyn_contracts::{ModelInfo, ModelOption, ModelOptionValue};
 use serde_json::{Value, json};
 
+use super::handshake::{StartFailure, open_raw};
 use super::models::{config_options, config_values, parse_session_options, select_model};
 use super::{CALL_TIMEOUT, CONFIG_PREFIX, MAX_PROBED_MODELS};
-use crate::agents::driver::EngineDriver;
 use crate::agents::driver::rpc::RpcClient;
+use crate::agents::driver::{EngineDriver, ProbeDir};
 use crate::agents::selection::EFFORT;
 use crate::error::{CoreError, Result};
+use crate::host::process::{ManagedChild, ResolvedCommand};
+
+pub(super) struct ProbeSession {
+    // Drop order: close rpc stdin, kill child, then remove temp dir.
+    pub(super) rpc: RpcClient,
+    pub(super) id: String,
+    pub(super) session: Value,
+    pub(super) init: Value,
+    _child: ManagedChild,
+    _dir: ProbeDir,
+}
+
+pub(super) async fn open_probe_session(
+    driver: &super::AcpDriver,
+    command: &ResolvedCommand,
+    family: &str,
+) -> std::result::Result<ProbeSession, StartFailure> {
+    let args: Vec<std::ffi::OsString> = driver
+        .engine
+        .args
+        .iter()
+        .map(std::ffi::OsString::from)
+        .collect();
+    let dir = ProbeDir::new().map_err(StartFailure::core)?;
+    let owned = driver.base_env();
+    let env: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let process = super::spawn::spawn_confined_for(
+        family,
+        command,
+        &args,
+        dir.path(),
+        &env,
+        None,
+        driver.secret_source.as_ref(),
+    )
+    .map_err(StartFailure::core)?;
+    let (rpc, _inbound) = RpcClient::start(process.stdin, process.stdout, true);
+    let (id, session, init) = open_raw(&rpc, dir.path(), &driver.sign_in_slot()).await?;
+    Ok(ProbeSession {
+        rpc,
+        id,
+        session,
+        init,
+        _child: process.child,
+        _dir: dir,
+    })
+}
 
 fn is_select_config(option: &Value) -> bool {
     option
@@ -211,35 +262,11 @@ pub(super) async fn probe_model_effort(
         return Ok(None);
     }
     let command = driver.resolve()?;
-    let args: Vec<std::ffi::OsString> = driver
-        .engine
-        .args
-        .iter()
-        .map(std::ffi::OsString::from)
-        .collect();
-    let dir = crate::agents::driver::ProbeDir::new()?;
-    let family = driver.family();
-    let owned = driver.base_env();
-    let env: Vec<(&str, &str)> = owned
-        .iter()
-        .map(|(key, value)| (key.as_str(), value.as_str()))
-        .collect();
-    let process = super::spawn::spawn_confined_for(
-        &family,
-        &command,
-        &args,
-        dir.path(),
-        &env,
-        None,
-        driver.secret_source.as_ref(),
-    )?;
-    let (rpc, _inbound) = RpcClient::start(process.stdin, process.stdout, true);
-    let (id, session, init) =
-        super::handshake::open_raw(&rpc, dir.path(), None, dir.path(), &driver.sign_in_slot())
-            .await
-            .map_err(|failure| *failure.error)?;
-    let found = probe_one_model(&rpc, &id, &session, model).await;
-    delete_probe_session(&rpc, &init, &id).await;
+    let probe = open_probe_session(driver, &command, "opencode")
+        .await
+        .map_err(|failure| *failure.error)?;
+    let found = probe_one_model(&probe.rpc, &probe.id, &probe.session, model).await;
+    delete_probe_session(&probe.rpc, &probe.init, &probe.id).await;
     found
 }
 

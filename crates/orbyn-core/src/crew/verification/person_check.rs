@@ -132,10 +132,18 @@ impl Core {
         }
         if task.state != "needs_person" {
             if decided {
-                return self
+                let waiting = self
                     .store
                     .crew_manual_checks_waiting(&task.id)
-                    .map_err(internal);
+                    .map_err(internal)?;
+                if task.state == "verifying" && waiting.is_empty() {
+                    if !self.person_check_gate_written(&task.id, check_id)? {
+                        let at = crate::util::unix_now();
+                        self.store_person_check_gate(&task, check_id, pass, note, at)?;
+                    }
+                    self.resume_verifying_task(&task).await?;
+                }
+                return Ok(waiting);
             }
             return Err(invalid(
                 "This task is not waiting for a person, so there is no check to decide.",
@@ -247,13 +255,175 @@ impl Core {
         let Some(task) = self.store.move_crew_task(task_id, "verifying", None).ok() else {
             return Ok(());
         };
-        let run = self
+        self.resume_verifying_task(&task).await
+    }
+
+    async fn resume_verifying_task(
+        self: &std::sync::Arc<Self>,
+        task: &crate::store::CrewTask,
+    ) -> Result<(), CrewError> {
+        let Some(run) = self.store.crew_run(&task.id).map_err(internal)? else {
+            let _ = self.store.move_crew_task(&task.id, "needs_person", None);
+            return Err(CrewError::new(
+                ErrorCode::InvalidObject,
+                "the task has no run",
+            ));
+        };
+        // Coordinate with `verify_crew_task` and any concurrent repeat decision through the
+        // DB-backed `crew_runs.verifying_since` claim: if verification is already claimed, do
+        // not double-verify or disturb the active verifier.
+        if !self
             .store
-            .crew_run(&task.id)
+            .claim_crew_verification(&task.id)
             .map_err(internal)?
-            .ok_or_else(|| CrewError::new(ErrorCode::InvalidObject, "the task has no run"))?;
-        let judged: Judgement = self.crew_verify(&task, &run).await?;
+        {
+            return Ok(());
+        }
+        let judged: Judgement = match self.crew_verify(task, &run).await {
+            Ok(judged) => judged,
+            Err(error) => {
+                let _ = self.store.move_crew_task(&task.id, "needs_person", None);
+                return Err(error);
+            }
+        };
         self.settle_crew_task(&task.id, &judged);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::json;
+
+    use crate::crew::tests::support::harness::{Turn, brief, world};
+
+    #[tokio::test]
+    async fn repeat_decision_recovers_task_stranded_in_verifying_instead_of_returning_ok() {
+        let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+        let manual_key = json!({
+            "protected_paths": [],
+            "checks": [
+                {
+                    "id": "manual-1",
+                    "kind": "manual",
+                    "params": { "name": "Confirm rollout" },
+                    "proves": "Operator approved"
+                }
+            ]
+        });
+        let (started, is_err) = w.start(brief(json!({})), manual_key).await;
+        assert!(!is_err, "{started}");
+        let task_id = started["task"].as_str().unwrap().to_owned();
+        w.core
+            .store
+            .begin_crew_verification(&task_id, "engine-run-1", None)
+            .unwrap();
+        w.core
+            .store
+            .park_manual_check(&task_id, "manual-1", 100)
+            .unwrap();
+        w.core
+            .store
+            .move_crew_task(&task_id, "needs_person", None)
+            .unwrap();
+        w.core
+            .store
+            .decide_manual_check(&task_id, "manual-1", true, None, 101)
+            .unwrap();
+        // Simulate a task left stranded in `verifying` with no run row (e.g., after a resume failure).
+        w.core
+            .store
+            .move_crew_task(&task_id, "verifying", None)
+            .unwrap();
+        rusqlite::Connection::open(w.core.config.data_dir.join("orbyn.sqlite3"))
+            .unwrap()
+            .execute(
+                "DELETE FROM crew_runs WHERE task_id = ?1",
+                rusqlite::params![task_id],
+            )
+            .unwrap();
+
+        let err = w
+            .core
+            .crew_decide_manual_check(&task_id, "manual-1", true, None, "person")
+            .await
+            .expect_err(
+                "repeat decision on stranded verifying task must not silently return Ok([])",
+            );
+        assert!(err.message.contains("the task has no run"), "{err:?}");
+        assert_eq!(
+            w.task(&task_id).state,
+            "needs_person",
+            "failed resume must return stranded task to needs_person"
+        );
+    }
+
+    #[tokio::test]
+    async fn repeat_decision_while_verification_is_claimed_does_not_double_verify_or_reset_state() {
+        let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+        let manual_key = json!({
+            "protected_paths": [],
+            "checks": [
+                {
+                    "id": "manual-1",
+                    "kind": "manual",
+                    "params": { "name": "Confirm rollout" },
+                    "proves": "Operator approved"
+                }
+            ]
+        });
+        let (started, is_err) = w.start(brief(json!({})), manual_key).await;
+        assert!(!is_err, "{started}");
+        let task_id = started["task"].as_str().unwrap().to_owned();
+        w.core
+            .store
+            .begin_crew_verification(&task_id, "engine-run-1", None)
+            .unwrap();
+        w.core
+            .store
+            .park_manual_check(&task_id, "manual-1", 100)
+            .unwrap();
+        w.core
+            .store
+            .move_crew_task(&task_id, "needs_person", None)
+            .unwrap();
+        w.core
+            .store
+            .decide_manual_check(&task_id, "manual-1", true, None, 101)
+            .unwrap();
+        w.core
+            .store
+            .move_crew_task(&task_id, "verifying", None)
+            .unwrap();
+        // Simulate an active verifier (e.g., `verify_crew_task`) holding `verifying_since`.
+        assert!(w.core.store.claim_crew_verification(&task_id).unwrap());
+
+        let waiting = w
+            .core
+            .crew_decide_manual_check(&task_id, "manual-1", true, None, "person")
+            .await
+            .expect("repeat decision while claimed must return Ok without error");
+        assert!(waiting.is_empty());
+        assert_eq!(
+            w.task(&task_id).state,
+            "verifying",
+            "claimed verification must not be settled or reset to needs_person"
+        );
+        assert!(
+            w.core
+                .store
+                .crew_run(&task_id)
+                .unwrap()
+                .unwrap()
+                .verifying_since
+                .is_some(),
+            "active verifying_since claim must remain intact"
+        );
+        assert!(
+            w.core.store.crew_evidence(&task_id).unwrap().is_empty(),
+            "claimed verification must not run a second crew_verify"
+        );
     }
 }

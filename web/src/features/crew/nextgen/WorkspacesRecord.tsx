@@ -11,14 +11,16 @@ function loadLeases(projectId: string): Record<string, string> {
 }
 type Write = (action: () => Promise<unknown>) => Promise<boolean>;
 export interface TakeoverController { take(workspaceId: string): Promise<void>; release(workspaceId: string): Promise<void>; teardown(workspaceId: string): Promise<void>; }
-export function useWorkspaceTakeover(projectId: string): TakeoverController {
-  const [leases, setLeases] = useState<Record<string, string>>(() => loadLeases(projectId));
+export function useWorkspaceTakeover(projectId: string, enabled = true): TakeoverController {
+  const [leases, setLeases] = useState<Record<string, string>>(() => (enabled ? loadLeases(projectId) : {}));
   const leasesRef = useRef(leases);
   leasesRef.current = leases;
   useEffect(() => {
+    if (!enabled) return;
     try { if (Object.keys(leases).length === 0) window.sessionStorage.removeItem(storageKey(projectId)); else window.sessionStorage.setItem(storageKey(projectId), JSON.stringify(leases)); } catch { /* memory fallback */ }
-  }, [leases, projectId]);
+  }, [enabled, leases, projectId]);
   useEffect(() => {
+    if (!enabled) return;
     const entries = Object.entries(leases);
     if (entries.length === 0) return;
     const timer = window.setInterval(() => {
@@ -30,15 +32,16 @@ export function useWorkspaceTakeover(projectId: string): TakeoverController {
       }
     }, TAKEOVER_HEARTBEAT_MS);
     return () => window.clearInterval(timer);
-  }, [leases, projectId]);
+  }, [enabled, leases, projectId]);
   useEffect(() => {
+    if (!enabled) return;
     setLeases(loadLeases(projectId));
     return () => {
       const current = leasesRef.current; leasesRef.current = {};
       for (const [workspaceId, leaseId] of Object.entries(current)) void releaseWorkspaceControl(projectId, workspaceId, { leaseId }).catch(() => undefined);
       try { window.sessionStorage.removeItem(storageKey(projectId)); } catch { /* best effort */ }
     };
-  }, [projectId]);
+  }, [enabled, projectId]);
   const drop = (workspaceId: string) => setLeases((current) => {
     if (!(workspaceId in current)) return current;
     const next = { ...current }; delete next[workspaceId]; return next;
@@ -50,7 +53,7 @@ export function useWorkspaceTakeover(projectId: string): TakeoverController {
   };
 }
 export function WorkspacesRecord({ projectId, state, write, busy, takeover }: { projectId: string; state: CrewWorkspacesState; write: Write; busy: boolean; takeover?: TakeoverController; }): JSX.Element {
-  const local = useWorkspaceTakeover(projectId);
+  const local = useWorkspaceTakeover(projectId, takeover === undefined);
   const control = takeover ?? local;
   return (
     <WorkspacesCard state={state} disabled={busy}

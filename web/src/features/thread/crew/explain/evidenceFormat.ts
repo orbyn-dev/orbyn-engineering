@@ -21,13 +21,17 @@ export const EVIDENCE_LEVEL_TONE: Record<EvidenceLevel, EvidenceTone> = {
   unknown: "muted",
 };
 
-export function asRecord(value: JsonValue | undefined | null): Record<string, JsonValue | undefined> | null {
-  return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+export function asRecord(value: JsonValue | undefined | null): Record<string, JsonValue | undefined> | null;
+export function asRecord(value: unknown): Record<string, unknown> | null;
+export function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
-export function asText(value: JsonValue | undefined): string | null {
+export function asText(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
-export function asNumber(value: JsonValue | undefined): number | null {
+export function asNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 export function asStringList(value: JsonValue | undefined): string[] {

@@ -384,8 +384,8 @@ describe("IDE-P08 unified native topbar and docked live thread", () => {
     expect(screen.queryByTestId("floating-voice-pill")).toBeNull();
     expect(screen.getByTestId("voice-runtime")).toBeInTheDocument();
 
-    // Toggle docked Thread pane via button, Ctrl+Alt+B, and macOS Cmd+Option+B (event.key === "∫", code === "KeyB").
-    const threadToggle = screen.getByRole("button", { name: "Toggle Thread" });
+    // Toggle docked Chat pane via button, Ctrl+Alt+B, and macOS Cmd+Option+B (event.key === "∫", code === "KeyB").
+    const threadToggle = screen.getByRole("button", { name: "Toggle Chat" });
     expect(threadToggle).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(threadToggle);
     expect(threadToggle).toHaveAttribute("aria-pressed", "false");

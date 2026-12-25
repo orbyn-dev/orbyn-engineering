@@ -41,7 +41,6 @@ const CHECKING_USAGE: PlanUsageView = {
   plan: null,
   usedPercent: null,
   resetsLabel: null,
-  tone: "normal",
 };
 
 function ThreadStatusGlyph({ item }: { item: PopoverThreadItem }) {

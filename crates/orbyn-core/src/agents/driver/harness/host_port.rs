@@ -25,6 +25,87 @@ enum ReadFileError {
     Failed(String),
 }
 
+/// Shared harness audit entry builder for read-only, edit, and verification host ports.
+pub(super) struct HarnessAudit<'a> {
+    pub(super) action: String,
+    pub(super) target: &'a str,
+    pub(super) decision: PolicyEffect,
+    pub(super) thread_id: &'a str,
+    pub(super) run_id: &'a str,
+    pub(super) detail: serde_json::Value,
+}
+
+pub(super) fn append_harness_audit(store: &Store, entry: HarnessAudit<'_>) -> Result<(), ()> {
+    let record = AuditRecord {
+        actor: "harness".into(),
+        action: entry.action,
+        target: entry.target.to_owned(),
+        decision: Some(entry.decision),
+        source: "orbyn-harness".into(),
+        thread_id: Some(entry.thread_id.to_owned()),
+        run_id: Some(entry.run_id.to_owned()),
+        detail: entry.detail,
+    };
+    store.append_audit(&record).map(|_| ()).map_err(|_| ())
+}
+
+pub(super) fn record_tool_audit(
+    store: &Store,
+    thread_id: &str,
+    run_id: &str,
+    proposal: &ToolProposal,
+    target: &str,
+    decision: PolicyEffect,
+    extra: serde_json::Value,
+) -> Result<(), ToolOutcome> {
+    let mut detail = json!({
+        "call_id": proposal.call_id,
+        "tool": proposal.name,
+        "target": target,
+    });
+    if let (Some(base), Some(extra_map)) = (detail.as_object_mut(), extra.as_object()) {
+        for (k, v) in extra_map {
+            base.insert(k.clone(), v.clone());
+        }
+    }
+    append_harness_audit(
+        store,
+        HarnessAudit {
+            action: format!("harness.tool.{}", proposal.name),
+            target,
+            decision,
+            thread_id,
+            run_id,
+            detail,
+        },
+    )
+    .map_err(|()| ToolOutcome::Failed {
+        reason: "failed to record tool audit entry".into(),
+    })
+}
+
+pub(super) fn audit_and_deny_tool(
+    store: &Store,
+    thread_id: &str,
+    run_id: &str,
+    proposal: &ToolProposal,
+    target: &str,
+    reason: String,
+) -> ToolOutcome {
+    if let Err(err) = record_tool_audit(
+        store,
+        thread_id,
+        run_id,
+        proposal,
+        target,
+        PolicyEffect::Deny,
+        json!({ "reason": reason }),
+    ) {
+        return err;
+    }
+    ToolOutcome::Denied { reason }
+}
+
 /// Governed, run-scoped `HostPort` that permits only scoped UTF-8 reads inside `checkout`
 /// and explicitly denies all write or unknown tool calls without prompting.
 pub struct ReadOnlyHostPort {
@@ -66,37 +147,30 @@ impl ReadOnlyHostPort {
         decision: PolicyEffect,
         reason: Option<&str>,
     ) -> Result<(), ToolOutcome> {
-        let mut detail = json!({
-            "call_id": proposal.call_id,
-            "tool": proposal.name,
-            "target": target,
-        });
-        if let Some(reason) = reason {
-            detail["reason"] = json!(reason);
-        }
-        let record = AuditRecord {
-            actor: "harness".into(),
-            action: format!("harness.tool.{}", proposal.name),
-            target: target.to_owned(),
-            decision: Some(decision),
-            source: "orbyn-harness".into(),
-            thread_id: Some(self.thread_id.clone()),
-            run_id: Some(self.run_id.clone()),
-            detail,
+        let extra = match reason {
+            Some(reason) => json!({ "reason": reason }),
+            None => json!({}),
         };
-        self.store
-            .append_audit(&record)
-            .map_err(|_| ToolOutcome::Failed {
-                reason: "failed to record tool audit entry".into(),
-            })?;
-        Ok(())
+        record_tool_audit(
+            &self.store,
+            &self.thread_id,
+            &self.run_id,
+            proposal,
+            target,
+            decision,
+            extra,
+        )
     }
 
     fn audit_and_deny(&self, proposal: &ToolProposal, target: &str, reason: String) -> ToolOutcome {
-        if let Err(err) = self.record_audit(proposal, target, PolicyEffect::Deny, Some(&reason)) {
-            return err;
-        }
-        ToolOutcome::Denied { reason }
+        audit_and_deny_tool(
+            &self.store,
+            &self.thread_id,
+            &self.run_id,
+            proposal,
+            target,
+            reason,
+        )
     }
 
     async fn execute_read_file(&self, proposal: &ToolProposal) -> ToolOutcome {
@@ -196,7 +270,6 @@ impl HostPort for ReadOnlyHostPort {
             return self.audit_and_deny(&proposal, &target, reason);
         }
 
-        // 4. Dispatch strictly by tool name (each branch writes exactly one audit row).
         match proposal.name.as_str() {
             "read_file" => self.execute_read_file(&proposal).await,
             "edit_file" | "write_file" | "delete_file" | "apply_patch" => self.audit_and_deny(

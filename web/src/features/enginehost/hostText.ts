@@ -110,8 +110,9 @@ export function stateLine(row: HostRow, today = new Date()): string {
     case "starting": return "Waiting for the host to say hello. 10 seconds; 30 the first time after an update.";
     case "running": {
       const since = row.since ? new Date(row.since) : null;
-      const same = since !== null && since.toDateString() === today.toDateString();
-      return `Since ${clock(row.since)}${same ? " today" : since ? ` on ${shortDate(row.since)}` : ""}`;
+      if (since === null || Number.isNaN(since.getTime())) return "Running";
+      const same = since.toDateString() === today.toDateString();
+      return `Since ${clock(row.since)}${same ? " today" : ` on ${shortDate(row.since)}`}`;
     }
     case "stopped": return "Stopped because nothing was using it. Starts with the next thread.";
     case "not_used": return `Not used. ${plain(row.name, 60)} keeps running through its own program.`;

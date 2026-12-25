@@ -11,9 +11,8 @@ import { installMockFetch } from "../../../test-support";
 import { wire, wireWrites } from "../../../wire.test-support";
 import { seedPreference } from "../rows/seedPreference.test-support";
 import { ProvidersSection } from "./Providers";
+import { makeEngine as engine } from "./workspace/tests/test-support";
 
-const base = { capabilities: { managed: true, approvals: true }, installed: true, version: "2.1.318", auth: "logged_in", latest: null, support: "tested", update_command: null, sign_in_command: null, updating: false, problem: null } as const;
-const engine = (patch: Partial<EngineStatus>) => ({ ...base, ...patch }) as unknown as EngineStatus;
 const engines = () => [
   engine({ id: "claude", name: "Claude Code", tier: "native", path: "/opt/claude" }),
   engine({ id: "work", name: "Claude Code · Work", tier: "native", path: "/opt/work", instance_of: "claude" }),
@@ -401,7 +400,30 @@ describe("local ACP command removal", () => {
     const user = userEvent.setup();
     await seedLocalAcp(surface === "index");
     useWorkspace.setState({
-      threads: { t1: { id: "t1", title: "Debug build", engine: "acp_custom", active_run: { id: "r1" } } as never },
+      threads: {
+        t1: {
+          id: "t1",
+          project_id: "p1",
+          title: "Debug build",
+          engine: "acp_custom",
+          model: null,
+          cwd: "/code/app",
+          worktree: null,
+          skill_profile: null,
+          scratch: false,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+          last_run_state: "running",
+          active_run: {
+            id: "r1",
+            thread_id: "t1",
+            state: "running",
+            error: null,
+            started_at: "2026-01-01T00:00:00Z",
+            ended_at: null,
+          },
+        },
+      },
     });
     let unmount: (() => void) | undefined;
     try {
@@ -485,10 +507,9 @@ describe("extended instance editor fields", () => {
           { id: "p-app", name: "App Repo", path: "/code/app", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-01-01T00:00:00Z" },
           { id: "p-api", name: "API Repo", path: "/code/api", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-01-01T00:00:00Z" },
         ],
-        status: "ready",
         error: null,
-        refreshing: false,
-      } as never,
+        loading: false,
+      },
     });
     render(<ProvidersSection />);
     await openAccounts(user, "Claude Code");

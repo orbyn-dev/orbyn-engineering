@@ -3,60 +3,29 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { EngineStatus } from "../../../api/types";
-import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
-import { wire, wireWrites } from "../../../wire.test-support";
+import { wire } from "../../../wire.test-support";
 import { ProvidersSection } from "./Providers";
+import { engineWrites, makeCodexEngine, openProviderTab, reportEngines } from "./workspace/tests/test-support";
 
 let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
 });
 
-/** What the page asked the engine routes to change. */
-const engineWrites = () => wireWrites().filter((call) => call.path.startsWith("/api/engines"));
-
-/** Opens a provider's Advanced tab (runtime install/update/compatibility) from the master list. */
-async function openProvider(name: string) {
-  const table = await screen.findByRole("table", { name: "Providers" });
-  await userEvent.click(within(table).getByRole("button", { name: `Open ${name}` }));
-  await userEvent.click(await screen.findByRole("tab", { name: "Advanced" }));
-}
-
-/** The service reports these engines, and the page has read them. */
-async function report(engines: EngineStatus[]) {
-  mock.setEngines(engines);
-  await useWorkspace.getState().refreshEngines();
-}
+const openProvider = (name: string) => openProviderTab(name, "Advanced");
+const report = (engines: EngineStatus[]) => reportEngines(mock, engines);
 
 const rangeWarning =
   "This engine version is outside the supported range for this Orbyn release. Use 0.166.0.";
-function engine(overrides: Partial<EngineStatus> = {}): EngineStatus {
-  return {
-    id: "codex",
-    name: "Codex",
-    tier: "native",
-    capabilities: {
-      managed: true, streaming: true, approvals: true, resume: true, mcp: true,
-      sandbox: true, skill_delivery: [], goal_control: true, decline_feedback: false,
-      permission_modes: ["supervised", "auto_edits", "auto", "full_access"],
-      background_tasks: false, stop_task: false, steer: true, fork: false, revert: false,
-    },
-    installed: true,
-    path: "/engine",
+const engine = (overrides: Partial<EngineStatus> = {}): EngineStatus =>
+  makeCodexEngine({
     version: "0.160.0",
-    auth: "logged_in",
-    installer: "npm",
-    latest: null,
     support: "below_minimum",
     update_command: "npm install -g @openai/codex@latest",
     manual_hint: "Update Codex with the installer you used, then refresh.",
-    sign_in_command: null,
-    updating: false,
-    problem: null,
     ...overrides,
-  };
-}
+  });
 
 describe("provider compatibility warning", () => {
   it("offers the recommended version through the installer that owns the binary", async () => {

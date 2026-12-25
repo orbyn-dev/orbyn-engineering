@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { resolve } from "node:path";
 import { readForgeState } from "./forge-state";
 import { startProject, type Service } from "./service";
+import { noHorizontalOverflow } from "../support/layout";
 
 /**
  * F68: the Issues page at 700 px (the 600 to 899 band, `layoutForWidth` "small") and a GitHub title-only update, against a
@@ -25,15 +26,6 @@ test.setTimeout(45_000);
 const SMALL = { width: 700, height: 900 };
 
 const rows = (page: Page) => page.locator(".iss-rows > li");
-
-/** The element has no horizontal overflow: the real answer fits the 700 px viewport. */
-async function noHorizontalOverflow(page: Page, selector: string) {
-  const widths = await page.locator(selector).evaluate((element) => ({
-    scroll: element.scrollWidth,
-    client: element.clientWidth,
-  }));
-  expect(widths.scroll).toBeLessThanOrEqual(widths.client);
-}
 
 test.describe("at 700 px", () => {
   let service: Service;

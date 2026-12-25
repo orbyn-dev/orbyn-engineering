@@ -117,6 +117,17 @@ export function createCodexEvents({ ctx, sessions, processes, live, turnHistory,
     }, wakeGraceMs);
   };
 
+  const resetQuiet = (session, run) => {
+    clearTimeout(run.quiet);
+    run.quiet = setTimeout(() => {
+      if (session.run !== run || !run.held) return;
+      ctx.log({ type: "runQuiet", minutes: Math.round(quietMs / 60_000) });
+      stopAgents(session, "stopped");
+      finish(session, run, run.heldFrame);
+    }, quietMs);
+    run.quiet.unref?.();
+  };
+
   const settleTurn = (session, run, turn) => {
     let usage = turn?.id === undefined ? undefined : completeTurnUsage(run.usageState, turn.id);
     if (run.heldUsage) {
@@ -129,14 +140,7 @@ export function createCodexEvents({ ctx, sessions, processes, live, turnHistory,
       run.held = true;
       run.heldFrame = frame;
       run.heldUsage = usage;
-      clearTimeout(run.quiet);
-      run.quiet = setTimeout(() => {
-        if (session.run !== run || !run.held) return;
-        ctx.log({ type: "runQuiet", minutes: Math.round(quietMs / 60_000) });
-        stopAgents(session, "stopped");
-        finish(session, run, frame);
-      }, quietMs);
-      run.quiet.unref?.();
+      resetQuiet(session, run);
       clearTimeout(run.holdLimit);
       run.holdLimit = setTimeout(() => {
         if (session.run !== run || !run.held) return;
@@ -268,17 +272,6 @@ export function createCodexEvents({ ctx, sessions, processes, live, turnHistory,
     settleTurn(session, run, turn);
   };
 
-  const resetQuiet = (session, run) => {
-    clearTimeout(run.quiet);
-    run.quiet = setTimeout(() => {
-      if (session.run !== run || !run.held) return;
-      ctx.log({ type: "runQuiet", minutes: Math.round(quietMs / 60_000) });
-      stopAgents(session, "stopped");
-      finish(session, run, run.heldFrame);
-    }, quietMs);
-    run.quiet.unref?.();
-  };
-
   const lose = (session, cause) => {
     if (session.closing || session.broken) return;
     session.broken = true;
@@ -333,14 +326,7 @@ export function createCodexEvents({ ctx, sessions, processes, live, turnHistory,
     }
     if (method === "thread/started") {
       const thread = params.thread ?? {};
-      if (thread.parentThreadId) {
-        const parent = sessionForThread(proc, thread.parentThreadId);
-        if (parent) {
-          mapThread(proc, thread.id, parent);
-          startAgent(parent, thread.id, { description: thread.agentRole ?? undefined });
-          session = parent;
-        }
-      } else if (session.engineSessionId === undefined) {
+      if (session.engineSessionId === undefined) {
         session.engineSessionId = thread.id;
         mapThread(proc, thread.id, session);
         if (session.run) emit(session.run, { type: "session", sendId: session.run.sendId, engineSessionId: thread.id });

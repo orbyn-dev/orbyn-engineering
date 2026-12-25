@@ -2,11 +2,11 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
 import type { MockApi } from "../../../../mock/api";
-import type { EngineStatus } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { holdFetch, wire } from "../../../wire.test-support";
 import { ProvidersSection } from "./Providers";
+import { makeEngine } from "./workspace/tests/test-support";
 
 /**
  * The page's mounted guard: a check reads the catalogue again only while the page is still on
@@ -19,7 +19,7 @@ const reads = () => wire().filter((call) => call.method === "GET" && call.path =
 
 beforeEach(async () => {
   mock = installMockFetch();
-  mock.setEngines([{ id: "test", name: "Test engine", tier: "acp", installed: true, auth: "not_applicable", version: "1", capabilities: {} } as unknown as EngineStatus]);
+  mock.setEngines([makeEngine({ id: "test", name: "Test engine", tier: "acp", auth: "not_applicable", version: "1" })]);
   await useWorkspace.getState().refreshEngines();
 });
 

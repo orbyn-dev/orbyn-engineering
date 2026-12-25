@@ -182,7 +182,6 @@ export function DirectComposer({
     const added = addToChiefDraft({
       parentThreadId: threadId,
       projectId,
-      botName,
       workerThreadId,
       citation,
       text,

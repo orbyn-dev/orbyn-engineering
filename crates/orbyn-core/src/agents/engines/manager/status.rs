@@ -77,7 +77,7 @@ impl EngineManager {
 
     pub async fn statuses(&self, refresh: bool) -> Result<Vec<EngineStatus>> {
         let lookup = refresh || self.provider_checks_on();
-        let mut statuses = {
+        let cached_statuses = {
             let cached = self.statuses.lock().await;
             if !refresh
                 && latest_swr::is_fresh(&self.native_operations)
@@ -88,7 +88,9 @@ impl EngineManager {
                 None
             }
         };
-        if statuses.is_none() {
+        let mut statuses = if let Some(existing) = cached_statuses {
+            existing
+        } else {
             let start_gen = latest_swr::probe_gen(&self.native_operations);
             let drivers = self.all_drivers()?;
             if lookup
@@ -123,17 +125,16 @@ impl EngineManager {
             let mut cached = self.statuses.lock().await;
             if latest_swr::commit_if_current(&self.native_operations, start_gen) {
                 *cached = Some(probed.clone());
-                statuses = Some(probed);
+                probed
             } else if !refresh
                 && latest_swr::is_fresh(&self.native_operations)
                 && let Some(fresh) = cached.as_ref()
             {
-                statuses = Some(fresh.clone());
+                fresh.clone()
             } else {
-                statuses = Some(probed);
+                probed
             }
-        }
-        let mut statuses = statuses.unwrap_or_default();
+        };
         let updating = lock(&self.updating);
         for status in &mut statuses {
             if lookup

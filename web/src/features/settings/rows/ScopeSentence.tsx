@@ -7,8 +7,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 
 interface Choice { key: string; label: string; path?: string; }
 
-function ScopePicker({ axis, label, value, options, allLabel, disabled, onSelect }: {
-  axis: "Project" | "Checkout";
+function ScopePicker({ label, value, options, allLabel, disabled, onSelect }: {
   label: string;
   value: string | undefined;
   options: Choice[];
@@ -53,13 +52,13 @@ function ScopePicker({ axis, label, value, options, allLabel, disabled, onSelect
 
   return <>
     <button ref={trigger} type="button" className="btn btn-small" disabled={disabled}
-      aria-label={`${axis} scope: ${label}`} aria-haspopup={searchable ? "listbox" : "menu"} aria-expanded={open}
+      aria-label={`Project scope: ${label}`} aria-haspopup={searchable ? "listbox" : "menu"} aria-expanded={open}
       onClick={() => { setOpen(!open); setHighlight(Math.max(0, choices.findIndex((choice) => choice.key === (value ?? "")))); }}>
       {label}<ChevronDown size={14} aria-hidden />
     </button>
     {open ? (
       <div ref={popup} className="popup-menu" style={{ width: "min(320px, calc(100vw - 16px))", maxHeight: "min(400px, calc(100dvh - 24px))", overflowY: "auto" }}
-        role={searchable ? "dialog" : "menu"} aria-label={`${axis} scope`}
+        role={searchable ? "dialog" : "menu"} aria-label="Project scope"
         onKeyDown={(event) => {
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
@@ -68,11 +67,11 @@ function ScopePicker({ axis, label, value, options, allLabel, disabled, onSelect
             if (!searchable) popup.current?.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")[next]?.focus();
           } else if (event.key === "Enter" && searchable && visible[highlight]) { event.preventDefault(); choose(visible[highlight]); }
         }}>
-        {searchable ? <input ref={search} role="combobox" aria-label={`Search ${axis === "Project" ? "projects" : "checkouts"}`}
-          placeholder={`Search ${axis === "Project" ? "projects" : "checkouts"}`} value={query}
+        {searchable ? <input ref={search} role="combobox" aria-label="Search projects"
+          placeholder="Search projects" value={query}
           aria-expanded="true" aria-controls={listId} aria-activedescendant={visible[highlight] ? `${listId}-${highlight}` : undefined}
           onChange={(event) => { setQuery(event.target.value); setHighlight(0); }} /> : null}
-        <div id={listId} role={searchable ? "listbox" : "group"} aria-label={axis === "Project" ? "Projects" : "Checkouts"}>
+        <div id={listId} role={searchable ? "listbox" : "group"} aria-label="Projects">
           {visible.map((choice, index) => (
             <button key={choice.key} id={`${listId}-${index}`} type="button" role={searchable ? "option" : "menuitemradio"}
               aria-selected={searchable ? (value ?? "") === choice.key : undefined}
@@ -114,7 +113,7 @@ export function ScopeSentence() {
     <div className="settings-scope">
       <div className="settings-scope-line">
         <span>{unsupported ? "Choose a local scope" : "Applying settings for"}</span>
-        <ScopePicker axis="Project" label={scope.loading ? "Loading projects…" : projectLabel} value={pickerValue}
+        <ScopePicker label={scope.loading ? "Loading projects…" : projectLabel} value={pickerValue}
           disabled={scope.loading || !scope.catalog} allLabel="All projects"
           options={groups.map((group) => ({ key: group.key, label: group.label,
             path: groups.some((other) => other.key !== group.key && other.label === group.label) ? group.members[0]?.path ?? group.members[0]?.name : undefined }))}

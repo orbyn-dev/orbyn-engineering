@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openPanelTab, startProject, type PullFixture, type Service } from "./service";
+import { makeRepo, trustRepository } from "./service/multiRepo";
 
 /**
  * F70: per-repository push and pull requests of a multi-repository thread, against a real `orbynd` with
@@ -26,6 +27,7 @@ import { openPanelTab, startProject, type PullFixture, type Service } from "./se
  * unit tests).
  */
 
+test.describe.configure({ mode: "serial" });
 test.setTimeout(120_000);
 
 const WINDOW = { width: 1500, height: 900 };
@@ -107,28 +109,6 @@ function commit(path: string, message: string, file: string, text: string) {
   git(path, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", message);
 }
 
-/** A real Git repository on main with its own bare origin, beside the fixture project. */
-function makeRepo(parent: string, name: string, remote: string): string {
-  const path = join(parent, name);
-  mkdirSync(path);
-  writeFileSync(join(path, "README.md"), `# ${name}\n`);
-  git(path, "init", "-q", "-b", "main");
-  git(path, "add", ".");
-  git(path, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "First");
-  git(path, "remote", "add", "origin", remote);
-  git(path, "push", "-q", "origin", "main");
-  return path;
-}
-
-/** Registers and trusts one repository of the project through the real routes. */
-async function trustRepository(path: string): Promise<RepoRow> {
-  const view = await service.api<{ repositories: RepoRow[] }>("GET", `/api/projects/${projectId}/repos`);
-  const found = view.repositories.find((entry) => entry.path === path);
-  const repository = found ?? (await service.api<RepoRow>("POST", `/api/projects/${projectId}/repos/add-folder`, { path }));
-  if (!repository.trusted) await service.api("POST", `/api/projects/${projectId}/repos/${encodeURIComponent(repository.id)}/trust`);
-  return repository;
-}
-
 test.beforeAll(async () => {
   ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true, forge: fixtures }));
   // The primary's fixture remote; the second repository gets one of its own below, so each push can be read
@@ -139,8 +119,8 @@ test.beforeAll(async () => {
   mkdirSync(dirname(secondRemote), { recursive: true });
   git(run, "init", "-q", "--bare", "-b", "main", secondRemote);
 
-  const secondRepo = makeRepo(run, "second-repo", secondRemote);
-  secondRepoId = (await trustRepository(secondRepo)).id;
+  const secondRepo = makeRepo(run, "second-repo", { remote: secondRemote });
+  secondRepoId = (await trustRepository(service, projectId, secondRepo)).id;
 
   // One thread in both repositories: one task folder and one worktree per repository on the thread's branch.
   const thread = await service.api<{ id: string }>("POST", `/api/projects/${projectId}/repo-threads`, {

@@ -2,6 +2,7 @@
 
 mod catalog;
 mod driver;
+mod fast_talker;
 mod hotkey;
 mod live;
 mod live_capture;
@@ -19,6 +20,7 @@ mod live_tools;
 mod settling_tests;
 #[cfg(test)]
 mod tests;
+mod turn_arbitration;
 mod types;
 
 pub(super) use catalog::sanitize_voice_config;
@@ -27,7 +29,8 @@ pub(crate) use driver::{bind_approval_announcements, maybe_speak_completed_run};
 pub(super) use hotkey::validate_voice_hotkey;
 pub use live::LiveTalkerController;
 pub use live_tools::{build_live_config, build_talker_tools};
-pub use orbyn_voice::live::LiveTalkerEvent;
+pub use orbyn_voice::live::{LiveTalkerEvent, VoiceTurnNoticeKind};
+pub use turn_arbitration::{PriorVoiceTurn, VoiceTurnOutcome};
 pub use types::{
     LiveAnnouncement, LiveTalkerAudioRequest, LiveTalkerIngestResponse,
     LiveTalkerInterruptResponse, LiveTalkerMuteRequest, LiveTalkerMuteResponse,
@@ -515,6 +518,18 @@ impl Core {
     /// Returns whether spoken assistant replies are currently muted at runtime.
     pub fn is_voice_tts_muted(&self) -> bool {
         self.voice.is_tts_muted()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_fast_talker_for_test(
+        &self,
+        client: Option<Arc<dyn fast_talker::FastTalkerModelClient>>,
+    ) {
+        self.voice
+            .inner
+            .live
+            .hybrid_cancel
+            .set_fast_talker_override(client);
     }
 
     /// Routes a finalized voice transcript into a conversation thread / Chief of Staff turn.

@@ -165,7 +165,6 @@ describe("W3 crash-loop held state rendering", () => {
         hostLine={null}
         gateCards={null}
         crewSetupBanner={null}
-        crewReplyBanner={null}
         onReloadQueue={vi.fn()}
         onQueueSaved={vi.fn()}
         onQueueReordered={vi.fn()}

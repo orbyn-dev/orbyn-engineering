@@ -125,22 +125,25 @@ function Sessions({ checkoutKey, session, onClose, readOnly, cwd, onOpenFileLink
     setForcedObserve(false);
   }, [activeId]);
 
-  async function runMutation(action: () => Promise<void>): Promise<boolean> {
-    if (mutatingRef.current || busy || readOnly) return false;
-    mutatingRef.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      await action();
-      return true;
-    } catch (failure) {
-      setError(toFailure(failure).message);
-      return false;
-    } finally {
-      mutatingRef.current = false;
-      setBusy(false);
-    }
-  }
+  const runMutation = useCallback(
+    async (action: () => Promise<void>): Promise<boolean> => {
+      if (mutatingRef.current || busy || readOnly) return false;
+      mutatingRef.current = true;
+      setBusy(true);
+      setError("");
+      try {
+        await action();
+        return true;
+      } catch (failure) {
+        setError(toFailure(failure).message);
+        return false;
+      } finally {
+        mutatingRef.current = false;
+        setBusy(false);
+      }
+    },
+    [busy, readOnly],
+  );
 
   const create = useCallback(() => {
     const size = estimateTerminalSize(
@@ -153,8 +156,7 @@ function Sessions({ checkoutKey, session, onClose, readOnly, cwd, onOpenFileLink
       setRows((list) => [...list, created]);
       select(created.id);
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runMutation reads current busy/readOnly state.
-  }, [api, fontSize, busy, readOnly]);
+  }, [api, fontSize, runMutation]);
 
   const closeTab = useCallback(
     (target: TerminalInfo): Promise<boolean> =>
@@ -170,8 +172,7 @@ function Sessions({ checkoutKey, session, onClose, readOnly, cwd, onOpenFileLink
         }
         if (renamingId === target.id) setRenamingId(null);
       }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runMutation reads current busy/readOnly state.
-    [api, activeId, renamingId, busy, readOnly],
+    [api, activeId, renamingId, runMutation],
   );
 
   const startRename = (target: TerminalInfo) => {
@@ -200,7 +201,6 @@ function Sessions({ checkoutKey, session, onClose, readOnly, cwd, onOpenFileLink
 
   const checkCheckoutLocked = useCallback(
     async (signal?: AbortSignal): Promise<boolean> => {
-      if (typeof codeRoots !== "function") return false;
       const response = await codeRoots(session.root.projectId, session.root.repoId, signal);
       const worktree = response?.worktrees?.find((item) => item.id === session.root.worktreeId);
       if (!worktree) return false;

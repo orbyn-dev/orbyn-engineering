@@ -36,9 +36,7 @@ export interface ConnectionsAreaProps {
   onAddProvider(): void;
 }
 
-function backendOf(engine: EngineStatus, instance?: ProviderInstanceRecord | null): string {
-  if (instance?.server_url) return "OpenCode server";
-  if (instance?.base_url) return "Anthropic-compatible router";
+function backendOf(engine: EngineStatus): string {
   switch (familyOf(engine)) {
     case "claude": return "Anthropic via Claude Code";
     case "codex": return "OpenAI via Codex";
@@ -72,7 +70,6 @@ function addMethods(family: string): { label: string; kind: "signin" | "account"
   }
 }
 
-/** Changing an endpoint never moves a stored credential silently; the instance editor asks for explicit binding. */
 /** Changing an endpoint never moves a stored credential silently; the service keeps the binding and asks for explicit rebind. */
 function EndpointBinding({ endpointKey, binding, loading, error, covers, onEdit, onRebind, rebinding }: {
   endpointKey: string;
@@ -136,7 +133,7 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
   const runningReason = running ? `A thread is running on ${account.name}: “${running.title}”. Stop it, then remove it.` : null;
   const canModels = account.installed && account.auth !== "logged_out" && account.start_issue?.kind !== "signed_out";
   const models = useEngineModels(canModels ? account.id : null);
-  const summary = canModels && models ? defaultModelSummary(account, models) : null;
+  const summary = canModels && models ? defaultModelSummary(models) : null;
   const family = familyOf(account);
   const title = instance
     ? `${instance.name ?? instance.id} · ${instance.server_url ? "compatible endpoint" : instance.base_url ? "router endpoint" : family === "opencode" ? "native login" : "account"}`

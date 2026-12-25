@@ -66,9 +66,16 @@ pub(super) fn crew_error(error: CrewError) -> CoreError {
     CoreError::Invalid(error.message)
 }
 
+/// Per-escape active proof driver state: cancellation token plus whether another trigger arrived
+/// while a pass was finishing (so an approval racing with cleanup is never dropped).
+pub(super) struct DriveEntry {
+    pub(super) token: CancellationToken,
+    pub(super) rerun: bool,
+}
+
 /// The proofs running in this process, by escape, each with the token that stops it.
-pub(super) fn driving() -> &'static Mutex<HashMap<String, CancellationToken>> {
-    static SET: OnceLock<Mutex<HashMap<String, CancellationToken>>> = OnceLock::new();
+pub(super) fn driving() -> &'static Mutex<HashMap<String, DriveEntry>> {
+    static SET: OnceLock<Mutex<HashMap<String, DriveEntry>>> = OnceLock::new();
     SET.get_or_init(Mutex::default)
 }
 
@@ -281,5 +288,78 @@ impl Core {
             &self.check_escape(project, id)?,
             &self.check_of(id)?,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::driver::{acquire_drive, release_or_rerun_drive};
+
+    #[test]
+    fn concurrent_drive_trigger_during_cleanup_schedules_rerun_instead_of_dropping() {
+        let id = format!("esc-race-{}", crate::util::new_id());
+        let first = acquire_drive(&id).expect("first driver acquires ownership");
+        // An approval trigger lands before the first pass releases ownership.
+        assert!(
+            acquire_drive(&id).is_none(),
+            "second driver records pending rerun instead of running concurrently"
+        );
+        let second = release_or_rerun_drive(&id)
+            .expect("first driver must re-run immediately with a fresh token");
+        assert!(!second.is_cancelled());
+        first.cancel();
+        assert!(!second.is_cancelled());
+        // After the follow-up pass completes with no new trigger, ownership is released.
+        assert!(release_or_rerun_drive(&id).is_none());
+        assert!(acquire_drive(&id).is_some());
+        assert!(release_or_rerun_drive(&id).is_none());
+    }
+
+    #[tokio::test]
+    async fn transient_store_error_in_recheck_does_not_reject_valid_queued_merge() {
+        use std::sync::Arc;
+
+        use serde_json::json;
+
+        use crate::crew::tests::support::harness::{Turn, brief, key, world};
+
+        let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+        let (started, is_err) = w.start(brief(json!({})), key()).await;
+        assert!(!is_err, "{started}");
+        let task_id = started["task"].as_str().unwrap().to_owned();
+        let entry = crate::store::MergeEntry {
+            task_id: task_id.clone(),
+            crew_id: w.lead.clone(),
+            repo: w.core.store.thread(&w.lead).unwrap().cwd,
+            branch: "main".into(),
+            candidate: "1111111111111111111111111111111111111111".into(),
+            state: "queued".into(),
+            risk: "low".into(),
+            reasons: json!([]),
+            areas: Vec::new(),
+            samples: Vec::new(),
+            engine: "alpha".into(),
+            files: 1,
+            lines: 10,
+            mode: "review".into(),
+            note: None,
+            released: false,
+            queued_unix: 1_000,
+        };
+        w.core.store.add_merge_entry(&entry).unwrap();
+
+        // Simulate transient SQLite error reading `crew_escape_checks`.
+        rusqlite::Connection::open(w.core.config.data_dir.join("orbyn.sqlite3"))
+            .unwrap()
+            .execute_batch("DROP TABLE crew_escape_checks")
+            .unwrap();
+
+        assert!(w.core.check_is_proven("esc-1", &task_id).is_err());
+        assert!(!w.core.recheck_queued_escape_check("esc-1", &task_id));
+        let queued = w.core.store.merge_entry(&task_id).unwrap().unwrap();
+        assert_eq!(
+            queued.state, "queued",
+            "transient DB error must fail open to reconcile instead of rejecting the merge"
+        );
     }
 }

@@ -8,7 +8,7 @@ import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { wireWrites } from "../../../wire.test-support";
-import * as assignments from "../../../api/planAssignments";
+import * as assignments from "../../../api/endpoints/threads";
 import { SessionPlanDialog } from "../session-plan/SessionPlanDialog";
 
 const steps = [

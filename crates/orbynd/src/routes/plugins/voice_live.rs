@@ -37,6 +37,10 @@ fn map_live_event(event: LiveTalkerEvent) -> Option<(&'static str, Value)> {
             "assistant_text",
             json!({ "type": "assistant_text", "text": text, "is_final": is_final }),
         )),
+        LiveTalkerEvent::TurnNotice { kind, message } => Some((
+            "turn_notice",
+            json!({ "type": "turn_notice", "kind": kind, "message": message }),
+        )),
         LiveTalkerEvent::BargedIn => Some(("barged_in", json!({ "type": "barged_in" }))),
         LiveTalkerEvent::StoppedByVoice => {
             Some(("stopped_by_voice", json!({ "type": "stopped_by_voice" })))
@@ -133,7 +137,9 @@ mod tests {
     use futures_util::StreamExt;
     use orbyn_contracts::{LiveTalkerProvider, VoiceConfig};
     use orbyn_core::Core;
-    use orbyn_core::plugins::voice::{LiveTalkerEvent, LiveTalkerStartRequest};
+    use orbyn_core::plugins::voice::{
+        LiveTalkerEvent, LiveTalkerStartRequest, VoiceTurnNoticeKind,
+    };
     use orbyn_voice::live::{FakeLiveTalkerBackend, LiveTalkerProvider as VoiceLiveProvider};
     use serde_json::Value;
 
@@ -282,6 +288,10 @@ mod tests {
             text: "All checks green.".into(),
             is_final: true,
         });
+        handle.emit(LiveTalkerEvent::TurnNotice {
+            kind: VoiceTurnNoticeKind::Steered,
+            message: "Added to the active turn.".into(),
+        });
         let (st, j) = json_of(
             voice_live_mute(
                 State(state.clone()),
@@ -337,6 +347,10 @@ mod tests {
             "Check status",
             "event: assistant_text",
             "All checks green.",
+            "event: turn_notice",
+            "\"type\":\"turn_notice\"",
+            "\"kind\":\"steered\"",
+            "Added to the active turn.",
             "event: muted",
             "event: barged_in",
             "event: error",

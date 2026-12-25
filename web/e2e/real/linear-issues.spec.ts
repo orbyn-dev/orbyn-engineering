@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { startProject, type Service } from "./service";
+import { apiFailureMessage } from "./service/trackers";
 import { LINEAR_STANDIN_TOKEN, startLinearStandIn, type LinearStandIn } from "./tracker-standin";
 
 // One stand-in and one connection are shared, and each test builds on what the one before wrote.
@@ -26,14 +27,7 @@ let linear: LinearStandIn;
 const operations = () => linear.requests.map((request) => request.operation);
 const updates = () => linear.requests.filter((request) => request.operation === "OrbynIssueUpdate");
 
-async function failure(method: string, path: string, body?: unknown): Promise<string> {
-  try {
-    await service.api(method, path, body);
-    return "";
-  } catch (error) {
-    return (error as Error).message;
-  }
-}
+const failure = (method: string, path: string, body?: unknown) => apiFailureMessage(service, method, path, body);
 
 test.beforeAll(async () => {
   linear = await startLinearStandIn();

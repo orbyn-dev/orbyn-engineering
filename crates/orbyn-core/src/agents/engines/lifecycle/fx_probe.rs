@@ -3,22 +3,18 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 use futures_util::future::join_all;
 use orbyn_contracts::{AuthState, ModelInfo, ModelOption};
 use serde_json::Value;
-use tokio::io::AsyncReadExt;
-use tokio::process::Command;
 
-use super::probe::Captured;
+use super::probe::{Captured, capture_with};
 use crate::agents::driver::ModelCatalog;
 use crate::error::{CoreError, Result};
 use crate::host::process::{ResolvedCommand, resolve};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_CAPTURE: u64 = 256 * 1024;
 pub(crate) const FX_DEFAULT_MODEL_SLUG: &str = "default";
 pub(crate) const FX_DEFAULT_EFFORT: &str = "medium";
 pub(crate) const FX_DEFAULT_EFFORT_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
@@ -29,20 +25,6 @@ pub(crate) const FX_BUILT_IN_BACKENDS: &[(&str, &str, &str)] = &[
     ("grok", "Grok subscription", "fx login grok"),
 ];
 
-#[allow(dead_code)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FxProbe {
-    pub auth: AuthState,
-    pub modes: Option<Vec<String>>,
-}
-impl Default for FxProbe {
-    fn default() -> Self {
-        Self {
-            auth: AuthState::Unknown,
-            modes: None,
-        }
-    }
-}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FxStatusJson {
     pub auth: AuthState,
@@ -81,13 +63,6 @@ pub(crate) struct FxFullProbe {
     pub sub_providers: Vec<FxSubProvider>,
     pub problem: Option<String>,
 }
-#[allow(dead_code)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FxModelChoice {
-    pub backend: String,
-    pub model: String,
-}
-
 fn non_empty(raw: Option<&str>) -> Option<String> {
     let s = raw?.trim();
     (!s.is_empty()).then(|| s.to_owned())
@@ -119,48 +94,6 @@ pub(crate) fn read_configured_backends(fx_home: Option<&Path>, home: Option<&Pat
         })
         .cloned()
         .collect()
-}
-
-/// Runs an fx command under `child_env::for_engine` with env overlays, neutral cwd, and 256 KiB cap.
-pub(crate) async fn capture_fx(
-    cmd: &ResolvedCommand,
-    args: &[&str],
-    env_overrides: &[(&str, &str)],
-    cwd: Option<&Path>,
-    timeout: Duration,
-) -> Option<Captured> {
-    let mut child = Command::new(&cmd.program);
-    let cwd = cwd.map_or_else(std::env::temp_dir, Path::to_path_buf);
-    child.args(&cmd.prefix).args(args).current_dir(cwd);
-    child
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    crate::host::child_env::for_engine(child.as_std_mut());
-    child.envs(env_overrides.iter().copied());
-    let mut proc = child.spawn().ok()?;
-    let mut lo = proc.stdout.take()?.take(MAX_CAPTURE);
-    let mut le = proc.stderr.take()?.take(MAX_CAPTURE);
-    let read = async {
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        tokio::try_join!(lo.read_to_end(&mut out), le.read_to_end(&mut err)).ok()?;
-        let st = match proc.try_wait().ok()? {
-            Some(s) => s,
-            None if out.len() as u64 >= MAX_CAPTURE || err.len() as u64 >= MAX_CAPTURE => {
-                proc.start_kill().ok()?;
-                proc.wait().await.ok()?
-            }
-            None => proc.wait().await.ok()?,
-        };
-        Some((st, out, err))
-    };
-    let (st, out, err) = tokio::time::timeout(timeout, read).await.ok()??;
-    Some(Captured {
-        status: st.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&out).into_owned(),
-        stderr: String::from_utf8_lossy(&err).into_owned(),
-    })
 }
 
 pub(crate) fn is_unknown_fx_backend(o: &Captured) -> bool {
@@ -304,7 +237,7 @@ async fn probe_one_backend(
         ("FX_PROVIDER", id.as_str()),
         ("FX_MODEL", FX_DEFAULT_MODEL_SLUG),
     ];
-    let out = capture_fx(cmd, &["status", "--json"], &env, None, PROBE_TIMEOUT).await;
+    let out = capture_with(cmd, &["status", "--json"], &env, PROBE_TIMEOUT, false).await;
     if out.as_ref().is_some_and(is_unknown_fx_backend) {
         return None;
     }
@@ -316,7 +249,7 @@ async fn probe_one_backend(
     });
     let models = match signed_in {
         Some(false) => None,
-        _ => capture_fx(cmd, &["models", "--json"], &env, None, PROBE_TIMEOUT)
+        _ => capture_with(cmd, &["models", "--json"], &env, PROBE_TIMEOUT, false)
             .await
             .filter(|o| o.status == 0)
             .and_then(|o| parse_fx_models_json(&o.stdout)),
@@ -411,7 +344,7 @@ pub(crate) async fn probe_fx_full(program: &str) -> FxFullProbe {
 
 async fn probe_fx_full_with(cmd: &ResolvedCommand, custom_ids: Vec<String>) -> FxFullProbe {
     let base_fut = async {
-        match capture_fx(cmd, &["status", "--json"], &[], None, PROBE_TIMEOUT).await {
+        match capture_with(cmd, &["status", "--json"], &[], PROBE_TIMEOUT, false).await {
             Some(o) => parse_fx_status_json(o.status, status_body(&o)),
             None => parse_fx_status_json(0, ""),
         }
@@ -462,44 +395,6 @@ pub(crate) async fn probe_fx_models(program: &str) -> Result<Option<ModelCatalog
         return Ok(None);
     }
     Ok(Some(build_fx_model_catalog(&full)))
-}
-
-#[allow(dead_code)]
-pub(crate) async fn read_fx_default_choice(program: &str, cwd: &Path) -> Option<FxModelChoice> {
-    let o = capture_fx(
-        &resolve(program)?,
-        &["status", "--json"],
-        &[],
-        Some(cwd),
-        PROBE_TIMEOUT,
-    )
-    .await?;
-    let p = (o.status == 0).then(|| parse_fx_status_json(o.status, &o.stdout))?;
-    Some(FxModelChoice {
-        backend: fx_status_backend(p.model_source.as_deref()),
-        model: p.model?,
-    })
-}
-
-#[allow(dead_code)]
-pub(crate) fn parse_fx_status(status: i32, text: &str) -> FxProbe {
-    let p = parse_fx_status_json(status, text);
-    FxProbe {
-        auth: p.auth,
-        modes: p.modes,
-    }
-}
-
-#[allow(dead_code)]
-pub(crate) async fn probe_fx_status(program: &str) -> FxProbe {
-    let Some(cmd) = resolve(program) else {
-        return FxProbe::default();
-    };
-    capture_fx(&cmd, &["status", "--json"], &[], None, PROBE_TIMEOUT)
-        .await
-        .map_or_else(FxProbe::default, |o| {
-            parse_fx_status(o.status, status_body(&o))
-        })
 }
 
 #[cfg(test)]
@@ -580,12 +475,11 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn probes_backends_skips_unknown_and_reads_per_cwd_default() {
+    async fn probes_backends_and_skips_unknown() {
         use std::os::unix::fs::PermissionsExt;
         let dir = TempDir::new();
-        let (script, work) = (dir.path().join("fake-fx"), dir.path().join("project"));
-        std::fs::create_dir_all(&work).unwrap();
-        let body = "#!/bin/sh\nif [ \"$1\" = \"status\" ]; then\n  case \"$FX_PROVIDER\" in\n    \"\") case \"$PWD\" in */project) printf '{\"auth\":\"fx login\",\"model\":\"g4\",\"model_source\":\"Google\"}' ;; *) printf '{\"auth\":\"fx login\",\"model\":\"c1\",\"modes\":[{\"id\":\"ask\"}]}' ;; esac ;;\n    gateway) printf '{\"auth\":\"fx login\"}' ;;\n    google) printf 'fx: unknown configured provider\\n' >&2; exit 1 ;;\n    codex|grok) printf '{\"auth\":\"missing\"}' ;;\n    local) printf '{\"auth\":\"missing\",\"auth_help\":\"No local token.\"}' ;;\n  esac; exit 0\nfi\n[ \"$1\" = \"models\" ] && printf '{\"ids\":[\"c1\"],\"models\":[{\"id\":\"c1\",\"name\":\"Claude\",\"efforts\":[\"low\",\"medium\"]}]}' && exit 0\nexit 2\n";
+        let script = dir.path().join("fake-fx");
+        let body = "#!/bin/sh\nif [ \"$1\" = \"status\" ]; then\n  case \"$FX_PROVIDER\" in\n    \"\") printf '{\"auth\":\"fx login\",\"model\":\"c1\",\"modes\":[{\"id\":\"ask\"}]}' ;;\n    gateway) printf '{\"auth\":\"fx login\"}' ;;\n    google) printf 'fx: unknown configured provider\\n' >&2; exit 1 ;;\n    codex|grok) printf '{\"auth\":\"missing\"}' ;;\n    local) printf '{\"auth\":\"missing\",\"auth_help\":\"No local token.\"}' ;;\n  esac; exit 0\nfi\n[ \"$1\" = \"models\" ] && printf '{\"ids\":[\"c1\"],\"models\":[{\"id\":\"c1\",\"name\":\"Claude\",\"efforts\":[\"low\",\"medium\"]}]}' && exit 0\nexit 2\n";
         std::fs::write(&script, body).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let prog = script.to_string_lossy();
@@ -594,7 +488,5 @@ mod tests {
         assert!(full.default_model_label.as_deref() == Some("Claude") && names.len() == 4);
         assert!(names[0] == "Vercel AI Gateway" && names[3] == "local");
         assert!(full.sub_providers[3].unavailable_reason.as_deref() == Some("No local token."));
-        let choice = read_fx_default_choice(&prog, &work).await.unwrap();
-        assert!(choice.backend == "google" && choice.model == "g4");
     }
 }

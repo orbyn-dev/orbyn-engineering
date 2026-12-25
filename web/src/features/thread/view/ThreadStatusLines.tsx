@@ -59,6 +59,7 @@ export function RunStatusLine({ thread }: { thread: Thread }) {
   const log = useThreadLogs((store) => store.logs[thread.id]);
   const tools = useMemo(() => liveRunTools(log, active, thread.id), [log, active, thread.id]);
   const putThread = useWorkspace((store) => store.putThread);
+  const pushToast = useUi((store) => store.pushToast);
 
   if (!state) return <div className="thread-state" role="status" />;
   if (!active) {
@@ -75,7 +76,10 @@ export function RunStatusLine({ thread }: { thread: Thread }) {
               type="button"
               className="text-action"
               onClick={() => {
-                void api.patchThread(thread.id, { settled: false }).then(putThread);
+                void api.patchThread(thread.id, { settled: false }).then(
+                  putThread,
+                  (failure: unknown) => pushToast(`Couldn't unsettle the thread. ${toFailure(failure).message}`),
+                );
               }}
             >
               Unsettle

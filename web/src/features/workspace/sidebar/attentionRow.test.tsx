@@ -7,7 +7,7 @@ import { ThreadRow, type RowActions } from "./ThreadRow";
 const thread = { id: "t1", project_id: "p1", title: "Fix login", engine: "claude", model: null, scratch: false, active_run: null, last_run_state: "completed", lifecycle: null, worktree: null, updated_at: "2020-01-01T00:00:00Z" } as unknown as Thread;
 const actions = new Proxy({}, { get: () => vi.fn() }) as RowActions;
 const row = (id = "t1") => render(
-  <ThreadRow thread={{ ...thread, id }} section="active" selected={false} compact={false} multiline={false} multiSelected={false}
+  <ThreadRow thread={{ ...thread, id }} section="active" selected={false} multiline={false} multiSelected={false}
     focusable dragging={false} highlighted={false} verb={null} actions={actions} />,
 );
 const at = (seq: number, value: unknown, thread_id = "t1") => ({ seq, ts: "2026-11-22T14:12:03Z", thread_id, event: { type: "CUSTOM", name: "orbyn.terminal_attention", value } });

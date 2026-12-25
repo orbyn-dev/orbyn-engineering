@@ -668,13 +668,13 @@ pub(crate) async fn refresh_billed_history(
             return Some(GENERIC.to_owned());
         };
         let window = next_window(read, retention_start_ms, now_ms, MAX_SPAN_MS)?;
-        if token.is_none() {
-            match exchange_api_key(api_key, base).await {
-                Ok(exchanged) => token = Some(exchanged),
+        let access = match &mut token {
+            Some(existing) => &*existing,
+            None => match exchange_api_key(api_key, base).await {
+                Ok(exchanged) => token.insert(exchanged),
                 Err(failure) => return Some(sentence(failure)),
-            }
-        }
-        let access = token.as_ref()?;
+            },
+        };
         let usage =
             read_cursor_account_usage(access, window.since_ms, window.until_ms, Some(base)).await;
         if let Some(error) = usage.error {

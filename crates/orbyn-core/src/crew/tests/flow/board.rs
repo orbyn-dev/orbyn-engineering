@@ -428,7 +428,6 @@ async fn a_reason_that_quotes_another_tasks_check_is_withheld() {
     assert_eq!(w.task(&held).state, "needs_person");
 
     // The stored reason of the held task is rewritten to quote the first task's check.
-    let task = w.task(&held);
     // The one result the hold wrote, found by its state; the read's row order is not the contract.
     let stored = w
         .core
@@ -445,7 +444,7 @@ async fn a_reason_that_quotes_another_tasks_check_is_withheld() {
         .store
         .add_crew_object(&held, &CrewObject::parse(&result).unwrap())
         .unwrap();
-    assert_eq!(task.state, "needs_person");
+    assert_eq!(w.task(&held).state, "needs_person");
 
     let view = board(&w, &crew_id);
     let card = card_by_id(&view, Column::NeedsYou, &held);

@@ -1,5 +1,5 @@
 import { ShieldAlert } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Project } from "../../api/types";
 import { useLingering, useSettledAfter } from "../../lib/lingering";
@@ -17,7 +17,7 @@ import { StarterPrompts } from "../../product/ui/StarterPrompts";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
-import { CrewSummaryCard, useBotSessionFocus, useCrewFlag } from "../crew";
+import { CrewSummaryCard, clearLiveHumanStop, liveHumanStopOf, useBotSessionFocus, useCrewFlag, useLiveHumanStopsRevision } from "../crew";
 import { FamilyPanel } from "../family";
 import { DetailsPanel } from "./details/DetailsPanel";
 import { SideThreadActions } from "./view/SideChatPanel";
@@ -31,7 +31,7 @@ import { WorktreeSetupCard } from "./banners/WorktreeSetupCard";
 import { Composer } from "./composer/Composer";
 import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard";
 import { ChiefWorkLogView } from "./crew/chiefComms/ChiefWorkLogView";
-import { hasChiefWorkLogData } from "./crew/chiefComms/chiefWorkLogModel";
+import { hasChiefWorkLogData, isChiefEligibleThread } from "./crew/chiefComms/chiefWorkLogModel";
 import { isDelegatedBotLive } from "./crew/botMapping";
 import { SessionPanel } from "./crew/session/SessionPanel";
 import { ChiefPlanDock } from "./crew/todos/ChiefPlanDock";
@@ -39,13 +39,9 @@ import { CrewQuoteContext, liveBotTarget, quoteToBotAction } from "./crew/direct
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
 import { StopTaskDialog } from "./crew/continuity/StopTaskDialog";
-import { clearLiveHumanStop, liveHumanStopOf, useLiveHumanStopsRevision } from "./crew/continuity/liveStop";
 import { useCrewStopQueue } from "./crew/continuity/useCrewStopQueue";
 import { cancelledRunStopView } from "../crew";
 import { StoppedRunCard } from "./crew/continuity/StoppedRunCard";
-import type { WorkerRunRead } from "./crew/continuity/RunStateCard";
-import { postDirectBotMessage } from "./crew/session/sessionViewApi";
-import { newClientMessageId } from "./crew/direct/directModel";
 import { EarlierMessages } from "./earlier/EarlierMessages";
 import { FavoriteEditorShortcut } from "./header/OpenInEditor";
 import { ProjectActionShortcuts } from "./header/ProjectActionShortcuts";
@@ -58,8 +54,6 @@ import { ThreadFind } from "./view/ThreadFind";
 import { BackgroundWorkLine, GoalLine, RunStatusLine } from "./view/ThreadStatusLines";
 import { TopBar } from "./view/ThreadTopBar";
 import { useProactivePanels } from "./view/useProactivePanels";
-
-export { TopBar } from "./view/ThreadTopBar";
 
 function DraftHero({
   project,
@@ -124,7 +118,7 @@ export function ThreadView({ id }: { id: string }) {
   }, [stream]);
   const connection = useConnectionKind();
   const crewChannel = useThreadCrewChannel(id);
-  const { stopBot: stopCrewBot, stopAll: stopCrewAll, bots: crewBots, refresh: refreshCrewChannel } = crewChannel;
+  const { stopBot: stopCrewBot, stopAll: stopCrewAll, bots: crewBots } = crewChannel;
   // A running Continuous policy asks before a human stop; absent/unknown policies keep
   // the existing direct stop. The hook records the in-session human observation when a stop runs.
   const { pendingStop, requestStopBot, requestStopAll, clearPendingStop } = useCrewStopQueue({
@@ -140,32 +134,6 @@ export function ThreadView({ id }: { id: string }) {
     for (const bot of crewBots) if (isDelegatedBotLive(bot)) clearLiveHumanStop(id, bot.bot_id);
   }, [id, crewBots]);
   const goalActive = (crewChannel.goalStatus?.state ?? crewChannel.goal?.state ?? thread?.goal?.status) === "active";
-  // Continue is an explicit direct-bot action (same endpoint/copy as the bot pane's Continue); the
-  // run-state card never silently re-runs and only offers it for a worker with an eligible session.
-  const continueWorker = useCallback(
-    async (worker: WorkerRunRead) => {
-      const botId = worker.bot_id;
-      const projectId = thread?.project_id;
-      if (!botId || !worker.worker_thread_id || !projectId) return;
-      clearLiveHumanStop(id, botId);
-      try {
-        const res = await postDirectBotMessage(id, botId, {
-          project_id: projectId,
-          client_message_id: newClientMessageId(),
-          text: "",
-          action: "continue",
-        });
-        if (res.message.status === "declined") {
-          useUi.getState().pushToast(res.message.reason ?? "Continue was declined.");
-        }
-        refreshCrewChannel();
-      } catch (failure) {
-        useUi.getState().pushToast("Couldn’t continue " + (worker.bot_name ?? "this worker") + ". Try again.");
-        void failure;
-      }
-    },
-    [id, thread?.project_id, refreshCrewChannel],
-  );
   const focusedBot = useBotSessionFocus((state) => state.focused);
   const botPanelTabs = useThreadBotPanelTabs({
     threadId: id,
@@ -366,7 +334,6 @@ export function ThreadView({ id }: { id: string }) {
           key={`${thread.project_id}:${thread.id}`}
           thread={thread}
           project={project}
-          detailsShown={panelOpen && panelTab === "activity"}
           panelShown={panelOpen && !phone}
           focused={focused}
           ideIntegrated={ideIntegrated}
@@ -431,7 +398,6 @@ export function ThreadView({ id }: { id: string }) {
                     }}
                     onStopAll={requestStopAll}
                     onStopBot={requestStopBot}
-                    onContinueBot={(worker) => void continueWorker(worker)}
                     policy={crewChannel.policy}
                     goalState={crewChannel.goalStatus?.state ?? crewChannel.goal?.state ?? thread?.goal?.status ?? "none"}
                   />
@@ -520,14 +486,7 @@ export function ThreadView({ id }: { id: string }) {
           )}
           activitySections={{
             workLog:
-              (crewPreview
-                && thread.lifecycle?.relation !== "crew"
-                && thread.lifecycle?.relation !== "subagent"
-                && thread.lifecycle?.relation !== "side"
-                && thread.imported_at === undefined
-                && !thread.scratch
-                && !thread.project_removed)
-              || hasWorkLogData ? (
+              (crewPreview && isChiefEligibleThread(thread)) || hasWorkLogData ? (
                 <ChiefWorkLogView threadId={thread.id} activeRunId={thread.active_run?.id ?? null} />
               ) : undefined,
             details: <DetailsPanel thread={thread} project={project} />,

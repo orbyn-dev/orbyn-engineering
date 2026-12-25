@@ -289,9 +289,10 @@ impl SkillService {
             return Err(CoreError::NotFound(format!("skill {name}")));
         }
         let relative = Path::new(file.unwrap_or("SKILL.md"));
-        if !relative
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)))
+        if relative.as_os_str().is_empty()
+            || !relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
         {
             return Err(CoreError::NotFound("skill file".into()));
         }

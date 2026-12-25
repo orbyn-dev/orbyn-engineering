@@ -16,7 +16,7 @@ afterEach(() => {
 describe("sem API client", () => {
   it("calls GET /api/sem/status and forwards AbortSignal", async () => {
     const controller = new AbortController();
-    mockedRequest.mockResolvedValueOnce({ available: true } as never);
+    mockedRequest.mockResolvedValueOnce({ available: true });
 
     await semStatus(controller.signal);
 
@@ -25,7 +25,7 @@ describe("sem API client", () => {
 
   it("encodes projectId and builds diff query params", async () => {
     const controller = new AbortController();
-    mockedRequest.mockResolvedValue({ available: true } as never);
+    mockedRequest.mockResolvedValue({ available: true });
 
     await semDiff("proj/with space", undefined, controller.signal);
     expect(mockedRequest).toHaveBeenLastCalledWith(
@@ -55,7 +55,7 @@ describe("sem API client", () => {
 
   it("encodes projectId and builds impact query params", async () => {
     const controller = new AbortController();
-    mockedRequest.mockResolvedValue({ available: true } as never);
+    mockedRequest.mockResolvedValue({ available: true });
 
     await semImpact(
       "p/2",
@@ -81,7 +81,7 @@ describe("sem API client", () => {
 
   it("encodes projectId and builds certify query params", async () => {
     const controller = new AbortController();
-    mockedRequest.mockResolvedValue({ available: true } as never);
+    mockedRequest.mockResolvedValue({ available: true });
 
     await semCertify("p 3", { threadId: "t-2", range: "origin/main..HEAD" }, controller.signal);
 

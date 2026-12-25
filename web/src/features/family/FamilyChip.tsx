@@ -34,6 +34,7 @@ export function FamilyChip({
   const count = read.family ? otherCount(read.family) : null;
   if (count === 0 || (read.status === "loading" && !known) || read.status === "error") return null;
   const heading = rows ? `Linked threads · ${rows.length} in this family` : "Linked threads";
+  const isOpen = open !== null && rows !== null;
   return (
     <>
       <button
@@ -41,9 +42,10 @@ export function FamilyChip({
         className="fam-chip"
         aria-label="Linked threads"
         aria-haspopup="dialog"
-        aria-expanded={open !== null}
-        data-pressed={open !== null || undefined}
-        onClick={(event) => setOpen(open ? null : event.currentTarget)}
+        aria-expanded={isOpen}
+        data-pressed={isOpen || undefined}
+        disabled={rows === null}
+        onClick={(event) => { if (rows) setOpen(open ? null : event.currentTarget); }}
       >
         <Network size={14} aria-hidden />
         {count === null ? "Linked" : `Linked ${count}`}

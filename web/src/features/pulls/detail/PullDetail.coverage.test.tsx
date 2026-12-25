@@ -216,7 +216,7 @@ describe("the page's More actions menu", () => {
 describe("the base branch field", () => {
   const field = () => screen.getByRole("textbox", { name: "Base branch" });
   const begin = async () => {
-    await show(detail({}, { can_change_base: true } as never));
+    await show(detail({}, { capabilities: ["base"] }));
     openMenu();
     choose("Change base branch");
   };

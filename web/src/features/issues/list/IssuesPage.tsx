@@ -16,14 +16,14 @@ import { useUi } from "../../../product/state/ui";
 import { PageBar } from "../../../product/ui/PageBar";
 import { IconButton } from "../../../ui/controls";
 import { issuesApi, markNotOffered, useApiVersion, useTrackers } from "../api";
-import type { IssueList, IssueQuery, IssueSummary, TrackerKind, TrackerRow } from "../contract";
+import { TRACKER_NAMES, type IssueList, type IssueQuery, type IssueSummary, type TrackerKind, type TrackerRow } from "../contract";
 import { NewIssue, NewIssueNote } from "../detail/IssueCreate";
 import { IssueDetail } from "../detail/IssueDetail";
 import { IssueListRail } from "../rail/IssueListRail";
 import { IssueRows, IssuesHead, IssuesSkeleton, LoadMoreRow } from "./IssueRows";
 import { FailedStrips, FailedTrackers, NoIssues, NoScopeStrips, NoMatch, NotConnected, NotReported, Unreachable } from "./IssueStates";
 import { IssuesToolbar } from "./IssuesToolbar";
-import { isTracker, labelCounts, noQuery, reasonOf, refKey, trackerName } from "../model/model";
+import { isTracker, labelCounts, noQuery, reasonOf, refKey } from "../model/model";
 
 const KEY = "orbyn.issues.tracker";
 /** The page remembers the last tracker. Storage can be blocked or empty; the page then starts on every tracker. */
@@ -40,8 +40,6 @@ function remember(tracker: TrackerKind | null): void {
   } catch { /* the choice just is not kept */ }
 }
 
-const sentence = (parts: string[]) => parts.join(" ");
-
 /** What a query cannot find, in words: "Nothing in open issues matches “keyboard” with the label perf." */
 function noMatchWords(query: IssueQuery): string {
   const where = query.state === "all" ? "these issues" : `${query.state} issues`;
@@ -50,7 +48,7 @@ function noMatchWords(query: IssueQuery): string {
     ...(query.labels.length > 0 ? [`${query.text ? "with the" : "the"} ${query.labels.length === 1 ? "label" : "labels"} ${query.labels.join(" and ")}`] : []),
     ...(query.assignee === "me" ? ["assigned to you"] : query.assignee === "none" ? ["with no assignee"] : []),
   ];
-  return `Nothing in ${where} matches ${sentence(parts)}.`;
+  return `Nothing in ${where} matches ${parts.join(" ")}.`;
 }
 
 interface QueuePlace {
@@ -135,8 +133,13 @@ function IssuesList({ trackers, place, wide, detail }: {
     setQuery(next);
   };
   const filtered = query.text !== "" || query.labels.length > 0 || query.assignee !== "any";
-  const who = query.tracker !== null ? trackerName(query.tracker) : connected.length === 1 ? trackerName(connected[0]!.tracker) : "the tracker";
-  const where = picked?.connected && picked.scope ? `${picked.scope} on ${trackerName(picked.tracker)}` : connected.length === 1 ? `${connected[0]!.scope ?? ""} on ${trackerName(connected[0]!.tracker)}` : "your trackers";
+  const who = query.tracker !== null ? TRACKER_NAMES[query.tracker] : connected.length === 1 ? TRACKER_NAMES[connected[0]!.tracker] : "the tracker";
+  const targetTracker = picked?.connected ? picked : connected.length === 1 ? connected[0]! : null;
+  const where = targetTracker
+    ? targetTracker.scope
+      ? `${targetTracker.scope} on ${TRACKER_NAMES[targetTracker.tracker]}`
+      : TRACKER_NAMES[targetTracker.tracker]
+    : "your trackers";
   const failure = read.status === "error" && !read.data;
   const failed = read.data?.failed ?? [];
   // The trackers the query asks: the picked one, or every connected tracker. The whole list failed only when all of them
@@ -240,7 +243,6 @@ function IssuesList({ trackers, place, wide, detail }: {
         labels={seen.current}
         shown={read.status === "ready" ? issues.length : null}
         phone={phone}
-        loading={loading}
       />
       <div data-queue className="iss-table" aria-busy={loading || undefined}>
         {picked && !picked.connected ? (
@@ -263,7 +265,7 @@ function IssuesList({ trackers, place, wide, detail }: {
             failed={failed}
             onRetry={() => void read.reload()}
             onCopy={() => {
-              void navigator.clipboard?.writeText(failed.map((one) => `${trackerName(one.tracker)}: ${one.message}`).join("\n")).then(() => pushToast("Copied"), () => pushToast("Couldn't copy"));
+              void navigator.clipboard?.writeText(failed.map((one) => `${TRACKER_NAMES[one.tracker]}: ${one.message}`).join("\n")).then(() => pushToast("Copied"), () => pushToast("Couldn't copy"));
             }}
           />
         ) : (

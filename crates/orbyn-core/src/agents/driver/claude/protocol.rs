@@ -271,8 +271,9 @@ where
             }
             Some(steer) = steering.recv(), if interrupt_due.is_none() => {
                 // The CLI folds a message sent mid-turn into the running turn.
-                background.on_steer();
-                let _ = write_frame(stdin, &user_frame(&steer.prompt), "steer the run").await;
+                let uuid = prompt_uuid();
+                background.on_steer(Some(uuid.clone()));
+                let _ = write_frame(stdin, &user_frame(&steer.prompt, &uuid), "steer the run").await;
             }
             line = stream.next() => {
                 let Some(line) = line else {
@@ -363,8 +364,9 @@ pub(crate) fn prompt_uuid() -> String {
     )
 }
 
-fn user_frame(text: &str) -> String {
-    json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string()
+fn user_frame(text: &str, uuid: &str) -> String {
+    json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": text } })
+        .to_string()
 }
 
 #[cfg(test)]

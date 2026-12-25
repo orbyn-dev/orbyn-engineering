@@ -74,7 +74,7 @@ const billingRow = (label: RegExp) => screen.getByRole("row", { name: label });
 
 const renderBilling = (report: UsageReport) =>
   render(
-    <UsageBilling report={report} days={30} only={null} now={NOW} nameOf={defaultProviderLabel} onTab={() => undefined} />,
+    <UsageBilling report={report} days={30} only={null} now={NOW} nameOf={defaultProviderLabel} />,
   );
 
 const renderOverview = (report: UsageReport) =>

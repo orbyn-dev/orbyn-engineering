@@ -1,6 +1,6 @@
 import { Download, Package } from "lucide-react";
 import { useEffect, useState } from "react";
-import { pullsIn } from "../../api";
+import { ApiFailure, pullsIn } from "../../api";
 import { repoPart, usePullRepo } from "../pullRepo";
 
 /** Matches GitHub `/repos/{owner}/{repo}/actions/artifacts` item shape. */
@@ -149,8 +149,11 @@ export async function fetchGitHubPullArtifacts(
   try {
     const payload = await pullsIn(repoId).artifacts(projectId, number, signal);
     return parseGitHubArtifactsPayload(payload);
-  } catch {
-    return [];
+  } catch (failure) {
+    if (failure instanceof ApiFailure && (failure.status === 404 || failure.status === 405 || failure.status === 501)) {
+      return [];
+    }
+    throw failure;
   }
 }
 
@@ -177,9 +180,16 @@ export function PullArtifacts({
     }
     setLoaded({ key, items: [] });
     const controller = new AbortController();
-    void fetcher(projectId, number, controller.signal, repoId).then((items) => {
-      if (!controller.signal.aborted) setLoaded({ key, items });
-    });
+    void fetcher(projectId, number, controller.signal, repoId).then(
+      (items) => {
+        if (!controller.signal.aborted) setLoaded({ key, items });
+      },
+      (failure: unknown) => {
+        if (controller.signal.aborted) return;
+        console.warn("PullArtifacts: failed to load CI artifacts", failure);
+        setLoaded({ key, items: [] });
+      },
+    );
     return () => controller.abort();
   }, [key, projectId, number, repoId, isGitHub, preloaded, fetcher]);
 

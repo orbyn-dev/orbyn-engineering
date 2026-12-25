@@ -11,7 +11,6 @@ export { installLauncherTransport, resetLauncherShellForTests, type LauncherTran
 export {
   buildPopoverGroups,
   buildQuickLauncherModel,
-  formatPlanUsage,
   orderProjectsForLauncher,
   popoverAge,
 } from "./model";

@@ -56,39 +56,3 @@ export function receiptBasisOfEvents(events: readonly { thread_id?: string; even
   }
   return out;
 }
-
-
-/**
- * Minimal receipt fallback while W4's shared receipt parser still rejects the new selection_basis/
- * purpose keys: builds the same display rows straight from raw skill.loaded events. Only used when
- * the shared parser produced no receipts at all; once it accepts the keys, its rows win.
- */
-export function fallbackSkillEvidence(events: readonly { thread_id?: string; ts?: string; event: { type: string; name?: string; value?: unknown } }[], threadId?: string | null): { receipts: Array<Record<string, unknown> & { skillId: string; count: number; key: string }>; unavailable: [] } | null {
-  const byKey = new Map<string, Record<string, unknown> & { skillId: string; count: number; key: string }>();
-  for (const wire of events) {
-    if (threadId && wire.thread_id !== threadId) continue;
-    if (wire.event.type !== "CUSTOM" || wire.event.name !== "skill.loaded") continue;
-    const value = wire.event.value;
-    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-    const body = value as Record<string, unknown>;
-    const skillId = typeof body.skill_id === "string" && body.skill_id.trim() ? body.skill_id.trim() : null;
-    const rawDigest = typeof body.digest === "string" && body.digest.trim() ? body.digest.trim() : null;
-    if (!skillId || !rawDigest) continue;
-    const source = body.source === "library" ? "Library" : body.source === "device" ? "Device" : null;
-    if (!source) continue;
-    const basis = selectionBasisRaw(body.selection_basis);
-    const purpose = selectionPurpose(body.purpose);
-    const digest = rawDigest.length <= 12 ? "sha256:" + rawDigest : "sha256:" + rawDigest.slice(0, 8) + "…" + rawDigest.slice(-4);
-    const revision = typeof body.library_revision === "string" ? body.library_revision : null;
-    const key = [source, skillId, rawDigest].join("|");
-    const existing = byKey.get(key);
-    if (existing) { existing.count = (existing.count as number) + 1; continue; }
-    byKey.set(key, {
-      key, skillId, source, file: null, digest, revision, partial: false, originalDigest: null, originalBytes: null, deliveredBytes: null,
-      at: typeof wire.ts === "string" ? new Date(wire.ts).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false }) : null,
-      count: 1, selectionBasis: basis, purpose,
-    });
-  }
-  if (byKey.size === 0) return null;
-  return { receipts: [...byKey.values()], unavailable: [] };
-}

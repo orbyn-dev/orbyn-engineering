@@ -29,14 +29,14 @@ it("follows the browser's network events", () => {
 
 it("gives up on a probe that never answers, then asks again", async () => {
   vi.useFakeTimers();
-  const probe = vi.fn(() => new Promise<never>(() => undefined));
+  const probe = vi.fn((_signal: AbortSignal) => new Promise<never>(() => undefined));
   const stop = watchConnection(probe);
   markUnreachable();
   await vi.advanceTimersByTimeAsync(3000);
   expect(probe).toHaveBeenCalledTimes(1);
-  expect((probe.mock.calls[0] as unknown as [AbortSignal])[0].aborted).toBe(false);
+  expect(probe.mock.calls[0]?.[0].aborted).toBe(false);
   await vi.advanceTimersByTimeAsync(3000);
-  expect((probe.mock.calls[0] as unknown as [AbortSignal])[0].aborted).toBe(true);
+  expect(probe.mock.calls[0]?.[0].aborted).toBe(true);
   expect(probe).toHaveBeenCalledTimes(2);
   expect(useConnection.getState().serviceDown).toBe(true);
   stop();

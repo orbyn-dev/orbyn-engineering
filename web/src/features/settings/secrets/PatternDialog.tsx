@@ -55,6 +55,7 @@ export function PatternDialog({
   const [scope, setScope] = useState<PatternScope>(pattern?.applies_to ?? "anywhere");
   const [sample, setSample] = useState("");
   const [test, setTest] = useState<RedactionPatternTest | null>(null);
+  const [testError, setTestError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
 
@@ -69,13 +70,18 @@ export function PatternDialog({
 
   useEffect(() => {
     setTest(null);
+    setTestError(null);
     setRefused(null);
     if (!text.trim()) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       trySecretPattern({ pattern: text, kind, applies_to: scope, sample }, controller.signal)
-        .then(setTest)
-        .catch(() => undefined);
+        .then((result) => {
+          if (!controller.signal.aborted) setTest(result);
+        })
+        .catch((failure: unknown) => {
+          if (!controller.signal.aborted) setTestError(toFailure(failure).message);
+        });
     }, TRY_AFTER_MS);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [text, kind, scope, sample]);
@@ -142,6 +148,8 @@ export function PatternDialog({
         <div className="secrets-result" role="status" aria-live="polite">
           {problem || !text.trim() ? (
             <><b>Nothing to test yet</b>{problem ? "Fix the pattern to see what it would hide." : "Enter a pattern to see what it would hide."}</>
+          ) : testError ? (
+            <b>Couldn’t test the pattern</b>
           ) : !test ? (
             <b>Trying the pattern…</b>
           ) : broad ? (
@@ -158,7 +166,7 @@ export function PatternDialog({
             <div><b>This pattern is very broad.</b> This would hide {test?.hidden_chars} of {test?.total_chars} characters of the sample. Check the pattern, or add it anyway.</div>
           </div>
         ) : null}
-        {refused ? <p className="field-error" role="alert">{refused}</p> : null}
+        {refused || testError ? <p className="field-error" role="alert">{refused ?? testError}</p> : null}
       </div>
     </Dialog>
   );

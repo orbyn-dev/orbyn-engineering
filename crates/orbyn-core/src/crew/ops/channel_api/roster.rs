@@ -449,4 +449,13 @@ impl Core {
         self.crew_preview_only()?;
         Ok(self.crew.channels.subscribe())
     }
+
+    pub fn crew_subscribe_thread_channel_for(
+        &self,
+        thread_id: &str,
+    ) -> Result<broadcast::Receiver<ThreadChannelEvent>> {
+        self.crew_preview_only()?;
+        require_non_empty_id("thread_id", thread_id)?;
+        Ok(self.crew.channels.subscribe_thread(thread_id))
+    }
 }

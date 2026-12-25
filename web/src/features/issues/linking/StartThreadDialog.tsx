@@ -26,7 +26,8 @@ export function StartThreadDialog({ issue, onClose }: { issue: IssueDetail; onCl
   const [edited, setEdited] = useState<string | null>(null);
   const [brief, setBrief] = useState<string | null>(null);
   const [investigating, setInvestigating] = useState(false);
-  const [project, setProject] = useState(projects[0]?.id ?? "");
+  const [pickedProject, setPickedProject] = useState("");
+  const project = projects.some((one) => one.id === pickedProject) ? pickedProject : (projects[0]?.id ?? "");
   const threads = useWorkspace((state) => state.threads);
   const putThread = useWorkspace((state) => state.putThread);
   const pushToast = useUi((state) => state.pushToast);
@@ -89,7 +90,7 @@ How to verify the fix
           id={projectId}
           value={project}
           options={projects.length === 0 ? [{ value: "", label: "No project" }] : projects.map((one) => ({ value: one.id, label: one.name }))}
-          onChange={setProject}
+          onChange={setPickedProject}
         />
         <p className="iss-quiet">Your message goes to the Chief of Staff. If this project has a configured Chief, the chat uses that provider, model and effort.</p>
       </div>

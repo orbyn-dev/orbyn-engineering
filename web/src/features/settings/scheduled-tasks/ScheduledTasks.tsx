@@ -238,7 +238,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
     !projectChosen ? "a project" : "",
     !engineChosen ? "a provider" : "",
     kind === "after_thread" && !after ? "a thread to follow" : "",
-    kind === "webhook" && hook.dedupe.trim() && belowOne(hook.window) ? "a window of at least 1 second" : "",
+    kind === "webhook" && hook.dedupe.trim() && (hook.window.trim() === "" || belowOne(hook.window)) ? "a window of at least 1 second" : "",
     kind === "webhook" && belowOne(hook.maxAge) ? "a skip time of at least 1 second" : "",
   ].filter(Boolean);
   const saveReason = missing.length > 0 ? `${task ? "Save changes" : "Save task"} needs ${spokenList(missing)}.` : null;

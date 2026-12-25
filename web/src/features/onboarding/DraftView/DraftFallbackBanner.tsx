@@ -2,7 +2,6 @@ import { X } from "lucide-react";
 import { IconButton } from "../../../ui/controls";
 import { NativeButton } from "../../../ui/native";
 import { resetText, type DraftModelFallback } from "../../usage";
-import "../styles/draftFallbackBanner.css";
 
 interface DraftFallbackBannerProps {
   engineName: string;

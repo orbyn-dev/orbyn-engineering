@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "../../../ui/controls";
 import { issuesApi } from "../api";
 import { TRACKER_NAMES, type ProjectIssueBinding, type TrackerKind, type TrackerScopes } from "../contract";
@@ -34,7 +34,7 @@ function Editor({ tracker, projectId, bound, onDone }: { tracker: TrackerKind; p
   // Set on every mount: StrictMode runs mount, cleanup, mount, and a guard only cleared on cleanup would stay false.
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const asked = useRef<AbortController | null>(null);
-  const load = (search: string) => {
+  const load = useCallback((search: string) => {
     asked.current?.abort();
     const one = new AbortController();
     asked.current = one;
@@ -43,9 +43,8 @@ function Editor({ tracker, projectId, bound, onDone }: { tracker: TrackerKind; p
       (data) => { if (!one.signal.aborted) setRead({ status: "ready", data, message: "" }); },
       (failure: unknown) => { if (!one.signal.aborted) setRead({ status: "error", data: null, message: reasonOf(failure) }); },
     );
-  };
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- one read per filter text; `load` only closes over the tracker.
-  useEffect(() => { load(filter.trim()); return () => asked.current?.abort(); }, [filter]);
+  }, [tracker]);
+  useEffect(() => { load(filter.trim()); return () => asked.current?.abort(); }, [filter, load]);
 
   const listing = read.data?.can_list === true;
   const value = listing ? picked : typed.trim();

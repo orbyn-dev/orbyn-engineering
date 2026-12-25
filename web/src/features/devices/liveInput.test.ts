@@ -2,29 +2,15 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../api/client";
 import { setDevicesApi } from "./api";
-import type { ActionResult, ActionType, Device, DeviceAction, DeviceDetail, DevicesApi } from "./contract";
+import type { ActionResult, ActionType, DeviceAction } from "./contract";
 import { canTypeText } from "./liveInput";
 import { devicesLivePlannedApi, setDevicesPlannedApi } from "./planned";
+import { PIXEL_DEVICE as DEVICE, installDeviceApi } from "./tests/test-support";
 
-const DEVICE: Device = { id: "android:Pixel_8_API_35", name: "Pixel 8", platform: "android", state: "booted", version: "15", foldable: false, orientation: "portrait" };
 const ALL: ActionType[] = ["screenshot", "frame", "tap", "swipe", "type_text", "rotate"];
 
 function install(options: { actions?: ActionType[]; act?: (action: DeviceAction, call: number) => Promise<ActionResult> } = {}) {
-  const calls: DeviceAction[] = [];
-  const api: DevicesApi = {
-    list: async () => ({ devices: [DEVICE], platforms: [] }),
-    detail: async (): Promise<DeviceDetail> => ({ ...DEVICE, actions: options.actions ?? ALL }),
-    act: (_id, action) => {
-      calls.push(action);
-      return options.act ? options.act(action, calls.length) : Promise.resolve({ ok: true, device: DEVICE });
-    },
-    tools: async () => ({ tools: [], checked_at: "2026-11-08T10:00:00Z" }),
-    installAgentDevice: async () => ({ state: "done" as const }),
-    start: async () => { throw new Error("not used"); },
-    restart: async () => { throw new Error("not used"); },
-  };
-  setDevicesApi(api);
-  return calls;
+  return installDeviceApi({ actions: options.actions ?? ALL, act: options.act }).calls;
 }
 
 beforeEach(() => { vi.useFakeTimers(); });

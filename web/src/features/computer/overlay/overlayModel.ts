@@ -318,8 +318,7 @@ function parseOptionalMode(raw: unknown): OverlayMode | null | undefined {
   return undefined;
 }
 
-function parseOptionalLabel(raw: unknown): string | null | undefined {
-  if (raw === undefined || raw === null) return null;
+function parseOptionalLabel(raw: unknown): string | null {
   return typeof raw === "string" ? raw : null;
 }
 

@@ -29,7 +29,6 @@ export function ComposerBannersStack({
   gateCards,
   harnessBanner,
   crewSetupBanner,
-  crewReplyBanner,
   pasteReview,
   secretBanner,
   onReloadQueue,
@@ -62,7 +61,6 @@ export function ComposerBannersStack({
   gateCards: ReactNode;
   harnessBanner?: ReactNode;
   crewSetupBanner: ReactNode;
-  crewReplyBanner: ReactNode;
   pasteReview?: ReactNode;
   secretBanner?: ReactNode;
   onReloadQueue: () => void;
@@ -132,7 +130,6 @@ export function ComposerBannersStack({
         <StashDrawer entries={stashes} onRestore={onRestoreStash} onDelete={onDeleteStash} onClose={onCloseStash} />
       ) : null}
       {crewSetupBanner}
-      {crewReplyBanner}
       {pasteReview}
       {secretBanner}
     </>

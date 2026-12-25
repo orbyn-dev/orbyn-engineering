@@ -32,7 +32,7 @@ export function EmptyProject({ projectId }: { projectId: string }) {
       <div className="page page-centered">
         <Empty heading="h1" title="Project not found">
           <p>It may have been removed.</p>
-          <LinkButton href={routeHref({ name: "home" })}>Back to workspace</LinkButton>
+          <LinkButton href={routeHref({ name: "home" })}>Go to chats</LinkButton>
         </Empty>
       </div>
     );
@@ -41,7 +41,7 @@ export function EmptyProject({ projectId }: { projectId: string }) {
   if (list?.data == null) {
     return list?.error ? (
       <div className="page page-centered">
-        <ErrorState heading="h1" title="Couldn't load this project's threads" failure={list.error} onRetry={() => void refreshThreads(projectId)} />
+        <ErrorState heading="h1" title="Couldn't load this project's chats" failure={list.error} onRetry={() => void refreshThreads(projectId)} />
       </div>
     ) : (
       <Loading label="Loading project" rows={3} />

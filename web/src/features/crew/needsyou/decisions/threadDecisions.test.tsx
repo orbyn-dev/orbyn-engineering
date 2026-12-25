@@ -14,10 +14,10 @@ it("opens the original chat with unified Open thread CTA and ignores past approv
   const pending = { id: "a", thread_id: "t", run_id: "r", state: "pending", summary: "Write a file" } as Approval;
   const rows = threadDecisions({ t: chat }, [pending, { ...pending, id: "b", state: "expired" }]);
   expect(rows).toMatchObject([
-    { id: "chat-approval:a", thread: "t", project: "a", actions: [{ key: "open-thread", label: "Open thread", primary: true }] },
+    { id: "chat-approval:a", thread: "t", project: "a", actions: [{ key: "open-thread", label: "Open chat", primary: true }] },
   ]);
   expect(threadDecisions({ t: chat }, [])).toMatchObject([
-    { id: "chat-input:r", kind: "questions", actions: [{ key: "open-thread", label: "Open thread", primary: true }] },
+    { id: "chat-input:r", kind: "questions", actions: [{ key: "open-thread", label: "Open chat", primary: true }] },
   ]);
 
   const { container } = render(<NeedsRow item={rows[0]!} handlers={{ act: () => undefined }} />);

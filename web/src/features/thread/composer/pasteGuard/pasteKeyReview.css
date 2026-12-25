@@ -1,28 +1,9 @@
-/* Inline API key paste review card above the composer and new-thread input (#4285). */
+/* Inline API key paste review card above the composer and new-thread input (#4285).
+ * Base card/head/pill/mono/button primitives live in ../secretGuard/guardCard.css. */
 
 .paste-key-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  margin-bottom: 8px;
   padding: 11px 13px;
-  border: 1px solid var(--color-warnBorder);
-  border-radius: var(--radius-14);
-  background: var(--color-sidebar);
-  color: var(--color-text);
-  font-size: var(--text-small);
   line-height: 1.45;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.paste-key-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
 }
 
 .paste-key-head:focus-visible {
@@ -46,23 +27,14 @@
 }
 
 .paste-key-mono {
-  font-family: var(--font-mono);
-  font-size: var(--text-meta);
   overflow-wrap: anywhere;
 }
 
 .paste-key-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
   border: 1px solid var(--color-borderStrong);
   background: var(--color-surface);
   color: var(--color-text);
-  font-size: var(--text-label);
   font-weight: 600;
-  line-height: 1.35;
   white-space: nowrap;
 }
 
@@ -142,26 +114,10 @@
 }
 
 .paste-key-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
   min-height: 28px;
   padding: 4px 10px;
-  border: 1px solid var(--color-borderStrong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: var(--text-meta);
-  font-weight: 600;
-  line-height: 1.3;
   white-space: normal;
   text-align: center;
-  cursor: pointer;
-}
-
-.paste-key-btn:hover:not(:disabled) {
-  background: var(--color-hover);
 }
 
 .paste-key-btn:active:not(:disabled) {
@@ -171,16 +127,6 @@
 .paste-key-btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
-}
-
-.paste-key-btn.primary {
-  background: var(--color-primary);
-  color: var(--color-onAccent);
-  border-color: var(--color-primary);
-}
-
-.paste-key-btn.primary:hover:not(:disabled) {
-  background: var(--color-primaryHover);
 }
 
 .paste-key-btn.danger {
@@ -193,7 +139,6 @@
   background: var(--color-dangerSoft);
 }
 
-.paste-key-btn:focus-visible,
 .paste-key-check input[type="checkbox"]:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;

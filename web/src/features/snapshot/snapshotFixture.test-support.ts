@@ -1,16 +1,5 @@
 import type { SnapShotSettings, SnapShotSource, SnapShotState, SnapShotTake } from "./types";
 
-export const SETTINGS_KEYS = [
-  "snapshot_enabled",
-  "snapshot_shortcut",
-  "snapshot_include_accessibility",
-  "snapshot_play_sound",
-  "snapshot_sound",
-  "snapshot_flash",
-  "snapshot_animations",
-  "snapshot_excluded_apps",
-] as const;
-
 export const DEFAULT_SETTINGS: SnapShotSettings = {
   snapshot_enabled: true,
   snapshot_shortcut: { kind: "chord", key: " ", mod: false, shift: false, alt: true, ctrl: false },

@@ -219,3 +219,39 @@ fn completed_resumed_work_is_not_enqueued_again() {
     assert_eq!(again.status, CheckpointStatus::Resumed);
     assert!(core.store.list_crew_bot_queue_items().unwrap().is_empty());
 }
+
+#[test]
+fn reconcile_channel_restart_uses_latest_run_for_changed_files_when_run_id_absent() {
+    let (core, dir, project_id, _parent, child) = channel_fixture();
+    let run = core
+        .store
+        .admit_run(crate::store::Admission {
+            thread_id: &child,
+            prompt: "edit file",
+            actor: "crew",
+        })
+        .unwrap();
+    core.store
+        .finish_run(&run.id, orbyn_contracts::RunState::Completed, None)
+        .unwrap();
+    // Record a changed file on `run.id` (NOT on `child` thread_id).
+    rusqlite::Connection::open(dir.path().join("orbyn.sqlite3"))
+        .unwrap()
+        .execute(
+            "INSERT INTO run_file_changes (run_id, path, before_state, after_state, before_bytes, after_bytes, recorded_at)
+             VALUES (?1, 'src/reconciled.rs', 'missing', 'present', NULL, X'61', '2026-01-01T00:00:00Z')",
+            rusqlite::params![run.id],
+        )
+        .unwrap();
+
+    assert!(core.reconcile_channel_restart(&child));
+    let checkpoints = core
+        .store
+        .list_crew_worker_checkpoints(&project_id)
+        .unwrap();
+    let cp = checkpoints
+        .iter()
+        .find(|cp| cp.thread_id.as_deref() == Some(child.as_str()))
+        .expect("restart checkpoint created");
+    assert_eq!(cp.changed_files, vec!["src/reconciled.rs"]);
+}

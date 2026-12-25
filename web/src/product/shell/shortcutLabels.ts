@@ -2,36 +2,12 @@ import type { KeybindingRule } from "../../api/types";
 import { isMacClient } from "../../lib/platform";
 import type { SnapShotShortcutPref } from "../state/ui/types";
 import { DEFAULT_VOICE_HOTKEY, DOUBLE_ESC_WINDOW_MS } from "./shortcutDefaults";
-import { FALLBACK_RULES, resolveActiveCommandChord } from "./shortcuts";
+import { FALLBACK_RULES, KEY_LABELS, resolveActiveCommandChord } from "./shortcuts";
 
 export { DEFAULT_VOICE_HOTKEY, DOUBLE_ESC_WINDOW_MS };
 
 const DEFAULT_QUICK_LAUNCHER_CHORD = "mod+shift+k";
 const DEFAULT_SNAPSHOT_CHORD = "alt+space";
-
-const KEY_LABELS: Record<string, string> = {
-  space: "Space",
-  esc: "Esc",
-  escape: "Esc",
-  enter: "Enter",
-  return: "Enter",
-  tab: "Tab",
-  backspace: "Backspace",
-  delete: "Delete",
-  insert: "Insert",
-  home: "Home",
-  end: "End",
-  pageup: "PageUp",
-  pagedown: "PageDown",
-  up: "↑",
-  down: "↓",
-  left: "←",
-  right: "→",
-  arrowup: "↑",
-  arrowdown: "↓",
-  arrowleft: "←",
-  arrowright: "→",
-};
 
 function formatKeyToken(raw: string): string {
   if (raw === " ") return "Space";

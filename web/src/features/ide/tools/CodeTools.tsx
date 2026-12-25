@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { FilePlus2, Folder, FolderPlus, Pencil, RotateCw, Trash2 } from "lucide-react";
 import { canSendPersonKey } from "../../../api/personKey";
@@ -9,12 +9,11 @@ import type { SearchHit } from "../../../generated/SearchHit";
 import { AWAKE, useRefreshOn } from "../../../lib/dataRefresh";
 import { Dialog } from "../../../ui/Dialog";
 import { Button, IconButton } from "../../../ui/controls";
-import { dirty, errorText, type CodeSession } from "../session/codeSession";
+import { dirty, errorText, parentDirOf as parentOf, type CodeSession } from "../session/codeSession";
 import { ExplorerTree, type InlineTreeOp } from "./explorer/ExplorerTree";
 import { remapRenamedPaths } from "./explorer/explorerRename";
 import { moveTreeFocus } from "./moveTreeFocus";
 import { SearchPanel } from "./search/SearchPanel";
-import { SourceControlTool } from "./sourceControl/SourceControlTool";
 import type { DiffScope } from "./sourceControl/sourceControlApi";
 import { useExplorerDrag } from "./useExplorerDrag";
 import { useExplorerMenu } from "./useExplorerMenu";
@@ -53,10 +52,6 @@ const actions = [
   ["move", "Rename or move", Pencil],
   ["delete", "Delete", Trash2],
 ] as const;
-
-function parentOf(entryPath: string): string {
-  return entryPath.split("/").slice(0, -1).join("/");
-}
 
 function ancestorChain(folder: string): string[] {
   if (!folder) return [];
@@ -99,10 +94,6 @@ export function ExplorerTool({
   useEffect(() => {
     setRootReadOnly(false);
   }, [session]);
-
-  const handleRootReadOnly = useCallback((value: boolean) => {
-    setRootReadOnly(value);
-  }, []);
 
   // Live FS/VCS refresh: real explorer invalidations force refresh=1; window focus (AWAKE) does a calm cached read.
   useRefreshOn(
@@ -373,7 +364,7 @@ export function ExplorerTool({
           rootFilter={rootFilter}
           hardRefresh={hardRefresh}
           softRefresh={softRefresh}
-          onRootReadOnly={handleRootReadOnly}
+          onRootReadOnly={setRootReadOnly}
           inlineOp={inlineOp}
           inlineBusy={busy}
           inlineError={error}
@@ -439,8 +430,4 @@ export function useMatches(session: CodeSession, query: string, content: boolean
 
 export function SearchTool({ session, locked, reveal, searchFocusTick }: ToolProps) {
   return <SearchPanel session={session} locked={locked} reveal={reveal} focusTick={searchFocusTick} />;
-}
-
-export function GitTool(props: ToolProps) {
-  return <SourceControlTool {...props} />;
 }

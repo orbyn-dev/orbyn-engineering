@@ -132,7 +132,7 @@ export function createLibraryMock(init: { fixtures?: ReturnType<typeof libraryFi
       return `'${value.replaceAll("'", "'\\''")}'`;
     });
   };
-  const presentOf = (set: EnvSet): EnvSet => ({ ...set, status: init.platform ?? set.status, keychain: init.platform === "planned" ? "unavailable" : set.keychain, keys: set.keys.map((key) => ({ name: key.name, present: init.platform === "planned" ? false : vault.has(`${set.id}/${key.name}`) || (set.keys.find((k) => k.name === key.name)?.present ?? false) })) });
+  const presentOf = (set: EnvSet): EnvSet => ({ ...set, status: init.platform ?? set.status, keychain: init.platform === "planned" ? "unavailable" : set.keychain, keys: set.keys.map((key) => ({ name: key.name, present: init.platform === "planned" ? false : vault.has(`${set.id}/${key.name}`) || key.present })) });
   const bump = <T extends { revision: number }>(one: T): T => ({ ...one, revision: one.revision + 1, updated_at: NOW });
   const summary = (): LibrarySummary => ({ workflows: workflows.size, prompts: prompts.size, env_sets: sets.size, keychain: init.platform === "planned" ? "unavailable" : "ok", limits: { ...PINNED_LIMITS, ...init.limits } });
   return {
@@ -228,6 +228,7 @@ export function createLibraryMock(init: { fixtures?: ReturnType<typeof libraryFi
       await wait(); preflight();
       const one = sets.get(id) ?? refuse("not_found");
       if (seen !== one.revision) refuse("revision_conflict");
+      if (taken(sets, draft.name, id)) refuse("name_taken");
       const keep = new Map(one.keys.map((key) => [key.name, key] as const));
       const next = bump({ ...one, name: draft.name.trim(), description: draft.description, keys: draft.keys.map((name) => keep.get(name) ?? { name, present: false }) });
       sets.set(id, next); writes.push(`env_set.update:${next.name}`); return presentOf(next);

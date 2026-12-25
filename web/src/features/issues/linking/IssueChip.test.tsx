@@ -172,3 +172,21 @@ it("returns focus to the thread menu and retries only the read after a confirmed
   expect(reads).toHaveBeenCalledTimes(2);
   expect(mock.writes).toEqual(["unlink:thread-1:412"]);
 });
+
+it("surfaces search errors in LinkForm instead of claiming the issue does not exist", async () => {
+  const { ApiFailure } = await import("../../../api/client");
+  const mock = createIssuesMock({ links: { "thread-1": [refOf("412")] } });
+  vi.spyOn(mock, "find").mockRejectedValue(new ApiFailure("unavailable", "Tracker search unavailable", 503));
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  render(<IssueChip thread={thread} />);
+
+  await user.click(await screen.findByRole("button", { name: "Issues" }));
+  await user.click(await screen.findByRole("button", { name: "Link an issue…" }));
+  await user.type(screen.getByRole("combobox", { name: "Issue number or link" }), "409");
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Tracker search unavailable");
+  await user.click(screen.getByRole("button", { name: "Link" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Tracker search unavailable");
+  expect(screen.getByRole("alert")).not.toHaveTextContent(/No issue/i);
+});

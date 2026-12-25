@@ -5,7 +5,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clockTime } from "../../lib/format";
-import { engineTools } from "../../../mock/fixtures";
+import { engines, engineTools } from "../../../mock/fixtures";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch } from "../../test-support";
@@ -60,7 +60,7 @@ describe("Plugin detail pages", () => {
 
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
     await waitForOverviewSettled();
-    expect(screen.getByText(/decoupled from Computer Use/i)).toBeVisible();
+    expect(screen.queryByText(/decoupled from Computer Use/i)).toBeNull();
     expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Speech engine" }));
@@ -330,10 +330,7 @@ describe("Plugin detail pages", () => {
   it("renders consolidated Built-in and Labs detail pages", async () => {
     useWorkspace.setState({
       engines: {
-        data: [
-          { id: "claude", name: "Claude Code", installed: true, capabilities: { managed: true } },
-          { id: "codex", name: "Codex", installed: true, capabilities: { managed: true } },
-        ] as never,
+        data: engines.filter((engine) => engine.id === "claude" || engine.id === "codex"),
         error: null,
         loading: false,
       },
@@ -391,9 +388,7 @@ describe("Plugin detail pages", () => {
   it("renders Installed & External pages (MCP, Connectors, Provider Plugins)", async () => {
     useWorkspace.setState({
       engines: {
-        data: [
-          { id: "claude", name: "Claude Code", installed: true, capabilities: { managed: true } },
-        ] as never,
+        data: engines.filter((engine) => engine.id === "claude"),
         error: null,
         loading: false,
       },

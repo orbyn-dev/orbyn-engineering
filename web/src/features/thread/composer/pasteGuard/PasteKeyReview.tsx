@@ -2,6 +2,7 @@ import { Shield } from "lucide-react";
 import { useEffect, useId, useRef } from "react";
 import { NativeSelect, type NativeSelectOption } from "../../../../ui/native";
 import type { PasteKeyGuardController } from "./usePasteKeyGuard";
+import "../secretGuard/guardCard.css";
 import "./pasteKeyReview.css";
 
 /**

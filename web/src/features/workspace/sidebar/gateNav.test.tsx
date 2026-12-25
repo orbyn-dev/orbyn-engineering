@@ -23,40 +23,42 @@ afterEach(() => {
 
 describe("Workspace in the left rail", () => {
   it("renders Reviews inside the Tools & Apps disclosure and omits the standalone Review gate link", () => {
-    const view = render(<SidebarNav route={{ name: "home" }} ledger={false} />);
+    const view = render(<SidebarNav route={{ name: "home" }} />);
 
     expect(screen.queryByRole("link", { name: /^Reviews/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Tools & Apps" }));
     expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("href", "#/pulls");
     expect(screen.queryByRole("link", { name: "Review gate" })).toBeNull();
 
-    view.rerender(<SidebarNav route={{ name: "gate" }} ledger={false} />);
+    view.rerender(<SidebarNav route={{ name: "gate" }} />);
     expect(screen.queryByRole("link", { name: "Review gate" })).toBeNull();
 
-    view.rerender(<SidebarNav route={{ name: "crew", tab: "review" }} ledger={false} />);
+    view.rerender(<SidebarNav route={{ name: "crew", tab: "review" }} />);
     expect(screen.queryByRole("link", { name: "Review gate" })).toBeNull();
   });
 
-  it("highlights only Activity when legacy #/gate or #/review-gate deep links are parsed", () => {
+  it("highlights Reviews (not Crew or Activity) when legacy #/gate or #/review-gate deep links are parsed", () => {
     useConnection.setState({ remote: false, crewPreview: true });
 
-    const view = render(<SidebarNav route={parseRoute("#/gate")} ledger={false} />);
+    const view = render(<SidebarNav route={parseRoute("#/gate")} />);
     expect(screen.getByRole("link", { name: "Crew" })).not.toHaveAttribute("aria-current");
-    expect(screen.getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("link", { name: "Activity" })).toBeNull();
+    expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("link", { name: "Review gate" })).toBeNull();
 
-    view.rerender(<SidebarNav route={parseRoute("#/review-gate")} ledger={false} />);
+    view.rerender(<SidebarNav route={parseRoute("#/review-gate")} />);
     expect(screen.getByRole("link", { name: "Crew" })).not.toHaveAttribute("aria-current");
-    expect(screen.getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("link", { name: "Activity" })).toBeNull();
+    expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("link", { name: "Review gate" })).toBeNull();
   });
 
   it("highlights Reviews for #/pulls?tab=gate and Security review for #/inspect inside Tools & Apps", () => {
-    const view = render(<SidebarNav route={{ name: "pulls", tab: "gate" }} ledger={false} />);
+    const view = render(<SidebarNav route={{ name: "pulls", tab: "gate" }} />);
     expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("link", { name: "Review gate" })).toBeNull();
 
-    view.rerender(<SidebarNav route={{ name: "inspect" }} ledger={false} />);
+    view.rerender(<SidebarNav route={{ name: "inspect" }} />);
     expect(screen.getByRole("link", { name: "Security review" })).toHaveAttribute("aria-current", "page");
   });
 
@@ -65,7 +67,8 @@ describe("Workspace in the left rail", () => {
     render(<RouteView route={parseRoute("#/gate") as PageRoute} needsProject={false} onScreen={() => undefined} />);
 
     expect(await screen.findByRole("heading", { name: "Review gate" })).toBeVisible();
-    expect(await screen.findByText("No review gate runs yet")).toBeVisible();
+    expect(await screen.findByText("No review gate runs")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open Reviews" })).toBeVisible();
     await waitFor(() => expect(window.location.hash).toBe("#/pulls?tab=gate"));
     expect(screen.getByRole("tab", { name: "Pull requests" })).toBeVisible();
     expect(screen.getByRole("tab", { name: "Review gate" })).toHaveAttribute("aria-selected", "true");

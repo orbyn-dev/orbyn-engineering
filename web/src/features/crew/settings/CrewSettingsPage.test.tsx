@@ -2,26 +2,16 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
-import type { EngineModels, EngineStatus, Project } from "../../../api/types";
+import type { EngineModels } from "../../../api/types";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
 import { toWireGlobalSettings, toWireProjectProfile } from "../home/crewProfileCodec";
 import * as channel from "../home/crewChannelApi";
-import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles, useCrewProfileWrites } from "../home/crewProfileStore";
+import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles } from "../home/crewProfileStore";
+import { makeEngineStatus } from "../home/tests/test-support";
 import { auditA11y } from "../shared/a11yAudit.test-support";
 import { CrewSettingsPage } from "./CrewSettingsPage";
-
-const makeProject = (id: string, name: string): Project => ({
-  id,
-  name,
-  path: `/workspace/${name}`,
-  trusted: true,
-  is_git: true,
-  created_at: "2026-01-01T00:00:00Z",
-  managed: false,
-  scratch: false,
-});
+import { makeProject, resetCrewSettingsTest } from "./test-support";
 
 let mock: MockApi;
 
@@ -37,25 +27,7 @@ async function pickModel(
 }
 
 beforeEach(() => {
-  mock = installMockFetch();
-  mock.reset("crew");
-  useCrewProfileWrites.setState(new Map(), true);
-  useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
-  useCrewProfiles.setState({
-    global: {
-      ...DEFAULT_CREW_GLOBAL,
-      roles: DEFAULT_CREW_GLOBAL.roles.map((role) => ({ ...role })),
-    },
-    projects: {},
-  });
-  useWorkspace.setState({
-    projects: {
-      data: [makeProject("p-app", "orbyn-app"), makeProject("p-web", "orbyn-web")],
-      error: null,
-      loading: false,
-    },
-    engines: { data: [], error: null, loading: false },
-  });
+  mock = resetCrewSettingsTest([makeProject("p-app", "orbyn-app"), makeProject("p-web", "orbyn-web")]);
 });
 
 describe("Settings › Crew (CrewSettingsPage)", () => {
@@ -328,8 +300,8 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     useWorkspace.setState({
       engines: {
         data: [
-          { id: "claude", name: "Claude Code", installed: true } as unknown as EngineStatus,
-          { id: "codex", name: "Codex", installed: true } as unknown as EngineStatus,
+          makeEngineStatus("claude", "Claude Code"),
+          makeEngineStatus("codex", "Codex"),
         ],
         error: null,
         loading: false,

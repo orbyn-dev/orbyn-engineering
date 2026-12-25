@@ -1,13 +1,13 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { NETWORK_ERROR } from "../../../../api/client";
-import { useLayoutWidth, type LayoutWidth } from "../../../../lib/useLayout";
+import { useLayoutWidth } from "../../../../lib/useLayout";
 import { toFailure } from "../../../../lib/useAsync";
 import { navigate, routeHref } from "../../../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useUi } from "../../../../product/state/ui";
-import { useCrewFlag } from "../../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../../product/state/connection";
 import { Frame } from "../../shared/Frame";
 import { Ic } from "../../shared/parts";
 import { EvidenceId } from "../LessonParts";
@@ -32,20 +32,13 @@ import {
   staleWords,
 } from "./model";
 import { skillProposalsApi } from "./api";
+import { isNarrow } from "./ProposalsSection";
 import type { SkillProposal } from "./types";
 import { useProposals } from "./useProposals";
 import "./proposals.css";
 
-/** The page card these screens draw in, so a state before a project is known is not flush to the corner. */
-function Card({ children }: { children: ReactNode }) {
-  return <Frame sheet live>{children}</Frame>;
-}
-
 const back = (repo: string) =>
   routeHref({ name: "settings", section: "crew", crewPage: "lessons", repo });
-
-/** The narrow window the design draws at 640 px: the app's phone and small layouts. */
-const isNarrow = (layout: LayoutWidth): boolean => layout === "phone" || layout === "small";
 
 /**
  * One proposal's review page (KC9): the whole SKILL.md in an editable box, the facts around it, and Approve under it. It is
@@ -64,15 +57,15 @@ export function SkillProposalPage({ id, repo }: { id?: string; repo?: string }) 
   if (!on) return null;
   if (projects === null)
     return (
-      <Card>
+      <Frame sheet live>
         {failure ? <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} /> : <Loading label="Reading projects" rows={2} />}
-      </Card>
+      </Frame>
     );
   // A named repository must be one the person sees; only an address that names none falls back to the first project.
   const named = repo !== undefined && repo !== "";
   const project = named ? projects.find((entry) => entry.id === repo) : projects[0];
-  if (!project) return named ? null : <Card><Empty title="No project to show" /></Card>;
-  if (!id) return <Card><Empty title="No proposal to show" /></Card>;
+  if (!project) return named ? null : <Frame sheet live><Empty title="No project to show" /></Frame>;
+  if (!id) return <Frame sheet live><Empty title="No proposal to show" /></Frame>;
   return <ProposalReview key={`${project.id}:${id}`} id={id} repo={project.id} />;
 }
 
@@ -87,6 +80,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
   const [busy, setBusy] = useState(false);
   // False once the person left this review: a write already sent finishes, but it no longer moves the page.
   const here = useRef(true);
+  const attemptedApprove = useRef(false);
   useEffect(() => {
     here.current = true;
     return () => {
@@ -101,12 +95,16 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
   }, [proposal, text]);
   // A read that no longer holds this proposal open (the person's write got through before the connection failed, or it was
   // dismissed elsewhere) leaves nothing to review: the person goes back to the Lessons page, told what became of it.
+  // Only a page that attempted Approve marks the skill as newly added; visiting an already-approved URL directly does not.
   const settled = proposals.status === "ready" ? proposals.list.proposals.find((one) => one.id === id) : undefined;
   const gone = proposals.status === "ready" && !proposal;
   useEffect(() => {
     if (!gone || !here.current) return;
-    if (settled?.state === "approved") markSkillAdded(settled.skill?.name ?? proposalName(settled), settled.lessons.length);
-    else useUi.getState().pushToast("This proposal is not open any more.");
+    if (attemptedApprove.current && settled?.state === "approved") {
+      markSkillAdded(settled.skill?.name ?? proposalName(settled), settled.lessons.length);
+    } else {
+      useUi.getState().pushToast("This proposal is not open any more.");
+    }
     navigate({ name: "settings", section: "crew", crewPage: "lessons", repo });
   }, [gone, settled, repo]);
   if (proposals.status === "missing") return null;
@@ -145,6 +143,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
   const lines = padding.split("\n").length;
   const send = async () => {
     if (busy) return;
+    attemptedApprove.current = true;
     setBusy(true);
     setFailure(null);
     try {
@@ -161,6 +160,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
       }
       // The write may have reached the service before the connection failed: read the proposal again to see where it is.
       if (one.code === NETWORK_ERROR) void proposals.reload();
+      else attemptedApprove.current = false;
       if (!here.current) return;
       setBusy(false);
       setFailure({ secret: one.code === "secret_refused", message: one.message, code: one.code });
@@ -207,7 +207,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
             <Ic n="info" sm />
             <span>
               <b>Nothing is installed or enabled until you press Approve.</b>{" "}
-              {REVIEW_BANNER.replace("Nothing is installed or enabled until you press Approve. ", "")}
+              {REVIEW_BANNER}
             </span>
           </div>
         )}

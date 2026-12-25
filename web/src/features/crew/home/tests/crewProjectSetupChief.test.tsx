@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
-import type { EngineStatus, Project } from "../../../../api/types";
+import type { Project } from "../../../../api/types";
 import { useModelStore } from "../../../../product/state/modelStore";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
@@ -10,6 +10,7 @@ import * as channel from "../crewChannelApi";
 import { CrewProjectSetup } from "../CrewProjectSetup";
 import { fromWireProjectProfile, roleTypeUpdatePatch, toWireBot, toWireGlobalSettings, toWireProjectProfile } from "../crewProfileCodec";
 import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, DEFAULT_CREW_ROLES, useCrewProfiles } from "../crewProfileStore";
+import { makeEngineStatus } from "./test-support";
 
 const project: Project = {
   id: "p-spec",
@@ -22,25 +23,7 @@ const project: Project = {
   created_at: "2026-11-01T00:00:00Z",
 };
 
-const engine = (id: string, name: string): EngineStatus =>
-  ({
-    id,
-    name,
-    tier: "cli",
-    installed: true,
-    path: `/usr/local/bin/${id}`,
-    version: "1.0.0",
-    auth: "logged_in",
-    installer: "npm",
-    latest: null,
-    support: "supported",
-    update_command: null,
-    manual_hint: null,
-    sign_in_command: null,
-    updating: false,
-    problem: null,
-    capabilities: {},
-  }) as unknown as EngineStatus;
+const engine = makeEngineStatus;
 
 let mock: MockApi;
 

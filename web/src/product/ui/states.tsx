@@ -109,7 +109,6 @@ export function Empty({
   );
 }
 
-/** Screen identity, plus the explicit way back on one-surface layouts. */
 /** In the phone layout a page has no sidebar beside it, so its topbar leads back to the thread list. */
 export function NarrowBack({ to }: { to?: Route }) {
   const layout = useLayoutWidth();

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   getEffectiveHarnessModel,
   listHarnessProfiles,
@@ -401,14 +401,6 @@ export function useHarnessChatStatus(
   const [profilesLoaded, setProfilesLoaded] = useState(false);
   const [profilesFailed, setProfilesFailed] = useState(false);
   const [loading, setLoading] = useState(false);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (!isHarness) {
@@ -440,7 +432,7 @@ export function useHarnessChatStatus(
     });
 
     void Promise.all([effectivePromise, profilesPromise]).then(([effectiveRes, profilesRes]) => {
-      if (controller.signal.aborted || !mountedRef.current) return;
+      if (controller.signal.aborted) return;
       setEffective(effectiveRes?.effective ?? null);
       setProfiles(profilesRes?.profiles ?? []);
       setProfilesLoaded(profilesOk);

@@ -1,5 +1,6 @@
 import { AlertCircle, ChevronRight, Eye, FileEdit, Terminal } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
+import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { formatHeartbeatStatus } from "../../../product/timeline/backgroundTasks";
 import type { TimelineEntry } from "../../../product/timeline/timeline";
 import type { RunSpan, ToolHeartbeat, ToolItem } from "../../../product/timeline/types";
@@ -9,10 +10,10 @@ import { TimelineRow } from "../timeline/items";
 import { ChatSourceLinks } from "../messages/ChatSourceLinks";
 import { ThreadScope } from "../messages/MessageActions";
 import { TimelineRuns, TimelineThread } from "../timeline/timelineThread";
-import type { BotToolCallItem, DelegatedBotSummaryExt } from "./botSessionTypes";
+import type { BotToolCallItem } from "./botSessionTypes";
 
 export interface BotSessionTranscriptProps {
-  bot: DelegatedBotSummaryExt;
+  bot: DelegatedBotSummary;
   entries: readonly TimelineEntry[];
   runs?: Readonly<Record<string, RunSpan>>;
   runningTools: ToolItem[];
@@ -50,7 +51,7 @@ function PromptInspectDisclosure({ raw }: { raw: string }) {
 const STICKY_BOTTOM_THRESHOLD_PX = 32;
 const MemoTimelineRow = memo(TimelineRow);
 
-function emptyStateCopyOf(bot: DelegatedBotSummaryExt): string {
+function emptyStateCopyOf(bot: DelegatedBotSummary): string {
   if ((bot.state === "queued" || bot.state === "dormant") && bot.queue_depth > 0) {
     const noun = bot.queue_depth === 1 ? "task" : "tasks";
     return `Queued behind ${bot.queue_depth} ${noun}.`;
@@ -58,7 +59,7 @@ function emptyStateCopyOf(bot: DelegatedBotSummaryExt): string {
   return `No messages yet.`;
 }
 
-function emptyLiveCopyOf(bot: DelegatedBotSummaryExt): string {
+function emptyLiveCopyOf(bot: DelegatedBotSummary): string {
   if (bot.state === "acquiring") return `Starting ${bot.bot_name}…`;
   if (bot.state === "compacting") return `Compacting ${bot.bot_name}…`;
   if (bot.state === "queued") return `Starting ${bot.bot_name}…`;
@@ -69,7 +70,7 @@ function emptyLiveCopyOf(bot: DelegatedBotSummaryExt): string {
 }
 
 function liveFooterCopyOf(
-  bot: DelegatedBotSummaryExt,
+  bot: DelegatedBotSummary,
   runningTools: readonly ToolItem[],
   toolHeartbeat?: ToolHeartbeat | null,
 ): string {

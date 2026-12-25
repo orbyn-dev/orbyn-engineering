@@ -354,7 +354,9 @@ fn record_of(
         });
     let result = run.result.as_deref().map(|text| {
         if text.len() > ROUTE_RESULT_BYTES {
-            json!({ "truncated": true, "bytes": text.len(), "preview": head(text, ROUTE_RESULT_BYTES) })
+            already_truncated_envelope(text).unwrap_or_else(|| {
+                json!({ "truncated": true, "bytes": text.len(), "preview": head(text, ROUTE_RESULT_BYTES) })
+            })
         } else {
             serde_json::from_str(text).unwrap_or(Value::Null)
         }
@@ -376,5 +378,168 @@ fn record_of(
         resumes: run.resumes,
         waited_ms: run.waited_ms,
         crew_worker: run.crew_worker,
+    }
+}
+
+/// Recognizes a truncation envelope already produced by [`result_text`] whose preview stays within
+/// `ROUTE_RESULT_BYTES`, avoiding double-wrapping when the JSON wrapper itself pushes the stored
+/// string over `ROUTE_RESULT_BYTES`.
+fn already_truncated_envelope(text: &str) -> Option<Value> {
+    // Legitimate `result_text()` output wraps a compact JSON prefix of at most `ROUTE_RESULT_BYTES`
+    // bytes containing no raw control bytes (< 0x20), so escaping at most doubles quotes/backslashes.
+    if text.len() > 2 * ROUTE_RESULT_BYTES + 256 {
+        return None;
+    }
+    let value: Value = serde_json::from_str(text).ok()?;
+    let obj = value.as_object()?;
+    if obj.len() == 3
+        && obj.get("truncated").and_then(Value::as_bool) == Some(true)
+        && obj
+            .get("bytes")
+            .and_then(Value::as_u64)
+            .is_some_and(|bytes| bytes > FULL_RESULT_BYTES as u64)
+        && obj
+            .get("preview")
+            .and_then(Value::as_str)
+            .is_some_and(|preview| {
+                preview.len() <= ROUTE_RESULT_BYTES && !preview.bytes().any(|b| b < 0x20)
+            })
+    {
+        Some(value)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stored_run(result: Option<String>) -> StoredCodeRun {
+        StoredCodeRun {
+            run_id: "run-1".into(),
+            thread_id: "thread-1".into(),
+            status: "completed".into(),
+            script: "return 1;".into(),
+            script_sha256: "abc".into(),
+            seed_start_ms: 0,
+            seed: 0,
+            started_at: "2026-01-01T00:00:00Z".into(),
+            ended_at: Some("2026-01-01T00:00:01Z".into()),
+            logs: Vec::new(),
+            logs_total: Some(0),
+            result,
+            error: None,
+            truncated: false,
+            resumes: 0,
+            waited_ms: Some(0),
+            crew_worker: false,
+        }
+    }
+
+    #[test]
+    fn record_of_does_not_double_truncate_stored_truncation_envelope() {
+        let huge = json!({ "data": "x".repeat(FULL_RESULT_BYTES + 1024) });
+        let raw_len = huge.to_string().len();
+        let stored = result_text(&huge);
+        assert!(
+            stored.len() > ROUTE_RESULT_BYTES,
+            "stored truncation wrapper exceeds ROUTE_RESULT_BYTES"
+        );
+
+        let rec = record_of(stored_run(Some(stored)), Vec::new(), Vec::new());
+        let val = rec.result.expect("result present");
+        assert_eq!(val["truncated"], json!(true));
+        assert_eq!(val["bytes"], json!(raw_len));
+        let preview = val["preview"].as_str().expect("preview string");
+        assert!(
+            preview.starts_with(r#"{"data":"xxxx"#),
+            "preview must be the original result head, not a double-wrapped JSON envelope: {}",
+            &preview[..preview.len().min(64)]
+        );
+        assert!(preview.len() <= ROUTE_RESULT_BYTES);
+    }
+
+    #[test]
+    fn record_of_still_truncates_raw_large_values_and_oversize_fake_envelopes() {
+        let medium = json!({ "data": "y".repeat(ROUTE_RESULT_BYTES + 2048) });
+        let stored = result_text(&medium);
+        let rec = record_of(stored_run(Some(stored.clone())), Vec::new(), Vec::new());
+        let val = rec.result.expect("result present");
+        assert_eq!(val["truncated"], json!(true));
+        assert_eq!(val["bytes"], json!(stored.len()));
+
+        let fake_envelope = json!({
+            "truncated": true,
+            "bytes": 1,
+            "preview": "z".repeat(ROUTE_RESULT_BYTES + 1024)
+        })
+        .to_string();
+        let fake_rec = record_of(
+            stored_run(Some(fake_envelope.clone())),
+            Vec::new(),
+            Vec::new(),
+        );
+        let fake_val = fake_rec.result.expect("result present");
+        assert_eq!(fake_val["truncated"], json!(true));
+        assert_eq!(fake_val["bytes"], json!(fake_envelope.len()));
+        assert!(fake_val["preview"].as_str().unwrap().len() <= ROUTE_RESULT_BYTES);
+
+        // Forged envelope with `bytes: 1` (<= FULL_RESULT_BYTES) and preview == ROUTE_RESULT_BYTES
+        // must be truncated instead of returned verbatim.
+        let forged_low_bytes = json!({
+            "truncated": true,
+            "bytes": 1,
+            "preview": "z".repeat(ROUTE_RESULT_BYTES)
+        })
+        .to_string();
+        assert!(forged_low_bytes.len() > ROUTE_RESULT_BYTES);
+        let low_rec = record_of(
+            stored_run(Some(forged_low_bytes.clone())),
+            Vec::new(),
+            Vec::new(),
+        );
+        let low_val = low_rec.result.expect("result present");
+        assert_eq!(low_val["truncated"], json!(true));
+        assert_eq!(low_val["bytes"], json!(forged_low_bytes.len()));
+        assert!(low_val["preview"].as_str().unwrap().len() <= ROUTE_RESULT_BYTES);
+
+        // Forged envelope using control-byte JSON escaping to expand a short preview to ~262 KiB
+        // must be truncated instead of bypassing the route size bound.
+        let forged_ctrl = json!({
+            "truncated": true,
+            "bytes": FULL_RESULT_BYTES + 100,
+            "preview": "\u{0000}".repeat(43_680)
+        })
+        .to_string();
+        assert!(forged_ctrl.len() > 2 * ROUTE_RESULT_BYTES);
+        let ctrl_rec = record_of(
+            stored_run(Some(forged_ctrl.clone())),
+            Vec::new(),
+            Vec::new(),
+        );
+        let ctrl_val = ctrl_rec.result.expect("result present");
+        assert_eq!(ctrl_val["truncated"], json!(true));
+        assert_eq!(ctrl_val["bytes"], json!(forged_ctrl.len()));
+        assert!(ctrl_val["preview"].as_str().unwrap().len() <= ROUTE_RESULT_BYTES);
+
+        // Smaller control-byte forgery still over ROUTE_RESULT_BYTES must also be rejected.
+        let forged_ctrl_small = json!({
+            "truncated": true,
+            "bytes": FULL_RESULT_BYTES + 100,
+            "preview": "\u{0000}".repeat(15_000)
+        })
+        .to_string();
+        assert!(forged_ctrl_small.len() > ROUTE_RESULT_BYTES);
+        assert!(forged_ctrl_small.len() <= 2 * ROUTE_RESULT_BYTES + 256);
+        let small_rec = record_of(
+            stored_run(Some(forged_ctrl_small.clone())),
+            Vec::new(),
+            Vec::new(),
+        );
+        let small_val = small_rec.result.expect("result present");
+        assert_eq!(small_val["truncated"], json!(true));
+        assert_eq!(small_val["bytes"], json!(forged_ctrl_small.len()));
+        assert!(small_val["preview"].as_str().unwrap().len() <= ROUTE_RESULT_BYTES);
     }
 }

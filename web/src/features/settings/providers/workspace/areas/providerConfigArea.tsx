@@ -13,7 +13,6 @@ import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { familyOf, shortenHome } from "../providerWorkspaceData";
 import { useConfigPreview } from "./mcp/useConfigPreview";
 import { useDraftValue } from "../state/providerDrafts";
-import type { MatrixEntry } from "../providerWorkspaceData";
 import { ANTIGRAVITY_CONFIG, ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, closedKeyErrors, configOwnershipOf, editsFor, sourceSummary, type ConfigConflict, type ConfigNotice } from "./providerConfigParts";
 import { ConfigMcpSection, McpPreviewTable, configMcpOf, type ConfigMcpEdit } from "./mcp/providerConfigMcpUi";
 import { ConfigOwnershipCallouts, ConfigOwnershipEditBox, ConfigOwnershipNotes, ownershipFacts } from "./providerConfigOwnershipUi";
@@ -24,7 +23,6 @@ import {
 export interface ConfigAreaProps {
   engine: EngineStatus;
   engines: readonly EngineStatus[];
-  matrix: MatrixEntry | null;
 }
 
 

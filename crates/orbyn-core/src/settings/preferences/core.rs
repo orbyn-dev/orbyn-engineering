@@ -78,19 +78,6 @@ impl Core {
                 self.engines.check_instances(&list)?;
             }
         }
-        // The whole batch has passed, so a refused batch never leaves a change in the log.
-        if let Some(floor) = values.get(CREW_MIN_FREE_GB) {
-            self.store.append_audit(&AuditRecord {
-                actor: "user".into(),
-                action: "crew.disk_floor.set".into(),
-                target: "crew_min_free_gb".into(),
-                decision: None,
-                source: "user".into(),
-                thread_id: None,
-                run_id: None,
-                detail: json!({"gb": floor}),
-            })?;
-        }
         let _cleanup_policy =
             self.cleanup_policy_write(values.keys().map(String::as_str), project_id.is_none())?;
         let gate = values
@@ -114,6 +101,10 @@ impl Core {
             }
             Ok(((), writes))
         })?;
+        // The whole batch has committed, so a refused or conflicted batch never leaves a change in the log.
+        if let Some(floor) = values.get(CREW_MIN_FREE_GB) {
+            self.audit_disk_floor(floor)?;
+        }
         drop(gate);
         if project_id.is_none() && values.contains_key("default_theme") {
             self.notify_environment_theme();
@@ -342,5 +333,148 @@ impl Core {
             .probe_models_into(id, &mut catalog, models)
             .await;
         Ok((catalog, notes))
+    }
+
+    pub(super) fn audit_disk_floor(&self, floor: &Value) -> Result<()> {
+        self.store.append_audit(&AuditRecord {
+            actor: "user".into(),
+            action: "crew.disk_floor.set".into(),
+            target: "crew_min_free_gb".into(),
+            decision: None,
+            source: "user".into(),
+            thread_id: None,
+            run_id: None,
+            detail: json!({"gb": floor}),
+        })?;
+        Ok(())
+    }
+
+    pub(super) fn validate_scoped_edit(
+        &self,
+        key: &str,
+        edit: &orbyn_contracts::PreferenceEdit,
+        per_project: bool,
+    ) -> Result<()> {
+        let def = writable(key)?;
+        if per_project && !def.project {
+            return Err(CoreError::Invalid(format!("{key} is not set per project.")));
+        }
+        if key == CREW_MIN_FREE_GB
+            && !matches!(edit, orbyn_contracts::PreferenceEdit::Set { value } if !value.is_null())
+        {
+            return Err(CoreError::Invalid("Enter a number from 1 to 500.".into()));
+        }
+        if let orbyn_contracts::PreferenceEdit::Set { value } = edit {
+            if value.to_string().len() > 64 * 1024 {
+                return Err(CoreError::Invalid("Setting value is too large.".into()));
+            }
+            if key == "worktree_cleanup" {
+                super::worktree_cleanup::validate_patch(value)?;
+            } else {
+                check(def, value)?;
+            }
+            refuse_agent_device_access(key, value)?;
+            if key == crate::agents::engines::instances::PREFERENCE {
+                self.engines
+                    .check_instances(&crate::agents::engines::instances::parse(value)?)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod disk_floor_tests {
+    use orbyn_contracts::{
+        PreferenceEdit, ProjectScopesQuery, ScopedPreferencesChange, ScopedPreferencesQuery,
+        WorkspaceSetup,
+    };
+
+    use super::*;
+    use crate::CoreConfig;
+    use crate::testing::TempDir;
+
+    #[test]
+    fn set_preferences_does_not_audit_disk_floor_when_cleanup_gate_conflicts() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+
+        let _hold = core.cleanup_policy_gate.try_write().unwrap();
+        let err = core
+            .set_preferences(
+                None,
+                &BTreeMap::from([
+                    (CREW_MIN_FREE_GB.to_owned(), json!(12)),
+                    ("storage_cleanup".to_owned(), Value::Null),
+                ]),
+            )
+            .unwrap_err();
+        assert!(matches!(err, CoreError::SettingsConflict), "{err:?}");
+        assert_eq!(core.preference(CREW_MIN_FREE_GB, None).unwrap(), json!(5));
+        let audit = core.store.list_audit(None, 20).unwrap();
+        assert!(
+            audit.iter().all(|row| row.action != "crew.disk_floor.set"),
+            "a conflicted batch must not emit a crew.disk_floor.set audit row"
+        );
+    }
+
+    #[tokio::test]
+    async fn scoped_preferences_enforces_disk_floor_non_clear_and_audit() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        let root = crate::testing::library(&dir.path().join("library"));
+        core.workspace
+            .setup(WorkspaceSetup {
+                url: None,
+                adopt_path: Some(root.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+
+        let scoped = core
+            .scoped_preferences(&ScopedPreferencesQuery {
+                scope: ProjectScopesQuery::default(),
+                keys: vec![CREW_MIN_FREE_GB.into()],
+            })
+            .await
+            .unwrap();
+        let revision = scoped.rows[0].revision.clone();
+
+        let clear_err = core
+            .change_scoped_preferences(&ScopedPreferencesChange {
+                scope: ProjectScopesQuery::default(),
+                membership_version: scoped.catalog.version.clone(),
+                if_match: BTreeMap::from([(CREW_MIN_FREE_GB.into(), revision.clone())]),
+                edits: BTreeMap::from([(CREW_MIN_FREE_GB.into(), PreferenceEdit::Inherit {})]),
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            &clear_err,
+            CoreError::Invalid(message) if message == "Enter a number from 1 to 500."
+        ));
+
+        core.change_scoped_preferences(&ScopedPreferencesChange {
+            scope: ProjectScopesQuery::default(),
+            membership_version: scoped.catalog.version,
+            if_match: BTreeMap::from([(CREW_MIN_FREE_GB.into(), revision)]),
+            edits: BTreeMap::from([(
+                CREW_MIN_FREE_GB.into(),
+                PreferenceEdit::Set { value: json!(18) },
+            )]),
+        })
+        .await
+        .unwrap();
+        assert_eq!(core.preference(CREW_MIN_FREE_GB, None).unwrap(), json!(18));
+        let audit = core.store.list_audit(None, 20).unwrap();
+        let row = audit
+            .iter()
+            .find(|row| row.action == "crew.disk_floor.set")
+            .expect("scoped crew_min_free_gb update must be audited");
+        assert_eq!(row.detail, json!({"gb": 18}));
     }
 }

@@ -133,7 +133,7 @@ describe("a task refused for low disk", () => {
       dismissible: false,
       actions: [],
     });
-    const { container } = render(<ul><NeedsRow item={mb!} rank={1} handlers={{ act: () => undefined }} /></ul>);
+    const { container } = render(<ul><NeedsRow item={mb!} handlers={{ act: () => undefined }} /></ul>);
     const rowEl = container.querySelector("li")!;
     expect(rowEl).toHaveAttribute("data-tone", "amber");
     expect(rowEl).toHaveAttribute("data-low-disk", "true");

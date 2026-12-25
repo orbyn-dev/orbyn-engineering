@@ -10,7 +10,7 @@ import {
   recoveryInput,
 } from "./codes";
 import { NETWORK_TEXT, problemOf, type Problem } from "./problem";
-import { useAfter } from "./useCountdown";
+import { useWaited } from "../../lib/motion";
 
 type Mode = "authenticator" | "recovery";
 
@@ -20,7 +20,7 @@ export function TwoFactorCard({ onDone, onCancel }: { onDone(): void; onCancel(t
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
-  const spinning = useAfter(busy);
+  const spinning = useWaited(busy);
   const recovery = mode === "recovery";
   const complete = recovery ? isRecoveryComplete(code) : isAuthenticatorComplete(code);
 

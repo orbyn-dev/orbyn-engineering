@@ -135,10 +135,13 @@ pub fn image_srcs(html: &str) -> Vec<ImageSrc> {
                 at = find_ci(bytes, end, &closing).unwrap_or(bytes.len());
                 continue;
             }
-            if name.eq_ignore_ascii_case(b"img")
-                && let Some(image) = img_src_at(html, bytes, open)
-            {
-                found.push(image);
+            let is_img = name.eq_ignore_ascii_case(b"img");
+            if let Some((image, next)) = scan_tag(html, bytes, open, is_img) {
+                if let Some(image) = image {
+                    found.push(image);
+                }
+                at = next;
+                continue;
             }
         }
         at = open + 1;
@@ -262,21 +265,26 @@ fn tag_name_at(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
     (end > start).then_some((start, end))
 }
 
-/// The first `src` of the `<img>` tag starting at `at`, if it has one.
-fn img_src_at(html: &str, bytes: &[u8], at: usize) -> Option<ImageSrc> {
+/// Scans a start tag from `at` past its closing `>`, returning the first `src` if `want_src`
+/// and the next byte offset. Returns `None` when `at` is not a valid start-tag boundary.
+fn scan_tag(
+    html: &str,
+    bytes: &[u8],
+    at: usize,
+    want_src: bool,
+) -> Option<(Option<ImageSrc>, usize)> {
     let (_, name_end) = tag_name_at(bytes, at)?;
     if bytes
         .get(name_end)
-        .is_some_and(|byte| !byte.is_ascii_whitespace() && !matches!(byte, b'/' | b'>'))
+        .is_some_and(|b| !b.is_ascii_whitespace() && !matches!(b, b'/' | b'>'))
     {
-        // `<imgfoo` is another tag.
         return None;
     }
-    let mut i = name_end;
+    let (mut found_src, mut i) = (None, name_end);
     while i < bytes.len() && bytes[i] != b'>' {
         i = skip_space(bytes, i);
         if i >= bytes.len() || bytes[i] == b'>' {
-            return None;
+            break;
         }
         if bytes[i] == b'/' {
             i += 1;
@@ -287,44 +295,52 @@ fn img_src_at(html: &str, bytes: &[u8], at: usize) -> Option<ImageSrc> {
             i += 1;
         }
         if i == name_start {
-            // Never stand still, whatever byte this is.
             i += 1;
             continue;
         }
-        let is_src = bytes[name_start..i].eq_ignore_ascii_case(b"src");
+        let is_src =
+            want_src && found_src.is_none() && bytes[name_start..i].eq_ignore_ascii_case(b"src");
         i = skip_space(bytes, i);
         if i >= bytes.len() || bytes[i] != b'=' {
             continue;
         }
         i = skip_space(bytes, i + 1);
         if i >= bytes.len() {
-            return None;
+            return Some((found_src, bytes.len()));
         }
-        let (value, start, end, next) = match bytes[i] {
+        let (start, end, next) = match bytes[i] {
             quote @ (b'"' | b'\'') => {
                 let start = i + 1;
-                let end = find_byte(bytes, start, quote)?;
-                (html.get(start..end)?.to_owned(), start, end, end + 1)
+                let Some(end) = find_byte(bytes, start, quote) else {
+                    return Some((found_src, bytes.len()));
+                };
+                (start, end, end + 1)
             }
             _ => {
-                let start = i;
-                let mut end = i;
+                let (start, mut end) = (i, i);
                 while end < bytes.len() && !bytes[end].is_ascii_whitespace() && bytes[end] != b'>' {
                     end += 1;
                 }
-                (html.get(start..end)?.to_owned(), start, end, end)
+                (start, end, end)
             }
         };
-        if is_src {
-            return Some(ImageSrc {
-                src: value,
+        if is_src && let Some(src) = html.get(start..end) {
+            found_src = Some(ImageSrc {
+                src: src.to_owned(),
                 start,
                 end,
             });
         }
         i = next;
     }
-    None
+    Some((
+        found_src,
+        if i < bytes.len() && bytes[i] == b'>' {
+            i + 1
+        } else {
+            bytes.len()
+        },
+    ))
 }
 
 /// Keeps at most `keep` render folders, removing the oldest first. Age is the
@@ -793,30 +809,8 @@ mod tests {
             assert!(!is_render_id(bad), "{bad}");
         }
     }
-
-    #[test]
-    fn the_caps_are_exact() {
-        assert!(!html_too_large(MAX_RENDER_HTML_BYTES as usize));
-        assert!(html_too_large(MAX_RENDER_HTML_BYTES as usize + 1));
-        assert!(!image_too_large(MAX_RENDER_IMAGE_BYTES));
-        assert!(image_too_large(MAX_RENDER_IMAGE_BYTES + 1));
-        assert_eq!(MAX_RENDER_IMAGES, 32);
-        assert_eq!(MAX_RENDERS_PER_THREAD, 20);
-    }
-
-    #[test]
-    fn the_oldest_render_folder_is_the_one_evicted() {
-        let tmp = crate::testing::TempDir::new();
-        let dir = tmp.path();
-        for name in ["a", "b", "c"] {
-            std::fs::create_dir_all(dir.join(name)).unwrap();
-        }
-        std::fs::write(dir.join("stray.txt"), "not a render").unwrap();
-        evict_renders(dir, 2);
-        // "a" was made first, and the name breaks a tie when the clock is coarse.
-        assert!(!dir.join("a").exists());
-        assert!(dir.join("b").exists());
-        assert!(dir.join("c").exists());
-        assert!(dir.join("stray.txt").exists());
-    }
 }
+
+#[cfg(test)]
+#[path = "renders_tests.rs"]
+mod renders_tests;

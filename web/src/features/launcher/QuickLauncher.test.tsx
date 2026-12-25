@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Approval, Project, RunState, Thread } from "../../api/types";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import {
@@ -13,58 +12,7 @@ import {
   type LauncherTransport,
 } from "./index";
 import { QuickLauncher } from "./QuickLauncher";
-
-const NOW = new Date("2026-12-06T14:32:00Z").getTime();
-const minsAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
-
-const makeProject = (id: string, name: string): Project => ({
-  id,
-  name,
-  path: `/repo/${name}`,
-  trusted: true,
-  is_git: true,
-  created_at: "2026-11-01T00:00:00Z",
-  managed: false,
-  scratch: false,
-});
-
-const makeThread = (
-  id: string,
-  title: string,
-  projectId: string,
-  updatedAt: string,
-  runState: RunState | null,
-): Thread => ({
-  id,
-  project_id: projectId,
-  title,
-  engine: "codex",
-  model: null,
-  cwd: "/repo",
-  worktree: null,
-  skill_profile: null,
-  active_run: runState
-    ? { id: `r-${id}`, thread_id: id, state: runState, error: null, started_at: updatedAt, ended_at: null }
-    : null,
-  last_run_state: null,
-  created_at: updatedAt,
-  updated_at: updatedAt,
-  scratch: false,
-});
-
-const makeApproval = (threadId: string): Approval => ({
-  id: `a-${threadId}`,
-  thread_id: threadId,
-  run_id: `r-${threadId}`,
-  kind: "command",
-  summary: "Approve",
-  detail: {},
-  state: "pending",
-  decided_by: null,
-  decided_at: null,
-  created_at: minsAgo(2),
-  via: null,
-});
+import { NOW, makeApproval, makeProject, makeThread, minsAgo } from "./tests/test-support";
 
 beforeEach(() => {
   useUi.setState({ draftProject: "p1" });

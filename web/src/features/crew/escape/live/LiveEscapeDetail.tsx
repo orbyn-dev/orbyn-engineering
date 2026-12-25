@@ -279,23 +279,26 @@ function NamedEscape({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const row = read.status === "ready" ? read.data.escape : null;
+  const sending = useRef(false);
   const decide = (kind: "confirm" | "dismiss") => {
-    if (!row) return;
+    if (!row || sending.current) return;
+    sending.current = true;
     setBusy(true);
     setRefused(null);
     const body = { project: row.project, seen: { state: row.state, gap: row.gap } };
     void (kind === "confirm" ? escapeApi.confirm(id, body) : escapeApi.dismiss(id, body))
       .then(() => {
+        sending.current = false;
         setBusy(false);
         void read.reload();
       })
       .catch((error: unknown) => {
+        sending.current = false;
         setBusy(false);
         setRefused(refusalOf(error));
         void read.reload();
       });
   };
-  const sending = useRef(false);
   const setGap = (gap: EscapeGap) => {
     if (!row || sending.current) return;
     sending.current = true;

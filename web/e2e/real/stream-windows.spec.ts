@@ -39,7 +39,7 @@ async function expectLoaded(window: Page, title: string): Promise<void> {
   await expect(window.getByRole("textbox", { name: /^Message/ })).toBeVisible({ timeout: 30_000 });
   await expect(window.getByRole("button", { name: "Thread menu", exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(window.getByText("Can’t reach the Orbyn service on this Mac.")).toHaveCount(0);
-  await expect(window.getByText("Couldn't load threads")).toHaveCount(0);
+  await expect(window.getByText("Couldn't load chats")).toHaveCount(0);
   await expect(window.getByText("Couldn't load this thread")).toHaveCount(0);
 }
 

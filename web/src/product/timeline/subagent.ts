@@ -1,21 +1,10 @@
 import type { JsonValue } from "../../api/types";
+import { jsonRecord as asRecord, readText } from "./state/projectionState";
 import type { SubagentActivity } from "./types";
 
 const MAX_RECENT_TOOLS = 8;
 const MAX_RECENT_TEXT_CHARS = 400;
 const TERMINAL_STATUS = /^(completed|done|finished|success|failed|errored|error|cancel)/i;
-
-function asRecord(value: JsonValue | undefined): { [key in string]?: JsonValue } | null {
-  if (value === undefined) return null;
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
-}
-
-function readText(body: { [key in string]?: JsonValue }, key: string): string | null {
-  const value = body[key];
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
 
 function readTools(value: JsonValue | undefined): string[] {
   if (!Array.isArray(value)) return [];

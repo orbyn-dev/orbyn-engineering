@@ -1,6 +1,6 @@
 //! Steer auto-backgrounding for Claude CLI foreground tools.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -17,6 +17,7 @@ const BACKGROUND_REQUEST_PREFIX: &str = "orbyn-background-";
 #[derive(Default)]
 pub(super) struct SteerBackground {
     pending_steers: usize,
+    pending_uuids: HashSet<String>,
     next_id: u64,
     tools: HashMap<String, ForegroundTool>,
     awaiting: HashMap<String, String>,
@@ -30,8 +31,34 @@ struct ForegroundTool {
 }
 
 impl SteerBackground {
+    fn clear_due_when_idle(&mut self) {
+        if self.pending_steers == 0 {
+            for tool in self.tools.values_mut() {
+                tool.due = None;
+                tool.retry_deadline = None;
+            }
+        }
+    }
+
     pub(super) fn on_frame(&mut self, frame: &Value) {
         let kind = frame.get("type").and_then(Value::as_str);
+        if kind == Some("result") {
+            self.pending_steers = 0;
+            self.pending_uuids.clear();
+            self.clear_due_when_idle();
+            return;
+        }
+        if kind == Some("user") && frame.get("isReplay").and_then(Value::as_bool) == Some(true) {
+            let matched = match frame.get("uuid").and_then(Value::as_str) {
+                Some(uuid) => self.pending_uuids.remove(uuid) || self.pending_uuids.is_empty(),
+                None => true,
+            };
+            if matched {
+                self.pending_steers = self.pending_steers.saturating_sub(1);
+                self.clear_due_when_idle();
+            }
+            return;
+        }
         let Some(blocks) = frame.pointer("/message/content").and_then(Value::as_array) else {
             return;
         };
@@ -80,8 +107,11 @@ impl SteerBackground {
         }
     }
 
-    pub(super) fn on_steer(&mut self) {
+    pub(super) fn on_steer(&mut self, uuid: Option<String>) {
         self.pending_steers += 1;
+        if let Some(uuid) = uuid {
+            self.pending_uuids.insert(uuid);
+        }
         let now = tokio::time::Instant::now();
         for tool in self.tools.values_mut() {
             if tool.backgrounded {
@@ -157,5 +187,59 @@ impl SteerBackground {
         if pending && now < deadline {
             tool.due = Some(now + STEER_BACKGROUND_RETRY);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bash_tool(id: &str) -> Value {
+        json!({
+            "type": "assistant",
+            "message": {
+                "content": [{ "type": "tool_use", "id": id, "name": "Bash", "input": { "command": "echo hi" } }]
+            }
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pending_steers_decrements_on_replay_and_clears_on_result() {
+        let mut bg = SteerBackground::default();
+        bg.on_steer(Some("steer-1".into()));
+
+        // An unrelated initial prompt replay must not clear the pending steer.
+        bg.on_frame(&json!({
+            "type": "user",
+            "uuid": "initial-prompt",
+            "isReplay": true,
+            "message": { "role": "user", "content": "hi" }
+        }));
+        assert_eq!(bg.pending_steers, 1);
+
+        // Echoing the steer itself decrements pending_steers back to 0.
+        bg.on_frame(&json!({
+            "type": "user",
+            "uuid": "steer-1",
+            "isReplay": true,
+            "message": { "role": "user", "content": "also check" }
+        }));
+        assert_eq!(bg.pending_steers, 0);
+
+        // Subsequent foreground Bash tools are NOT scheduled for backgrounding.
+        bg.on_frame(&bash_tool("tu-after-steer"));
+        assert!(
+            bg.next_due().is_none(),
+            "foreground tool started after steer was consumed must not be auto-backgrounded"
+        );
+
+        // A result frame also clears any remaining pending steers and pending deadlines.
+        bg.on_steer(Some("steer-2".into()));
+        assert!(bg.next_due().is_some());
+        bg.on_frame(&json!({ "type": "result", "subtype": "success", "is_error": false }));
+        assert_eq!(bg.pending_steers, 0);
+        assert!(bg.next_due().is_none());
+        bg.on_frame(&bash_tool("tu-next-turn"));
+        assert!(bg.next_due().is_none());
     }
 }

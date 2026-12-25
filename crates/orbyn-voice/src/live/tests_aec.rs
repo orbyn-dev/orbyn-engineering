@@ -96,3 +96,32 @@ fn gemini_and_openai_setup_encode_locale_clamped_rate_and_turn_end_silence() {
             .is_none()
     );
 }
+
+#[test]
+fn turn_notice_event_serializes_tagged_snake_case_and_round_trips() {
+    use super::VoiceTurnNoticeKind;
+
+    for (kind, wire) in [
+        (VoiceTurnNoticeKind::Merged, "merged"),
+        (VoiceTurnNoticeKind::Steered, "steered"),
+        (VoiceTurnNoticeKind::Queued, "queued"),
+        (VoiceTurnNoticeKind::Thinking, "thinking"),
+        (
+            VoiceTurnNoticeKind::WorkingInBackground,
+            "working_in_background",
+        ),
+        (VoiceTurnNoticeKind::WaitingForMore, "waiting_for_more"),
+    ] {
+        let ev = LiveTalkerEvent::TurnNotice {
+            kind,
+            message: "status".to_owned(),
+        };
+        let encoded = serde_json::to_value(&ev).expect("serialize turn_notice");
+        assert_eq!(
+            encoded,
+            serde_json::json!({ "type": "turn_notice", "kind": wire, "message": "status" })
+        );
+        let decoded: LiveTalkerEvent = serde_json::from_value(encoded).expect("deserialize");
+        assert_eq!(decoded, ev);
+    }
+}

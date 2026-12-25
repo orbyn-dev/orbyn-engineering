@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileContent, Thread } from "../../../../api/types";
+import { parseFileLocation } from "../../../../product/state/navigation/codeNavigation";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { Markdown } from "../../../content";
 import * as contentModule from "../../../content";
@@ -9,7 +10,6 @@ import { useIdeMode } from "../../../ide";
 import { reposApi } from "../../../repos";
 import * as threadApi from "../../api";
 import { ChatSourceLinks } from "../ChatSourceLinks";
-import { parseLineRange } from "./FileLinkPreviewDialog";
 
 const thread: Thread = {
   id: "t1",
@@ -61,12 +61,12 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe("parseLineRange", () => {
+describe("parseFileLocation", () => {
   it("parses #L start/end ranges, single lines, and colon ranges", () => {
-    expect(parseLineRange("src/a.ts#L10-L25", 10)).toEqual({ startLine: 10, endLine: 25 });
-    expect(parseLineRange("src/a.ts#L28C4", 28)).toEqual({ startLine: 28, endLine: null });
-    expect(parseLineRange("src/a.ts:4-6", 4)).toEqual({ startLine: 4, endLine: 6 });
-    expect(parseLineRange("src/a.ts", null)).toEqual({ startLine: null, endLine: null });
+    expect(parseFileLocation("src/a.ts#L10-L25", 10)).toMatchObject({ line: 10, endLine: 25 });
+    expect(parseFileLocation("src/a.ts#L28C4", 28)).toMatchObject({ line: 28, endLine: null });
+    expect(parseFileLocation("src/a.ts:4-6", 4)).toMatchObject({ line: 4, endLine: 6 });
+    expect(parseFileLocation("src/a.ts", null)).toMatchObject({ line: null, endLine: null });
   });
 });
 

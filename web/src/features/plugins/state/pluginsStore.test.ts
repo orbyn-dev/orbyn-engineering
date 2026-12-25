@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../../product/state/ui";
-import { installMockFetch } from "../../../test-support";
+import { installMockFetch, withTauriBridge as clearBridge } from "../../../test-support";
 import { api } from "../api";
 import {
   PERMISSIONS_UPDATED_EVENT,
@@ -10,17 +10,11 @@ import {
 } from "./permissionsBridge";
 import { resetPluginsStore, usePluginsStore } from "./pluginsStore";
 
-function clearBridge() {
-  delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-}
-
 describe("pluginsStore and plugins mock API", () => {
-  let mock: ReturnType<typeof installMockFetch>;
-
   beforeEach(() => {
     clearBridge();
     resetPluginsStore();
-    mock = installMockFetch();
+    installMockFetch();
   });
 
   afterEach(() => {
@@ -342,7 +336,6 @@ describe("pluginsStore and plugins mock API", () => {
 
     await usePluginsStore.getState().stopPermissionPoll();
     expect(invoke).toHaveBeenCalledWith("computer_permissions_stop_poll");
-    void mock;
   });
 
   it("cleans up callbacks on early dispose or listen rejection in subscribePermissionsUpdates", async () => {

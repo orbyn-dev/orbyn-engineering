@@ -322,8 +322,8 @@ impl ProfilePlan {
     /// verify-and-rollback path as an edit. The snapshot is removed after a successful restore.
     pub(crate) fn restore(&self, expected_generation: &str) -> Result<ProviderConfigApplyResult> {
         let _guard = atomic::lock_writes();
-        let raw = atomic::read_profile(&self.path).map_err(unreadable_edit)?;
-        let current = read_snapshot(self, &raw).map_err(unreadable_edit)?;
+        let raw = atomic::read_profile(&self.path).map_err(CoreError::Unsupported)?;
+        let current = read_snapshot(self, &raw).map_err(CoreError::Unsupported)?;
         if raw.generation != expected_generation {
             return Err(conflict(&raw.generation, expected_generation));
         }

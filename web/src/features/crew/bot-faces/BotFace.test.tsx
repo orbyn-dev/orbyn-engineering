@@ -166,9 +166,9 @@ describe("BotFace", () => {
     }
   });
 
-  it("renders happy ^ ^ smiling eye arches and .bf-smile on verified/success reaction in idle", () => {
+  it("renders happy ^ ^ smiling eye arches and .bf-smile on verified reaction in idle", () => {
     const { container } = render(
-      <BotFace role="builder" state="idle" reaction={{ id: "done-1", kind: "success" }} />,
+      <BotFace role="builder" state="idle" reaction={{ id: "done-1", kind: "verified" }} />,
     );
     const root = container.querySelector(".bf-root");
     expect(root).toHaveAttribute("data-reaction", "verified");
@@ -211,16 +211,16 @@ describe("BotFace", () => {
     const { container, rerender } = render(<BotFace role="builder" state="waiting" />);
     const face = container.querySelector(".bf-root");
     expect(face).not.toHaveAttribute("data-reaction");
-    const success = { id: "fresh-task", kind: "success" } as const;
-    rerender(<BotFace role="builder" state="idle" reaction={success} />);
+    const verified = { id: "fresh-task", kind: "verified" } as const;
+    rerender(<BotFace role="builder" state="idle" reaction={verified} />);
     expect(face).toHaveAttribute("data-reaction", "verified");
     expect(container.querySelector(".bf-smile")).toBeInTheDocument();
-    rerender(<BotFace role="builder" state="failed" reaction={success} />);
+    rerender(<BotFace role="builder" state="failed" reaction={verified} />);
     expect(face).not.toHaveAttribute("data-reaction");
     expect(container.querySelector(".bf-smile")).toBeNull();
-    rerender(<BotFace role="builder" state="idle" reaction={success} />);
+    rerender(<BotFace role="builder" state="idle" reaction={verified} />);
     expect(face).not.toHaveAttribute("data-reaction");
-    rerender(<BotFace role="builder" state="waiting" size={24} reaction={{ id: "another", kind: "look-up" }} />);
+    rerender(<BotFace role="builder" state="waiting" size={24} reaction={{ id: "another", kind: "waiting" }} />);
     expect(face).toHaveAttribute("data-compact", "true");
     expect(face).toHaveAttribute("data-reaction", "waiting");
   });
@@ -250,10 +250,9 @@ describe("BotFace", () => {
   it("uses the static alternative under reduced motion with no animation", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     try {
-      const { container } = render(<BotFace role="reviewer" state="waiting" reaction={{ id: "request", kind: "look-up" }} />);
+      const { container } = render(<BotFace role="reviewer" state="waiting" reaction={{ id: "request", kind: "waiting" }} />);
       const face = container.querySelector(".bf-root");
       expect(face).not.toHaveAttribute("data-reaction");
-      // Legacy look-up is canonical waiting; the static alternative keeps the event visible without motion.
       expect(face).toHaveAttribute("data-reaction-static", "waiting");
     } finally {
       vi.unstubAllGlobals();
@@ -438,8 +437,6 @@ describe("babyFounder.css animation and theme rules", () => {
     const expected = [
       "bb-eye-blink",
       "bb-eye-glance-right",
-      "bb-squish-idle",
-      "bb-sprout-wiggle",
       "bb-think-tilt",
       "bb-hop",
       "bb-glint-sweep",

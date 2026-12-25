@@ -213,11 +213,6 @@ impl EngineManager {
             if let Some(driver) = self.native_driver_with_program(id, &program) {
                 return Ok(Some(driver));
             }
-            if let Some(known) = self.known_engine_for(id) {
-                return self
-                    .custom_driver_for(known.as_custom_for(&program), id)
-                    .map(Some);
-            }
             if let Some(mut own) = self
                 .store
                 .list_custom_engines()?
@@ -226,6 +221,11 @@ impl EngineManager {
             {
                 own.target = program;
                 return self.custom_driver(own).map(Some);
+            }
+            if let Some(known) = self.known_engine_for(id) {
+                return self
+                    .custom_driver_for(known.as_custom_for(&program), id)
+                    .map(Some);
             }
         }
         if let Some(driver) = lock(&self.drivers)
@@ -510,16 +510,15 @@ impl EngineManager {
             }
             drivers.push(driver);
         }
-        // Read the shared preference once, keeping discovery best-effort.
-        let overrides = self.executable_overrides().unwrap_or_default();
         for engine in KNOWN_ENGINES {
+            let overridden = self.executable_override_for(engine.id, engine.id)?;
             if self
                 .config
                 .known_engine_ids
                 .as_ref()
                 .is_none_or(|ids| ids.iter().any(|id| id == engine.id))
                 && self.known_engine_for(engine.id).is_some()
-                && (is_installed(engine) || overrides.contains_key(engine.id))
+                && (is_installed(engine) || overridden.is_some())
                 && !drivers
                     .iter()
                     .any(|existing| existing.descriptor().id == engine.id)

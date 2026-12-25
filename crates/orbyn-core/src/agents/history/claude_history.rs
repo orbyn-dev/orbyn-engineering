@@ -85,7 +85,7 @@ pub struct HistoryOptions {
     pub up_to_message_id: Option<String>,
 }
 
-fn valid_id(id: &str) -> bool {
+pub(super) fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id

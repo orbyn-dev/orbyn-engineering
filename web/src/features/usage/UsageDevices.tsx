@@ -27,12 +27,8 @@ export function UsageDevices({
     <section className="usage-section" aria-label="Connected computers">
       <div className="usage-section-head">
         <h2>Connected computers</h2>
-        <span className="usage-devices-meta">
-          {devices.length > 1
-            ? `${devices.length} computers synced via relay`
-            : "This computer · Sign in to sync other computers"}
-        </span>
-        {devices.length > 1 && selectedDevice !== "all" ? (
+        <span className="usage-devices-meta">{devices.length} computers synced via relay</span>
+        {selectedDevice !== "all" ? (
           <NativeButton size="sm" variant="secondary" onClick={() => onSelectDevice("all")}>Show all computers</NativeButton>
         ) : null}
       </div>
@@ -70,7 +66,7 @@ export function UsageDevices({
                         type="button"
                         className="usage-device-btn"
                         aria-pressed={isSelected}
-                        onClick={() => onSelectDevice(isSelected && devices.length > 1 ? "all" : deviceTarget)}
+                        onClick={() => onSelectDevice(isSelected ? "all" : deviceTarget)}
                       >
                         {device.device_name}
                       </button>

@@ -54,7 +54,7 @@ it("says so, with a way home, for a project that is gone", () => {
   load([], null);
   render(<EmptyProject projectId="p1" />);
   expect(screen.getByRole("heading", { level: 1, name: "Project not found" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "Back to workspace" })).toHaveAttribute("href", "#/");
+  expect(screen.getByRole("link", { name: "Go to chats" })).toHaveAttribute("href", "#/");
 });
 
 it("offers Retry when the projects could not be loaded", async () => {

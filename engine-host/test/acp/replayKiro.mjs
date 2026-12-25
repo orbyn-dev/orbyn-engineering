@@ -188,7 +188,7 @@ export function kiroAgent({ extensions = [KIRO_COMPACT_METHOD], options } = {}) 
   return api;
 }
 
-export async function openKiro(h, agent = kiroAgent(), extra = {}, id = 2) {
+export async function openKiro(h, extra = {}, id = 2) {
   h.send({
     id,
     type: "open",

@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { PaneSplitter } from "../../ui/native";
 import { useUi } from "../state/ui";
-import { useSidebarWidth } from "./sidebarWidth";
 
 const MIN_WIDTH = 180;
 const MAX_WIDTH = 420;
@@ -9,7 +8,7 @@ const clampWidth = (width: number) => Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Ma
 
 /** Resizes live through a CSS variable; the preference saves when the drag ends. */
 export function SidebarRail() {
-  const width = useSidebarWidth();
+  const width = useUi((state) => state.sidebarWidth);
   const setWidth = useUi((state) => state.setSidebarWidth);
   const resetWidth = useUi((state) => state.resetSidebarWidth);
   const wrapRef = useRef<HTMLDivElement>(null);

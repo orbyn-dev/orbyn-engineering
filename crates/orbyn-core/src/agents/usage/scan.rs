@@ -353,27 +353,6 @@ pub(super) fn scan_root_with_costs(
     }
 }
 
-/// Scans one history folder. `on_file` runs after each file is counted, which a test uses to
-/// look at the progress between files.
-#[cfg(test)]
-pub(super) fn scan_root(
-    engine: Engine,
-    root: &Path,
-    cache: &mut ScanCache,
-    stop: Option<&tokio_util::sync::CancellationToken>,
-    progress: &EngineProgress,
-    on_file: &mut dyn FnMut(),
-) -> ScanResult {
-    let outcome = scan_root_with_costs(engine, root, cache, stop, progress, on_file);
-    (
-        outcome.status,
-        outcome.scanned,
-        outcome.skipped,
-        outcome.totals,
-        outcome.history_path,
-    )
-}
-
 /// One engine's read: status, files read, files skipped, tokens, reported costs, and folder.
 pub(super) struct ScanOutcome {
     pub(super) status: String,
@@ -396,10 +375,6 @@ impl ScanOutcome {
         }
     }
 }
-
-/// Legacy tuple shape used by existing unit tests.
-#[cfg(test)]
-pub(super) type ScanResult = (String, u32, u32, FileTotals, Option<String>);
 
 /// The engines a scan reads, in the order a report lists them.
 pub(super) const SCANNED: [(&str, Engine); 6] = [

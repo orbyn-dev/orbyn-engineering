@@ -74,18 +74,15 @@ function WaitingOn({ view }: { view: RunView }) {
   return (
     <div className="cm-sec cm-pend" role="group" aria-label="Waiting on">
       <div className="cm-h">Waiting on · {rows.length}</div>
-      {rows.map((entry, at) => {
-        const held = view.calls.find((call) => call.index === entry.call)?.status;
-        return (
-          <div key={`${at}-${entry.call}`} className="cm-c cm-wait">
-            <span className="ci"><span className="status-dot" aria-hidden /></span>
-            <span className="cn">{entry.call}</span>
-            <span className="ct">{entry.tool}</span>
-            <span className="cr">call {entry.call} · {held === "running" ? "running" : "waiting for approval"}</span>
-            <span className="cd" />
-          </div>
-        );
-      })}
+      {rows.map((entry, at) => (
+        <div key={`${at}-${entry.call}`} className="cm-c cm-wait">
+          <span className="ci"><span className="status-dot" aria-hidden /></span>
+          <span className="cn">{entry.call}</span>
+          <span className="ct">{entry.tool}</span>
+          <span className="cr">call {entry.call} · waiting for approval</span>
+          <span className="cd" />
+        </div>
+      ))}
     </div>
   );
 }
@@ -188,7 +185,6 @@ export function CodeRunBlock({ item, live, inspect }: { item: ToolItem; live: bo
   const logs = boundedLines(view.logs, LIMITS.logLines);
   // A reply cut for size sets `truncated` too, so it only means dropped log lines when the log is full.
   const lostLogs = logs.hidden > 0 || (view.logsTotal !== null && view.logsTotal > logs.shown.length) || (view.truncated && logs.shown.length >= LIMITS.logLines);
-  const total = view.logsTotal ?? view.logs.length;
   const showScript = view.status !== "paused" && view.script !== null;
   const showLogs = view.status !== "paused" || logs.shown.length > 0;
   const suffix =
@@ -225,7 +221,7 @@ export function CodeRunBlock({ item, live, inspect }: { item: ToolItem; live: bo
       {showScript && view.script !== null ? <ScriptBox script={view.script} sha={view.scriptSha256} defaultOpen={error?.kind === "syntax"} /> : null}
       {view.status === "paused" ? <WaitingOn view={view} /> : view.hasRecord ? <CallList title="Calls" calls={view.calls} /> : null}
       {showLogs ? (
-        <Section title={`Logs · ${logs.shown.length}`} note={lostLogs ? `Older lines were dropped. Showing the last ${logs.shown.length.toLocaleString("en-US")}${view.logsTotal !== null ? ` of ${total.toLocaleString("en-US")}` : ""}.` : null}>
+        <Section title={`Logs · ${logs.shown.length}`} note={lostLogs ? `Older lines were dropped. Showing the last ${logs.shown.length.toLocaleString("en-US")}${view.logsTotal !== null ? ` of ${view.logsTotal.toLocaleString("en-US")}` : ""}.` : null}>
           {logs.shown.length === 0 ? <Quiet>No output.</Quiet> : <pre className="co scr tail" tabIndex={0}>{logs.shown.join("\n")}</pre>}
         </Section>
       ) : null}

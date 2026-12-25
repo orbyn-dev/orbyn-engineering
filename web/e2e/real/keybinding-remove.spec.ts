@@ -34,7 +34,8 @@ test("Remove shortcut unbinds a built-in key, the service stops listing it, and 
   await expect(row(page, "Toggle sidebar").getByText(/^Default: /)).toBeVisible();
   expect(rule(await read(), "sidebar.toggle"), "the service no longer lists the removed default").toBeUndefined();
   const file = join(service.dataDir, "keybindings.json");
-  if (existsSync(file)) expect(readFileSync(file, "utf8")).toContain(before?.key ?? "");
+  expect(existsSync(file), "removing a built-in shortcut writes keybindings.json").toBe(true);
+  expect(readFileSync(file, "utf8")).toContain(before!.key);
 
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(row(page, "Toggle sidebar").getByText("Not set")).toHaveCount(0);

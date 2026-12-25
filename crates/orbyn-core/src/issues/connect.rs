@@ -225,6 +225,7 @@ impl Core {
         kind: TrackerKind,
         input: ConnectTracker,
     ) -> Result<TrackerRow> {
+        self.require_issues_enabled()?;
         let scope = input
             .scope
             .as_deref()
@@ -308,6 +309,7 @@ impl Core {
 
     /// Removes the connection and the token.
     pub async fn disconnect_issue_tracker(&self, kind: TrackerKind) -> Result<TrackerRow> {
+        self.require_issues_enabled()?;
         if kind != TrackerKind::Github {
             self.issues
                 .creds()

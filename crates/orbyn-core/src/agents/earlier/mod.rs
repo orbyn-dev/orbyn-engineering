@@ -25,7 +25,7 @@ pub(super) const MAX_TEXT_BYTES: usize = 16 * 1024;
 /// The largest session file read, matching the largest transcript read in this group.
 pub(super) const MAX_SESSION_BYTES: u64 = 256 * 1024 * 1024;
 /// Lines read before the file is refused as too large for this read.
-pub(super) const MAX_SESSION_LINES: usize = 1_000_000;
+const MAX_SESSION_LINES: usize = 1_000_000;
 /// Messages kept before the file is refused as too large for this read.
 pub(super) const MAX_MESSAGES: usize = 200_000;
 /// A cursor is a few dozen bytes; anything longer was not written here.
@@ -180,7 +180,7 @@ pub(super) fn meta_text(text: &str) -> bool {
     text.trim_start().starts_with('<')
 }
 
-pub(super) fn flush_text(text: &mut String, out: &mut Vec<Mapped>, role: &str) {
+fn flush_text(text: &mut String, out: &mut Vec<Mapped>, role: &str) {
     let joined = text.trim();
     if !joined.is_empty() {
         out.push(Mapped {
@@ -191,7 +191,7 @@ pub(super) fn flush_text(text: &mut String, out: &mut Vec<Mapped>, role: &str) {
     text.clear();
 }
 
-pub(super) fn push_part(out: &mut Vec<Mapped>, role: &str, text: &mut String, part: &str) {
+fn push_part(out: &mut Vec<Mapped>, role: &str, text: &mut String, part: &str) {
     flush_text(text, out, role);
     if !part.is_empty() {
         out.push(Mapped {
@@ -199,6 +199,90 @@ pub(super) fn push_part(out: &mut Vec<Mapped>, role: &str, text: &mut String, pa
             text: part.to_owned(),
         });
     }
+}
+
+pub(super) struct ContentSpec<'a> {
+    pub text_kinds: &'a [&'a str],
+    pub tool_kinds: &'a [&'a str],
+    pub ignored_kinds: &'a [&'a str],
+}
+
+pub(super) fn extract_content(
+    role: &str,
+    content: Option<&Value>,
+    skip_meta: bool,
+    spec: &ContentSpec<'_>,
+) -> Vec<Mapped> {
+    let mut out = Vec::new();
+    let Some(content) = content else {
+        return out;
+    };
+    if let Some(text) = content.as_str() {
+        let text = text.trim();
+        if !text.is_empty() && !(skip_meta && meta_text(text)) {
+            out.push(Mapped {
+                role: role.to_owned(),
+                text: text.to_owned(),
+            });
+        }
+        return out;
+    }
+    let Some(parts) = content.as_array() else {
+        return out;
+    };
+    let mut text = String::new();
+    for part in parts {
+        let kind = part.get("type").and_then(Value::as_str).unwrap_or("");
+        if spec.text_kinds.contains(&kind) {
+            if let Some(value) = part.get("text").and_then(Value::as_str)
+                && !(skip_meta && meta_text(value))
+            {
+                if !text.is_empty() {
+                    text.push_str("\n\n");
+                }
+                text.push_str(value.trim());
+            }
+        } else if spec.tool_kinds.contains(&kind) {
+            flush_text(&mut text, &mut out, role);
+            let name = part.get("name").and_then(Value::as_str).unwrap_or("");
+            out.push(Mapped {
+                role: "tool".into(),
+                text: tool_line(name),
+            });
+        } else if !spec.ignored_kinds.contains(&kind)
+            && let Some(placeholder) = image_part(kind)
+        {
+            push_part(&mut out, role, &mut text, placeholder);
+        }
+    }
+    flush_text(&mut text, &mut out, role);
+    out
+}
+
+pub(super) fn for_each_jsonl_object(
+    reader: impl BufRead,
+    mut on_object: impl FnMut(Value) -> Result<()>,
+) -> Result<usize> {
+    let mut entries = 0usize;
+    for (line_no, line) in reader.lines().enumerate() {
+        if line_no >= MAX_SESSION_LINES {
+            return Err(unreadable());
+        }
+        let line = line.map_err(|_| unreadable())?;
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if !value.is_object() {
+            continue;
+        }
+        entries += 1;
+        on_object(value)?;
+    }
+    Ok(entries)
 }
 
 pub(super) fn safe_tool_name(name: &str) -> String {
@@ -263,7 +347,7 @@ pub(super) fn tool_line(name: &str) -> String {
     line.to_owned()
 }
 
-pub(super) fn image_part(kind: &str) -> Option<&'static str> {
+fn image_part(kind: &str) -> Option<&'static str> {
     if kind.contains("image") {
         Some("[image]")
     } else if kind.contains("file")
@@ -316,7 +400,6 @@ pub(super) fn codex_too_new(value: &Value) -> bool {
     }
     field_major(payload, "cli_version").is_some_and(|major| major > 0)
         || field_major(payload, "version").is_some_and(|major| major > 1)
-        || field_major(payload, "format_version").is_some_and(|major| major > 1)
 }
 
 mod claude;

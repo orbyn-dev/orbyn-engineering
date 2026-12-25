@@ -403,3 +403,70 @@ async fn shutdown_of_an_owned_emulator_marks_expected_stop_and_clears_crash() {
     assert!(fake.called("adb", "kill"));
     assert!(devices.emulators.crash_of("Pixel_8").is_none());
 }
+
+#[tokio::test]
+async fn end_owned_detects_adopted_emulator_exit_before_watch_pid_poll() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct ExitOnSignal(AtomicBool);
+    impl ProcessOps for ExitOnSignal {
+        fn start_time(&self, _pid: u32) -> Option<String> {
+            self.0.load(Ordering::SeqCst).then(|| "t1".into())
+        }
+        fn signal(&self, _pid: u32, signal: Signal) -> bool {
+            if matches!(signal, Signal::Term | Signal::Kill) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+            true
+        }
+    }
+    let fake = Fake::new();
+    write_sidecar(&fake, "Pixel_8", 4242, "t1");
+    let slow = Timing {
+        stop_wait: Duration::from_millis(10),
+        signal_wait: Duration::from_millis(250),
+        poll_every: Duration::from_secs(60),
+        crash_ttl: Duration::from_secs(60),
+    };
+    let mut devices = fake.devices();
+    devices.emulators = Emulators::with(
+        &devices.data_dir,
+        Arc::new(ExitOnSignal(AtomicBool::new(true))),
+        slow,
+    );
+    devices.emulators.adopt();
+    assert!(devices.emulators.is_running("Pixel_8"));
+    assert!(
+        devices.emulators.end_owned("Pixel_8").await,
+        "end_owned must reap adopted emulator promptly without waiting for poll_every"
+    );
+    assert!(!devices.emulators.is_running("Pixel_8"));
+}
+
+#[tokio::test]
+async fn end_owned_reaps_adopted_emulator_exiting_cleanly_during_stop_wait() {
+    let fake = Fake::new();
+    write_sidecar(&fake, "Pixel_8", 4242, "t1");
+    let ops = Arc::new(MockOps::default());
+    ops.set(4242, "t1");
+    let slow = Timing {
+        stop_wait: Duration::from_millis(250),
+        signal_wait: Duration::from_millis(100),
+        poll_every: Duration::from_secs(60),
+        crash_ttl: Duration::from_secs(60),
+    };
+    let devices = devices(&fake, Some(ops.clone()), slow);
+    devices.emulators.adopt();
+    assert!(devices.emulators.is_running("Pixel_8"));
+
+    // Simulate clean `adb emu kill` exit before any signal is needed.
+    ops.times.lock().unwrap().remove(&4242);
+    assert!(
+        devices.emulators.end_owned("Pixel_8").await,
+        "end_owned must reap adopted emulator exiting cleanly during stop_wait"
+    );
+    assert!(!devices.emulators.is_running("Pixel_8"));
+    assert!(
+        ops.signals().is_empty(),
+        "clean stop_wait exit must not send SIGTERM/SIGKILL"
+    );
+}

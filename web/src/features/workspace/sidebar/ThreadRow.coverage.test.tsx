@@ -1,58 +1,18 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project, Thread } from "../../../api/types";
+import type { Thread } from "../../../api/types";
 import type { ThreadLifecycle } from "../../../generated/ThreadLifecycle";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as crewShell from "../../crew/shell";
 import { installCrewShell } from "../crewShell";
 import type { DropVerb, SidebarSection } from "./groups";
 import type { DelegatedBotSummary } from "./threadBots";
-import { ThreadRow, type RowActions } from "./ThreadRow";
+import { ThreadRow } from "./ThreadRow";
+import { makeLifecycle as lifecycle, makeSidebarProject, makeSidebarThread as baseThread } from "./tests/test-support";
 
 installCrewShell(crewShell);
 
-const lifecycle = (patch: Partial<ThreadLifecycle> = {}): ThreadLifecycle => ({
-  pinned_at: null,
-  archived_at: null,
-  settled_at: null,
-  snoozed_until: null,
-  unread: false,
-  auto_settle: null,
-  position: 0,
-  parent_thread_id: null,
-  relation: null,
-  permission_mode: "supervised",
-  ...patch,
-});
-
-const baseThread = (patch: Partial<Thread> = {}): Thread => ({
-  id: "t1",
-  project_id: "p1",
-  title: "Fix login",
-  engine: "claude",
-  model: null,
-  cwd: "/code/alpha",
-  worktree: null,
-  skill_profile: null,
-  active_run: null,
-  last_run_state: null,
-  created_at: "2020-01-01T00:00:00Z",
-  updated_at: "2020-01-01T00:00:00Z",
-  scratch: false,
-  lifecycle: lifecycle(),
-  ...patch,
-});
-
-const project: Project = {
-  id: "p1",
-  name: "Alpha",
-  path: "/code/alpha",
-  trusted: true,
-  is_git: true,
-  created_at: "2026-01-01T00:00:00Z",
-  managed: false,
-  scratch: false,
-};
+const project = makeSidebarProject();
 
 const makeActions = () => ({
   onClick: vi.fn(),
@@ -92,7 +52,6 @@ const row = (thread: Thread, options: Options = {}) => {
         thread={thread}
         section={options.section ?? "active"}
         selected={options.selected ?? false}
-        compact={false}
         multiline={options.multiline ?? false}
         multiSelected={options.multiSelected ?? false}
         focusable={options.focusable ?? true}
@@ -104,7 +63,7 @@ const row = (thread: Thread, options: Options = {}) => {
         ledger={options.ledger}
         jumpHint={options.jumpHint}
         bots={options.bots}
-        actions={actions as unknown as RowActions}
+        actions={actions}
       />
     </ul>,
   );
@@ -195,7 +154,7 @@ describe("the thread row marks and sections", () => {
     const until = new Date(Date.now() + 3 * 3_600_000).toISOString();
     const { container, actions } = row(baseThread({ lifecycle: lifecycle({ snoozed_until: until }) }), { section: "snoozed" });
     expect(container.querySelector(`time[datetime="${until}"]`)).not.toBeNull();
-    const wake = screen.getByRole("button", { name: "Wake thread now" });
+    const wake = screen.getByRole("button", { name: "Wake chat now" });
     fireEvent.pointerDown(wake);
     expect(actions.onActionPress).toHaveBeenCalledOnce();
     fireEvent.click(wake);
@@ -204,16 +163,16 @@ describe("the thread row marks and sections", () => {
 
   it("offers Un-settle in the settled section", () => {
     const { actions } = row(baseThread(), { section: "settled" });
-    fireEvent.click(screen.getByRole("button", { name: "Un-settle thread" }));
+    fireEvent.click(screen.getByRole("button", { name: "Un-settle chat" }));
     expect(actions.onUnsettle).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("button", { name: "Settle thread" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Settle chat" })).toBeNull();
   });
 
   it("offers Snooze and Settle on an active row", () => {
     const { actions } = row(baseThread());
-    fireEvent.click(screen.getByRole("button", { name: "Snooze thread" }));
+    fireEvent.click(screen.getByRole("button", { name: "Snooze chat" }));
     expect(actions.onSnooze).toHaveBeenCalledOnce();
-    const settle = screen.getByRole("button", { name: "Settle thread" });
+    const settle = screen.getByRole("button", { name: "Settle chat" });
     fireEvent.pointerDown(settle);
     expect(actions.onActionPress).toHaveBeenCalledOnce();
     fireEvent.click(settle);
@@ -226,7 +185,7 @@ describe("the thread row marks and sections", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Dismiss Woke" }));
     expect(actions.onDismissWoke).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "Unpin thread" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unpin chat" }));
     expect(actions.onUnpin).toHaveBeenCalledOnce();
   });
 
@@ -239,7 +198,7 @@ describe("the thread row marks and sections", () => {
   ])("replaces the strip with a %s badge while dragging", (verb, label) => {
     row(baseThread(), { verb });
     expect(screen.getByRole("status")).toHaveTextContent(label);
-    expect(screen.queryByRole("button", { name: "Settle thread" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Settle chat" })).toBeNull();
   });
 
   it("marks the current thread, the jump hint, multiline and multi-selection", () => {
@@ -304,9 +263,7 @@ describe("the thread row in Ledger", () => {
 describe("the thread row pointer and keyboard", () => {
   it("opens the hover card after a delay for a mouse and hides it on leave", () => {
     vi.useFakeTimers();
-    const run = { id: "r1", thread_id: "t1", state: "completed" as const, error: null, started_at: "2026-01-01T00:00:00Z", ended_at: null };
     row(baseThread({ last_run_state: "completed", model: "opus", worktree: { branch: "feat/x" } as never, active_run: null }));
-    void run;
     const link = screen.getByRole("link");
     fireEvent.pointerEnter(link, { pointerType: "mouse" });
     expect(screen.queryByRole("tooltip")).toBeNull();
@@ -335,15 +292,34 @@ describe("the thread row pointer and keyboard", () => {
     vi.useFakeTimers();
     const { actions } = row(baseThread());
     const link = screen.getByRole("link");
+    const origMatches = link.matches.bind(link);
+    vi.spyOn(link, "matches").mockImplementation((sel) => (sel === ":focus-visible" ? true : origMatches(sel)));
+
     fireEvent.contextMenu(link, { clientX: 5, clientY: 6 });
     expect(actions.onMenu).toHaveBeenCalledOnce();
+    fireEvent.focus(link);
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
     fireEvent.pointerEnter(link, { pointerType: "mouse" });
     act(() => { vi.advanceTimersByTime(300); });
     expect(screen.getByRole("tooltip")).toBeVisible();
+
     fireEvent.pointerLeave(link);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
     fireEvent.contextMenu(link);
+    fireEvent.focus(link);
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
     fireEvent.keyDown(link, { key: "a" });
+    fireEvent.focus(link);
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(screen.getByRole("tooltip")).toBeVisible();
+
     fireEvent.pointerDown(link);
+    expect(screen.queryByRole("tooltip")).toBeNull();
     expect(actions.onPressStart).toHaveBeenCalled();
   });
 
@@ -486,7 +462,6 @@ describe("parent thread Chief of Staff identity with delegated bots", () => {
           thread={baseThread({ id: "t-chief-a", active_run: null, last_run_state: "completed" })}
           section="active"
           selected={false}
-          compact={false}
           multiline={false}
           multiSelected={false}
           focusable={true}

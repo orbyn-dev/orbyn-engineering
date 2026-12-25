@@ -233,6 +233,19 @@ describe("media in messages", () => {
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector("video")).toBeNull();
   });
+
+  it("resets failed state when the media source changes in place", () => {
+    atThread();
+    const view = render(<Markdown text="![shot](docs/missing.png)" />);
+    const first = view.container.querySelector("img");
+    if (!first) throw new Error("image did not render");
+    fireEvent.error(first);
+    expect(screen.getByText("Image unavailable · shot")).toBeInTheDocument();
+
+    view.rerender(<Markdown text="![shot](docs/recovered.png)" />);
+    expect(screen.queryByText("Image unavailable · shot")).toBeNull();
+    expect(view.container.querySelector("img")).toHaveAttribute("src", "/api/threads/t1/files/raw?path=docs%2Frecovered.png");
+  });
 });
 
 describe("the expanded view", () => {

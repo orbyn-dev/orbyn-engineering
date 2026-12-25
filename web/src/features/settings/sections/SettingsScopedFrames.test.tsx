@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -121,6 +121,26 @@ it("s-x-source-states: scanning, no hosts, a failed check and offline each say s
   render(<SettingsScopeProvider section="source-control"><SourceControlSection initialTab="forges" /></SettingsScopeProvider>);
   expect(await screen.findByText(/^You’re offline\. Showing the last scan( from \d{2}:\d{2})?\. Rescan and sign-in are unavailable\.$/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Rescan" })).toBeDisabled();
+});
+
+it("ForgesTab records last scan time only when a scan completes, not on unrelated online re-renders", async () => {
+  const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T10:15:00Z"));
+  try {
+    serveForges([forge("github", "GitHub", { signed_in: true, accounts: ["you"] })]);
+    useConnection.setState({ offline: false });
+    const view = render(<SettingsScopeProvider section="source-control"><SourceControlSection initialTab="forges" /></SettingsScopeProvider>);
+    expect(await screen.findByText("GitHub")).toBeVisible();
+    const expectedTime = new Date(Date.parse("2026-12-01T10:15:00Z")).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+
+    // Advance clock and trigger an unrelated online re-render (no rescan).
+    nowSpy.mockReturnValue(Date.parse("2026-12-01T14:45:00Z"));
+    view.rerender(<SettingsScopeProvider section="source-control"><SourceControlSection initialTab="forges" /></SettingsScopeProvider>);
+
+    act(() => { useConnection.setState({ offline: true }); });
+    expect(await screen.findByText(`You’re offline. Showing the last scan from ${expectedTime}. Rescan and sign-in are unavailable.`)).toBeVisible();
+  } finally {
+    nowSpy.mockRestore();
+  }
 });
 
 it("s-worktrees: Worktrees tab folds folder into subtitle and draws Start from origin, Submodules, Branch naming, prefix, and cleanup", async () => {

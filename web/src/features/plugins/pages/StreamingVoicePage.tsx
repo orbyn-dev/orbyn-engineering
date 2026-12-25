@@ -6,13 +6,13 @@ import type {
   VoiceConfig,
   VoiceEngineKind,
   VoiceInputMode,
+  VoiceRoutingMode,
 } from "../../../api/types";
 import { clientPlatform, isMacPlatform } from "../../../lib/platform";
 import { VoicePickerContent, useLiveVoiceCallStore, validateVoiceHotkey } from "../../voice";
 import { routeHref } from "../../../product/state/route";
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
-import type { ApiFailure } from "../api";
 import { usePluginsStore } from "../state/pluginsStore";
 import { PluginDetailChrome } from "../ui/PluginDetailChrome";
 
@@ -57,6 +57,32 @@ const ENGINE_OPTIONS: readonly { value: VoiceEngineKind; label: string; descript
     description: "Uses the operating system speech recognizer when available.",
   },
 ];
+
+const ROUTING_MODE_OPTIONS: readonly { value: VoiceRoutingMode; label: string; description: string }[] = [
+  {
+    value: "fast_companion",
+    label: "Fast Voice Companion (Recommended)",
+    description: "Quick spoken replies under 1.5s; delegates coding and repo tasks to Chief of Staff in the background.",
+  },
+  {
+    value: "direct_thread",
+    label: "Direct to Thread",
+    description: "Route every spoken utterance straight to the active Chief of Staff thread.",
+  },
+];
+
+function validateFastTalkerModel(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 128 || trimmed.includes("..")) {
+    return "Model ID must be 1–128 safe ASCII characters without '..'.";
+  }
+  const token = trimmed.startsWith("models/") ? trimmed.slice("models/".length) : trimmed;
+  if (!token || !/^[A-Za-z0-9._:-]+$/.test(token)) {
+    return "Model ID may only use letters, digits, '.', '_', '-', ':', and an optional 'models/' prefix.";
+  }
+  return null;
+}
 
 function osVoiceCopy(platform = clientPlatform()): {
   localLabel: string;
@@ -112,9 +138,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   const voice = usePluginsStore((state) => state.overview?.voice ?? DEFAULT_VOICE);
   const overviewLoaded = usePluginsStore((state) => state.overview !== null);
   const voiceStatus = usePluginsStore((state) => state.voiceStatus);
-  const voiceStatusError = usePluginsStore(
-    (state) => (state as { voiceStatusError?: ApiFailure | null }).voiceStatusError ?? null,
-  );
+  const voiceStatusError = usePluginsStore((state) => state.voiceStatusError);
   const saving = usePluginsStore((state) => state.savingIds.streaming_voice === true);
   const storeError = usePluginsStore((state) => state.error);
   const loadOverview = usePluginsStore((state) => state.loadOverview);
@@ -131,9 +155,13 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
 
   const [hotkeyDraft, setHotkeyDraft] = useState(voice.hotkey);
   const [hotkeyError, setHotkeyError] = useState<string | null>(null);
+  const [fastModelDraft, setFastModelDraft] = useState(voice.fast_talker_model ?? "");
+  const [fastModelError, setFastModelError] = useState<string | null>(null);
   const [statusCheckFailed, setStatusCheckFailed] = useState(false);
   const hotkeyInputId = useId();
   const hotkeyHintId = useId();
+  const fastModelInputId = useId();
+  const fastModelHintId = useId();
 
   const refreshStatus = useCallback(async () => {
     setStatusCheckFailed(false);
@@ -147,6 +175,10 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   useEffect(() => {
     setHotkeyDraft(voice.hotkey);
   }, [voice.hotkey]);
+
+  useEffect(() => {
+    setFastModelDraft(voice.fast_talker_model ?? "");
+  }, [voice.fast_talker_model]);
 
   useEffect(() => {
     void refreshStatus();
@@ -173,6 +205,24 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
     }
     setHotkeyError(null);
     void saveVoiceConfig({ ...voice, hotkey: trimmed });
+  };
+
+  const handleFastModelSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = fastModelDraft.trim();
+    const validationError = validateFastTalkerModel(trimmed);
+    if (validationError) {
+      setFastModelError(validationError);
+      return;
+    }
+    setFastModelError(null);
+    const next: VoiceConfig = { ...voice };
+    if (trimmed) {
+      next.fast_talker_model = trimmed;
+    } else {
+      delete next.fast_talker_model;
+    }
+    void saveVoiceConfig(next);
   };
 
   const statusFailureMessage =
@@ -255,13 +305,6 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
         void togglePlugin("streaming_voice", next);
       }}
     >
-      <div className="plugins-banner" role="status">
-        <span>
-          Streaming Voice is off by default and decoupled from Computer Use (Beta) — enabling or
-          disabling one never changes the other.
-        </span>
-      </div>
-
       {storeError ? (
         <div className="plugins-banner plugins-banner-err" role="alert">
           <span>{storeError.message}</span>
@@ -393,6 +436,52 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
             Settings → Providers
           </a>
         </div>
+
+        <div className="plugins-form-row">
+          <div className="plugins-field">
+            <label htmlFor="voice-routing-mode-select">Voice routing mode</label>
+            <NativeSelect
+              id="voice-routing-mode-select"
+              ariaLabel="Voice routing mode"
+              value={voice.routing_mode ?? "fast_companion"}
+              disabled={controlsDisabled}
+              options={ROUTING_MODE_OPTIONS}
+              onChange={(next) => updateField({ routing_mode: next as VoiceRoutingMode })}
+            />
+          </div>
+        </div>
+
+        <form className="plugins-form-row" onSubmit={handleFastModelSubmit}>
+          <div className="plugins-field">
+            <label htmlFor={fastModelInputId}>Fast companion model</label>
+            <input
+              id={fastModelInputId}
+              className="mono"
+              type="text"
+              value={fastModelDraft}
+              disabled={controlsDisabled}
+              aria-describedby={fastModelHintId}
+              aria-invalid={fastModelError ? true : undefined}
+              placeholder="Auto (fastest connected model)"
+              onChange={(event) => {
+                setFastModelDraft(event.target.value);
+                if (fastModelError) setFastModelError(null);
+              }}
+            />
+          </div>
+          <Button type="submit" tone="primary" small busy={saving} disabled={!overviewLoaded}>
+            Save model
+          </Button>
+        </form>
+        <p id={fastModelHintId} className="field-hint">
+          Optional lightweight model override (for example gpt-4o-mini, claude-haiku-4-5, or
+          gemini-2.5-flash). Leave blank to auto-pick from your connected provider.
+        </p>
+        {fastModelError ? (
+          <p className="field-error" role="alert">
+            {fastModelError}
+          </p>
+        ) : null}
 
         <VoicePickerContent title="Curated voices" voiceEnabled={voice.enabled} />
       </section>

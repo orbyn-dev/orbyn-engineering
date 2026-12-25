@@ -1,4 +1,4 @@
-import { runPageHtml, runPageMarkdown, type Include, type RunPageModel } from "./runExport";
+import { runPageHtml, type Include, type RunPageModel } from "./runExport";
 
 /** The sections a person can turn on or off. The result is always in. */
 export type Choice = keyof Include;
@@ -41,5 +41,3 @@ export function sizesOf(model: RunPageModel, chosen: Include): Sizes {
     hidden: hiddenIn(runPageHtml(model, chosen)),
   };
 }
-
-export const commentOf = (model: RunPageModel, pull: number | null, saved: boolean, chosen: Include): string => runPageMarkdown(model, pull, saved, chosen);

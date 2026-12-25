@@ -8,7 +8,6 @@ import { usePopover } from "./usePopover";
 
 beforeEach(() => {
   vi.useFakeTimers();
-  window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
 });
 afterEach(() => vi.useRealTimers());
 

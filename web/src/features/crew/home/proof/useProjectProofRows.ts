@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { ApiFailure } from "../../../../api/client";
 // Read the pull request through the shared API module (not the pulls feature) so crew does not gain a
 // feature-level import cycle; the feature's api.ts re-exports this same object.
 import { pullsApi } from "../../../../api/pulls";
@@ -8,6 +9,23 @@ import { buildProofRows, type ProofCandidate, type ProofRow } from "./proofRowsM
 
 /** At most this many recent finished tasks are read for proof rows (each read is bounded). */
 export const MAX_PROOF_CANDIDATES = 4;
+
+const missingRunTasks = new Set<string>();
+const missingTaskDetails = new Set<string>();
+const missingTaskGates = new Set<string>();
+const missingPullDetails = new Set<string>();
+
+/** Clear memoized 404 proof endpoints (for tests). */
+export function resetProofRows404Cache(): void {
+  missingRunTasks.clear();
+  missingTaskDetails.clear();
+  missingTaskGates.clear();
+  missingPullDetails.clear();
+}
+
+function isNotFound(cause: unknown): boolean {
+  return cause instanceof ApiFailure && cause.status === 404;
+}
 
 export interface ProjectProofRows {
   rows: ProofRow[];
@@ -48,18 +66,37 @@ export function useProjectProofRows(
     setState({ rows: [], loading: true });
     void (async () => {
       const found = await Promise.all(taskIds.map(async (taskId): Promise<ProofCandidate | null> => {
+        const taskKey = `${projectId}:${taskId}`;
+        if (missingRunTasks.has(taskKey)) return null;
         try {
           const run = await flowApi.run(taskId, signal);
           const pullNumber = run.pull?.number;
           if (typeof pullNumber !== "number" || !Number.isInteger(pullNumber) || pullNumber <= 0) return null;
+          const pullKey = `${projectId}:${pullNumber}`;
           const [detail, gates, pull] = await Promise.all([
-            flowApi.task(taskId, signal).catch(() => null),
-            flowApi.gates(taskId, signal).catch(() => null),
-            pullsApi.detail(projectId, pullNumber, signal).catch(() => null),
+            missingTaskDetails.has(taskKey)
+              ? Promise.resolve(null)
+              : flowApi.task(taskId, signal).catch((cause) => {
+                  if (isNotFound(cause)) missingTaskDetails.add(taskKey);
+                  return null;
+                }),
+            missingTaskGates.has(taskKey)
+              ? Promise.resolve(null)
+              : flowApi.gates(taskId, signal).catch((cause) => {
+                  if (isNotFound(cause)) missingTaskGates.add(taskKey);
+                  return null;
+                }),
+            missingPullDetails.has(pullKey)
+              ? Promise.resolve(null)
+              : pullsApi.detail(projectId, pullNumber, signal).catch((cause) => {
+                  if (isNotFound(cause)) missingPullDetails.add(pullKey);
+                  return null;
+                }),
           ]);
           if (!detail || signal.aborted) return null;
           return { run, detail, gates: gates ?? null, currentHead: pull?.head_sha ?? null };
-        } catch {
+        } catch (cause) {
+          if (isNotFound(cause)) missingRunTasks.add(taskKey);
           return null;
         }
       }));

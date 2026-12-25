@@ -5,12 +5,12 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
-import type { PullFile, PullRequestDetail } from "../../../api/types";
+import type { Project, PullFile, PullRequestDetail } from "../../../api/types";
 import { useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as codeNavigation from "../../../product/state/navigation/codeNavigation";
-import { numberedPatch, PullCode } from "./PullCode";
+import { PullCode } from "./PullCode";
 import { useReviewRevision } from "./reviewRevision";
 import { PullRepoScope } from "./pullRepo";
 
@@ -50,42 +50,20 @@ function Shared({ load, onReviewed = vi.fn(), reviewHead }: {
 }
 
 const flush = () => act(async () => void (await Promise.resolve()));
+const project = (over: Partial<Project> = {}): Project => ({ id: "p", name: "proj", path: "/p", trusted: true, is_git: true, created_at: "2026-01-01T00:00:00Z", managed: false, scratch: false, ...over });
 
 beforeEach(() => {
   window.location.hash = "";
   useUi.setState({ toasts: [], panelOpen: false, panelTab: null, panelTabOrder: ["diff"] });
-  useWorkspace.setState({ projects: { status: "ready", data: [{ id: "p", name: "proj", path: "/p", trusted: true }], error: null } } as never);
+  useWorkspace.setState({ projects: { loading: false, data: [project()], error: null } });
   vi.spyOn(pullsApi, "revisions").mockResolvedValue([]);
   vi.spyOn(pullsApi, "files").mockResolvedValue([]);
   vi.spyOn(pullsApi, "review").mockResolvedValue(undefined);
   vi.spyOn(pullsApi, "setViewed").mockResolvedValue(undefined);
   vi.spyOn(pullsApi, "projectRepos").mockResolvedValue([]);
-  vi.spyOn(pullsApi, "projectWorktrees").mockResolvedValue({
-    project_id: "p",
-    git: true,
-    worktrees: [{ id: "wt-main", name: "p", path: "/p", branch: "main", detached: false, head: "abc", is_main: true, is_subfolder: false, read_only: false, read_only_reason: null, threads: [], dirty: null }],
-  });
+  vi.spyOn(pullsApi, "projectWorktrees").mockResolvedValue({ project_id: "p", git: true, worktrees: [{ id: "wt-main", name: "p", path: "/p", branch: "main", detached: false, head: "abc", is_main: true, is_subfolder: false, read_only: false, read_only_reason: null, threads: [], dirty: null }] });
 });
 afterEach(() => vi.restoreAllMocks());
-
-describe("numbering a patch", () => {
-  it("numbers the new file's lines and leaves the hunk headers and removed lines unnumbered", () => {
-    expect(numberedPatch("@@ -1,3 +10,3 @@\n context\n-old\n+new\n tail")).toEqual([
-      { text: "@@ -1,3 +10,3 @@", line: null },
-      { text: " context", line: 10 },
-      { text: "-old", line: null },
-      { text: "+new", line: 11 },
-      { text: " tail", line: 12 },
-    ]);
-  });
-
-  it("starts at zero when a patch opens without a hunk header", () => {
-    expect(numberedPatch("+first\n+second")).toEqual([
-      { text: "+first", line: 0 },
-      { text: "+second", line: 1 },
-    ]);
-  });
-});
 
 describe("the changed files", () => {
   it("pr-detail-files: shows each file's diff and counts, the viewed marks and the files with no diff", async () => {
@@ -414,7 +392,7 @@ describe("opening a file from the pull request", () => {
     expect(removedButton).toBeDisabled();
     expect(removedButton).toHaveAttribute("title", "File was deleted");
 
-    useWorkspace.setState({ projects: { status: "ready", data: [{ id: "p", name: "proj", path: "/p", trusted: false }], error: null } } as never);
+    useWorkspace.setState({ projects: { loading: false, data: [project({ trusted: false })], error: null } });
     rerender(<Shared load={async () => [file()]} />);
     const untrustedButton = await screen.findByRole("button", { name: "Open in Code: auth/login.ts" });
     expect(untrustedButton).toBeDisabled();

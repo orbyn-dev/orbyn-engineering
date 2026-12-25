@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 /// Every event a recorded Pi transcript sent, in order (T3 Code's MIT recordings,
 /// `engine-host/test/fixtures/NOTICE`). A line that does not parse fails the test.
-fn events_of(name: &str) -> Vec<Value> {
+pub(super) fn events_of(name: &str) -> Vec<Value> {
     let path = format!(
         "{}/../../engine-host/test/fixtures/pi/{name}.ndjson",
         env!("CARGO_MANIFEST_DIR")

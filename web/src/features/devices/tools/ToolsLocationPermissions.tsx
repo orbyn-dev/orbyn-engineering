@@ -3,7 +3,7 @@ import type { PermissionDecision } from "../../../generated/PermissionDecision";
 import type { ToolsPermission } from "../../../generated/ToolsPermission";
 import { NativeButton, NativeSelect } from "../../../ui/native";
 import { plain } from "../model";
-import { hasControl, NotVerified, ValueText, type PaneProps } from "./ToolsShared";
+import { NotVerified, ValueText, type PaneProps } from "./ToolsShared";
 
 const NONE = "None";
 
@@ -25,7 +25,7 @@ export function LocationPane({ state, busy, canWrite, onChange }: PaneProps) {
     setLatitude(coordinate(location.latitude));
     setLongitude(coordinate(location.longitude));
   }, [location.place, location.latitude, location.longitude]);
-  if (!hasControl(state, "location")) return null;
+  if (!state.controls.includes("location")) return null;
   const named = location.place !== null && !location.places.includes(location.place)
     ? [location.place, ...location.places]
     : location.places;
@@ -109,7 +109,7 @@ const decisionLabel = (decision: PermissionDecision | null): string | null =>
   DECISIONS.find((one) => one.decision === decision)?.label ?? null;
 
 export function PermissionsPane({ state, busy, canWrite, onChange }: PaneProps) {
-  if (!hasControl(state, "permissions")) return null;
+  if (!state.controls.includes("permissions")) return null;
   const unknown = state.permissions.some((one) => one.decision === null || one.asked_once === null);
   return (
     <>

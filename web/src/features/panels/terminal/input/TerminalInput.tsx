@@ -99,7 +99,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   // Tab on a word nothing matches says so in one quiet row, once a folder listing is no longer being waited for.
   const noMatch = explicit && word !== "" && completion === null && searching === null && held === null && !dismissed && route.target !== "engine" && listing !== "loading" && !waitingOnPath;
 
-  // A new thread or terminal starts clean; the timer ends the Undo offer.
+  // The timer ends the Undo offer.
   useEffect(() => {
     if (!sent) return;
     const timer = setTimeout(() => setSent(null), UNDO_MS);

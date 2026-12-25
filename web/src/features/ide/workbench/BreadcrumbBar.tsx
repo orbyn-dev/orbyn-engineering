@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEv
 import { createPortal } from "react-dom";
 import { ChevronRight, Folder } from "lucide-react";
 import type { ExplorerEntry } from "../../../generated/ExplorerEntry";
+import { handleMenuItemKeyDown } from "../../../ui/native";
 import { usePopover } from "../../../ui/usePopover";
 import { FileTypeIcon } from "../../content";
 import { ChangeLetter } from "../../workspace";
@@ -108,22 +109,7 @@ export function BreadcrumbBar({
   };
 
   const handleMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
-    if (items.length === 0) return;
-    const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      items[(currentIdx + 1 + items.length) % items.length]?.focus();
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      items[(currentIdx - 1 + items.length) % items.length]?.focus();
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      items[0]?.focus();
-    } else if (event.key === "End") {
-      event.preventDefault();
-      items[items.length - 1]?.focus();
-    }
+    handleMenuItemKeyDown(event, menuRef.current);
   };
 
   if (parts.length <= 1 && !actions) return null;
