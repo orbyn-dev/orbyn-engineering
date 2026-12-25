@@ -5,9 +5,9 @@ import { useQueuePlace } from "../../../lib/useQueueReturn";
 import { ApiFailure } from "../../../api/client";
 import { Button } from "../../../ui/controls";
 import { issuesApi, markNotOffered } from "../api";
-import type { IssueCandidates, IssueDetail, IssuePerson, TrackerKind } from "../contract";
+import { TRACKER_NAMES, type IssueCandidates, type IssueDetail, type IssuePerson, type TrackerKind } from "../contract";
 import { ASSIGNEES_MAX, BODY_MAX, LABELS_MAX, assigneeChoice, byteLength, routeAbsent, updateProblem } from "../model/edit";
-import { capped, reasonOf, trackerName } from "../model/model";
+import { capped, reasonOf } from "../model/model";
 
 /**
  * The editors of an issue page (issue-write-title, issue-write-description, -description-refused, -labels, -assignees, -not-offered): the title, the description, and
@@ -338,7 +338,7 @@ export function Picker({ kind, target, current, mine, offered, busy, label, save
                 </li>
               ))}
             </ul>
-            {replaced ? <p className="iss-quiet">Choosing {replaced.to} replaces {replaced.from}. Only one person can be assigned on {trackerName(target.tracker)}.</p> : null}
+            {replaced ? <p className="iss-quiet">Choosing {replaced.to} replaces {replaced.from}. Only one person can be assigned on {TRACKER_NAMES[target.tracker]}.</p> : null}
             {read.data.truncated ? <p className="iss-quiet">The list is cut short. One that is missing may still exist.</p> : null}
           </>
         ) : null}

@@ -6,10 +6,11 @@ import { useAsync } from "../../../lib/useAsync";
 import { ApiFailure } from "../../../api/client";
 import { routeHref } from "../../../product/state/route";
 import { issuesApi, useApiVersion } from "../api";
+import { TRACKER_NAMES } from "../contract";
 import { Body, IssueLoadError } from "./IssueDetail";
 import { IssueGlyph } from "../list/IssueGlyph";
 import { Person } from "../list/IssuePerson";
-import { isIssueKey, isTracker, stateWord, trackerName } from "../model/model";
+import { isIssueKey, isTracker, stateWord } from "../model/model";
 
 /**
  * An issue as a tab of the thread's side panel, read only: the same text the Issues page shows, in the narrow column, so the
@@ -39,7 +40,7 @@ export function IssuePanel({ tracker, scope, issueKey }: { tracker: string; scop
   return (
     <div className="iss-panel">
       <header className="iss-panel-head">
-        <span className="iss-quiet">{issue.display_key} · {trackerName(issue.tracker)} · {issue.scope}</span>
+        <span className="iss-quiet">{issue.display_key} · {TRACKER_NAMES[issue.tracker]} · {issue.scope}</span>
         <h2>{issue.title}</h2>
         <span className="iss-state"><IssueGlyph state={issue.state} />{stateWord(issue.state)}</span>
         <span className="iss-quiet">{issue.author ? issue.author.login : "Unknown author"} · opened {relativeTime(issue.created_at).toLowerCase()}</span>
@@ -49,7 +50,7 @@ export function IssuePanel({ tracker, scope, issueKey }: { tracker: string; scop
         <dt>Assignees</dt><dd>{issue.assignees.length === 0 ? <span className="iss-quiet">None</span> : issue.assignees.map((who) => <Person key={who.login} login={who.login} />)}</dd>
       </dl>
       <div className="iss-actions">
-        {href ? <a className="btn btn-secondary" href={href} target="_blank" rel="noopener noreferrer"><ExternalIcon size={14} aria-hidden />Open on {trackerName(issue.tracker)}</a> : null}
+        {href ? <a className="btn btn-secondary" href={href} target="_blank" rel="noopener noreferrer"><ExternalIcon size={14} aria-hidden />Open on {TRACKER_NAMES[issue.tracker]}</a> : null}
         <a className="btn btn-secondary" href={routeHref({ name: "issues", tracker: issue.tracker, scope: issue.scope, key: issue.key })}>Open as a page</a>
       </div>
       <Body issue={issue} />

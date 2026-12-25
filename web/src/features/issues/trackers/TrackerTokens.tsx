@@ -6,7 +6,7 @@ import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
 import { StatusPill, type StatusPillTone } from "../../../ui/native";
 import { issuesApi, useTrackers } from "../api";
 import { TRACKER_ADDRESS, TRACKER_NAMES, type TrackerKind, type TrackerRow, type TrackerStatus } from "../contract";
-import { hostFor, knownTrackers, reasonOf, trackerDetail, trackerLine, trackerMark, trackerStatus } from "../model/model";
+import { TRACKER_BADGES, hostFor, knownTrackers, reasonOf, trackerDetail, trackerLine, trackerStatus } from "../model/model";
 import { RepositoryRow } from "./TrackerRepository";
 import "./trackers.css";
 
@@ -162,7 +162,7 @@ function TrackerRowView({ row, replace, refresh }: { row: TrackerRow; replace(ne
   return (
     <>
       <div role="row" className="set-tr trk-row" data-tracker={row.tracker}>
-        <span role="cell"><span className="set-mark">{trackerMark(row.tracker)}</span></span>
+        <span role="cell"><span className="set-mark">{TRACKER_BADGES[row.tracker]}</span></span>
         <span role="cell"><span className="name">{name}</span><br /><span className="sub">{trackerLine(row)}</span></span>
         <span role="cell" className="trk-chip">{saving ? <StatusPill tone="working" label="Saving" /> : <StatusChip status={status} />}</span>
         <span role="cell" className="trk-acts">

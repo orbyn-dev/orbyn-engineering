@@ -69,7 +69,7 @@ export function markNotOffered(what: Refused): void {
   for (const listener of refusedListeners) listener();
 }
 
-function useRefused(what: Refused): boolean {
+export function useRefused(what: Refused): boolean {
   const [, tick] = useState(0);
   useEffect(() => {
     const listener = () => tick((n) => n + 1);
@@ -95,24 +95,4 @@ export function useSortOffered(): boolean {
   const offered = useEditOffered();
   const sortRefused = useRefused("sort");
   return offered && !sortRefused;
-}
-
-/** Whether a state change was refused as "no such route" on first use, so the State row goes back to Planned. */
-export function useStateRefused(): boolean {
-  return useRefused("state");
-}
-
-/** Whether the comment write was refused as "no such route" on first use, so the comment box goes back to Planned. */
-export function useCommentRefused(): boolean {
-  return useRefused("comment");
-}
-
-/** Whether the create write was refused as "no such route" on first use, so the New issue control goes back to Planned. */
-export function useCreateRefused(): boolean {
-  return useRefused("create");
-}
-
-/** Whether the react write was refused as "no such route" on first use, so the reaction bar is not offered. */
-export function useReactRefused(): boolean {
-  return useRefused("react");
 }

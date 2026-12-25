@@ -176,4 +176,21 @@ describe("IssuesRow watches and link suggestions", () => {
     await screen.findByRole("button", { name: "Watch #412" });
     expect(screen.getByRole("button", { name: "Stop watching #377" })).toHaveAttribute("aria-pressed", "true");
   });
+
+  it("propagates watch load failures and records error without infinite retries", async () => {
+    const { ApiFailure } = await import("../../../api/client");
+    const mock = createIssuesMock({ links: {} });
+    const listSpy = vi.spyOn(mock, "listIssueWatches").mockRejectedValue(new ApiFailure("unavailable", "watch read failed", 503));
+    setIssuesApi(mock);
+    const { loadIssueWatches, useThreadIssueWatches } = await import("../model/watches");
+    const { renderHook } = await import("@testing-library/react");
+
+    await expect(loadIssueWatches("thread-err", 1)).rejects.toThrow("watch read failed");
+
+    const { result } = renderHook(() => useThreadIssueWatches("thread-err-hook"));
+    await waitFor(() => expect(result.current.error?.message).toBe("watch read failed"));
+    expect(result.current.watches).toEqual([]);
+    // Only one read per hook version (readFrom updated so useEffect does not loop).
+    expect(listSpy.mock.calls.filter(([id]) => id === "thread-err-hook")).toHaveLength(1);
+  });
 });
