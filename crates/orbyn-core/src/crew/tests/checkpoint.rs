@@ -118,7 +118,7 @@ fn claim(w: &World, goal_id: &str, step: &str, task: &str) {
         .unwrap();
 }
 
-fn start(w: &World, task: &str) {
+pub(super) fn start(w: &World, task: &str) {
     w.core
         .store
         .start_crew_goal_bot(
