@@ -171,3 +171,232 @@
 ::highlight(ide-diff-keyword) { color: var(--code-keyword); }
 ::highlight(ide-diff-function) { color: var(--code-function); }
 ::highlight(ide-diff-type) { color: var(--code-type); }
+
+/* A comment box and a comment thread: both sit under their line, inside the diff. */
+.cmt2 {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 4px 12px 6px 56px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-10);
+  background: var(--color-background);
+  color: var(--color-textSoft);
+  font-family: var(--font-sans);
+  font-size: var(--text-meta);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cmt2 b {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.cmt2 .ta {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  resize: vertical;
+}
+.cmt2 .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.cmt2 .grow {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .cmt2 {
+    margin-left: 12px;
+  }
+}
+.cmt2 p {
+  margin: 0;
+}
+
+/* Hunk actions: Revert/Unstage hunk in the header of the hovered/active hunk, line pencil, and inline line editor. */
+.pd-hh {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 26px;
+}
+.pd-hh > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pd-hh .pd-ha {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+  font-family: var(--font-sans);
+  opacity: 0;
+}
+.pd-hh.on .pd-ha,
+.pd-hh[data-hovered] .pd-ha,
+.pd-hh:hover .pd-ha,
+.pd-hh:focus-within .pd-ha {
+  opacity: 1;
+}
+.pd-hb {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-background);
+  color: var(--color-textSoft);
+  font: inherit;
+  font-family: var(--font-sans);
+  font-size: var(--text-label);
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
+}
+.pd-hb:hover:not(:disabled) {
+  background: var(--color-rowHover);
+  border-color: var(--color-borderHover);
+  color: var(--color-text);
+}
+.pd-hb:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.pd-hb.ic1 {
+  width: 24px;
+  padding: 0;
+  justify-content: center;
+}
+.pd-pen {
+  position: absolute;
+  top: -1px;
+  right: 6px;
+  opacity: 0;
+}
+.pd-hb.pd-pen:disabled {
+  opacity: 0;
+}
+.d2 .l:hover .pd-pen,
+.d2 .l.hov .pd-pen,
+.pd-pen:focus-visible {
+  opacity: 1;
+}
+.d2 .l:hover .pd-pen:disabled,
+.d2 .l.hov .pd-pen:disabled,
+.pd-pen:disabled:focus-visible {
+  opacity: 0.5;
+}
+@media (hover: none), (pointer: coarse) {
+  .pd-hh .pd-ha,
+  .pd-pen {
+    opacity: 1;
+  }
+  .pd-hb.pd-pen:disabled {
+    opacity: 0.5;
+  }
+}
+.pd-ledit {
+  position: relative;
+  display: grid;
+  grid-template-columns: 44px 14px minmax(0, 1fr);
+  margin: 1px 6px;
+  border-radius: var(--radius-5);
+  background: var(--color-background);
+  box-shadow: inset 0 0 0 1.5px var(--color-text);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  line-height: 24px;
+}
+.pd-ledit > i {
+  padding-right: 8px;
+  color: var(--color-muted);
+  font-style: normal;
+  text-align: right;
+}
+.pd-ledit > b {
+  color: var(--color-muted);
+  font-weight: 400;
+}
+.pd-field {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+.pd-ebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 12px 6px 56px;
+  color: var(--color-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-meta);
+}
+.pd-ebar .end {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+/* The bar under a selection: Comment, Send selection to engine, Copy. */
+.pd-sbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  margin: 4px 12px 6px;
+  padding: 4px;
+  border-radius: var(--radius-10);
+  background: var(--color-background);
+  box-shadow:
+    0 6px 18px var(--color-shadow),
+    0 0 0 1px var(--color-borderStrong);
+}
+.pd-sbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-textSoft);
+  font: inherit;
+  font-family: var(--font-sans);
+  font-size: var(--text-label);
+  cursor: pointer;
+}
+.pd-sbar button:hover:not(.on) {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.pd-sbar button.on {
+  background: var(--color-primary);
+  color: var(--color-onAccent);
+}
+.pd-sbar-note {
+  margin: 4px 12px 6px;
+  font-family: var(--font-sans);
+  font-size: var(--text-meta);
+}
