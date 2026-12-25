@@ -310,9 +310,12 @@ impl Core {
             match self.store.record_solo_merge(&record) {
                 Ok(true) => added += 1,
                 Ok(false) => {
-                    let _ = self
+                    if let Err(error) = self
                         .store
-                        .mark_solo_merge_outcome(project_id, sha, reverted, reworked);
+                        .mark_solo_merge_outcome(project_id, sha, reverted, reworked)
+                    {
+                        tracing::warn!(%error, project = %project_id, commit = %sha, "could not update solo merge outcome");
+                    }
                 }
                 Err(error) => {
                     tracing::debug!(%error, project = %project_id, commit = %sha, "skipping solo merge");

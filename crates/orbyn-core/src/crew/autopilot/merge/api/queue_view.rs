@@ -40,7 +40,8 @@ impl Core {
             if matches!(entry.state.as_str(), "queued" | "blocked") && !skipped {
                 *ahead.entry(key).or_default() += 1;
             }
-            let mut row = queue_entry(entry, before, &scrubs.of(&entry.task_id));
+            let scrub = scrubs.of(&entry.task_id)?;
+            let mut row = queue_entry(entry, before, &scrub);
             let leftover = self
                 .store
                 .crew_correction_for_task(&entry.task_id)?
@@ -61,7 +62,7 @@ impl Core {
             rows.push(row);
         }
         let count = |state: &str| to_u32(all.iter().filter(|e| e.state == state).count());
-        let (checked, conflicts) = self.queue_conflicts(&all, &mut scrubs).await;
+        let (checked, conflicts) = self.queue_conflicts(&all, &mut scrubs).await?;
         let forecast = wire::AutopilotForecast {
             next_task_id: all
                 .iter()
@@ -88,7 +89,7 @@ impl Core {
         &self,
         entries: &[MergeEntry],
         scrubs: &mut Scrubs<'_>,
-    ) -> (u32, Vec<wire::AutopilotForecastConflict>) {
+    ) -> Result<(u32, Vec<wire::AutopilotForecastConflict>)> {
         let mut tips: HashMap<(String, String), Option<String>> = HashMap::new();
         let mut checked = 0u32;
         // Every git call made here, so a run of failing candidates cannot make one read cost a call per queue entry.
@@ -139,14 +140,14 @@ impl Core {
                 task_id: entry.task_id.clone(),
                 merge_commit: entry.candidate.clone(),
                 paths: scrubs
-                    .of(&entry.task_id)
+                    .of(&entry.task_id)?
                     .texts(&paths)
                     .into_iter()
                     .take(gitops::CONFLICT_PATHS_MAX)
                     .collect(),
             });
         }
-        (checked, conflicts)
+        Ok((checked, conflicts))
     }
 
     /// The watch on main: what it found for each merge, newest first, the latest breaks and reverts, and the bisect a watch
@@ -169,9 +170,10 @@ impl Core {
                         .is_some_and(|event| {
                             event.body.get("flaky").and_then(Value::as_bool) == Some(true)
                         });
-                watch_row(m, flaky, &scrubs.of(&m.task_id))
+                let scrub = scrubs.of(&m.task_id)?;
+                Ok(watch_row(m, flaky, &scrub))
             })
-            .collect();
+            .collect::<Result<Vec<_>>>()?;
         let counts = self.store.crew_watch_counts()?;
         let of = |watch: &str| {
             counts
@@ -212,8 +214,11 @@ impl Core {
         let mut scrubs = Scrubs::new(self)?;
         let rows = events
             .iter()
-            .map(|e| log_row(e, &scrubs.of(&e.task_id)))
-            .collect();
+            .map(|e| {
+                let scrub = scrubs.of(&e.task_id)?;
+                Ok(log_row(e, &scrub))
+            })
+            .collect::<Result<Vec<_>>>()?;
         Ok((rows, total))
     }
 
@@ -300,7 +305,7 @@ impl Core {
             high_revert_permille: HIGH_REVERT_PERMILLE,
             min_sample: MIN_SAMPLE,
             window_days: u32::try_from(WINDOW_DAYS).unwrap_or(60),
-            default_mode: mode_wire(self.saved_default().unwrap_or_default()),
+            default_mode: mode_wire(self.saved_default()?.unwrap_or_default()),
             lead_engine: approvers.lead.as_ref().map(|a| redact(a.engine())),
             second_key_engines: approvers
                 .others

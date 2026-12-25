@@ -213,14 +213,17 @@ impl Core {
             return Err("unreadable");
         }
         let (shown, truncated) = capped(&plain(&held.shown), crate::crew::SHOWN_MAX);
-        let needles = self.held_needles(&held.task_id);
-        let title = self
-            .store
-            .crew_brief(&held.task_id)
-            .ok()
-            .flatten()
-            .map(|brief| brief.outcome)
-            .unwrap_or_default();
+        let needles = self.held_needles(&held.task_id).map_err(|error| {
+            tracing::warn!(%error, task = %held.task_id, "autopilot could not read answer key for presence redaction");
+            "unavailable"
+        })?;
+        let title = match self.store.crew_brief(&held.task_id) {
+            Ok(brief) => brief.map(|brief| brief.outcome).unwrap_or_default(),
+            Err(error) => {
+                tracing::warn!(%error, task = %held.task_id, "autopilot could not read crew brief for presence title");
+                return Err("unavailable");
+            }
+        };
         Ok(Facts {
             hold: held.id.clone(),
             thread: held.thread_id.clone(),
