@@ -12,12 +12,10 @@
 .sidebar .sidebar-actions > button.nav-row {
   text-align: start;
   border: 0;
-  background: transparent;
   box-shadow: none;
   appearance: none;
   cursor: pointer;
 }
-.sidebar .sidebar-actions > button.nav-row:hover { background: var(--color-rowHover); }
 .sidebar-actions kbd {
   margin-inline-start: auto;
   color: var(--color-muted);
@@ -41,7 +39,9 @@
   min-width: 0;
   height: 32px;
   min-height: 32px;
-  padding-inline: 10px;
+  padding-inline: 8px;
+  gap: 6px;
+  border-radius: 9px;
   background: var(--color-raised);
   color: var(--color-muted);
   text-align: start;
@@ -51,6 +51,12 @@
   color: var(--color-textSoft);
 }
 .sidebar .sidebar-top .sidebar-search-trigger kbd {
+  font-family: var(--font-mono);
+  font-size: var(--text-kbd);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
   margin-inline-start: auto;
   color: var(--color-muted);
 }
@@ -101,9 +107,12 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
 .sidebar .thread-row[data-nested] { padding-inline-start: 22px; }
 .sidebar .teammate-row[data-nested] { padding-inline-start: 14px; }
 .sidebar-ws-disclosure .native-disclosure-head {
+  width: 100%;
   min-height: 32px;
 }
-.sidebar-ws-disclosure .native-disclosure-trigger {
+.sidebar .sidebar-ws-disclosure .native-disclosure-trigger {
+  flex: 1 1 auto;
+  width: 100%;
   min-height: 32px;
   gap: 9px;
   padding: 0 9px;
@@ -124,8 +133,8 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
 }
 .sidebar-ws-list {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  align-items: center;
+  gap: 4px;
   padding-left: 12px;
 }
 .side-label.sidebar-proj-hd {
@@ -216,7 +225,7 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
 
 /* A marked row wraps its controls together when the title needs the full line.
    The status slot, never the pin or Woke button, hosts Snooze and Settle. */
-.thread-row:has(.row-woke, .row-pin) {
+.thread-row[data-multiline]:has(.row-woke, .row-pin) {
   flex-wrap: wrap;
   row-gap: 0;
 }
@@ -226,15 +235,6 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
   min-width: 50px;
   min-height: 24px;
   margin-left: auto;
-}
-@container thread-row (max-width: 240px) {
-  .thread-row:has(.row-woke, .row-pin) .thread-row-title {
-    flex-basis: calc(100% - 24px);
-    padding-block: 4px;
-  }
-  .thread-row:has(.row-woke, .row-pin) .row-trailing {
-    margin-bottom: 4px;
-  }
 }
 /* At the narrowest width the Woke label and dismiss cross carry the
    meaning without the decorative clock when a pin shares their line. */
@@ -334,6 +334,7 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
   gap: 4px;
 }
 .sidebar-slim .sidebar-rail-face {
+  position: relative;
   display: grid;
   place-items: center;
   width: 40px;
@@ -362,17 +363,39 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
   white-space: nowrap;
 }
 
-/* Thread-title-first rows (Redesign #1): [Avatar] Thread title + Timestamp, with a subtle Line 2 only for active delegation or specialist roles. */
+.rail-monogram {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  padding: 1px 3px;
+  border-radius: 4px;
+  font: 600 10px/12px var(--font-mono);
+  background: var(--color-raised);
+}
+.rail-status {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-text);
+  box-shadow: 0 0 0 2px var(--color-sidebar);
+}
+.rail-status[data-state="waiting"] { background: var(--color-warn); }
+.rail-status[data-state="failed"] { background: var(--color-danger); }
+.popup-menu .sidebar-menu-value + .menu-chev { margin-left: 0; }
+.sidebar-menu-value {
+  margin-inline-start: auto;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
 .sidebar .teammate-row {
   gap: 8px;
-  min-height: 34px;
-  padding: 6px 8px;
-  border-radius: 8px;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
   color: var(--color-text);
-}
-.sidebar .teammate-row[data-has-subtitle] {
-  min-height: 46px;
-  padding: 7px 8px;
 }
 .sidebar .teammate-row .sb-bot-face { width: 20px; height: 20px; }
 .sidebar .teammate-row .sb-bot-face .bf-root,
@@ -381,12 +404,11 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  align-items: center;
+  gap: 4px;
 }
 .sidebar .teammate-row .thread-row-title {
-  order: 1;
-  flex: none;
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   color: var(--color-text);
@@ -396,26 +418,21 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sidebar .teammate-row .thread-row-name {
-  order: 2;
-  overflow: hidden;
+.sidebar .teammate-row[data-multiline] .thread-row-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.thread-row-hint {
+  flex: none;
   color: var(--color-muted);
-  font-size: 11.5px;
-  font-weight: 400;
-  line-height: 1.25;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font: 11px var(--font-mono);
 }
 .sidebar .teammate-row[aria-current="page"] .thread-row-title { font-weight: 600; }
 .sidebar .teammate-row .row-trailing { align-self: center; padding-top: 0; }
-.sidebar .teammate-row[data-has-subtitle] .row-trailing { align-self: flex-start; padding-top: 1px; }
 .sidebar .teammate-row .row-rest { min-height: 16px; display: inline-flex; align-items: center; }
-.sidebar .teammate-row:has(.row-woke, .row-pin) .thread-row-body { flex-basis: calc(100% - 28px); }
-.sidebar .teammate-row:has(.row-woke, .row-pin) .thread-row-title { flex-basis: auto; padding-block: 0; }
+.sidebar .teammate-row[data-multiline]:has(.row-woke, .row-pin) .thread-row-body { flex-basis: calc(100% - 28px); }
 /* A very narrow sidebar keeps one-line rows for the title. */
 @container teammate-row (max-width: 200px) {
-  .sidebar .teammate-row { min-height: 28px; padding-block: 4px; }
-  .sidebar .teammate-row .thread-row-name { display: none; }
   .sidebar .teammate-row { gap: 7px; }
   .sidebar .teammate-row .sb-bot-face { width: 20px; height: 20px; }
   .sidebar .teammate-row .row-trailing { align-self: center; padding-top: 0; }

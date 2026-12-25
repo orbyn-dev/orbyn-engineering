@@ -113,7 +113,7 @@ describe("the Crew row of the left bar", () => {
     const rail = screen.getByRole("navigation", { name: "Chat shortcuts" });
     expect(within(rail).queryByRole("link", { name: /Inbox/ })).toBeNull();
     expect(rail.querySelector(".fv-nav-count")).toBeNull();
-    expect(within(rail).getByRole("button", { name: "Search chats" })).toBeVisible();
+    expect(within(rail).getByRole("button", { name: "Quick jump" })).toBeVisible();
     expect(within(rail).getByRole("link", { name: "New chat" })).toBeVisible();
     expect(within(rail).getByRole("link", { name: "Settings" })).toBeVisible();
     expect(crewCalls().filter(([url]) => String(url).includes("/api/crew/needs-you"))).toHaveLength(0);

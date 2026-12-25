@@ -447,11 +447,11 @@ describe("parent thread Chief of Staff identity with delegated bots", () => {
       expectedState: "idle",
       expectedSubtitle: null,
     },
-  ])("keeps Chief of Staff face state and shows compact delegation subtitle only while active for a $label", ({ bot, expectedState, expectedSubtitle, expectedDetail }) => {
+  ])("keeps Chief of Staff face state and describes delegation only while active for a $label", ({ bot, expectedState, expectedSubtitle, expectedDetail }) => {
     const { container } = row(baseThread(), { bots: [bot] });
     const link = screen.getByRole("link");
     if (expectedSubtitle) {
-      expect(link.querySelector(".thread-row-name")).toHaveTextContent(expectedSubtitle);
+      expect(link.getAttribute("title")).toContain(expectedSubtitle);
     } else {
       expect(link.querySelector(".thread-row-name")).toBeNull();
     }
@@ -497,7 +497,7 @@ describe("parent thread Chief of Staff identity with delegated bots", () => {
     expect(phaseB).not.toBe(phaseA);
   });
 
-  it("suppresses redundant Chief of Staff subtitle on ordinary threads and shows specialist profile on Line 2", () => {
+  it("suppresses redundant Chief of Staff subtitle on ordinary threads and describes the specialist profile", () => {
     const plain = row(baseThread({ id: "t-plain", title: "Fix login redirect", skill_profile: null }));
     expect(plain.container.querySelector(".thread-row-title")).toHaveTextContent("Fix login redirect");
     expect(plain.container.querySelector(".thread-row-name")).toBeNull();
@@ -506,6 +506,6 @@ describe("parent thread Chief of Staff identity with delegated bots", () => {
 
     const specialist = row(baseThread({ id: "t-spec", title: "Audit auth headers", skill_profile: "Security Reviewer" }));
     expect(specialist.container.querySelector(".thread-row-title")).toHaveTextContent("Audit auth headers");
-    expect(specialist.container.querySelector(".thread-row-name")).toHaveTextContent("Security Reviewer");
+    expect(specialist.container.querySelector(".thread-row")).toHaveAccessibleDescription(/Security Reviewer/);
   });
 });

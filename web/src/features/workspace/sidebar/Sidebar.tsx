@@ -42,6 +42,7 @@ import {
 } from "./threadActions";
 import { bulkMenuItems, CustomSnoozeDialog, RenameThreadDialog, snoozeChildren, threadMenuItems } from "./threadMenu";
 import { ThreadRow, type RowActions } from "./ThreadRow";
+import { duplicateHints } from "./threadLabels";
 import { useDrawnOrder } from "./drawnOrder";
 import { DragBoundary, DraftRow, DropPlaceholder, EmptyProjectRow, FolderHeader, Group } from "./listRows";
 import { SidebarFoot, SidebarNav, SidebarProjectsHeader, SidebarRail, SidebarTopBar, SlimSidebar } from "./SidebarChrome";
@@ -366,6 +367,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
     settled: settledRows,
   });
   orderedRef.current = drawn;
+  const hints = duplicateHints(drawn);
   const jumpRank = new Map(
     orderedRef.current
       .filter((thread) => !thread.lifecycle?.settled_at)
@@ -403,6 +405,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
         key={thread.id}
         jumpHint={jumpHeld ? jumpRank.get(thread.id) ?? null : null}
         thread={thread}
+        hint={hints.get(thread.id)}
         section={section}
         selected={thread.id === selectedThread}
         compact={compact}

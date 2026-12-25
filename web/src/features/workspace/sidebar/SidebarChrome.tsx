@@ -19,6 +19,8 @@ import { SIDEBAR_TOOL_ROUTE_NAMES, SidebarCrewLink, SidebarWorkLinks } from "./c
 import { undoLabel, undoLatest, useUndoNotice } from "./threadUndo";
 import { getAccountSync, resolveConfiguredBotAvatarSafe, useCrewProfilesSafe, useCrewShell, type AccountSyncShell, type CrewShell } from "../crewShell";
 import { deriveChiefState, isCrewSubagentThread, isNestedSubagentThread, useThreadBots } from "./threadBots";
+import { useWaitingThreadIds } from "../../../product/state/waitingThreads";
+import { duplicateHints, railMonograms } from "./threadLabels";
 import "./sidebarRedesign.css";
 
 const LazyCrewNavRow = lazy(() => import("../../crew").then((module) => ({ default: module.CrewNavRow })));
@@ -80,9 +82,9 @@ export function SidebarTopBar({ route, onQuickJump }: { route: Route; onQuickJum
   return (
     <div className="sidebar-actions sidebar-top">
       <button type="button" className="nav-row sidebar-search-trigger" onClick={onQuickJump}
-        aria-label="Search chats" title={searchLabel ? `Search chats (${searchLabel})` : "Search chats"} aria-keyshortcuts={searchAria}>
+        aria-label="Quick jump" title={searchLabel ? `Quick jump (${searchLabel})` : "Quick jump"} aria-keyshortcuts={searchAria}>
         <Search size={16} aria-hidden />
-        <span className="nav-row-label">Search</span>
+        <span className="nav-row-label">Quick jump</span>
         {searchLabel ? <kbd aria-hidden>{searchLabel}</kbd> : null}
       </button>
       <a className="nav-row sidebar-new-chat" href={routeHref({ name: "new", projectId })}
@@ -229,20 +231,25 @@ export function SlimSidebar({ route }: { route: Route }) {
   }, [threads, visibleProjects, projectFilter]);
   const byThread = useThreadBots(scoped, crewPreview).byThread;
   const recent = useMemo(() => [...scoped].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 4), [scoped]);
+  const waiting = useWaitingThreadIds();
+  const hints = duplicateHints(recent);
+  const marks = railMonograms(recent);
   const activeId = route.name === "thread" ? route.id : null;
   return (
     <nav className="sidebar-slim" aria-label="Chat shortcuts">
       <SidebarTopBar route={route} onQuickJump={() => setPalette("root")} />
       <span className="sidebar-rail-sep" aria-hidden />
       <div className="sidebar-rail-bots">
-        {recent.map((thread) => {
+        {recent.map((thread, index) => {
           const bots = byThread.get(thread.id) ?? [];
           const chiefAvatar = resolveConfiguredBotAvatarSafe(globalProfile, projectProfiles[thread.project_id], "chief_of_staff");
-          const state = deriveChiefState(thread, bots);
+          const state = waiting.has(thread.id) ? "waiting" : deriveChiefState(thread, bots);
+          const label = [thread.title, hints.get(thread.id)].filter(Boolean).join(" ");
           return (
             <a key={thread.id} className="sidebar-rail-face" href={routeHref({ name: "thread", id: thread.id })}
-              aria-label={thread.title}
-              title={thread.title}
+              aria-label={label}
+              aria-description={state === "idle" ? undefined : state}
+              title={label}
               aria-current={thread.id === activeId ? "page" : undefined}>
               <SlimChiefFace
                 threadId={thread.id}
@@ -253,6 +260,8 @@ export function SlimSidebar({ route }: { route: Route }) {
                 lastRunState={thread.last_run_state}
                 activeRunId={thread.active_run?.id ?? null}
               />
+              <span className="rail-monogram" aria-hidden>{marks[index]}</span>
+              {state !== "idle" ? <span className="rail-status" data-state={state} aria-hidden /> : null}
             </a>
           );
         })}
@@ -292,9 +301,13 @@ export function SidebarProjectsHeader({
   const setPrefs = useUi((state) => state.setPrefs);
   const [displayAnchor, setDisplayAnchor] = useState<{ x: number; y: number; trigger?: HTMLElement } | null>(null);
 
+  const displayChoice = (label: string, value: string | undefined) => (
+    <><span>{label}</span><span className="sidebar-menu-value">{value}</span></>
+  );
   const displayItems: MenuItem[] = [
     {
       label: "Project grouping",
+      content: displayChoice("Project grouping", GROUPING_OPTIONS.find((option) => option.value === projectGrouping)?.label),
       children: GROUPING_OPTIONS.map((option) => ({
         label: option.label,
         keepOpen: true,
@@ -305,6 +318,7 @@ export function SidebarProjectsHeader({
     },
     {
       label: "Project order",
+      content: displayChoice("Project order", SORT_OPTIONS.find((option) => option.value === projectSort)?.label),
       children: SORT_OPTIONS.map((option) => ({
         label: option.label,
         keepOpen: true,
@@ -315,6 +329,7 @@ export function SidebarProjectsHeader({
     },
     {
       label: "Thread order",
+      content: displayChoice("Thread order", SORT_OPTIONS.find((option) => option.value === threadSort)?.label),
       children: SORT_OPTIONS.map((option) => ({
         label: option.label,
         keepOpen: true,

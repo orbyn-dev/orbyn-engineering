@@ -20,7 +20,7 @@ export interface SidebarWorkContributionProps {
 
 function WorkNavRow({ label, icon, route, current, badge }: { label: string; icon: ReactNode; route: Route; current: boolean; badge?: ReactNode }) {
   return (
-    <a className="nav-row" href={routeHref(route)} aria-current={current ? "page" : undefined}>
+    <a className="nav-row" data-hub={route.name === "crew" && route.tab === "team" ? "crew" : undefined} href={routeHref(route)} aria-current={current ? "page" : undefined}>
       {icon}
       <span className="nav-row-label">{label}</span>
       {badge ?? null}
@@ -36,10 +36,9 @@ export const SIDEBAR_WORK_CONTRIBUTIONS: readonly ContributionEntry<SidebarWorkC
       when: ({ crew }) => crew,
       render: ({ route, inCrew, scope }) => (
         <>
-          <WorkNavRow label="Crew" icon={<Users size={16} aria-hidden />} route={{ name: "crew", tab: "team", ...scope }} current={route.name === "crew" && route.tab === "setup"} />
+          <WorkNavRow label="Crew" icon={<Users size={16} aria-hidden />} route={{ name: "crew", tab: "team", ...scope }} current={route.name === "crew" && route.tab === "team"} />
           {inCrew ? (
             <div className="sidebar-ws-list">
-              <WorkNavRow label="Team" icon={null} route={{ name: "crew", tab: "team", ...scope }} current={route.name === "crew" && route.tab === "team"} />
               <WorkNavRow label="Activity" icon={null} route={{ name: "crew", tab: "activity", ...scope }} current={route.name === "gate" || (route.name === "crew" && route.tab === "activity")} />
             </div>
           ) : null}
@@ -88,32 +87,10 @@ export const SIDEBAR_TOOL_ROUTE_NAMES = [
   "security-review",
 ] as const;
 
+const crewEntries = SIDEBAR_WORK_CONTRIBUTIONS.filter((entry) => entry.id === "work.crew");
+
 export function SidebarCrewLink({ route }: { route: Route }) {
-  const crew = useConnection((state) => state.crewPreview);
-  const sharedProject = useSharedCrewProject();
-  const repo = (route.name === "crew" ? route.repo : null) ?? sharedProject;
-  const scope = useMemo(() => (repo ? { repo } : {}), [repo]);
-  const inCrew = (route.name === "crew" && route.tab !== "inbox") || route.name === "gate";
-  if (!crew) return null;
-  return (
-    <>
-      <a
-        className="nav-row"
-        data-hub="crew"
-        aria-current={route.name === "crew" && route.tab === "setup" ? "page" : undefined}
-        href={routeHref({ name: "crew", tab: "team", ...scope })}
-      >
-        <Users size={16} aria-hidden />
-        <span className="nav-row-label">Crew</span>
-      </a>
-      {inCrew ? (
-        <div className="sidebar-ws-list">
-          <WorkNavRow label="Team" icon={null} route={{ name: "crew", tab: "team", ...scope }} current={route.name === "crew" && route.tab === "team"} />
-          <WorkNavRow label="Activity" icon={null} route={{ name: "crew", tab: "activity", ...scope }} current={route.name === "gate" || (route.name === "crew" && route.tab === "activity")} />
-        </div>
-      ) : null}
-    </>
-  );
+  return <SidebarWorkLinks route={route} entries={crewEntries} />;
 }
 
 export function SidebarWorkLinks({

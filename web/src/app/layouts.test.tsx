@@ -52,7 +52,7 @@ describe("layouts by window width", () => {
     expect(panel()).toBeVisible();
     expect(screen.queryByRole("button", { name: "Focus view" })).toBeNull();
     expect(sidebar()).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Search chats" }));
+    await user.click(screen.getByRole("button", { name: "Quick jump" }));
     await user.click(await screen.findByRole("option", { name: /^Focus view/ }));
     expect(sidebar()).toBeNull();
     await waitFor(() => expect(panel()).toBeNull());
@@ -452,7 +452,7 @@ describe("the phone's sidebar", () => {
     expect(container.querySelector(".shell")).toHaveAttribute("data-drawer", "open");
     expect(container.querySelector("main")).not.toHaveAttribute("hidden");
     // Focus lands in the drawer, on its first control.
-    expect(within(sidebar()!).getByRole("button", { name: "Search chats" })).toHaveFocus();
+    expect(within(sidebar()!).getByRole("button", { name: "Quick jump" })).toHaveFocus();
     expect(screen.getByRole("button", { name: "Hide sidebar" })).toHaveAttribute("aria-expanded", "true");
     const workspace = within(sidebar()!).getByRole("button", { name: "Tools & Apps" });
     if (workspace.getAttribute("aria-expanded") !== "true") await user.click(workspace);

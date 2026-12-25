@@ -25,7 +25,7 @@ const HOVER_DELAY_MS = 150;
 const EMPTY_BOTS: readonly DelegatedBotSummary[] = [];
 const BOT_STATE_PRIORITY: readonly string[] = ["waiting", "failed", "working", "compacting", "thinking", "idle"];
 
-/** Compact Line 2 subtitle shown only for active Crew delegation or a non-default specialist teammate. */
+/** Keep active Crew delegation and specialist context in the accessible row details. */
 function delegatedSubtitle(bots: readonly DelegatedBotSummary[], skillProfile: string | null): string | null {
   const active = bots.filter((bot) => bot.state !== "idle" || bot.statusLabel === "Queued");
   if (active.length > 0) {
@@ -220,6 +220,7 @@ export const ThreadRow = memo(function ThreadRow({
   section,
   selected,
   compact: _compact,
+  hint,
   multiline,
   multiSelected,
   focusable,
@@ -246,6 +247,7 @@ export const ThreadRow = memo(function ThreadRow({
   selected: boolean;
   compact: boolean;
   multiline: boolean;
+  hint?: string;
   multiSelected: boolean;
   focusable: boolean;
   dragging: boolean;
@@ -289,6 +291,7 @@ export const ThreadRow = memo(function ThreadRow({
     branch,
     thread.model ? `${engineName}, ${thread.model}` : engineName,
     delegatedStatus,
+    delegatedSubtitle(bots, thread.skill_profile),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -454,7 +457,6 @@ export const ThreadRow = memo(function ThreadRow({
   ) : null;
 
   const title = <span className="thread-row-title">{thread.title}</span>;
-  const subtitle = delegatedSubtitle(bots, thread.skill_profile);
 
   return (
     <li
@@ -487,7 +489,6 @@ export const ThreadRow = memo(function ThreadRow({
         data-unread={unread || undefined}
         data-multiline={multiline || undefined}
         data-nested={nested || undefined}
-        data-has-subtitle={subtitle ? "true" : undefined}
         href={routeHref({ name: "thread", id: thread.id })}
         aria-current={selected ? "page" : undefined}
         tabIndex={focusable ? 0 : -1}
@@ -559,7 +560,7 @@ export const ThreadRow = memo(function ThreadRow({
         </span>
         <span className="thread-row-body">
           {title}
-          {subtitle ? <span className="thread-row-name">{subtitle}</span> : null}
+          {hint ? <span className="thread-row-hint">{hint}</span> : null}
         </span>
         {wokeMark}
         {pinMark}

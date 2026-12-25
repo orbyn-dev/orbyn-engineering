@@ -1,3 +1,4 @@
+import { useConnection } from "../../../product/state/connection";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../../../api/types";
@@ -31,6 +32,7 @@ const setDraft = (text: string, ignored: File[] = []) => {
 };
 
 beforeEach(() => {
+  useConnection.setState({ crewPreview: false });
   useUi.setState({ drafts: {}, draftProject: null, groups: {} });
   useDraftStore.setState(useDraftStore.getInitialState(), true);
 });
@@ -231,6 +233,7 @@ describe("FolderHeader", () => {
   });
 
   it("shows the count whether expanded or collapsed and how many threads wait on the person", () => {
+    useConnection.setState({ crewPreview: true });
     const open = folder({}, { collapsed: false, count: 5, needs: 2 });
     expect(screen.getByRole("button", { name: /Alpha/ })).toHaveAttribute("aria-expanded", "true");
     expect(open.view.container.querySelector(".group-count")).toHaveTextContent("5");
@@ -242,6 +245,8 @@ describe("FolderHeader", () => {
     expect(screen.getByRole("link", { name: "2 waiting on you in Alpha" })).toHaveAttribute("href", "#/crew/inbox?project=p1");
     expect(view.container.querySelector(".folder-needs .sr-only")).toHaveTextContent("2 waiting on you");
     expect(view.container.querySelector(".folder-needs [aria-hidden]")).toHaveTextContent("2");
+    act(() => useConnection.setState({ crewPreview: false }));
+    expect(view.container.querySelector(".folder-needs")).toBeNull();
     expect(view.container.querySelector(".group-count")).toHaveTextContent("5");
   });
 
