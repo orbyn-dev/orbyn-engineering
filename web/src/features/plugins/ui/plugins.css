@@ -310,6 +310,7 @@
 .plugins-perm-row:first-of-type,
 .plugins-grant-row:first-of-type,
 .plugins-history-row:first-of-type { border-top: 0; padding-top: 0; }
+.plugins-perm-row > .native-toggle-row { width: 100%; }
 
 .plugins-helper-block { display: flex; flex-direction: column; gap: 8px; }
 .plugins-helper-row {
