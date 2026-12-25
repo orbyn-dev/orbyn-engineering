@@ -1,5 +1,5 @@
 //! Plugin catalog, Computer Use settings/grants/history, and Streaming Voice facade on [`Core`].
-
+pub(crate) mod cache;
 mod discovery;
 pub(crate) mod kernel;
 pub mod voice;
@@ -32,9 +32,8 @@ impl Core {
     pub fn plugins_overview(&self) -> Result<PluginsOverview> {
         let computer_use = self.computer_use_config()?;
         let voice = self.voice_config()?;
-        let plugins = self.catalog_plugins(&computer_use, &voice)?;
         Ok(PluginsOverview {
-            plugins,
+            plugins: self.catalog_plugins(&computer_use, &voice)?,
             computer_use,
             voice,
         })
@@ -86,6 +85,7 @@ impl Core {
             }
         }
         target.always_enableable = true;
+        discovery::invalidate_cache();
         Ok(target)
     }
 
