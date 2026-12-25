@@ -146,7 +146,7 @@ pub(crate) const ACTIVE_STATES: &str = "('admitted', 'starting', 'running', 'awa
 pub(crate) const LATEST_EVENT_SCAN: i64 = 5000;
 
 pub struct Store {
-    pub(crate) write: Mutex<Connection>,
+    pub(crate) write: std::sync::Arc<Mutex<Connection>>,
     pub(crate) read: db::read_pool::ReadPool,
     pub(crate) epoch: String,
     pub(crate) hub: EventHub,

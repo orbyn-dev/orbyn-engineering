@@ -17,6 +17,7 @@ use crate::util::now;
 use crate::{Store, crew_escape_retention, migrations, plan_preview_upgrade};
 
 pub(crate) mod events_batch;
+pub(crate) mod fts;
 pub(crate) mod integrity;
 pub(crate) mod migration_checksum;
 pub(crate) mod pragmas;
@@ -46,7 +47,7 @@ impl Store {
         let (mut write, upgrade, quarantined) = open_write_db(path)?;
         integrity::recover_after_restart(&mut write)?;
         Ok(Self {
-            write: Mutex::new(write),
+            write: fts::writer(write)?,
             read: read_pool::ReadPool::open(path, READ_POOL_SIZE)?,
             epoch: epoch.into(),
             hub: EventHub::default(),
@@ -109,7 +110,7 @@ impl Store {
                 && let Ok(restored_reads) =
                     read_pool::open_connections(db_path, INITIAL_READ_POOL_SIZE)
             {
-                let _ = configure_wal(&restored_write);
+                let _ = pragmas::configure_writer(&restored_write, pragmas::fast_test_sqlite());
                 *write = restored_write;
                 self.read.exclusive(|idle| *idle = restored_reads);
             }
@@ -205,10 +206,6 @@ impl Store {
     }
 }
 
-fn configure_wal(conn: &Connection) -> Result<()> {
-    pragmas::configure_writer(conn, pragmas::fast_test_sqlite())
-}
-
 fn open_write_db(
     path: &Path,
 ) -> Result<(
@@ -222,13 +219,14 @@ fn open_write_db(
     let (mut write, quarantined) = integrity::open_healthy(path)?;
     refuse_newer(&write)?;
     check_crew_history(&write)?;
-    configure_wal(&write)?;
+    pragmas::configure_writer(&write, pragmas::fast_test_sqlite())?;
     let upgrade = migrate(&mut write)?;
     Ok((write, upgrade, quarantined))
 }
 
 fn connect(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;
+    fts::register(&conn)?;
     conn.create_scalar_function(
         "orbyn_escape_writer_version",
         0,

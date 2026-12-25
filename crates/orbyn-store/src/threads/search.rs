@@ -1,12 +1,12 @@
 //! Finding a message across threads. Every word must appear in one message, in any
-//! order, ignoring case. `LIKE` narrows the rows and ignores case only in ASCII, so
-//! the final word check runs here, where any script folds.
+//! order, ignoring case. Trigrams narrow the candidates before exact substring checks.
 
 use orbyn_contracts::{MessageHit, MessageSearch, ThreadMessage};
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
 
 use crate::Store;
+use crate::db::fts;
 use crate::error::{CoreError, Result};
 
 const MIN_WORD: usize = 3;
@@ -264,13 +264,33 @@ impl Store {
         }
         let rows = rows.max(1).min(unscanned);
 
-        let mut sql = String::from(
+        let conn = self.reader();
+        let phrases = words
+            .iter()
+            .filter_map(|word| fts::phrase(word))
+            .collect::<Vec<_>>();
+        let indexed = !phrases.is_empty() && !fts::pending(&conn)?;
+        let mut values = Vec::<SqlValue>::new();
+        // Drive selective queries from FTS even if SQLite prefers the time
+        // index for ORDER BY ... LIMIT. Both joins are primary-key probes.
+        let source = if indexed {
+            "message_fts CROSS JOIN message_keys k ON k.id = message_fts.rowid
+             CROSS JOIN thread_messages m ON (m.thread_id, m.run_key, m.message_id) =
+                 (k.thread_id, k.run_key, k.message_id)"
+        } else {
+            "thread_messages m INDEXED BY thread_messages_by_time_seq"
+        };
+        let mut sql = format!(
             "SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text
-             FROM thread_messages m JOIN threads t ON t.id = m.thread_id
+             FROM {source} JOIN threads t ON t.id = m.thread_id
              WHERE (t.archived_at IS NOT NULL) = ?
                AND NOT (m.role = 'user' AND LTRIM(m.text, ' ' || char(9) || char(10) || char(13)) LIKE '<crew-chief-nudge%')",
         );
-        let mut values = vec![SqlValue::from(scope.archived)];
+        values.push(scope.archived.into());
+        if indexed {
+            sql.push_str(" AND message_fts MATCH ?");
+            values.push(phrases.join(" AND ").into());
+        }
         if let Some(project) = &scope.project_id {
             sql.push_str(" AND t.project_id = ?");
             values.push(project.clone().into());
@@ -279,7 +299,10 @@ impl Store {
             sql.push_str(" AND m.thread_id = ?");
             values.push(thread.clone().into());
         }
-        for word in words.iter().filter(|word| word.is_ascii()) {
+        for word in words.iter().filter(|word| {
+            (word.is_ascii() || word.chars().all(is_cjk))
+                && (!indexed || word.chars().count() < MIN_WORD)
+        }) {
             sql.push_str(" AND m.text LIKE ? ESCAPE '\\'");
             values.push(like_pattern(word).into());
         }
@@ -292,8 +315,7 @@ impl Store {
         sql.push_str(" ORDER BY m.ts DESC, m.seq DESC LIMIT ?");
         values.push(SqlValue::from(i64::try_from(rows).unwrap_or(i64::MAX)));
 
-        let conn = self.reader();
-        let mut statement = conn.prepare(&sql)?;
+        let mut statement = conn.prepare_cached(&sql)?;
         let mut read_rows = statement.query(params_from_iter(values))?;
         let mut page = SearchPage {
             hits: Vec::new(),

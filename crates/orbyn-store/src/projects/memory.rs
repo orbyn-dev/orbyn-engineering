@@ -178,16 +178,24 @@ impl Store {
         let scope = filter.scope.map(scope_str);
         let project_id = filter.project_id.as_deref();
         let saved_by = filter.saved_by.as_deref();
-        let q_pattern = filter
+        let query = filter
             .q
             .as_deref()
             .map(str::trim)
             .filter(|q| !q.is_empty())
-            .map(|q| escape_like(&q.to_lowercase()));
-
-        let mut stmt = reader.prepare(&format!(
-            "SELECT {COLUMNS} FROM memories
-             WHERE deleted_at IS NULL
+            .map(str::to_lowercase);
+        let q_pattern = query.as_deref().map(escape_like);
+        let phrase = query.as_deref().and_then(crate::db::fts::phrase);
+        // Keep the original SQLite case and escaping semantics on candidates.
+        let source = if phrase.is_some() {
+            "memories NOT INDEXED WHERE rowid IN
+                (SELECT rowid FROM memory_fts WHERE memory_fts MATCH ?6)"
+        } else {
+            "memories WHERE ?6 IS NULL"
+        };
+        let mut stmt = reader.prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM {source}
+               AND deleted_at IS NULL
                AND LOWER(saved_by) != LOWER(?5)
                AND (?1 IS NULL OR scope = ?1)
                AND (?2 IS NULL OR project_id = ?2)
@@ -204,7 +212,8 @@ impl Store {
                     project_id,
                     saved_by,
                     q_pattern,
-                    RULE_PROPOSAL_SAVED_BY
+                    RULE_PROPOSAL_SAVED_BY,
+                    phrase
                 ],
                 memory_row,
             )?
