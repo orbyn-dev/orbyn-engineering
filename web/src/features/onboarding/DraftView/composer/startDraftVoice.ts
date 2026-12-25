@@ -1,5 +1,4 @@
 import type { EngineStatus, PermissionMode, Project, Thread } from "../../../../api/types";
-import { slugify } from "../../../../lib/format";
 import { toFailure } from "../../../../lib/useAsync";
 import { useDraftStore } from "../../../../product/state/draftStore";
 import { navigate } from "../../../../product/state/route";
@@ -7,7 +6,7 @@ import { useLiveVoiceCallStore } from "../../../voice";
 import { api } from "../../api";
 import type { DraftModelDefaultsResult } from "../../useDraftModelDefaults";
 import type { DraftCrewControls } from "../DraftCrewControls";
-import { branchNameSeed, uniquePurpose } from "../draftHelpers";
+import { buildDraftCreateThreadPayload, resolveDraftWorktreePurpose } from "../draftHelpers";
 
 const NO_ENGINE_ERROR = "Select an installed agent before starting voice chat.";
 const VOICE_CHAT_TITLE = "Voice chat";
@@ -40,21 +39,23 @@ export async function startDraftVoice(args: StartDraftVoiceArgs): Promise<void> 
   args.setBusy(true);
   args.setError(null);
   try {
-    const purpose = worktree === null ? null : worktree === reused ? worktree : slugify(worktree) || uniquePurpose(VOICE_CHAT_TITLE);
-    const newWorktree = purpose !== null && purpose !== reused;
-    const sameChiefEngine = engine.id === draftCrew.chief?.engine;
-    const created = await api.createThread({
-      ...(project ? { project_id: project.id } : {}),
-      engine: engine.id,
-      model: pickedModel ?? (modelDefaults.overridden && draftCrew.chief?.model && sameChiefEngine ? "default" : null),
-      ...(pickedEffort !== null ? { effort: pickedEffort } : modelDefaults.overridden && draftCrew.chief?.effort && sameChiefEngine ? { effort: "" } : {}),
-      ...(Object.keys(extras).length ? { options: extras } : {}),
-      title: VOICE_CHAT_TITLE,
-      worktree: purpose,
-      ...(newWorktree ? { branch_name_seed: branchNameSeed(VOICE_CHAT_TITLE) } : {}),
-      ...(newWorktree && baseBranch.trim() ? { base_branch: baseBranch.trim() } : {}),
-      skill_profile: null,
-    });
+    const purpose = resolveDraftWorktreePurpose(worktree, reused, VOICE_CHAT_TITLE);
+    const created = await api.createThread(
+      buildDraftCreateThreadPayload({
+        projectId: project?.id ?? null,
+        engine: engine.id,
+        model: pickedModel,
+        effort: pickedEffort,
+        options: extras,
+        modelDefaultsOverridden: modelDefaults.overridden,
+        chief: draftCrew.chief,
+        title: VOICE_CHAT_TITLE,
+        purpose,
+        reused,
+        branchSeed: VOICE_CHAT_TITLE,
+        baseBranch,
+      }),
+    );
     if (useDraftStore.getState().launch === ownedLaunch) {
       ownedLaunch = { phase: "sending", threadId: created.id };
       useDraftStore.setState({ launch: ownedLaunch });

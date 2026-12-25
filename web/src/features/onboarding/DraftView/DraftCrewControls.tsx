@@ -151,7 +151,6 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
       </div>
     ) : null,
     isBlockedFor: (_text: string) => !!reason,
-    preLaunchBlockReason: (_text: string, _attachments: boolean) => reason,
     preflightCheck,
     rememberForThread: (threadId: string) => {
       if (crewEnabled) rememberInitialThreadMode(threadId, mode);
