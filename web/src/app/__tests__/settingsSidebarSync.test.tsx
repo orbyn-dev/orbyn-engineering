@@ -83,7 +83,7 @@ describe("Settings sidebar sync", () => {
     expect(container.querySelector(".sidebar")).toBeNull();
   });
 
-  it("uses the narrow Settings navigation drawer at 390 px and hides the title bar sidebar toggle", async () => {
+  it("uses the narrow Settings horizontal category strip at 390 px and hides the title bar sidebar toggle", async () => {
     setViewportWidth(390);
     const original = globalThis.ResizeObserver;
     class Measured {
@@ -97,13 +97,14 @@ describe("Settings sidebar sync", () => {
       const user = userEvent.setup();
       const { container } = render(<App />);
       const settings = await screen.findByRole("region", { name: "Settings" }, { timeout: 8000 });
-      const toggle = within(settings).getByRole("button", { name: "Open Settings navigation" });
-      expect(toggle).toBeVisible();
-      expect(within(settings).queryByRole("navigation", { name: "Settings sections" })).toBeNull();
+      const nav = within(settings).getByRole("navigation", { name: "Settings sections" });
+      expect(nav).toHaveClass("settings-nav-strip");
+      expect(nav).toBeVisible();
+      expect(within(settings).getByRole("button", { name: "Return to workspace" })).toBeVisible();
       expect(screen.queryByRole("button", { name: /sidebar/ })).toBeNull();
       expect(container.querySelector(".shell")).toHaveAttribute("data-nav", "hidden");
-      await user.click(toggle);
-      expect(within(settings).getByRole("navigation", { name: "Settings sections" })).toBeVisible();
+      await user.click(within(settings).getByRole("button", { name: "Search settings" }));
+      expect(within(settings).getByRole("combobox", { name: "Search settings" })).toBeVisible();
     } finally {
       if (original) vi.stubGlobal("ResizeObserver", original);
       else Reflect.deleteProperty(globalThis, "ResizeObserver");
