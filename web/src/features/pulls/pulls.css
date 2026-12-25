@@ -627,18 +627,6 @@
   }
   .pull-page > .error-state { margin-inline: 16px; }
 }
-@media (max-width: 640px) {
-  .pull-page-tabs {
-    flex-wrap: nowrap;
-    min-width: 0;
-    max-width: 100%;
-    overflow-x: auto;
-  }
-  .pull-page-body {
-    min-width: 0;
-    max-width: 100%;
-  }
-}
 
 /* The status card and the actions under it, beside the description */
 .pull-page .pull-status {

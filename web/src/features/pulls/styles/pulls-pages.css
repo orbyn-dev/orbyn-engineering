@@ -292,14 +292,6 @@
   flex-direction: column;
   gap: 4px;
   margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.cleanup-report {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
   padding: 8px 16px;
   list-style: none;
   font-size: var(--text-meta);
