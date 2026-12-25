@@ -1,5 +1,29 @@
+import type { ReactNode } from "react";
 import { Frame } from "../shared/Frame";
 import { Btn, Ic, PageHead, Seg } from "../shared/parts";
+
+/** Shared Review queue toolbars and list wrapper for escape preview dialogs. */
+export function EscapeReviewQueueBody({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <div className="cx-cwtool">
+        <Seg kind="cwseg" on={0} items={["Review queue · 7", "Merge queue · 3", "Digest", "Trust", "Dashboard", "Background"]} />
+        <span style={{ marginLeft: "auto" }}>Main is healthy · watched since 09:00</span>
+      </div>
+      <div className="cx-cwtool" style={{ borderTop: "0" }}>
+        <span className="cx-fil cx-on">To review 7</span>
+        <span className="cx-fil">High 1</span>
+        <span className="cx-fil">Overdue 0</span>
+        <span className="cx-fil">Reverted 1</span>
+        <span className="cx-fil"><Ic n="down" sm />Engine: any</span>
+        <span style={{ marginLeft: "auto" }}>Ranked by risk, then by the time you have left</span>
+      </div>
+      <div style={{ padding: "4px 20px 12px", display: "flex", flexDirection: "column", gap: "8px", overflow: "hidden", minHeight: "0" }}>
+        {children}
+      </div>
+    </>
+  );
+}
 
 /** Crew Designs v20, frame `escape-create-check`. */
 export function EscapeCreateCheck() {
@@ -11,19 +35,7 @@ export function EscapeCreateCheck() {
           <Seg kind="segx" on={1} items={["Flow", "Review · 7", "Map", "Board", "Lanes", "Inbox", "Report"]} />
           <span className="cx-end">Claude Code 412k of 1M tokens · Codex 62% of its weekly limit · 2h 14m</span>
         </div>
-        <div className="cx-cwtool">
-          <Seg kind="cwseg" on={0} items={["Review queue · 7", "Merge queue · 3", "Digest", "Trust", "Dashboard", "Background"]} />
-          <span style={{ marginLeft: "auto" }}>Main is healthy · watched since 09:00</span>
-        </div>
-        <div className="cx-cwtool" style={{ borderTop: "0" }}>
-          <span className="cx-fil cx-on">To review 7</span>
-          <span className="cx-fil">High 1</span>
-          <span className="cx-fil">Overdue 0</span>
-          <span className="cx-fil">Reverted 1</span>
-          <span className="cx-fil"><Ic n="down" sm />Engine: any</span>
-          <span style={{ marginLeft: "auto" }}>Ranked by risk, then by the time you have left</span>
-        </div>
-        <div style={{ padding: "4px 20px 12px", display: "flex", flexDirection: "column", gap: "8px", overflow: "hidden", minHeight: "0" }}>
+        <EscapeReviewQueueBody>
           <div className="cx-apq cx-rv">
             <div className="cx-rt"><span className="cx-aprk cx-rmd">Medium</span></div>
             <div className="cx-tt">
@@ -58,7 +70,7 @@ export function EscapeCreateCheck() {
             <div className="cx-ac"><Btn className="cx-btn">Looks good</Btn><Btn className="cx-ghost">Comment</Btn><Btn className="cx-ghost">Revert</Btn></div>
             <div className="cx-rb">Review by Sun 8 Nov, 14:32 · 22 h left</div>
           </div>
-        </div>
+        </EscapeReviewQueueBody>
         <div className="cx-cwov">
           <div>
             <div className="cx-cwdlg" style={{ width: "600px" }}>

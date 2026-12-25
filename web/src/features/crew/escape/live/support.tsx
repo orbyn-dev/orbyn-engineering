@@ -6,6 +6,8 @@ import type { EscapeDetail } from "../../../../generated/EscapeDetail";
 import type { EscapeLog } from "../../../../generated/EscapeLog";
 import type { EscapePossible } from "../../../../generated/EscapePossible";
 import type { EscapeRow } from "../../../../generated/EscapeRow";
+import { useConnection } from "../../../../product/state/connection";
+import { useWorkspace } from "../../../../product/state/workspace";
 
 /** The project every escape read names, as the mock's first project. */
 export const project = { id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project;
@@ -115,19 +117,30 @@ export const detail = (over: Partial<EscapeDetail> = {}): EscapeDetail => ({
 
 export type Answer = { status: number; body?: unknown } | "never";
 
-const json = (answer: Answer): Response => {
-  if (answer === "never") return new Promise<Response>(() => undefined) as unknown as Response;
-  return new Response(answer.body === undefined ? null : JSON.stringify(answer.body), { status: answer.status });
-};
+export const json = (answer: Answer): Promise<Response> =>
+  answer === "never"
+    ? new Promise<Response>(() => undefined)
+    : Promise.resolve(new Response(answer.body === undefined ? null : JSON.stringify(answer.body), { status: answer.status }));
 
 /** The calls the screens made, with the request init, so a test can say which write was sent. */
 export type Call = { url: string; init?: RequestInit };
 
+export interface EscapeAnswers {
+  preview: Answer;
+  projects: Answer;
+  log: Answer;
+  logConfirmed: Answer;
+  possible: Answer;
+  detail: Answer;
+  decide: Answer;
+  gap: Answer;
+  check?: Answer;
+  thresholds?: Answer;
+  counts?: Answer;
+}
+
 /** One fetch stub for the escape screens: answer each route from `answers` and record every call. */
-export function stubFetch(
-  answers: { preview: Answer; projects: Answer; log: Answer; logConfirmed: Answer; possible: Answer; detail: Answer; decide: Answer; gap: Answer; check?: Answer; thresholds?: Answer; counts?: Answer },
-  calls: Call[],
-) {
+export function stubFetch(answers: EscapeAnswers, calls: Call[]) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: string, init?: RequestInit) => {
@@ -149,6 +162,41 @@ export function stubFetch(
       if (/\/api\/crew\/escapes\/[A-Za-z0-9_.:-]+$/.test(url)) return json(answers.detail);
       return json({ status: 404, body: { code: "not_found", message: "No such route." } });
     }),
+  );
+}
+
+/** Shared beforeEach setup for escape screen tests: resets connection/workspace state and installs stubFetch. */
+export function setupEscapeTest(overrides: Partial<EscapeAnswers> = {}): { calls: Call[]; answers: EscapeAnswers } {
+  const calls: Call[] = [];
+  useConnection.setState({ crewPreview: true });
+  const answers: EscapeAnswers = {
+    preview: { status: 200, body: { enabled: true } },
+    projects: { status: 200, body: [project] },
+    log: { status: 200, body: log() },
+    logConfirmed: { status: 200, body: log() },
+    possible: { status: 200, body: { project: "p-app", as_of: 1, total: 0, rows: [] } },
+    detail: { status: 200, body: detail() },
+    decide: { status: 200, body: row({ state: "confirmed" }) },
+    gap: { status: 200, body: row({ state: "confirmed", gap: "tooling_gap" }) },
+    ...overrides,
+  };
+  useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
+  stubFetch(answers, calls);
+  return { calls, answers };
+}
+
+/** A ResizeObserver that reports one width as soon as an element is watched, as a laid-out browser does. */
+export function stubWidth(width: number) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly callback: (entries: unknown[]) => void) {}
+      observe() {
+        this.callback([{ contentRect: { width } }]);
+      }
+      disconnect() {}
+      unobserve() {}
+    },
   );
 }
 

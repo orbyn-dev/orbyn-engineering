@@ -322,7 +322,7 @@ export const costsOf = (model: DashModel): Cost[] => costTotals([model]);
 /** The engine names a repository used, joined and capped: "claude, codex, opencode". */
 export const enginesLine = (model: DashModel) => model.engines.map((row) => row.name).slice(0, 6).join(", ");
 
-/** Merges per week: the tallest bar is the busiest week, each bar at least 3 percent so a one-merge week is visible. */
+/** Merges per week: the tallest bar is the busiest week, each bar at least 6 percent so a one-merge week is visible. */
 export function barHeights(weeks: readonly WeekRow[]): number[] {
   const tallest = Math.max(1, ...weeks.map((week) => week.merges));
   return weeks.map((week) => (week.merges === 0 ? 0 : Math.max(6, Math.round((week.merges / tallest) * 100))));
