@@ -255,7 +255,7 @@ impl OsNativeTts {
 
 impl TtsEngine for OsNativeTts {
     fn is_available(&self) -> bool {
-        self.enabled && cfg!(any(target_os = "macos", windows))
+        self.enabled && cfg!(target_os = "macos")
     }
 
     fn speak(&self, text: &str, locale: Option<&str>) -> VoiceResult<()> {
@@ -540,8 +540,7 @@ mod tests {
     fn os_native_tts_enabled_handles_empty_text_and_stop() {
         let tts = OsNativeTts::new(true);
         assert!(tts.is_enabled());
-        #[cfg(target_os = "macos")]
-        assert!(tts.is_available());
+        assert_eq!(tts.is_available(), cfg!(target_os = "macos"));
         tts.speak("   ", Some("en-US"))
             .expect("whitespace text should be ignored");
         tts.stop().expect("stop without active speech succeeds");
