@@ -187,6 +187,14 @@ fn steps_for_prompt(prompt: &str) -> Vec<ScriptStep> {
             ScriptStep::Chunk(ModelChunk::Complete),
         ];
     }
+    if prompt.contains("[harness:reconnect]") {
+        // Force a flush before the suffix without relying on timer scheduling.
+        return vec![
+            ScriptStep::Chunk(ModelChunk::TextDelta("a".repeat(8 * 1024))),
+            ScriptStep::Chunk(ModelChunk::TextDelta(" final delta".into())),
+            ScriptStep::Chunk(ModelChunk::Complete),
+        ];
+    }
     if prompt.contains("[harness:backpressure]") {
         let mut steps = Vec::with_capacity(65);
         for index in 0..64 {
