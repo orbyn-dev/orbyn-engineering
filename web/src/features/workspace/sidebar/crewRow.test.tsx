@@ -36,7 +36,7 @@ const crewCalls = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url
 describe("the Crew row of the left bar", () => {
   it("puts Inbox and Crew at top level and collapses secondary tools into Tools & Apps", () => {
     useConnection.setState({ crewPreview: true });
-    render(<SidebarNav route={{ name: "home" }} ledger={false} />);
+    render(<SidebarNav route={{ name: "home" }} />);
     expect(labels().slice(0, 2)).toEqual([expect.stringMatching(/^Inbox/), "Crew"]);
     fireEvent.click(screen.getByRole("button", { name: "Tools & Apps" }));
     const names = labels();
@@ -49,7 +49,7 @@ describe("the Crew row of the left bar", () => {
   });
 
   it("is not there while Crew Preview is off, and the shell asks no Crew route", () => {
-    render(<SidebarNav route={{ name: "home" }} ledger={false} />);
+    render(<SidebarNav route={{ name: "home" }} />);
     expect(labels()).not.toContain("Crew");
     expect(crewCalls()).toHaveLength(0);
   });
@@ -277,6 +277,35 @@ describe("the Crew row of the left bar", () => {
       expect(single).toHaveLength(0);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("logs a warning when a thread bots adapter rejects without abort, and stays silent when aborted", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const failure = new Error("adapter failed");
+    const now = new Date().toISOString();
+    const items: Thread[] = [{ id: "t-err", project_id: "p1", title: "Err", engine: "claude", model: "sonnet", created_at: now, updated_at: now, cwd: "/w", active_run: null, worktree: null, skill_profile: null, last_run_state: null, scratch: false }];
+    try {
+      setThreadBotsAdapter({
+        read: () => Promise.reject(failure),
+      });
+      const first = renderHook(() => useThreadBots(items, true));
+      await waitFor(() => expect(warn).toHaveBeenCalledWith("useThreadBots: adapter read failed", failure));
+      first.unmount();
+
+      warn.mockClear();
+      let rejectAborted!: (reason: unknown) => void;
+      setThreadBotsAdapter({
+        read: () => new Promise((_, reject) => { rejectAborted = reject; }),
+      });
+      const second = renderHook(() => useThreadBots(items, true));
+      second.unmount();
+      rejectAborted(new DOMException("Aborted", "AbortError"));
+      await act(async () => { await Promise.resolve(); });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      setThreadBotsAdapter(null);
+      warn.mockRestore();
     }
   });
 });

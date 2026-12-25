@@ -117,7 +117,7 @@ function NavRow({
   );
 }
 
-export function SidebarNav({ route }: { route: Route; ledger?: boolean }) {
+export function SidebarNav({ route }: { route: Route }) {
   const crew = useConnection((state) => state.crewPreview);
   const inTools = (SIDEBAR_TOOL_ROUTE_NAMES as readonly string[]).includes(route.name);
   const [open, setOpen] = useState(inTools);
