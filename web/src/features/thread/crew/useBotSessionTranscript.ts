@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { followThread, type StreamStatus } from "../../../api/sse";
 import type { Thread, WireThreadEvent } from "../../../api/types";
+import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
+import { isAbortError, toFailure } from "../../../lib/useAsync";
 import { useWorkspace } from "../../../product/state/workspace";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 import { arrangeTimeline, runningTools, type TimelineEntry } from "../../../product/timeline/timeline";
@@ -8,10 +10,10 @@ import type { MessageItem, PlanStep, RunSpan, ThreadItem, ThreadLog, ToolHeartbe
 import { refreshNeedsYou } from "../../crew";
 import { api } from "../api";
 import { latestLivePlan } from "./todos/livePlan";
+import { parseWorkerPrompt } from "./drawer/workerPromptFormat";
 import {
   isBotActiveState,
   type BotToolCallItem,
-  type DelegatedBotSummaryExt,
 } from "./botSessionTypes";
 
 const refreshesApprovals = (event: WireThreadEvent): boolean =>
@@ -37,6 +39,7 @@ export interface BotSessionTranscriptState {
   fallbackError: string | null;
   streamStatus: StreamStatus | "idle";
   threadMeta: Thread | null;
+  threadMetaError: string | null;
   addOptimisticMessage: (text: string) => void;
   /** The worker's latest reported local plan, in source order; empty when none was reported. */
   planSteps: readonly PlanStep[];
@@ -123,8 +126,6 @@ export function clearBotTranscriptCacheForTest(): void {
   evidenceCache.clear();
 }
 
-import { parseWorkerPrompt, stripDelegationPreamble } from "./drawer/workerPromptFormat";
-export { parseWorkerPrompt, stripDelegationPreamble } from "./drawer/workerPromptFormat";
 const BOILERPLATE_SUMMARY_RE = /^(?:user:\s*|You are Crew bot\b|<crew-worker-brief\b)/i;
 
 function isGenuineAssistantSummary(
@@ -133,7 +134,7 @@ function isGenuineAssistantSummary(
   hasError: boolean,
 ): boolean {
   if (BOILERPLATE_SUMMARY_RE.test(summary)) return false;
-  const cleaned = stripDelegationPreamble(summary);
+  const cleaned = parseWorkerPrompt(summary).task;
   if (!cleaned) return false;
   const hasAssistantReply = items.some(
     (item) => item.kind === "message" && item.role !== "user" && item.text.trim().length > 0,
@@ -170,7 +171,7 @@ function normalizeUserText(text: string, botId: string, botName: string): string
  * `arrangeTimeline`, and exposes fallback tool calls, summary, and error telemetry.
  */
 export function useBotSessionTranscript(
-  bot: DelegatedBotSummaryExt,
+  bot: DelegatedBotSummary,
   propToolCalls?: readonly BotToolCallItem[],
 ): BotSessionTranscriptState {
   const workerThreadId = bot.worker_thread_id ?? null;
@@ -184,6 +185,7 @@ export function useBotSessionTranscript(
   );
   const [streamStatus, setStreamStatus] = useState<StreamStatus | "idle">("idle");
   const [threadMeta, setThreadMeta] = useState<Thread | null>(null);
+  const [threadMetaError, setThreadMetaError] = useState<string | null>(null);
   const [optimistic, setOptimistic] = useState<OptimisticMessage[]>([]);
   const [evidence, setEvidence] = useState<WireThreadEvent[]>(() =>
     workerThreadId ? (getCachedEvidence(workerThreadId) ?? []) : [],
@@ -219,6 +221,7 @@ export function useBotSessionTranscript(
       metaAbortRef.current = null;
       metaFetchRef.current = { workerThreadId: null, activeState: null, activeTaskId: null };
       setThreadMeta(null);
+      setThreadMetaError(null);
       return;
     }
 
@@ -230,6 +233,7 @@ export function useBotSessionTranscript(
 
     if (!workerChanged && !enteredActive && !taskChanged) return;
     if (workerChanged) setThreadMeta(null);
+    setThreadMetaError(null);
 
     metaAbortRef.current?.abort();
     const abort = new AbortController();
@@ -237,9 +241,16 @@ export function useBotSessionTranscript(
     void api
       .thread(workerThreadId, abort.signal)
       .then((thread) => {
-        if (!abort.signal.aborted) setThreadMeta(thread);
+        if (!abort.signal.aborted) {
+          setThreadMeta(thread);
+          setThreadMetaError(null);
+        }
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (abort.signal.aborted || isAbortError(error)) return;
+        metaFetchRef.current = { workerThreadId: null, activeState: null, activeTaskId: null };
+        setThreadMetaError(toFailure(error).message);
+      });
   }, [workerThreadId, activeState, activeTaskId]);
 
   useEffect(() => {
@@ -481,6 +492,7 @@ export function useBotSessionTranscript(
     fallbackError,
     streamStatus,
     threadMeta,
+    threadMetaError,
     addOptimisticMessage,
     planSteps,
     lastAssistantText,

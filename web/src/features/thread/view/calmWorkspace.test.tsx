@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import * as sse from "../../../api/sse";
 import type { EngineModels, Project, QuestionRequest, Thread, WireThreadEvent } from "../../../api/types";
+import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { useConnection } from "../../../product/state/connection";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
@@ -20,7 +21,6 @@ import { SidebarNav } from "../../workspace/sidebar/SidebarChrome";
 import { Composer } from "../composer/Composer";
 import { ROUTINE_PROMPT_TEMPLATE } from "../composer/menu/composerQuickActions";
 import { BotSessionPanel } from "../crew/BotSessionPanel";
-import type { DelegatedBotSummaryExt } from "../crew/botSessionTypes";
 import { clearBotTranscriptCacheForTest } from "../crew/useBotSessionTranscript";
 import { parseWorkerPrompt } from "../crew/drawer/workerPromptFormat";
 import { QuestionCard } from "../prompts/QuestionCard";
@@ -45,7 +45,7 @@ const RAW_WORKER_PROMPT = [
   "</crew-worker-brief>",
 ].join("\n");
 
-const WORKER_BOT: DelegatedBotSummaryExt = {
+const WORKER_BOT: DelegatedBotSummary = {
   thread_id: "thread-main",
   bot_id: "builder",
   bot_name: "Builder",

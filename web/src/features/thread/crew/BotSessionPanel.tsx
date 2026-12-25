@@ -38,7 +38,6 @@ import {
   isBotActiveState,
   type BotSessionPanelProps,
   type BotToolCallItem,
-  type DelegatedBotSummaryExt,
 } from "./botSessionTypes";
 import { useBotSessionTranscript } from "./useBotSessionTranscript";
 import { DirectStopNotice } from "./continuity/DirectStopNotice";
@@ -46,7 +45,7 @@ import { clearLiveHumanStop } from "./continuity/liveStop";
 import "./crewThread.css";
 import "./drawer/workerDrawer.css";
 
-export type { BotSessionPanelProps, BotToolCallItem, DelegatedBotSummaryExt };
+export type { BotSessionPanelProps, BotToolCallItem };
 
 /** Flush interactive Bot Session view rendered inside a `PanelHost` `bot:<botId>` tab. */
 export function BotSessionPanel({
@@ -143,7 +142,6 @@ export function BotSessionPanel({
     addToChiefDraft({
       parentThreadId: parentId,
       projectId,
-      botName: bot.bot_name,
       workerThreadId: bot.worker_thread_id,
       citation: bot.bot_name + " · “" + excerpt + "”",
     });
@@ -443,6 +441,12 @@ export function BotSessionPanel({
                 aria-label="Context usage"
               >
                 <span className="crew-dmeter-bar" style={{ width: `${pct}%` }} />
+              </div>
+            ) : null}
+            {transcript.threadMetaError ? (
+              <div className="crew-drow" data-thread-meta-error="true">
+                <span>Metadata</span>
+                <span className="crew-drow-val">{transcript.threadMetaError}</span>
               </div>
             ) : null}
           </div>
