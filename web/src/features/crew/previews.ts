@@ -1,12 +1,10 @@
 import { lazy } from "react";
 import { WATCH_FRAMES } from "./autopilot/approvals/watchNames";
 import { REVIEW_FRAMES } from "./autopilot/review/names";
-import { BOARD_FRAMES } from "./board/names";
 import { CAPACITY_LIVE_FRAMES } from "./capacity/live/names";
 import { CAPACITY_FRAMES } from "./capacity/names";
 import { DASHBOARD_FRAMES } from "./dashboard/names";
 import { ESCAPE_FRAMES } from "./escape/names";
-import { FLOW_FRAMES } from "./flow/names";
 import { NEEDSYOU_FRAMES } from "./needsyou/names";
 import { SETTINGS_FRAMES } from "./settings/names";
 
@@ -22,7 +20,7 @@ export function crewPreviewRoute(hash: string): string | null {
   // A frame may name what it opens in the hash's query ('?id=<escape id>', '?area=web/auth'); the frame id itself is still the route.
   const match = /^#\/preview\/crew\/([a-z0-9-]+)(?:\?[^\s#]+)?$/.exec(hash);
   // Built here, not at module level, so a production build drops every frame id with this branch.
-  const frames: readonly string[] = [...REVIEW_FRAMES, ...ESCAPE_FRAMES, ...CAPACITY_FRAMES, ...CAPACITY_LIVE_FRAMES, ...BOARD_FRAMES, ...SETTINGS_FRAMES, ...FLOW_FRAMES, ...DASHBOARD_FRAMES, "crew-bot-faces", "bot-faces"];
+  const frames: readonly string[] = [...REVIEW_FRAMES, ...ESCAPE_FRAMES, ...CAPACITY_FRAMES, ...CAPACITY_LIVE_FRAMES, ...SETTINGS_FRAMES, ...DASHBOARD_FRAMES, "crew-bot-faces", "bot-faces"];
   return [...frames, ...WATCH_FRAMES, ...NEEDSYOU_FRAMES].find((name) => name === match?.[1]) ?? null;
 }
 
