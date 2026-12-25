@@ -200,11 +200,6 @@
   font-size: var(--text-meta);
   text-align: center;
 }
-@media (max-width: 640px) {
-  .topbar-branch {
-    max-width: min(18ch, 42vw);
-  }
-}
 @media (max-width: 599px) {
   .thread-main > .topbar {
     padding: 0 8px;

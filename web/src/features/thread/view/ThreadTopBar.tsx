@@ -1,9 +1,8 @@
-import { GitBranch, PanelRight } from "lucide-react";
+import { PanelRight } from "lucide-react";
 import type { Project, Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { maskSensitiveDisplayText, useScreenSharePrivacy } from "../../../lib/privacy/screenSharePrivacy";
 import { useLayoutWidth } from "../../../lib/useLayout";
-import { ACCESS } from "../../../product/composer/access";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -25,6 +24,7 @@ export function TopBar({
   project,
   detailsShown: _detailsShown,
   panelShown,
+  focused = false,
   ideIntegrated,
   onToggleDetails,
   onTogglePanel,
@@ -36,6 +36,7 @@ export function TopBar({
   project: Project | null;
   detailsShown: boolean;
   panelShown: boolean;
+  focused?: boolean;
   ideIntegrated?: boolean;
   onToggleDetails(): void;
   onTogglePanel(): void;
@@ -57,14 +58,11 @@ export function TopBar({
   const { enabled: privacyMode } = useScreenSharePrivacy();
   const { connection, follow } = useSessionHeader(thread, project);
   const chip = useThreadChip(thread);
-  const accessMode = thread.lifecycle?.permission_mode ?? null;
-  const accessInfo = accessMode ? ACCESS[accessMode] : null;
-  const AccessIcon = accessInfo?.icon ?? null;
 
   return (
-    <header className="topbar" data-topbar-budget="4">
+    <header className="topbar" data-topbar-budget={focused ? "2" : "3"}>
       <div className="crumbs" data-topbar-slot="title">
-        {project && !narrow ? (
+        {project && !narrow && !focused ? (
           <>
             <span className="topbar-project" title={maskSensitiveDisplayText(project.path, privacyMode)}>{project.name}</span>
             <span className="crumb-slash" aria-hidden>/</span>
@@ -72,41 +70,25 @@ export function TopBar({
         ) : null}
         <SessionFollowTitle thread={thread} bots={bots} summary={follow} narrow={narrow} />
         <span className="page-sub">
-          <RedactionOffChip projectId={thread.project_id} />
-          <ThreadEngineMarks thread={thread} />
-          {connection ? <ConnectionStatus /> : chip}
+          {!focused ? <RedactionOffChip projectId={thread.project_id} /> : null}
+          {!focused ? <ThreadEngineMarks thread={thread} /> : null}
+          {connection ? <ConnectionStatus /> : focused ? null : chip}
           {privacyMode ? (
             <span className="topbar-privacy-badge" data-privacy-active="true">
               Privacy on
             </span>
           ) : null}
         </span>
-        <ReposChip thread={thread} />
-        <IssueChip thread={thread} />
-        {!narrow ? <PullChip thread={thread} /> : null}
+        {!focused ? <ReposChip thread={thread} /> : null}
+        {!focused ? <IssueChip thread={thread} /> : null}
+        {!narrow && !focused ? <PullChip thread={thread} /> : null}
       </div>
-      {!narrow ? (
+      {!narrow && !focused ? (
         <div className="topbar-branch-group" data-topbar-slot="branch-diff">
-          {branch ? (
-            <span className="page-sub-item topbar-branch" title={branch}>
-              <GitBranch size={13} aria-hidden />
-              <span className="topbar-branch-name">{branch}</span>
-            </span>
-          ) : null}
-          <GitActions thread={thread} />
+          <GitActions thread={thread} branch={branch} />
         </div>
       ) : null}
       {branch ? <BranchShortcut thread={thread} /> : null}
-      {!narrow && accessInfo && AccessIcon ? (
-        <span
-          className="topbar-access-pill"
-          data-topbar-slot="access"
-          title={accessInfo.description}
-        >
-          <AccessIcon size={12} aria-hidden />
-          <span>{accessInfo.label}</span>
-        </span>
-      ) : null}
       <div className="layout-toggles" role="group" aria-label="Layout" data-topbar-slot="inspector">
         {/* A plain button on the phone: the sheet replaces the whole thread, header included, so it is never shown pressed. */}
         {inIde ? null : (
