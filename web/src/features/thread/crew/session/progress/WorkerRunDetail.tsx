@@ -68,7 +68,7 @@ export function WorkerRunDetail({
           {turns.known ? <small> · {turns.label}</small> : null}
           {stop.caveat ? <small> ({stop.caveat})</small> : null}
         </p>
-      ) : running && !stopNote ? (
+      ) : running ? (
         <p className="cng-session-running">No stop reason is recorded while running.</p>
       ) : null}
       {turns.known && !stopNote ? <p className="cng-session-turns"><b>Turns:</b> {turns.label}</p> : null}

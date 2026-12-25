@@ -32,18 +32,23 @@ function durableOf(worker: WorkerRunRead): string {
   return at ? `${summary} · recorded ${at}` : summary;
 }
 
-function tokensOf(worker: WorkerRunRead): string {
-  const raw = worker.cumulative_tokens;
+export function formatWorkerTokens(raw: bigint | number | null | undefined): string {
   if (raw === null || raw === undefined) return "Unknown";
-  let value: number;
-  try { value = typeof raw === "bigint" ? Number(raw) : raw; } catch { return "Unknown"; }
+  const value = typeof raw === "bigint" ? Number(raw) : raw;
   if (!Number.isFinite(value) || value < 0) return "Unknown";
   return `${formatCount(value)} tokens`;
 }
 
-function contextOf(worker: WorkerRunRead): string {
-  const pct = worker.context_percent;
+export function formatContextPercent(pct: number | null | undefined): string {
   return typeof pct === "number" && Number.isFinite(pct) ? `${Math.min(100, Math.max(0, Math.round(pct)))}%` : "Unknown";
+}
+
+function tokensOf(worker: WorkerRunRead): string {
+  return formatWorkerTokens(worker.cumulative_tokens);
+}
+
+function contextOf(worker: WorkerRunRead): string {
+  return formatContextPercent(worker.context_percent);
 }
 
 function activityOf(worker: WorkerRunRead): string {
