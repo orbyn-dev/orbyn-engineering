@@ -55,6 +55,27 @@ function stubPollingFetch(initial: PollingHandlers) {
 }
 
 describe("consolidated thread polling", () => {
+  it("does not roll back local membership changes while waiting for projects", async () => {
+    let release!: (data: Project[]) => void;
+    const catalog = new Promise<Project[]>((done) => { release = done; });
+    const deleted = thread("gone", "b");
+    const rows = [project("a"), project("b")];
+    useWorkspace.setState({
+      projects: ready(rows), threadIds: { a: ready([]), b: ready(["gone"]) },
+      threads: { gone: deleted }, approvals: ready([]),
+    });
+    const server = stubPollingFetch({ projects: () => catalog, allThreads: () => [deleted] });
+    const poll = useWorkspace.getState().refreshAll({ quick: true });
+    await vi.waitFor(() => expect(server.counts.allThreads).toBe(1));
+    useWorkspace.getState().putThread(thread("created", "a"));
+    useWorkspace.getState().dropThread(deleted);
+    release(rows);
+    await poll;
+    expect(useWorkspace.getState().threadIds.a?.data).toEqual(["created"]);
+    expect(useWorkspace.getState().threadIds.b?.data).toEqual([]);
+    expect(useWorkspace.getState().threads.gone).toBeUndefined();
+  });
+
   it("starts the global list before the catalog resolves and preserves newer project reads", async () => {
     let release!: (data: Project[]) => void;
     const catalog = new Promise<Project[]>((done) => { release = done; });

@@ -4520,7 +4520,7 @@ no enabled writer bot, Crew worker threads, and Orbyn/Crew MCP tools are unaffec
 `thread override (settings key crew_chief_comms_mode:<thread_id>) -> ProjectCrewProfile.chief_comms_mode -> CrewGlobalSettings.chief_comms_mode -> standard`.
 The sidebar reads up to twelve channel snapshots in one local Crew Preview request to
 `GET /api/crew/threads/bot-summary`. The `ids` query parameter is a URL-encoded JSON array of
-one to twelve nonblank thread IDs. The response follows request order and skips missing threads.
+one to twelve nonblank thread IDs. The response follows request order. Threads without bots use the channel’s existing setup state. Explicit not-found errors are skipped.
 The sidebar uses channel updates for subsequent changes. The detailed bot route remains available.
 
 Before a run starts (and in `GET /api/crew/threads/{id}/bots`), `orbyn-core`

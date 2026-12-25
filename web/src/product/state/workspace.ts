@@ -467,6 +467,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
 
   dropProject(projectId) {
     claim("projects");
+    claim(`threads:${projectId}`);
     forgetProjectImages(projectId);
     set((state) => {
       const { [projectId]: _gone, ...threadIds } = state.threadIds;
@@ -486,6 +487,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
 
   putThread(thread) {
     touchThread(thread.id);
+    if (!get().threadIds[thread.project_id]?.data?.includes(thread.id)) claim(`threads:${thread.project_id}`);
     set((state) => {
       const known = state.threadIds[thread.project_id] ?? idle<string[]>();
       const ids = known.data ?? [];
@@ -495,6 +497,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
           ...state.threadIds,
           [thread.project_id]: {
             ...known,
+            loading: false,
             data: ids.includes(thread.id) ? ids : [thread.id, ...ids],
           },
         },
@@ -504,6 +507,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
 
   dropThread(thread) {
     touchThread(thread.id);
+    claim(`threads:${thread.project_id}`);
     set((state) => {
       const { [thread.id]: _gone, ...threads } = state.threads;
       const known = state.threadIds[thread.project_id];
@@ -514,6 +518,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
               ...state.threadIds,
               [thread.project_id]: {
                 ...known,
+                loading: false,
                 data: (known.data ?? []).filter((id) => id !== thread.id),
               },
             }

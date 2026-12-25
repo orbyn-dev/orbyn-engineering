@@ -33,6 +33,21 @@ describe("request", () => {
     await expect(request("GET", "/x")).rejects.toMatchObject({ code: NETWORK_ERROR });
   });
 
+  it("does not reject a new session for a delayed response from the previous one", async () => {
+    const next = vi.fn();
+    let answer!: (response: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    setUnauthorizedHandler(vi.fn());
+    const pending = request("GET", "/api/projects");
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    setUnauthorizedHandler(next);
+    answer(new Response("{}", { status: 401 }));
+    await expect(pending).rejects.toMatchObject({ status: 401 });
+    expect(next).not.toHaveBeenCalled();
+    setUnauthorizedHandler(() => undefined);
+  });
+
   it("tells the shell when the session is rejected", async () => {
     const handler = vi.fn();
     setUnauthorizedHandler(handler);

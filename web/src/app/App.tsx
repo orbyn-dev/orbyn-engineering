@@ -192,6 +192,10 @@ function BootedApp() {
 
   const start = useCallback(() => {
     const abort = new AbortController();
+    setUnauthorizedHandler(() => {
+      abort.abort();
+      setBoot({ state: "sign-in" });
+    });
     setBoot({ state: "loading" });
     const infoRequest = api.info(abort.signal);
     const { hostname, hash } = window.location;
@@ -224,8 +228,11 @@ function BootedApp() {
   }, []);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => setBoot({ state: "sign-in" }));
-    return start();
+    const stop = start();
+    return () => {
+      stop();
+      setUnauthorizedHandler(() => undefined);
+    };
   }, [start]);
 
   const ready = boot.state === "ready";
