@@ -11,7 +11,7 @@ import type { DelegatedBotSummary } from "../../../../../generated/DelegatedBotS
 import { clearLiveHumanStopsForTest, liveHumanStopOf } from "../../../../crew";
 import { useCrewStopQueue } from "../useCrewStopQueue";
 
-const continuous = (): CrewPolicyRead => ({ saved_policy: { mode: "continuous", version: 1 }, effective_policy: { mode: "continuous", version: 1 }, fallback: false, turn_budget: 20, chief_wake_ceiling: 20 });
+const continuous = (): CrewPolicyRead => ({ saved_policy: { mode: "continuous", version: 1 }, effective_policy: { mode: "continuous", version: 1 }, chief_wake_ceiling: 20 });
 const bot = (state: string, botId: string): DelegatedBotSummary => ({ thread_id: "t1", bot_id: botId, bot_name: botId, state: state as DelegatedBotSummary["state"], status_label: state, queue_depth: 0 } as DelegatedBotSummary);
 const bots = [bot("executing", "build"), bot("queued", "review"), bot("executing", "chief")];
 

@@ -35,10 +35,8 @@ pub enum ReadinessStageStatus {
 
 wire_enum! {
 /// Where the engine runtime comes from. External providers can be located by the
-/// person; bundled and unknown sources have no executable picker.
+/// person; unknown sources have no executable picker.
 pub enum RuntimeSource {
-    /// Legacy source kept for wire compatibility; no product provider reports it.
-    Bundled,
     /// The person own program or an explicitly configured external provider.
     External,
     /// Not known, for example a stand-in engine.

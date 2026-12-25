@@ -537,8 +537,6 @@ mod tests {
         let policy = loaded.policy_read();
         assert_eq!(policy.saved_policy, None);
         assert_eq!(policy.effective_policy.mode, CrewExecutionMode::Continuous);
-        assert!(!policy.fallback);
-        assert_eq!(policy.turn_budget, 40);
         assert_eq!(policy.chief_wake_ceiling, 40);
 
         let raw_after: String = store

@@ -245,13 +245,13 @@ pub struct VoiceCatalog {
 wire! {
 #[derive(Default)]
 pub struct VoicePreviewRequest {
-    #[serde(default, alias = "voice_name", skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub voice_id: Option<String>,
-    #[serde(default, alias = "locale", skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub language: Option<String>,
-    #[serde(default, alias = "tts_rate", skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub speed: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -535,5 +535,21 @@ mod tests {
     #[test]
     fn empty_object_fails_voice_config_deserialization() {
         assert!(serde_json::from_str::<VoiceConfig>("{}").is_err());
+    }
+
+    #[test]
+    fn voice_preview_request_accepts_canonical_fields_only() {
+        let canonical: VoicePreviewRequest =
+            serde_json::from_str(r#"{"voice_id":"sage","language":"en","speed":1.25,"text":"hi"}"#)
+                .unwrap();
+        assert_eq!(canonical.voice_id.as_deref(), Some("sage"));
+        assert_eq!(canonical.language.as_deref(), Some("en"));
+        assert_eq!(canonical.speed, Some(1.25));
+        assert_eq!(canonical.text.as_deref(), Some("hi"));
+
+        let legacy: VoicePreviewRequest =
+            serde_json::from_str(r#"{"voice_name":"helix","locale":"en-GB","tts_rate":0.9}"#)
+                .unwrap();
+        assert_eq!(legacy, VoicePreviewRequest::default());
     }
 }
