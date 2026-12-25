@@ -179,9 +179,10 @@ impl Store {
         let conn = self.reader();
         Ok(conn.query_row(
             "SELECT NOT EXISTS (
-                SELECT value FROM json_each(?2)
-                EXCEPT SELECT e.id FROM crew_evidence e JOIN crew_tasks t ON t.id=e.task_id
-                       WHERE t.crew_id=?1
+                SELECT 1 FROM json_each(?2) requested WHERE NOT EXISTS (
+                    SELECT 1 FROM crew_evidence e JOIN crew_tasks t ON t.id=e.task_id
+                    WHERE e.id=requested.value AND t.crew_id=?1
+                )
             )",
             params![crew_id, serde_json::to_string(ids)?],
             |row| row.get(0),

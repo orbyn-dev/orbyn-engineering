@@ -42,7 +42,6 @@ impl NeedsYouReader<'_> {
                     continue;
                 }
                 titles.push((items.len(), entry.task_id.clone()));
-                let name = None;
                 items.push(wire::NeedsYouItem {
                     kind: wire::NeedsYouKind::MergeGateWaiting,
                     id: entry.task_id,
@@ -51,7 +50,7 @@ impl NeedsYouReader<'_> {
                     since: format_unix(entry.queued_unix),
                     dismissible: dismissible(wire::NeedsYouKind::MergeGateWaiting),
                     reason: fixed_reason(wire::NeedsYouKind::MergeGateWaiting).map(str::to_owned),
-                    name,
+                    name: None,
                     engine: None,
                     model: None,
                     task_kind: None,
@@ -91,7 +90,6 @@ impl NeedsYouReader<'_> {
             let kind = wire::NeedsYouKind::TaskNeedsPerson;
             let asked = wait.message.body.as_str();
             titles.push((items.len(), wait.task.id.clone()));
-            let name = None;
             let scrub = match scrubs.entry(wait.task.crew_id.clone()) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => entry.insert(self.scrub(&wait.task.crew_id)?),
@@ -137,7 +135,7 @@ impl NeedsYouReader<'_> {
                 since: wait.message.created_at.as_str().to_owned(),
                 dismissible: dismissible(kind),
                 reason,
-                name,
+                name: None,
                 engine: None,
                 model: None,
                 task_kind: None,
@@ -272,7 +270,6 @@ impl NeedsYouReader<'_> {
                 continue;
             }
             titles.push((items.len(), place.task.id.clone()));
-            let name = None;
             items.push(wire::NeedsYouItem {
                 id: place.task.id.clone(),
                 kind: wire::NeedsYouKind::TripwireStop,
@@ -281,7 +278,7 @@ impl NeedsYouReader<'_> {
                 since: place.task.updated_at.clone(),
                 dismissible: true,
                 reason: stop_words(place.task.stop_reason.as_deref()).map(str::to_owned),
-                name,
+                name: None,
                 engine: None,
                 model: None,
                 task_kind: None,
@@ -305,7 +302,6 @@ impl NeedsYouReader<'_> {
                 continue;
             }
             titles.push((items.len(), place.task.id.clone()));
-            let name = None;
             items.push(wire::NeedsYouItem {
                 id: place.task.id.clone(),
                 kind: wire::NeedsYouKind::WorkerStoppedTwice,
@@ -314,7 +310,7 @@ impl NeedsYouReader<'_> {
                 since: place.task.updated_at.clone(),
                 dismissible: true,
                 reason: fixed_reason(wire::NeedsYouKind::WorkerStoppedTwice).map(str::to_owned),
-                name,
+                name: None,
                 engine: None,
                 model: None,
                 task_kind: None,

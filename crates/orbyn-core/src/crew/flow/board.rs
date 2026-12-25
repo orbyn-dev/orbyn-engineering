@@ -125,7 +125,7 @@ impl Core {
         facts: &Facts,
         scrub: &Scrub,
         wait: Option<&wire::NeedsYouItem>,
-    ) -> Result<(bool, wire::FlowCard)> {
+    ) -> (bool, wire::FlowCard) {
         let task = &facts.task;
         // A card the field names carries the field's reason. A could-not-start task whose wait was dismissed is named by no item,
         // but its refusal sentence is still the task's own latest result, so the Stopped card can say why it never ran.
@@ -149,7 +149,7 @@ impl Core {
         let can_reassign = facts.run.is_some()
             && !facts.background
             && (could_not_start || !crate::crew::lifecycle::is_final(&task.state));
-        Ok((
+        (
             overdue || high,
             wire::FlowCard {
                 id: task.id.clone(),
@@ -197,7 +197,7 @@ impl Core {
                 free_bytes: wait.and_then(|item| item.free_bytes),
                 floor_gb: wait.and_then(|item| item.floor_gb),
             },
-        ))
+        )
     }
 
     /// One task's card, exactly as the Taskboard draws it, for the answer a start returns. Read-only, like the board.
@@ -217,7 +217,7 @@ impl Core {
             .needs_you_all(Scope::Crew(&facts.task.crew_id))?
             .into_iter()
             .find(|item| item.id == facts.task.id);
-        let (_, card) = Self::board_card(&facts, &scrub, wait.as_ref())?;
+        let (_, card) = Self::board_card(&facts, &scrub, wait.as_ref());
         Ok(card)
     }
 
@@ -308,7 +308,7 @@ impl Core {
         for task in tasks {
             let facts = Facts::from_batch(&batch, task, serde_json::Value::Null)?;
             let wait = waits.get(&facts.task.id);
-            let (urgent, card) = Self::board_card(&facts, &scrub, wait)?;
+            let (urgent, card) = Self::board_card(&facts, &scrub, wait);
             if let Some(name) = &card.engine {
                 *engines.entry(name.clone()).or_insert(0u32) += 1;
             }

@@ -51,13 +51,14 @@ pub struct CrewTaskData {
 
 #[derive(Default)]
 pub struct CrewFlowBatch {
-    rows: HashMap<String, CrewTaskData>,
+    rows: HashMap<String, Box<CrewTaskData>>,
 }
 
 impl CrewFlowBatch {
     pub fn get(&self, id: &str) -> Result<&CrewTaskData> {
         self.rows
             .get(id)
+            .map(Box::as_ref)
             .ok_or_else(|| CoreError::Internal("missing task in Crew projection".into()))
     }
 
@@ -125,7 +126,21 @@ impl CrewFlowBatch {
 
     fn tasks(&mut self, batch: &Chunk<'_>, view: CrewRead) -> Result<()> {
         use CrewRead::*;
-        if !matches!(view, Results | Refusals) {
+        if matches!(view, Board | Map | NeedsYou) {
+            // These views already own the work task. Avoid parsing a second copy.
+            batch.each(
+                "SELECT r.*, b.id IS NOT NULL AS background FROM crew_runs r
+                 LEFT JOIN crew_background_runs b ON b.id = r.lead_thread_id
+                 WHERE r.task_id IN (SELECT value FROM json_each(?1))",
+                |r| {
+                    let run = crew_runs::run_row(r)?;
+                    let data = self.row(run.task_id.clone());
+                    data.background = r.get("background")?;
+                    data.run = Some(run);
+                    Ok(())
+                },
+            )?;
+        } else if matches!(view, List | Review) {
             batch.each(
                 "SELECT t.*, r.*, b.id IS NOT NULL AS background
                          FROM crew_tasks t LEFT JOIN crew_runs r ON r.task_id=t.id
@@ -157,7 +172,9 @@ impl CrewFlowBatch {
             streams.push("SELECT task_id, body, rowid, 'gate' FROM crew_gates WHERE task_id IN (SELECT value FROM json_each(?1))");
             streams.push("SELECT task_id, body, rowid, 'evidence' FROM crew_evidence WHERE task_id IN (SELECT value FROM json_each(?1))");
         }
-        if view != Refusals {
+        if view == Board {
+            streams.push("SELECT task_id, body, rowid, 'result' FROM crew_results WHERE state = 'needs_person' AND task_id IN (SELECT value FROM json_each(?1))");
+        } else if view != Refusals {
             streams.push("SELECT task_id, body, rowid, 'result' FROM crew_results WHERE task_id IN (SELECT value FROM json_each(?1))");
         }
         batch.each(
@@ -202,6 +219,19 @@ impl Chunk<'_> {
 }
 
 impl Store {
+    /// Same membership and order as crew_tasks_in_crew, without loading run
+    /// metadata or the worker's protected-file list into the redaction path.
+    pub fn crew_scrub_task_ids(&self, crew_id: &str) -> Result<Vec<String>> {
+        let reader = self.reader();
+        let mut stmt = reader.prepare_cached(
+            "SELECT t.id FROM crew_tasks t JOIN crew_runs r ON r.task_id=t.id
+             WHERE t.crew_id=?1 ORDER BY t.created_at, t.rowid",
+        )?;
+        Ok(stmt
+            .query_map([crew_id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Repro text is restricted to the redaction and verification paths, never the Flow batch.
     pub fn crew_repros_of_tasks(&self, ids: &[String]) -> Result<HashMap<String, Vec<String>>> {
         let conn = self.reader();
@@ -225,16 +255,24 @@ impl Store {
         view: CrewRead,
     ) -> Result<CrewFlowBatch> {
         use CrewRead::*;
-        let mut out = CrewFlowBatch::default();
+        let ids = ids.into_iter();
+        let mut out = CrewFlowBatch {
+            rows: HashMap::with_capacity(ids.size_hint().0),
+        };
+        let mut subjects = Vec::with_capacity(ids.size_hint().0);
         for id in ids {
-            out.row(id.to_owned());
+            if let std::collections::hash_map::Entry::Vacant(entry) = out.rows.entry(id.to_owned())
+            {
+                entry.insert(Box::default());
+                subjects.push(id);
+            }
         }
-        if out.rows.is_empty() {
+        if subjects.is_empty() {
             return Ok(out);
         }
         let conn = self.reader();
         let tx = conn.unchecked_transaction()?;
-        let subjects = out.rows.keys().cloned().collect::<Vec<_>>();
+        let mut chunks = Vec::new();
         for ids in subjects.chunks(SQL_IN_CHUNK) {
             let batch = Chunk {
                 conn: &tx,
@@ -265,30 +303,51 @@ impl Store {
                     Ok(())
                 })?;
             }
+            chunks.push(batch);
         }
         // Expand only the latest fix for its build checks. Every review lane
         // needs its own result, run and evidence for the derived lane gate.
-        for id in subjects {
-            let data = out.get(&id)?;
-            let mut related: Vec<_> = data.reviews.iter().map(|r| r.task_id.clone()).collect();
+        let mut related = Vec::new();
+        for data in out.rows.values() {
+            related.extend(data.reviews.iter().map(|r| r.task_id.clone()));
             if matches!(view, Board | List)
                 && let Some((fix, _)) = data.fixes.last()
             {
                 related.push(fix.fix_task_id.clone());
             }
-            for id in related {
-                out.row(id);
-            }
         }
-        let all = out.rows.keys().cloned().collect::<Vec<_>>();
-        for ids in all.chunks(SQL_IN_CHUNK) {
-            out.tasks(
-                &Chunk {
+        let extra: Vec<_> = related
+            .iter()
+            .filter_map(|id| {
+                if let std::collections::hash_map::Entry::Vacant(entry) = out.rows.entry(id.clone())
+                {
+                    entry.insert(Box::default());
+                    Some(id.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if !extra.is_empty() {
+            // Reuse all full chunks; pack related rows into the last partial chunk.
+            let remainder = subjects.len() % SQL_IN_CHUNK;
+            if remainder > 0 {
+                chunks.pop();
+            }
+            let tail: Vec<_> = subjects[subjects.len() - remainder..]
+                .iter()
+                .copied()
+                .chain(extra)
+                .collect();
+            for ids in tail.chunks(SQL_IN_CHUNK) {
+                chunks.push(Chunk {
                     conn: &tx,
                     ids: serde_json::to_string(ids)?,
-                },
-                view,
-            )?;
+                });
+            }
+        }
+        for chunk in chunks {
+            out.tasks(&chunk, view)?;
         }
         tx.commit()?;
         Ok(out)

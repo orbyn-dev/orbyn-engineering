@@ -197,12 +197,9 @@ pub fn crew_key_needles(
     crew_id: &str,
 ) -> std::result::Result<Vec<String>, CrewError> {
     let mut needles = Vec::new();
-    let ids: Vec<_> = store
-        .crew_tasks_in_crew(crew_id)
-        .map_err(crew_store_error)?
-        .into_iter()
-        .map(|(t, _)| t.id)
-        .collect();
+    let ids = store
+        .crew_scrub_task_ids(crew_id)
+        .map_err(crew_store_error)?;
     for chunk in ids.chunks(500) {
         let keys = store
             .crew_answer_keys_of_tasks(chunk)

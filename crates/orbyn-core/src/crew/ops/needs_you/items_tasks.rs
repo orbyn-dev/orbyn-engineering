@@ -113,7 +113,6 @@ impl NeedsYouReader<'_> {
                 (line(scrub.text(&asked, REASON_MAX)), line(question))
             };
             titles.push((items.len(), wait.task.id.clone()));
-            let name = None;
             items.push(wire::NeedsYouItem {
                 id: wait.task.id.clone(),
                 kind,
@@ -122,7 +121,7 @@ impl NeedsYouReader<'_> {
                 since: wait.since,
                 dismissible: dismissible(kind),
                 reason,
-                name,
+                name: None,
                 engine: None,
                 model: None,
                 task_kind: None,
@@ -253,7 +252,6 @@ impl NeedsYouReader<'_> {
             }
             // The merge record keeps no pull request title (the forge intent holds only its number), so the task's title names it.
             titles.push((items.len(), merge.task_id.clone()));
-            let name = None;
             items.push(wire::NeedsYouItem {
                 id: merge.task_id.clone(),
                 kind: wire::NeedsYouKind::MergeWaiting,
@@ -262,7 +260,7 @@ impl NeedsYouReader<'_> {
                 since: format_unix(merge.merged_unix),
                 dismissible: false,
                 reason: fixed_reason(wire::NeedsYouKind::MergeWaiting).map(str::to_owned),
-                name,
+                name: None,
                 engine: None,
                 model: None,
                 task_kind: None,
@@ -294,7 +292,6 @@ impl NeedsYouReader<'_> {
                     continue;
                 }
                 titles.push((items.len(), hold.task_id.clone()));
-                let name = None;
                 items.push(wire::NeedsYouItem {
                     kind: wire::NeedsYouKind::CommandApproval,
                     id: hold.id,
@@ -303,7 +300,7 @@ impl NeedsYouReader<'_> {
                     since: format_unix(hold.held_at),
                     dismissible: dismissible(wire::NeedsYouKind::CommandApproval),
                     reason: fixed_reason(wire::NeedsYouKind::CommandApproval).map(str::to_owned),
-                    name,
+                    name: None,
                     engine: None,
                     model: None,
                     task_kind: None,
