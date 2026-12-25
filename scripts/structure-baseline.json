@@ -178,7 +178,7 @@
     "crates/orbyn-store/src/crew/escapes/crew_escape_checks.rs": 812,
     "crates/orbyn-store/src/crew/escapes/crew_escape_person_tests.rs": 638,
     "crates/orbyn-store/src/crew/lessons/crew_backtest_tests.rs": 609,
-    "crates/orbyn-store/src/crew/lessons/crew_lessons.rs": 892,
+    "crates/orbyn-store/src/crew/lessons/crew_lessons.rs": 888,
     "crates/orbyn-store/src/crew/merges/crew_merges.rs": 647,
     "crates/orbyn-store/src/migrations.rs": 731,
     "crates/orbyn-store/src/plan_preview_upgrade/tests.rs": 657,

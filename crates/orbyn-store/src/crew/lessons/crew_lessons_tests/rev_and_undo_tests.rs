@@ -510,3 +510,74 @@ fn migration_104_adds_seen_count_window_days_and_correction_subtype() {
             .is_err()
     );
 }
+
+#[test]
+fn expired_undo_is_hidden_without_writes_until_the_lifecycle_tick() {
+    let (_dir, store) = open();
+    let fingerprint = "a".repeat(64);
+    let written = store
+        .write_crew_lesson(lesson(
+            "repo",
+            Some("p1"),
+            "fingerprint",
+            "Checks failed before.",
+            Some(&fingerprint),
+        ))
+        .unwrap()
+        .unwrap();
+    store.delete_crew_lesson(&written.id, 1).unwrap();
+    let now = unix_now();
+    store
+        .writer()
+        .execute(
+            "UPDATE crew_lessons SET deleted_at = ?1 WHERE id = ?2",
+            [&format_unix(now - 60), &written.id],
+        )
+        .unwrap();
+
+    assert!(
+        store
+            .crew_lesson_including_deleted(&written.id)
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.crew_lesson(&written.id).unwrap().is_none());
+    assert!(store.crew_lessons("repo", Some("p1")).unwrap().is_empty());
+    assert!(
+        store
+            .crew_lessons_for_brief("repo", Some("p1"))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.crew_lessons_counts("p1").unwrap(), (0, 0, 0));
+    assert!(store.crew_use_lessons("p1").unwrap());
+    assert!(store.crew_group_ready("p1").unwrap().is_empty());
+    assert!(store.skill_proposals("p1").unwrap().is_empty());
+    assert!(store.skill_proposal("none").unwrap().is_none());
+    assert_eq!(actions(&store), ["crew.lesson.learn", "crew.lesson.delete"]);
+
+    store
+        .lifecycle_tick(crate::LifecycleRules {
+            now,
+            idle_seconds: None,
+            keep_pull_requests: true,
+        })
+        .unwrap();
+    assert_eq!(
+        actions(&store),
+        [
+            "crew.lesson.learn",
+            "crew.lesson.delete",
+            "crew.lesson.purge"
+        ]
+    );
+    let forgotten: String = store
+        .reader()
+        .query_row(
+            "SELECT fingerprint FROM crew_lessons_forgotten",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(forgotten, fingerprint);
+}
