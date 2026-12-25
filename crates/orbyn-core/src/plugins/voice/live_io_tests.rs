@@ -1,8 +1,8 @@
 //! Full-duplex Live Talker audio I/O, 24 kHz PCM playback, barge-in flush, mic capture teardown,
 //! config clamping/propagation, and voice catalog preview integration tests.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use orbyn_contracts::{VoiceConfig, VoicePreviewRequest};
@@ -47,7 +47,6 @@ struct ObservableMicSource {
     hardware_aec: bool,
     stopped: Arc<AtomicBool>,
     emitted: Arc<AtomicUsize>,
-    _guard: Arc<Mutex<()>>,
 }
 
 impl AudioSource for ObservableMicSource {
@@ -142,7 +141,6 @@ async fn live_talker_streams_32ms_mic_frames_triggers_local_barge_in_and_stops_c
         hardware_aec: true,
         stopped: Arc::clone(&mic_stopped),
         emitted: Arc::clone(&mic_emitted),
-        _guard: Arc::new(Mutex::new(())),
     };
 
     core.start_live_talker_with_io(
@@ -331,7 +329,6 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
         hardware_aec: true,
         stopped: Arc::new(AtomicBool::new(false)),
         emitted: Arc::clone(&mic_emitted),
-        _guard: Arc::new(Mutex::new(())),
     };
     let mut live_rx = core.subscribe_live_talker();
     core.start_live_talker_with_io(
