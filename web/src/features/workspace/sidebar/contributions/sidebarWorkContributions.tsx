@@ -79,8 +79,8 @@ export function SidebarCrewLink({ route }: { route: Route }) {
   const sharedProject = useSharedCrewProject();
   const repo = (route.name === "crew" ? route.repo : null) ?? sharedProject;
   const scope = useMemo(() => (repo ? { repo } : {}), [repo]);
-  const inCrew = (route.name === "crew" && route.tab !== "inbox") || route.name === "gate";
-  const isActivity = route.name === "gate" || (route.name === "crew" && route.tab === "activity");
+  const inCrew = route.name === "crew" && route.tab !== "inbox";
+  const isActivity = route.name === "crew" && route.tab === "activity";
   const crewCurrent = route.name === "crew" && (route.tab === "team" || route.tab === "setup");
   if (!crew) return null;
   return (
@@ -114,7 +114,7 @@ export function SidebarWorkLinks({
   const sharedProject = useSharedCrewProject();
   const repo = (route.name === "crew" ? route.repo : null) ?? sharedProject;
   const scope = useMemo(() => (repo ? { repo } : {}), [repo]);
-  const inCrew = (route.name === "crew" && route.tab !== "inbox") || route.name === "gate";
+  const inCrew = route.name === "crew" && route.tab !== "inbox";
   const props = useMemo<SidebarWorkContributionProps>(() => ({ route, crew, scope, inCrew }), [route, crew, scope, inCrew]);
   const ordered = entries === SIDEBAR_WORK_CONTRIBUTIONS ? entries : orderContributions(validateContributionEntries(entries));
   return <>{ordered.map((entry) => <ContributionHost key={entry.id} entry={entry} props={props} resetKey={props} />)}</>;
