@@ -58,8 +58,7 @@ export const BotFace = memo(function BotFace({
     ? "off"
     : animMode ?? (botAnimMode === "expressive" ? "expressive" : "subtle");
 
-  // W7 reactions are canonical (verified, failure, handoff...); legacy names (success, look-up,
-  // focus, send, receive) are mapped before the style components see the event.
+  // Resolve canonical W7 reactions (verified, failure, handoff...) before style components see the event.
   const resolvedReaction = resolveBotReaction(reaction);
   const faceReaction = resolvedReaction && reaction ? { ...reaction, kind: resolvedReaction.kind } : undefined;
   const root = useFaceMotion(

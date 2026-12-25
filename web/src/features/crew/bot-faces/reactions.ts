@@ -1,5 +1,4 @@
 import type {
-  BotLegacyReactionKind,
   BotReaction,
   BotReactionDirection,
   BotReactionKind,
@@ -34,27 +33,17 @@ export interface ResolvedBotReaction {
   durationMs: number;
 }
 
-const LEGACY_KINDS: Readonly<Record<BotLegacyReactionKind, { kind: BotReactionKind; side?: BotReactionSide }>> = {
-  "look-up": { kind: "waiting" },
-  focus: { kind: "building" },
-  success: { kind: "verified" },
-  send: { kind: "handoff", side: "sender" },
-  receive: { kind: "handoff", side: "recipient" },
-};
-
 function isCanonicalKind(kind: string): kind is BotReactionKind {
   return Object.prototype.hasOwnProperty.call(BOT_REACTION_SPECS, kind);
 }
 
-/** Maps a legacy or canonical reaction onto its canonical kind, side and dedupe key. */
+/** Resolves a canonical reaction into its side, direction, duration and dedupe key. */
 export function resolveBotReaction(reaction?: BotReaction): ResolvedBotReaction | undefined {
-  if (!reaction || !reaction.id || !reaction.kind) {
+  if (!reaction || !reaction.id || !reaction.kind || !isCanonicalKind(reaction.kind)) {
     return undefined;
   }
-  const legacy = LEGACY_KINDS[reaction.kind as BotLegacyReactionKind];
-  const kind = legacy?.kind ?? (isCanonicalKind(reaction.kind) ? reaction.kind : undefined);
-  if (!kind) return undefined;
-  const side = kind === "handoff" ? legacy?.side ?? reaction.side ?? "sender" : undefined;
+  const kind = reaction.kind;
+  const side = kind === "handoff" ? reaction.side ?? "sender" : undefined;
   const direction = kind === "handoff" ? reaction.direction ?? "right" : undefined;
   const key = JSON.stringify([
     reaction.id,
@@ -68,9 +57,8 @@ export function resolveBotReaction(reaction?: BotReaction): ResolvedBotReaction 
 }
 
 /**
- * The durable state each reaction is allowed to play over. Legacy `focus` maps to building
- * (working), `success` to verified (settled idle) and `look-up` to waiting, keeping the guard
- * that an event never celebrates a failed or stale face.
+ * The durable state each reaction is allowed to play over, keeping the guard that an event
+ * never celebrates a failed or stale face.
  */
 export function reactionFitsState(kind: BotReactionKind, state: BotState): boolean {
   switch (kind) {
