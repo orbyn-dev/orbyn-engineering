@@ -1,3 +1,4 @@
+import { lazy } from "react";
 export {
   DEFAULT_VOICE_HOTKEY,
   matchesVoiceHotkey,
@@ -20,8 +21,13 @@ export {
   type ComposerVoiceButtonProps,
   type ComposerVoiceTrayProps,
 } from "./ui/ComposerVoiceControls";
-export { FloatingVoicePill } from "./ui/FloatingVoicePill";
-export { LivePillCoordinator, type LivePillCoordinatorProps } from "./ui/LivePillCoordinator";
+export const FloatingVoicePill = lazy(() =>
+  import("./ui/FloatingVoicePill").then((module) => ({ default: module.FloatingVoicePill })),
+);
+export const LivePillCoordinator = lazy(() =>
+  import("./ui/LivePillCoordinator").then((module) => ({ default: module.LivePillCoordinator })),
+);
+export type { LivePillCoordinatorProps } from "./ui/LivePillCoordinator";
 export {
   LiveVoiceCallOverlay,
   type LiveVoiceCallOverlayProps,
@@ -33,7 +39,9 @@ export {
   type VoicePickerContentProps,
   type VoicePickerPopoverProps,
 } from "./ui/VoicePickerPopover";
-export { VoiceRuntime, isNativeVoiceHotkeyRegistered } from "./ui/VoiceRuntime";
+export const VoiceRuntime = lazy(() =>
+  import("./ui/VoiceRuntime").then((module) => ({ default: module.VoiceRuntime })),
+);
 export {
   useDictationStore,
   type DictationMode,

@@ -16,8 +16,8 @@ import { FoldersNotice } from "../../features/workspace/app-chrome/FoldersNotice
 import { GitHubStarPrompt } from "../../features/workspace/app-chrome/GitHubStarPrompt";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy workspace barrel into initial boot
 import { QuitConfirmation } from "../../features/workspace/app-chrome/QuitConfirmation";
-// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy workspace barrel into initial boot
-import { ProjectOverviewHost } from "../../features/workspace/overview/ProjectOverview";
+// eslint-disable-next-line architecture/boundaries -- shell subpath avoids pulling full ProjectOverview into initial boot
+import { useOverviewProject } from "../../features/workspace/overview/overviewState";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy workspace barrel into initial boot
 import { Sidebar } from "../../features/workspace/sidebar/Sidebar";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties } from "react";
@@ -30,20 +30,16 @@ import { useTaskRunNotifications } from "../taskNotifications";
 import { useLayoutWidth, useMediaQuery } from "../../lib/useLayout";
 import { closeSettings, goToHash, routeHref, useRoute } from "../../product/state/route";
 import { useRecentThreads } from "../../product/state/navigation/recentThreads";
-import { IdeWorkspace, useChatDropOffer, useIdeMode } from "../../features/ide";
+// eslint-disable-next-line architecture/boundaries -- direct store subpath avoids pulling the lazy ide workspace into initial boot
+import { useIdeMode } from "../../features/ide/ideModeStore";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
 import { clampThreadDockWidth, readStoredThreadDockWidth, THREAD_DOCK_DEFAULT_WIDTH, writeStoredThreadDockWidth, type CodeNarrowTab } from "../../features/ide/chrome/chromeTypes";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
-import { DockedThreadBar } from "../../features/ide/chrome/DockedThreadBar";
-// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
 import { NarrowIdeTabs } from "../../features/ide/chrome/NarrowIdeTabs";
-// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
-import { NativeIdeFallback } from "../../features/ide/chrome/NativeIdeFallback";
-// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
-import { chatDrop } from "../../features/ide/tools/chatDrop";
+// eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling the lazy ide workspace into initial boot
+import { chatDrop, useChatDropOffer } from "../../features/ide/tools/chatDrop";
 import { isMacClient } from "../../lib/platform";
 import { PaneSplitter } from "../../ui/native";
-import { ComputerControlBar } from "../../features/computer";
 import {
   FloatingVoicePill,
   LivePillCoordinator,
@@ -60,8 +56,6 @@ import { tabbables } from "../../ui/focusReturn";
 import { useEscapeClose } from "../../ui/useEscapeClose";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy panels barrel into initial boot
 import { useTerminalAttention } from "../../features/panels/terminal/attention/useAttention";
-// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy devices barrel into initial boot
-import { DevicesFloat } from "../../features/devices/FloatingDevice";
 import { startAppDataRefresh } from "./dataRefresh";
 import { lastFull, loadAll, loadEngines } from "./loading";
 import { startShellPolling } from "./polling";
@@ -80,6 +74,18 @@ import { useScreenSharePrivacy } from "../../lib/privacy/screenSharePrivacy";
 
 /** Settings is a route screen too, drawn by the shell over the page it covers. */
 const SettingsPage = lazy(() => import("../../features/settings").then((module) => ({ default: module.SettingsPage })));
+const IdeWorkspace = lazy(() =>
+  // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling the full ide barrel
+  import("../../features/ide/IdeWorkspace").then((module) => ({ default: module.IdeWorkspace })),
+);
+const LazyDockedThreadBar = lazy(() =>
+  // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling ide handoff/repos/workspace into initial boot
+  import("../../features/ide/chrome/DockedThreadBar").then((module) => ({ default: module.DockedThreadBar })),
+);
+const LazyNativeIdeFallback = lazy(() =>
+  // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling ide chrome into initial boot
+  import("../../features/ide/chrome/NativeIdeFallback").then((module) => ({ default: module.NativeIdeFallback })),
+);
 const CommandPalette = lazy(() =>
   // eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static workspace barrel from pulling CommandPalette into initial boot
   import("../../features/workspace/palette/CommandPalette").then((module) => ({ default: module.CommandPalette })),
@@ -91,6 +97,17 @@ const LazyPreviewFloat = lazy(() =>
 const LazySessionPlanDialog = lazy(() =>
   // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling the full thread barrel
   import("../../features/thread/session-plan/SessionPlanDialog").then((module) => ({ default: module.SessionPlanDialog })),
+);
+const LazyProjectOverviewHost = lazy(() =>
+  // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling overview/issues/crew into initial boot
+  import("../../features/workspace/overview/ProjectOverview").then((module) => ({ default: module.ProjectOverviewHost })),
+);
+const LazyDevicesFloat = lazy(() =>
+  // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling devices float into initial boot
+  import("../../features/devices/FloatingDevice").then((module) => ({ default: module.DevicesFloat })),
+);
+const LazyComputerControlBar = lazy(() =>
+  import("../../features/computer").then((module) => ({ default: module.ComputerControlBar })),
 );
 
 function SessionPlanDialog(props: ComponentProps<typeof LazySessionPlanDialog>) {
@@ -182,6 +199,8 @@ export function Shell() {
   const showPreviewFloat = useUi((state) =>
     Boolean(threadId && (state.autoFloatPreview || state.previewFloat?.threadId === threadId)),
   );
+  const showDevicesFloat = useUi((state) => Boolean(threadId && state.devices.float));
+  const overviewProject = useOverviewProject();
   useGlobalKeys(route);
   useScreenSharePrivacy();
   useThreadNotifications(threadId);
@@ -316,7 +335,11 @@ export function Shell() {
   };
 
   if (nativeCode) {
-    return <NativeIdeFallback status={ideStatus} narrow={layout === "phone" || layout === "small"} />;
+    return (
+      <Suspense fallback={null}>
+        <LazyNativeIdeFallback status={ideStatus} narrow={layout === "phone" || layout === "small"} />
+      </Suspense>
+    );
   }
   const dockedThreadId = underneath.name === "thread" ? underneath.id : null;
   const threadPaneHidden = integratedIde && (narrowIde ? activeNarrowTab !== "thread" : !threadDockOpen);
@@ -359,24 +382,30 @@ export function Shell() {
         <>
           <CloseLeadDialog />
           <TranscriptImportHost />
-          <ProjectOverviewHost PlanDialog={SessionPlanDialog} />
+          {overviewProject !== null ? (
+            <Suspense fallback={null}><LazyProjectOverviewHost PlanDialog={SessionPlanDialog} /></Suspense>
+          ) : null}
           {showPreviewFloat ? (
             <Suspense fallback={null}>
               <LazyPreviewFloat threadId={threadId} />
             </Suspense>
           ) : null}
-          <DevicesFloat threadId={threadId} />
+          {showDevicesFloat ? (
+            <Suspense fallback={null}><LazyDevicesFloat threadId={threadId} /></Suspense>
+          ) : null}
         </>
       ) : null}
-      <VoiceRuntime threadId={activeThreadId ?? undefined} />
-      <LivePillCoordinator threadId={activeThreadId ?? undefined} />
-      {!integratedIde &&
-      !isDesktopTauri &&
-      !handedOffToPill &&
-      !["new", "home", "thread", "project", "welcome"].includes(route.name) ? (
-        <FloatingVoicePill />
-      ) : null}
-      <ComputerControlBar />
+      <Suspense fallback={null}>
+        <VoiceRuntime threadId={activeThreadId ?? undefined} />
+        <LivePillCoordinator threadId={activeThreadId ?? undefined} />
+        {!integratedIde &&
+        !isDesktopTauri &&
+        !handedOffToPill &&
+        !["new", "home", "thread", "project", "welcome"].includes(route.name) ? (
+          <FloatingVoicePill />
+        ) : null}
+      </Suspense>
+      <Suspense fallback={null}><LazyComputerControlBar /></Suspense>
       <Toasts
         lead={
           <>
@@ -454,11 +483,13 @@ export function Shell() {
                 onDrop={integratedIde ? chatDrop : undefined}
               >
                 {integratedIde ? (
-                  <DockedThreadBar
-                    threadId={dockedThreadId}
-                    narrow={narrowIde}
-                    onClose={() => useIdeMode.getState().setThreadDock("hidden")}
-                  />
+                  <Suspense fallback={null}>
+                    <LazyDockedThreadBar
+                      threadId={dockedThreadId}
+                      narrow={narrowIde}
+                      onClose={() => useIdeMode.getState().setThreadDock("hidden")}
+                    />
+                  </Suspense>
                 ) : null}
                 <div className="ide-thread-body">
                   <RouteView

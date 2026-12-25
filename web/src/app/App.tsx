@@ -1,5 +1,5 @@
-import { CodeQuitGuard } from "./shell/quit/CodeQuitGuard";
-import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
+import { bridge } from "../api/bridge";
 import { ApiFailure, api, setUnauthorizedHandler } from "../api/client";
 import { followEnvironmentTheme } from "../api/environmentEvents";
 import { followShell, readShellStatus } from "../api/shell";
@@ -10,12 +10,28 @@ import { ErrorState, Splash } from "../product/ui/states";
 import { onShellEvent, ScreenBoundary, Shell } from "./shell";
 import { useConnection, watchConnection } from "../product/state/connection";
 import { migrateLegacyModelPrefsOnce } from "../product/state/modelStore";
-import { useIdeMode } from "../features/ide";
+// eslint-disable-next-line architecture/boundaries -- direct store subpath avoids pulling ide/workspace/repos barrels into initial boot
+import { useIdeMode } from "../features/ide/ideModeStore";
 import { upgradeToast } from "../product/state/healthToasts";
-import { SnapshotRuntime } from "../features/snapshot";
-import { LauncherRuntime, LauncherWindowHost, launcherWindowRoute } from "../features/launcher";
-import { DesktopOverlayView } from "../features/computer";
-import { LivePillView, isLivePillRoute } from "../features/live-pill";
+
+function DeferredHost({ load }: { load: () => Promise<ComponentType<Record<string, never>>> }) {
+  const [Host, setHost] = useState<ComponentType<Record<string, never>> | null>(null);
+  useEffect(() => {
+    let live = true;
+    void load()
+      .then((Comp) => { if (live) setHost(() => Comp); })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [load]);
+  return Host ? <Host /> : null;
+}
+
+const loadCodeQuitGuard = () => import("./shell/quit/CodeQuitGuard").then((m) => m.CodeQuitGuard);
+const loadSnapshotRuntime = () => import("../features/snapshot").then((m) => m.SnapshotRuntime);
+const loadLauncherRuntime = () => import("../features/launcher").then((m) => m.LauncherRuntime);
+const LauncherWindowHost = lazy(() => import("../features/launcher").then((module) => ({ default: module.LauncherWindowHost })));
+const DesktopOverlayView = lazy(() => import("../features/computer").then((module) => ({ default: module.DesktopOverlayView })));
+const LivePillView = lazy(() => import("../features/live-pill").then((module) => ({ default: module.LivePillView })));
 
 /** The sign-in screen is a boot screen as well as a page: it is fetched when a service asks for a key. */
 const SignIn = lazy(() => import("../features/onboarding").then((module) => ({ default: module.SignIn })));
@@ -32,6 +48,16 @@ function matchPreviewWindowRoute(hash: string): { threadId: string; tabId: strin
 
 function isComputerOverlayRoute(hash: string): boolean {
   return hash.startsWith("#/computer-overlay");
+}
+
+function launcherWindowRoute(hash: string): "menubar" | "quick-launcher" | null {
+  if (hash === "#/menubar") return "menubar";
+  if (hash === "#/quick-launcher") return "quick-launcher";
+  return null;
+}
+
+function isLivePillRoute(hash: string): boolean {
+  return hash === "#/live-pill" || hash.startsWith("#/live-pill?") || hash.startsWith("#/live-pill/");
 }
 
 /**
@@ -113,7 +139,11 @@ function LivePillHost() {
     query.addEventListener("change", follow);
     return () => query.removeEventListener("change", follow);
   }, [theme]);
-  return <LivePillView />;
+  return (
+    <Suspense fallback={null}>
+      <LivePillView />
+    </Suspense>
+  );
 }
 
 /** A platform design screen (dev builds only) skips the boot and makes no request. */
@@ -133,7 +163,9 @@ export function App() {
     return <LivePillHost />;
   }
   return <>
-    {!matchPreviewWindowRoute(hash) && !launcherWindowRoute(hash) && !isComputerOverlayRoute(hash) ? <CodeQuitGuard /> : null}
+    {bridge()?.invoke && !matchPreviewWindowRoute(hash) && !launcherWindowRoute(hash) && !isComputerOverlayRoute(hash) ? (
+      <DeferredHost load={loadCodeQuitGuard} />
+    ) : null}
     <BootedApp />
   </>;
 }
@@ -237,20 +269,24 @@ function BootedApp() {
         </main>
       );
     case "ready": {
-      if (isComputerOverlayRoute(window.location.hash)) return <DesktopOverlayView />;
+      if (isComputerOverlayRoute(window.location.hash)) {
+        return <Suspense fallback={null}><DesktopOverlayView /></Suspense>;
+      }
       const preview = matchPreviewWindowRoute(window.location.hash);
       const launcherSurface = launcherWindowRoute(window.location.hash);
-      if (launcherSurface) return <LauncherWindowHost surface={launcherSurface} />;
+      if (launcherSurface) {
+        return <Suspense fallback={null}><LauncherWindowHost surface={launcherSurface} /></Suspense>;
+      }
       return (
         <>
-          <SnapshotRuntime />
+          <DeferredHost load={loadSnapshotRuntime} />
           {preview ? (
             <Suspense fallback={null}>
               <PreviewWindow {...preview} />
             </Suspense>
           ) : (
             <>
-              <LauncherRuntime />
+              <DeferredHost load={loadLauncherRuntime} />
               <Shell />
             </>
           )}
